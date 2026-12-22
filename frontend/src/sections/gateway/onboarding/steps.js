@@ -70,8 +70,8 @@ export function onboardingSteps({
   const creditsReady = readiness?.managed === "ready";
   const consoleTry = canRunConsole && tryModelHref && tryItAvailable;
   const requestGuide = consoleTry
-    ? "Use the Endpoint card's snippet with your API key, or try a model in the console (Owner or Admin only). Then check again; failed requests do not complete setup."
-    : "Copy the Endpoint card's snippet and run it with your personal API key. Then check again; failed requests do not complete setup.";
+    ? "Run the Endpoint card's snippet with your API key or try a model in the console (Owner or Admin only), then check again. Failed requests don't count."
+    : "Run the Endpoint card's snippet with your personal API key, then check again. Failed requests don't count.";
 
   return [
     {
@@ -85,7 +85,7 @@ export function onboardingSteps({
           : creditsReady
             ? "Use Future AGI credits for credit-eligible catalog models, or add your own provider keys under Providers."
             : canRunConsole
-              ? "Add your own provider key and apply it to the gateway. Saved providers must be pushed before you can use them."
+              ? "Add your own provider key and apply it to the gateway; saved providers work only once applied."
               : "Ask an Owner or Admin to add and apply a provider key for your organization.",
       status: source,
       done: source === "ready",

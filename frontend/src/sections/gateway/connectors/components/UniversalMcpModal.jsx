@@ -22,6 +22,7 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 
 import { GATEWAY_MONO } from "../../utils/fonts";
+import { InfoHint } from "../../components/frame";
 import { isPlaceholderGatewayUrl } from "../../mcp/connect/clientInstalls";
 import {
   buildMcpEndpointUrl,
@@ -261,7 +262,11 @@ export default function UniversalMcpModal({
               mb: 0.5,
             }}
           >
-            <Typography variant="h6" fontWeight={600} color="text.primary">
+            <Typography
+              variant="h6"
+              fontWeight="fontWeightMedium"
+              color="text.primary"
+            >
               Connect via Universal MCP
             </Typography>
             <Box
@@ -271,7 +276,7 @@ export default function UniversalMcpModal({
                 py: 0.2,
                 borderRadius: 99,
                 typography: "s3",
-                fontWeight: 600,
+                fontWeight: "fontWeightMedium",
                 border: "1px solid",
                 borderColor: "status.neutral.border",
                 bgcolor: "status.neutral.bg",
@@ -308,8 +313,12 @@ export default function UniversalMcpModal({
               gap: 1,
             }}
           >
-            <Typography typography="s2" fontWeight={600} color="text.primary">
-              Universal MCP Server URL
+            <Typography
+              typography="s2"
+              fontWeight="fontWeightMedium"
+              color="text.primary"
+            >
+              Universal MCP server URL
             </Typography>
             <Box
               component="span"
@@ -328,7 +337,7 @@ export default function UniversalMcpModal({
                   : alpha(theme.palette.grey[500], 0.08),
                 color: "text.primary",
                 fontSize: 11,
-                fontWeight: 600,
+                fontWeight: "fontWeightMedium",
                 fontVariantNumeric: "tabular-nums",
               }}
             >
@@ -369,7 +378,7 @@ export default function UniversalMcpModal({
               {activeVirtualSlug && (
                 <Button
                   size="small"
-                  variant="text"
+                  variant="outlined"
                   data-testid="universal-mcp-reset-endpoint-btn"
                   onClick={() => setSelectedVirtualSlug("")}
                 >
@@ -438,8 +447,8 @@ export default function UniversalMcpModal({
               severity="info"
               data-testid="universal-mcp-placeholder-notice"
             >
-              The gateway URL is not configured yet. Set a reachable gateway
-              address before copying this endpoint or client snippet.
+              The gateway URL isn&apos;t set. Add a reachable gateway address
+              before copying this endpoint or snippet.
             </Alert>
           )}
 
@@ -528,15 +537,20 @@ export default function UniversalMcpModal({
               data-testid="universal-mcp-zero-exposure-notice"
               sx={{ mt: 0.5 }}
             >
-              <Typography typography="s2" fontWeight={600} sx={{ mb: 0.5 }}>
+              <Typography
+                typography="s2"
+                fontWeight="fontWeightMedium"
+                sx={{ mb: 0.5 }}
+              >
                 This /mcp endpoint currently exposes 0 tools for this key.
               </Typography>
               <Typography typography="s3" color="text.secondary" sx={{ mb: 1 }}>
-                Catalog connectors are not served on the default /mcp
-                compatibility view unless the key is bound to a virtual server
-                or an organization default virtual server is set. To keep key
-                access explicit, pick a named /mcp/v/&lt;slug&gt; endpoint below
-                or create a virtual server.
+                Pick a named /mcp/v/&lt;slug&gt; endpoint below or create a
+                virtual server.
+                <InfoHint
+                  label="Why /mcp shows 0 tools"
+                  title="Catalog connectors are not served on the default /mcp compatibility view unless the key is bound to a virtual server or an organization default virtual server is set."
+                />
               </Typography>
               <Box
                 sx={{
@@ -578,7 +592,11 @@ export default function UniversalMcpModal({
 
         {/* 2. Auth Mode Switch */}
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-          <Typography typography="s2" fontWeight={600} color="text.primary">
+          <Typography
+            typography="s2"
+            fontWeight="fontWeightMedium"
+            color="text.primary"
+          >
             Authentication mode
           </Typography>
           <RadioGroup
@@ -596,7 +614,7 @@ export default function UniversalMcpModal({
                 ? [
                     {
                       id: "oauth",
-                      title: "Sign in with OAuth (Recommended)",
+                      title: "Sign in with OAuth (recommended)",
                       icon: "solar:shield-keyhole-linear",
                       description:
                         "Paste just the MCP URL into Claude Code, Cursor, or Windsurf and sign in via browser OAuth 2.1.",
@@ -606,8 +624,8 @@ export default function UniversalMcpModal({
               {
                 id: "token",
                 title: showOAuthOption
-                  ? "API Key / Scoped Token"
-                  : "API Key / Scoped Token (Recommended)",
+                  ? "API key or scoped token"
+                  : "API key or scoped token (recommended)",
                 icon: "solar:key-minimalistic-linear",
                 description:
                   "Authenticate with a scoped Future AGI gateway key via Authorization: Bearer header.",
@@ -648,7 +666,7 @@ export default function UniversalMcpModal({
                         <Typography
                           component="span"
                           typography="s2"
-                          fontWeight={600}
+                          fontWeight="fontWeightMedium"
                         >
                           {item.title}
                         </Typography>
@@ -734,7 +752,7 @@ export default function UniversalMcpModal({
 
             <Button
               size="small"
-              variant="text"
+              variant="outlined"
               data-testid="copy-universal-mcp-snippet-btn"
               disabled={urlIsPlaceholder}
               startIcon={

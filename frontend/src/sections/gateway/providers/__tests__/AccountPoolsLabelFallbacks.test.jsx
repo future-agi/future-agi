@@ -33,7 +33,9 @@ vi.mock("../hooks/useAccountPoolAnalytics", async (importOriginal) => {
 });
 
 function renderWithProviders(ui) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   return render(
     <MemoryRouter>
       <QueryClientProvider client={client}>
@@ -87,7 +89,9 @@ describe("Connected Accounts label fallbacks", () => {
 
     const { container } = renderWithProviders(<AccountPoolsPanel canEdit />);
 
-    expect(screen.getAllByText("Personal subscription").length > 0).toBeTruthy();
+    expect(
+      screen.getAllByText("Personal subscription").length > 0,
+    ).toBeTruthy();
     expect(screen.getByText("Team Codex")).toBeTruthy();
     expect(screen.getByText("Alice Doe")).toBeTruthy();
     expect(screen.getByText("alice@example.test")).toBeTruthy();
@@ -181,7 +185,8 @@ describe("Connected Accounts label fallbacks", () => {
     expect(screen.getByText("Workspace member")).toBeTruthy();
 
     fireEvent.click(screen.getByTestId("account-analytics-subtab-api_key"));
-    expect(screen.getByText("API key")).toBeTruthy();
+    // Header "API key" plus the row's fallback label.
+    expect(screen.getAllByText("API key").length).toBeGreaterThanOrEqual(2);
     expect(container.textContent).not.toContain("key_raw_776655");
 
     fireEvent.click(screen.getByTestId("account-analytics-subtab-account"));
@@ -189,11 +194,13 @@ describe("Connected Accounts label fallbacks", () => {
 
     fireEvent.click(screen.getByTestId("account-analytics-subtab-recent"));
     expect(screen.getByTestId("account-analytics-table-recent")).toBeTruthy();
-    expect(screen.getAllByText("Connected account").length).toBeGreaterThanOrEqual(1);
+    expect(
+      screen.getAllByText("Connected account").length,
+    ).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("Workspace member · API key")).toBeTruthy();
 
     const selectButton = screen.getByRole("combobox", {
-      name: "Filter by connected account",
+      name: /^Connected account/,
     });
     fireEvent.mouseDown(selectButton);
     const listboxText = screen.getByRole("listbox").textContent;
