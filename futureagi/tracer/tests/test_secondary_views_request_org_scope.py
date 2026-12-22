@@ -5,8 +5,8 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-from tfc.utils.base_viewset import no_rows_q
 
+from tfc.utils.base_viewset import no_rows_q
 from tracer.views.monitor import UserAlertMonitorLogView, UserAlertMonitorView
 from tracer.views.observation_span import (
     ObservationSpanView,
