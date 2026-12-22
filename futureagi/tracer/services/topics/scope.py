@@ -200,7 +200,8 @@ _ORG_SAMPLED_VALUES_SQL = _ORG_VALUES_SQL.replace(
     _ORG_WINDOW_END + "      AND modulo(cityHash64(trace_id), %(one_in)s) = 0\n",
 )
 # That over some of the window's hours only (``_org_hours``): the hour is in
-# the primary key, so the others' rows are not read.
+# the primary key, so most of the others' rows are skipped (whole granules are
+# read: 20M rows' worth of hours over two weeks read 28M rows, in 3.8 s).
 _ORG_HOURS_VALUES_SQL = _ORG_SAMPLED_VALUES_SQL.replace(
     _ORG_WINDOW_END,
     _ORG_WINDOW_END + "      AND toStartOfHour(start_time) IN %(hours)s\n",
