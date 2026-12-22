@@ -442,8 +442,8 @@ const ScopedOrgConfigEditor = ({
       return;
     setSaveUnconfirmed(false);
     const submittedDraft = draft;
-    // One version goes with the patch. Of several bases the oldest is sent, so
-    // a change made since then to any of the sections is seen.
+    // One version goes with the patch. Of several bases the lowest is sent. It
+    // is the oldest one, unless a rollback made a lower version active since.
     const bases = Object.keys(patch)
       .map((key) => olderBases[key])
       .filter(Boolean);

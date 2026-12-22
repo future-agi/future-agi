@@ -12,7 +12,8 @@ no test is not listed here as a feature.
 - `update-config` takes an optional `expected_version`, the config version that
   the change is based on. If a section in the request has changed since that
   version, it answers 409 and saves nothing. A request without the field works
-  as before.
+  as before. The save of a guardrail policy keeps the version number, so that
+  change is not detected.
 - The console sends it from the Org config editor, the deny lists, the MCP deny
   rules, the run guard and the daily caps. The other pages do not send it yet.
 - Turning daily caps off keeps the other sections of the config. It had cleared
