@@ -27,6 +27,14 @@ while the collectors never see the key (the gate stays closed). The report's
 ``redis_target`` gives the host, port and database used, with no
 credentials, to compare with the collectors' ``FI_AUTH_REDIS_ADDR``.
 
+When the seen store has a Redis of its own (``FI_TRAJECTORY_SEEN_REDIS_URL``,
+the collectors' ``FI_TRAJECTORY_SEEN_REDIS_ADDR``), ``--open`` and
+``--status`` read the reuse contract there and the legacy keys on both, and
+the gate key stays where it is above; ``seen_redis_target`` names that Redis.
+``--close`` never opens it. ``--open`` also refuses when the collectors name
+a different seen store: running ones in ``traj:store:location``, else the
+last one named (``traj:store:last``).
+
 Prints one JSON report. Exits non-zero when --open is refused.
 """
 
@@ -41,7 +49,11 @@ from django.core.management.base import BaseCommand, CommandError
 
 from tracer.services import trajectory_gate
 from tracer.services.clickhouse.v2.schema_topology import is_hosted_production
-from tracer.services.trajectory_seen_contract import open_seen_redis
+from tracer.services.trajectory_seen_contract import (
+    open_seen_redis,
+    open_separate_seen_redis,
+    redis_target,
+)
 
 
 def _hosted_production() -> bool:
@@ -58,18 +70,6 @@ def _operator() -> str:
         return getpass.getuser()
     except (KeyError, OSError):  # no passwd entry in a distroless pod
         return ""
-
-
-def _redis_target(client) -> str:
-    """``host:port db=N`` (or the socket path) of the client, with no
-    credentials: compare it with the collectors' ``FI_AUTH_REDIS_ADDR``."""
-    pool = getattr(client, "connection_pool", None)
-    kwargs = getattr(pool, "connection_kwargs", None) or {}
-    if kwargs.get("path"):
-        where = f"unix:{kwargs['path']}"
-    else:
-        where = f"{kwargs.get('host', '?')}:{kwargs.get('port', '?')}"
-    return f"redis={where} db={kwargs.get('db', '?')}"
 
 
 class Command(BaseCommand):
@@ -117,8 +117,16 @@ class Command(BaseCommand):
         client = open_seen_redis()
         # Read before close(): which Redis the key went to, with no
         # credentials. Printed with the report, refused or not.
-        redis_target = _redis_target(client)
+        target = redis_target(client)
+        store = None
+        seen_target: str | None = None
         try:
+            if not options["close"]:
+                # The seen store's own Redis, when it has one: its contract
+                # is read there. The stop button (--close) never opens it:
+                # it needs nothing but the collectors' Redis.
+                store = open_separate_seen_redis()
+                seen_target = None if store is None else redis_target(store)
             if options["close"]:
                 report = trajectory_gate.close_gate(client)
             elif options["open"]:
@@ -129,17 +137,23 @@ class Command(BaseCommand):
                     cluster=options.get("cluster"),
                     require_cluster=_hosted_production(),
                     opened_by=_operator(),
+                    store_client=store,
                 )
             else:
                 report = trajectory_gate.gate_status(
                     client=client,
                     probe=trajectory_gate.backend_read_probe(),
                     cluster=options.get("cluster"),
+                    store_client=store,
                 )
         finally:
             client.close()
+            if store is not None:
+                store.close()
         printed = report.as_dict()
-        printed["redis_target"] = redis_target
+        printed["redis_target"] = target
+        if seen_target is not None:
+            printed["seen_redis_target"] = seen_target
         self.stdout.write(json.dumps(printed, sort_keys=True, default=str))
         if report.status == "refused":
             raise CommandError(

@@ -17,9 +17,14 @@ deploy. Rows already written keep hydrating.
   contract (``traj:contract:v2``) within ``CONTRACT_FRESHNESS``, each with
   contract version 2 and a reuse age within ``MAX_REUSE_AGE_CAP``;
 - no collector on the legacy seen-store layout is running (a legacy key
-  would mean an unbounded reuse age).
+  would mean an unbounded reuse age);
+- the collectors name the seen store whose contract was read: every running
+  one in ``traj:store:location``, else the last one named in
+  ``traj:store:last`` (``check_seen_store_location``).
 
-``close_gate`` deletes the key. It reads nothing first and works while
+When the seen store has a Redis of its own, the contract is read there and
+the legacy keys on both Redis; the key itself is always on the collectors'
+Redis. ``close_gate`` deletes the key. It reads nothing first and works while
 ClickHouse is down.
 """
 
@@ -47,6 +52,7 @@ from tracer.services.trajectory_seen_contract import (
     MAX_REUSE_AGE_CAP,
     SCAN_COUNT,
     SEEN_KEY_PREFIX,
+    check_seen_store_location,
 )
 
 logger = structlog.get_logger(__name__)
@@ -129,6 +135,15 @@ def legacy_seen_keys_present(client) -> bool:
         return True
 
 
+def _legacy_keys_present(client, store) -> bool:
+    """Legacy keys on the seen store's Redis or on the collectors' own: a
+    legacy collector writes to its FI_AUTH_REDIS_ADDR Redis whatever Redis
+    the current collectors give the store."""
+    if legacy_seen_keys_present(store):
+        return True
+    return store is not client and legacy_seen_keys_present(client)
+
+
 def read_contract_writers(
     client, *, now_s: float | None = None
 ) -> tuple[list[ContractWriter], str]:
@@ -207,9 +222,15 @@ def open_gate(
     require_cluster: bool = False,
     opened_by: str = "",
     now_s: float | None = None,
+    store_client=None,
 ) -> GateReport:
     """Set the gate key if every precondition holds (see the module doc).
-    Writes nothing when any refusal is reported."""
+    Writes nothing when any refusal is reported.
+
+    ``store_client`` is the seen store's own Redis when it has one: the
+    reuse contract and the legacy keys are read there, and the gate key is
+    written to ``client`` (the collectors' Redis) either way."""
+    store = client if store_client is None else store_client
     if expect_collectors < 1:
         raise ValueError("expect_collectors must be at least 1")
     cluster = (cluster if cluster is not None else _probe_cluster()).strip()
@@ -228,7 +249,7 @@ def open_gate(
     if _kill_switch():
         refusals.append("hydration_kill_switch_on")
 
-    writers, error = read_contract_writers(client, now_s=now_s)
+    writers, error = read_contract_writers(store, now_s=now_s)
     detail["contract_writers"] = [asdict(w) for w in writers]
     if error:
         refusals.append(error)
@@ -241,8 +262,12 @@ def open_gate(
             refusals.append("too_few_contract_writers")
         detail["fresh_contract_writers"] = len(fresh)
         detail["expected_collectors"] = expect_collectors
-    if legacy_seen_keys_present(client):
+    if _legacy_keys_present(client, store):
         refusals.append("legacy_seen_keys_present")
+    location, location_detail = check_seen_store_location(client, store, now_s=now_s)
+    detail.update(location_detail)
+    if location:
+        refusals.append(location)
 
     if refusals:
         return GateReport("refused", refusals, detail)
@@ -281,15 +306,28 @@ def close_gate(client) -> GateReport:
 
 
 def gate_status(
-    *, client, probe: ReadStateProbe | None, cluster: str | None = None
+    *,
+    client,
+    probe: ReadStateProbe | None,
+    cluster: str | None = None,
+    store_client=None,
 ) -> GateReport:
-    """Report the key, the contract writers and the readers' schema state."""
+    """Report the key, the contract writers and the readers' schema state.
+    The contract and the legacy keys are read on ``store_client`` when the
+    seen store has its own Redis, the key on ``client``."""
+    store = client if store_client is None else store_client
     detail: dict[str, Any] = {"gate_open": gate_open(client)}
-    writers, error = read_contract_writers(client)
+    writers, error = read_contract_writers(store)
     detail["contract_writers"] = [asdict(w) for w in writers]
     if error:
         detail["contract_error"] = error
-    detail["legacy_seen_keys_present"] = legacy_seen_keys_present(client)
+    detail["legacy_seen_keys_present"] = _legacy_keys_present(client, store)
+    location, location_detail = check_seen_store_location(client, store)
+    detail.update(location_detail)
+    if not location:
+        unverified = location_detail["location_basis"] == "none"
+        location = "unverified" if unverified else "verified"
+    detail["seen_store_location"] = location
     if probe is not None:
         cluster = (cluster if cluster is not None else _probe_cluster()).strip()
         refusals, schema_detail = _schema_refusals(probe, cluster)
