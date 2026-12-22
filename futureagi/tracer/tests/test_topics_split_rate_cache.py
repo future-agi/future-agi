@@ -446,3 +446,31 @@ def test_the_newest_bound_keeps_the_scope_it_narrows(observe_project):
     assert not truncated
     assert whole.count() == 6
     assert TopicSessionFact.objects.filter(project=observe_project).count() == 6
+
+
+def test_a_tie_at_the_bound_still_reads_the_limit_within_it(observe_project):
+    """When the next older assignment started at the same instant as the
+    limit-th newest, exactly the limit newest are read, all from that start
+    on, and the read keeps the start bound."""
+    refunds = _topics.topic(observe_project, "Refunds")
+    base = datetime(2026, 12, 6, tzinfo=UTC)
+    for index, hours in enumerate([0, 1, 2, 2, 2, 3]):
+        started = base - timedelta(hours=hours)
+        fact = reading(
+            observe_project, f"s{index}", started_at=started, last_seen_at=started
+        )
+        store.assign(
+            observe_project,
+            "want",
+            fact,
+            str(refunds.id),
+            assigned_by="centroid",
+            taxonomy_version=1,
+        )
+    scope = store.assignments(observe_project, "want", include_other=False)
+    narrowed, truncated = split_service._newest(scope, 3)
+    assert truncated
+    assert narrowed.count() == 3
+    starts = list(narrowed.values_list("started_at", flat=True))
+    assert min(starts) == base - timedelta(hours=2)
+    assert '"started_at" >=' in str(narrowed.query)

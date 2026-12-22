@@ -1598,15 +1598,13 @@ def _loads(text):
     return None if text is None else json.loads(text)
 
 
-def _newest(scope, limit: int):
+def _newest(scope, limit: int) -> tuple[Any, bool]:
     """``(the newest limit assignments of scope, whether older ones were
     left out)``. Over the limit the newest are the scope from the
     limit-th newest start on, a bound the window index reads directly,
     so a big week reads only them and not every assignment of the table
-    by id. Only when the next older assignment started at that same
-    instant do they stay the limit newest by id."""
-    from tracer.models.topics import TopicAssignment
-
+    by id. When the next older assignment started at that same instant,
+    the limit newest are also picked by id, within the same bound."""
     edge = list(
         scope.order_by("-started_at").values_list("started_at", flat=True)[
             limit - 1 : limit + 1
@@ -1614,10 +1612,11 @@ def _newest(scope, limit: int):
     )
     if len(edge) < 2:
         return scope, False
+    bounded = scope.filter(started_at__gte=edge[0])
     if edge[1] < edge[0]:
-        return scope.filter(started_at__gte=edge[0]), True
+        return bounded, True
     newest = scope.order_by("-started_at").values("pk")[:limit]
-    return TopicAssignment.no_workspace_objects.filter(pk__in=newest), True
+    return bounded.filter(pk__in=newest), True
 
 
 def _grouped_live(
