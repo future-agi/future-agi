@@ -50,6 +50,19 @@ ADMIN_ONLY_KEY_FIELDS = frozenset(
 )
 
 
+def _format_errors(errors):
+    """Flatten serializer errors dict to a human-readable string."""
+    messages = []
+    for field, errs in errors.items():
+        field_errors = errs if isinstance(errs, list) else [errs]
+        messages.append(f"{field}: {', '.join(str(e) for e in field_errors)}")
+    return "; ".join(messages)
+
+
+def _refuse_key_request(errors):
+    return GeneralMethods().bad_request(_format_errors(errors))
+
+
 class AgentccAPIKeyViewSet(
     GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
 ):
@@ -132,25 +145,14 @@ class AgentccAPIKeyViewSet(
             logger.exception("api_key_retrieve_error", error=str(e))
             return self._gm.not_found("API key not found")
 
-    def _format_errors(self, errors):
-        """Flatten serializer errors dict to a human-readable string."""
-        messages = []
-        for field, errs in errors.items():
-            field_errors = errs if isinstance(errs, list) else [errs]
-            messages.append(f"{field}: {', '.join(str(e) for e in field_errors)}")
-        return "; ".join(messages)
-
-    @swagger_auto_schema(
-        request_body=AgentccAPIKeyCreateSerializer,
+    @validated_request(
+        AgentccAPIKeyCreateSerializer,
         responses={201: AgentccAPIKeySerializer},
+        validation_error_response=_refuse_key_request,
     )
     def create(self, request, *args, **kwargs):
         try:
-            serializer = AgentccAPIKeyCreateSerializer(data=request.data)
-            if not serializer.is_valid():
-                return self._gm.bad_request(self._format_errors(serializer.errors))
-
-            data = serializer.validated_data
+            data = request.validated_data
             org = getattr(request, "organization", None)
             if org is None:
                 return self._gm.bad_request("Organization context is required")
@@ -240,7 +242,7 @@ class AgentccAPIKeyViewSet(
 
             serializer = AgentccAPIKeyUpdateSerializer(data=request.data)
             if not serializer.is_valid():
-                return self._gm.bad_request(self._format_errors(serializer.errors))
+                return _refuse_key_request(serializer.errors)
 
             if refusal := self._refuse_key_change(
                 request, api_key, serializer.validated_data
