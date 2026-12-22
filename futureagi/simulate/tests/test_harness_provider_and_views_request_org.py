@@ -80,3 +80,24 @@ def test_persona_workspace_personas_refuses_unbound_request_with_user_org():
 
     assert response.status_code == 400
     viewset._gm.bad_request.assert_called_once_with("Organization context required")
+
+
+def test_bind_runner_request_scope_binds_org_without_org_api_rate_limit(monkeypatch):
+    from accounts import authentication as accounts_auth
+    from simulate.authentication import _bind_runner_request_scope
+    from simulate.services.harness_provider import request_organization
+
+    def _boom(*args, **kwargs):
+        raise AssertionError("runner callbacks must not trigger org API rate limit")
+
+    monkeypatch.setattr(accounts_auth, "_enforce_org_api_rate_limit", _boom)
+
+    org = SimpleNamespace(id="org-runner-1")
+    ws = SimpleNamespace(id="ws-runner-1")
+    raw_req = SimpleNamespace()
+    req = SimpleNamespace(_request=raw_req)
+
+    _bind_runner_request_scope(req, organization=org, workspace=ws)
+
+    assert request_organization(req) is org
+    assert raw_req._authenticated_request_scope == (org, ws)
