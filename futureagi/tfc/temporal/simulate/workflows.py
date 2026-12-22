@@ -41,6 +41,7 @@ with workflow.unsafe.imports_passed_through():
         CreateScriptScenarioWorkflowInput,
         CreateScriptScenarioWorkflowOutput,
         ExtractIntentsInput,
+        FailUnfinishedScenarioInput,
         FinalizeGraphScenarioInput,
         GenerateCasesForIntentInput,
         GenerateColumnDataInput,
@@ -379,6 +380,26 @@ class AddScenarioColumnsWorkflow:
 # =============================================================================
 
 
+async def _fail_unfinished_scenario(scenario_id: str) -> None:
+    """Mark a scenario FAILED once its creation activity has failed for good.
+
+    Never runs on an attempt that may still be retried: the activity's retries are
+    used up (or it failed without a retry) before this is reached. Best effort,
+    and behind a patch so a run started before it replays as it did.
+    """
+    if not workflow.patched("fail-unfinished-scenario-v1"):
+        return
+    try:
+        await workflow.execute_activity(
+            "fail_unfinished_scenario_activity",
+            FailUnfinishedScenarioInput(scenario_id=scenario_id),
+            start_to_close_timeout=timedelta(minutes=2),
+            retry_policy=RetryPolicy(maximum_attempts=3),
+        )
+    except ActivityError:
+        pass
+
+
 @workflow.defn
 class CreateDatasetScenarioWorkflow:
     """
@@ -394,18 +415,22 @@ class CreateDatasetScenarioWorkflow:
     ) -> CreateDatasetScenarioWorkflowOutput:
         # NOTE: Do NOT use workflow.logger - it causes deadlocks due to stdlib logging locks
 
-        result = await workflow.execute_activity(
-            "create_dataset_scenario_activity",
-            input,
-            start_to_close_timeout=timedelta(hours=12),
-            heartbeat_timeout=timedelta(minutes=5),
-            retry_policy=RetryPolicy(
-                initial_interval=timedelta(seconds=5),
-                maximum_interval=timedelta(seconds=30),
-                maximum_attempts=3,
-                backoff_coefficient=2.0,
-            ),
-        )
+        try:
+            result = await workflow.execute_activity(
+                "create_dataset_scenario_activity",
+                input,
+                start_to_close_timeout=timedelta(hours=12),
+                heartbeat_timeout=timedelta(minutes=5),
+                retry_policy=RetryPolicy(
+                    initial_interval=timedelta(seconds=5),
+                    maximum_interval=timedelta(seconds=30),
+                    maximum_attempts=3,
+                    backoff_coefficient=2.0,
+                ),
+            )
+        except Exception:
+            await _fail_unfinished_scenario(input.scenario_id)
+            raise
 
         return result
 
@@ -425,18 +450,22 @@ class CreateScriptScenarioWorkflow:
     ) -> CreateScriptScenarioWorkflowOutput:
         # NOTE: Do NOT use workflow.logger - it causes deadlocks due to stdlib logging locks
 
-        result = await workflow.execute_activity(
-            "create_script_scenario_activity",
-            input,
-            start_to_close_timeout=timedelta(hours=12),
-            heartbeat_timeout=timedelta(minutes=5),
-            retry_policy=RetryPolicy(
-                initial_interval=timedelta(seconds=5),
-                maximum_interval=timedelta(seconds=30),
-                maximum_attempts=3,
-                backoff_coefficient=2.0,
-            ),
-        )
+        try:
+            result = await workflow.execute_activity(
+                "create_script_scenario_activity",
+                input,
+                start_to_close_timeout=timedelta(hours=12),
+                heartbeat_timeout=timedelta(minutes=5),
+                retry_policy=RetryPolicy(
+                    initial_interval=timedelta(seconds=5),
+                    maximum_interval=timedelta(seconds=30),
+                    maximum_attempts=3,
+                    backoff_coefficient=2.0,
+                ),
+            )
+        except Exception:
+            await _fail_unfinished_scenario(input.scenario_id)
+            raise
 
         return result
 
