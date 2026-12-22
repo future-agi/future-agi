@@ -6435,15 +6435,33 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     logger.exception("Error in auto-completing queue items")
 
             if notes:
-                try:
-                    span_note = SpanNotes.objects.get(
-                        span=observation_span, created_by_user=request.user
+                note_org = _get_request_organization(request) or getattr(
+                    observation_span.project, "organization", None
+                )
+                note_project = observation_span.project
+                existing_qs = SpanNotes.objects.filter(
+                    span=observation_span, created_by_user=request.user
+                )
+                if note_org is not None:
+                    existing_qs = existing_qs.filter(
+                        Q(organization=note_org) | Q(organization__isnull=True)
                     )
+                span_note = existing_qs.first()
+                if span_note is not None:
                     span_note.notes = notes
-                    span_note.save(update_fields=["notes"])
-                except SpanNotes.DoesNotExist:
+                    update_fields = ["notes"]
+                    if span_note.organization_id is None and note_org is not None:
+                        span_note.organization = note_org
+                        update_fields.append("organization")
+                    if span_note.project_id is None and note_project is not None:
+                        span_note.project = note_project
+                        update_fields.append("project")
+                    span_note.save(update_fields=update_fields)
+                else:
                     SpanNotes.objects.create(
                         span=observation_span,
+                        organization=note_org,
+                        project=note_project,
                         notes=notes,
                         created_by_user=request.user,
                         created_by_annotator=str(request.user.id),

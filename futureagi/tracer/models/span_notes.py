@@ -16,6 +16,20 @@ class SpanNotes(BaseModel):
         related_name="notes",
         db_constraint=False,  # CH scale: SCALE_ARCHITECTURE.md §9a
     )
+    organization = models.ForeignKey(
+        "accounts.Organization",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="span_notes",
+    )
+    project = models.ForeignKey(
+        "tracer.Project",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="span_notes",
+    )
     notes = models.TextField()
     created_by_user = models.ForeignKey(
         User, on_delete=models.CASCADE, related_name="span_notes_created"
@@ -29,10 +43,10 @@ class SpanNotes(BaseModel):
 def span_notes_readable_in(organization):
     """The filter for the span notes ``organization`` may read.
 
-    A note has no organization of its own, and a span id can be held by
-    projects of several organizations, so the span a note points at cannot say
-    whose the note is. Its author can. A note is readable in ``organization``
-    when its author:
+    Notes that record ``organization`` are strictly scoped to that organization
+    (even when their author belongs to multiple organizations). Legacy notes
+    without ``organization`` fall back to author membership evidence in
+    ``organization``:
 
     - has, or has had, a membership of any state there (active, deactivated
       or removed), so the notes of a member who left stay with the
@@ -41,8 +55,6 @@ def span_notes_readable_in(organization):
       membership row there (the accounts that predate memberships), even
       after it joins another organization;
     - or is, or was, an annotator of one of its annotation queues.
-
-    An author who belongs to two organizations writes notes both can read.
     """
     from accounts.models.organization_membership import OrganizationMembership
     from model_hub.models.annotation_queues import AnnotationQueueAnnotator
@@ -59,11 +71,14 @@ def span_notes_readable_in(organization):
     annotator_rows = AnnotationQueueAnnotator._base_manager.filter(
         user_id=author, queue__organization_id=organization_id
     )
-    return (
+    legacy_author_filter = (
         Q(Exists(memberships_here))
         | (
             Q(created_by_user__organization_id=organization_id)
             & ~Q(Exists(memberships_here))
         )
         | Q(Exists(annotator_rows))
+    )
+    return Q(organization_id=organization_id) | (
+        Q(organization_id__isnull=True) & legacy_author_filter
     )
