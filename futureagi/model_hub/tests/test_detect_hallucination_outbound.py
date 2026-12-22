@@ -23,9 +23,7 @@ from model_hub.views.eval_runner import EvalConfigError, EvalRunner
 
 SYSTEM_EVALS_DIR = Path(__file__).resolve().parent.parent / "system_evals"
 YAML_PATH = SYSTEM_EVALS_DIR / "agent" / "detect_hallucination.yaml"
-NON_LLM_CP_YAML_PATH = (
-    SYSTEM_EVALS_DIR / "function" / "non_llm_context_precision.yaml"
-)
+NON_LLM_CP_YAML_PATH = SYSTEM_EVALS_DIR / "function" / "non_llm_context_precision.yaml"
 
 
 def _load_non_llm_context_precision():
@@ -169,9 +167,7 @@ class TestDetectHallucinationOutbound:
         fake_instance = MagicMock()
         runner._create_eval_instance = lambda **kwargs: fake_instance
         runner._prepare_eval_config = lambda cfg: None
-        runner.map_fields = MagicMock(
-            side_effect=RuntimeError("stop-after-validation")
-        )
+        runner.map_fields = MagicMock(side_effect=RuntimeError("stop-after-validation"))
 
         row = SimpleNamespace(dataset_id="ds-1", dataset=SimpleNamespace(id="ds-1"))
         mappings = {
