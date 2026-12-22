@@ -748,41 +748,6 @@ class PromptHistoryExecutionFilter(django_filters.FilterSet):
         fields = ["template_name", "template_version", "created_at"]
 
 
-class SavePromptTemplateSerializer(serializers.Serializer):
-    prompt_config = serializers.ListField(child=serializers.DictField(), required=True)
-    name = serializers.CharField(max_length=255, required=False)
-    variable_names = serializers.JSONField(required=False)
-    description = serializers.CharField(max_length=255, required=False)
-
-
-class SaveNewVersionSerializer(serializers.Serializer):
-    prompt_id = serializers.UUIDField(required=True)
-    is_draft = serializers.BooleanField(required=False, default=False)
-    prompt_config = serializers.ListField(child=serializers.DictField(), required=False)
-    set_default = serializers.BooleanField(required=False, default=False)
-    version_name = serializers.CharField(required=False)
-
-    def validate(self, data):
-        set_default = data.get("set_default", False)
-        version = data.get("version_name")
-
-        # Make version required when set_default is True
-        if set_default and not version:
-            raise serializers.ValidationError(
-                {"version": "Version is required when set_default is True"}
-            )
-
-        # Validate version format if provided
-        if version is not None:
-            pattern = r"^v\d+$"  # Match v1, v2, v3, etc.
-            if not re.match(pattern, version):
-                raise serializers.ValidationError(
-                    {"version": "Version must be in the format 'v{version_num}'."}
-                )
-
-        return data
-
-
 class SingleEvaluationConfigSerializer(serializers.Serializer):
     """Serializer for a single evaluation configuration in PromptTemplate"""
 
