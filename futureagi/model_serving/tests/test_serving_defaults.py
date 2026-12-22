@@ -34,9 +34,7 @@ def test_embedding_model_passes_trust_remote_code_flag(
         def __init__(self, model_name: str, **kwargs):
             calls.append((model_name, kwargs))
 
-    monkeypatch.setattr(
-        embedding_model, "SentenceTransformer", FakeSentenceTransformer
-    )
+    monkeypatch.setattr(embedding_model, "SentenceTransformer", FakeSentenceTransformer)
     previous = embedding_model.EmbeddingModel._model_instance
     try:
         monkeypatch.delenv("TRUST_REMOTE_CODE", raising=False)
