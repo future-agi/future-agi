@@ -222,17 +222,21 @@ gateway_token_replaceable() { # VALUE DISTRIBUTED (0|1)
 # 64-hex value. Any other value is the operator's and is kept. Values are
 # never printed.
 replace_published_gateway_tokens() { # distributed (0|1)
-  local distributed="$1" var current status new_token
+  local distributed="$1" var current status new_token i
+  local -a pending_vars=() pending_tokens=()
+  # Check every credential (exports, .env values, writability and token
+  # generation) before changing .env, so a refusal on the second credential
+  # never leaves the first one rewritten.
   for var in AGENTCC_ADMIN_TOKEN AGENTCC_INTERNAL_API_KEY; do
     if _env_exported "$var"; then
       status=0
       gateway_token_replaceable "${!var}" "$distributed" || status=$?
       if (( status == 2 )); then
-        warn "Cannot read bin/lib/published-gateway-tokens.txt; $var unchanged"
+        warn "Cannot read bin/lib/published-gateway-tokens.txt; gateway credentials unchanged"
         return 1
       fi
       if (( status == 0 )); then
-        warn "$var is set in your shell to a value the LLM gateway refuses (empty, a CHANGEME- placeholder or a default published in this repository), and Docker Compose prefers it to .env. Run \`unset $var\` and re-run the installer: it writes a new one to .env. $var unchanged"
+        warn "$var is set in your shell to a value the LLM gateway refuses (empty, a CHANGEME- placeholder or a default published in this repository), and Docker Compose prefers it to .env. Run \`unset $var\` and re-run the installer: it writes a new one to .env. .env unchanged"
         return 1
       fi
       continue
@@ -245,17 +249,22 @@ replace_published_gateway_tokens() { # distributed (0|1)
     status=0
     gateway_token_replaceable "$current" "$distributed" || status=$?
     if (( status == 2 )); then
-      warn "Cannot read bin/lib/published-gateway-tokens.txt; $var unchanged"
+      warn "Cannot read bin/lib/published-gateway-tokens.txt; gateway credentials unchanged"
       return 1
     fi
     (( status == 0 )) || continue
+    env_can_set_var "$var" || return 1
     new_token=$(gen_secret) || return $?
     if [[ ! "$new_token" =~ ^[0-9a-f]{64}$ ]]; then
       warn "Could not generate $var; .env unchanged"
       return 1
     fi
-    env_can_set_var "$var" || return 1
-    set_env_var "$var" "$new_token"
+    pending_vars+=("$var")
+    pending_tokens+=("$new_token")
+  done
+  for (( i = 0; i < ${#pending_vars[@]}; i++ )); do
+    var="${pending_vars[$i]}"
+    set_env_var "$var" "${pending_tokens[$i]}"
     ok "Generated a new $var: the previous one was empty, a CHANGEME- placeholder or a default published in this repository, which the LLM gateway refuses. The app and the gateway use it from their next start; anything outside this install that used the old value needs the new one from .env"
   done
 }

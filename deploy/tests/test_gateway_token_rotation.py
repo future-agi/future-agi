@@ -366,6 +366,39 @@ def test_a_refused_shell_export_stops_without_writing(
     assert path.read_bytes() == before
 
 
+def test_a_refused_second_key_shell_export_does_not_partially_rewrite_first_key(
+    tmp_path: Path, writer: str
+) -> None:
+    path = seed(tmp_path, f"{ADMIN}={PLACEHOLDER}\n")
+    before = path.read_bytes()
+    result = run_writer(
+        tmp_path,
+        writer,
+        distributed=True,
+        inherited={INTERNAL: "fi-internal-dev-key-change-in-prod"},
+    )
+    assert result.returncode != 0
+    assert f"unset {INTERNAL}" in output(result) or f"Env:{INTERNAL}" in output(result)
+    assert "fi-internal-dev-key-change-in-prod" not in output(result)
+    assert "Generated a new" not in output(result)
+    assert path.read_bytes() == before
+
+
+def test_an_unwritable_second_key_does_not_partially_rewrite_first_key(
+    tmp_path: Path, writer: str
+) -> None:
+    path = seed(
+        tmp_path,
+        f'{ADMIN}={PLACEHOLDER}\n{INTERNAL}="{PLACEHOLDER}\nsecond-line"\n',
+    )
+    before = path.read_bytes()
+    result = run_writer(tmp_path, writer, distributed=True)
+    assert result.returncode != 0
+    assert INTERNAL in output(result)
+    assert "Generated a new" not in output(result)
+    assert path.read_bytes() == before
+
+
 def test_an_operator_shell_export_wins_and_the_file_keeps_its_key(
     tmp_path: Path, writer: str
 ) -> None:
