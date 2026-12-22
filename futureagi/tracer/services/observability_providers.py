@@ -92,12 +92,7 @@ def _is_safe_vapi_call_id(call_id: Any) -> bool:
         return False
     for ch in call_id:
         code = ord(ch)
-        if (
-            ch in _UNSAFE_VAPI_CALL_ID_CHARS
-            or ch.isspace()
-            or code < 32
-            or code == 127
-        ):
+        if ch in _UNSAFE_VAPI_CALL_ID_CHARS or ch.isspace() or code < 32 or code == 127:
             return False
     return True
 
@@ -131,9 +126,7 @@ def _vapi_call_missing_attributes(log: Any) -> bool:
         or log.get("recordingUrl")
         or log.get("stereoRecordingUrl")
     )
-    has_costs_or_metrics = bool(
-        log.get("costs") or artifact.get("performanceMetrics")
-    )
+    has_costs_or_metrics = bool(log.get("costs") or artifact.get("performanceMetrics"))
     return not (has_messages or has_recording or has_costs_or_metrics)
 
 
