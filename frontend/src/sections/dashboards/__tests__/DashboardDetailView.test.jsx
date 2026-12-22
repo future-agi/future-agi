@@ -27,7 +27,7 @@ const h = vi.hoisted(() => ({
     canDelete: true,
     isReadOnly: false,
   },
-  role: "admin",
+  role: "Admin",
 }));
 
 const WRITER = {
@@ -104,7 +104,7 @@ const openWidgetDeleteDialog = () => {
 
 beforeEach(() => {
   h.dashboardId = "dash-1";
-  h.role = "admin";
+  h.role = "Admin";
 });
 
 describe("DashboardDetailView — delete confirmation", () => {
@@ -717,7 +717,7 @@ describe("DashboardDetailView — create alert from widget", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     h.canEdit = { ...WRITER };
-    h.role = "admin";
+    h.role = "Admin";
     h.widgets = [latencyWidget];
     h.dashboardData = { id: "dash-1", name: "My Dash" };
   });
@@ -773,7 +773,7 @@ describe("DashboardDetailView — create alert from widget", () => {
 
   it("hides Create alert when the user lacks ADD_TASKS_ALERTS permission (viewer)", () => {
     h.canEdit = { ...VIEWER };
-    h.role = "viewer";
+    h.role = "Viewer";
     render(<DashboardDetailView />);
     expect(
       screen.queryByRole("button", { name: "Create alert" }),
