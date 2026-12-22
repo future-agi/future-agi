@@ -1303,14 +1303,14 @@ class EvaluationRunner:
                 all_examples.example_count += len(examples or [])
 
         except Exception as e:
-            logger.info(f"Error processing dataset {str(e)}")
+            logger.warning(f"Error processing dataset {str(e)}")
 
         finally:
             if embedding_manager is not None:
                 # Retrieval owns the vector client, not the caller's Django
                 # connections (which may be inside a request transaction).
                 try:
-                    embedding_manager.db_client.close()
+                    embedding_manager.close()
                 except Exception:
                     logger.exception("Error closing feedback vector client")
         return all_examples

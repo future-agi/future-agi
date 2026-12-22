@@ -6,6 +6,11 @@ from django.http import Http404
 from model_hub.models.dataset_versions import DatasetVersionItem
 from model_hub.models.develop_dataset import Column, Row
 from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
+from model_hub.services.dataset_share import (
+    access_view,
+    require_permission,
+    respond_to_refusal,
+)
 from model_hub.services.eval_group import filter_eval_templates_for_group_scope
 from model_hub.services.experiment_eval_pins import (
     prepare_experiment_eval,
@@ -25,6 +30,7 @@ from model_hub.utils.workspace_scope import (
 from tfc.utils.general_methods import GeneralMethods
 
 
+@respond_to_refusal
 def preview_evaluation(request):
     from model_hub.views.eval_runner import NativeEvaluationRunner
 
@@ -32,6 +38,7 @@ def preview_evaluation(request):
     data = request.validated_data["experiment_preview"]
     try:
         dataset = scoped_dataset_queryset(request).get(pk=data["dataset_id"])
+        require_permission(access_view(request, dataset), "run")
         organization = request_organization(request)
         workspace = request_workspace(request)
         workspace = native_workspace(

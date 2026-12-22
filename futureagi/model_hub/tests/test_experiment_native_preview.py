@@ -26,13 +26,13 @@ from model_hub.views.separate_evals import EvalPlayGroundAPIView
 pytestmark = pytest.mark.django_db
 
 
-def post(world, body):
+def post(world, body, *, user=None):
     request = APIRequestFactory().post(
         "/model-hub/eval-playground/", body, format="json"
     )
     request.organization = world["dataset"].organization
     request.workspace = world["dataset"].workspace
-    force_authenticate(request, user=world["created_by"])
+    force_authenticate(request, user=user or world["created_by"])
     return EvalPlayGroundAPIView.as_view()(request)
 
 
@@ -326,11 +326,11 @@ def test_preview_matches_native_row(
     if function:
         assert built == [{"limit": 1}, {"limit": 1}]
     else:
-        assert built[0]["model"] == "turing_flash"
+        assert built[0]["model"] == "turing_large"
         assert built[0]["pass_threshold"] == 0.4
-        assert built[0]["choices"] == ["Saved", "Other"]
-        assert built[0]["multi_choice"] is True
-    assert preview["model"] == native._charged_model() == "turing_flash"
+        assert built[0]["choices"] == ["Other", "Saved"]
+        assert built[0]["multi_choice"] is False
+    assert preview["model"] == native._charged_model() == "turing_large"
     if mode.startswith("unlogged"):
         assert logs == []
         assert preview["log_id"] is None
@@ -421,3 +421,55 @@ def test_preview_refuses_unavailable_references(prepared, transports, invalid):
         )
     assert transports[0] == transports[2] == transports[3] == []
     assert transports[4].call_count == 0
+
+
+@pytest.mark.parametrize("access_level", [None, "view", "none"])
+def test_preview_enforces_dataset_sharing_run_permission(
+    prepared, transports, access_level
+):
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.models.workspace import WorkspaceMembership
+    from model_hub.models.dataset_share import DatasetAccessRecord
+    from tfc.constants.levels import Level
+
+    w, _, _, _, _, _, body = prepared
+    organization = w["dataset"].organization
+    workspace = w["dataset"].workspace
+    member = User.objects.create_user(
+        email=f"member-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="member-test-password",
+        name="Workspace member",
+        organization=organization,
+    )
+    membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
+        user=member,
+        organization=organization,
+        defaults={"level": Level.MEMBER, "role": "Member", "is_active": True},
+    )
+    WorkspaceMembership.no_workspace_objects.update_or_create(
+        user=member,
+        workspace=workspace,
+        defaults={
+            "level": Level.WORKSPACE_MEMBER,
+            "role": "workspace_member",
+            "organization_membership": membership,
+            "is_active": True,
+        },
+    )
+    if access_level is not None:
+        DatasetAccessRecord.objects.create(
+            dataset=w["dataset"], workspace_level=access_level, grants=[]
+        )
+
+    response = post(w, body, user=member)
+    built, _, logs, events, check = transports
+    if access_level is None:
+        assert response.status_code == 200, response.data
+        assert len(logs) == len(events) == check.call_count == 1
+    else:
+        assert response.status_code == 403, response.data
+        assert response.data["code"] == "permission_denied"
+        assert response.data["missing_permission"] == "run"
+        assert built == logs == events == []
+        assert check.call_count == 0
