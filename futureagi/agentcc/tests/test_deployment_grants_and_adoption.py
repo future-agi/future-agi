@@ -263,3 +263,99 @@ def test_grant_cascade_on_parent_revoke_delete_and_workspace_deactivation(
         AgentccAPIKey._base_manager.get(pk=g3.api_key_id).status
         == AgentccAPIKey.REVOKED
     )
+
+
+@pytest.fixture
+def console_grants(gateway, signer):
+    """An Owner, and a function that makes an agent key with live grants."""
+    org, owner, workspace = _org()
+    _seed(org)
+    ee, _ = _ee(org, owner)
+
+    def make(*deployments):
+        parent_id = _mint(ee, workspace)["agent_key_id"]
+        adopted = _bearer(owner).post(
+            f"/agentcc/agent-keys/{parent_id}/adopt/", {}, format="json"
+        )
+        assert adopted.status_code == 200
+        made = []
+        for deployment in deployments:
+            response = ee.post(
+                f"/agentcc/agent-keys/{parent_id}/grants/",
+                {
+                    "deployment": deployment,
+                    "spend_cap_micros": 1_000_000,
+                    "ttl_seconds": 3600,
+                },
+                format="json",
+                HTTP_IDEMPOTENCY_KEY=_uuidv7(),
+                HTTP_X_HOST_ASSERTION=_assertion_for(signer, owner, org, workspace),
+            )
+            assert response.status_code == 201, response.json()
+            made.append(
+                AgentccDeploymentGrant.objects.select_related("api_key").get(
+                    pk=response.json()["result"]["grant_id"]
+                )
+            )
+        return AgentccAPIKey._base_manager.get(gateway_key_id=parent_id), made
+
+    return owner, make
+
+
+def _is_live(grant):
+    grant.refresh_from_db()
+    key = AgentccAPIKey._base_manager.get(pk=grant.api_key_id)
+    live = grant.revoked_at is None
+    # The row and its key always say the same.
+    assert (key.status == AgentccAPIKey.ACTIVE) is live
+    return live
+
+
+@pytest.mark.parametrize("action", ["revoke", "delete"])
+def test_console_revoke_or_delete_of_an_agent_key_ends_its_grants(
+    gateway, console_grants, django_capture_on_commit_callbacks, action
+):
+    owner, make = console_grants
+    parent, made = make("dep_one", "dep_two")
+    _, (other,) = make("dep_other")
+    gateway.revoked.clear()
+
+    url = f"/agentcc/api-keys/{parent.pk}/"
+    with django_capture_on_commit_callbacks(execute=True):
+        if action == "revoke":
+            response = _bearer(owner).post(f"{url}revoke/", {}, format="json")
+            assert response.status_code == 200, response.json()
+        else:
+            assert _bearer(owner).delete(url).status_code == 204
+
+    parent = AgentccAPIKey._base_manager.get(pk=parent.pk)
+    assert parent.status == AgentccAPIKey.REVOKED
+    assert parent.deleted is (action == "delete")
+    assert [_is_live(grant) for grant in made] == [False, False]
+    assert {grant.revoked_reason for grant in made} == {grants.REASON_PARENT_REVOKED}
+    # The gateway hears of the agent key and of each grant key.
+    assert sorted(gateway.revoked) == sorted(
+        [parent.gateway_key_id, *(grant.api_key.gateway_key_id for grant in made)]
+    )
+    # Another agent key's grant goes on.
+    assert _is_live(other)
+
+
+@pytest.mark.parametrize("action", ["revoke", "delete"])
+def test_console_revoke_or_delete_of_a_grant_key_ends_only_that_grant(
+    console_grants, action
+):
+    owner, make = console_grants
+    parent, (grant, sibling) = make("dep_one", "dep_two")
+
+    url = f"/agentcc/api-keys/{grant.api_key_id}/"
+    if action == "revoke":
+        assert _bearer(owner).post(f"{url}revoke/", {}).status_code == 200
+    else:
+        assert _bearer(owner).delete(url).status_code == 204
+
+    assert not _is_live(grant)
+    assert grant.revoked_reason == grants.REASON_KEY_REVOKED
+    assert _is_live(sibling)
+    parent.refresh_from_db()
+    assert parent.status == AgentccAPIKey.ACTIVE

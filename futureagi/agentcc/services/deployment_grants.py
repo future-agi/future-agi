@@ -23,8 +23,8 @@ Known limits:
 
 - A Django admin status edit, and any bulk ``QuerySet.update()`` of a key, a
   grant or a workspace, bypass the signals and the cascade in this module. The
-  key sync's loadable filter still keeps a dead parent's grant keys off the
-  gateway, but not a grant key edited directly. Callers that bulk-update call
+  key sync does not look at a grant key's parent, so the grants of a parent
+  revoked that way stay live until they expire. Callers that bulk-update call
   ``revoke_org_grants`` / ``revoke_workspace_grants`` themselves.
 - ``spend_cap_micros`` is optional: absent, it is the workspace's cap, and a
   larger value is lowered to that cap.

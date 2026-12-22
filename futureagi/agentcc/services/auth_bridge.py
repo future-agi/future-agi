@@ -677,9 +677,23 @@ def revoke_gateway_key_best_effort(gateway_key_id: str) -> bool:
     return revoked
 
 
+def _mark_revoked(api_key):
+    """Mark ``api_key`` revoked, and with it every live deployment grant made
+    from it. The grants' own keys go to the gateway when this commits."""
+    from agentcc.services import deployment_grants
+
+    with transaction.atomic():
+        # A grant's row before its key's row: the lock order of deployment_grants.
+        deployment_grants.lock_grant_of(api_key)
+        api_key.status = AgentccAPIKey.REVOKED
+        api_key.save(update_fields=["status", "updated_at"])
+        deployment_grants.key_revoked(api_key)
+
+
 def revoke_key(api_key):
     """
-    Revoke an API key on the Go gateway and mark it locally as revoked.
+    Revoke an API key on the Go gateway and mark it locally as revoked,
+    together with the deployment grants made from it.
 
     Django is always marked REVOKED (security-first). If the gateway is
     unreachable, ``gateway_failed`` is returned as True so the caller
@@ -711,8 +725,7 @@ def revoke_key(api_key):
     else:
         _clear_orphan_gateway_key(api_key.gateway_key_id)
 
-    api_key.status = AgentccAPIKey.REVOKED
-    api_key.save(update_fields=["status", "updated_at"])
+    _mark_revoked(api_key)
     return api_key, gateway_failed
 
 
@@ -1007,13 +1020,13 @@ def retire_key(api_key):
     A gateway that does not hold the key (404) or wrote a durable tombstone
     (503 ``key_not_held_tombstoned``, audited as not confirmed) counts as
     revoked; any other gateway error raises ``GatewayClientError`` and leaves
-    the key as it was.
+    the key as it was. The deployment grants made from the key are revoked too.
     """
     if api_key.gateway_key_id:
         _revoke_for_retirement(get_gateway_client(), api_key)
-    api_key.status = AgentccAPIKey.REVOKED
-    api_key.save(update_fields=["status", "updated_at"])
-    api_key.delete()
+    with transaction.atomic():
+        _mark_revoked(api_key)
+        api_key.delete()
     return api_key
 
 
