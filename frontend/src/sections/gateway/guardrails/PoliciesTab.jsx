@@ -30,6 +30,11 @@ import {
   useUpdateGuardrailPolicy,
   useDeleteGuardrailPolicy,
 } from "./hooks/useGuardrailPolicies";
+import {
+  GUARDRAILS_OFF_REASON,
+  NOT_ENFORCED_STATUS,
+} from "../utils/guardrailPipeline";
+import { useGuardrailsOff } from "./hooks/useGuardrailsOff";
 import PolicyDialog from "./PolicyDialog";
 import { DORMANT_POLICY_LABEL, isDormantPolicy } from "./policyStatus";
 
@@ -40,6 +45,7 @@ export default function PoliciesTab({ gatewayId }) {
     isError,
     refetch,
   } = useGuardrailPolicies();
+  const guardrailsOff = useGuardrailsOff(gatewayId);
   const update = useUpdateGuardrailPolicy();
   const remove = useDeleteGuardrailPolicy();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -82,7 +88,11 @@ export default function PoliciesTab({ gatewayId }) {
         is_active: !policy.is_active,
       });
       enqueueSnackbar(
-        policy.is_active ? "Policy deactivated" : "Policy activated",
+        policy.is_active
+          ? "Policy deactivated"
+          : guardrailsOff
+            ? "Policy saved active (not enforced while guardrails are off)"
+            : "Policy activated",
         { variant: "success" },
       );
       if (result?.gateway_synced === false)
@@ -156,7 +166,7 @@ export default function PoliciesTab({ gatewayId }) {
               <TableCell>Name</TableCell>
               <TableCell>Keys</TableCell>
               <TableCell>Mode</TableCell>
-              <TableCell>Active</TableCell>
+              <TableCell>{guardrailsOff ? "Status" : "Active"}</TableCell>
               <TableCell>Updated</TableCell>
               <TableCell align="right">Actions</TableCell>
             </TableRow>
@@ -195,18 +205,39 @@ export default function PoliciesTab({ gatewayId }) {
                   <Stack direction="row" alignItems="center" spacing={1}>
                     <Switch
                       size="small"
-                      aria-label={`Active ${policy.name}`}
+                      aria-label={
+                        guardrailsOff
+                          ? `Saved active ${policy.name}`
+                          : `Active ${policy.name}`
+                      }
                       checked={policy.is_active}
                       disabled={update.isPending}
                       onChange={() => toggle(policy)}
                     />
-                    {isDormantPolicy(policy) && (
-                      <StatusBadge
-                        status="not_running"
-                        label={DORMANT_POLICY_LABEL}
-                        role="neutral"
-                        data-testid={`guardrail-policy-dormant-${policy.id}`}
-                      />
+                    {guardrailsOff ? (
+                      policy.is_active && (
+                        <Box
+                          component="span"
+                          title={GUARDRAILS_OFF_REASON}
+                          sx={{ display: "inline-flex" }}
+                        >
+                          <StatusBadge
+                            status="not_enforced"
+                            label={NOT_ENFORCED_STATUS}
+                            role="neutral"
+                            data-testid={`guardrail-policy-not-enforced-${policy.id}`}
+                          />
+                        </Box>
+                      )
+                    ) : (
+                      isDormantPolicy(policy) && (
+                        <StatusBadge
+                          status="not_running"
+                          label={DORMANT_POLICY_LABEL}
+                          role="neutral"
+                          data-testid={`guardrail-policy-dormant-${policy.id}`}
+                        />
+                      )
                     )}
                   </Stack>
                 </TableCell>
