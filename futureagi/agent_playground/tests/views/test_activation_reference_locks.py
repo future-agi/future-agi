@@ -1,7 +1,8 @@
 """Concurrency tests proving activation holds reference graph locks."""
 
+import uuid
 from concurrent.futures import ThreadPoolExecutor
-from threading import Event
+from threading import Barrier, Event
 from unittest.mock import patch
 
 import pytest
@@ -260,3 +261,162 @@ def test_update_version_non_mapping_body_returns_400(
     )
     response = authenticated_client.patch(url, [], format="json")
     assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+
+def _make_ordered_subgraph_chain(organization, workspace, user, node_template):
+    """Create grandchild -> child where grandchild.pk < child.pk."""
+    low_id = uuid.UUID("00000000-0000-4000-8000-000000000001")
+    high_id = uuid.UUID("ffffffff-ffff-4fff-bfff-fffffffffff2")
+    grandchild = Graph.no_workspace_objects.create(
+        id=low_id,
+        name="Ordered Grandchild Graph",
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    grandchild_v1 = GraphVersion.no_workspace_objects.create(
+        graph=grandchild,
+        version_number=1,
+        status=GraphVersionStatus.ACTIVE,
+    )
+    Node.no_workspace_objects.create(
+        graph_version=grandchild_v1,
+        type=NodeType.ATOMIC,
+        name="Leaf",
+        node_template=node_template,
+    )
+
+    child = Graph.no_workspace_objects.create(
+        id=high_id,
+        name="Ordered Child Graph",
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    child_v1 = GraphVersion.no_workspace_objects.create(
+        graph=child,
+        version_number=1,
+        status=GraphVersionStatus.ACTIVE,
+    )
+    Node.no_workspace_objects.create(
+        graph_version=child_v1,
+        type=NodeType.SUBGRAPH,
+        name="NestedSubgraph",
+        ref_graph_version=grandchild_v1,
+    )
+    return child, child_v1, grandchild
+
+
+def test_create_active_version_locks_direct_and_nested_graphs_before_content_write(
+    authenticated_client,
+    organization,
+    workspace,
+    user,
+    graph,
+    node_template,
+):
+    from agent_playground.views import graph as graph_view_module
+
+    child, child_v1, grandchild = _make_ordered_subgraph_chain(
+        organization, workspace, user, node_template
+    )
+    assert grandchild.pk < child.pk
+
+    locks_before_content: dict[str, bool] = {}
+    locks_during_validate: dict[str, bool] = {}
+    orig_update_content = graph_view_module.update_version_content
+
+    def _spy_update_content(*args, **kwargs):
+        locks_before_content["owner"] = _is_graph_row_locked(graph.pk)
+        locks_before_content["child"] = _is_graph_row_locked(child.pk)
+        locks_before_content["grandchild"] = _is_graph_row_locked(grandchild.pk)
+        return orig_update_content(*args, **kwargs)
+
+    def _spy_validate(version):
+        locks_during_validate["owner"] = _is_graph_row_locked(graph.pk)
+        locks_during_validate["child"] = _is_graph_row_locked(child.pk)
+        locks_during_validate["grandchild"] = _is_graph_row_locked(grandchild.pk)
+        return validate_version_for_activation(version)
+
+    url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+    payload = {
+        "status": GraphVersionStatus.ACTIVE,
+        "nodes": [
+            {
+                "type": NodeType.SUBGRAPH,
+                "name": "DirectSubgraph",
+                "ref_graph_version_id": str(child_v1.id),
+            }
+        ],
+    }
+    with (
+        patch.object(
+            graph_view_module,
+            "update_version_content",
+            side_effect=_spy_update_content,
+        ),
+        patch.object(
+            dataset_bridge,
+            "validate_version_for_activation",
+            side_effect=_spy_validate,
+        ),
+    ):
+        response = authenticated_client.post(url, payload, format="json")
+
+    assert response.status_code == status.HTTP_201_CREATED
+    assert locks_before_content == {"owner": True, "child": True, "grandchild": True}
+    assert locks_during_validate == {"owner": True, "child": True, "grandchild": True}
+
+
+def test_create_active_version_does_not_deadlock_with_ascending_pk_locker(
+    authenticated_client,
+    organization,
+    workspace,
+    user,
+    graph,
+    node_template,
+):
+    child, child_v1, grandchild = _make_ordered_subgraph_chain(
+        organization, workspace, user, node_template
+    )
+    assert grandchild.pk < child.pk
+
+    start = Barrier(2)
+    stop = Event()
+
+    def _ascending_pk_locker() -> None:
+        try:
+            start.wait(timeout=10)
+            while not stop.is_set():
+                with transaction.atomic():
+                    list(
+                        Graph.no_workspace_objects.using("default")
+                        .filter(pk__in=[grandchild.pk, child.pk])
+                        .order_by("pk")
+                        .select_for_update()
+                        .values_list("pk", flat=True)
+                    )
+        finally:
+            connections.close_all()
+
+    url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+    payload = {
+        "status": GraphVersionStatus.ACTIVE,
+        "nodes": [
+            {
+                "type": NodeType.SUBGRAPH,
+                "name": "DirectSubgraph",
+                "ref_graph_version_id": str(child_v1.id),
+            }
+        ],
+    }
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        worker = pool.submit(_ascending_pk_locker)
+        start.wait(timeout=10)
+        try:
+            for _ in range(5):
+                response = authenticated_client.post(url, payload, format="json")
+                assert response.status_code == status.HTTP_201_CREATED
+        finally:
+            stop.set()
+            worker.result(timeout=10)

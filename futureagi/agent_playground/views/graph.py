@@ -535,6 +535,9 @@ class GraphViewSet(ModelViewSet):
                 if not serializer.is_valid():
                     return self._gm.bad_request(serializer.errors)
 
+                requested_status = serializer.validated_data.get(
+                    "status", GraphVersionStatus.DRAFT
+                )
                 reference_ids = {
                     node["ref_graph_version_id"]
                     for node in serializer.validated_data.get("nodes", [])
@@ -545,7 +548,11 @@ class GraphViewSet(ModelViewSet):
                     owner = self.get_object()
                     if owner.workspace_id != getattr(request.workspace, "pk", None):
                         raise Graph.DoesNotExist
-                    lock_reference_graphs(owner, reference_ids)
+                    lock_reference_graphs(
+                        owner,
+                        reference_ids,
+                        include_nested=(requested_status == GraphVersionStatus.ACTIVE),
+                    )
                 graph = self.get_object(for_update=True)
                 try:
                     base_version = resolve_base_version(
@@ -576,9 +583,6 @@ class GraphViewSet(ModelViewSet):
                 nodes_data = serializer.validated_data.get("nodes", [])
                 node_connections_data = serializer.validated_data.get(
                     "node_connections", []
-                )
-                requested_status = serializer.validated_data.get(
-                    "status", GraphVersionStatus.DRAFT
                 )
 
                 if (
