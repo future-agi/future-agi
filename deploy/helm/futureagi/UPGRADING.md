@@ -27,6 +27,11 @@ Kubernetes transition: storage, controllers and recovery procedures differ.
    Pin the chart digest and the target release's signing identity together. Retain
    the verification record beside the reviewed change, without credentials.
 
+### Opt-in proxy Secret (`global.proxy.existingSecret`) and separate collector admin Service (`fiCollector.service.separateAdminService`)
+
+- **`global.proxy.existingSecret`**: When using an authenticated corporate proxy, store `httpProxy` and/or `httpsProxy` in a Kubernetes Secret and set `global.proxy.existingSecret` so outbound workloads read them via `secretKeyRef` instead of plaintext pod env vars. Existing plaintext `global.proxy.httpProxy`/`httpsProxy` values continue to render (with a NOTES reminder when credentials are embedded).
+- **`fiCollector.service.separateAdminService`**: Defaults to `false` (port `9464` remains on the collector Service for existing `ClusterIP`, `helm test`, and ALB health-check setups). Set to `true` when exposing `fiCollector.service.type` as `LoadBalancer` or `NodePort` so the external Service publishes OTLP ports (`4317`/`4318`) only and port `9464` moves to an internal `ClusterIP` `<collector>-admin` Service.
+
 ### External GCS installs: `objectStorage.privateBucket` is now required
 
 Google Cloud Storage cannot apply per-prefix anonymous Deny policies on a

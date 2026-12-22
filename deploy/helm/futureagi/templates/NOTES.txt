@@ -256,3 +256,11 @@ NOTE     code-executor and the pods that call it read CODE_EXECUTOR_API_TOKEN fr
          {{ $v.secrets.existingSecret }}. Without that key they start, but every code eval is
          refused: add it (e.g. openssl rand -hex 32).
 {{- end }}
+{{- $proxy := $v.global.proxy | default dict -}}
+{{- if and (not $proxy.existingSecret) (or (contains "@" (toString ($proxy.httpProxy | default ""))) (contains "@" (toString ($proxy.httpsProxy | default "")))) }}
+
+NOTE     global.proxy.httpProxy or global.proxy.httpsProxy contains embedded credentials.
+         Store authenticated proxy URLs in a Kubernetes Secret (keys httpProxy and/or httpsProxy)
+         and set global.proxy.existingSecret so they are referenced via secretKeyRef instead of
+         plaintext pod environment variables.
+{{- end }}
