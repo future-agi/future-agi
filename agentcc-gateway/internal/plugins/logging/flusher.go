@@ -901,18 +901,41 @@ func splitChunksByBytes(chunks [][]TraceRecord, maxBytes int) [][]TraceRecord {
 	return bounded
 }
 
+// serializeBodies encodes the bodies that records still hold as structs, in
+// place, so that estimateRecordBytes sees their real size. The payload reuses
+// the bytes. A body the log entry will leave out stays as it is.
+func (f *LogFlusher) serializeBodies(records []TraceRecord) {
+	f.mu.Lock()
+	skip := make([]bool, len(records))
+	for i, rec := range records {
+		st := f.states[rec.RequestID]
+		skip[i] = st != nil && !st.opts.IncludeBodies
+	}
+	f.mu.Unlock()
+	for i := range records {
+		rec := &records[i]
+		if skip[i] {
+			continue
+		}
+		if rec.RequestBody != nil && len(rec.RequestBodyJSON) == 0 {
+			if raw, err := json.Marshal(rec.RequestBody); err == nil {
+				rec.RequestBodyJSON, rec.RequestBody = raw, nil
+			}
+		}
+		if rec.ResponseBody != nil && len(rec.ResponseBodyJSON) == 0 {
+			if raw, err := json.Marshal(rec.ResponseBody); err == nil {
+				rec.ResponseBodyJSON, rec.ResponseBody = raw, nil
+			}
+		}
+	}
+}
+
 // estimateRecordBytes is a cheap upper-bound guess of a record's encoded
 // size, used to keep each webhook POST under the batch byte caps.
 func estimateRecordBytes(rec TraceRecord) int {
 	size := 512 + len(rec.RequestID) + len(rec.Model) + len(rec.ResolvedModel) +
 		len(rec.Provider) + len(rec.ErrorMessage) + len(rec.RequestBodyJSON) +
 		len(rec.ResponseBodyJSON)
-	if len(rec.RequestBodyJSON) == 0 && rec.RequestBody != nil {
-		size += 4096
-	}
-	if len(rec.ResponseBodyJSON) == 0 && rec.ResponseBody != nil {
-		size += 4096
-	}
 	for k, vs := range rec.RequestHeaders {
 		size += len(k) + 8
 		for _, v := range vs {
@@ -944,6 +967,7 @@ func (f *LogFlusher) flush() {
 	if batchBytes <= 0 {
 		batchBytes = defaultMaxWebhookBatchBytes
 	}
+	f.serializeBodies(records)
 	chunks := splitRecordChunksBySize(records, batchSize, batchBytes)
 	chunks = splitChunksByBytes(chunks, maxFlushBatchBytes)
 	if len(chunks) == 0 {
@@ -1184,6 +1208,9 @@ func (f *LogFlusher) deliverLeft(ctx context.Context, records []TraceRecord) ([]
 		batchSize = f.maxBuffer
 	}
 	start := 0
+	if ctx.Err() == nil { // past the deadline nothing is sent: don't encode
+		f.serializeBodies(records)
+	}
 	for _, batch := range splitChunksByBytes(splitRecordChunks(records, batchSize), maxFlushBatchBytes) {
 		err := f.deliverBatch(ctx, batch)
 		if err == nil {
