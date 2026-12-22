@@ -2,6 +2,7 @@ from rest_framework import serializers
 
 from agentcc.models.session import AgentccSession
 from agentcc.services.session_activity import (
+    IDLE,
     closed_reason,
     effective_status,
     idle_timeout_seconds,
@@ -42,6 +43,14 @@ class AgentccSessionSerializer(serializers.ModelSerializer):
         if value not in valid:
             raise serializers.ValidationError(
                 f"status must be one of: {', '.join(valid)}"
+            )
+        if (
+            value == AgentccSession.ACTIVE
+            and self.instance is not None
+            and closed_reason(self.instance) == IDLE
+        ):
+            raise serializers.ValidationError(
+                "This session is idle. A new request with this session id opens it again."
             )
         return value
 

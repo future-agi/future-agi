@@ -235,6 +235,29 @@ class TestAgentccSessionActivity:
         stored = AgentccSession.no_workspace_objects.get(session_id="sess-old")
         assert stored.status == AgentccSession.ACTIVE
 
+    def test_setting_an_idle_session_active_is_refused(
+        self, auth_client, user, workspace
+    ):
+        session = _session(user, workspace, "sess-reopen")
+        _request(
+            user,
+            workspace,
+            "sess-reopen",
+            "req-reopen",
+            timezone.now() - timedelta(hours=3),
+        )
+
+        response = auth_client.patch(
+            f"/agentcc/sessions/{session.id}/",
+            {"status": AgentccSession.ACTIVE},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert "A new request with this session id opens it again" in str(
+            response.content
+        )
+
     def test_a_session_with_no_request_idles_from_its_creation(
         self, auth_client, user, workspace
     ):
