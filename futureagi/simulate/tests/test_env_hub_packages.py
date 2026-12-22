@@ -41,7 +41,7 @@ from accounts.tests.test_rbac_regressions import (
 from omega_hub.models import Publisher
 from omega_hub.services import blocklist
 from omega_hub.services.refs import semver_key
-from simulate.models import EnvHubEntry, EnvHubVersion
+from simulate.models import EnvHubEntry, EnvHubVersion, HostedHarnessJob
 from simulate.models.env_hub import (
     EnvHubAnswerExposure,
     EnvHubCertification,
@@ -50,7 +50,14 @@ from simulate.models.env_hub import (
     EnvHubVisibility,
 )
 from simulate.services import harness_releases
-from simulate.services.env_hub import packages as env_hub_packages
+from simulate.services.env_hub import (
+    certification as env_hub_certification,
+    packages as env_hub_packages,
+)
+from simulate.services.env_hub.certification import (
+    ENV_HUB_JOB_SCHEMA,
+    env_hub_job_of,
+)
 from simulate.services.env_hub.packages import (
     MAX_PACKAGE_FILES,
     MAX_PYTHON_WHEEL_UNPACKED_BYTES,
@@ -397,6 +404,24 @@ def mock_release_storage(monkeypatch: pytest.MonkeyPatch) -> dict[str, bytes]:
         lambda object_key, body: stored.__setitem__(object_key, body),
     )
     return stored
+
+
+@pytest.fixture
+def dispatch_spy(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    from simulate.temporal import client as temporal_client
+
+    started: list[tuple[str, str]] = []
+    lock = threading.Lock()
+
+    def _start(job_id: Any, base_url: Any, *_args: Any, **_kwargs: Any) -> str:
+        with lock:
+            started.append((str(job_id), str(base_url)))
+        return f"hosted-harness-{job_id}"
+
+    monkeypatch.setattr(
+        temporal_client, "start_hosted_harness_gateway_workflow", _start
+    )
+    return started
 
 
 @pytest.fixture
@@ -2019,6 +2044,7 @@ def test_duplicate_version_returns_202_then_409_without_second_upload(
 @override_settings(ENV_HUB_PRIVATE_PUBLISH=True)
 def test_concurrent_duplicate_submissions_yield_one_202_and_one_409(
     monkeypatch: pytest.MonkeyPatch,
+    dispatch_spy: list[tuple[str, str]],
 ) -> None:
     organization = Organization.objects.create(
         name=f"ConcurrentOrg-{uuid.uuid4().hex[:8]}",
@@ -2101,3 +2127,175 @@ def test_concurrent_duplicate_submissions_yield_one_202_and_one_409(
         ).count()
         == 1
     )
+    assert len(dispatch_spy) == 1
+
+
+# --- 16. Post-commit certification job dispatch -----------------------------------------------
+
+
+@pytest.mark.django_db
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL="https://platform.test.futureagi.com",
+)
+def test_submission_queues_and_dispatches_certification_job_on_commit(
+    org_and_workspace: tuple[Organization, Workspace],
+    mock_release_storage: dict[str, bytes],
+    dispatch_spy: list[tuple[str, str]],
+    django_capture_on_commit_callbacks,
+) -> None:
+    organization, workspace = org_and_workspace
+    _create_org_publisher(organization, handle="acme")
+    client = _admin_client(organization, workspace)
+    archive = _pack_with_lock(_python_wheel_files(version="1.0.0"))
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = client.post(
+            SUBMISSIONS_URL,
+            {"file": _upload_file(archive)},
+            format="multipart",
+        )
+        assert response.status_code == 202, response.json()
+        assert HostedHarnessJob.no_workspace_objects.count() == 0
+        assert dispatch_spy == []
+
+    version = EnvHubVersion.no_workspace_objects.select_related(
+        "certification_job"
+    ).get(id=response.json()["id"])
+    assert version.certification_status == EnvHubCertification.CERTIFYING.value
+    assert version.certification_job_id is not None
+
+    job = HostedHarnessJob.no_workspace_objects.get(id=version.certification_job_id)
+    env_hub_meta = env_hub_job_of(job)
+    assert env_hub_meta is not None
+    assert job.payload["metadata"]["env_hub_job"] == env_hub_meta
+    assert env_hub_meta["schema_version"] == ENV_HUB_JOB_SCHEMA
+    assert env_hub_meta["version_id"] == str(version.id)
+    assert env_hub_meta["object_key"] == version.object_key
+    assert env_hub_meta["callback_base_url"] == "https://platform.test.futureagi.com"
+    assert dispatch_spy == [(str(job.id), "https://platform.test.futureagi.com")]
+
+
+@pytest.mark.django_db
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL="https://platform.test.futureagi.com",
+)
+def test_submission_rollback_on_archive_upload_failure_skips_certification_dispatch(
+    org_and_workspace: tuple[Organization, Workspace],
+    dispatch_spy: list[tuple[str, str]],
+    django_capture_on_commit_callbacks,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    organization, workspace = org_and_workspace
+    _create_org_publisher(organization, handle="acme")
+    client = _admin_client(organization, workspace)
+    archive = _pack_with_lock(_python_wheel_files(version="1.0.0"))
+
+    def _fail_upload(_object_key: str, _body: bytes) -> None:
+        raise RuntimeError("object storage unavailable")
+
+    monkeypatch.setattr(harness_releases, "upload_release_archive", _fail_upload)
+
+    with (
+        patch.object(
+            env_hub_certification,
+            "dispatch_certification_on_commit",
+            wraps=env_hub_certification.dispatch_certification_on_commit,
+        ) as on_commit_spy,
+        patch.object(
+            env_hub_certification,
+            "start_certification_job",
+            wraps=env_hub_certification.start_certification_job,
+        ) as start_spy,
+    ):
+        with django_capture_on_commit_callbacks(execute=True):
+            with pytest.raises(RuntimeError, match="object storage unavailable"):
+                client.post(
+                    SUBMISSIONS_URL,
+                    {"file": _upload_file(archive)},
+                    format="multipart",
+                )
+
+    assert on_commit_spy.call_count == 0
+    assert start_spy.call_count == 0
+    assert dispatch_spy == []
+    assert EnvHubVersion.no_workspace_objects.count() == 0
+    assert HostedHarnessJob.no_workspace_objects.count() == 0
+
+
+@pytest.mark.django_db
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL="https://platform.test.futureagi.com",
+)
+def test_submission_under_publisher_contention_returns_202_and_stays_pending(
+    org_and_workspace: tuple[Organization, Workspace],
+    mock_release_storage: dict[str, bytes],
+    dispatch_spy: list[tuple[str, str]],
+    django_capture_on_commit_callbacks,
+) -> None:
+    organization, workspace = org_and_workspace
+    _create_org_publisher(organization, handle="acme")
+    client = _admin_client(organization, workspace)
+    first_archive = _pack_with_lock(_python_wheel_files(version="1.0.0"))
+    second_archive = _pack_with_lock(_python_wheel_files(version="1.1.0"))
+
+    with django_capture_on_commit_callbacks(execute=True):
+        first_response = client.post(
+            SUBMISSIONS_URL,
+            {"file": _upload_file(first_archive)},
+            format="multipart",
+        )
+    assert first_response.status_code == 202, first_response.json()
+    first_version = EnvHubVersion.no_workspace_objects.get(
+        id=first_response.json()["id"]
+    )
+    assert first_version.certification_status == EnvHubCertification.CERTIFYING.value
+    assert first_version.certification_job_id is not None
+    assert len(dispatch_spy) == 1
+
+    with django_capture_on_commit_callbacks(execute=True):
+        second_response = client.post(
+            SUBMISSIONS_URL,
+            {"file": _upload_file(second_archive)},
+            format="multipart",
+        )
+    assert second_response.status_code == 202, second_response.json()
+    second_version = EnvHubVersion.no_workspace_objects.get(
+        id=second_response.json()["id"]
+    )
+    assert second_version.certification_status == EnvHubCertification.PENDING.value
+    assert second_version.certification_job_id is None
+    assert HostedHarnessJob.no_workspace_objects.count() == 1
+    assert len(dispatch_spy) == 1
+
+
+@pytest.mark.django_db
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL="",
+)
+def test_submission_with_unset_public_base_url_returns_202_and_stays_pending(
+    org_and_workspace: tuple[Organization, Workspace],
+    mock_release_storage: dict[str, bytes],
+    dispatch_spy: list[tuple[str, str]],
+    django_capture_on_commit_callbacks,
+) -> None:
+    organization, workspace = org_and_workspace
+    _create_org_publisher(organization, handle="acme")
+    client = _admin_client(organization, workspace)
+    archive = _pack_with_lock(_python_wheel_files(version="1.0.0"))
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = client.post(
+            SUBMISSIONS_URL,
+            {"file": _upload_file(archive)},
+            format="multipart",
+        )
+    assert response.status_code == 202, response.json()
+    version = EnvHubVersion.no_workspace_objects.get(id=response.json()["id"])
+    assert version.certification_status == EnvHubCertification.PENDING.value
+    assert version.certification_job_id is None
+    assert HostedHarnessJob.no_workspace_objects.count() == 0
+    assert dispatch_spy == []
