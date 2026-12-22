@@ -1593,12 +1593,19 @@ When you upgrade from an earlier release, note these changes:
 
 - **UI and LLM gateway default to `127.0.0.1`.** Standalone, Distributed and
   `docker-compose.frontend.yml` now default `FI_UI_BIND` and `FI_GATEWAY_BIND`
-  to `127.0.0.1` instead of `0.0.0.0`. Existing remote installs reached from
-  another host directly on `:3000` or `:8090` will get connection refused after
-  upgrading (`./bin/update` or `git pull && ./bin/install`) unless `.env` sets
-  `FI_UI_BIND=0.0.0.0` (and `FI_GATEWAY_BIND=0.0.0.0` if remote callers use
-  the gateway on `:8090`) followed by `docker compose up -d`, or a reverse
-  proxy on the host forwards to `127.0.0.1`.
+  to `127.0.0.1` instead of `0.0.0.0`. An upgraded install keeps what it had:
+  when the UI or gateway container publishes its port on every interface and
+  `.env` (or `deploy/.env.production`) does not set the variable, a manual
+  `./bin/update apply` and `./bin/install` write `FI_UI_BIND=0.0.0.0` and/or
+  `FI_GATEWAY_BIND=0.0.0.0` and say so. Set them to `127.0.0.1` afterwards to
+  keep the UI and gateway to the host. Fresh installs, and upgrades that run
+  without those tools (a plain `git pull && docker compose up -d`, an
+  automatic update, or after `docker compose down` removed the containers),
+  get `127.0.0.1`: remote
+  browsers and clients on `:3000` or `:8090` then get connection refused until
+  `.env` sets `FI_UI_BIND=0.0.0.0` (and `FI_GATEWAY_BIND=0.0.0.0` if remote
+  callers use the gateway on `:8090`) followed by `docker compose up -d`, or a
+  reverse proxy on the host forwards to `127.0.0.1`.
 - An install with telemetry turned off sends nothing, no registration
   included. Earlier releases still sent one registration, without email
   addresses.
@@ -1624,9 +1631,12 @@ When you upgrade from an earlier release, note these changes:
   `fa-code-executor` AppArmor profile. `./bin/install` loads it automatically,
   but existing Standalone installs that update via `./bin/update` do not run
   the installer's profile step, so Docker cannot start `code-executor` until
-  the profile is loaded on the host. Run `sudo bash bin/lib/sandbox-profile.sh`
-  to load it, or set `CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed`
-  (or `unconfined`) in `.env`; see
+  the profile is loaded on the host. `./bin/update check` and `apply` refuse
+  the update while the host has not loaded it, so the running release keeps
+  serving code evals. Run `sudo bash bin/lib/sandbox-profile.sh --no-recreate`
+  to load it (`--no-recreate` leaves the running code-executor to the update),
+  or set `CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed`
+  (or `unconfined`) in `.env`, then check again; see
   [Code evals and the sandbox](#code-evals-and-the-sandbox).
 
 On Helm: `helm upgrade futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z --namespace futureagi -f my-values.yaml --timeout 20m`,
@@ -1674,15 +1684,19 @@ S3 storage (`STORAGE_BACKEND=s3` or `gcs`) need nothing.
 Until it runs, object storage stays off and the rest of the app keeps running:
 uploads fail, and the app container's health check, which also probes object
 storage on `:9005`, fails, so Docker reports the container unhealthy once the
-check's start period ends. `./bin/update` never runs the migration. A manual
-`./bin/update apply` does not react to that health state: it leaves the
-release running with object storage off, and you run the script yourself, as
-below. An automatic update (enrolled with `./bin/update setup --mode apply`)
-waits for every container to report healthy, which the app container does not
-while object storage is off, so the update fails its readiness check and the
-updater restores the backup it took and starts the release you came from
-again ([When the new version fails: automatic
-restore](deploy/update/README.md#when-the-new-version-fails-automatic-restore)).
+check's start period ends. `./bin/update` never runs the migration, but a
+manual `./bin/update apply` checks for it before it restarts anything: while
+the `app-data` volume still holds MinIO's files (or a migration that stopped
+part way), it stops, puts the version keys in `.env` back, keeps the release
+you came from running with your files, and prints the command below. Run the
+script, then `./bin/update apply` again. `./bin/install` and a plain
+`docker compose up -d` do not check: they start this release with object
+storage off until you run the script. An automatic update (enrolled with
+`./bin/update setup --mode apply`) waits for every container to report
+healthy, which the app container does not while object storage is off, so
+the update fails its readiness check and the updater restores the backup it
+took and starts the release you came from again ([When the new version
+fails: automatic restore](deploy/update/README.md#when-the-new-version-fails-automatic-restore)).
 With automatic updates on, run the script for this release and then
 `./bin/update apply` by hand. The container's log shows
 
