@@ -234287,6 +234287,17 @@
                 },
                 "config": {
                     "$ref": "#/definitions/PromptConfig"
+                },
+                "scope": {
+                    "title": "Scope",
+                    "description": "Rows to re-run on save: every row, only rows whose inputs or execution settings changed since their output was generated, or only rows whose output failed.",
+                    "type": "string",
+                    "enum": [
+                        "all",
+                        "changed",
+                        "failed"
+                    ],
+                    "default": "all"
                 }
             }
         },
@@ -293368,6 +293379,11 @@
                     "type": "boolean",
                     "readOnly": true
                 },
+                "github_app_configured": {
+                    "title": "Github app configured",
+                    "type": "boolean",
+                    "readOnly": true
+                },
                 "hosted_runner_ready": {
                     "title": "Hosted runner ready",
                     "type": "boolean",
@@ -295444,6 +295460,12 @@
                 "reason": {
                     "title": "Reason",
                     "type": "string"
+                },
+                "simulated": {
+                    "title": "Simulated",
+                    "description": "True when this case came from a simulated conversation rather than production traffic.",
+                    "type": "boolean",
+                    "default": false
                 },
                 "source_available": {
                     "title": "Source available",
@@ -320760,6 +320782,12 @@
                 "reason": {
                     "title": "Reason",
                     "type": "string"
+                },
+                "simulated": {
+                    "title": "Simulated",
+                    "description": "True when this case came from a simulated conversation rather than production traffic.",
+                    "type": "boolean",
+                    "default": false
                 },
                 "source_available": {
                     "title": "Source available",
@@ -367896,6 +367924,12 @@
                     "type": "string",
                     "minLength": 1
                 },
+                "voice_provider": {
+                    "title": "Voice provider",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "error": {
                     "$ref": "#/definitions/ErrorName"
                 },
@@ -368853,6 +368887,12 @@
                     "title": "Representative total",
                     "type": "integer",
                     "default": 0
+                },
+                "voice_provider": {
+                    "title": "Voice provider",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             }
         },

@@ -20817,12 +20817,26 @@ export interface DatasetDeleteApi {
   dataset_ids: string[];
 }
 
+/**
+ * Rows to re-run on save: every row, only rows whose inputs or execution settings changed since their output was generated, or only rows whose output failed.
+ */
+export type EditRunPromptColumnApiScope =
+  (typeof EditRunPromptColumnApiScope)[keyof typeof EditRunPromptColumnApiScope];
+
+export const EditRunPromptColumnApiScope = {
+  all: "all",
+  changed: "changed",
+  failed: "failed",
+} as const;
+
 export interface EditRunPromptColumnApi {
   dataset_id: string;
   column_id: string;
   /** @minLength 1 */
   name?: string;
   config?: PromptConfigApi;
+  /** Rows to re-run on save: every row, only rows whose inputs or execution settings changed since their output was generated, or only rows whose output failed. */
+  scope?: EditRunPromptColumnApiScope;
 }
 
 export interface DatasetCellDataRequestApi {
@@ -43940,6 +43954,7 @@ export interface HostedRunnerBlockerApi {
 
 export interface AgentConnectAvailabilityResponseApi {
   readonly reading_enabled?: boolean;
+  readonly github_app_configured?: boolean;
   readonly hosted_runner_ready?: boolean;
   readonly hosted_runner_blockers?: readonly HostedRunnerBlockerApi[];
 }
@@ -44911,6 +44926,8 @@ export interface EvidenceImportCaseApi {
   name: string;
   status: EvidenceImportCaseApiStatus;
   reason: string;
+  /** True when this case came from a simulated conversation rather than production traffic. */
+  simulated?: boolean;
   /** False once Observe or the dataset no longer holds the source: its provenance is unavailable, though what became of the case stands. Always true for a transcript, whose text is stored. */
   source_available: boolean;
   /** The drafted scenario's key, once drafted. */
@@ -55199,6 +55216,8 @@ export interface EvidenceImportCaseDetailApi {
   name: string;
   status: EvidenceImportCaseDetailApiStatus;
   reason: string;
+  /** True when this case came from a simulated conversation rather than production traffic. */
+  simulated?: boolean;
   /** False once Observe or the dataset no longer holds the source: its provenance is unavailable, though what became of the case stands. Always true for a transcript, whose text is stored. */
   source_available: boolean;
   /** The drafted scenario's key, once drafted. */
@@ -75438,6 +75457,8 @@ export interface FeedListRowApi {
   source: string;
   /** @minLength 1 */
   modality: string;
+  /** @minLength 1 */
+  voice_provider?: string;
   error: ErrorNameApi;
   /** @minLength 1 */
   status: string;
@@ -75740,6 +75761,8 @@ export interface OverviewResponseApi {
   pattern_summary: PatternSummaryApi;
   representative_traces: RepresentativeTraceApi[];
   representative_total?: number;
+  /** @minLength 1 */
+  voice_provider?: string;
 }
 
 export interface OverviewApiResponseApi {
