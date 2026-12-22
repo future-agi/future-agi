@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
+from model_hub.utils.workspace_scope import request_organization
 from simulate.models import AgentDefinition, AgentVersion
 from simulate.serializers.requests.agent_version import (
     AgentVersionChangeRequestSerializer,
@@ -65,8 +66,7 @@ class _AgentVersionView(APIView):
         agents = limit_without_workspace(AgentDefinition.objects.all(), request)
         agent = agents.filter(
             id=agent_id,
-            organization=getattr(request, "organization", None)
-            or request.user.organization,
+            organization=request_organization(request),
             deleted=False,
         ).first()
         if agent is None:

@@ -49,9 +49,9 @@ def lock_current_user(user):
 def accept_pending_invites(user):
     """Accept every unexpired pending invite for this user.
 
-    Signing in, finishing 2FA or a passkey, or loading orgs in an
-    already-open session is the existing user's accept. A first
-    membership in another org stays inactive until this runs.
+    Only runs when a caller explicitly opts in (``accept_invites=True``).
+    Default token issuance leaves pending invites untouched so existing
+    users explicitly accept via the invite-accept link.
     """
     from accounts.models.organization_invite import OrganizationInvite
 
@@ -148,7 +148,7 @@ def _mint(
 def issue_tokens(
     user,
     *,
-    accept_invites=True,
+    accept_invites=False,
     access_cache_seconds=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
     refresh_cache_seconds=REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
     interactive=False,

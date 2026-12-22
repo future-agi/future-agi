@@ -67,10 +67,12 @@ export default function PoliciesTab({ gatewayId }) {
   useEffect(() => {
     const id = searchParams.get("policy");
     if (id && !isLoading && policies.length) {
-      const selected = visible.find((policy) => String(policy.id) === id);
+      const selected = policies.find(
+        (policy) => String(policy.id) === id && !policy.name?.startsWith("__"),
+      );
       if (selected) setEditing(selected);
     }
-  }, [searchParams, isLoading, policies, visible]);
+  }, [searchParams, isLoading, policies]);
 
   const close = () => {
     setEditing(null);

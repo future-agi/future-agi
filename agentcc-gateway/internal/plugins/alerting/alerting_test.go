@@ -10,6 +10,7 @@ import (
 	alertpkg "github.com/futureagi/agentcc-gateway/internal/alerting"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 type captureChannel struct {
@@ -189,5 +190,34 @@ func TestPlugin_RespectsCooldown(t *testing.T) {
 	alerts := ch.Alerts()
 	if len(alerts) != 1 {
 		t.Fatalf("expected 1 alert (cooldown should block second), got %d", len(alerts))
+	}
+}
+
+// An org rule with a window the gateway cannot use does not run: it neither
+// panics nor counts over some other window. The org's other rules still run.
+func TestPlugin_OrgRuleWithAnUnusableWindowDoesNotRun(t *testing.T) {
+	rule := func(name, window string) *tenant.AlertRuleConfig {
+		return &tenant.AlertRuleConfig{Name: name, Metric: "request_count", Condition: ">=", Threshold: 1, Window: window}
+	}
+	cfg := &tenant.AlertingConfig{Enabled: true, Rules: []*tenant.AlertRuleConfig{
+		rule("1ns", "1ns"),
+		rule("59ns", "59ns"),
+		rule("999ms", "999ms"),
+		rule("zero", "0s"),
+		rule("negative", "-5m"),
+		rule("not a duration", "five minutes"),
+		rule("unset", ""),
+		rule("5m", "5m"),
+	}}
+	store := tenant.NewStore()
+	store.Set("org-a", &tenant.OrgConfig{Alerting: cfg})
+	p := New(nil, false, store, nil)
+
+	rc := newTestRC()
+	rc.Metadata[tenant.MetadataKeyOrgID] = "org-a"
+	p.ProcessResponse(context.Background(), rc)
+
+	if got := p.getOrgManager("org-a", cfg).RuleCount(); got != 2 {
+		t.Fatalf("%d rules run, want 2 (unset and 5m)", got)
 	}
 }

@@ -80,6 +80,9 @@ OTHER_GROUP = "Other"
 TAG_GROUPS = {tag.value for tag in RequestLogTag}
 # Caller-set tags are unbounded; grouped usage keeps the busiest series.
 MAX_USAGE_TAG_GROUPS = 10
+# Logged model names are not a fixed set either; the limit is higher because API
+# callers read them per model.
+MAX_USAGE_MODEL_GROUPS = 50
 USAGE_SUMMED_FIELDS = (
     "request_count",
     "priced_request_count",
@@ -222,17 +225,16 @@ def _folds_into_other(name):
 
 
 def _fold_small_usage_groups(rows, group_by):
-    """Keep the MAX_USAGE_TAG_GROUPS busiest groups; sum the rest per bucket."""
+    """Keep the busiest groups of the dimension; sum the rest per bucket."""
+    limit = MAX_USAGE_TAG_GROUPS if group_by in TAG_GROUPS else MAX_USAGE_MODEL_GROUPS
     totals = defaultdict(int)
     for row in rows:
         totals[row[group_by]] += row["request_count"]
-    if len(totals) <= MAX_USAGE_TAG_GROUPS:
+    if len(totals) <= limit:
         return rows
 
     ranked = sorted(totals, key=totals.get, reverse=True)
-    kept = set(
-        [name for name in ranked if not _folds_into_other(name)][:MAX_USAGE_TAG_GROUPS]
-    )
+    kept = set([name for name in ranked if not _folds_into_other(name)][:limit])
     folded, other = [], {}
     for row in rows:
         if row[group_by] in kept:
@@ -598,6 +600,7 @@ def get_usage_timeseries(
     ``metric_buckets`` holds the counters of requests whose log is not stored
     (Gateway log storage off); they add to the same buckets.
     """
+    _check_chart_window(period_start, period_end, granularity)
     TruncClass = get_trunc_class(granularity)
 
     filtered_qs = queryset.filter(
@@ -649,7 +652,7 @@ def get_usage_timeseries(
         ),
         group_by,
     )
-    if group_by in TAG_GROUPS:
+    if group_by is not None:
         rows = _fold_small_usage_groups(rows, group_by)
 
     # Format decimal values
@@ -845,6 +848,7 @@ def get_cost_breakdown(queryset, period_start, period_end, group_by="model", top
 
 def get_latency_stats(queryset, period_start, period_end, granularity, group_by=None):
     """Return latency stats with percentiles and timeseries."""
+    _check_chart_window(period_start, period_end, granularity)
     TruncClass = get_trunc_class(granularity)
 
     filtered_qs = queryset.filter(
@@ -947,6 +951,7 @@ def get_error_breakdown(
     top_n=10,
 ):
     """Return error analysis with breakdown and timeseries."""
+    _check_chart_window(period_start, period_end, granularity)
     TruncClass = get_trunc_class(granularity)
 
     allowed_groups = {"status_code", "model", "provider", "error_message", *TAG_GROUPS}
@@ -1338,6 +1343,7 @@ def get_guardrail_trends(queryset, start, end, granularity="hour"):
     """Time-bucketed guardrail trigger counts."""
     if granularity not in ALLOWED_GRANULARITIES:
         granularity = "hour"
+    _check_chart_window(start, end, granularity)
     trunc_cls = get_trunc_class(granularity)
 
     qs = queryset.filter(
@@ -1468,6 +1474,17 @@ def _volume_bucket_count(period_start, period_end, granularity, zone):
     return int((period_end - period_start) / delta) + 1
 
 
+def _check_chart_window(period_start, period_end, granularity, zone=UTC):
+    """Refuse a window whose filled series would pass MAX_CHART_BUCKETS."""
+    buckets = _volume_bucket_count(period_start, period_end, granularity, zone)
+    if buckets > MAX_CHART_BUCKETS:
+        raise ChartWindowTooLarge(
+            f"This window has {buckets:,} {granularity} buckets; a chart takes "
+            f"at most {MAX_CHART_BUCKETS:,}. Choose a shorter window or a "
+            "larger bucket size."
+        )
+
+
 def _iter_volume_buckets(period_start, period_end, granularity, zone):
     if granularity in CALENDAR_GRANULARITIES:
         current_date = _calendar_bucket_date(period_start, granularity, zone)
@@ -1489,13 +1506,7 @@ def get_request_volume(queryset, period_start, period_end, granularity, zone=UTC
     """Requests, errors and refusals per time bucket over ``queryset``."""
     if granularity not in ALLOWED_GRANULARITIES:
         raise InvalidGranularity(f"Unsupported granularity: {granularity}")
-    buckets = _volume_bucket_count(period_start, period_end, granularity, zone)
-    if buckets > MAX_CHART_BUCKETS:
-        raise ChartWindowTooLarge(
-            f"This window has {buckets:,} {granularity} buckets; a chart takes "
-            f"at most {MAX_CHART_BUCKETS:,}. Choose a shorter window or a "
-            "larger bucket size."
-        )
+    _check_chart_window(period_start, period_end, granularity, zone)
 
     trunc_cls = TRUNC_MAP[granularity]
     trunc_expr = (

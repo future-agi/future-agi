@@ -423,7 +423,11 @@ class TestReadySessionsSafety:
         self, trainer, ready, provider, settings, user, workspace
     ):
         fake_request = SimpleNamespace(
-            user=user, workspace=workspace, auth=None, META={}
+            user=user,
+            organization=workspace.organization,
+            workspace=workspace,
+            auth=None,
+            META={},
         )
         # Not withheld: visible even with no live sessions.
         found = rl_ready.ready_access_release(fake_request, ready.id)
