@@ -24,6 +24,7 @@ from datetime import timedelta
 import pytest
 from django.core.cache import cache
 from django.db.models import Count
+from django.utils import timezone
 
 from tracer.services.topics import map_read
 from tracer.tests import test_topics_map_1_read as maps
@@ -636,11 +637,17 @@ def test_a_lapsed_read_past_the_cap_is_served_and_asks_again(
 
 
 # ─── Redis: a build drops the one it replaces ────────────────────────────────
-def test_storing_a_build_drops_the_one_it_replaces(live_project, no_map_lobes):
+def test_storing_a_build_drops_the_one_it_replaces(
+    live_project, no_map_lobes, monkeypatch
+):
     refunds = topic(live_project, "Refund status")
     maps.layout(live_project, "want")
     maps.group(live_project, "want", refunds, 6, prefix="r")
     later = NOW + timedelta(hours=1)
+    shortened = []
+    monkeypatch.setattr(
+        map_read, "_keep_only", lambda key, ttl: shortened.append((key, ttl))
+    )
 
     def read(end):
         map_read.map_model(
@@ -665,10 +672,16 @@ def test_storing_a_build_drops_the_one_it_replaces(live_project, no_map_lobes):
     assert cache.get(second) is not None
     assert cache.get(first) is None
     assert cache.get(f"{first}:{map_read.FRESH_STAMP}") is None
-    # A past window's build replaces nothing.
+    assert shortened == []
+    # A past window's build replaces nothing, and is kept only while fresh.
     assert read(NOW) == first
     assert cache.get(first) is not None
     assert cache.get(second) is not None
+    assert shortened == [(first, map_read.CACHE_SECONDS)]
+    # So is a build of a window that is still to come.
+    ahead = read(timezone.now() + timedelta(days=3))
+    assert cache.get(second) is not None
+    assert shortened[1:] == [(ahead, map_read.CACHE_SECONDS)]
     # An edit within the hour: the build from before it is dropped.
     refunds.name = "Refunds and returns"
     refunds.save()
@@ -676,6 +689,13 @@ def test_storing_a_build_drops_the_one_it_replaces(live_project, no_map_lobes):
     assert third != second
     assert cache.get(third) is not None
     assert cache.get(second) is None
+    assert len(shortened) == 2
+
+
+def test_a_build_kept_only_while_fresh_lapses_with_its_stamp():
+    cache.set("a-build", {"n": 1}, timeout=map_read.KEPT_S)
+    map_read._keep_only("a-build", 0)
+    assert cache.get("a-build") is None
 
 
 # ─── Count scoping: the dots are the counted units ───────────────────────────

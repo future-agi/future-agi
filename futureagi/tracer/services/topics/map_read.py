@@ -147,6 +147,9 @@ REBUILD_THREADS = 2
 # Per project and grouping: the key of the newest build kept, so storing the
 # build that replaces it drops it (``_supersede``).
 LATEST_BUILD = "topics-map-latest"
+# The hub's window ends on the next whole hour (by the reader's clock): a
+# build of an hour further ahead than this is never the newest.
+AHEAD_MAX = timedelta(hours=2)
 # The built-in groupings the hub can map, then the map's own.
 MAPPED_LENSES = ("want", "short", "feel")
 MAP_ONLY_LENS = "did"
@@ -1563,7 +1566,8 @@ def _hour_build(
             # Kept for KEPT_S, fresh for ttl (its stamp): one copy serves both.
             cache.set(key, result, timeout=60 if sorting else KEPT_S)
             _mark_fresh(key, ttl)
-            _supersede(project, lens, key, end)
+            if not _supersede(project, lens, key, end):
+                _keep_only(key, ttl)
             if warm and not sorting:
                 _note_warm_build(key, read)
         else:
@@ -1596,26 +1600,40 @@ def _drop_build(key: str) -> None:
         logger.warning("topics_map_build_undropped", exc_info=True)
 
 
-def _supersede(project, lens: str, key: str, end) -> None:
+def _supersede(project, lens: str, key: str, end) -> bool:
     """Notes ``key`` as the grouping's newest build kept and drops the one
     it replaces: the build of an earlier hour, or of the same hour before
     an edit, a decided suggestion or a new layout (another key). So the
     builds kept for KEPT_S stay about one per project and grouping, not one
-    per hour and edit. A build of an earlier hour than the newest (a read
-    of a past window) replaces nothing and lapses on its own. Two builds
-    stored at once may leave one undropped; it lapses too."""
+    per hour and edit. False for a build that is not the newest: of an
+    earlier hour (a read of a past window), or of one still to come
+    (AHEAD_MAX), which must not stand in the way of the hub's own. It
+    replaces nothing and is kept only while it is fresh (``_keep_only``).
+    Two builds stored at once may leave one undropped; it lapses on its
+    own."""
+    if end > timezone.now() + AHEAD_MAX:
+        return False
     latest = f"{LATEST_BUILD}:{project.id}:{lens}"
     hour = end.strftime("%Y-%m-%dT%H")
     try:
         last = cache.get(latest)
         if isinstance(last, dict) and str(last.get("hour") or "") > hour:
-            return
+            return False
         cache.set(latest, {"key": key, "hour": hour}, timeout=KEPT_S)
         if isinstance(last, dict) and last.get("key") and last["key"] != key:
             old = str(last["key"])
             cache.delete_many([old, f"{old}:{FRESH_STAMP}", f"{old}:{WARM_STAMP}"])
     except Exception:  # noqa: BLE001 - the build it replaces lapses on its own
         logger.warning("topics_map_superseded_undropped", exc_info=True)
+    return True
+
+
+def _keep_only(key: str, ttl: int) -> None:
+    """Keeps the build of ``key`` for ``ttl`` seconds only."""
+    try:
+        cache.touch(key, ttl)
+    except Exception:  # noqa: BLE001 - it lapses after KEPT_S instead
+        logger.warning("topics_map_build_unshortened", exc_info=True)
 
 
 def _revalidate(project, config, lens, unit, layout, end, key: str) -> None:
