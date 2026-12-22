@@ -1013,11 +1013,13 @@ def test_relay_does_not_publish_structured_prompt_job_results(
 ):
     from model_hub.views import prompt_template
 
+    org = SimpleNamespace(id=ORG)
     request = SimpleNamespace(
         data=data,
         headers={},
+        organization=org,
         workspace=None,
-        user=SimpleNamespace(id=TARGET, organization=SimpleNamespace(id=ORG)),
+        user=SimpleNamespace(id=TARGET, organization=org),
     )
     # Exercise the real producer, replacing only billing/model work. The ID must
     # come from its response, not a test's approximation of the endpoint format.

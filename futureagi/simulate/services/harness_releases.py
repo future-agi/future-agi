@@ -2234,11 +2234,30 @@ def connected_agent_connection(
                 409,
             )
         secret_values: dict[str, str] = {}
-        api_key = chat_endpoint_adaptation_key(
-            organization.id, agent_version, TARGET_API_KEY_ENV
+        from simulate.services.agent_definition import same_endpoint
+
+        same_url = same_endpoint(
+            config["url"], getattr(definition, "websocket_url", None)
         )
-        if not api_key:
+        api_key = chat_endpoint_adaptation_key(
+            organization.id,
+            agent_version,
+            TARGET_API_KEY_ENV,
+            allow_provider_row_fallback=same_url,
+        )
+        if not api_key and same_url:
             api_key = str(getattr(definition, "api_key", "") or "").strip()
+        if api_key and not str(config["url"]).lower().startswith("https://"):
+            from simulate.services.agent_definition import STORED_KEY_NEEDS_HTTPS
+
+            # A stored key is only ever sent over https. Neither the key nor the
+            # URL is logged.
+            logger.warning(
+                "chat_endpoint_key_withheld",
+                reason="endpoint_not_https",
+                agent_version_id=str(agent_version.id),
+            )
+            raise _error("chat_endpoint_https_required", STORED_KEY_NEEDS_HTTPS, 409)
         if api_key:
             secret_values[ADAPTATION_TARGET_KEY_ENV] = api_key
         return (
@@ -3979,13 +3998,11 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
             **caller_result,
             **dict(metadata.get("adaptation_result") or {}),
         }
-        if "run" in existing and "run_failure" in outcome:
-            # Never overwrite an already-recorded run with a late failure from a racing caller.
+        if "run" in existing or "run_failure" in existing:
+            # Never overwrite an already-recorded outcome from a racing caller.
             merged = existing
         else:
             merged = {**existing, **outcome}
-            if "run" in outcome:
-                merged.pop("run_failure", None)
         metadata["adaptation_result"] = merged
         payload["metadata"] = metadata
         locked.payload = payload

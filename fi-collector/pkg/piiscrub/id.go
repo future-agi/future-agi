@@ -48,7 +48,13 @@ func (keys projectIDKeys) SignerForProject(id string) IDTokenSigner { return key
 
 // NewProjectCache binds the signer once for all groups of a single project.
 func NewProjectCache(b *RequestBudget, projectID string, source IDTokenKeySource) *Cache {
-	c := NewCacheWithBudget(b)
+	return NewProjectCacheWithPhoneMatcher(b, projectID, source, PhoneSuperset)
+}
+
+// NewProjectCacheWithPhoneMatcher binds the signer and phone matcher once for
+// all groups of a single project.
+func NewProjectCacheWithPhoneMatcher(b *RequestBudget, projectID string, source IDTokenKeySource, phone PhoneMatcher) *Cache {
+	c := NewCacheWithPhoneMatcher(b, phone)
 	if source != nil {
 		c.sign = source.SignerForProject(projectID)
 	}

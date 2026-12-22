@@ -968,6 +968,12 @@ def credential_set(runtime: HarnessAgentVersionRuntime) -> CredentialSet:
         raise _credential_unavailable() from None
 
 
+def endpoint_credential_set(runtime: HarnessAgentVersionRuntime) -> CredentialSet:
+    """Read a version's credential set for endpoint-move key clearing in
+    ``agent_definition.py``; never returns values to a build."""
+    return credential_set(runtime)
+
+
 def _own_provider_row(version_id: Any) -> ProviderCredentials | None:
     if version_id is None:
         return None
@@ -1026,20 +1032,28 @@ def values_row(
 
 
 def chat_endpoint_adaptation_key(
-    organization_id: Any, agent_version: AgentVersion, target_api_key_env: str
+    organization_id: Any,
+    agent_version: AgentVersion,
+    target_api_key_env: str,
+    *,
+    allow_provider_row_fallback: bool = True,
 ) -> str:
     """Stored API key for adapting a chat-endpoint version, reading through
     ``version_values_for`` so a build-recorded row yields nothing."""
     stored = _version_values(organization_id, agent_version.id)
     if stored is None:
-        stored = version_values_for(None, agent_version.id, job=None)
+        stored = (
+            version_values_for(None, agent_version.id, job=None)
+            if allow_provider_row_fallback
+            else {}
+        )
     api_key = str(
         stored.get(target_api_key_env)
         or stored.get("API_KEY")
         or stored.get("api_key")
         or ""
     ).strip()
-    if not api_key and stored.get("VAPI_API_KEY"):
+    if not api_key and allow_provider_row_fallback and stored.get("VAPI_API_KEY"):
         snapshot = getattr(agent_version, "configuration_snapshot", None) or {}
         row = (
             ProviderCredentials.objects.filter(agent_version_id=agent_version.id)
@@ -1416,6 +1430,29 @@ def _remove(
             secret_set.env[name] = secret_value
     provider_secrets.clear()
     return True
+
+
+def _drop_moved_endpoint_keys(
+    secret_set: CredentialSet,
+    parent_payload: Mapping[str, Any],
+    payload: Mapping[str, Any],
+) -> None:
+    """A chat endpoint's key is kept only for the endpoint it was saved for. A
+    version whose ``config.url`` reaches another endpoint (scheme, host and port)
+    than its parent's, or names none where the parent named one, starts without
+    the parent's; a key given for the version itself is added afterwards."""
+    from simulate.services.agent_definition import (
+        ENDPOINT_KEY_ENV_NAMES,
+        config_endpoint,
+        same_endpoint,
+    )
+
+    endpoint = config_endpoint(payload)
+    parent_endpoint = config_endpoint(parent_payload)
+    if not (endpoint or parent_endpoint) or same_endpoint(endpoint, parent_endpoint):
+        return
+    for name in ENDPOINT_KEY_ENV_NAMES:
+        secret_set.env.pop(name, None)
 
 
 def _overlay(
@@ -2284,6 +2321,7 @@ def create_agent_version(
         )
         if _remove(secret_set, provider_secrets, remove_names, kept_keys):
             parent_row = None
+        _drop_moved_endpoint_keys(secret_set, base, payload)
         named = set(secret_set.env)
         _overlay(secret_set, provider_secrets, secret_values, secret_files)
         family = voice_family or _family(

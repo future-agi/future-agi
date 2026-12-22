@@ -303,3 +303,39 @@ def test_the_observe_media_purge_jobs_are_registered_with_the_worker():
     short_queue = registry.get_activities_for_queue("tasks_s")
     assert _ACTIVITY_WRAPPERS[purge_observe_media._activity_name] in short_queue
     assert _ACTIVITY_WRAPPERS[sweep_observe_media_prefix._activity_name] in short_queue
+
+
+def test_scheduled_export_and_tracer_background_tasks_are_registered_with_the_worker():
+    """Scheduled export dispatch, bulk export execution, embedding projection,
+    and ClickHouse cascade retirement reach the worker through tracer.tasks."""
+    from tfc.temporal.drop_in.decorator import _ACTIVITY_WRAPPERS
+    from tfc.temporal.schedules.manager import _build_schedule_for_config
+    from tfc.temporal.schedules.tracer import TRACER_SCHEDULES
+    from tracer.tasks import (
+        compute_embedding_projection,
+        dispatch_export_schedules,
+        process_bulk_export,
+        retire_ch_only_dependents_task,
+    )
+
+    [config] = [
+        item
+        for item in TRACER_SCHEDULES
+        if item.schedule_id == "dispatch-export-schedules"
+    ]
+    assert config.activity_name == "dispatch_export_schedules"
+    assert config.interval_seconds == 60
+    assert config.queue == "tasks_s"
+    run_input = _build_schedule_for_config(config).action.args[0]
+    assert run_input.time_limit == 300
+    assert run_input.max_retries == 0
+
+    assert "tracer.tasks" in registry.TEMPORAL_ACTIVITY_MODULES
+    short_queue = registry.get_activities_for_queue("tasks_s")
+    long_queue = registry.get_activities_for_queue("tasks_l")
+    assert _ACTIVITY_WRAPPERS[dispatch_export_schedules._activity_name] in short_queue
+    assert (
+        _ACTIVITY_WRAPPERS[retire_ch_only_dependents_task._activity_name] in short_queue
+    )
+    assert _ACTIVITY_WRAPPERS[process_bulk_export._activity_name] in long_queue
+    assert _ACTIVITY_WRAPPERS[compute_embedding_projection._activity_name] in long_queue

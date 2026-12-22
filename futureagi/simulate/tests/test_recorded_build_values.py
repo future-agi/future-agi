@@ -1743,6 +1743,8 @@ HELPER_USES = {
     "_decoded_set",
     # The primitives: credential_set decrypts through _decoded_set.
     "credential_set",
+    # Endpoint move/clear in agent_definition.py; never returns values to a build.
+    "endpoint_credential_set",
     # The one read, behind version_values_for.
     "_version_secret_parts",
     # Decrypts to test and keeps nothing.

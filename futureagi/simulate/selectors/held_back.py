@@ -24,6 +24,7 @@ from simulate.constants.hosted_harness import (
     blocked_hosts_from,
     egress_blocked_message,
 )
+from simulate.held_back_metadata import HELD_BACK_METADATA_KEY as HELD_BACK_METADATA_KEY
 from simulate.models import HostedHarnessExecution, HostedHarnessJob
 from simulate.models.harness_versioning import HarnessLockedVersion
 from simulate.pydantic_schemas.agent_fix import (
@@ -44,13 +45,11 @@ from simulate.services.hosted_harness_gateway import (
 from simulate.services.hosted_harness_ingestion import graded_call_receipt
 from simulate.services.run_compare import trial_verdict
 
-# The environment payload metadata key; never copied to a run's payload.
-HELD_BACK_METADATA_KEY = "verify_held_back"
 # A verify run's payload metadata key: the locked version whose test split it held
 # back. A verify without one held back a sample.
 VERIFY_LOCKED_VERSION_KEY = "held_back_locked_version_id"
 # A verify run's payload metadata key: how many of the lock's test split it left out
-# because a coding agent had read them before the lock.
+# because a scoped agent read them or a full-access read stamp covered them.
 VERIFY_READ_LEFT_OUT_KEY = "held_back_read_left_out"
 # A verify run's payload metadata key: total held-back cases available before capping
 # to one run's execution cap, set only when the held-back set exceeded that cap.
@@ -79,25 +78,45 @@ class HeldBack:
     locked_version_id: UUID | None
 
 
-def held_back(environment: HostedHarnessJob) -> HeldBack | None:
-    """The environment's held-back cases, or ``None`` before any were chosen."""
-    payload = environment.payload
-    if not isinstance(payload, Mapping):
-        return None
-    metadata = payload.get("metadata")
-    if not isinstance(metadata, Mapping):
-        return None
-    stored = metadata.get(HELD_BACK_METADATA_KEY)
-    if not isinstance(stored, Mapping):
-        return None
-    locked_version_id = stored.get("locked_version_id")
-    return HeldBack(
-        suite_version_id=UUID(str(stored["suite_version_id"])),
-        scenario_keys=tuple(stored["scenario_keys"]),
-        seen_keys=tuple(stored.get("seen_keys") or ()),
-        read_keys=tuple(stored.get("read_keys") or ()),
-        locked_version_id=UUID(str(locked_version_id)) if locked_version_id else None,
+def malformed_held_back() -> HostedHarnessError:
+    return HostedHarnessError(
+        "held_back_invalid",
+        "Cannot read or verify these cases because the stored held-back set is malformed.",
+        status_code=409,
     )
+
+
+def held_back(environment: HostedHarnessJob) -> HeldBack | None:
+    """The environment's held-back cases, or ``None`` before any were chosen.
+
+    Strict: a stored set that is not a mapping, or whose keys are not lists of
+    strings, raises ``held_back_invalid``. It is never read as absent or coerced,
+    so no caller samples, carries or marks a replacement over it."""
+    metadata = (environment.payload or {}).get("metadata", {})
+    try:
+        if not isinstance(metadata, Mapping):
+            raise ValueError("invalid metadata")
+        if HELD_BACK_METADATA_KEY not in metadata:
+            return None
+        stored = metadata[HELD_BACK_METADATA_KEY]
+        if not isinstance(stored, Mapping):
+            raise ValueError("invalid set")
+        for field in ("scenario_keys", "seen_keys", "read_keys"):
+            keys = stored.get(field, [])
+            if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
+                raise ValueError("invalid case keys")
+        locked_version_id = stored.get("locked_version_id")
+        return HeldBack(
+            suite_version_id=UUID(str(stored["suite_version_id"])),
+            scenario_keys=tuple(stored["scenario_keys"]),
+            seen_keys=tuple(stored.get("seen_keys", [])),
+            read_keys=tuple(stored.get("read_keys", [])),
+            locked_version_id=(
+                UUID(str(locked_version_id)) if locked_version_id else None
+            ),
+        )
+    except (KeyError, ValueError) as exc:
+        raise malformed_held_back() from exc
 
 
 def coding_agent_key(request: Any) -> OrgApiKey | None:
