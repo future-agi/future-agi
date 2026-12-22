@@ -2680,6 +2680,8 @@ class GetEvalTemplateNameView(APIView):
             from model_hub.utils.eval_list import build_eval_list_queryset
 
             organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             workspace = getattr(request, "workspace", None)
             search_text = request.validated_data.get("search_text", "")
             eval_templates = (
@@ -3025,6 +3027,8 @@ class EvalTemplateListView(APIView):
             req = request.validated_data
 
             organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             workspace = getattr(request, "workspace", None)
 
             # 2. Build queryset with prefetch to avoid N+1
@@ -3178,6 +3182,8 @@ class EvalTemplateListChartsView(APIView):
         try:
             template_ids = request.validated_data.get("template_ids", [])
             organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             workspace = getattr(request, "workspace", None) or get_current_workspace()
             result = read_eval_list_charts(
                 organization,
@@ -3228,6 +3234,8 @@ class EvalTemplateBulkDeleteView(APIView):
                 return self._gm.bad_request(format_request_error(e))
 
             organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
 
             from model_hub.models.develop_dataset import Cell, Column, Dataset
 
@@ -3472,6 +3480,8 @@ class EvalTemplateCreateV2View(APIView):
                 return self._gm.bad_request(format_request_error(e))
 
             organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             workspace = getattr(request, "workspace", None)
 
             # For drafts: generate a temp name, skip validations
@@ -4016,6 +4026,10 @@ class EvalTemplateExportView(APIView):
     def get(self, request, template_id, *args, **kwargs):
         from model_hub.models.evals_metric import EvalTemplateVersion
 
+        organization = _request_organization(request)
+        if organization is None:
+            return self._gm.forbidden_response("Organization context is required.")
+
         try:
             template = _get_accessible_eval_template_for_request(template_id, request)
         except EvalTemplate.DoesNotExist:
@@ -4068,6 +4082,8 @@ class EvalTemplateImportView(APIView):
             return self._gm.bad_request(error)
 
         organization = _request_organization(request)
+        if organization is None:
+            return self._gm.forbidden_response("Organization context is required.")
         payload = {
             key: value for key, value in document["config"].items() if value is not None
         }
@@ -4364,6 +4380,8 @@ class EvalTemplateUpdateView(APIView):
                 )
 
             organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             request_touches_graded_input = any(
                 key not in _NON_GRADED_UPDATE_KEYS
                 and (value is not None or key in _NULLABLE_GRADED_UPDATE_KEYS)
@@ -5026,6 +5044,8 @@ class EvalTemplateVersionCreateView(APIView):
                 return self._gm.bad_request(format_request_error(e))
 
             organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
 
             try:
                 test_mapping_update = eval_test_mapping.normalize_test_mapping(
@@ -5179,6 +5199,8 @@ class SetDefaultVersionView(APIView):
 
         try:
             organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
 
             try:
                 template = EvalTemplate.objects.get(
@@ -5290,6 +5312,8 @@ class RestoreVersionView(APIView):
 
         try:
             organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
 
             try:
                 template = EvalTemplate.objects.get(
@@ -5431,10 +5455,10 @@ def _get_accessible_eval_template(
     if template_type:
         queryset = queryset.filter(template_type=template_type)
 
-    return queryset.filter(
-        Q(owner=OwnerChoices.SYSTEM.value)
-        | Q(owner=OwnerChoices.USER.value, organization=organization)
-    ).get()
+    scope_filter = Q(owner=OwnerChoices.SYSTEM.value)
+    if organization is not None:
+        scope_filter |= Q(owner=OwnerChoices.USER.value, organization=organization)
+    return queryset.filter(scope_filter).get()
 
 
 _ORG_UNSET = object()
@@ -5455,8 +5479,7 @@ def _request_organization(request):
     if force_user is not None and getattr(force_user, "is_authenticated", False):
         from accounts.authentication import APIKeyAuthentication
 
-        APIKeyAuthentication()._set_workspace_context(request, force_user)
-        return request_organization(request)
+        return APIKeyAuthentication()._resolve_organization(request, force_user)
     return None
 
 
@@ -5509,19 +5532,20 @@ def _get_accessible_eval_template_for_request(template_id, request, template_typ
     if template_type:
         queryset = queryset.filter(template_type=template_type)
 
-    return queryset.filter(
-        Q(owner=OwnerChoices.SYSTEM.value)
-        | (
-            Q(owner=OwnerChoices.USER.value, organization=organization)
-            & _request_workspace_filter(request)
-        )
-    ).get()
+    scope_filter = Q(owner=OwnerChoices.SYSTEM.value)
+    if organization is not None:
+        scope_filter |= Q(
+            owner=OwnerChoices.USER.value, organization=organization
+        ) & _request_workspace_filter(request)
+    return queryset.filter(scope_filter).get()
 
 
 def _get_accessible_ground_truth(ground_truth_id, request):
     from model_hub.models.evals_metric import EvalGroundTruth
 
     organization = _request_organization(request)
+    if organization is None:
+        raise EvalGroundTruth.DoesNotExist
     return (
         EvalGroundTruth.no_workspace_objects.select_related("eval_template")
         .filter(id=ground_truth_id, deleted=False)
@@ -5586,6 +5610,8 @@ class CompositeEvalCreateView(APIView):
                 return self._gm.bad_request(format_request_error(e))
 
             organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
 
             # Validate name
             cleaned_name = req.name.strip()
@@ -6563,6 +6589,8 @@ class CompositeEvalExecuteView(APIView):
             _require_full_composite_context(req)
 
             org = _request_organization(request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
 
             try:
                 parent = _get_accessible_eval_template_for_request(
@@ -6756,6 +6784,8 @@ class CompositeEvalAdhocExecuteView(APIView):
                 )
 
             org = _request_organization(request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
 
             # Same accessibility rule as CompositeEvalCreateView: system evals
             # are visible to everyone, user evals must belong to the caller's org.
@@ -6914,6 +6944,8 @@ class GroundTruthListView(APIView):
 
         try:
             organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             try:
                 template = _get_accessible_eval_template_for_request(
                     template_id, request
@@ -7005,6 +7037,10 @@ class GroundTruthUploadView(APIView):
             GroundTruthUploadResponse,
         )
 
+        organization = _request_organization(request)
+        if organization is None:
+            return self._gm.forbidden_response("Organization context is required.")
+
         try:
             template = _get_accessible_eval_template_for_request(template_id, request)
         except EvalTemplate.DoesNotExist:
@@ -7064,7 +7100,7 @@ class GroundTruthUploadView(APIView):
             data=data,
             variable_mapping=variable_mapping,
             role_mapping=role_mapping,
-            organization=_request_organization(request),
+            organization=organization,
             workspace=getattr(request, "workspace", None),
         )
 
@@ -7602,6 +7638,8 @@ class EvalUsageStatsView(APIView):
                 )
 
             organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             workspace = getattr(request, "workspace", None)
             is_worker = getattr(request, "_exact_aggregation_worker", False)
             if (
@@ -8266,6 +8304,8 @@ class EvalFeedbackListView(APIView):
 
         try:
             organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
 
             try:
                 if APICallLog is None:
@@ -9204,6 +9244,8 @@ class EvalPlayGroundAPIView(APIView):
 
         try:
             org = _request_organization(request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
 
             model = validated_data.get("model", None)
             kb_id = validated_data.get("kb_id", None)
@@ -9863,6 +9905,8 @@ class EvalCodeSnippetAPIView(APIView):
     def get(self, request, *args, **kwargs):
         try:
             org = _request_organization(request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
             model = request.query_params.get("model", None)
             mapping = request.query_params.get("mapping", "")
             template_id = request.query_params.get("template_id", None)
@@ -10016,7 +10060,7 @@ class EvalPlayGroundFeedbackAPIView(APIView):
                 feedback = Feedback.objects.get(
                     source_id=log_id,
                     source=SourceChoices.EVAL_PLAYGROUND.value,
-                    organization=_request_organization(request),
+                    organization=organization,
                 )
                 feedback.value = value
                 if explanation:
@@ -10137,6 +10181,8 @@ class UpdateEvalTemplateView(APIView):
     def post(self, request, *args, **kwargs):
         try:
             org = _request_organization(request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
 
             validated_data = request.validated_data
             raw_data = request.data
@@ -10365,6 +10411,8 @@ class DeleteEvalTemplateView(APIView):
     def post(self, request, *args, **kwargs):
         try:
             org = _request_organization(request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
 
             validated_data = request.validated_data
             eval_template_id = validated_data.get("eval_template_id", None)
@@ -10460,6 +10508,8 @@ class DuplicateEvalTemplateView(APIView):
     def post(self, request, *args, **kwargs):
         try:
             org = _request_organization(request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
 
             validated_data = request.validated_data
             eval_template_id = validated_data.get("eval_template_id", None)

@@ -176,7 +176,7 @@ def test_experiment_feedback_v2_refuses_unbound_and_allows_bound():
         assert mock_get_exp.call_args.args[1] is org
 
 
-def test_force_auth_user_routes_through_workspace_context_only_when_unset():
+def test_force_auth_user_resolves_org_without_mutating_workspace_context():
     org = SimpleNamespace(id="org-forced")
     user_org = SimpleNamespace(id="user-org")
     force_user = SimpleNamespace(organization=user_org, is_authenticated=True)
@@ -197,27 +197,80 @@ def test_force_auth_user_routes_through_workspace_context_only_when_unset():
     )
     assert separate_evals._request_organization(explicit_scope_none) is None
 
-    # Unset request with _force_auth_user delegates to _set_workspace_context
-    forced_request = SimpleNamespace(_force_auth_user=force_user, user=force_user)
-
-    def _bind(req, _u):
-        req.organization = org
-
     unauth_user = SimpleNamespace(organization=user_org, is_authenticated=False)
     unauth_request = SimpleNamespace(_force_auth_user=unauth_user, user=unauth_user)
     assert experiment_feedback_v2._request_organization(unauth_request) is None
 
-    with patch(
-        "accounts.authentication.APIKeyAuthentication._set_workspace_context",
-        side_effect=_bind,
-    ) as mock_set:
+    # Unset request with _force_auth_user resolves org via _resolve_organization
+    # without calling _set_workspace_context or mutating request.workspace.
+    forced_request = SimpleNamespace(_force_auth_user=force_user, user=force_user)
+    with (
+        patch(
+            "accounts.authentication.APIKeyAuthentication._set_workspace_context",
+            side_effect=AssertionError("must not mutate workspace context"),
+        ),
+        patch(
+            "accounts.authentication.APIKeyAuthentication._resolve_organization",
+            return_value=org,
+        ) as mock_resolve,
+    ):
         assert experiments._request_organization(forced_request) is org
-        mock_set.assert_called_once_with(forced_request, force_user)
+        mock_resolve.assert_called_once_with(forced_request, force_user)
+        assert not hasattr(forced_request, "workspace")
 
     fb_forced = SimpleNamespace(_force_auth_user=force_user, user=force_user)
-    with patch(
-        "accounts.authentication.APIKeyAuthentication._set_workspace_context",
-        side_effect=_bind,
-    ) as mock_set:
+    with (
+        patch(
+            "accounts.authentication.APIKeyAuthentication._set_workspace_context",
+            side_effect=AssertionError("must not mutate workspace context"),
+        ),
+        patch(
+            "accounts.authentication.APIKeyAuthentication._resolve_organization",
+            return_value=org,
+        ) as mock_resolve,
+    ):
         assert experiment_feedback_v2._request_organization(fb_forced) is org
-        mock_set.assert_called_once_with(fb_forced, force_user)
+        mock_resolve.assert_called_once_with(fb_forced, force_user)
+        assert not hasattr(fb_forced, "workspace")
+
+
+def test_separate_evals_nullable_org_views_fail_closed_when_unbound():
+    import inspect
+
+    import pytest
+
+    from model_hub.models.evals_metric import EvalGroundTruth
+
+    user_org = SimpleNamespace(id="user-org")
+    unbound = SimpleNamespace(
+        user=SimpleNamespace(organization=user_org),
+        validated_data={},
+        data={},
+    )
+
+    with pytest.raises(EvalGroundTruth.DoesNotExist):
+        separate_evals._get_accessible_ground_truth("gt-1", unbound)
+
+    gt_view = separate_evals.GroundTruthUploadView()
+    resp = inspect.unwrap(separate_evals.GroundTruthUploadView.post)(
+        gt_view, unbound, "tpl-1"
+    )
+    assert resp.status_code == 403
+
+    list_view = separate_evals.EvalTemplateListView()
+    resp_list = inspect.unwrap(separate_evals.EvalTemplateListView.post)(
+        list_view, unbound
+    )
+    assert resp_list.status_code == 403
+
+    names_view = separate_evals.GetEvalTemplateNameView()
+    resp_names = inspect.unwrap(separate_evals.GetEvalTemplateNameView.post)(
+        names_view, unbound
+    )
+    assert resp_names.status_code == 403
+
+    del_view = separate_evals.DeleteEvalTemplateView()
+    resp_del = inspect.unwrap(separate_evals.DeleteEvalTemplateView.post)(
+        del_view, unbound
+    )
+    assert resp_del.status_code == 403

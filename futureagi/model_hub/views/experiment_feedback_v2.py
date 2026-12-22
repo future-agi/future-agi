@@ -113,8 +113,7 @@ def _request_organization(request):
     if force_user is not None and getattr(force_user, "is_authenticated", False):
         from accounts.authentication import APIKeyAuthentication
 
-        APIKeyAuthentication()._set_workspace_context(request, force_user)
-        return request_organization(request)
+        return APIKeyAuthentication()._resolve_organization(request, force_user)
     return None
 
 
