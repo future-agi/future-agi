@@ -10,8 +10,8 @@ stored one.
 A read shows each credential as ``ENCRYPTED_SENTINEL``, never any part of it.
 A save that sends the sentinel back keeps the value stored at the same place
 in the matching stored entry, unless the save also changes one of the
-entry's targets. The config push reads the model, so the gateway still
-receives the stored values.
+entry's targets. The config push reads the model and decrypts any value
+stored as ciphertext, so the gateway still receives the clear values.
 
 MCP servers are shared with ``agentcc.mcp_settings``, which shows and keeps
 each server's ``auth.token`` and ``auth.key``. This module handles only the
@@ -276,6 +276,40 @@ def refuse_control_characters(section, value):
     """
     if _holds_control_character(value):
         raise OrgConfigTextRefused(section)
+
+
+class OrgConfigCiphertextRefused(OrgConfigTextRefused):
+    """A section a save sends holds a value in the stored, encrypted form.
+
+    The message names the section only.
+    """
+
+    def __init__(self, section):
+        ValueError.__init__(
+            self,
+            f"{section} holds a value in the form stored credentials are kept "
+            "in. Enter the credential itself and save again.",
+        )
+        self.section = section
+
+
+def _holds_ciphertext(value):
+    if isinstance(value, dict):
+        return any(_holds_ciphertext(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_holds_ciphertext(item) for item in value)
+    return is_ciphertext(value)
+
+
+def refuse_ciphertext(section, value):
+    """Raise OrgConfigCiphertextRefused if ``value`` holds stored ciphertext.
+
+    No read shows ciphertext, so no client has any to send back, and the push
+    would decrypt it for whatever address the request names. Call it on what
+    a request sends, before stored credentials are put back into it.
+    """
+    if _holds_ciphertext(value):
+        raise OrgConfigCiphertextRefused(section)
 
 
 # ---------------------------------------------------------------------------
@@ -638,7 +672,12 @@ def mask_org_config_secrets(section, value):
     else is copied as it is. A section that is not a dict is returned as it
     is.
     """
-    masked = copy.deepcopy(value)
+    if section == "alerting":
+        # An alert channel's URL can be stored encrypted. It reads as the URL
+        # it holds would, credentials masked, and never as ciphertext.
+        masked = _readable_alerting(value, unreadable=ENCRYPTED_SENTINEL)
+    else:
+        masked = copy.deepcopy(value)
     for collection in _collections(section):
         masked = _map_entries(collection, masked, partial(_masked_entry, collection))
     return masked
@@ -705,6 +744,16 @@ def _target_changed(sent, stored, address=False, default=None):
     return sent != stored
 
 
+def _shown_target(collection, stored):
+    """A stored target as a read shows it: one stored encrypted (an alert
+    channel's URL, an Azure connection string) is the value it holds, or the
+    sentinel when it cannot be read."""
+    if collection.section not in ("alerting", "cache"):
+        return stored
+    kind, clear = _read_stored(stored)
+    return ENCRYPTED_SENTINEL if kind == UNREADABLE else clear
+
+
 def _targets_changed(collection, incoming, stored):
     for path in collection.targets:
         sent = _value_at(incoming, path)
@@ -719,7 +768,7 @@ def _targets_changed(collection, incoming, stored):
             continue
         if _target_changed(
             sent,
-            _value_at(stored, path),
+            _shown_target(collection, _value_at(stored, path)),
             _is_address_name(path[-1]),
             collection.defaults.get(path),
         ):
@@ -728,11 +777,15 @@ def _targets_changed(collection, incoming, stored):
 
 
 def _restored_address(incoming, stored, collection, entry_id):
+    shown = _shown_target(collection, stored)
     if not isinstance(incoming, str) or ENCRYPTED_SENTINEL not in incoming:
+        if shown != stored and incoming == shown:
+            # Sent back as read, nothing in it masked: it stays encrypted.
+            return stored
         return incoming
     if stored is None or stored == "":
         raise OrgConfigSecretMissing(collection.section, entry_id)
-    if incoming.strip() == str(mask_url(stored)).strip():
+    if incoming.strip() == str(mask_url(shown)).strip():
         return stored
     # Credentials are kept only with the address they were saved for.
     raise OrgConfigSecretTargetChanged(collection.section, entry_id)
@@ -948,8 +1001,10 @@ def credentials_changed(section, old, new):
     A read shows both as the sentinel at the same place of the same entry, so
     a diff of the masked sections cannot show the change. List entries no id
     matches (no name, or one shared with another entry) are compared in their
-    order.
+    order. A credential stored encrypted is compared by the value it holds:
+    encrypting one, in place or by a save, does not change it.
     """
+    old, new = _with_clear_secrets(section, old), _with_clear_secrets(section, new)
     for collection in _collections(section):
         before = _entries_by_id(collection, old)
         for entry_id, entry in _entries_by_id(collection, new).items():
@@ -2072,13 +2127,45 @@ def _keep(slot, kept):
     slot.set(stored_value if is_ciphertext(stored_value) else _encrypt(stored_value))
 
 
-def decrypt_payload_secrets(payload, *, org_id=None):
+def _with_clear_secrets(section, value):
+    """A copy of ``value``, a stored section, with every secret leaf that can
+    be decrypted in clear. ``value`` is not changed."""
+    clear = {section: copy.deepcopy(value)}
+    for slot in iter_secret_slots(clear):
+        kind, text = _read_stored(slot.value)
+        if kind == CIPHERTEXT:
+            slot.set(text)
+    return clear[section]
+
+
+def _readable_alerting(value, *, unreadable):
+    """``_with_clear_secrets`` of an alerting section, with ``unreadable`` in
+    place of a secret that cannot be decrypted (``None`` drops it)."""
+    clear = {"alerting": _with_clear_secrets("alerting", value)}
+    for slot in iter_secret_slots(clear):
+        if stored_kind(slot.value) == UNREADABLE:
+            if unreadable is None:
+                slot.delete()
+            else:
+                slot.set(unreadable)
+    return clear["alerting"]
+
+
+def alerting_as_pushed(value):
+    """A stored alerting section with its secrets as the gateway gets them:
+    decrypted, and one that cannot be read left out. ``value`` is not
+    changed."""
+    return _readable_alerting(value, unreadable=None)
+
+
+def decrypt_payload_secrets(payload, *, org_id=None, sections=SECRET_SECTIONS):
     """Decrypt every stored-ciphertext secret leaf of a built gateway payload
     in place, so the push carries clear values. A clear value (a row 0047 has
     not reached, even one that starts with ``enc::``) is sent as it is. A
     well-formed token that cannot be decrypted is dropped and logged by path
     and org (never its value), as the guardrail push does, so one unreadable
-    secret never fails the org's whole config.
+    secret never fails the org's whole config. ``sections`` names the ones to
+    read.
 
     In the mcp section this reads only a legacy leaf the vault move has not
     reached (one a pod on the release code wrote during the rollout), so its
@@ -2086,8 +2173,7 @@ def decrypt_payload_secrets(payload, *, org_id=None):
     it; sending its ciphertext upstream instead would fail the server's auth.
     A secret the vault adds (``credential.secret``) is clear and left as it
     is: the vault never stores a value that starts with ``enc::``."""
-    sections = {name: payload.get(name) for name in SECRET_SECTIONS}
-    for slot in iter_secret_slots(sections):
+    for slot in iter_secret_slots({name: payload.get(name) for name in sections}):
         kind, clear = _read_stored(slot.value)
         if kind == CIPHERTEXT:
             slot.set(clear)
@@ -2146,8 +2232,12 @@ def encrypt_stored_org_config_secrets(
       locked (``SELECT ... FOR UPDATE``) and rewritten in a transaction of its
       own, so a failure keeps the pages before it and a re-run finishes the
       rest. Only the changed section columns are written: no new version is
-      created and nothing is pushed. A push decrypts these leaves
-      (``decrypt_payload_secrets``), so the gateway gets the same values.
+      created and nothing is pushed. The payload builder of the push and the
+      bulk sync (``config_push._build_payload``) decrypts these leaves, so
+      the gateway gets the same values.
+    - A release without that decryption sends the ciphertext to the gateway
+      as it is. No upgrade step calls this: an operator runs it once no pod
+      runs such a release and none will be rolled back to.
 
     ``dry_run`` counts what would change and writes nothing. Returns counts
     only, never a value.

@@ -5,17 +5,23 @@ version it saves encrypted, but a version saved before it did (and every
 inactive or soft-deleted version, which is never saved again) keeps them in
 clear. This command finds them in every version of every org and, with
 --apply, encrypts them as the writer would
-(``org_config_secrets.encrypt_stored_org_config_secrets``). The upgrade's
-post-rollout step (``reconcile_oss_upgrade_data --phase post-rollout``) runs
-the same backfill; this command is for checking it, or running it by hand.
+(``org_config_secrets.encrypt_stored_org_config_secrets``).
 
     python manage.py agentcc_encrypt_org_config_secrets [--apply]
         [--batch-size N] [--database ALIAS]
 
 Dry run by default. Prints one JSON line of counts, never a value. Running
---apply again changes nothing. Run --apply only once every pod runs a release
-that decrypts these secrets before the gateway push: an older pod would push
-the ciphertext as it is.
+--apply again changes nothing.
+
+Nothing runs this for you, and it cannot be undone by a rollback: a release
+that does not decrypt these secrets in the gateway push and bulk sync sends
+the ciphertext to the gateway, and the caches, A2A agents, audit sinks and
+alert channels that use them stop working. Run --apply only once every pod
+runs a release that has this command, and you will not go back to an earlier
+one.
+
+A save from the gateway console still stores a new secret in clear; run it
+again to encrypt those.
 """
 
 import json

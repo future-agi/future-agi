@@ -96,7 +96,7 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "encrypt_agent_api_keys",
         "encrypt_provider_credentials",
         # Encrypts gateway org-config secrets stored in clear (dry run without
-        # --apply); the post-rollout reconcile runs the same backfill.
+        # --apply). No upgrade step runs it: see the command.
         "agentcc_encrypt_org_config_secrets",
         "harness_versions_backfill",
         "integrations_reencrypt",

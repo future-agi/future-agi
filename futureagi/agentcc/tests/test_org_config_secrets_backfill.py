@@ -2,10 +2,11 @@
 
 The config writer encrypts the secrets of each version it saves; a version
 saved before it did, and every inactive or soft-deleted version, keeps them in
-clear. ``encrypt_stored_org_config_secrets`` (run by the post-rollout
-reconcile and by ``agentcc_encrypt_org_config_secrets --apply``) encrypts
-them as the writer would, leaves everything else as it was, and changes
-nothing on a second run.
+clear. ``encrypt_stored_org_config_secrets`` (run only by an operator, with
+``agentcc_encrypt_org_config_secrets --apply``) encrypts them as the writer
+would, leaves everything else as it was, and changes nothing on a second run.
+What the gateway receives, and what a read shows and a save keeps, for such a
+version is covered by test_org_config_stored_ciphertext.py.
 """
 
 import copy
@@ -23,7 +24,6 @@ from agentcc.services.org_config_secrets import (
     INLINE_SECTIONS,
     _decrypt,
     _encrypt,
-    decrypt_payload_secrets,
     encrypt_stored_org_config_secrets,
     is_ciphertext,
     iter_secret_slots,
@@ -122,10 +122,6 @@ def test_every_version_is_encrypted_and_the_rest_left_as_it_was(stored_versions)
         # Non-secret fields and a URL that carries no credential stay.
         assert stored["cache"]["redis"]["address"] == "127.0.0.1:9"
         assert stored["alerting"]["channels"][1]["url"] == PLAIN_ALERT_URL
-        # The push sends the same clear values as before.
-        pushed = decrypt_payload_secrets(copy.deepcopy(stored))
-        for section in INLINE_SECTIONS:
-            assert pushed[section] == original[section]
 
 
 @pytest.mark.django_db
@@ -258,49 +254,16 @@ def test_command_apply_without_a_key_writes_nothing(stored_versions, settings):
 
 
 @pytest.mark.django_db
-def test_post_rollout_reconcile_encrypts_then_reports_clean(stored_versions):
+def test_no_upgrade_step_encrypts_them(stored_versions):
+    # A release that cannot decrypt them may still be rolled back to.
     from tfc.management.commands.reconcile_oss_upgrade_data import reconcile_all
 
-    expand = reconcile_all(phase="expand")
-    assert "org_config_secrets" not in expand
-    assert not is_ciphertext(
-        _stored(stored_versions["old"])["cache"]["redis"]["password"]
-    )
+    before = _stored(stored_versions["active"])
 
-    summary = reconcile_all(phase="post-rollout")
-    assert summary["org_config_secrets"]["status"] == "encrypted"
-    assert summary["org_config_secrets"]["rows_encrypted"] == 4
-    assert "org_config_secrets" not in summary["skipped_steps"]
-    assert is_ciphertext(_stored(stored_versions["old"])["cache"]["redis"]["password"])
+    reconcile_all(phase="expand")
+    reconcile_all(phase="post-rollout")
 
-    again = reconcile_all(phase="post-rollout")
-    assert again["org_config_secrets"] == {
-        "status": "clean",
-        "rows_encrypted": 0,
-        "values_encrypted": 0,
-    }
-
-
-@pytest.mark.django_db
-def test_reconcile_skips_without_a_persistent_key(
-    stored_versions, settings, monkeypatch
-):
-    from tfc.management.commands import reconcile_oss_upgrade_data as reconcile_mod
-
-    before = _stored(stored_versions["old"])
-    monkeypatch.setattr(reconcile_mod, "_is_ephemeral_integration_key", lambda: True)
-    result = reconcile_mod.reconcile_org_config_secrets()
-    assert result["status"] == "skipped_ephemeral_key"
-    assert result["pending_rows"] == 4
-    assert _stored(stored_versions["old"]) == before
-
-    monkeypatch.setattr(reconcile_mod, "_is_ephemeral_integration_key", lambda: False)
-    settings.INTEGRATION_ENCRYPTION_KEYS = ""
-    settings.INTEGRATION_ENCRYPTION_KEY = ""
-    result = reconcile_mod.reconcile_org_config_secrets()
-    assert result["status"] == "skipped_no_encryption_key"
-    assert result["values_encrypted"] == 0
-    assert _stored(stored_versions["old"]) == before
+    assert _stored(stored_versions["active"]) == before
 
 
 def test_command_may_run_in_an_operator_job():
