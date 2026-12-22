@@ -1620,8 +1620,9 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "trace_count_state_source": filed(
             PROJECT_SET,
             why=(
-                "hourly trace-count states of the dashboard's project ids: the "
-                "rollup for whole hours, root spans for the partial edge hours"
+                "hourly trace-count states of the dashboard's or the trace list's "
+                "project ids: the rollup for whole hours, root spans for the "
+                "partial edge hours"
             ),
         ),
     },
