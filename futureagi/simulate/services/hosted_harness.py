@@ -6190,13 +6190,14 @@ def _connected_agent_type(
     ):
         definition.agent_type = wanted
         return False
-    connector = (
-        str(((job.payload or {}).get("agent") or {}).get("connector") or "")
-        .strip()
-        .lower()
+    payload = job.payload or {}
+    connector = str((payload.get("agent") or {}).get("connector") or "").strip().lower()
+    resolved_from_auto = bool(
+        (payload.get("metadata") or {}).get("connector_resolved_from_auto")
     )
     if (
         not getattr(definition, "provider", None)
+        and not resolved_from_auto
         and _EXPLICIT_CONNECTOR_MODALITIES.get(connector) == modality
     ):
         return True

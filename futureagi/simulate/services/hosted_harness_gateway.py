@@ -15689,6 +15689,9 @@ def resolve_authored_connector(payload: dict[str, Any], body: bytes) -> dict[str
     if str(contract.get("modality") or "").lower() == "voice" and required <= aliases:
         agent["connector"] = "livekit"
         resolved["agent"] = agent
+        metadata = dict(resolved.get("metadata") or {})
+        metadata["connector_resolved_from_auto"] = True
+        resolved["metadata"] = metadata
     return resolved
 
 
@@ -15706,10 +15709,15 @@ def resolve_detected_connector(
 
     resolved = dict(payload)
     agent = dict(resolved.get("agent") or {})
+    was_auto = str(agent.get("connector") or "auto").strip().lower() == "auto"
     connector = settled_provider_connector(agent, detected_connectors or ())
     if connector is not None:
         agent["connector"] = connector
         resolved["agent"] = agent
+        if was_auto:
+            metadata = dict(resolved.get("metadata") or {})
+            metadata["connector_resolved_from_auto"] = True
+            resolved["metadata"] = metadata
     return resolved
 
 
@@ -15766,6 +15774,8 @@ _SERVER_ONLY_METADATA = (
     "input_requests",
     "authoring_uncertified",
     "resume_point",
+    "connector_resolved_from_auto",
+    "connected_agent_explicit_connector_override",
     # Platform-controlled per-org ALK feature flags; stripped from guest documents and set only by the server.
     "alk_features",
     # The platform's own launch bookkeeping.
