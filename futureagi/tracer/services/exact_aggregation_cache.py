@@ -63,6 +63,9 @@ _DEFAULT_REFRESH_DISPATCH_SECONDS = (
 )
 _DEFAULT_REFRESH_RECONCILE_SECONDS = 5
 _DEFAULT_REFRESH_STATUS_TIMEOUT_SECONDS = 0.5
+_BUSY_RETRY_BASE_SECONDS = 5
+_BUSY_RETRY_MAX_SECONDS = 60
+_BUSY_RETRY_STATE_TTL_SECONDS = 300
 _DEFAULT_REFRESH_FAILURE_SECONDS = 5 * 60
 _CACHE_FENCE_FALLBACK_LOCK = RLock()
 _DEFAULT_MAX_INFLIGHT_PER_SCOPE = 2
@@ -531,6 +534,71 @@ def _refresh_state_key(namespace: str, identity: Any) -> str:
 
 def _refresh_reconcile_key(namespace: str, identity: Any) -> str:
     return f"{snapshot_cache_key(namespace, identity)}:refresh-reconcile"
+
+
+def _busy_backoff_key(namespace: str, identity: Any) -> str:
+    return f"{snapshot_cache_key(namespace, identity)}:busy-backoff"
+
+
+def record_exact_refresh_busy(namespace: str, identity: Any) -> int:
+    """Record a busy-slot collision and return the growing retry delay in seconds."""
+
+    key = _busy_backoff_key(namespace, identity)
+    attempts = 1
+    try:
+        previous = cache.get(key)
+        if isinstance(previous, dict) and isinstance(previous.get("attempts"), int):
+            attempts = max(1, previous["attempts"] + 1)
+    except Exception:
+        logger.warning(
+            "exact_aggregation_busy_backoff_read_failed",
+            namespace=namespace,
+            exc_info=True,
+        )
+    delay = min(
+        _BUSY_RETRY_BASE_SECONDS * (2 ** (attempts - 1)),
+        _BUSY_RETRY_MAX_SECONDS,
+    )
+    try:
+        cache.set(
+            key,
+            {"attempts": attempts, "retry_after": time.time() + delay},
+            timeout=max(_BUSY_RETRY_STATE_TTL_SECONDS, delay),
+        )
+    except Exception:
+        logger.warning(
+            "exact_aggregation_busy_backoff_write_failed",
+            namespace=namespace,
+            exc_info=True,
+        )
+    return int(delay)
+
+
+def _clear_exact_refresh_busy(namespace: str, identity: Any) -> None:
+    try:
+        cache.delete(_busy_backoff_key(namespace, identity))
+    except Exception:
+        logger.warning(
+            "exact_aggregation_busy_backoff_clear_failed",
+            namespace=namespace,
+            exc_info=True,
+        )
+
+
+def _exact_refresh_busy_cooling_down(namespace: str, identity: Any) -> bool:
+    try:
+        entry = cache.get(_busy_backoff_key(namespace, identity))
+    except Exception:
+        logger.warning(
+            "exact_aggregation_busy_backoff_read_failed",
+            namespace=namespace,
+            exc_info=True,
+        )
+        return False
+    if not isinstance(entry, dict):
+        return False
+    retry_after = entry.get("retry_after")
+    return isinstance(retry_after, (int, float)) and retry_after > time.time()
 
 
 def _revalidation_token_key(namespace: str, identity: Any) -> str:
@@ -1146,6 +1214,7 @@ def publish_exact_snapshot_for_refresh(
     }
     if not _publish_fenced_snapshot(namespace, identity, token, stored):
         return None
+    _clear_exact_refresh_busy(namespace, identity)
     return _decorate(
         ExactAggregationSnapshot(
             payload=stored["payload"],
@@ -2113,7 +2182,11 @@ def read_or_schedule_exact_snapshot(
         return _decorate_refresh_state(pending_payload, "failed")
 
     admission_deferred = False
-    token = begin_exact_refresh(namespace, normalized_identity)
+    if not refresh and _exact_refresh_busy_cooling_down(namespace, normalized_identity):
+        token = None
+        admission_deferred = True
+    else:
+        token = begin_exact_refresh(namespace, normalized_identity)
     if token is not None and not _claim_exact_refresh_admission(
         normalized_identity,
         token,
@@ -2202,6 +2275,7 @@ __all__ = [
     "normalized_snapshot_identity",
     "publish_exact_snapshot",
     "publish_exact_snapshot_for_refresh",
+    "record_exact_refresh_busy",
     "record_exact_refresh_dispatch",
     "refresh_claim_is_current",
     "read_or_schedule_exact_snapshot",

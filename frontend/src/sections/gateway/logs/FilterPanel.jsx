@@ -31,12 +31,13 @@ import {
 } from "./explorerFilters";
 import { MANAGED_PROVIDER_LABEL } from "../utils/providerLabel";
 import { ERROR_CATEGORIES, categoryLabel } from "./enforcement";
+import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
 
-const PANEL_WIDTH = 380;
+const PANEL_WIDTH = 480;
 const INCOMPLETE_DATE_MESSAGE = "Enter a full date and time.";
 
 const EMPTY_STATE = {
@@ -102,7 +103,13 @@ const CategoryField = ({ value, onChange }) => {
   const nameOf = (category) => categoryLabel(category) || category;
   return (
     <Box>
-      <Typography variant="subtitle2" gutterBottom id={headingId}>
+      <Typography
+        component="h3"
+        typography="s1"
+        fontWeight="fontWeightMedium"
+        gutterBottom
+        id={headingId}
+      >
         Category
       </Typography>
       <TextField
@@ -156,9 +163,6 @@ const MultiValuePicker = ({
   helperText,
 }) => (
   <Box>
-    <Typography variant="subtitle2" gutterBottom>
-      {label}
-    </Typography>
     <Autocomplete
       multiple
       freeSolo
@@ -192,6 +196,7 @@ const MultiValuePicker = ({
       renderInput={(params) => (
         <TextField
           {...params}
+          label={label}
           placeholder={value.length ? "" : placeholder}
           helperText={helperText}
         />
@@ -228,6 +233,7 @@ const FilterPanel = ({
 }) => {
   const availableModels = useAvailableModels();
   const { data: metadataValues } = useMetadataValues({ enabled: open });
+  const covered = useDrawerCovered(open);
   const [local, setLocal] = useState({ ...EMPTY_STATE });
   // Date fields whose typed text is not a whole date and time yet.
   const [incompleteDates, setIncompleteDates] = useState({});
@@ -367,7 +373,8 @@ const FilterPanel = ({
       open={open}
       onClose={onClose}
       sx={{
-        "& .MuiDrawer-paper": { width: PANEL_WIDTH },
+        ...coveredDrawerSx(covered),
+        "& .MuiDrawer-paper": { width: { xs: "100%", sm: PANEL_WIDTH } },
       }}
     >
       {/* ---- Header ---- */}
@@ -379,7 +386,9 @@ const FilterPanel = ({
         borderBottom={1}
         borderColor="divider"
       >
-        <Typography variant="subtitle1">Filters</Typography>
+        <Typography component="h2" typography="m1">
+          Filters
+        </Typography>
         <IconButton onClick={onClose} edge="end" aria-label="Close filters">
           <GatewayIcon name="close" size={16} />
         </IconButton>
@@ -390,7 +399,12 @@ const FilterPanel = ({
         <Stack spacing={3}>
           {/* Date range */}
           <Box>
-            <Typography variant="subtitle2" gutterBottom>
+            <Typography
+              component="h3"
+              typography="s1"
+              fontWeight="fontWeightMedium"
+              gutterBottom
+            >
               Date range
             </Typography>
             <Stack spacing={1.5}>
@@ -490,7 +504,12 @@ const FilterPanel = ({
 
           {/* Status code range */}
           <Box>
-            <Typography variant="subtitle2" gutterBottom>
+            <Typography
+              component="h3"
+              typography="s1"
+              fontWeight="fontWeightMedium"
+              gutterBottom
+            >
               Status code
             </Typography>
             <Stack direction="row" spacing={1}>
@@ -522,7 +541,12 @@ const FilterPanel = ({
 
           {/* Latency range */}
           <Box>
-            <Typography variant="subtitle2" gutterBottom>
+            <Typography
+              component="h3"
+              typography="s1"
+              fontWeight="fontWeightMedium"
+              gutterBottom
+            >
               Latency
             </Typography>
             <Stack direction="row" spacing={1}>
@@ -557,7 +581,12 @@ const FilterPanel = ({
 
           {/* Cost range */}
           <Box>
-            <Typography variant="subtitle2" gutterBottom>
+            <Typography
+              component="h3"
+              typography="s1"
+              fontWeight="fontWeightMedium"
+              gutterBottom
+            >
               Cost
             </Typography>
             <Stack direction="row" spacing={1}>
@@ -594,10 +623,8 @@ const FilterPanel = ({
 
           {/* User ID */}
           <Box>
-            <Typography variant="subtitle2" gutterBottom>
-              User ID
-            </Typography>
             <TextField
+              label="User ID"
               size="small"
               fullWidth
               placeholder="e.g., user_123"
@@ -608,10 +635,8 @@ const FilterPanel = ({
 
           {/* Session ID */}
           <Box>
-            <Typography variant="subtitle2" gutterBottom>
-              Session ID
-            </Typography>
             <TextField
+              label="Session ID"
               size="small"
               fullWidth
               placeholder="e.g., sess_abc"
@@ -628,7 +653,12 @@ const FilterPanel = ({
 
           {/* Any, Yes and No are distinct API conditions. */}
           <Box>
-            <Typography variant="subtitle2" gutterBottom>
+            <Typography
+              component="h3"
+              typography="s1"
+              fontWeight="fontWeightMedium"
+              gutterBottom
+            >
               Flags
             </Typography>
             <Stack spacing={1.5}>
@@ -679,7 +709,12 @@ const FilterPanel = ({
         borderColor="divider"
         sx={{ position: "sticky", bottom: 0, bgcolor: "background.paper" }}
       >
-        <Button variant="text" onClick={handleClear} sx={{ flex: 1 }}>
+        <Button
+          variant="outlined"
+          color="inherit"
+          onClick={handleClear}
+          sx={{ flex: 1 }}
+        >
           Clear all
         </Button>
         <Button

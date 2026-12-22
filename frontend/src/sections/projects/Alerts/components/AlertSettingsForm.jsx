@@ -46,6 +46,29 @@ import { useOrganization } from "src/contexts/OrganizationContext";
 
 const isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
+export function matchPrefillEvaluation(evaluations, prefillMetric) {
+  if (!Array.isArray(evaluations) || !prefillMetric) return null;
+  const target = String(prefillMetric).trim();
+  if (!target) return null;
+  const byId = evaluations.find(
+    (evaluation) => evaluation?.id && String(evaluation.id) === target,
+  );
+  if (byId) return byId;
+  const lower = target.toLowerCase();
+  return (
+    evaluations.find((evaluation) => {
+      const candidates = [
+        evaluation?.name,
+        evaluation?.eval_template_name,
+        evaluation?.template_name,
+      ];
+      return candidates.some(
+        (val) => typeof val === "string" && val.trim().toLowerCase() === lower,
+      );
+    }) || null
+  );
+}
+
 export function buildAlertPreviewPayload({
   name,
   observeId,
@@ -102,6 +125,8 @@ export default function AlertSettingsForm({
   const {
     selectedProject,
     alertType,
+    prefillMetric,
+    setPrefillMetric,
     handleChangeAlertType,
     handleCloseCreateAlert,
     openSheetView,
@@ -210,6 +235,32 @@ export default function AlertSettingsForm({
     select: (res) => res?.data?.result,
     enabled: Boolean(observeId && metricType === "evaluation_metrics"),
   });
+
+  useEffect(() => {
+    if (
+      openSheetView ||
+      metricType !== "evaluation_metrics" ||
+      !prefillMetric ||
+      metric ||
+      !Array.isArray(expandedEvaluations) ||
+      expandedEvaluations.length === 0
+    ) {
+      return;
+    }
+    const matched = matchPrefillEvaluation(expandedEvaluations, prefillMetric);
+    if (matched?.id) {
+      setValue("metric", matched.id, { shouldValidate: true });
+      setPrefillMetric?.("");
+    }
+  }, [
+    openSheetView,
+    metricType,
+    prefillMetric,
+    setPrefillMetric,
+    metric,
+    expandedEvaluations,
+    setValue,
+  ]);
 
   const selectedEval = useMemo(
     () => expandedEvaluations?.find((evaluation) => evaluation?.id === metric),

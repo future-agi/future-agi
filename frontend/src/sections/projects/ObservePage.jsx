@@ -28,6 +28,7 @@ import ResourceUnavailable from "src/sections/common/ResourceUnavailable/Resourc
 import { getResourceUnavailableKind } from "src/sections/common/ResourceUnavailable/resourceUnavailableKind";
 import { paths } from "src/routes/paths";
 import TabErrorBoundary from "src/components/tab-error-boundary";
+import { useIsObserveViewer } from "./utils/observeAccess";
 
 // Map observe tab keys to route + URL params
 const TAB_TO_ROUTE = {
@@ -45,6 +46,7 @@ const ObservePage = React.memo(() => {
   const location = useLocation();
   const navigate = useNavigate();
   const { observeId } = useParams();
+  const isViewer = useIsObserveViewer();
   const { data: projectDetail, error: projectDetailError } =
     useGetProjectDetails(observeId);
   const { data: savedViewsData } = useGetSavedViews(observeId);
@@ -371,7 +373,8 @@ const ObservePage = React.memo(() => {
           projectSource={projectDetail?.source}
           projectName={projectDetail?.name}
           // The Ask page (Instant eval) has no list config to save as a view.
-          canSaveView={currentRouteSegment !== "ask"}
+          canSaveView={currentRouteSegment !== "ask" && !isViewer}
+          canManageViews={!isViewer}
         />
       </Paper>
 
@@ -411,7 +414,7 @@ const ObservePage = React.memo(() => {
       />
 
       {/* Tab context menu (right-click on custom view tabs) */}
-      {contextMenuAnchor && (
+      {contextMenuAnchor && !isViewer && (
         <TabContextMenu
           anchorPosition={contextMenuAnchor}
           view={

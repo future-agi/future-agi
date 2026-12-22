@@ -277,12 +277,10 @@ describe("TestMetadataDialog", () => {
     renderDialog();
     expect(screen.getByText(/saved schemas only/i)).toBeInTheDocument();
     expect(
-      screen.getByText(/Unknown properties are allowed by the current API/),
+      screen.getByText(/unknown properties are allowed/),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(
-        /does not prove request ingestion or gateway enforcement/,
-      ),
+      screen.getByText(/doesn.t prove the gateway accepts or enforces it/),
     ).toBeInTheDocument();
     expect(
       screen.getByText(/Closing discards this sample and its result/),

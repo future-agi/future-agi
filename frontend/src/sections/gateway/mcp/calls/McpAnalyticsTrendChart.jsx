@@ -1,13 +1,14 @@
 import React, { useMemo } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
-import Typography from "@mui/material/Typography";
-import { alpha, useTheme } from "@mui/material/styles";
+import { useTheme } from "@mui/material/styles";
 import Chart from "react-apexcharts";
+
+import { chartAxisColors, seriesColorList } from "src/theme/data-colors";
+import SectionTitle from "../components/SectionTitle";
 
 export default function McpAnalyticsTrendChart({ buckets = [] }) {
   const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
 
   const labels = useMemo(
     () => buckets.map((row) => row.label || ""),
@@ -22,13 +23,15 @@ export default function McpAnalyticsTrendChart({ buckets = [] }) {
       {
         name: "Errors & blocks",
         data: buckets.map(
-          (row) => (Number(row.errors) || 0) + (Number(row.guardrail_blocks) || 0),
+          (row) =>
+            (Number(row.errors) || 0) + (Number(row.guardrail_blocks) || 0),
         ),
       },
     ],
     [buckets],
   );
 
+  const axis = useMemo(() => chartAxisColors(theme), [theme]);
   const options = useMemo(
     () => ({
       chart: {
@@ -38,22 +41,15 @@ export default function McpAnalyticsTrendChart({ buckets = [] }) {
         animations: { enabled: false },
         fontFamily: theme.typography.fontFamily,
         background: "transparent",
+        foreColor: axis.foreColor,
       },
-      theme: { mode: isDark ? "dark" : "light" },
-      colors: [theme.palette.primary.main, theme.palette.error.main],
+      theme: { mode: theme.palette.mode },
+      colors: seriesColorList(theme, 2),
       stroke: { curve: "smooth", width: 2 },
       dataLabels: { enabled: false },
-      fill: {
-        type: "gradient",
-        gradient: {
-          shadeIntensity: 1,
-          opacityFrom: isDark ? 0.28 : 0.2,
-          opacityTo: 0.02,
-          stops: [0, 95, 100],
-        },
-      },
+      fill: { type: "solid", opacity: 0.12 },
       grid: {
-        borderColor: alpha(theme.palette.text.primary, isDark ? 0.1 : 0.08),
+        borderColor: axis.gridColor,
         strokeDashArray: 3,
       },
       xaxis: {
@@ -61,7 +57,7 @@ export default function McpAnalyticsTrendChart({ buckets = [] }) {
         axisBorder: { show: false },
         axisTicks: { show: false },
         labels: {
-          style: { colors: theme.palette.text.secondary, fontSize: "10px" },
+          style: { colors: axis.foreColor },
         },
       },
       yaxis: {
@@ -69,53 +65,30 @@ export default function McpAnalyticsTrendChart({ buckets = [] }) {
         forceNiceScale: true,
         tickAmount: 4,
         labels: {
-          style: { colors: theme.palette.text.secondary, fontSize: "10px" },
+          style: { colors: axis.foreColor },
           formatter: (val) => Math.round(val).toLocaleString(),
         },
       },
       legend: {
         position: "top",
         horizontalAlign: "right",
-        labels: { colors: theme.palette.text.secondary },
+        labels: { colors: axis.foreColor },
       },
       tooltip: {
-        theme: isDark ? "dark" : "light",
+        theme: theme.palette.mode,
         shared: true,
         y: { formatter: (val) => `${Number(val).toLocaleString()} calls` },
       },
     }),
-    [theme, isDark, labels],
+    [theme, axis, labels],
   );
 
   return (
-    <Box
-      data-testid="mcp-analytics-trend-chart"
-      sx={{
-        p: 2,
-        borderRadius: 1.5,
-        border: "1px solid",
-        borderColor: "divider",
-        bgcolor: "background.paper",
-        minWidth: 0,
-      }}
-    >
-      <Box
-        sx={{
-          display: "flex",
-          alignItems: "baseline",
-          justifyContent: "space-between",
-          flexWrap: "wrap",
-          gap: 1,
-          mb: 1,
-        }}
-      >
-        <Typography typography="s1" fontWeight={600} color="text.primary">
-          Tool Call Volume &amp; Errors
-        </Typography>
-        <Typography typography="s3" color="text.secondary">
-          Successful tool invocations vs. errors and guardrail blocks
-        </Typography>
-      </Box>
+    <Box data-testid="mcp-analytics-trend-chart" sx={{ minWidth: 0 }}>
+      <SectionTitle
+        title="Tool call volume and errors"
+        note="Successful tool invocations vs. errors and guardrail blocks"
+      />
       <Box sx={{ width: "100%", minWidth: 0 }}>
         <Chart type="area" height={250} options={options} series={series} />
       </Box>

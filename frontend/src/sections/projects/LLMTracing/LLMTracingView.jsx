@@ -327,7 +327,7 @@ import {
   useCreateSavedView,
   useUpdateWorkspaceSavedView,
   useGetSavedViews,
-  DEFAULT_VIEW_NAME,
+  defaultViewNameFor,
   findOwnDefaultView,
   tabTypeForSelectedTab,
 } from "src/api/project/saved-views";
@@ -398,12 +398,14 @@ const AgentVisualizationProjectScopePrompt = () => (
  * project resolves.
  */
 export const CompareAgentGraph = ({ projectId, filters, onNodeClick }) => {
+  const skillTracesEnabled = useSkillTracesEnabled();
   const hasProjectScope = Boolean(projectId);
+  const skillFilterBlocked = !skillTracesEnabled && hasSkillFilter(filters);
   const { data, isLoading, isError, pollingPaused } = useAgentGraph(
     projectId,
     filters,
     {
-      enabled: hasProjectScope,
+      enabled: hasProjectScope && !skillFilterBlocked,
     },
   );
 
@@ -1796,6 +1798,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   } = useAgentGraph(primaryAgentGraphProjectId, primaryAgentGraphFilters, {
     enabled:
       Boolean(primaryAgentGraphProjectId) &&
+      !(hasSkillFilter(primaryAgentGraphFilters) && !skillTracesEnabled) &&
       (effectiveViewMode === "agentGraph" || effectiveViewMode === "agentPath"),
   });
 
@@ -1808,6 +1811,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   } = useAgentGraph(compareAgentGraphProjectId, compareAgentGraphFilters, {
     enabled:
       Boolean(compareAgentGraphProjectId) &&
+      !(hasSkillFilter(compareAgentGraphFilters) && !skillTracesEnabled) &&
       showCompare &&
       effectiveViewMode === "agentPath",
   });
@@ -3605,7 +3609,18 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
           visibility: "project",
           config: configPayload,
         },
-        onDone,
+        {
+          ...onDone,
+          onSuccess: () => {
+            if (!isUserMode) {
+              navigate(
+                `/dashboard/observe/${observeId}/llm-tracing?tab=view-${existingDefault.id}&selectedTab=${selectedTab}`,
+                { replace: true },
+              );
+            }
+            onDone.onSuccess();
+          },
+        },
       );
       return;
     }
@@ -3613,7 +3628,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     createSavedView(
       {
         project_id: observeId,
-        name: DEFAULT_VIEW_NAME,
+        name: defaultViewNameFor(tabType),
         tab_type: tabType,
         visibility: "project",
         config: configPayload,
@@ -4489,9 +4504,91 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
           }}
         />
       )}
-      {/* Compare mode has no strip at the top, Clear and Save included, as
-          the filters spec hides it there: each graph's header holds its own
-          Filter, chips and Clear, and Save view keeps a saved view's. */}
+      {/* Compare mode: show Clear/Save buttons at top when any graph has filters */}
+      {showCompare &&
+        (extraFilters?.length > 0 || compareExtraFilters?.length > 0) && (
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "flex-end",
+              gap: 1,
+              px: 2,
+              py: 0.5,
+            }}
+          >
+            <Button
+              size="small"
+              onClick={() => {
+                setExtraFilters([]);
+                setCompareExtraFilters([]);
+                try {
+                  localStorage.removeItem(filtersStorageKey);
+                } catch {
+                  /* noop */
+                }
+              }}
+              sx={{
+                color: "text.secondary",
+                minWidth: "auto",
+                p: 0,
+                "&:hover": { color: "text.primary", bgcolor: "transparent" },
+              }}
+            >
+              Clear
+            </Button>
+            <Button
+              size="small"
+              onClick={() => {
+                setFilterChipsSaved(true);
+                if (activeViewTabId) {
+                  saveFiltersToActiveView();
+                } else {
+                  try {
+                    localStorage.setItem(
+                      filtersStorageKey,
+                      JSON.stringify({
+                        tabType: selectedTab,
+                        showCompare: true,
+                        filters: serializeTraceFiltersForPersistence(
+                          selectedTab === "trace"
+                            ? primaryTraceFilters
+                            : primarySpanFilters,
+                        ),
+                        compare_filters: serializeTraceFiltersForPersistence(
+                          selectedTab === "trace"
+                            ? compareTraceFilters
+                            : compareSpansFilters,
+                        ),
+                        compare_date_filter:
+                          selectedTab === "trace"
+                            ? compareTraceDateFilter
+                            : compareSpansDateFilter,
+                        extra_filters:
+                          serializeTraceFiltersForPersistence(extraFilters),
+                        compare_extra_filters:
+                          serializeTraceFiltersForPersistence(
+                            compareExtraFilters,
+                          ),
+                      }),
+                    );
+                  } catch {
+                    /* quota exceeded */
+                  }
+                }
+                enqueueSnackbar("Filters saved", { variant: "success" });
+              }}
+              sx={{
+                color: "text.link",
+                minWidth: "auto",
+                p: 0,
+                "&:hover": { bgcolor: "transparent" },
+              }}
+            >
+              Save
+            </Button>
+          </Box>
+        )}
       <Box
         sx={{
           display: "flex",

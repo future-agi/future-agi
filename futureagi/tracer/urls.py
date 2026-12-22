@@ -41,6 +41,7 @@ from tracer.views.feed import (
     FeedDetailView,
     FeedListView,
     FeedOverviewView,
+    FeedRcaTraceView,
     FeedRedirectView,
     FeedRootCauseView,
     FeedSidebarView,
@@ -1023,6 +1024,11 @@ urlpatterns = [
         "feed/issues/<str:cluster_id>/deep-analysis/",
         FeedDeepAnalysisView.as_view(),
         name="feed-issue-deep-analysis",
+    ),
+    path(
+        "feed/issues/<str:cluster_id>/rca-trace/",
+        FeedRcaTraceView.as_view(),
+        name="feed-issue-rca-trace",
     ),
     # Linear integration
     path(

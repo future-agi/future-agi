@@ -8,6 +8,7 @@ import React, {
 } from "react";
 import { createPortal } from "react-dom";
 import PropTypes from "prop-types";
+import { useIsObserveViewer } from "../utils/observeAccess";
 import { useParams } from "react-router";
 import { Link as RouterLink } from "react-router-dom";
 import {
@@ -180,7 +181,7 @@ const ObserveToolbar = ({
   // How many filters are applied, when the caller knows; the phone Filter
   // icon shows it.
   activeFilterCount,
-  canSaveView,
+  canSaveView: canSaveViewProp,
   onSaveView,
   isFilterOpen,
   onFilterToggle,
@@ -275,6 +276,8 @@ const ObserveToolbar = ({
   // Open Topics), so they sit in the toolbar rather than a row of their own.
   endActions = null,
 }) => {
+  const isViewer = useIsObserveViewer();
+  const canSaveView = Boolean(canSaveViewProp) && !isViewer;
   // Traces, Sessions and project Users draw a Compare graph with its own
   // date and filters. The standalone users page (no observeId, as in
   // DisplayPanel) and a view with a compareDisabledReason draw none, so they

@@ -75,6 +75,12 @@ def _run(organization, workspace, **options) -> str:
         stdout=out,
         **options,
     )
+    # The seed's rows are uncommitted, so autovacuum never counts them. Without
+    # statistics the planner expects one row, and the readers' joins of facts
+    # to assignments take minutes as nested loops.
+    with connection.cursor() as cur:
+        cur.execute("ANALYZE tracer_topic_session_fact")
+        cur.execute("ANALYZE tracer_topic_assignment")
     return out.getvalue()
 
 

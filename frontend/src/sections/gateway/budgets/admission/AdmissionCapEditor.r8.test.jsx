@@ -66,7 +66,7 @@ describe("admission policy panel error state", () => {
     panel();
     const error = await screen.findByTestId("admission-error");
     expect(error).toHaveTextContent(
-      "Couldn't load the admission policy for this organization.",
+      "Couldn't load the admission policy. Check the selected organization",
     );
     expect(error.textContent).not.toMatch(/mismatch|Policy could not/i);
     expect(
@@ -94,7 +94,7 @@ describe("admission policy panel error state", () => {
     panel();
     const error = await screen.findByTestId("admission-error");
     expect(error).toHaveTextContent(
-      "Couldn't load the admission policy for this organization.",
+      "Couldn't load the admission policy. Check the selected organization",
     );
     expect(error.textContent).not.toMatch(/upstream_unavailable/);
     expect(

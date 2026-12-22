@@ -42,6 +42,9 @@ LOCKED_PATHS_MAX = 200
 BUDGET_CREDIT_UNIT_KEY = "budget_credit_unit"
 BUDGET_CREDIT_UNIT_USD = "usd_1"
 LEGACY_CENTS_PER_CREDIT = 100
+# The request maximum when 1 credit was $0.01. A request budget above
+# BUDGET_CREDITS_MAX and up to this can only be in those units.
+LEGACY_BUDGET_CREDITS_MAX = 50_000
 
 
 def legacy_cent_credits_to_usd_credits(value: Any) -> int:

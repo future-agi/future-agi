@@ -198,6 +198,7 @@ class OmegaSessionExchangeView(APIView):
 
         auth_method = getattr(request, "omega_auth_method", None)
         auth_time: int | None = None
+        amr: list[str] | None = None
         api_key_obj = None
         if auth_method == API_KEY:
             if data.get("purpose") in HUMAN_ONLY_PURPOSES:
@@ -252,6 +253,7 @@ class OmegaSessionExchangeView(APIView):
             if checked_at is None or not is_fresh(browser_token):
                 raise reauthentication_required()
             auth_time = int(checked_at.timestamp())
+            amr = browser_token.interactive_amr or None
         else:
             raise AuthenticationFailed("Invalid credential")
 
@@ -308,6 +310,7 @@ class OmegaSessionExchangeView(APIView):
                     auth_method=auth_method,
                     credential_id=request.omega_credential_id,
                     auth_time=auth_time,
+                    amr=amr,
                     products=products,
                     rollout_epoch=rollout_epoch,
                     # This grant changes only workspace tool policy; the role stays capped.

@@ -13,10 +13,13 @@ import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 
 import {
+  DetailRow,
+  DetailSection,
   GatewayDetailDrawer,
   GatewayEmptyState,
   GatewayStatusChip,
 } from "../components/frame";
+import MetricStrip from "src/components/metric-strip";
 import CostTotal from "../components/CostTotal";
 import { GatewayIcon } from "../shell/gateway-icons";
 import EventTime from "../components/EventTime";
@@ -41,34 +44,6 @@ import { sessionStartedAt, sessionStatus, sessionTitle } from "./sessionStatus";
 
 const logsHref = (params) =>
   `${paths.dashboard.gateway.logs}?${new URLSearchParams(params).toString()}`;
-
-function Stat({ label, children }) {
-  return (
-    <Box component="li" sx={{ minWidth: 0 }}>
-      <Typography
-        typography="s3"
-        color="text.secondary"
-        sx={{ display: "block" }}
-      >
-        {label}
-      </Typography>
-      <Typography
-        typography="s1"
-        sx={{
-          fontVariantNumeric: "tabular-nums",
-          overflowWrap: "anywhere",
-        }}
-      >
-        {children}
-      </Typography>
-    </Box>
-  );
-}
-
-Stat.propTypes = {
-  label: PropTypes.string.isRequired,
-  children: PropTypes.node,
-};
 
 function RequestItem({ request, first }) {
   const status = statusOf(request);
@@ -158,23 +133,29 @@ function QueryRecovery({ query, part, hasData }) {
   };
 
   return (
-    <Alert severity="warning" sx={{ mb: 1 }}>
+    <Alert
+      severity="warning"
+      sx={{ mb: 1 }}
+      action={
+        <Button
+          variant="outlined"
+          color="inherit"
+          size="small"
+          disabled={busy}
+          aria-busy={busy}
+          aria-label={`Try again loading ${part}`}
+          onClick={retry}
+        >
+          Try again
+        </Button>
+      }
+    >
       <AlertTitle>{title}</AlertTitle>
       {hasData
         ? "Showing the last loaded response, not a confirmed current result."
         : notFound
           ? "The API could not find this session."
           : "Try this read again without reloading the other part of the session."}
-      <Box sx={{ mt: 1 }}>
-        <Button
-          variant="outlined"
-          disabled={busy}
-          aria-busy={busy}
-          onClick={retry}
-        >
-          {`Try ${part} again`}
-        </Button>
-      </Box>
     </Alert>
   );
 }
@@ -220,8 +201,7 @@ export default function SessionDetailDrawer({
       // The id is not content (1122 ruling, A6): it is behind Copy session
       // reference, and a session that is only its id reads Unnamed session.
       title={session ? sessionTitle(session) : "Session"}
-      subtitle="Session"
-      width={560}
+      width={640}
       actions={
         <>
           {sessionId && onCopyLink && (
@@ -267,103 +247,80 @@ export default function SessionDetailDrawer({
         )}
         {session && (
           <Stack spacing={2}>
-            <Box
-              component="ul"
-              aria-label="Session summary"
-              sx={{
-                m: 0,
-                p: 1.5,
-                listStyle: "none",
-                display: "grid",
-                gridTemplateColumns: {
-                  xs: "repeat(2, minmax(0, 1fr))",
-                  sm: "repeat(3, minmax(0, 1fr))",
-                },
-                gap: 1.5,
-                border: "1px solid",
-                borderColor: "divider",
-                borderRadius: 1,
-              }}
-            >
-              <Stat label="Status">
-                <Box
-                  component="span"
-                  title={status.detail || undefined}
-                  sx={{ display: "inline-flex" }}
-                >
-                  <GatewayStatusChip
-                    tone={status.tone}
-                    label={status.label}
-                    showIcon={false}
-                  />
-                </Box>
-              </Stat>
-              <Stat label="Requests">
-                {Number(stats.request_count ?? 0).toLocaleString()}
-              </Stat>
-              <Stat label="Tokens">
-                {Number(stats.total_tokens ?? 0).toLocaleString()}
-              </Stat>
-              <Stat label="Cost">
-                <CostTotal
-                  value={cleanCost(stats.total_cost)}
-                  unpriced={stats.unpriced_requests}
-                  requests={stats.request_count}
-                />
-              </Stat>
-              <Stat label="Avg latency">{formatMs(stats.avg_latency_ms)}</Stat>
-              <Stat label="Started">
-                <EventTime value={sessionStartedAt(session)} />
-              </Stat>
-              <Stat label="Last request">
-                <EventTime value={session.last_request_at} />
-              </Stat>
+            <Box role="group" aria-label="Session summary">
+              <MetricStrip
+                size="sm"
+                wrap
+                items={[
+                  {
+                    key: "status",
+                    label: "Status",
+                    value: (
+                      <Box
+                        component="span"
+                        title={status.detail || undefined}
+                        sx={{ display: "inline-flex" }}
+                      >
+                        <GatewayStatusChip
+                          tone={status.tone}
+                          label={status.label}
+                          showIcon={false}
+                        />
+                      </Box>
+                    ),
+                  },
+                  {
+                    key: "requests",
+                    label: "Requests",
+                    value: Number(stats.request_count ?? 0).toLocaleString(),
+                  },
+                  {
+                    key: "tokens",
+                    label: "Tokens",
+                    value: Number(stats.total_tokens ?? 0).toLocaleString(),
+                  },
+                  {
+                    key: "cost",
+                    label: "Cost",
+                    value: (
+                      <CostTotal
+                        value={cleanCost(stats.total_cost)}
+                        unpriced={stats.unpriced_requests}
+                        requests={stats.request_count}
+                      />
+                    ),
+                  },
+                  {
+                    key: "latency",
+                    label: "Avg latency",
+                    value: formatMs(stats.avg_latency_ms),
+                  },
+                  {
+                    key: "started",
+                    label: "Started",
+                    value: <EventTime value={sessionStartedAt(session)} />,
+                  },
+                  {
+                    key: "last",
+                    label: "Last request",
+                    value: <EventTime value={session.last_request_at} />,
+                  },
+                ]}
+              />
             </Box>
 
             {Object.keys(metadata).length > 0 && (
-              <Box>
-                <Typography
-                  component="h3"
-                  typography="s1"
-                  fontWeight="fontWeightMedium"
-                  sx={{ mb: 0.75 }}
-                >
-                  Metadata
-                </Typography>
-                <Box
-                  component="dl"
-                  sx={{
-                    m: 0,
-                    display: "grid",
-                    gridTemplateColumns: "minmax(0, 1fr) minmax(0, 2fr)",
-                    rowGap: 0.5,
-                    columnGap: 1.5,
-                  }}
-                >
+              <DetailSection title="Metadata">
+                <Box>
                   {Object.entries(metadata).map(([key, value]) => (
-                    <React.Fragment key={key}>
-                      <Typography
-                        component="dt"
-                        typography="s2"
-                        color="text.secondary"
-                        noWrap
-                        title={key}
-                      >
-                        {key}
-                      </Typography>
-                      <Typography
-                        component="dd"
-                        typography="s2"
-                        sx={{ m: 0, overflowWrap: "anywhere" }}
-                      >
-                        {typeof value === "object"
-                          ? JSON.stringify(value)
-                          : String(value)}
-                      </Typography>
-                    </React.Fragment>
+                    <DetailRow key={key} label={key}>
+                      {typeof value === "object"
+                        ? JSON.stringify(value)
+                        : String(value)}
+                    </DetailRow>
                   ))}
                 </Box>
-              </Box>
+              </DetailSection>
             )}
           </Stack>
         )}
@@ -391,22 +348,8 @@ export default function SessionDetailDrawer({
           </Box>
           {partialRequests && (
             <Alert severity="info" sx={{ mb: 1 }}>
-              Showing latest {rows.length}
-              {Number(stats.request_count) >= rows.length
-                ? ` of ${Number(stats.request_count).toLocaleString()}`
-                : ""}{" "}
-              requests, oldest first within this subset.
-              {session?.session_id && (
-                <Box sx={{ mt: 1 }}>
-                  <Button
-                    component={RouterLink}
-                    href={logsHref({ session_id: session.session_id })}
-                    variant="outlined"
-                  >
-                    View all in Logs
-                  </Button>
-                </Box>
-              )}
+              Showing the latest {rows.length} requests, oldest first. Open in
+              Logs for the rest.
             </Alert>
           )}
           <QueryRecovery
@@ -429,9 +372,8 @@ export default function SessionDetailDrawer({
                 listStyle: "none",
                 m: 0,
                 p: 0,
-                border: "1px solid",
+                borderBottom: "1px solid",
                 borderColor: "divider",
-                borderRadius: 1,
               }}
             >
               {rows.map((request, i) => (

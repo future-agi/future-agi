@@ -1,6 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
 import { fireEvent, render, screen, within } from "src/utils/test-utils";
+import { createTheme } from "@mui/material/styles";
+import { palette } from "src/theme/palette";
 import SequenceDiagram from "../SequenceDiagram";
+import { coloursOf } from "../sequenceLayout";
 import { participantsFromRecord } from "../participantsFromRecord";
 import { sequenceOf } from "../sequenceOf";
 import {
@@ -367,5 +370,14 @@ describe("SequenceDiagram", () => {
     expect(screen.getByTestId("tool-result")).toHaveTextContent(
       "refund_status",
     );
+  });
+
+  it("uses readable semantic foreground tokens for error and warning steps in dark mode", () => {
+    const darkTheme = createTheme({ palette: palette("dark") });
+    const colours = coloursOf(darkTheme);
+    expect(colours.bad).toBe(darkTheme.palette.status.danger.fg);
+    expect(colours.warn).toBe(darkTheme.palette.status.warning.solid);
+    expect(colours.onBad).toBe(darkTheme.palette.status.danger.onSolid);
+    expect(colours.onWarn).toBe(darkTheme.palette.status.warning.onSolid);
   });
 });

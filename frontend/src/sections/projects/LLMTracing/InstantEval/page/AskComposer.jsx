@@ -755,7 +755,9 @@ function ScopeCard({
         />
         <Box sx={{ flex: 1, minWidth: 0 }}>
           {population.isLoading ? (
-            <Skeleton variant="text" width={300} height={18} />
+            <Typography variant="body2" component="div">
+              <Skeleton variant="text" width={300} />
+            </Typography>
           ) : population.isError ? (
             <Typography variant="body2" color="status.danger.fg">
               {refused || countFailed}
