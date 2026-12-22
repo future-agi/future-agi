@@ -480,3 +480,18 @@ func TestUsageMeterResponseWriter_CarriesTheWriteDeadline(t *testing.T) {
 		t.Errorf("deadline = %v, want %v", inner.deadline, want)
 	}
 }
+
+// The native Google API gets a license refusal in Google's error shape.
+func TestLicenseAuthRefusesInGoogleShapeOnTheNativeGoogleAPI(t *testing.T) {
+	_, publicPEM := testRSAKeyPair(t)
+	handler := LicenseAuth(config.LicenseAuthConfig{Enabled: true, PublicKey: publicPEM}, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("handler should not be called")
+	}))
+	req := httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-x:generateContent", strings.NewReader(`{}`))
+	req.Header.Set("Authorization", "Bearer eyJhbGciOiJSUzI1NiJ9.e30.c2ln")
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+	if rr.Code != http.StatusUnauthorized || !strings.Contains(rr.Body.String(), `"status":"UNAUTHENTICATED"`) || rr.Header().Get("WWW-Authenticate") == "" {
+		t.Fatalf("status %d, WWW-Authenticate %q, body %s; want Google's 401", rr.Code, rr.Header().Get("WWW-Authenticate"), rr.Body)
+	}
+}

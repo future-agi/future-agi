@@ -61,7 +61,9 @@ import { ShareDialog } from "src/components/share-dialog";
 import { useSnackbar } from "src/components/snackbar";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import WidgetChart from "./WidgetChart";
+import TopicsWidget from "./TopicsWidget";
 import SQLQueryWidget from "src/sections/projects/SQLQuery/SQLQueryWidget";
+import { HUB_TABS, hubPath } from "src/sections/insights-hub/insightsHubLinks";
 import {
   dashboardCustomDates,
   dashboardDisplayDates,
@@ -115,10 +117,16 @@ function computeRows(widgets) {
 const widgetEditorPath = (dashboardId, widgetId, timeQuery = "") =>
   `/dashboard/dashboards/${dashboardId}/widget/${widgetId}${timeQuery}`;
 
-const widgetEditPath = (widget, dashboardId, timeQuery) =>
-  widget.query_config?.source === "sql"
+// A Topics view (added from Insights) is changed where it came from.
+const TOPICS_SOURCE = "topics";
+
+const widgetEditPath = (widget, dashboardId, timeQuery) => {
+  if (widget.query_config?.source === TOPICS_SOURCE)
+    return hubPath(widget.query_config.project_id ?? null, HUB_TABS.TOPICS);
+  return widget.query_config?.source === "sql"
     ? `/dashboard/observe/${encodeURIComponent(widget.query_config.project_id)}/query?saved=${encodeURIComponent(widget.query_config.saved_query_id)}`
     : widgetEditorPath(dashboardId, widget.id, timeQuery);
+};
 
 const widgetPropType = PropTypes.shape({
   id: PropTypes.oneOfType([PropTypes.string, PropTypes.number]).isRequired,
@@ -685,7 +693,9 @@ function DraggableWidgetCard({
 
           {/* Chart */}
           <Box sx={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
-            {widget.query_config?.source === "sql" ? (
+            {widget.query_config?.source === TOPICS_SOURCE ? (
+              <TopicsWidget widget={widget} />
+            ) : widget.query_config?.source === "sql" ? (
               <SQLQueryWidget
                 widget={widget}
                 dashboardId={dashboardId}

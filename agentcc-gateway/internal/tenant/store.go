@@ -111,12 +111,10 @@ func (s *Store) GetWithHash(orgID string) (*OrgConfig, [32]byte, bool) {
 
 // Set upserts the org config for the given org ID.
 // Updates the config hash so MergeBulk detects no false change on next sync.
-// isStaleConfigPush reports whether incoming is older than existing. A lower
-// ConfigMeta.Version is stale unless its ConfigMeta.PushedAt (when the control
-// plane last activated that version) is later: a rollback activates a lower
-// version again. On equal versions the earlier PushedAt is stale. Unversioned
-// configs (Version <= 0 or missing Meta on either side) are never treated as
-// stale so mixed-version deploys stay compatible.
+// isStaleConfigPush reports whether incoming is strictly older than existing
+// according to ConfigMeta.Version (and ConfigMeta.PushedAt as tie-breaker on
+// equal versions). Unversioned configs (Version <= 0 or missing Meta on either
+// side) are never treated as stale so mixed-version deploys stay compatible.
 func isStaleConfigPush(existing, incoming *OrgConfig) bool {
 	if existing == nil || existing.Meta == nil || existing.Meta.Version <= 0 {
 		return false
@@ -124,16 +122,18 @@ func isStaleConfigPush(existing, incoming *OrgConfig) bool {
 	if incoming == nil || incoming.Meta == nil || incoming.Meta.Version <= 0 {
 		return false
 	}
-	if incoming.Meta.Version > existing.Meta.Version {
-		return false
+	if incoming.Meta.Version < existing.Meta.Version {
+		return true
 	}
-	lower := incoming.Meta.Version < existing.Meta.Version
-	existingAt, errA := time.Parse(time.RFC3339Nano, existing.Meta.PushedAt)
-	incomingAt, errB := time.Parse(time.RFC3339Nano, incoming.Meta.PushedAt)
-	if errA != nil || errB != nil {
-		return lower
+	if incoming.Meta.Version == existing.Meta.Version &&
+		existing.Meta.PushedAt != "" && incoming.Meta.PushedAt != "" {
+		existingAt, errA := time.Parse(time.RFC3339Nano, existing.Meta.PushedAt)
+		incomingAt, errB := time.Parse(time.RFC3339Nano, incoming.Meta.PushedAt)
+		if errA == nil && errB == nil && incomingAt.Before(existingAt) {
+			return true
+		}
 	}
-	return incomingAt.Before(existingAt) || (lower && !incomingAt.After(existingAt))
+	return false
 }
 
 // Set updates the config for a single org, ignoring stale versioned pushes.

@@ -6,12 +6,14 @@ import {
   FLIP_PARTS as PARTS,
   countText as number,
   flipHeading,
+  flipTip,
 } from "./whyBehaviour";
 
 // Matched pairs, one before and one after the change, as one stacked bar:
-// how many went worse, how many better and how many stayed unchanged, with a
-// one-line legend of a swatch and a number each. What the pairs were matched
-// on is in the ⓘ. For a new eval the same runs were scored twice, so the bar
+// how many went worse, how many better and how many stayed the same, with a
+// one-line legend of a swatch and a number each ("31 worse · 4 better · 165
+// same"). What the pairs were matched on, and what worse and better mean for
+// them, is in the ⓘ. For a new eval the same runs were scored twice, so the bar
 // says so and keeps to neutral fills: neither side is a failure of the agent.
 // The page draws it only from saved counts; without them there is no bar.
 // Its words are counted in the section's word cap (flipWords).
@@ -32,7 +34,9 @@ const COLORS = {
 export default function FlipBar({ flips, measurement = false }) {
   const colors = measurement ? COLORS.measurement : COLORS.cause;
   const parts = PARTS.filter((part) => flips[part.key] > 0);
-  const items = PARTS.map((part) => `${number(flips[part.key])} ${part.word}`);
+  const items = PARTS.map(
+    (part) => `${number(flips[part.key])} ${part.spoken}`,
+  );
   const summary = items.join(", ");
   const heading = flipHeading(flips, measurement);
   return (
@@ -41,17 +45,15 @@ export default function FlipBar({ flips, measurement = false }) {
         <Typography variant="s1" sx={{ color: "text.secondary" }}>
           {heading}
         </Typography>
-        {flips.matchedOn && (
-          <Tooltip title={`Matched on ${flips.matchedOn}.`} describeChild arrow>
-            <IconButton
-              size="small"
-              aria-label="What the pairs were matched on"
-              sx={{ color: "text.disabled" }}
-            >
-              <Iconify icon="solar:info-circle-linear" width={13} />
-            </IconButton>
-          </Tooltip>
-        )}
+        <Tooltip title={flipTip(flips, measurement)} describeChild arrow>
+          <IconButton
+            size="small"
+            aria-label="What the pairs were matched on"
+            sx={{ color: "text.disabled" }}
+          >
+            <Iconify icon="solar:info-circle-linear" width={13} />
+          </IconButton>
+        </Tooltip>
       </Stack>
       <Box
         role="img"

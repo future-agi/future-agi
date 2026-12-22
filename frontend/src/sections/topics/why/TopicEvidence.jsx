@@ -1,11 +1,12 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Box, Button, Stack, Typography } from "@mui/material";
-import { Link as RouterLink, useLocation } from "react-router-dom";
+import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
+import { Link as RouterLink, useLocation, useNavigate } from "react-router-dom";
+import { enqueueSnackbar } from "notistack";
 import { useLiveCohort } from "../explore/live/liveCohort";
 import { paths } from "src/routes/paths";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
-import { formatValue, unitOf } from "./whyApi";
+import { changeOf, changeWindows, formatValue, unitOf } from "./whyApi";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
 import { saveCsv } from "../explore/topicsCsv";
 import { topicEvidenceCsv } from "./topicEvidenceCsv";
@@ -15,9 +16,13 @@ const DIMENSIONS = {
   model: "Model",
   service_version: "Service version",
 };
+const PICK_TOPIC =
+  "This number covers every topic. Pick a topic in Topics to open its fix plan.";
+const isText = (value) => typeof value === "string" && value.trim() !== "";
 
 export default function TopicEvidence({ explanation }) {
   const canRun = useCanStartRuns();
+  const navigate = useNavigate();
   const { state } = useLocation();
   const scoped = Boolean(explanation.request?.scope?.filter_count);
   const cohort =
@@ -31,10 +36,57 @@ export default function TopicEvidence({ explanation }) {
         selection.filters.length === explanation.request.scope.filter_count,
     );
   const metric = explanation.request?.metric;
-  if (metric?.type !== "topic_measure") return null;
+  // A number over every topic has no one fix plan: the button says to pick
+  // a topic first (whypage.js:848-852). This page's Scope is fixed for a
+  // project's number, so the topic is picked in Topics. A grouping's
+  // number over all its topics ("Why did Resolution rate drop?" across
+  // What users want) names no topic either: no link to a topic page.
+  const oneTopic = metric?.type === "topic_measure" && isText(metric.topic_id);
+  if (!oneTopic) {
+    // Normal ups and downs, or no number read, has nothing to fix: the
+    // design gives noise no action but its alert.
+    if (!canRun || !changeOf(explanation.result)) return null;
+    const pickTopic = () =>
+      enqueueSnackbar(PICK_TOPIC, {
+        variant: "info",
+        action: () => (
+          <Button
+            color="inherit"
+            size="small"
+            onClick={() =>
+              navigate(
+                paths.dashboard.insightsHub.overview(explanation.project_id),
+              )
+            }
+          >
+            Open Topics
+          </Button>
+        ),
+      });
+    return (
+      <Stack direction="row" justifyContent="flex-end" sx={{ py: 1 }}>
+        <Tooltip title={PICK_TOPIC} arrow describeChild>
+          <Button size="small" variant="outlined" onClick={pickTopic}>
+            Open fix plan
+          </Button>
+        </Tooltip>
+      </Stack>
+    );
+  }
   const { topic_id: topicId, lens, run_id: runId } = metric;
+  // Normal ups and downs inside the topic have nothing to fix or export
+  // either: the design gives noise no action but its alert.
+  const result = explanation.result;
+  const changed = !(
+    result?.family === "noise" ||
+    result?.verdict?.kind === "noise" ||
+    result?.change?.is_noise === true
+  );
   const { start, end } = explanation.request.window;
   const groups = explanation.result?.topic_evidence ?? [];
+  const exportable =
+    changed &&
+    (groups.length > 0 || explanation.result?.series?.points?.length > 0);
   const unit = unitOf(explanation.result);
   const base = paths.dashboard.insightsHub.topic(
     explanation.project_id,
@@ -50,10 +102,17 @@ export default function TopicEvidence({ explanation }) {
         end,
         ...(cohort ? { cohort } : {}),
       };
+  // The plan's steps open on the change itself, as the hub's plan does: the
+  // days after it started against the week before, so the plan reads the
+  // explained number ("61% → goal 90%"), not the whole window's blend.
+  const after = runId ? null : changeWindows(explanation)?.after;
+  const planParams = after
+    ? { ...params, start: after[0], end: after[1], compare: "prev7" }
+    : params;
   const link = (action) =>
     base +
     "?" +
-    new URLSearchParams({ ...params, ...(action ? { action } : {}) });
+    new URLSearchParams(action ? { ...planParams, action } : params);
   return (
     <Stack
       component="section"
@@ -90,8 +149,7 @@ export default function TopicEvidence({ explanation }) {
             conversations.
           </Typography>
         )}
-        {(groups.length > 0 ||
-          explanation.result?.series?.points?.length > 0) && (
+        {exportable && (
           <Button
             size="small"
             color="inherit"
@@ -102,7 +160,7 @@ export default function TopicEvidence({ explanation }) {
             Export evidence
           </Button>
         )}
-        {mayOpen && canRun && (
+        {changed && mayOpen && canRun && (
           <>
             <Button
               size="small"
@@ -118,7 +176,7 @@ export default function TopicEvidence({ explanation }) {
               to={link("fix")}
               variant="outlined"
             >
-              Fix plan
+              Open fix plan
             </Button>
           </>
         )}

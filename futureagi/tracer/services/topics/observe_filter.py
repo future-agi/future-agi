@@ -1,21 +1,33 @@
-"""The topic filter on the Sessions and Trace lists (CONTRACT §2.2.11, E58).
+"""The topic filter on the Sessions and Trace lists (CONTRACT §2.2.11, E58),
+and on a voice project's call list, which its Trace tab shows.
 
 A list request may carry ``topic=<lens>:<topic_uuid>``. The topic does not
 travel inside ``filters``: the list views validate filter columns strictly.
 The list action calls ``apply_topic_filter`` first in its body, after
 validation; it turns the topic into the id-list filter the lists already
 accept (``session_id`` or ``trace_id`` ``in`` the newest MAX_IDS units of the
-topic in the list's window). The action passes its 200 response through
-``attach_topic_meta``, which adds ``metadata.topic_filter`` so the page can
-say what it shows. These are calls, not a decorator: the list deadline
-wrappers expect ``@action`` to sit directly on the handler.
+topic in the list's window). The ClickHouse client sends a list that long
+as external data (``clickhouse.external_id_sets``), never as SQL text, so a
+topic of any size stays under ``max_query_size``. The action passes its 200
+response through ``attach_topic_meta``, which adds ``metadata.topic_filter``
+so the page can say what it shows. These are calls, not a decorator: the
+list deadline wrappers expect ``@action`` to sit directly on the handler.
 
 An unknown topic, a topic of another project, or Topics off for the caller
 leaves the list as it is, with no ``topic_filter`` in the response.
+
+The parameter may carry a slice of the topic after it, as Explore's views
+open one: ``;outcome=unresolved`` (how the unit ended), ``;signal=reasked``
+(a behaviour users showed), ``;attr.prompt_version=v2.4`` (a group of one
+attribute) or ``;errors=yes`` (units that logged an error, as Close the
+loop's "N with errors" counts them). The list then holds the topic's units
+in that slice, and the meta names it (``topic_filter.slice``) for the
+page's chips.
 """
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
@@ -23,6 +35,8 @@ from typing import TYPE_CHECKING
 import structlog
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
+
+from tracer.utils.skill_files_read import reserved_value_key
 
 if TYPE_CHECKING:
     from tracer.models.topics import Topic
@@ -32,6 +46,14 @@ logger = structlog.get_logger(__name__)
 TOPIC_PARAM = "topic"
 # The most unit ids one filter carries (CONTRACT C1: "Newest 10,000 shown").
 MAX_IDS = 10000
+# The Trace lists' cap. Their bounded read classifies candidate traces
+# against the id set slice by slice, and its cost grows with the set: on the
+# demo data (about 180k sessions a week) a topic of up to 1,700 sessions
+# listed its first page at once, 2,300 on the second page, 3,800 on the
+# third, and 5,200 or more never within the read's deadline (every page
+# "degraded", then a 503). The list reads newest first, so the newest 1,500
+# units fill its first pages all the same; the meta says what it holds.
+TRACE_LIST_MAX_IDS = 1500
 # An empty topic matches nothing rather than everything.
 NIL_ID = "00000000-0000-0000-0000-000000000000"
 LENS_CHARS = 64
@@ -40,12 +62,52 @@ SESSIONS = "sessions"
 TRACES = "traces"
 SUB_TOPIC_SEPARATOR = " › "
 _DATE_COLUMNS = ("created_at", "start_time")
+# A slice of the topic after it: how its units ended, a behaviour users
+# showed, or a group of one attribute (``attr.prompt_version=v2.4``).
+SLICE_SEPARATOR = ";"
+ATTR_PREFIX = "attr."
+ATTR_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}$")
+SLICE_VALUE_CHARS = 64
+OUTCOME_BUCKETS = ("resolved", "partial", "escalated", "unresolved", "unclear")
+SIGNALS = ("reasked", "corrected", "left_mid", "asked_human")
+# ``;errors=yes``: the topic's units that logged an error.
+ERRORS_KEY = "errors"
+ERRORS_VALUE = "yes"
+
+
+def parse_topic_slice(param) -> dict:
+    """The slice after the topic in ``<lens>:<topic_uuid>;outcome=…;signal=…;
+    errors=yes;attr.<key>=…``: {"outcome": bucket, "signal": behaviour,
+    "errors": True, "attrs": {key: value}}, each only when given and well
+    formed; {} for none."""
+    _, *parts = str(param or "").split(SLICE_SEPARATOR)
+    found: dict = {}
+    for part in parts:
+        key, sep, value = part.partition("=")
+        key, value = key.strip(), value.strip()
+        if not sep or not value or len(value) > SLICE_VALUE_CHARS:
+            continue
+        if key == "outcome" and value in OUTCOME_BUCKETS:
+            found["outcome"] = value
+        elif key == "signal" and value in SIGNALS:
+            found["signal"] = value
+        elif key == ERRORS_KEY and value == ERRORS_VALUE:
+            found["errors"] = True
+        elif key.startswith(ATTR_PREFIX):
+            name = key[len(ATTR_PREFIX) :]
+            # A key whose values are never read back (skill file-read
+            # evidence and its containers) is never matched on.
+            readable = not reserved_value_key(name)
+            if ATTR_KEY.match(name) and "__" not in name and readable:
+                found.setdefault("attrs", {})[name] = value
+    return found
 
 
 def parse_topic_param(param) -> tuple[str, str] | None:
     """``(lens, topic uuid)`` from ``<lens>:<topic_uuid>`` (split at the last
-    colon, so a lens id may hold one); None for anything else."""
-    text = str(param or "").strip()
+    colon, so a lens id may hold one), with any slice after it left out;
+    None for anything else."""
+    text = str(param or "").split(SLICE_SEPARATOR)[0].strip()
     lens, sep, topic = text.rpartition(":")
     if not sep or not lens or len(lens) > LENS_CHARS:
         return None
@@ -144,16 +206,23 @@ def _name(topic: Topic) -> str:
 
 
 def topic_filter_entries(
-    project_id: str, topic_param: str | None, unit: str, window
+    project_id: str,
+    topic_param: str | None,
+    unit: str,
+    window,
+    limit: int | None = None,
 ) -> tuple[list[dict], dict]:
     """``([], {})`` for an empty or unknown topic. Otherwise one id-list
-    filter (the topic's newest MAX_IDS units in the window, newest first;
-    a topic with none matches nothing) and ``{"topic_filter": {topic_id,
-    lens, name, matched, truncated, sorting, share, total_sorted,
-    unit_label}}``. A subtopic id filters to the subtopic."""
+    filter (the topic's newest ``limit`` units in the window, MAX_IDS by
+    default, newest first; a topic with none matches nothing) and
+    ``{"topic_filter": {topic_id, lens, name, matched, truncated, sorting,
+    share, total_sorted, unit_label}}``, with ``cap`` (how many units the
+    list holds) when the topic has more. A subtopic id filters to the
+    subtopic."""
     from tracer.models.topics import Topic
     from tracer.services.topics import store
 
+    limit = limit or MAX_IDS
     parsed = parse_topic_param(topic_param)
     if parsed is None:
         return [], {}
@@ -165,16 +234,29 @@ def topic_filter_entries(
         return [], {}
     resolved = store.resolve_topic(topic)
     window = window or window_from_filters([])
-    ids, truncated = store.unit_ids_for_topic(
-        project_id, lens, str(resolved.pk), window=window, limit=MAX_IDS
-    )
-    matched = store.assignments(
+    narrowing = parse_topic_slice(topic_param)
+    in_topic = store.assignments(
         project_id,
         lens,
         window=window,
         topic_ids=[str(resolved.pk)],
         include_other=False,
-    ).count()
+    )
+    if narrowing:
+        # A slice of the topic: its units that ended that way, showed that
+        # behaviour or carried that attribute value.
+        in_topic = _narrowed(in_topic, narrowing)
+        rows = list(
+            in_topic.order_by("-started_at", "unit_id").values_list(
+                "unit_id", flat=True
+            )[: limit + 1]
+        )
+        ids, truncated = rows[:limit], len(rows) > limit
+    else:
+        ids, truncated = store.unit_ids_for_topic(
+            project_id, lens, str(resolved.pk), window=window, limit=limit
+        )
+    matched = in_topic.count()
     total_sorted = store.facts(project_id, unit=unit, window=window).count()
     config = store.config_for(project_id)
     column = "session_id" if unit == SESSIONS else "trace_id"
@@ -199,18 +281,57 @@ def topic_filter_entries(
             "share": round(matched / total_sorted, 4) if total_sorted else None,
             "total_sorted": total_sorted,
             "unit_label": _unit_label(project_id, unit),
+            **({"cap": limit} if truncated else {}),
+            **({"slice": narrowing} if narrowing else {}),
         }
     }
     return entries, meta
 
 
+def _narrowed(assignments, narrowing: dict):
+    """The assignments whose facts are in the slice."""
+    from django.db.models import Q
+    from django.db.models.fields.json import KeyTextTransform
+
+    from tracer.models.topics import OUTCOME_BUCKET
+    from tracer.services.topics.measures import signal_q
+
+    query = Q()
+    if narrowing.get("outcome"):
+        outcomes = [
+            outcome
+            for outcome, bucket in OUTCOME_BUCKET.items()
+            if bucket == narrowing["outcome"]
+        ]
+        query &= Q(fact__outcome__in=outcomes)
+    if narrowing.get("signal"):
+        query &= signal_q("fact__", narrowing["signal"])
+    if narrowing.get("errors"):
+        # The topic page's own rule for "N with errors" (a failed step or an
+        # error count), so the list holds as many as the line says.
+        query &= Q(fact__failure_present=True) | Q(fact__metrics__error_count__gt=0)
+    assignments = assignments.filter(query)
+    for index, (key, value) in enumerate((narrowing.get("attrs") or {}).items()):
+        # The value as text, as Who is hit hardest groups it (a number or a
+        # yes/no too); the key is one key, whatever its name.
+        name = f"slice_attr_{index}"
+        assignments = assignments.annotate(
+            **{name: KeyTextTransform(key, "fact__attrs")}
+        ).filter(**{name: value})
+    return assignments
+
+
 def attach_topic_meta(response, meta: dict):
     """Puts ``meta["topic_filter"]`` into ``result.metadata`` of a 200 list
-    response; any other response is left as it is."""
+    response (into ``metadata`` of a page sent without a ``result``, as the
+    voice call list sends its page); any other response is left as it
+    is."""
     if not meta or getattr(response, "status_code", None) != 200:
         return response
     data = getattr(response, "data", None)
     result = data.get("result") if isinstance(data, dict) else None
+    if result is None and isinstance(data, dict) and "results" in data:
+        result = data
     if not isinstance(result, dict):
         return response
     metadata = result.setdefault("metadata", {})
@@ -252,7 +373,7 @@ def _topic_of(request, data) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
-def _apply(request, project_from) -> dict:
+def _apply(request, project_from, limit: int | None = None) -> dict:
     """Appends the topic's id-list filter to the validated list query;
     returns the meta for the response ({} for none)."""
     data = getattr(request, "validated_query_data", None)
@@ -275,20 +396,22 @@ def _apply(request, project_from) -> dict:
     unit = getattr(config, "unit", None) or SESSIONS
     filters = list(data.get("filters") or [])
     entries, meta = topic_filter_entries(
-        str(project.pk), param, unit, window_from_filters(filters)
+        str(project.pk), param, unit, window_from_filters(filters), limit
     )
     if entries:
         data["filters"] = [*filters, *entries]
     return meta
 
 
-def apply_topic_filter(request, project_from) -> dict:
+def apply_topic_filter(request, project_from, limit: int | None = None) -> dict:
     """Reads the ``topic`` parameter and narrows the validated list query to
-    the topic's units; returns the meta for ``attach_topic_meta`` ({} for
-    none). Without a topic the query is left untouched. A failure leaves the
-    filters as they are: a topic never breaks the list."""
+    the topic's units (its newest ``limit``, MAX_IDS by default; the Trace
+    lists pass TRACE_LIST_MAX_IDS); returns the meta for
+    ``attach_topic_meta`` ({} for none). Without a topic the query is left
+    untouched. A failure leaves the filters as they are: a topic never
+    breaks the list."""
     try:
-        return _apply(request, project_from)
+        return _apply(request, project_from, limit)
     except Exception:  # noqa: BLE001 - a topic never breaks the list
         logger.exception("topics_list_filter_failed")
         return {}

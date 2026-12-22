@@ -135,6 +135,11 @@ describe("the scope bar", () => {
         attributeSource: config.attributeSource,
         isSpansView: config.isSpansView,
         filterFields: config.filterFields,
+        // The hub's panels share their Basic or Query choice, read value
+        // lists as "is" / "is one of" and pick properties as designed.
+        modeMemoryKey: "insights-hub",
+        valueListWords: true,
+        designedPicker: true,
       });
       // The view's own AI hint; traces and spans keep the panel's.
       expect(panel.props.aiPlaceholder).toBe(config.aiPlaceholder);

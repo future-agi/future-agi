@@ -110,6 +110,7 @@ from agentcc.serializers.org_config import (
     MissingEvalId,
     MissingGuardrailCredentials,
     futureagi_checks,
+    ip_acl_error,
     mcp_server_id_error,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
@@ -1637,6 +1638,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         reason = reason or alert_rule_windows_error(value)
                     elif field == "budgets":
                         reason = budget_keys_validation_error(org, value)
+                    elif field == "ip_acl":
+                        reason = ip_acl_error(value)
                     elif field == "mcp":
                         reason = (
                             mcp_server_id_error(value, stored_mcp=existing)

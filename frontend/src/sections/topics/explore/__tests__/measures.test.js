@@ -38,7 +38,7 @@ describe("lens defaults", () => {
 
   it("falls back to the lens default for an unknown or other-lens measure", () => {
     expect(measureFor("want", "nope").id).toBe("resolution_rate");
-    // Felt negative is a How it feels measure only.
+    // Felt negative is a How users feel measure only.
     expect(measureFor("short", "negative_share").id).toBe("ended_badly");
     expect(measureFor("feel", "negative_share").id).toBe("negative_share");
     expect(measureFor("custom", "nope").id).toBe("resolution_rate");
