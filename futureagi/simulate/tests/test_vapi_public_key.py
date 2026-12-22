@@ -415,3 +415,41 @@ def test_create_endpoint_stores_vapi_public_key_encrypted_and_returns_only_flag(
     assert KEY not in row.api_secret
     assert row.get_api_secret() == KEY
     assert row.config_json["monitorPlan"]["controlAuthenticationEnabled"] is True
+
+
+def test_saving_older_vapi_version_with_different_assistant_drops_previous_settings(
+    auth_client, agent, version
+):
+    first_save = _patch(
+        auth_client,
+        agent,
+        {
+            "provider": "vapi",
+            "api_key": PRIVATE_KEY,
+            "assistant_id": "made-up-first-assistant",
+            "vapi_public_key": KEY,
+        },
+    )
+    assert first_save.status_code == status.HTTP_200_OK, first_save.content
+    older_version = _newest(agent)
+    older_row = _row(older_version)
+    assert older_row.get_api_secret() == KEY
+    assert older_row.config_json["monitorPlan"]["controlAuthenticationEnabled"] is True
+
+    response = auth_client.post(
+        f"{AGENTS}{agent.id}/versions/create/",
+        {
+            "source_version_id": str(older_version.id),
+            "provider": "vapi",
+            "api_key": PRIVATE_KEY,
+            "assistant_id": "made-up-second-assistant",
+            "commit_message": "Switch to second Vapi assistant",
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    switched_row = _row(_newest(agent))
+    assert switched_row.assistant_id == "made-up-second-assistant"
+    assert switched_row.api_secret == ""
+    assert switched_row.config_json == {}

@@ -33,8 +33,9 @@ class DeactivateUserTool(BaseTool):
         from accounts.models.user import User
         from accounts.models.workspace import WorkspaceMembership
         from accounts.services.organization_access import (
+            can_manage_member,
             is_organization_admin,
-            membership_level,
+            target_membership_level,
         )
         from accounts.views.workspace_management import (
             SessionCacheUnavailableError,
@@ -76,12 +77,14 @@ class DeactivateUserTool(BaseTool):
                 error_code="VALIDATION_ERROR",
             )
 
-        if (
-            membership_level(target_user, org) >= Level.OWNER
-            and membership_level(actor, org) < Level.OWNER
-        ):
+        if not can_manage_member(actor, target_user, org):
+            if target_membership_level(target_user, org) >= Level.OWNER:
+                return ToolResult.error(
+                    "Only Owners can deactivate another Owner.",
+                    error_code="PERMISSION_DENIED",
+                )
             return ToolResult.error(
-                "Only Owners can deactivate another Owner.",
+                "Only Owners can deactivate another Admin.",
                 error_code="PERMISSION_DENIED",
             )
 

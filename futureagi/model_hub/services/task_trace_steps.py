@@ -19,6 +19,20 @@ from tracer.services.clickhouse.v2.trace_detail_reads import (
     read_trace_detail,
 )
 
+MAX_TRACE_READS = 32
+MAX_TRACE_BYTES = 4 * 1024 * 1024
+TOO_MANY_TRACES = "Too many traces to show here: open the recorded trace for steps"
+TRACE_TOO_LARGE = "Trace too large to show here: open the recorded trace for steps"
+
+
+class TraceBudgetExceeded(ResultsReadError):
+    """One request's trace read budget is spent. A trial then shows its reason
+    instead of steps; a read the page cannot do without still answers 503."""
+
+    def __init__(self, message: str, reason: str) -> None:
+        super().__init__(message, 503)
+        self.reason = reason
+
 
 def decoded(value):
     if isinstance(value, str):
@@ -115,9 +129,13 @@ class TaskTraces:
         try:
             remaining = self.deadline.remaining_ms()
         except ReadDeadlineExceeded as exc:
-            raise ResultsReadError("Trace read deadline exceeded", 503) from exc
-        if self.reads >= 32:
-            raise ResultsReadError("Trace selection exceeds the read limit", 503)
+            raise TraceBudgetExceeded(
+                "Trace read deadline exceeded", TOO_MANY_TRACES
+            ) from exc
+        if self.reads >= MAX_TRACE_READS:
+            raise TraceBudgetExceeded(
+                "Trace selection exceeds the read limit", TOO_MANY_TRACES
+            )
         self.reads += 1
         try:
             detail = read_trace_detail(
@@ -127,19 +145,44 @@ class TaskTraces:
                 include_annotations=False,
                 deadline_ms=remaining,
             )
-            self.bytes += len(json.dumps(detail.spans, default=str).encode())
-            if self.bytes > 4 * 1024 * 1024:
-                raise ResultsReadError("Trace selection exceeds the byte limit", 503)
-            return detail
         except TraceDetailNotFound:
             return None
         except TraceDetailReadUnavailable as exc:
+            if exc.code == "span_limit_exceeded":
+                raise TraceBudgetExceeded(
+                    "Trace exceeds the span limit", TRACE_TOO_LARGE
+                ) from exc
+            if exc.code == "deadline_exceeded" and self.spent():
+                raise TraceBudgetExceeded(
+                    "Trace read deadline exceeded", TOO_MANY_TRACES
+                ) from exc
             raise ResultsReadError("Traces are temporarily unavailable", 503) from exc
+        size = len(json.dumps(detail.spans, default=str).encode())
+        # A rejected trace is not counted, so smaller ones can still be shown.
+        if self.bytes + size > MAX_TRACE_BYTES:
+            raise TraceBudgetExceeded(
+                "Trace selection exceeds the byte limit", TRACE_TOO_LARGE
+            )
+        self.bytes += size
+        return detail
+
+    def spent(self) -> bool:
+        """Whether this request's shared read deadline has run out."""
+        try:
+            self.deadline.remaining_ms()
+        except ReadDeadlineExceeded:
+            return True
+        return False
 
     def expand(self, trial, item):
         if not item or not trial["trace_id"]:
             return
-        detail = self.read(trial["trace_id"])
+        try:
+            detail = self.read(trial["trace_id"])
+        except TraceBudgetExceeded as exc:
+            # Only this trial goes without steps; the page and the rest stay.
+            trial["no_trace_reason"] = exc.reason
+            return
         spans = detail.spans if detail else ()
         roots = (
             [s for s in spans if s["id"] == item.root_span_id]
