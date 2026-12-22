@@ -74186,6 +74186,7 @@ export interface EvalTaskUsageLogDetailApi {
   error_message: string;
   /** Any valid JSON value. */
   input_variables: EvalTaskUsageLogDetailApiInputVariables;
+  ran_on_label?: string;
 }
 
 /**
@@ -102623,6 +102624,10 @@ export type SimulateApiRunTestsListParams = {
    * Return the bounded list-card representation instead of the full nested run-test detail payload.
    */
   summary?: boolean;
+  /**
+   * When true, return only run tests owned by a hosted harness environment.
+   */
+  environment_runs?: boolean;
 };
 
 export type SimulateApiRunTestsListSimulationType =
@@ -102715,6 +102720,10 @@ export type SimulateRunTestsListParams = {
    * Return the bounded list-card representation instead of the full nested run-test detail payload.
    */
   summary?: boolean;
+  /**
+   * When true, return only run tests owned by a hosted harness environment.
+   */
+  environment_runs?: boolean;
 };
 
 export type SimulateRunTestsListSimulationType =

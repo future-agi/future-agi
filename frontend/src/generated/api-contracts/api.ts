@@ -21657,7 +21657,7 @@ export const getAgentccGuardrailFeedbackListUrl = (
 };
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackList = async (
   params?: AgentccGuardrailFeedbackListParams,
@@ -21700,7 +21700,7 @@ export const getAgentccGuardrailFeedbackCreateUrl = () => {
 };
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackCreate = async (
   agentccGuardrailFeedbackApi: NonReadonly<AgentccGuardrailFeedbackApi>,
@@ -21806,7 +21806,7 @@ export const getAgentccGuardrailFeedbackReadUrl = (id: string) => {
 };
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackRead = async (
   id: string,
@@ -21849,7 +21849,7 @@ export const getAgentccGuardrailFeedbackUpdateUrl = (id: string) => {
 };
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackUpdate = async (
   id: string,
@@ -21895,7 +21895,7 @@ export const getAgentccGuardrailFeedbackPartialUpdateUrl = (id: string) => {
 };
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackPartialUpdate = async (
   id: string,
@@ -21941,7 +21941,7 @@ export const getAgentccGuardrailFeedbackDeleteUrl = (id: string) => {
 };
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackDelete = async (
   id: string,
@@ -134651,6 +134651,8 @@ Query Parameters:
 - agent_type: filter by agent type ('voice' or 'text'); 'text' also
     matches prompt simulations
 - summary: return the bounded list-card representation
+- environment_runs: when true, return only run tests owned by a hosted
+    harness environment
  */
 export const simulateApiRunTestsList = async (
   params?: SimulateApiRunTestsListParams,
@@ -136007,6 +136009,8 @@ Query Parameters:
 - agent_type: filter by agent type ('voice' or 'text'); 'text' also
     matches prompt simulations
 - summary: return the bounded list-card representation
+- environment_runs: when true, return only run tests owned by a hosted
+    harness environment
  */
 export const simulateRunTestsList = async (
   params?: SimulateRunTestsListParams,

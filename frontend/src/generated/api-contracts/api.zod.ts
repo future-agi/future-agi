@@ -9683,7 +9683,7 @@ export const AgentccGuardrailConfigsValidateCelResponse = zod.object({
 });
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const AgentccGuardrailFeedbackListQueryParams = zod.object({
   page: zod
@@ -9726,7 +9726,7 @@ export const AgentccGuardrailFeedbackListResponse = zod.object({
 });
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackCreateBodyCheckNameMax = 255;
 
@@ -9784,7 +9784,7 @@ export const AgentccGuardrailFeedbackSummaryResponse = zod.object({
 });
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const AgentccGuardrailFeedbackReadParams = zod.object({
   id: zod
@@ -9810,7 +9810,7 @@ export const AgentccGuardrailFeedbackReadResponse = zod.object({
 });
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const AgentccGuardrailFeedbackUpdateParams = zod.object({
   id: zod
@@ -9848,7 +9848,7 @@ export const AgentccGuardrailFeedbackUpdateResponse = zod.object({
 });
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const AgentccGuardrailFeedbackPartialUpdateParams = zod.object({
   id: zod
@@ -9886,7 +9886,7 @@ export const AgentccGuardrailFeedbackPartialUpdateResponse = zod.object({
 });
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const AgentccGuardrailFeedbackDeleteParams = zod.object({
   id: zod
@@ -139887,6 +139887,8 @@ Query Parameters:
 - agent_type: filter by agent type ('voice' or 'text'); 'text' also
     matches prompt simulations
 - summary: return the bounded list-card representation
+- environment_runs: when true, return only run tests owned by a hosted
+    harness environment
  */
 export const simulateApiRunTestsListQuerySearchDefault = ``;
 export const simulateApiRunTestsListQuerySimulationTypeDefault = ``;
@@ -139896,6 +139898,7 @@ export const simulateApiRunTestsListQueryPageMax = 100;
 export const simulateApiRunTestsListQueryLimitMax = 100;
 
 export const simulateApiRunTestsListQuerySummaryDefault = false;
+export const simulateApiRunTestsListQueryEnvironmentRunsDefault = false;
 
 export const SimulateApiRunTestsListQueryParams = zod.object({
   search: zod.string().default(simulateApiRunTestsListQuerySearchDefault),
@@ -139922,6 +139925,12 @@ export const SimulateApiRunTestsListQueryParams = zod.object({
     .default(simulateApiRunTestsListQuerySummaryDefault)
     .describe(
       "Return the bounded list-card representation instead of the full nested run-test detail payload.",
+    ),
+  environment_runs: zod
+    .boolean()
+    .default(simulateApiRunTestsListQueryEnvironmentRunsDefault)
+    .describe(
+      "When true, return only run tests owned by a hosted harness environment.",
     ),
 });
 
@@ -142643,6 +142652,8 @@ Query Parameters:
 - agent_type: filter by agent type ('voice' or 'text'); 'text' also
     matches prompt simulations
 - summary: return the bounded list-card representation
+- environment_runs: when true, return only run tests owned by a hosted
+    harness environment
  */
 export const simulateRunTestsListQuerySearchDefault = ``;
 export const simulateRunTestsListQuerySimulationTypeDefault = ``;
@@ -142652,6 +142663,7 @@ export const simulateRunTestsListQueryPageMax = 100;
 export const simulateRunTestsListQueryLimitMax = 100;
 
 export const simulateRunTestsListQuerySummaryDefault = false;
+export const simulateRunTestsListQueryEnvironmentRunsDefault = false;
 
 export const SimulateRunTestsListQueryParams = zod.object({
   search: zod.string().default(simulateRunTestsListQuerySearchDefault),
@@ -142674,6 +142686,12 @@ export const SimulateRunTestsListQueryParams = zod.object({
     .default(simulateRunTestsListQuerySummaryDefault)
     .describe(
       "Return the bounded list-card representation instead of the full nested run-test detail payload.",
+    ),
+  environment_runs: zod
+    .boolean()
+    .default(simulateRunTestsListQueryEnvironmentRunsDefault)
+    .describe(
+      "When true, return only run tests owned by a hosted harness environment.",
     ),
 });
 
@@ -171967,6 +171985,7 @@ export const TracerEvalTaskGetUsageResponse = zod.object({
               input_variables: zod
                 .looseObject({})
                 .describe("Any valid JSON value."),
+              ran_on_label: zod.string().optional(),
             }),
           }),
         ),

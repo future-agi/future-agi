@@ -16025,7 +16025,7 @@
         "/agentcc/guardrail-feedback/": {
             "get": {
                 "operationId": "agentcc_guardrail-feedback_list",
-                "description": "Feedback on guardrail decisions. Org-scoped.",
+                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
                 "parameters": [
                     {
                         "name": "page",
@@ -16087,7 +16087,7 @@
             },
             "post": {
                 "operationId": "agentcc_guardrail-feedback_create",
-                "description": "Feedback on guardrail decisions. Org-scoped.",
+                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
                 "parameters": [
                     {
                         "name": "data",
@@ -16186,7 +16186,7 @@
         "/agentcc/guardrail-feedback/{id}/": {
             "get": {
                 "operationId": "agentcc_guardrail-feedback_read",
-                "description": "Feedback on guardrail decisions. Org-scoped.",
+                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -16208,7 +16208,7 @@
             },
             "put": {
                 "operationId": "agentcc_guardrail-feedback_update",
-                "description": "Feedback on guardrail decisions. Org-scoped.",
+                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
                 "parameters": [
                     {
                         "name": "data",
@@ -16239,7 +16239,7 @@
             },
             "patch": {
                 "operationId": "agentcc_guardrail-feedback_partial_update",
-                "description": "Feedback on guardrail decisions. Org-scoped.",
+                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
                 "parameters": [
                     {
                         "name": "data",
@@ -16270,7 +16270,7 @@
             },
             "delete": {
                 "operationId": "agentcc_guardrail-feedback_delete",
-                "description": "Feedback on guardrail decisions. Org-scoped.",
+                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
                 "parameters": [],
                 "responses": {
                     "204": {
@@ -121366,7 +121366,7 @@
         "/simulate/api/run-tests/": {
             "get": {
                 "operationId": "simulate_api_run-tests_list",
-                "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- simulation_type: filter by source type (RunTest.SourceTypes values:\n    'agent_definition' or 'prompt')\n- prompt_template_id: filter by prompt template ID (used when\n    simulation_type is 'prompt')\n- agent_type: filter by agent type ('voice' or 'text'); 'text' also\n    matches prompt simulations\n- summary: return the bounded list-card representation",
+                "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- simulation_type: filter by source type (RunTest.SourceTypes values:\n    'agent_definition' or 'prompt')\n- prompt_template_id: filter by prompt template ID (used when\n    simulation_type is 'prompt')\n- agent_type: filter by agent type ('voice' or 'text'); 'text' also\n    matches prompt simulations\n- summary: return the bounded list-card representation\n- environment_runs: when true, return only run tests owned by a hosted\n    harness environment",
                 "parameters": [
                     {
                         "name": "search",
@@ -121427,6 +121427,14 @@
                         "name": "summary",
                         "in": "query",
                         "description": "Return the bounded list-card representation instead of the full nested run-test detail payload.",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    },
+                    {
+                        "name": "environment_runs",
+                        "in": "query",
+                        "description": "When true, return only run tests owned by a hosted harness environment.",
                         "required": false,
                         "type": "boolean",
                         "default": false
@@ -122479,7 +122487,7 @@
         "/simulate/run-tests/": {
             "get": {
                 "operationId": "simulate_run-tests_list",
-                "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- simulation_type: filter by source type (RunTest.SourceTypes values:\n    'agent_definition' or 'prompt')\n- prompt_template_id: filter by prompt template ID (used when\n    simulation_type is 'prompt')\n- agent_type: filter by agent type ('voice' or 'text'); 'text' also\n    matches prompt simulations\n- summary: return the bounded list-card representation",
+                "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- simulation_type: filter by source type (RunTest.SourceTypes values:\n    'agent_definition' or 'prompt')\n- prompt_template_id: filter by prompt template ID (used when\n    simulation_type is 'prompt')\n- agent_type: filter by agent type ('voice' or 'text'); 'text' also\n    matches prompt simulations\n- summary: return the bounded list-card representation\n- environment_runs: when true, return only run tests owned by a hosted\n    harness environment",
                 "parameters": [
                     {
                         "name": "search",
@@ -122540,6 +122548,14 @@
                         "name": "summary",
                         "in": "query",
                         "description": "Return the bounded list-card representation instead of the full nested run-test detail payload.",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    },
+                    {
+                        "name": "environment_runs",
+                        "in": "query",
+                        "description": "When true, return only run tests owned by a hosted harness environment.",
                         "required": false,
                         "type": "boolean",
                         "default": false
@@ -365064,6 +365080,11 @@
                     "type": "object",
                     "x-json-value": true,
                     "description": "Any valid JSON value."
+                },
+                "ran_on_label": {
+                    "title": "Ran on label",
+                    "type": "string",
+                    "x-nullable": true
                 }
             }
         },
