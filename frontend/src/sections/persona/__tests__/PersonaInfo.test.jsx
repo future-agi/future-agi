@@ -34,7 +34,7 @@ const CHAT_PERSONA = {
   simulationType: "text",
   isDefault: true,
   gender: ["female"],
-  languages: ["Spanish"],
+  languages: ["chinese", "bengali"],
   personality: ["Friendly and cooperative"],
   communicationStyle: [],
   accent: ["american"],
@@ -110,6 +110,10 @@ describe("Persona info drawer", () => {
   it("shows chat settings with readable labels and no accent", () => {
     render(<PersonaInfo persona={CHAT_PERSONA} />);
 
+    expect(panelRows("persona-info-basic")).toEqual([
+      ["Gender", "Female"],
+      ["Languages", "Chinese, Bengali"],
+    ]);
     expect(panelRows("persona-info-behaviour")).toEqual([
       ["Personality", "Friendly and cooperative"],
     ]);

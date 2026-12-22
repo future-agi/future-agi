@@ -13,7 +13,8 @@ const PersonaInfoPanel = ({ title, rows, emptyText, testId }) => (
         sx={{
           m: -1.5,
           display: "grid",
-          gridTemplateColumns: "minmax(120px, max-content) minmax(0, 1fr)",
+          // One label width for every panel, so values line up down the drawer.
+          gridTemplateColumns: "200px minmax(0, 1fr)",
         }}
       >
         {rows.map((row, index) => {

@@ -3,6 +3,7 @@ import { AGENT_TYPES } from "src/sections/agents/constants";
 import {
   AccentOptions,
   chatOptionSettings,
+  LanguageOptions,
 } from "../PersonaCreateEdit/common";
 
 // Label / value rows for the Persona info drawer. Every row has a label;
@@ -30,6 +31,11 @@ const accentLabel = (value) =>
   AccentOptions.find((option) => option.value === value)?.label ??
   upperFirst(value);
 
+// Saved languages are option values ("chinese"); show the option label.
+// Values outside the list (e.g. "en") are shown as saved.
+const languageLabel = (value) =>
+  LanguageOptions.find((option) => option.value === value)?.label ?? value;
+
 const onOff = (value) => {
   if (value === true) return "On";
   if (value === false) return "Off";
@@ -50,7 +56,7 @@ export const getBasicInfoRows = (persona) =>
     { label: "Age", value: joinValues(persona?.ageGroup) },
     { label: "Location", value: joinValues(persona?.location) },
     { label: "Profession", value: joinValues(persona?.occupation) },
-    { label: "Languages", value: joinValues(persona?.languages) },
+    { label: "Languages", value: joinValues(persona?.languages, languageLabel) },
   ]);
 
 export const getBehaviourRows = (persona) =>
