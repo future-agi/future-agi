@@ -1213,8 +1213,12 @@ func (s *Server) appendLocked(p parcel) {
 	}
 	base := len(s.pend)
 	s.pend = append(s.pend, rows...)
+	rowOrg := p.organizationID
+	if rowOrg == "" && p.usage != nil {
+		rowOrg = p.usage.orgID
+	}
 	for range rows {
-		s.pendRowOrgs = append(s.pendRowOrgs, p.organizationID)
+		s.pendRowOrgs = append(s.pendRowOrgs, rowOrg)
 	}
 	if s.traceNotifier != nil {
 		simTraces := traceavailable.SimulatedTraceIDs(rows)

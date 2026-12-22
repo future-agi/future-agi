@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import getpass
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from django.core.management.base import BaseCommand
 
@@ -74,7 +74,7 @@ class Command(BaseCommand):
         target = _redis_target(client)
         if options["enable"]:
             payload = {
-                "enabled_at": datetime.now(timezone.utc).isoformat(),
+                "enabled_at": datetime.now(UTC).isoformat(),
                 "operator": _operator(),
                 "reason": options.get("reason") or "",
             }

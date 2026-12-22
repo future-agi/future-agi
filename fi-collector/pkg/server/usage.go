@@ -214,10 +214,8 @@ func (s *Server) emitRequestUsage(ctx context.Context, traces ptrace.Traces, rep
 func (s *Server) emitUsageWithReport(ctx context.Context, traces ptrace.Traces, report trajectory.UsageReport) {
 	ids := distinctTraceIDs(traces)
 	dedupKey := billingKeyOf(ids)
-	if s.trajCfg.Active() {
-		if resolved := auth.FromContext(ctx); resolved != nil {
-			dedupKey = orgScopedBillingKey(resolved.OrgID, dedupKey)
-		}
+	if resolved := auth.FromContext(ctx); resolved != nil {
+		dedupKey = orgScopedBillingKey(resolved.OrgID, dedupKey)
 	}
 	u := s.buildPendingUsage(ctx, traces, report, ids, dedupKey)
 	if u == nil {
