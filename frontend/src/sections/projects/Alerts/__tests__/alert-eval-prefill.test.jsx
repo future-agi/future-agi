@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchPrefillEvaluation } from "../components/AlertSettingsForm";
+import { parsePrefillFilters } from "../AlertsView";
 import {
   resetAlertStoreState,
   useAlertStore,
@@ -203,5 +204,99 @@ describe("Alerts main page URL prefill ordering", () => {
       openCreateAlerts: false,
       prefillMetric: "",
     });
+  });
+
+  it("opens CreateAlertsDrawer directly with project, metric_type, name, and filters from dashboard widgets", () => {
+    const filters = JSON.stringify({
+      observation_type: ["LLM"],
+      span_attributes_filters: [
+        {
+          column_id: "attributes.env",
+          filter_config: {
+            filter_type: "text",
+            filter_op: "equals",
+            filter_value: "prod",
+            col_type: "SPAN_ATTRIBUTE",
+          },
+        },
+      ],
+    });
+    render(
+      <MemoryRouter
+        initialEntries={[
+          `/dashboard/alerts?create=1&metric_type=span_response_time&project=proj-9&name=P95+Latency+alert&filters=${encodeURIComponent(filters)}`,
+        ]}
+      >
+        <Routes>
+          <Route path="/dashboard/alerts" element={<Alerts />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(useAlertStore.getState()).toMatchObject({
+      openSelectProjectModal: false,
+      openCreateAlerts: true,
+      selectedProject: "proj-9",
+      currentTab: 1,
+      alertType: "span_response_time",
+      prefillMetricType: "span_response_time",
+      prefillName: "P95 Latency alert",
+      prefillFilters: {
+        observation_type: ["LLM"],
+        span_attributes_filters: [
+          {
+            column_id: "attributes.env",
+            filter_config: {
+              filter_type: "text",
+              filter_op: "equals",
+              filter_value: "prod",
+              col_type: "SPAN_ATTRIBUTE",
+            },
+          },
+        ],
+      },
+    });
+  });
+
+  it("lands on step 2 after selecting a project when metric_type is pre-filled without metric", () => {
+    render(
+      <MemoryRouter
+        initialEntries={[
+          "/dashboard/alerts?create=1&metric_type=daily_cost&name=Cost+alert",
+        ]}
+      >
+        <Routes>
+          <Route path="/dashboard/alerts" element={<Alerts />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(useAlertStore.getState()).toMatchObject({
+      openSelectProjectModal: true,
+      openCreateAlerts: false,
+      alertType: "daily_cost",
+      prefillMetricType: "daily_cost",
+      prefillName: "Cost alert",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirm project" }));
+    act(() => {
+      vi.advanceTimersByTime(150);
+    });
+
+    expect(useAlertStore.getState()).toMatchObject({
+      openSelectProjectModal: false,
+      openCreateAlerts: true,
+      selectedProject: "proj-1",
+      currentTab: 1,
+      alertType: "daily_cost",
+      prefillName: "Cost alert",
+    });
+  });
+
+  it("ignores malformed filters query params safely", () => {
+    expect(parsePrefillFilters("{not-json")).toBeNull();
+    expect(parsePrefillFilters("[]")).toBeNull();
+    expect(parsePrefillFilters("{}")).toBeNull();
   });
 });

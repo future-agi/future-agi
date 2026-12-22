@@ -127,6 +127,8 @@ export default function AlertSettingsForm({
     alertType,
     prefillMetric,
     setPrefillMetric,
+    prefillName,
+    prefillFilters,
     handleChangeAlertType,
     handleCloseCreateAlert,
     openSheetView,
@@ -149,15 +151,26 @@ export default function AlertSettingsForm({
           ...(openSheetView && alertRuleDetails),
           name: openSheetView
             ? duplicateAlertName || alertRuleDetails?.name || ""
-            : "",
+            : prefillName || "",
           ...(alertType &&
             !openSheetView && {
               metricType: alertType,
             }),
+          ...(prefillFilters &&
+            !openSheetView && {
+              filters: prefillFilters,
+            }),
         }),
         Boolean(openSheetView && !duplicateAlertName),
       ),
-    [openSheetView, alertRuleDetails, duplicateAlertName, alertType],
+    [
+      openSheetView,
+      alertRuleDetails,
+      duplicateAlertName,
+      alertType,
+      prefillName,
+      prefillFilters,
+    ],
   );
 
   const {

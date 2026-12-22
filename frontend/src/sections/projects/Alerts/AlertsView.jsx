@@ -23,6 +23,33 @@ const CreateAlertsDrawer = lazy(
   () => import("./components/CreateAlertsDrawer"),
 );
 
+export function parsePrefillFilters(raw) {
+  if (!raw || typeof raw !== "string") return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    const observationType = Array.isArray(parsed.observation_type)
+      ? parsed.observation_type
+      : [];
+    const spanAttributesFilters = Array.isArray(parsed.span_attributes_filters)
+      ? parsed.span_attributes_filters
+      : [];
+    if (observationType.length === 0 && spanAttributesFilters.length === 0) {
+      return null;
+    }
+    return {
+      ...(observationType.length > 0 && { observation_type: observationType }),
+      ...(spanAttributesFilters.length > 0 && {
+        span_attributes_filters: spanAttributesFilters,
+      }),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export default function AlertsView({ isMainPage = false }) {
   const {
     openCreateAlerts,
@@ -39,8 +66,12 @@ export default function AlertsView({ isMainPage = false }) {
     setHasData,
     initializeWithObserveId,
     handleChangeAlertType,
+    prefillMetricType,
+    setPrefillMetricType,
     prefillMetric,
     setPrefillMetric,
+    setPrefillName,
+    setPrefillFilters,
   } = useAlertStore();
   const { observeId } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -61,18 +92,33 @@ export default function AlertsView({ isMainPage = false }) {
     if (searchParams.get("create") !== "1") return;
     const metricTypeParam = searchParams.get("metric_type") || "";
     const metricParam = searchParams.get("metric") || "";
-    const signature = `${metricTypeParam}|${metricParam}`;
+    const projectParam = searchParams.get("project") || "";
+    const nameParam = searchParams.get("name") || "";
+    const filtersParam = searchParams.get("filters") || "";
+    const signature = `${metricTypeParam}|${metricParam}|${projectParam}|${nameParam}|${filtersParam}`;
     if (handledPrefillRef.current === signature) return;
     handledPrefillRef.current = signature;
 
+    if (projectParam) {
+      handleProjectChange(projectParam);
+    }
     if (metricTypeParam) {
       handleChangeAlertType(metricTypeParam);
+      setPrefillMetricType(metricTypeParam);
     }
     if (metricParam) {
       setPrefillMetric(metricParam);
     }
+    if (nameParam) {
+      setPrefillName(nameParam);
+    }
+    const parsedFilters = parsePrefillFilters(filtersParam);
+    if (parsedFilters) {
+      setPrefillFilters(parsedFilters);
+    }
     setCurrentTab(metricTypeParam ? 1 : 0);
-    if ((effectiveMainPage || !observeId) && !selectedProject) {
+    const effectiveProject = projectParam || selectedProject;
+    if ((effectiveMainPage || !observeId) && !effectiveProject) {
       handleOpenProjectModal();
     } else {
       handleStartCreatingAlerts();
@@ -82,12 +128,19 @@ export default function AlertsView({ isMainPage = false }) {
     nextParams.delete("create");
     nextParams.delete("metric_type");
     nextParams.delete("metric");
+    nextParams.delete("project");
+    nextParams.delete("name");
+    nextParams.delete("filters");
     setSearchParams(nextParams, { replace: true });
   }, [
     searchParams,
     setSearchParams,
+    handleProjectChange,
     handleChangeAlertType,
+    setPrefillMetricType,
     setPrefillMetric,
+    setPrefillName,
+    setPrefillFilters,
     setCurrentTab,
     effectiveMainPage,
     selectedProject,
@@ -150,11 +203,14 @@ export default function AlertsView({ isMainPage = false }) {
           onChange={handleProjectChange}
           value={selectedProject}
           onClose={() => {
+            setPrefillMetricType("");
             setPrefillMetric("");
+            setPrefillName("");
+            setPrefillFilters(null);
             handleCloseProjectModal();
           }}
           onAction={() => {
-            setCurrentTab(prefillMetric ? 1 : 0);
+            setCurrentTab(prefillMetric || prefillMetricType ? 1 : 0);
             setTimeout(() => {
               handleCloseProjectModal();
               handleStartCreatingAlerts();

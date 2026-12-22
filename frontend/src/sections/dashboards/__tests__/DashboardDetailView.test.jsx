@@ -76,6 +76,10 @@ vi.mock("../WidgetChart", () => ({
   },
 }));
 
+vi.mock("src/sections/projects/SQLQuery/SQLQueryWidget", () => ({
+  default: () => <div data-testid="sql-query-widget" />,
+}));
+
 vi.mock("src/components/snackbar", () => ({
   useSnackbar: () => ({ enqueueSnackbar: vi.fn() }),
 }));
@@ -679,5 +683,95 @@ describe("DashboardDetailView — widget card height fills down to the chart", (
     for (const node of between.slice(0, -1)) {
       expect(node).toHaveStyle({ display: "flex", flexDirection: "column" });
     }
+  });
+});
+
+describe("DashboardDetailView — create alert from widget", () => {
+  const latencyWidget = {
+    id: "w-lat",
+    name: "P95 Latency",
+    position: 0,
+    width: 12,
+    query_config: {
+      project_ids: ["proj-7"],
+      metrics: [{ id: "latency", type: "system_metric" }],
+      filters: [
+        {
+          column_id: "observation_type",
+          filter_config: {
+            filter_type: "text",
+            filter_op: "equals",
+            filter_value: "LLM",
+          },
+        },
+      ],
+    },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.canEdit = { ...WRITER };
+    h.widgets = [latencyWidget];
+    h.dashboardData = { id: "dash-1", name: "My Dash" };
+  });
+
+  it("navigates to pre-filled alert creation from the widget card header button", () => {
+    render(<DashboardDetailView />);
+    fireEvent.click(screen.getByRole("button", { name: "Create alert" }));
+
+    expect(h.navigate).toHaveBeenCalledTimes(1);
+    const targetUrl = h.navigate.mock.calls[0][0];
+    const parsed = new URL(targetUrl, "https://app.example.com");
+    expect(parsed.pathname).toBe("/dashboard/alerts");
+    expect(parsed.searchParams.get("create")).toBe("1");
+    expect(parsed.searchParams.get("metric_type")).toBe("span_response_time");
+    expect(parsed.searchParams.get("project")).toBe("proj-7");
+    expect(parsed.searchParams.get("name")).toBe("P95 Latency alert");
+    expect(JSON.parse(parsed.searchParams.get("filters"))).toEqual({
+      observation_type: ["LLM"],
+    });
+  });
+
+  it("navigates to pre-filled alert creation from the widget options menu", () => {
+    render(<DashboardDetailView />);
+    fireEvent.click(screen.getByRole("button", { name: /widget options/i }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Create alert" }));
+
+    expect(h.navigate).toHaveBeenCalledTimes(1);
+    const targetUrl = h.navigate.mock.calls[0][0];
+    expect(targetUrl).toContain("/dashboard/alerts?create=1");
+    expect(targetUrl).toContain("metric_type=span_response_time");
+    expect(targetUrl).toContain("project=proj-7");
+  });
+
+  it("hides Create alert for SQL widgets", () => {
+    h.widgets = [
+      {
+        id: "w-sql",
+        name: "Custom SQL",
+        position: 0,
+        width: 12,
+        query_config: {
+          source: "sql",
+          project_id: "proj-7",
+          saved_query_id: "sq-1",
+        },
+      },
+    ];
+    render(<DashboardDetailView />);
+    expect(
+      screen.queryByRole("button", { name: "Create alert" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("allows read-only viewers to trigger Create alert while keeping write affordances hidden", () => {
+    h.canEdit = { ...VIEWER };
+    render(<DashboardDetailView />);
+    expect(
+      screen.queryByRole("button", { name: /widget options/i }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Create alert" }));
+    expect(h.navigate).toHaveBeenCalledTimes(1);
+    expect(h.navigate.mock.calls[0][0]).toContain("/dashboard/alerts?create=1");
   });
 });
