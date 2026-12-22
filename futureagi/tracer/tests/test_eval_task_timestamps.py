@@ -94,7 +94,7 @@ def test_eval_task_create_stamps_utc_last_run_via_timezone_now():
     class _StopAfterCapture(BaseException):
         pass
 
-    view = eval_task_view.EvalTaskViewSet()
+    view = eval_task_view.EvalTaskView()
     view._scope_project_queryset = lambda qs: qs
 
     def _capture_serializer(*, data=None, **kwargs):
@@ -110,6 +110,6 @@ def test_eval_task_create_stamps_utc_last_run_via_timezone_now():
         patch.object(eval_task_view.timezone, "now", return_value=fixed_utc),
         pytest.raises(_StopAfterCapture),
     ):
-        inspect.unwrap(eval_task_view.EvalTaskViewSet.create)(view, request)
+        inspect.unwrap(eval_task_view.EvalTaskView.create)(view, request)
 
     assert captured["last_run"] == "2026-05-01T12:34:56.000000Z"
