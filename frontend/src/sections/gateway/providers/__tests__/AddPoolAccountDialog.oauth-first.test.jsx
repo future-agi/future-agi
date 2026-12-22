@@ -59,12 +59,12 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
     expect(screen.getByText("Connect Claude (Pro / Max)")).toBeInTheDocument();
     expect(
       screen.getByTestId("pool-scope-option-workspace_pool"),
-    ).toHaveTextContent("Team Shared Pool");
+    ).toHaveTextContent("Team shared pool");
     expect(screen.getByTestId("pool-scope-option-personal")).toHaveTextContent(
       "Personal (Only me)",
     );
     expect(screen.getByTestId("pool-start-oauth-btn")).toHaveTextContent(
-      "Continue to Claude Sign-In ↗",
+      "Continue to Claude sign-in",
     );
     // Strictly zero API key tabs or inputs
     expect(screen.queryByTestId("pool-tab-api-key")).toBeNull();
@@ -213,7 +213,7 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
       screen.getByText("Connect OpenAI Codex (ChatGPT Plus / Pro)"),
     ).toBeInTheDocument();
     expect(screen.getByTestId("pool-start-oauth-btn")).toHaveTextContent(
-      "Sign in with OpenAI Codex ↗",
+      "Sign in with OpenAI Codex",
     );
 
     fireEvent.click(screen.getByTestId("pool-start-oauth-btn"));
@@ -308,7 +308,7 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
       ).toHaveTextContent("code#state");
       expect(
         screen.getByTestId("pool-complete-codex-signin-btn"),
-      ).toHaveTextContent("Complete Claude Sign-In");
+      ).toHaveTextContent("Complete Claude sign-in");
 
       const pasteInput = screen.getByTestId("pool-oauth-callback-url-input");
       fireEvent.change(pasteInput, {

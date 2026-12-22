@@ -46,6 +46,7 @@ from evaluations.usage_step import (
     usage_event_id_kwargs,
 )
 from model_hub.utils.eval_input_validation import MissingEvalInputError
+from simulate.models.chat_message import ChatMessageModel
 from simulate.models.eval_config import resolve_eval_config_kb_id
 from simulate.models.test_execution import CallExecution, CallTranscript, TestExecution
 from simulate.selectors.call_transcripts import with_speakers
@@ -66,6 +67,7 @@ from simulate.services.livekit_tool_evaluation import (
 from simulate.services.scoring_status import (
     REASON_EVAL_GRADING_FAILED,
     REASON_EVAL_RESULT_NOT_SAVED,
+    update_eval_config_status_if_changed,
 )
 from simulate.temporal.types.activities import (
     RunSimulateEvaluationsInput,
@@ -645,7 +647,9 @@ def _build_transcript_data(call_execution):
         )
 
         if is_text:
-            transcripts = call_execution.chat_messages.all().order_by("created_at")
+            transcripts = call_execution.chat_messages.order_by(
+                *ChatMessageModel.TRANSCRIPT_ORDER
+            )
         else:
             transcripts = with_speakers(call_execution.transcripts.all()).order_by(
                 "start_time_ms"
@@ -1007,24 +1011,27 @@ def assert_recording_slot_available(
     mapping_key, source_value, resolved_value, transcript_data
 ):
     """Raise an actionable error when an eval variable is mapped to a recording
-    the call has no audio for. Combined-only providers (e.g. Bland) produce no
-    stereo or per-channel track, so a stereo/assistant/customer mapping resolves
-    empty; without this the eval engine only reports an opaque "No input
-    received for '<var>'". Whole-conversation evals should map to
-    call.voice_recording (the combined recording).
+    the call has no audio for. Without this the eval engine only reports an
+    opaque "No input received for '<var>'".
     """
     if source_value not in _RECORDING_SOURCES or resolved_value:
         return
     available = sorted(k for k in _RECORDING_KEYS if transcript_data.get(k))
-    hint = (
-        f"Available recordings: {', '.join(available)}."
-        if available
-        else "This call has no recordings."
+    if not available:
+        raise EvalConfigError(
+            f"'{mapping_key}' is mapped to '{source_value}', but this call has no "
+            f"recordings. Choose an input that meets this eval's requirements."
+        )
+    reason = (
+        "this call only has a combined recording"
+        if available == ["voice_recording"]
+        else "this call's provider did not produce that recording track"
     )
+    hint = f"Available recordings: {', '.join(available)}."
     raise EvalConfigError(
         f"'{mapping_key}' is mapped to '{source_value}', but this call has no such "
-        f"recording — combined-only providers produce no stereo or per-channel "
-        f"audio. {hint} Choose a recording that meets this eval's input requirements."
+        f"recording ({reason}). {hint} Choose a recording that meets this eval's "
+        f"input requirements."
     )
 
 
@@ -1497,9 +1504,9 @@ def _run_single_evaluation(
                     ):
                         call_execution.save(update_fields=["eval_outputs"])
 
-                if getattr(eval_config, "status", None) != StatusType.FAILED.value:
-                    eval_config.status = StatusType.FAILED.value
-                    eval_config.save(update_fields=["status", "updated_at"])
+                update_eval_config_status_if_changed(
+                    eval_config, StatusType.FAILED.value
+                )
 
                 raise EvalConfigError(error_message)
 
@@ -1695,9 +1702,9 @@ def _run_single_evaluation(
                         error=str(e),
                     )
 
-            if getattr(eval_config, "status", None) != StatusType.COMPLETED.value:
-                eval_config.status = StatusType.COMPLETED.value
-                eval_config.save(update_fields=["status", "updated_at"])
+            update_eval_config_status_if_changed(
+                eval_config, StatusType.COMPLETED.value
+            )
 
     except EvaluationDenied as denial:
         record_evaluation_denial(
@@ -1773,9 +1780,7 @@ def _run_single_evaluation(
             ):
                 call_execution.save(update_fields=["eval_outputs"])
 
-        if getattr(eval_config, "status", None) != StatusType.FAILED.value:
-            eval_config.status = StatusType.FAILED.value
-            eval_config.save(update_fields=["status", "updated_at"])
+        update_eval_config_status_if_changed(eval_config, StatusType.FAILED.value)
 
         raise
 
@@ -1863,16 +1868,21 @@ def _check_eval_completion(
         if not run_test:
             run_test = call_execution.test_execution.run_test
 
+        from simulate.services.harness_evals import filter_configs_for_recordings
+
         if eval_config_ids is not None:
-            expected_eval_configs = SimulateEvalConfig.objects.filter(
+            raw_expected = SimulateEvalConfig.objects.filter(
                 id__in=eval_config_ids, deleted=False
             )
         else:
-            expected_eval_configs = SimulateEvalConfig.objects.filter(
+            raw_expected = SimulateEvalConfig.objects.filter(
                 run_test=run_test, deleted=False
             )
+        expected_eval_configs = filter_configs_for_recordings(
+            raw_expected, getattr(run_test, "id", None)
+        )
 
-        if not expected_eval_configs.exists():
+        if not expected_eval_configs:
             with transaction.atomic():
                 locked = CallExecution.objects.select_for_update().get(
                     id=call_execution.id
@@ -2062,7 +2072,11 @@ def _run_evaluations_standalone(
                 run_test=run_test, deleted=False
             ).select_related("eval_template")
 
-        configs = list(eval_configs)
+        from simulate.services.harness_evals import filter_configs_for_recordings
+
+        configs = filter_configs_for_recordings(
+            eval_configs, getattr(run_test, "id", None)
+        )
         if not configs:
             logger.info(f"No evaluation configs found for run test {run_test.id}")
             with transaction.atomic():
@@ -2335,26 +2349,31 @@ def _run_evaluations_standalone(
             close_old_connections()
             target_configs: list[Any] | None = configs
             if target_configs is None:
+                from simulate.services.harness_evals import (
+                    filter_configs_for_recordings,
+                )
+
+                run_test_id = (
+                    run_test.id
+                    if run_test is not None
+                    else CallExecution.objects.filter(id=call_execution.id)
+                    .values_list("test_execution__run_test_id", flat=True)
+                    .first()
+                )
                 if eval_config_ids is not None:
-                    target_configs = list(
+                    target_configs = filter_configs_for_recordings(
                         SimulateEvalConfig.objects.filter(
                             id__in=eval_config_ids, deleted=False
-                        ).select_related("eval_template")
+                        ).select_related("eval_template"),
+                        run_test_id,
                     )
-                else:
-                    run_test_id = (
-                        run_test.id
-                        if run_test is not None
-                        else CallExecution.objects.filter(id=call_execution.id)
-                        .values_list("test_execution__run_test_id", flat=True)
-                        .first()
+                elif run_test_id is not None:
+                    target_configs = filter_configs_for_recordings(
+                        SimulateEvalConfig.objects.filter(
+                            run_test_id=run_test_id, deleted=False
+                        ).select_related("eval_template"),
+                        run_test_id,
                     )
-                    if run_test_id is not None:
-                        target_configs = list(
-                            SimulateEvalConfig.objects.filter(
-                                run_test_id=run_test_id, deleted=False
-                            ).select_related("eval_template")
-                        )
 
             if target_configs is not None:
                 with transaction.atomic():

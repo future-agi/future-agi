@@ -83,12 +83,14 @@ def _answer(content):
     )
 
 
-def _run_task_after_the_change(run, principal, pricing_clock, monkeypatch):
+def _run_task_after_the_change(
+    run, principal, pricing_clock, monkeypatch, *, at=FIRST_2027
+):
     from model_hub.services.skills_hub.v11.runner import execute_test_attempt
 
     start_job(scope=principal.scope, job_id=run.pk)
     attempt = run.hub_skill_attempts.get(variant="without_target")
-    pricing_clock["at"] = FIRST_2027
+    pricing_clock["at"] = at
     transport = AsyncMock(return_value=_answer('{"refund":20}'))
     monkeypatch.setattr(litellm, "acompletion", transport)
     asyncio.run(execute_test_attempt(scope=principal.scope, attempt_id=attempt.id))
@@ -211,7 +213,9 @@ def test_the_judge_resolves_at_the_plans_pricing_instant(
 
 
 @pytest.mark.parametrize(
-    "priced_at", ["not-a-time", "2026-12-31T23:59:59"], ids=["malformed", "naive"]
+    "priced_at",
+    ["not-a-time", "2026-12-31T23:59:59", ""],
+    ids=["malformed", "naive", "empty"],
 )
 def test_an_unreadable_pricing_instant_is_a_changed_plan(
     scheduled_execution, pricing_clock, monkeypatch, priced_at
@@ -221,8 +225,10 @@ def test_an_unreadable_pricing_instant_is_a_changed_plan(
     type(run).objects.filter(pk=run.pk).update(snapshot=snapshot)
     run.refresh_from_db()
 
+    # Before the price change, so the clock's connection is the accepted one
+    # and only the unreadable instant can stop the turn.
     attempt, transport = _run_task_after_the_change(
-        run, scheduled_execution[0], pricing_clock, monkeypatch
+        run, scheduled_execution[0], pricing_clock, monkeypatch, at=LAST_2026
     )
 
     assert attempt.error["code"] == "test_plan_changed"

@@ -12,13 +12,11 @@ import {
   Alert,
   Box,
   Button,
-  Chip,
   CircularProgress,
   Collapse,
   DialogActions,
   DialogContent,
   DialogTitle,
-  Grid,
   IconButton,
   LinearProgress,
   Menu,
@@ -33,13 +31,16 @@ import {
   TableHead,
   TableRow,
   TextField,
-  Tooltip,
   Typography,
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
-import Section from "src/components/section";
+import MetricStrip from "src/components/metric-strip";
+import StatusBadge from "src/components/status-badge";
+import { ROW_HEIGHT } from "src/theme/sizes";
+import SettingsPanel from "../ui/SettingsPanel";
+import KeyValueList from "../ui/KeyValueList";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import GatewayAdminOnly from "../../components/GatewayAdminOnly";
 import ConfirmDialog from "../../components/ConfirmDialog";
@@ -63,6 +64,7 @@ import {
   isBlock,
 } from "../gatewayReport";
 import { GATEWAY_MONO } from "../../utils/fonts";
+import { FIELD_LABEL_OFFSET } from "../../components/frame/fieldRow";
 import CopyButton from "../ui/CopyButton";
 import { batchResultsExport } from "./batchResultsExport";
 
@@ -74,27 +76,16 @@ const NotReported = ({ what }) => (
 
 // What a batch job is, said where the tab opens.
 const BATCH_INTRO =
-  "A batch job runs a list of chat completion requests through the gateway in one submission, as your organization. Follow each job here and read or export its results.";
-// When this deployment does not offer batch submission (the gateway read's
-// delegated_batch_available false; submit-batch refuses with 409 then). The
-// read gives no reason, so the sentence names both: the switch is off here,
-// or the gateway runs as a cluster. Submit stays on screen, disabled; an
-// existing job can still be opened and cancelled.
+  "A batch job runs a list of chat completion requests through the gateway in one submission, as your organization; follow and export results here.";
+// When console batch submission is not available (delegated_batch_available
+// is false). Submit stays hidden and an existing job can still be opened and
+// cancelled while the gateway's reported batch settings remain visible.
 const BATCH_SUBMIT_OFF =
-  "Batch submission is off on this deployment, or its gateway runs as a cluster without a shared Redis store (batch jobs need a single gateway replica, or a cluster whose replicas share a Redis store, in this version).";
+  "Batch submission from the console is not available yet.";
 
 const SAMPLE_REQUEST = {
   model: "gpt-5-mini",
   messages: [{ role: "user", content: "Say hello in one sentence." }],
-};
-
-// The cards pad like SettingsPanel, the panel the other Gateway settings
-// tabs use (16 px on a phone, 24 px from 600 px up), so switching tabs does
-// not shift the content sideways. The last-child bottom padding the theme
-// sets is matched too, or it would win over the sx padding.
-const CARD_PADDING = {
-  p: { xs: 2, sm: 3 },
-  "&:last-child": { pb: { xs: 2, sm: 3 } },
 };
 
 // There is no list-jobs API. Jobs submitted here are kept for this browser
@@ -152,6 +143,7 @@ const BatchJobsView = ({
   submissionAvailable = true,
 }) => {
   const submitOffId = useId();
+  const concurrencyId = useId();
   // Below 640 px the jobs list is stacked cards (shell contract section 5).
   const stacked = useCardLayout();
   const location = useLocation();
@@ -274,221 +266,204 @@ const BatchJobsView = ({
   return (
     <Stack spacing={2}>
       {/* Batch API Config */}
-      <Section variant="panel">
-        <Box sx={CARD_PADDING}>
-          <Stack
-            direction="row"
-            justifyContent="space-between"
-            alignItems="center"
-            mb={2}
-          >
-            <Typography variant="h6">Batch API</Typography>
-            {trackedJobs.length > 0 && (
-              <GatewayAdminOnly allowed={canEdit}>
-                <Button
-                  variant="contained"
-                  color="primary"
-                  startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
-                  onClick={() => setSubmitOpen(true)}
-                  disabled={!canEdit || !submissionAvailable}
-                  aria-describedby={
-                    submissionAvailable ? undefined : submitOffId
-                  }
-                >
-                  Submit batch job
-                </Button>
-              </GatewayAdminOnly>
-            )}
+      <SettingsPanel
+        title="Batch API"
+        description={BATCH_INTRO}
+        actions={
+          trackedJobs.length > 0 ? (
+            <GatewayAdminOnly allowed={canEdit}>
+              <Button
+                variant="contained"
+                color="primary"
+                startIcon={
+                  <Iconify icon="solar:add-circle-linear" width={14} />
+                }
+                onClick={() => setSubmitOpen(true)}
+                disabled={!canEdit || !submissionAvailable}
+                aria-describedby={submissionAvailable ? undefined : submitOffId}
+              >
+                Submit batch job
+              </Button>
+            </GatewayAdminOnly>
+          ) : null
+        }
+      >
+        {!submissionAvailable && (
+          <Alert severity="info">
+            <span id={submitOffId}>{BATCH_SUBMIT_OFF}</span>
+          </Alert>
+        )}
+        {configLoading ? (
+          <Stack spacing={1} role="status" aria-label="Loading batch settings">
+            <Skeleton variant="text" width="60%" />
+            <Skeleton variant="text" width="45%" />
+            <Skeleton variant="text" width="30%" />
           </Stack>
-          <Typography variant="body2" color="text.secondary" mb={2}>
-            {BATCH_INTRO}
-          </Typography>
-          {!submissionAvailable && (
-            <Alert severity="info" sx={{ mb: 2 }}>
-              <span id={submitOffId}>{BATCH_SUBMIT_OFF}</span>
-            </Alert>
-          )}
-          {configLoading ? (
-            <Typography role="status" variant="body2">
-              Loading batch settings…
-            </Typography>
-          ) : configError ? (
-            <Alert
-              severity="warning"
-              action={
-                <Button variant="outlined"
-                  color="inherit"
-                  size="small"
-                  onClick={() => onRetryConfig?.()}
-                >
-                  Try batch settings again
-                </Button>
-              }
-            >
-              Batch settings are unavailable. You can still open a job by ID.
-            </Alert>
-          ) : batchConfig ? (
-            <Stack spacing={1}>
-              <InfoLine
-                label="Storage"
-                value={
+        ) : configError ? (
+          <Alert
+            severity="warning"
+            action={
+              <Button
+                variant="outlined"
+                color="inherit"
+                size="small"
+                onClick={() => onRetryConfig?.()}
+              >
+                Try again
+              </Button>
+            }
+          >
+            Batch settings are unavailable. You can still open a job by ID.
+          </Alert>
+        ) : batchConfig ? (
+          <KeyValueList
+            rows={[
+              {
+                label: "Storage",
+                value:
                   batchConfig.storage === "memory"
                     ? "In this gateway node's memory: a restart loses its batches"
-                    : batchConfig.storage || NOT_REPORTED
-                }
-              />
-              <InfoLine
-                label="Concurrency"
-                value={
+                    : batchConfig.storage || NOT_REPORTED,
+              },
+              {
+                label: "Concurrency",
+                value:
                   typeof batchConfig.default_max_concurrency === "number"
                     ? `Set per submission (${batchConfig.default_max_concurrency} when a submission sets none)`
-                    : "Set per submission"
-                }
-              />
-              <InfoLine
-                label="Largest submission"
-                value={formatBytes(batchConfig.max_body_bytes)}
-              />
-            </Stack>
-          ) : (
-            <NotReported what="batch" />
-          )}
-        </Box>
-      </Section>
+                    : "Set per submission",
+              },
+              {
+                label: "Largest submission",
+                value: String(formatBytes(batchConfig.max_body_bytes)),
+              },
+            ]}
+          />
+        ) : (
+          <NotReported what="batch" />
+        )}
+      </SettingsPanel>
 
-      <Section variant="panel">
-        <Box sx={CARD_PADDING}>
-          <Stack spacing={2}>
-            <Box>
-              <Typography variant="h6">Open job by ID</Typography>
-              <Typography variant="body2" color="text.secondary">
-                Reopen a job you are authorized to read, without submitting it
-                again.
-              </Typography>
-            </Box>
-            <Stack
-              component="form"
-              direction={{ xs: "column", sm: "row" }}
-              alignItems={{ sm: "flex-end" }}
-              spacing={1}
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (gatewayId && jobIdInput.trim()) openJob(jobIdInput.trim());
-              }}
-            >
-              <TextField
-                label="Batch job ID"
-                value={jobIdInput}
-                onChange={(event) => setJobIdInput(event.target.value)}
-                size="small"
-                fullWidth
-              />
-              <Button
-                type="submit"
-                variant="outlined"
-                disabled={!gatewayId || !jobIdInput.trim()}
-                sx={{ flexShrink: 0 }}
-              >
-                Open job
-              </Button>
-            </Stack>
-          </Stack>
-        </Box>
-      </Section>
+      <SettingsPanel
+        title="Open job by ID"
+        description="Reopen a job you are authorized to read, without submitting it again."
+      >
+        <Stack
+          component="form"
+          direction={{ xs: "column", sm: "row" }}
+          spacing={1}
+          // On a row (sm up) the button lines up with the field's box.
+          sx={{
+            alignItems: { sm: "center" },
+            [`& > :not(.MuiFormControl-root)`]: {
+              mt: { sm: FIELD_LABEL_OFFSET },
+            },
+          }}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (gatewayId && jobIdInput.trim()) openJob(jobIdInput.trim());
+          }}
+        >
+          <TextField
+            label="Batch job ID"
+            value={jobIdInput}
+            onChange={(event) => setJobIdInput(event.target.value)}
+            size="small"
+            fullWidth
+          />
+          <Button
+            type="submit"
+            variant="outlined"
+            disabled={!gatewayId || !jobIdInput.trim()}
+            sx={{ flexShrink: 0 }}
+          >
+            Open job
+          </Button>
+        </Stack>
+      </SettingsPanel>
 
       {/* Jobs submitted in this browser tab, not an all-jobs API. */}
-      <Section variant="panel">
-        <Box sx={CARD_PADDING}>
-          <Typography variant="h6" mb={1}>
-            Jobs submitted in this view
-          </Typography>
-          <Typography variant="body2" color="text.secondary" mb={2}>
-            This list keeps jobs submitted in this browser tab. Copy a
-            job&apos;s reference or link to reopen it later.
-          </Typography>
-          {trackedJobs.length === 0 ? (
-            <GatewayEmptyState
-              icon="inbox"
-              title="No batch jobs yet"
-              description={
-                !submissionAvailable
-                  ? `No batch jobs submitted in this view. ${BATCH_SUBMIT_OFF.slice(0, -1)}; you can still open a job by its ID.`
-                  : canEdit
-                    ? "No batch jobs submitted in this view."
-                    : "No batch jobs submitted in this view. An Owner or Admin can submit one."
-              }
-              actionLabel={
-                canEdit && submissionAvailable ? "Submit batch job" : undefined
-              }
-              onAction={
-                canEdit && submissionAvailable
-                  ? () => setSubmitOpen(true)
-                  : undefined
-              }
-            />
-          ) : stacked ? (
-            <StackedRowCards
-              aria-label="Batch jobs"
-              rows={trackedJobs}
-              getId={(job) => job.batch_id}
-              onOpen={(job) => openJob(job.batch_id)}
-              renderTitle={(job) => (
-                <>
-                  Submitted <SubmittedAt value={job.submittedAt} />
-                </>
-              )}
-              renderMeta={(job) => [
-                <BatchJobRequests
-                  key="requests"
-                  job={job}
-                  gatewayId={gatewayId}
-                />,
-                <BatchJobChecked
-                  key="checked"
-                  job={job}
-                  gatewayId={gatewayId}
-                />,
-              ]}
-              renderStatus={(job) => (
-                <BatchJobStatusPill job={job} gatewayId={gatewayId} />
-              )}
-              renderAction={(job) => (
-                <BatchJobCardActions
-                  job={job}
-                  gatewayId={gatewayId}
-                  onCancel={requestCancel}
-                  canCancel={canEdit}
-                  onViewDetails={openJob}
-                />
-              )}
-            />
-          ) : (
-            <TableContainer>
-              <Table size="small">
-                <TableHead>
-                  <TableRow>
-                    <TableCell>Batch job</TableCell>
-                    <TableCell>Status</TableCell>
-                    <TableCell align="right">Actions</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {trackedJobs.map((job) => (
-                    <BatchJobRow
-                      key={job.batch_id}
-                      job={job}
-                      gatewayId={gatewayId}
-                      onCancel={requestCancel}
-                      canCancel={canEdit}
-                      onViewDetails={openJob}
-                    />
-                  ))}
-                </TableBody>
-              </Table>
-            </TableContainer>
-          )}
-        </Box>
-      </Section>
+      <SettingsPanel
+        title="Jobs submitted in this view"
+        description="This list keeps jobs submitted in this browser tab. Copy a job's reference or link to reopen it later."
+      >
+        {trackedJobs.length === 0 ? (
+          <GatewayEmptyState
+            icon="inbox"
+            title="No batch jobs yet"
+            description={
+              !submissionAvailable
+                ? `${BATCH_SUBMIT_OFF.slice(0, -1)}; you can still open a job by its ID.`
+                : canEdit
+                  ? "Submit a batch job to follow it here."
+                  : "An Owner or Admin can submit one."
+            }
+            actionLabel={
+              canEdit && submissionAvailable ? "Submit batch job" : undefined
+            }
+            onAction={
+              canEdit && submissionAvailable
+                ? () => setSubmitOpen(true)
+                : undefined
+            }
+          />
+        ) : stacked ? (
+          <StackedRowCards
+            aria-label="Batch jobs"
+            rows={trackedJobs}
+            getId={(job) => job.batch_id}
+            onOpen={(job) => openJob(job.batch_id)}
+            renderTitle={(job) => (
+              <>
+                Submitted <SubmittedAt value={job.submittedAt} />
+              </>
+            )}
+            renderMeta={(job) => [
+              <BatchJobRequests
+                key="requests"
+                job={job}
+                gatewayId={gatewayId}
+              />,
+              <BatchJobChecked key="checked" job={job} gatewayId={gatewayId} />,
+            ]}
+            renderStatus={(job) => (
+              <BatchJobStatusPill job={job} gatewayId={gatewayId} />
+            )}
+            renderAction={(job) => (
+              <BatchJobCardActions
+                job={job}
+                gatewayId={gatewayId}
+                onCancel={requestCancel}
+                canCancel={canEdit}
+                onViewDetails={openJob}
+              />
+            )}
+          />
+        ) : (
+          <TableContainer>
+            <Table size="small">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Batch job</TableCell>
+                  <TableCell>Status</TableCell>
+                  <TableCell align="right">Actions</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {trackedJobs.map((job) => (
+                  <BatchJobRow
+                    key={job.batch_id}
+                    job={job}
+                    gatewayId={gatewayId}
+                    onCancel={requestCancel}
+                    canCancel={canEdit}
+                    onViewDetails={openJob}
+                  />
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        )}
+      </SettingsPanel>
 
       {/* Submit Dialog */}
       <ClosableDialog
@@ -501,10 +476,9 @@ const BatchJobsView = ({
         <DialogContent dividers>
           <Stack spacing={2.5} sx={{ pt: 1 }}>
             <Box>
-              <Typography variant="subtitle2" mb={1}>
-                Requests (JSON array of chat completion request objects)
-              </Typography>
               <TextField
+                label="Requests"
+                size="small"
                 multiline
                 minRows={8}
                 maxRows={20}
@@ -514,21 +488,22 @@ const BatchJobsView = ({
                 error={Boolean(jsonError)}
                 helperText={
                   jsonError ||
-                  "Each object should have model and messages fields"
+                  "A JSON array of chat completion requests, each with model and messages"
                 }
                 sx={{
                   "& .MuiInputBase-input": {
+                    typography: "code_md",
                     fontFamily: GATEWAY_MONO,
-                    fontSize: "11px",
                   },
                 }}
               />
             </Box>
             <Box>
-              <Typography variant="subtitle2" mb={1}>
+              <Typography id={concurrencyId} typography="m3" mb={1}>
                 Max concurrency: {maxConcurrency}
               </Typography>
               <Slider
+                aria-labelledby={concurrencyId}
                 value={maxConcurrency}
                 onChange={(_, v) => setMaxConcurrency(v)}
                 min={1}
@@ -602,14 +577,7 @@ const BatchJobsView = ({
 
 // A job's status as the row and the card show it. Every reader of one job
 // shares one query (same key), so the card's pill, meta lines and menu read
-// it once.
-const BATCH_STATUS_COLOR = {
-  pending: "default",
-  processing: "info",
-  completed: "success",
-  cancelled: "warning",
-  failed: "error",
-};
+// it once. Colours come from the one status map (src/utils/runStatus).
 
 const useJobStatus = (gatewayId, job) => {
   const { data, isLoading, error, dataUpdatedAt, errorUpdatedAt, refetch } =
@@ -657,14 +625,7 @@ const BatchJobChecked = ({ job, gatewayId }) => {
 
 const BatchJobStatusPill = ({ job, gatewayId }) => {
   const { batchStatus } = useJobStatus(gatewayId, job);
-  return (
-    <Chip
-      label={batchStatus}
-      size="small"
-      color={BATCH_STATUS_COLOR[batchStatus] || "default"}
-      variant="outlined"
-    />
-  );
+  return <StatusBadge status={batchStatus} />;
 };
 
 // The row actions as one menu, for the stacked card below 640 px: the same
@@ -714,14 +675,17 @@ const BatchJobCardActions = ({
           Check status
         </MenuItem>
         <MenuItem onClick={pick(copyReference)}>Copy reference</MenuItem>
-        {cancellable(batchStatus) && (
-          <MenuItem
-            disabled={!canCancel}
-            onClick={pick(() => canCancel && onCancel(job.batch_id))}
-          >
-            Cancel job
-          </MenuItem>
-        )}
+        {/* Disabled, not hidden, when the job has finished or the viewer
+            is not an Owner or Admin. Plain: red is only on the confirm. */}
+        <MenuItem
+          disabled={!canCancel || !cancellable(batchStatus)}
+          onClick={pick(
+            () =>
+              canCancel && cancellable(batchStatus) && onCancel(job.batch_id),
+          )}
+        >
+          Cancel job
+        </MenuItem>
       </Menu>
     </>
   );
@@ -734,13 +698,13 @@ const BatchJobRow = ({
   canCancel,
   onViewDetails,
 }) => {
-  const { batchStatus, checkedAt, total, progress, refetch } = useJobStatus(
+  const { batchStatus, checkedAt, total, progress } = useJobStatus(
     gatewayId,
     job,
   );
 
   return (
-    <TableRow>
+    <TableRow sx={{ height: ROW_HEIGHT.twoLine }}>
       <TableCell>
         <Stack direction="row" alignItems="center" spacing={0.5}>
           <Typography variant="body2">
@@ -751,13 +715,8 @@ const BatchJobRow = ({
         </Stack>
       </TableCell>
       <TableCell>
-        <Stack spacing={0.5}>
-          <Chip
-            label={batchStatus}
-            size="small"
-            color={BATCH_STATUS_COLOR[batchStatus] || "default"}
-            variant="outlined"
-          />
+        <Stack spacing={0.5} alignItems="flex-start">
+          <StatusBadge status={batchStatus} />
           {batchStatus === "processing" && (
             <LinearProgress
               variant="determinate"
@@ -773,47 +732,13 @@ const BatchJobRow = ({
         </Stack>
       </TableCell>
       <TableCell align="right">
-        <Stack direction="row" spacing={0.5} justifyContent="flex-end">
-          <Tooltip title="View details">
-            <IconButton
-              size="small"
-              onClick={() => onViewDetails(job.batch_id)}
-            >
-              <Iconify icon="solar:eye-linear" width={16} />
-            </IconButton>
-          </Tooltip>
-          <Tooltip title="Check status">
-            <IconButton
-              size="small"
-              onClick={() => refetch({ cancelRefetch: false })}
-            >
-              <Iconify icon="solar:refresh-linear" width={16} />
-            </IconButton>
-          </Tooltip>
-          {cancellable(batchStatus) &&
-            (canCancel ? (
-              <Tooltip title="Cancel">
-                <IconButton
-                  size="small"
-                  color="error"
-                  onClick={() => onCancel(job.batch_id)}
-                >
-                  <Iconify icon="solar:close-circle-linear" width={16} />
-                </IconButton>
-              </Tooltip>
-            ) : (
-              <GatewayAdminOnly allowed={false}>
-                <IconButton
-                  size="small"
-                  color="error"
-                  aria-label="Cancel"
-                  disabled
-                >
-                  <Iconify icon="solar:close-circle-linear" width={16} />
-                </IconButton>
-              </GatewayAdminOnly>
-            ))}
-        </Stack>
+        <BatchJobCardActions
+          job={job}
+          gatewayId={gatewayId}
+          onCancel={onCancel}
+          canCancel={canCancel}
+          onViewDetails={onViewDetails}
+        />
       </TableCell>
     </TableRow>
   );
@@ -930,23 +855,12 @@ const BatchDetailDialog = ({
           <Typography variant="h6" component="h2" id="batch-details-title">
             Batch details
           </Typography>
-          <Chip
-            label={
+          <StatusBadge
+            status={
               error
                 ? "Read failed"
-                : batch?.status || (isLoading ? "loading" : "Not reported")
+                : batch?.status || (isLoading ? "Loading" : "Not reported")
             }
-            size="small"
-            color={
-              error || batch?.status === "failed"
-                ? "error"
-                : batch?.status === "completed"
-                  ? "success"
-                  : batch?.status === "cancelled"
-                    ? "warning"
-                    : "default"
-            }
-            variant="outlined"
           />
         </Stack>
       </DialogTitle>
@@ -967,13 +881,30 @@ const BatchDetailDialog = ({
             Select a gateway to read this batch job.
           </Alert>
         ) : error ? (
-          <Alert severity="error">
+          <Alert
+            severity="error"
+            action={
+              <Button
+                variant="outlined"
+                color="inherit"
+                size="small"
+                onClick={() => refetch()}
+                disabled={isFetching}
+              >
+                Try again
+              </Button>
+            }
+          >
             {batchReadError(error)} Trying again reads status only; it does not
             submit or cancel work.
           </Alert>
         ) : isLoading ? (
-          <Stack spacing={2} sx={{ py: 3 }} role="status">
-            <Typography variant="body2">Loading batch job…</Typography>
+          <Stack
+            spacing={2}
+            sx={{ py: 3 }}
+            role="status"
+            aria-label="Loading batch job"
+          >
             <Skeleton variant="rounded" height={60} />
             <Skeleton variant="rounded" height={200} />
           </Stack>
@@ -1001,52 +932,49 @@ const BatchDetailDialog = ({
               </Alert>
             ) : null}
             {/* Show only reported counts; missing summaries are not zeroes. */}
-            <Grid container spacing={2}>
-              <Grid item xs={6} sm={2}>
-                <StatBox label="Total" value={batch.total ?? "Not reported"} />
-              </Grid>
-              <Grid item xs={6} sm={2}>
-                <StatBox
-                  label="Completed"
-                  value={summary?.completed ?? "Not reported"}
-                />
-              </Grid>
-              <Grid item xs={6} sm={2}>
-                <StatBox
-                  label="Failed"
-                  value={summary?.failed ?? "Not reported"}
-                />
-              </Grid>
-              <Grid item xs={6} sm={2}>
-                <StatBox
-                  label="Cancelled"
-                  value={summary?.cancelled ?? "Not reported"}
-                />
-              </Grid>
-              <Grid item xs={6} sm={2}>
-                <StatBox
-                  label="Total cost"
-                  value={
-                    batchTotalKnown(batch)
-                      ? formatExactMoney(summary.total_cost, {
-                          minimumFractionDigits: 4,
-                        })
-                      : "Cost not available"
-                  }
-                />
-              </Grid>
-              <Grid item xs={6} sm={2}>
-                <StatBox
-                  label="Tokens"
-                  value={
+            <MetricStrip
+              wrap
+              items={[
+                {
+                  key: "total",
+                  label: "Total",
+                  value: batch.total ?? "Not reported",
+                },
+                {
+                  key: "completed",
+                  label: "Completed",
+                  value: summary?.completed ?? "Not reported",
+                },
+                {
+                  key: "failed",
+                  label: "Failed",
+                  value: summary?.failed ?? "Not reported",
+                },
+                {
+                  key: "cancelled",
+                  label: "Cancelled",
+                  value: summary?.cancelled ?? "Not reported",
+                },
+                {
+                  key: "cost",
+                  label: "Total cost",
+                  value: batchTotalKnown(batch)
+                    ? formatExactMoney(summary.total_cost, {
+                        minimumFractionDigits: 4,
+                      })
+                    : "Cost not available",
+                },
+                {
+                  key: "tokens",
+                  label: "Tokens",
+                  value:
                     summary?.total_input_tokens != null &&
                     summary?.total_output_tokens != null
                       ? summary.total_input_tokens + summary.total_output_tokens
-                      : "Not reported"
-                  }
-                />
-              </Grid>
-            </Grid>
+                      : "Not reported",
+                },
+              ]}
+            />
 
             {isRunning && (
               <LinearProgress
@@ -1073,13 +1001,22 @@ const BatchDetailDialog = ({
                   metadata, then one result per line.
                 </Typography>
                 <Stack direction="row" gap={1} flexWrap="wrap">
-                  <Button variant="outlined" onClick={() => exportResults("json")}>
+                  <Button
+                    variant="outlined"
+                    onClick={() => exportResults("json")}
+                  >
                     Download JSON
                   </Button>
-                  <Button variant="outlined" onClick={() => exportResults("jsonl")}>
+                  <Button
+                    variant="outlined"
+                    onClick={() => exportResults("jsonl")}
+                  >
                     Download JSONL
                   </Button>
-                  <Button variant="outlined" onClick={() => exportResults("copy")}>
+                  <Button
+                    variant="outlined"
+                    onClick={() => exportResults("copy")}
+                  >
                     Copy results
                   </Button>
                 </Stack>
@@ -1129,18 +1066,7 @@ const BatchDetailDialog = ({
                         >
                           <TableCell>{r.index}</TableCell>
                           <TableCell>
-                            <Chip
-                              label={r.status}
-                              size="small"
-                              color={
-                                r.status === "success"
-                                  ? "success"
-                                  : r.status === "error"
-                                    ? "error"
-                                    : "default"
-                              }
-                              variant="outlined"
-                            />
+                            <StatusBadge status={r.status} />
                           </TableCell>
                           <TableCell>
                             {batchChargeKnown(r.cost, r.cost_known)
@@ -1185,8 +1111,7 @@ const BatchDetailDialog = ({
                                   borderRadius: 1,
                                   p: 2,
                                   my: 1,
-                                  fontFamily: GATEWAY_MONO,
-                                  fontSize: 11,
+                                  typography: "code_sm",
                                   whiteSpace: "pre-wrap",
                                   maxHeight: 300,
                                   overflow: "auto",
@@ -1211,25 +1136,32 @@ const BatchDetailDialog = ({
             )}
 
             {isTerminal && results.length === 0 && (
-              <Typography
-                variant="body2"
-                color="text.secondary"
-                textAlign="center"
-                py={2}
-              >
-                No results available.
-              </Typography>
+              <GatewayEmptyState
+                icon="inbox"
+                title="No results available"
+                description="The gateway reported no results for this job."
+              />
             )}
           </Stack>
         )}
       </DialogContent>
       <DialogActions>
-        <Button variant="outlined" onClick={copyLink}>Copy job link</Button>
-        <CopyButton text={batchId} label="Copy reference" />
+        {/* The copy actions sit together on the left; job actions right. */}
+        <Stack
+          direction="row"
+          alignItems="center"
+          gap={0.5}
+          sx={{ mr: "auto" }}
+        >
+          <Button variant="outlined" onClick={copyLink}>
+            Copy job link
+          </Button>
+          <CopyButton text={batchId} label="Copy reference" />
+        </Stack>
         {!error && !isLoading && isRunning && (
           <GatewayAdminOnly allowed={canCancel}>
-            <Button variant="outlined"
-              color="error"
+            <Button
+              variant="outlined"
               disabled={!canCancel || !gatewayId || cancelling}
               onClick={() => onCancel(batchId)}
             >
@@ -1237,41 +1169,21 @@ const BatchDetailDialog = ({
             </Button>
           </GatewayAdminOnly>
         )}
-        {canRetry && (
-          <Button variant="outlined" onClick={() => refetch()} disabled={!gatewayId || isFetching}>
+        {canRetry && !error && (
+          <Button
+            variant="outlined"
+            onClick={() => refetch()}
+            disabled={!gatewayId || isFetching}
+          >
             Try again
           </Button>
         )}
-        <Button onClick={onClose}>Close</Button>
+        <Button variant="text" color="inherit" onClick={onClose}>
+          Close
+        </Button>
       </DialogActions>
     </ClosableDialog>
   );
 };
-
-const StatBox = ({ label, value }) => (
-  <Box textAlign="center">
-    <Typography variant="caption" color="text.secondary">
-      {label}
-    </Typography>
-    <Typography variant="h6" fontWeight={600}>
-      {value}
-    </Typography>
-  </Box>
-);
-
-const InfoLine = ({ label, value }) => (
-  <Stack direction="row" spacing={2}>
-    <Typography
-      variant="body2"
-      color="text.secondary"
-      sx={{ minWidth: 150, flexShrink: 0 }}
-    >
-      {label}
-    </Typography>
-    <Typography variant="body2" sx={{ wordBreak: "break-all" }}>
-      {String(value)}
-    </Typography>
-  </Stack>
-);
 
 export default BatchJobsTab;

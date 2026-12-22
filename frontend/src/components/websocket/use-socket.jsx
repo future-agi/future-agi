@@ -15,6 +15,7 @@ import {
   AUTH_REJECTED_CLOSE_CODE,
   MAX_AUTH_FAILURES,
   getCurrentAccessToken,
+  notifyAccountSwitchedClose,
   refreshRejectedSocketToken,
 } from "./socket-auth";
 import {
@@ -448,6 +449,7 @@ export const WebSocketProvider = ({ children }) => {
       }
 
       if (AUTHORIZATION_CLOSE_CODES.has(event.code)) {
+        notifyAccountSwitchedClose(event);
         logger.addBreadcrumb({
           category: "websocket",
           level: "info",

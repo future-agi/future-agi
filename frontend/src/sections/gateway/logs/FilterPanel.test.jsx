@@ -33,8 +33,8 @@ const typeDate = async (user, label, keys) => {
   await user.keyboard(keys);
 };
 
-const pickerInput = (label) =>
-  within(screen.getByText(label).parentElement).getByRole("combobox");
+// Each picker is labelled by its field name.
+const pickerInput = (label) => screen.getByRole("combobox", { name: label });
 
 describe("FilterPanel", () => {
   it.each(["true", "false"])(

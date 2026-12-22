@@ -2,7 +2,7 @@
 // (health and config); both old URLs open the one list. Cache stays visible
 // while off; its panel explains the current state without fetching figures.
 export const PROVIDER_TABS = [
-  { slug: "", label: "Providers" },
+  { slug: "", label: "Keys" },
   { slug: "routing", label: "Routing" },
   { slug: "cache", label: "Cache" },
 ];

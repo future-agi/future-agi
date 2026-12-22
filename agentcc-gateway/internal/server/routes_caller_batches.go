@@ -51,7 +51,7 @@ func (s *Server) submitCallerBatchHandler(w http.ResponseWriter, r *http.Request
 		MaxConcurrency int                             `json:"max_concurrency"`
 	}
 	if err := json.NewDecoder(limited).Decode(&body); err != nil {
-		models.WriteError(w, models.ErrBadRequest("invalid_request", "invalid JSON: "+err.Error()))
+		models.WriteError(w, bodyReadRefusal(err, "invalid_request", "invalid JSON: "+models.DescribeJSONError(err)))
 		return
 	}
 	if len(body.Requests) == 0 {

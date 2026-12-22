@@ -70,8 +70,14 @@ class TestSmtpRelayTlsReset:
             name="relay-alert",
             provider="smtp",
             recipients=["ops@example.com"],
+            events=["error.occurred"],
             encrypted_config=CredentialManager.encrypt(
-                {"host": "smtp-old.example.com", "port": 587, "use_tls": False}
+                {
+                    "host": "smtp-old.example.com",
+                    "port": 587,
+                    "use_tls": False,
+                    "from_email": "alerts@example.com",
+                }
             ),
         )
         with patch(

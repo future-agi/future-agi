@@ -2,15 +2,10 @@ import GatewayEmptyState from "../../components/GatewayEmptyState";
 import React, { useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  Alert,
-  Box,
-  Button,
-  CircularProgress,
-  Stack,
-  Typography,
-} from "@mui/material";
+import { Alert, Box, Button, Skeleton, Stack, Typography } from "@mui/material";
+import { visuallyHidden } from "@mui/utils";
 import ConfirmDialog from "../../components/ConfirmDialog";
+import SectionTitle from "../components/SectionTitle";
 import { apiErrorMessage } from "../api";
 import {
   decideRevision,
@@ -82,6 +77,14 @@ export default function RevisionReview({ gatewayId, organizationId, canEdit }) {
     ? pinning.mode
     : "quarantine";
   const allowNew = pinning.new_tools === "allow";
+  const policyNotes = [
+    mode === "off" &&
+      "Tool pinning is off in this organization’s gateway configuration. Stored pins do not block changed tools.",
+    mode === "warn" &&
+      "Tool pinning is in warn mode. The gateway still serves changed and new tools without approval; rejecting a revision does not block it.",
+    allowNew &&
+      "New tools are allowed by the pinning policy. The gateway still serves unpinned new tools without approval. Once a tool is pinned, a changed definition follows the pinning mode.",
+  ].filter(Boolean);
   const heldByPolicy = (row) =>
     mode === "quarantine" &&
     (row.reason === "changed" || (row.reason === "new" && !allowNew));
@@ -239,15 +242,10 @@ export default function RevisionReview({ gatewayId, organizationId, canEdit }) {
         justifyContent="space-between"
         spacing={1}
       >
-        <Box>
-          <Typography component="h2" variant="subtitle1">
-            Tool revisions
-          </Typography>
-          <Typography variant="body2" color="text.secondary">
-            Review changes to your servers’ tools before approving a new pinned
-            definition.
-          </Typography>
-        </Box>
+        <Typography typography="s2" color="text.secondary">
+          Review changes to your servers’ tools before approving a new pinned
+          definition.
+        </Typography>
         {!empty && (
           <Button
             variant="outlined"
@@ -263,38 +261,23 @@ export default function RevisionReview({ gatewayId, organizationId, canEdit }) {
           </Button>
         )}
       </Stack>
-      {!canEdit && (
-        <Alert severity="info">
-          Only an organization owner or admin can approve, reject or change
-          pins.
-        </Alert>
-      )}
-      {mode === "off" && (
+      {policyNotes.length > 0 && (
         <Alert severity="warning">
-          Tool pinning is off in this organization’s gateway configuration.
-          Stored pins do not block changed tools.
-        </Alert>
-      )}
-      {mode === "warn" && (
-        <Alert severity="warning">
-          Tool pinning is in warn mode. The gateway still serves changed and new
-          tools without approval; rejecting a revision does not block it.
-        </Alert>
-      )}
-      {allowNew && (
-        <Alert severity="warning">
-          New tools are allowed by the pinning policy. The gateway still serves
-          unpinned new tools without approval. Once a tool is pinned, a changed
-          definition follows the pinning mode.
+          <Stack spacing={0.5}>
+            {policyNotes.map((text) => (
+              <span key={text}>{text}</span>
+            ))}
+          </Stack>
         </Alert>
       )}
       {notice && <Alert severity={notice.severity}>{notice.text}</Alert>}
       {loading && (
-        <Stack direction="row" spacing={1}>
-          <CircularProgress size={20} />
-          <Typography role="status" variant="body2">
-            Loading tool revisions…
-          </Typography>
+        <Stack role="status" spacing={1}>
+          <Box component="span" sx={visuallyHidden}>
+            Loading tool revisions
+          </Box>
+          <Skeleton variant="rounded" height={120} />
+          <Skeleton variant="rounded" height={120} />
         </Stack>
       )}
       {failed && (
@@ -327,11 +310,9 @@ export default function RevisionReview({ gatewayId, organizationId, canEdit }) {
       )}
       {!loading && !failed && !empty && (
         <>
-          <Typography component="h3" variant="subtitle2">
-            Pending review
-          </Typography>
+          <SectionTitle component="h3" title="Pending review" />
           {rows.length === 0 && (
-            <Typography variant="body2" color="text.secondary">
+            <Typography typography="s2" color="text.secondary">
               No pending tool revisions.
             </Typography>
           )}
@@ -358,11 +339,9 @@ export default function RevisionReview({ gatewayId, organizationId, canEdit }) {
               Showing the 500 most recent accepted definitions.
             </Alert>
           )}
-          <Typography component="h3" variant="subtitle2">
-            Accepted pins
-          </Typography>
+          <SectionTitle component="h3" title="Accepted pins" />
           {Object.keys(pins).length === 0 && (
-            <Typography variant="body2" color="text.secondary">
+            <Typography typography="s2" color="text.secondary">
               No stored tool pins.
             </Typography>
           )}
@@ -376,11 +355,11 @@ export default function RevisionReview({ gatewayId, organizationId, canEdit }) {
                 spacing={1}
                 sx={panel}
               >
-                <Typography variant="subtitle2">{name}</Typography>
-                <Typography variant="caption" color="text.secondary">
+                <Typography typography="s1">{name}</Typography>
+                <Typography typography="s2" color="text.secondary">
                   Pinned
                 </Typography>
-                <Box>
+                <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
                   <CopyReferenceButton value={String(revision)} />
                   <Button
                     variant="outlined"

@@ -243,6 +243,10 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$ROOT/bin/lib/sandbox-host.sh"
 # shellcheck source=lib/sandbox-profile.sh
 . "$ROOT/bin/lib/sandbox-profile.sh"
+# shellcheck source=lib/startup.sh
+. "$ROOT/bin/lib/startup.sh"
+# Standalone legacy MinIO object-store check before starting the new release.
+. "$ROOT/bin/lib/object-store.sh"
 LOG_FILE="$ROOT/install-$(date +%Y%m%d-%H%M%S).log"
 exec 3>>"$LOG_FILE"
 printf "# Future AGI install log — %s\n# host: %s, uname: %s\n\n" \
@@ -1419,10 +1423,30 @@ if [[ -n "$app_image" && -n "$VM_ARCH" ]]; then
   fi
 fi
 
+# An integer setting from .env (DEFAULT when unset) within [MIN,MAX]; anything
+# else stops the install, naming the setting. The result is in BOUNDED_ENV_INT.
+bounded_env_int() {
+  local var="$1" default="$2" min="$3" max="$4" value
+  value=$(env_value "$var" "$default")
+  if [[ ! "$value" =~ ^[0-9]+$ ]] || (( value < min || value > max )); then
+    die "$var must be an integer in [$min,$max] (got '$value')"
+  fi
+  BOUNDED_ENV_INT="$value"
+}
+
+# ---------------- legacy object store check ----------------
+if (( DISTRIBUTED == 0 )); then
+  check_standalone_legacy_object_store "$app_image" "$project_name" "$(install_retry_command)"
+fi
+
 # ---------------- bring up ----------------
 step "Starting the stack"
 
 if (( DISTRIBUTED == 1 )); then
+  # How long the schema migrations (postgres-schema-bootstrap) may run: an
+  # upgrade of a large database applies them for longer than any fixed wait.
+  bounded_env_int INSTALL_MIGRATION_TIMEOUT_SECONDS 14400 600 86400
+  migration_timeout="$BOUNDED_ENV_INT"
   # --build forces a rebuild of any service with `build:` set, so a stale
   # image tag from a previous worktree (or an outdated layer) doesn't carry
   # old source into a new install. Docker's layer cache makes this fast
@@ -1442,7 +1466,10 @@ if (( DISTRIBUTED == 1 )); then
   # One attempt, as in bin/e2e: replaying compose up can rerun an exited schema
   # or mirror job after an uncertain write. Inspect retained state before resuming.
   # Preserve services omitted by an upgrade; legacy retirement is an explicit step.
-  if ! $DC up -d "$build_flag" --wait --wait-timeout 1200; then
+  # That one `up` runs in the background while bin/lib/startup.sh reports the
+  # schema migrations' progress: they may run INSTALL_MIGRATION_TIMEOUT_SECONDS,
+  # and the rest of the stack then has 1200 s to report running/healthy.
+  if ! start_distributed_stack "$build_flag" "$migration_timeout" 1200; then
     die "docker compose startup failed or timed out; partial state retained, no automatic retry. Inspect 'docker compose ps -a' and 'docker compose logs' before explicitly resuming."
   fi
 else
@@ -1469,15 +1496,6 @@ if (( DISTRIBUTED == 1 )); then
 else
   step "Waiting for the application to become ready"
 fi
-
-bounded_env_int() {
-  local var="$1" default="$2" min="$3" max="$4" value
-  value=$(env_value "$var" "$default")
-  if [[ ! "$value" =~ ^[0-9]+$ ]] || (( value < min || value > max )); then
-    die "$var must be an integer in [$min,$max] (got '$value')"
-  fi
-  BOUNDED_ENV_INT="$value"
-}
 
 compose_service_snapshot() {
   local service="$1" container_id snapshot
@@ -1964,6 +1982,57 @@ fi
 if [[ "$TELEMETRY_RENDER_STATE" != on ]]; then
   telemetry_containers_notice "$project_name"
 fi
+
+# ---------------- harness versions backfill ----------------
+# Once, now that the stack is up: give existing environments their harness
+# versions. It runs as the one-shot operator command, like the bootstrap
+# (SERVICE_TYPE=bootstrap, STARTUP_DB_MUTATION_MODE=operator). Only the state
+# and counts of its last result line are printed. A failure warns and the
+# install goes on: the stack stays up, and the command can be run again.
+step "Backfilling harness versions"
+backfill_rerun="$DC exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator $APP_SVC python manage.py harness_versions_backfill --auto"
+backfill_out=""
+backfill_line=""
+backfill_state=""
+backfill_counts=""
+backfill_processed=""
+# As for create_user below: no errexit or ERR trap while it runs. Its stdin
+# is /dev/null, so it never reads input meant for the installer.
+set +eE
+trap - ERR
+if backfill_out=$($DC exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
+                    "$APP_SVC" python manage.py harness_versions_backfill --auto </dev/null 2>/dev/null); then
+  backfill_rc=0
+else
+  backfill_rc=$?
+fi
+backfill_line=$(printf '%s\n' "$backfill_out" | grep -a '^Harness versions backfill: state=' | tail -1)
+trap 'on_err $LINENO' ERR
+set -eE
+backfill_re='state=([a-z_]+)'
+if [[ "$backfill_line" =~ $backfill_re ]]; then
+  backfill_state="${BASH_REMATCH[1]}"
+fi
+for backfill_key in total processed succeeded failed skipped busy_organizations; do
+  backfill_re="[[:space:]]${backfill_key}=([0-9]+)[[:space:]]"
+  if [[ " $backfill_line " =~ $backfill_re ]]; then
+    backfill_counts+=" ${backfill_key}=${BASH_REMATCH[1]}"
+    if [[ "$backfill_key" == processed ]]; then backfill_processed="${BASH_REMATCH[1]}"; fi
+  fi
+done
+case "${backfill_rc}:${backfill_state}" in
+  0:complete) ok "Harness versions backfilled (${backfill_processed:-0} environments)" ;;
+  0:off) say "  Harness versioning is off (HARNESS_VERSIONING_ENABLED=false); no backfill" ;;
+  0:already_running) say "  A backfill is already running; check versioning status for progress." ;;
+  0:) warn "The harness versions backfill printed no result. Run it again with: $backfill_rerun" ;;
+  0:*) warn "The harness versions backfill ended with state=${backfill_state}${backfill_counts}. Run it again with: $backfill_rerun" ;;
+  *)
+    backfill_detail=""
+    if [[ -n "$backfill_state" ]]; then
+      backfill_detail=", state=${backfill_state}${backfill_counts}"
+    fi
+    warn "Harness versions backfill failed (exit ${backfill_rc}${backfill_detail}). The stack is up. It is a one-shot command in the ${APP_SVC} service; its service log: $DC logs ${APP_SVC}. Run it again with: $backfill_rerun" ;;
+esac
 
 # ---------------- create captured user ----------------
 if [[ -n "$USER_EMAIL" ]]; then

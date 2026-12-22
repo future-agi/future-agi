@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
@@ -9,7 +10,7 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import ConfirmDialog from "../../components/ConfirmDialog";
-import { GATEWAY_MONO } from "../../utils/fonts";
+import CopyField from "../components/CopyField";
 import { apiErrorMessage } from "../api";
 import { siemWrites, useSiemWrite } from "../hooks/useSiemExport";
 import { SIEM_KINDS, SIEM_STREAMS } from "./siemOptions";
@@ -214,14 +215,14 @@ export default function SiemDestinationForm({
         </Box>
       )}
       {write.isError && (
-        <Typography typography="s2" color="error.main" role="alert">
+        <Alert severity="error">
           {apiErrorMessage(write.error, "The destination was not saved.")}
-        </Typography>
+        </Alert>
       )}
       {probe.isError && (
-        <Typography typography="s2" color="error.main" role="alert">
+        <Alert severity="error">
           {apiErrorMessage(probe.error, "The connection test failed.")}
-        </Typography>
+        </Alert>
       )}
       {connection && (
         <Typography typography="s2" role="status">
@@ -270,19 +271,12 @@ export default function SiemDestinationForm({
         isLoading={write.isPending}
       />
       {created?.signing_secret && (
-        <Box
-          sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 1.5 }}
-        >
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
           <Typography
             typography="s2"
             color="text.secondary"
           >{`Signing secret for ${created.name}. Copy it now: it is not shown again.`}</Typography>
-          <Typography
-            typography="s2"
-            sx={{ fontFamily: GATEWAY_MONO, overflowWrap: "anywhere" }}
-          >
-            {created.signing_secret}
-          </Typography>
+          <CopyField value={created.signing_secret} label="signing secret" />
         </Box>
       )}
     </Box>

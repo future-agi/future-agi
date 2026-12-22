@@ -6,6 +6,7 @@ the gateway key on the server and checks all of these on every call.
 """
 
 import asyncio
+import io
 import json
 import time
 from types import SimpleNamespace
@@ -538,8 +539,8 @@ def writer(monkeypatch, db):
     )
     monkeypatch.setattr(
         harness_source_writer,
-        "read_archive_bytes",
-        lambda *_a, **_k: archives.pack_archive(FILES),
+        "read_archive_to_spool",
+        lambda *_a, **_k: io.BytesIO(archives.pack_archive(FILES)),
     )
     return client
 

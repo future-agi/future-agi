@@ -139,9 +139,8 @@ describe("Provider status on the Providers list", () => {
 
     expect(screen.queryByText(/P50/)).toBeNull();
     expect(screen.getByText("Avg latency")).toBeInTheDocument();
-    expect(
-      screen.getByText(/Status, requests, latency and error rate: last 24 h/),
-    ).toBeInTheDocument();
+    // The 24 h window is said once, in the column headers.
+    expect(screen.getByText("Requests (24 h)")).toBeInTheDocument();
     expect(row().getByText("813 ms")).toBeInTheDocument();
   });
 

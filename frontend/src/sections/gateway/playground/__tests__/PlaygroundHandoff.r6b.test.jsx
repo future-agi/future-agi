@@ -1,3 +1,4 @@
+import { HelmetProvider } from "react-helmet-async";
 import React from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { render, screen } from "@testing-library/react";
@@ -24,24 +25,26 @@ describe("Playground handoff when the Prompts lookup fails", () => {
   it("offers Try lookup again and never says Retry", async () => {
     api.get.mockRejectedValue(new Error("Lookup unavailable"));
     render(
-      <QueryClientProvider client={new QueryClient()}>
-        <ThemeProvider
-          theme={createTheme({ palette: palette("light"), typography })}
-        >
-          <MemoryRouter
-            initialEntries={[
-              "/dashboard/gateway/playground?model=gpt-4o&prompt=Hi",
-            ]}
+      <HelmetProvider>
+        <QueryClientProvider client={new QueryClient()}>
+          <ThemeProvider
+            theme={createTheme({ palette: palette("light"), typography })}
           >
-            <Routes>
-              <Route
-                path="/dashboard/gateway/playground"
-                element={<PlaygroundHandoff />}
-              />
-            </Routes>
-          </MemoryRouter>
-        </ThemeProvider>
-      </QueryClientProvider>,
+            <MemoryRouter
+              initialEntries={[
+                "/dashboard/gateway/playground?model=gpt-4o&prompt=Hi",
+              ]}
+            >
+              <Routes>
+                <Route
+                  path="/dashboard/gateway/playground"
+                  element={<PlaygroundHandoff />}
+                />
+              </Routes>
+            </MemoryRouter>
+          </ThemeProvider>
+        </QueryClientProvider>
+      </HelmetProvider>,
     );
     await screen.findByText("Could not look up the Prompts model");
     expect(

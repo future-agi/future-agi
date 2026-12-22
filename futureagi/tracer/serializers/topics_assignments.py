@@ -3,8 +3,8 @@ the Sessions and Trace lists.
 
 - E36 POST /tracer/topics/assignments/lookup/: each listed unit's topic per
   lens, for the Topic column's cells.
-- E58: the session and trace list query serializers with the optional
-  ``topic=<lens>:<topic_uuid>`` parameter. The list serializers reject
+- E58: the session, trace and voice call list query serializers with the
+  optional ``topic=<lens>:<topic_uuid>`` parameter. The list serializers reject
   unknown fields (a read POST always does), so the parameter is declared
   here, in subclasses that keep every other field as it is.
 """
@@ -15,6 +15,7 @@ from tfc.utils.api_serializers import StrictInputSerializer
 from tracer.serializers.trace import (
     TraceListQuerySerializer,
     TraceObserveListQuerySerializer,
+    TraceVoiceCallListQuerySerializer,
 )
 from tracer.serializers.trace_session import TraceSessionListQuerySerializer
 
@@ -84,6 +85,13 @@ class TraceListTopicQuerySerializer(TraceListQuerySerializer):
     topic = _topic_field()
 
 
+class TraceVoiceCallListTopicQuerySerializer(TraceVoiceCallListQuerySerializer):
+    """A voice project's call list (its Trace tab), narrowed to a topic's
+    calls as the trace list is."""
+
+    topic = _topic_field()
+
+
 class TopicFilterUnitLabelSerializer(serializers.Serializer):
     one = serializers.CharField()
     many = serializers.CharField()  # type: ignore[assignment]  # the API field is named many, as BaseSerializer's own
@@ -101,3 +109,5 @@ class TopicFilterMetaSerializer(serializers.Serializer):
     share = serializers.FloatField(allow_null=True)
     total_sorted = serializers.IntegerField(min_value=0)
     unit_label = TopicFilterUnitLabelSerializer()
+    # How many of the topic's newest units the list holds, when it has more.
+    cap = serializers.IntegerField(min_value=1, required=False)

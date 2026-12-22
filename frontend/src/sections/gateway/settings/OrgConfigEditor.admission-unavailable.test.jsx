@@ -61,7 +61,7 @@ vi.mock("./ModelMapConfigTab", stub);
 
 const UPDATE_URL = "/agentcc/gateways/gw-1/update-config/";
 const SENTENCE =
-  "Daily caps are on. A key under a cap can make only non-streaming chat requests, and its requests over the day's cap are refused. Streaming and Gemini requests from capped keys are refused, and native message and response requests are refused for every key while daily caps are on.";
+  "Daily caps are on. Capped keys can make only non-streaming, non-Gemini chat requests up to the day's cap; native message and response requests are refused for every key.";
 const STORED = [
   ["canonical", { admission_caps_enabled: true, policy_revision: 3 }],
   ["alias-only", { admissionCapsEnabled: true, policyRevision: 3 }],

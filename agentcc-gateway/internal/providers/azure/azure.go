@@ -16,7 +16,6 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
@@ -319,7 +318,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				return
 			}
 
-			if failure, evidence := streamErrorEnvelope([]byte(data)); failure != nil {
+			if failure, evidence := streamErrorEnvelope([]byte(data), p.apiKey); failure != nil {
 				if evidence.Usage != nil || evidence.ID != "" || evidence.Model != "" {
 					select {
 					case chunks <- evidence:
@@ -646,9 +645,9 @@ func parseProviderError(status int, body []byte, secrets ...string) *models.APIE
 		// UpstreamStatus keeps the provider's own for the status lists.
 		e := &models.APIError{
 			Status:         mapProviderStatus(status),
-			Type:           privacy.RedactCredentials(errResp.Error.Type, common.ProviderRedacted),
-			Code:           privacy.RedactCredentials(errResp.Error.Code, common.ProviderRedacted),
-			Message:        privacy.RedactCredentials(errResp.Error.Message, common.ProviderRedacted),
+			Type:           common.RedactProviderText(errResp.Error.Type, secrets...),
+			Code:           common.RedactProviderText(errResp.Error.Code, secrets...),
+			Message:        common.RedactProviderText(errResp.Error.Message, secrets...),
 			UpstreamStatus: status,
 			ProviderStatus: status,
 		}

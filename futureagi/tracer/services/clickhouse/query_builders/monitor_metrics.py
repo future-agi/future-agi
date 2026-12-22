@@ -157,6 +157,10 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
             (only needed for ``EVALUATION_METRICS``).
         threshold_metric_value: The threshold metric value from the monitor
             (used for PASS_FAIL and CHOICES eval types).
+        provider_error_free: For SERVICE_PROVIDER_ERROR_RATES, measure the
+            share of providers with no errors, the meaning the numbers of a
+            monitor saved before the threshold update are in. By default the
+            share of providers with at least one error.
     """
 
     def __init__(
@@ -166,6 +170,7 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         eval_config_id: str | None = None,
         eval_output_type: str | None = None,
         threshold_metric_value: str | None = None,
+        provider_error_free: bool = False,
         **kwargs: Any,
     ) -> None:
         super().__init__(project_id, **kwargs)
@@ -173,6 +178,7 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         self.eval_config_id = eval_config_id
         self.eval_output_type = eval_output_type
         self.threshold_metric_value = threshold_metric_value
+        self.provider_error_free = provider_error_free
 
         # Translate monitor filters to CH WHERE fragments. ``_filter_clause`` is
         # all of them; the statements use the split: key-column predicates run
@@ -182,6 +188,10 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         self._row_filter_clause = ""
         self._filter_params: dict[str, Any] = {}
         self._translate_filters()
+
+    def _counted_providers(self) -> str:
+        """Which providers the service-provider error rate counts."""
+        return "error_count = 0" if self.provider_error_free else "error_count > 0"
 
     @staticmethod
     def _eval_choice_match_expr(param_name: str = "choice_val") -> str:
@@ -369,7 +379,7 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
             query = f"""
                 SELECT
                     CASE WHEN uniq(provider) = 0 THEN NULL
-                         ELSE uniqIf(provider, error_count = 0) / uniq(provider)
+                         ELSE uniqIf(provider, {self._counted_providers()}) / uniq(provider)
                     END AS value
                 FROM (
                     SELECT
@@ -562,13 +572,17 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
 
         elif metric_type == MonitorMetricTypeChoices.SERVICE_PROVIDER_ERROR_RATES:
             spans = live(("status", "provider"))
+            if self.provider_error_free:
+                indicator, with_errors, without = "is_error_free", "0.0", "1.0"
+            else:
+                indicator, with_errors, without = "is_error", "1.0", "0.0"
             query = f"""
                 SELECT
-                    ifNotFinite(avg(is_error_free), NULL) AS mean,
-                    ifNotFinite(stddevPop(is_error_free), NULL) AS stddev
+                    ifNotFinite(avg({indicator}), NULL) AS mean,
+                    ifNotFinite(stddevPop({indicator}), NULL) AS stddev
                 FROM (
                     SELECT
-                        CASE WHEN countIf(status = 'ERROR') > 0 THEN 0.0 ELSE 1.0 END AS is_error_free
+                        CASE WHEN countIf(status = 'ERROR') > 0 THEN {with_errors} ELSE {without} END AS {indicator}
                     FROM {spans}
                     WHERE provider != ''
                     GROUP BY provider
@@ -839,7 +853,7 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
                 SELECT
                     timestamp,
                     CASE WHEN uniq(provider) = 0 THEN 0
-                         ELSE uniqIf(provider, error_count = 0) / uniq(provider)
+                         ELSE uniqIf(provider, {self._counted_providers()}) / uniq(provider)
                     END AS value
                 FROM (
                     SELECT

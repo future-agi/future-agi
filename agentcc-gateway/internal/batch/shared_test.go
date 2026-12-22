@@ -612,3 +612,185 @@ func TestSharedListingReadsRecordsWithoutBuildingItemResults(t *testing.T) {
 		}
 	}
 }
+
+// Replicated (idempotent) batches appear in ListFor, ListForKey, and
+// ClusterInventory alongside shared/local batches, respecting org/key scoping,
+// standalone non-org keys, sorting, and deduplication.
+func TestReplicatedBatchesAppearInListForListForKeyAndClusterInventory(t *testing.T) {
+	forEachStore(t, func(t *testing.T, rep ReplicatedStore) {
+		sharedStore := newMemStore()
+		p := NewSharedProcessor(successHandler, rep, WithSharedStore(sharedStore.replica("replica-a"), "replica-a"))
+		t.Cleanup(p.Stop)
+		other := NewSharedProcessor(successHandler, rep, WithSharedStore(sharedStore.replica("replica-b"), "replica-b"))
+		t.Cleanup(other.Stop)
+
+		callerA1 := Caller{OrgID: "org-a", KeyID: "key-a1"}
+		callerA2 := Caller{OrgID: "org-a", KeyID: "key-a2"}
+		callerB1 := Caller{OrgID: "org-b", KeyID: "key-b1"}
+		callerNoOrg := Caller{OrgID: "", KeyID: "key-standalone"}
+
+		// Unkeyed batch in p.shared + p.batches.
+		unkeyedA1, err := p.SubmitFor(namedRequests(1), 1, "", callerA1)
+		if err != nil {
+			t.Fatalf("SubmitFor unkeyed: %v", err)
+		}
+		// Keyed (idempotent) batches in p.replicated across orgs, keys, and standalone non-org key.
+		keyedA1, err := p.SubmitWithKeyAs(context.Background(), callerA1, "idem-a1", "", namedRequests(2), 1)
+		if err != nil {
+			t.Fatalf("SubmitWithKeyAs a1: %v", err)
+		}
+		keyedA2, err := p.SubmitWithKeyAs(context.Background(), callerA2, "idem-a2", "", namedRequests(1), 1)
+		if err != nil {
+			t.Fatalf("SubmitWithKeyAs a2: %v", err)
+		}
+		keyedB1, err := p.SubmitWithKeyAs(context.Background(), callerB1, "idem-b1", "", namedRequests(1), 1)
+		if err != nil {
+			t.Fatalf("SubmitWithKeyAs b1: %v", err)
+		}
+		keyedNoOrg, err := p.SubmitWithKeyAs(context.Background(), callerNoOrg, "idem-noorg", "", namedRequests(1), 1)
+		if err != nil {
+			t.Fatalf("SubmitWithKeyAs standalone: %v", err)
+		}
+		// Unaccepted replicated batch must never appear in any listing.
+		if err := rep.Create(context.Background(), Meta{
+			ID: "batch-unaccepted-0001", Owner: "org-a", KeyID: "key-a1", Status: "processing", Total: 1, CreatedAt: time.Now(), CallerKind: callerKindInternal,
+		}, namedRequests(1), time.Hour); err != nil {
+			t.Fatalf("Create unaccepted: %v", err)
+		}
+
+		// Wait for all submitted batches to complete.
+		for _, id := range []string{unkeyedA1.ID, keyedA1.ID, keyedA2.ID, keyedB1.ID, keyedNoOrg.ID} {
+			waitFor(t, "batch "+id+" completion", func() bool {
+				owner := "org-a"
+				switch id {
+				case keyedB1.ID:
+					owner = "org-b"
+				case keyedNoOrg.ID:
+					owner = callerNoOrg.KeyID
+				}
+				b, err := p.GetFor(id, owner)
+				return err == nil && b.GetCompletedAt() != nil
+			})
+		}
+
+		// Inject a duplicate of keyedA1 into sharedStore to verify deduplication.
+		dupRec, err := json.Marshal(sharedRecord{ID: keyedA1.ID, Status: "completed", OrgID: "org-a", KeyID: "key-a1", Total: 2, CreatedAt: keyedA1.CreatedAt, Counts: Counts{Completed: 2}, Owner: "replica-a"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sharedStore.mu.Lock()
+		sharedStore.records[keyedA1.ID] = dupRec
+		sharedStore.orgs[keyedA1.ID] = "org-a"
+		sharedStore.mu.Unlock()
+
+		rowIDs := func(rows []ListRow) []string {
+			ids := make([]string, len(rows))
+			for i, r := range rows {
+				ids[i] = r.ID
+			}
+			return ids
+		}
+		hasID := func(rows []ListRow, id string) (ListRow, bool) {
+			for _, r := range rows {
+				if r.ID == id {
+					return r, true
+				}
+			}
+			return ListRow{}, false
+		}
+		assertSortedUnique := func(t *testing.T, label string, rows []ListRow) {
+			t.Helper()
+			seen := make(map[string]bool, len(rows))
+			for i, r := range rows {
+				if seen[r.ID] {
+					t.Fatalf("%s: duplicate batch %q in %v", label, r.ID, rowIDs(rows))
+				}
+				seen[r.ID] = true
+				if i > 0 && rows[i-1].ID >= r.ID {
+					t.Fatalf("%s: rows not strictly sorted by ID: %v", label, rowIDs(rows))
+				}
+			}
+		}
+
+		// Verify from both submitting replica (p) and peer replica (other).
+		for name, proc := range map[string]*Processor{"owner": p, "peer": other} {
+			// 1. ListFor("org-a"): unkeyedA1, keyedA1 (deduped), keyedA2 — NOT keyedB1, keyedNoOrg, or unaccepted.
+			orgRows, err := proc.ListFor("org-a")
+			if err != nil {
+				t.Fatalf("%s ListFor(org-a): %v", name, err)
+			}
+			assertSortedUnique(t, name+" ListFor(org-a)", orgRows)
+			if len(orgRows) != 3 {
+				t.Fatalf("%s ListFor(org-a) = %v, want 3 batches (%s, %s, %s)", name, rowIDs(orgRows), unkeyedA1.ID, keyedA1.ID, keyedA2.ID)
+			}
+			rowA1, ok := hasID(orgRows, keyedA1.ID)
+			if !ok || rowA1.Status != "completed" || rowA1.Counts.Completed != 2 || rowA1.KeyID != "key-a1" {
+				t.Fatalf("%s ListFor(org-a) keyedA1 row = %+v (ok=%v)", name, rowA1, ok)
+			}
+
+			// 2. ListForKey("org-a", "key-a1"): unkeyedA1 + keyedA1 only (not key-a2 or org-b).
+			keyRows, err := proc.ListForKey("org-a", "key-a1")
+			if err != nil {
+				t.Fatalf("%s ListForKey(org-a, key-a1): %v", name, err)
+			}
+			assertSortedUnique(t, name+" ListForKey(org-a, key-a1)", keyRows)
+			if len(keyRows) != 2 {
+				t.Fatalf("%s ListForKey(org-a, key-a1) = %v, want 2 (%s, %s)", name, rowIDs(keyRows), unkeyedA1.ID, keyedA1.ID)
+			}
+
+			// 3. ListForKey("", "key-standalone"): standalone non-org keyed batch only.
+			noOrgRows, err := proc.ListForKey("", callerNoOrg.KeyID)
+			if err != nil {
+				t.Fatalf("%s ListForKey('', standalone): %v", name, err)
+			}
+			assertSortedUnique(t, name+" ListForKey('', standalone)", noOrgRows)
+			if len(noOrgRows) != 1 || noOrgRows[0].ID != keyedNoOrg.ID || noOrgRows[0].KeyID != callerNoOrg.KeyID {
+				t.Fatalf("%s ListForKey('', standalone) = %+v, want [%s]", name, noOrgRows, keyedNoOrg.ID)
+			}
+
+			// 4. ClusterInventory(): all 5 accepted batches (deduped), no unaccepted batch.
+			allRows, err := proc.ClusterInventory()
+			if err != nil {
+				t.Fatalf("%s ClusterInventory: %v", name, err)
+			}
+			assertSortedUnique(t, name+" ClusterInventory", allRows)
+			if len(allRows) != 5 {
+				t.Fatalf("%s ClusterInventory = %v, want 5 batches", name, rowIDs(allRows))
+			}
+			if _, leaked := hasID(allRows, "batch-unaccepted-0001"); leaked {
+				t.Fatalf("%s ClusterInventory leaked unaccepted batch", name)
+			}
+		}
+	})
+}
+
+type failingListReplicatedStore struct {
+	ReplicatedStore
+	err error
+}
+
+func (s failingListReplicatedStore) List(context.Context, string) ([]ListRow, error) {
+	return nil, s.err
+}
+
+// A replicated store failure must fail closed with ErrStateUnavailable instead
+// of returning a partial list of only unkeyed batches.
+func TestListingFailsClosedWhenReplicatedStoreErrors(t *testing.T) {
+	sharedStore := newMemStore()
+	rep := failingListReplicatedStore{ReplicatedStore: newRepMemStore(), err: &StoreError{Op: "list"}}
+	p := NewSharedProcessor(successHandler, rep, WithSharedStore(sharedStore.replica("replica-a"), "replica-a"))
+	t.Cleanup(p.Stop)
+
+	if _, err := p.SubmitFor(namedRequests(1), 1, "", sharedCaller); err != nil {
+		t.Fatalf("SubmitFor: %v", err)
+	}
+	if _, err := p.ListFor(sharedOrg); !errors.Is(err, ErrStateUnavailable) {
+		t.Errorf("ListFor err = %v, want ErrStateUnavailable", err)
+	}
+	if _, err := p.ListForKey(sharedOrg, sharedCaller.KeyID); !errors.Is(err, ErrStateUnavailable) {
+		t.Errorf("ListForKey err = %v, want ErrStateUnavailable", err)
+	}
+	if _, err := p.ClusterInventory(); !errors.Is(err, ErrStateUnavailable) {
+		t.Errorf("ClusterInventory err = %v, want ErrStateUnavailable", err)
+	}
+}

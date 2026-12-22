@@ -81,7 +81,7 @@ describe("gateway response cache setup notice", () => {
     render(<CacheConfigTab cache={{}} onChange={vi.fn()} />);
     expectSetupNotice();
     expect(
-      screen.getByText(/only takes effect when the gateway's own/i),
+      screen.getByText(/works only when the gateway's response cache is on/i),
     ).toBeInTheDocument();
   });
 

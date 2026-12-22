@@ -1,6 +1,13 @@
 import React, { useRef, useState } from "react";
 import PropTypes from "prop-types";
-import { Box, Button, TextField, Typography } from "@mui/material";
+import {
+  Alert,
+  Box,
+  Button,
+  Skeleton,
+  TextField,
+  Typography,
+} from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import ConfirmDialog from "../../components/ConfirmDialog";
@@ -65,8 +72,8 @@ const isDefiniteRefusal = (error) => {
 // A write whose outcome is not known, as readable text.
 function unknownOutcome(error, outcome) {
   if (bodyOf(error)?.code === "audit_unavailable")
-    return `The gateway ${outcome} the run, but the record of the change could not be saved. The run's state is read again below; check it before trying again.`;
-  return `It is not known whether the run was ${outcome}: the answer did not arrive. The run's state is read again below; check it before trying again.`;
+    return `The gateway ${outcome} the run, but the record of the change could not be saved. Check its state below before trying again.`;
+  return `It is not known whether the run was ${outcome}: no answer arrived. Check its state below before trying again.`;
 }
 
 // A failed read or a refused write as readable text: a refused role, a run
@@ -275,7 +282,6 @@ export default function RunGuardControl({ runId }) {
               <DisabledReason reason={stopReason}>
                 <Button
                   variant="outlined"
-                  color="error"
                   disabled={!canEdit || pending || !canStop}
                   onClick={() => setConfirming(true)}
                 >
@@ -288,9 +294,9 @@ export default function RunGuardControl({ runId }) {
       </Box>
 
       {read.isLoading && (
-        <Typography typography="s2" color="text.secondary">
-          Reading the run&apos;s guard state
-        </Typography>
+        <Box role="status" aria-label="Reading the run's guard state">
+          <Skeleton variant="text" width={240} />
+        </Box>
       )}
       {guard && (
         <Typography typography="s2" color="text.secondary">
@@ -307,9 +313,22 @@ export default function RunGuardControl({ runId }) {
         </Typography>
       )}
       {read.isError && (
-        <Typography typography="s2" color="error.main" role="alert">
+        <Alert
+          severity="error"
+          action={
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              disabled={read.isFetching}
+              onClick={() => read.refetch()}
+            >
+              Try again
+            </Button>
+          }
+        >
           {runGuardError(read.error, runId)}
-        </Typography>
+        </Alert>
       )}
       {!canEdit && !notFound && (
         <Typography typography="s2" color="text.secondary">
@@ -317,18 +336,16 @@ export default function RunGuardControl({ runId }) {
         </Typography>
       )}
       {feedback && (
-        <Typography
-          typography="s2"
-          color={
-            {
-              error: "error.main",
-              warning: "warning.dark",
-            }[feedback.tone] || "success.main"
+        <Alert
+          severity={
+            ["error", "warning"].includes(feedback.tone)
+              ? feedback.tone
+              : "success"
           }
           role={feedback.tone === "success" ? "status" : "alert"}
         >
           {feedback.text}
-        </Typography>
+        </Alert>
       )}
       {feedback?.unknown && (
         <Box>
@@ -350,6 +367,7 @@ export default function RunGuardControl({ runId }) {
         title="Stop this run?"
         message={`Run ${runId}'s model calls and tool calls are refused with agent_run_stopped until an Owner or Admin resumes it.`}
         confirmLabel="Stop run"
+        confirmColor="error"
         isLoading={stop.isPending}
       >
         <TextField

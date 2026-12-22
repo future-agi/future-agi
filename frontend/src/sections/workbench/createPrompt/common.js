@@ -4,9 +4,9 @@ import { normalizeModelOption } from "src/components/custom-model-dropdown/commo
 import { normalizeContentBlocks } from "src/components/PromptCards/common";
 import { openSocketWithToken } from "src/components/websocket/open-authenticated-socket";
 import {
-  ACCOUNT_SWITCHED_CLOSE_CODE,
-  ACCOUNT_SWITCHED_CLOSE_REASON,
+  ACCOUNT_SWITCHED_MESSAGE,
   getCurrentAccessToken,
+  isAccountSwitchedClose,
 } from "src/components/websocket/socket-auth";
 import { extractVariables } from "./Playground/common";
 
@@ -35,8 +35,7 @@ export const isAuthFailCloseCode = (event) =>
   event?.code === WS_CLOSE_CODES.NOT_FOUND ||
   event?.code === WS_CLOSE_CODES.UNAUTHENTICATED;
 
-export const ACCOUNT_SWITCHED_MESSAGE =
-  "Another account signed in from a different tab. Reload this page to continue.";
+export { ACCOUNT_SWITCHED_MESSAGE };
 
 /**
  * Extract the human-visible reason from an auth-fail CloseEvent. Falls back
@@ -47,10 +46,7 @@ export const ACCOUNT_SWITCHED_MESSAGE =
  * closes carry no such reason and keep the generic text.
  */
 export const authFailMessage = (event) => {
-  if (
-    event?.code === ACCOUNT_SWITCHED_CLOSE_CODE &&
-    event?.reason === ACCOUNT_SWITCHED_CLOSE_REASON
-  ) {
+  if (isAccountSwitchedClose(event)) {
     return ACCOUNT_SWITCHED_MESSAGE;
   }
   return event?.reason || "Permission denied";

@@ -177,7 +177,7 @@ def test_thumbs_annotation_filter_compiles_the_vote_payload(annotation_label_typ
         )
     )
 
-    assert "'value', 'Nullable(String)'" in sql
+    assert "IN ('up', 'down') AND multiIf(" in sql
     assert "Nullable(Float64)" not in sql
 
 

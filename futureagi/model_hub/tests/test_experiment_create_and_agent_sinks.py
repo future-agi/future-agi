@@ -6,10 +6,10 @@ from unittest.mock import patch
 import pytest
 from rest_framework import status
 
+from agent_playground.services.engine import output_sink
 from agent_playground.services.engine.output_sink import (
     BaseOutputSink,
     OutputSinkContext,
-    clear_sinks,
     register_sink,
 )
 from model_hub.serializers.experiment_contracts import (
@@ -28,24 +28,29 @@ class _RecordingSink(BaseOutputSink):
 
 @pytest.mark.unit
 class TestCallSinksSafe:
+    @pytest.fixture(autouse=True)
+    def only_the_sinks_of_the_test(self, monkeypatch):
+        """Give each test an empty registry and put the real one back after it.
+
+        Emptying it with clear_sinks() would drop the real "cell" sink for every
+        test that runs later in the session.
+        """
+        monkeypatch.setattr(output_sink, "_SINK_REGISTRY", {})
+
     def test_accepts_graph_execution_id_from_metadata_fallback(self):
         exec_id = uuid.uuid4()
         sink = _RecordingSink()
-        clear_sinks()
         register_sink("recording", sink)
-        try:
-            _call_sinks_safe(
-                [{"name": "recording", "config": {"dataset_id": "ds-1"}}],
-                node_id="node-1",
-                node_name="Agent Node",
-                template_name="llm_prompt",
-                inputs={"query": "hello"},
-                outputs={"output": "world"},
-                status="SUCCESS",
-                metadata={"graph_execution_id": str(exec_id), "source": "agent"},
-            )
-        finally:
-            clear_sinks()
+        _call_sinks_safe(
+            [{"name": "recording", "config": {"dataset_id": "ds-1"}}],
+            node_id="node-1",
+            node_name="Agent Node",
+            template_name="llm_prompt",
+            inputs={"query": "hello"},
+            outputs={"output": "world"},
+            status="SUCCESS",
+            metadata={"graph_execution_id": str(exec_id), "source": "agent"},
+        )
 
         assert len(sink.contexts) == 1
         ctx = sink.contexts[0]
@@ -57,21 +62,17 @@ class TestCallSinksSafe:
     def test_accepts_explicit_graph_execution_id_kwarg(self):
         exec_id = uuid.uuid4()
         sink = _RecordingSink()
-        clear_sinks()
         register_sink("recording", sink)
-        try:
-            _call_sinks_safe(
-                [{"name": "recording", "config": {}}],
-                node_id="node-2",
-                node_name="Agent Node",
-                template_name="llm_prompt",
-                inputs={},
-                outputs={"output": "ok"},
-                status="SUCCESS",
-                graph_execution_id=exec_id,
-            )
-        finally:
-            clear_sinks()
+        _call_sinks_safe(
+            [{"name": "recording", "config": {}}],
+            node_id="node-2",
+            node_name="Agent Node",
+            template_name="llm_prompt",
+            inputs={},
+            outputs={"output": "ok"},
+            status="SUCCESS",
+            graph_execution_id=exec_id,
+        )
 
         assert len(sink.contexts) == 1
         ctx = sink.contexts[0]
@@ -83,21 +84,17 @@ class TestCallSinksSafe:
     )
     def test_missing_or_invalid_graph_execution_id_does_not_raise(self, bad_meta):
         sink = _RecordingSink()
-        clear_sinks()
         register_sink("recording", sink)
-        try:
-            _call_sinks_safe(
-                [{"name": "recording", "config": {}}],
-                node_id="node-3",
-                node_name="Agent Node",
-                template_name="llm_prompt",
-                inputs={},
-                outputs={},
-                status="FAILED",
-                metadata=bad_meta,
-            )
-        finally:
-            clear_sinks()
+        _call_sinks_safe(
+            [{"name": "recording", "config": {}}],
+            node_id="node-3",
+            node_name="Agent Node",
+            template_name="llm_prompt",
+            inputs={},
+            outputs={},
+            status="FAILED",
+            metadata=bad_meta,
+        )
 
         assert len(sink.contexts) == 1
         assert sink.contexts[0].graph_execution_id is None
@@ -107,21 +104,17 @@ class TestCallSinksSafe:
             def store(self, context: OutputSinkContext) -> None:
                 raise RuntimeError("boom")
 
-        clear_sinks()
         register_sink("failing", _FailingSink())
-        try:
-            _call_sinks_safe(
-                [{"name": "failing", "config": {}}],
-                node_id="node-4",
-                node_name="Agent Node",
-                template_name="llm_prompt",
-                inputs={},
-                outputs={},
-                status="SUCCESS",
-                graph_execution_id=uuid.uuid4(),
-            )
-        finally:
-            clear_sinks()
+        _call_sinks_safe(
+            [{"name": "failing", "config": {}}],
+            node_id="node-4",
+            node_name="Agent Node",
+            template_name="llm_prompt",
+            inputs={},
+            outputs={},
+            status="SUCCESS",
+            graph_execution_id=uuid.uuid4(),
+        )
 
 
 @pytest.mark.unit

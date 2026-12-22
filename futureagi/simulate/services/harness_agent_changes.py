@@ -60,6 +60,8 @@ from simulate.services.harness_github import (
     safe_ref,
     safe_repository,
     short_ref,
+    take_workspace_read,
+    waiting_until_for_read,
 )
 from simulate.services.hosted_harness import HostedHarnessError
 
@@ -1063,6 +1065,7 @@ def validate_github_source(
     workspace_id: Any = None,
     lookup: bool = True,
     required: bool = False,
+    charge_workspace_read: bool = False,
 ) -> int | None:
     """Refuse a new environment on a GitHub repository the watcher could not read:
     a private one needs its installation, and a public one must exist. A public
@@ -1098,6 +1101,17 @@ def validate_github_source(
         return None
     found = None
     if safe_repository(repository):
+        if charge_workspace_read:
+            reset_at = waiting_until_for_read(
+                organization_id, workspace_id, allow_public=True
+            )
+            if reset_at is not None:
+                refused = read_refused("rate_limited", reset_at)
+                if required and refused is not None:
+                    raise refused
+                logger.info("harness_github_check_skipped reason=rate_limited")
+                return None
+            take_workspace_read(workspace_id, organization_id=organization_id)
         with read_credential(
             organization_id, workspace_id, allow_public=True
         ) as credential:

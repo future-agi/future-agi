@@ -159,5 +159,7 @@ class CallSnapshotInventoryTests(unittest.TestCase):
     def test_every_seedable_release_and_dev_is_a_reviewed_shape(self):
         from deploy.tests.reference_inventory_sources import inventory_mismatches
         models = {name: ('simulate', name) for name in reference.SNAPSHOT_INVENTORY}
-        problems = inventory_mismatches(reference.SNAPSHOT_INVENTORY, models)
+        problems = inventory_mismatches(
+            reference.SNAPSHOT_INVENTORY, models, name="SNAPSHOT_INVENTORY"
+        )
         self.assertFalse(problems, '\n'.join(problems))

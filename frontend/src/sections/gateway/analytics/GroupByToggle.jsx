@@ -3,7 +3,6 @@ import PropTypes from "prop-types";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 
-import { SEGMENT_SX } from "./segmentStyle";
 import { useToggleGroupKeyboardNav } from "../components/useToggleGroupKeyboardNav";
 
 // "Group by" for an analytics tab: one compact segmented control on the
@@ -26,10 +25,7 @@ export default function GroupByToggle({
       size="small"
       aria-label={label}
       onChange={(_event, next) => next !== null && onChange(next)}
-      sx={{
-        flexWrap: "wrap",
-        ...SEGMENT_SX,
-      }}
+      sx={{}}
     >
       {options.map((opt, index) => (
         <ToggleButton

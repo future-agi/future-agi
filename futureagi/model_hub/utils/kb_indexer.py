@@ -31,6 +31,9 @@ logger = structlog.get_logger(__name__)
 KB_TABLE_NAME = "syn"
 KB_INDEX_COL_TYPE = "text"
 KB_INDEX_COL_NAME = "chunk_text"
+# Metadata key naming the dataset a chunk was indexed from. Only chunks made
+# from dataset rows carry it; chunks of uploaded files do not.
+KB_SOURCE_DATASET_KEY = "source_dataset_id"
 # Cap process-wide concurrent KB indexing fan-out into ClickHouse.
 _KB_CH_FANOUT_LIMIT = 8
 _KB_CH_FANOUT_SEMAPHORE = threading.BoundedSemaphore(_KB_CH_FANOUT_LIMIT)
@@ -173,6 +176,7 @@ class KBIndexer:
         kb_id: str,
         organization_id: str,
         executor: concurrent.futures.ThreadPoolExecutor | None = None,
+        source_dataset_id: str | None = None,
     ):
         """Chunk, embed and upsert one document's text.
 
@@ -180,6 +184,10 @@ class KBIndexer:
         existing ``executor`` (e.g. one shared across a batch of documents)
         to submit onto that instead. This call never shuts down an executor
         it didn't create itself.
+
+        Pass ``source_dataset_id`` when the document is a dataset row. Its
+        chunks then replace the ones stored for the same row before, and
+        ``remove_dataset_chunks_from_kb`` can find them.
         """
         # Embedding failures are logged per chunk and skipped further down, so
         # without serving every chunk would be dropped and the file still
@@ -236,6 +244,14 @@ class KBIndexer:
                     }
                     for chunk in new_chunks
                 ]
+                if source_dataset_id:
+                    for metadata in metadatas:
+                        metadata[KB_SOURCE_DATASET_KEY] = source_dataset_id
+                        # The upsert replaces live rows with the same item id,
+                        # so storing a row's chunk again replaces the earlier
+                        # copy. It matches on this id alone, not on the
+                        # knowledge base, so the id names that too.
+                        metadata["item_id"] = f"{kb_id}_{metadata['chunk_id']}"
 
                 # Process batch in parallel, throttled by the client-side CH semaphore
                 try:
@@ -473,22 +489,53 @@ class KBIndexer:
 
     def remove_chunks_from_kb(
         self, file_id: str, kb_id: str, organization_id: str
-    ) -> None:
+    ) -> dict:
         """
-        Remove chunks from the knowledge base.
+        Remove a file's chunks from the knowledge base.
+
+        Soft delete only: chunks are tombstoned (``deleted = 1``), never
+        physically deleted. Retrieval filters on ``deleted = 0``.
 
         Args:
-            eval_id (str): The evaluation ID associated with the chunks
-            source (str): The source identifier of the chunks to delete
+            file_id (str): The file whose chunks are removed
+            kb_id (str): The knowledge base ID associated with the chunks
+            organization_id (str): The organization that owns the chunks
+
+        Returns:
+            ``{"file_id", "kb_id"}`` on success, plus ``"error"`` on failure.
         """
         try:
-            self.embedding_manager.delete_chunks(
+            self.embedding_manager.soft_delete_file_chunks(
                 file_id, kb_id, KB_TABLE_NAME, organization_id
             )
             return {"file_id": file_id, "kb_id": kb_id}
         except Exception as e:
             logger.exception(f"Error deleting chunks from knowledge base: {str(e)}")
             return {"file_id": file_id, "kb_id": kb_id, "error": str(e)}
+
+    def remove_dataset_chunks_from_kb(
+        self, dataset_id: str, kb_id: str, organization_id: str
+    ) -> None:
+        """Soft delete the chunks a knowledge base holds for one dataset's rows.
+
+        One mutation whatever the row count. Chunks of uploaded files carry no
+        dataset id, so they never match. All three ids are required so the
+        scope can never widen.
+        """
+        if not dataset_id or not kb_id or not organization_id:
+            raise ValueError("dataset_id, kb_id and organization_id are required")
+        db_client = self.embedding_manager.db_client
+        if not db_client.client.execute(f"EXISTS TABLE {KB_TABLE_NAME}")[0][0]:
+            # The first upsert creates the table; nothing is stored before it.
+            return
+        db_client.mark_deleted_by_metadata(
+            KB_TABLE_NAME,
+            {
+                KB_SOURCE_DATASET_KEY: dataset_id,
+                "organization_id": organization_id,
+            },
+            eval_id=kb_id,
+        )
 
     def remove_all_chunks_from_kb(self, kb_id: str, organization_id: str) -> None:
         """Remove every chunk of a knowledge base, including ones ingested

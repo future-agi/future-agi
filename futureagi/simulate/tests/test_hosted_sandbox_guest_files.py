@@ -127,3 +127,82 @@ def test_an_archive_stops_and_closes_at_the_first_chunk_over_budget():
     with pytest.raises(SandboxFileTooLargeError):
         guest_files.read_archive_bytes(sandbox, PATH, 4, timeout=5)
     assert closed == [True]
+
+
+def test_capped_file_head_pins_system_path_and_gates_base64_on_limit():
+    seen = []
+
+    def fake_exec(command, **kwargs):
+        seen.append(command)
+        return SimpleNamespace(exit_code=0, result="65\n")
+
+    sandbox = SimpleNamespace(process=SimpleNamespace(exec=fake_exec))
+    assert guest_files.capped_file_head(sandbox, PATH, timeout=5, limit=64) is None
+    assert len(seen) == 1
+    assert seen[0].startswith(guest_files._SYSTEM_PATH + "; ")
+    assert 'if [ "$n" -le 64 ]; then base64 <"$t";' in seen[0]
+
+
+def test_read_event_window_pins_system_path():
+    seen = []
+    payload = b'{"type":"harness.stage.started"}\nline\n'
+    import base64 as _b64
+
+    def fake_exec(command, **kwargs):
+        seen.append(command)
+        return SimpleNamespace(exit_code=0, result=_b64.b64encode(payload).decode())
+
+    sandbox = SimpleNamespace(process=SimpleNamespace(exec=fake_exec))
+    stage, tail = read_event_window(sandbox, PATH, 64, 64, timeout=5)
+    assert stage == b'{"type":"harness.stage.started"}'
+    assert tail == b"line\n"
+    assert seen[0].startswith(guest_files._SYSTEM_PATH + "; ")
+
+
+def test_read_archive_to_spool_spills_to_disk_and_closes_on_limit():
+    closed = []
+
+    def chunks(path, timeout):
+        try:
+            yield b"abcd"
+            yield b"efgh"
+        finally:
+            closed.append(True)
+
+    sandbox = SimpleNamespace(fs=SimpleNamespace(download_file_stream=chunks))
+    with guest_files.read_archive_to_spool(
+        sandbox, PATH, limit=16, timeout=5, max_memory=4
+    ) as spool:
+        assert getattr(spool, "_rolled", False) is True
+        assert spool.read() == b"abcdefgh"
+    assert closed == [True]
+
+    closed.clear()
+    with pytest.raises(SandboxFileTooLargeError):
+        with guest_files.read_archive_to_spool(
+            sandbox, PATH, limit=6, timeout=5, max_memory=4
+        ):
+            pass
+    assert closed == [True]
+
+
+def test_daytona_download_file_stream_fallback_enforces_byte_cap():
+    from simulate.services.hosted_sandbox.daytona import DaytonaSandbox
+
+    def fake_download_file(path, *, local_path=None, timeout=None):
+        assert path == PATH
+        assert local_path is not None
+        with open(local_path, "wb") as handle:
+            handle.write(b"x" * (128 * 1024))
+
+    raw = SimpleNamespace(
+        id="daytona-1",
+        fs=SimpleNamespace(download_file=fake_download_file),
+        process=SimpleNamespace(),
+    )
+    sandbox = DaytonaSandbox(raw)
+    with pytest.raises(SandboxFileTooLargeError):
+        guest_files.read_archive_bytes(sandbox, PATH, limit=64 * 1024, timeout=5)
+    assert guest_files.read_archive_bytes(
+        sandbox, PATH, limit=128 * 1024, timeout=5
+    ) == (b"x" * (128 * 1024))

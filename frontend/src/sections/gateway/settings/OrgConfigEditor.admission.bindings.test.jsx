@@ -369,7 +369,7 @@ describe("agent caps need key bindings (FE-01)", () => {
     );
     // The warning names the key whose binding the rollout does not repeat.
     expect(screen.getByTestId("admission-warnings")).toHaveTextContent(
-      /does not repeat the binding for Batch\./,
+      /doesn't repeat the binding for Batch,/,
     );
     expect(screen.getByTestId("admission-warnings")).not.toHaveTextContent(
       "Primary",
@@ -573,7 +573,7 @@ describe("effective micro-dollar threshold (MONEY-02)", () => {
       target: { value: "key_a1" },
     });
     expect(screen.getByTestId("admission-amount-contract")).toHaveTextContent(
-      /six decimal places/i,
+      /6 decimal places/i,
     );
     fireEvent.change(screen.getByLabelText("Key 1 limit (USD)"), {
       target: { value: "0.0000009" },

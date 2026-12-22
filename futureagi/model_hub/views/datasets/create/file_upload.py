@@ -42,7 +42,9 @@ from model_hub.serializers.develop_dataset_contracts import (
     DatasetCreationProgressResponseSerializer,
     LocalFileDatasetCreateStartedResponseSerializer,
 )
+from model_hub.services.row_activity_writes import file_import_activity
 from model_hub.utils.file_reader import FileProcessor
+from model_hub.utils.workspace_scope import request_organization
 from model_hub.validators import dataset_validators
 from model_hub.views.utils.dataset_limit import (
     dataset_add_refusal,
@@ -81,7 +83,7 @@ logger = structlog.get_logger(__name__)
 
 
 def _request_organization(request):
-    return getattr(request, "organization", None) or request.user.organization
+    return request_organization(request)
 
 
 def _request_workspace_filter(request, field_name="workspace"):
@@ -106,9 +108,12 @@ def _request_workspace_filter(request, field_name="workspace"):
 
 
 def _request_dataset_queryset(request):
+    organization = _request_organization(request)
+    if organization is None:
+        return Dataset.objects.none()
     return Dataset.objects.filter(
         _request_workspace_filter(request),
-        organization=_request_organization(request),
+        organization=organization,
         deleted=False,
     )
 
@@ -497,6 +502,7 @@ def handle_columns_bulk(dataset_id, data, column_mapping, row_mapping):
 
 
 @temporal_activity(time_limit=3600 * 2, queue="tasks_l")
+@file_import_activity
 def process_dataset_from_file(dataset_id, file_url, original_filename):
     """
     Celery task to process dataset creation from uploaded file in background

@@ -3496,6 +3496,96 @@ def _align_counts(ref: list[str], hyp: list[str]) -> tuple[int, int, int, int]:
     return hits, substitutions, deletions, insertions
 
 
+_ASR_HW_KATAKANA_VOICED = {
+    "ｶﾞ": "ガ",
+    "ｷﾞ": "ギ",
+    "ｸﾞ": "グ",
+    "ｹﾞ": "ゲ",
+    "ｺﾞ": "ゴ",
+    "ｻﾞ": "ザ",
+    "ｼﾞ": "ジ",
+    "ｽﾞ": "ズ",
+    "ｾﾞ": "ゼ",
+    "ｿﾞ": "ゾ",
+    "ﾀﾞ": "ダ",
+    "ﾁﾞ": "ヂ",
+    "ﾂﾞ": "ヅ",
+    "ﾃﾞ": "デ",
+    "ﾄﾞ": "ド",
+    "ﾊﾞ": "バ",
+    "ﾋﾞ": "ビ",
+    "ﾌﾞ": "ブ",
+    "ﾍﾞ": "ベ",
+    "ﾎﾞ": "ボ",
+    "ﾊﾟ": "パ",
+    "ﾋﾟ": "ピ",
+    "ﾌﾟ": "プ",
+    "ﾍﾟ": "ペ",
+    "ﾎﾟ": "ポ",
+    "ｳﾞ": "ヴ",
+    "ﾜﾞ": "ヷ",
+    "ｦﾞ": "ヺ",
+}
+_ASR_HW_KATAKANA_VOICED_RE = re.compile("|".join(_ASR_HW_KATAKANA_VOICED))
+_ASR_FULLWIDTH_TRANS = str.maketrans(
+    {
+        **{c: chr(c - 0xFEE0) for c in range(0xFF01, 0xFF5F)},
+        **{
+            ord(hw): fw
+            for hw, fw in zip(
+                "ｦｧｨｩｪｫｬｭｮｯｰｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝﾞﾟ",
+                "ヲァィゥェォャュョッーアイウエオカキクケコサシスセソタチツテト"
+                "ナニヌネノハヒフヘホマミムメモヤユヨラリルレロワン゛゜",
+                strict=True,
+            )
+        },
+        0x3000: " ",
+    }
+)
+_ASR_PUNCT_RE = re.compile(
+    r"[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e"
+    r"\u2000-\u206f\u3001-\u3004\u3008-\u3020\u303d-\u303f"
+    r"\ufe10-\ufe1f\ufe30-\ufe6f\uff00-\uff65\uffe0-\uffef]"
+)
+_ASR_CJK_TOKEN_RE = re.compile(
+    r"[\u3005-\u3007\u3031-\u3035\u303b\u3040-\u30ff\u31f0-\u31ff"
+    r"\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]"
+    r"|[^\s\u3005-\u3007\u3031-\u3035\u303b\u3040-\u30ff\u31f0-\u31ff"
+    r"\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]+"
+)
+
+
+def _tokenize_asr_text(text, *, normalize=False, tokenize=None, default_mode="word"):
+    if normalize is None or normalize == "":
+        normalize = False
+    if not isinstance(normalize, bool):
+        raise ValueError("normalize must be a boolean")
+    if tokenize is None or (isinstance(tokenize, str) and not tokenize.strip()):
+        mode = default_mode
+    else:
+        mode = str(tokenize).strip().lower()
+    if mode not in ("auto", "word", "char"):
+        raise ValueError(f"Unsupported tokenize mode: {tokenize!r}")
+    s = str(text if text is not None else "")
+    if normalize:
+        s = _ASR_HW_KATAKANA_VOICED_RE.sub(
+            lambda m: _ASR_HW_KATAKANA_VOICED[m.group(0)], s
+        )
+        s = s.translate(_ASR_FULLWIDTH_TRANS).casefold()
+        s = re.sub(r"['\u2018\u2019\u02bc]", "", s)
+        s = _ASR_PUNCT_RE.sub(" ", s)
+        s = re.sub(r"\s+", " ", s).strip()
+    else:
+        s = s.strip().lower()
+    if not s:
+        return []
+    if mode == "word":
+        return s.split()
+    if mode == "char":
+        return [ch for ch in s if not ch.isspace()] if normalize else list(s)
+    return _ASR_CJK_TOKEN_RE.findall(s)
+
+
 def calculate_word_error_rate(reference, hypothesis, **kwargs):
     """
     Compute Word Error Rate (WER) for ASR/STT evaluation.
@@ -3509,8 +3599,14 @@ def calculate_word_error_rate(reference, hypothesis, **kwargs):
     Returns:
         dict: {"result": float (0-1), "reason": str}
     """
-    ref_words = str(reference).strip().lower().split()
-    hyp_words = str(hypothesis).strip().lower().split()
+    normalize = kwargs.get("normalize", False)
+    tokenize = kwargs.get("tokenize", "word")
+    ref_words = _tokenize_asr_text(
+        reference, normalize=normalize, tokenize=tokenize, default_mode="word"
+    )
+    hyp_words = _tokenize_asr_text(
+        hypothesis, normalize=normalize, tokenize=tokenize, default_mode="word"
+    )
 
     if not ref_words and not hyp_words:
         return {"result": 1.0, "reason": "WER: 0.0% (both empty)"}
@@ -3542,8 +3638,14 @@ def calculate_character_error_rate(reference, hypothesis, **kwargs):
     Returns:
         dict: {"result": float (0-1), "reason": str}
     """
-    ref_chars = list(str(reference).strip().lower())
-    hyp_chars = list(str(hypothesis).strip().lower())
+    normalize = kwargs.get("normalize", False)
+    tokenize = kwargs.get("tokenize", "char")
+    ref_chars = _tokenize_asr_text(
+        reference, normalize=normalize, tokenize=tokenize, default_mode="char"
+    )
+    hyp_chars = _tokenize_asr_text(
+        hypothesis, normalize=normalize, tokenize=tokenize, default_mode="char"
+    )
 
     if not ref_chars and not hyp_chars:
         return {"result": 1.0, "reason": "CER: 0.0% (both empty)"}
@@ -3553,7 +3655,7 @@ def calculate_character_error_rate(reference, hypothesis, **kwargs):
             "reason": f"CER: 100%+ ({len(hyp_chars)} insertions, empty reference)",
         }
 
-    distance = Levenshtein.distance("".join(ref_chars), "".join(hyp_chars))
+    distance = Levenshtein.distance(ref_chars, hyp_chars)
     cer = distance / len(ref_chars)
     score = max(0.0, 1.0 - cer)
     return {
@@ -4920,8 +5022,14 @@ def calculate_squad_score(output, expected, **kwargs):
 
 def calculate_match_error_rate(reference, hypothesis, **kwargs):
     """Compute Match Error Rate (MER) for speech. MER = edits / (hits + edits)."""
-    ref_words = str(reference).strip().lower().split()
-    hyp_words = str(hypothesis).strip().lower().split()
+    normalize = kwargs.get("normalize", False)
+    tokenize = kwargs.get("tokenize", "word")
+    ref_words = _tokenize_asr_text(
+        reference, normalize=normalize, tokenize=tokenize, default_mode="word"
+    )
+    hyp_words = _tokenize_asr_text(
+        hypothesis, normalize=normalize, tokenize=tokenize, default_mode="word"
+    )
     if not ref_words and not hyp_words:
         return {"result": 1.0, "reason": "MER: 0.0% (both empty)"}
     if not ref_words:
@@ -4935,9 +5043,13 @@ def calculate_match_error_rate(reference, hypothesis, **kwargs):
 
 def calculate_word_info_lost(reference, hypothesis, **kwargs):
     """Compute Word Information Lost (WIL). WIL = 1 - (hits/ref_len * hits/hyp_len)."""
-    ref_words = str(reference if reference is not None else "").strip().lower().split()
-    hyp_words = (
-        str(hypothesis if hypothesis is not None else "").strip().lower().split()
+    normalize = kwargs.get("normalize", False)
+    tokenize = kwargs.get("tokenize", "word")
+    ref_words = _tokenize_asr_text(
+        reference, normalize=normalize, tokenize=tokenize, default_mode="word"
+    )
+    hyp_words = _tokenize_asr_text(
+        hypothesis, normalize=normalize, tokenize=tokenize, default_mode="word"
     )
     if not ref_words and not hyp_words:
         return {"result": 1.0, "reason": "WIL: 0.0 (both empty)"}
@@ -4955,9 +5067,13 @@ def calculate_word_info_lost(reference, hypothesis, **kwargs):
 
 def calculate_word_info_preserved(reference, hypothesis, **kwargs):
     """Compute Word Information Preserved (WIP). WIP = hits/ref_len * hits/hyp_len."""
-    ref_words = str(reference if reference is not None else "").strip().lower().split()
-    hyp_words = (
-        str(hypothesis if hypothesis is not None else "").strip().lower().split()
+    normalize = kwargs.get("normalize", False)
+    tokenize = kwargs.get("tokenize", "word")
+    ref_words = _tokenize_asr_text(
+        reference, normalize=normalize, tokenize=tokenize, default_mode="word"
+    )
+    hyp_words = _tokenize_asr_text(
+        hypothesis, normalize=normalize, tokenize=tokenize, default_mode="word"
     )
     if not ref_words and not hyp_words:
         return {"result": 1.0, "reason": "WIP: 1.0 (both empty)"}

@@ -99,7 +99,7 @@ func TestGetModel_SlashAndEncodedIDs(t *testing.T) {
 			"openrouter": {
 				APIKey:  "org-or-key",
 				Enabled: true,
-				Models:  []string{"openai/gpt-5", "google/gemini-3.5-flash", "openai/gpt-4o-mini"},
+				Models:  []string{"openai/gpt-5.4", "google/gemini-3.5-flash", "openai/gpt-4o-mini"},
 			},
 		},
 	})
@@ -124,9 +124,9 @@ func TestGetModel_SlashAndEncodedIDs(t *testing.T) {
 		key    string
 		wantID string
 	}{
-		{"slash openai/gpt-5", "/v1/models/openai/gpt-5", orgKey, "openai/gpt-5"},
+		{"slash openai/gpt-5.4", "/v1/models/openai/gpt-5.4", orgKey, "openai/gpt-5.4"},
 		{"slash google/gemini-3.5-flash", "/v1/models/google/gemini-3.5-flash", orgKey, "google/gemini-3.5-flash"},
-		{"encoded openai%2Fgpt-5", "/v1/models/openai%2Fgpt-5", orgKey, "openai/gpt-5"},
+		{"encoded openai%2Fgpt-5.4", "/v1/models/openai%2Fgpt-5.4", orgKey, "openai/gpt-5.4"},
 		{"encoded google%2Fgemini-3.5-flash", "/v1/models/google%2Fgemini-3.5-flash", orgKey, "google/gemini-3.5-flash"},
 		{"provider-prefixed openrouter/openai/gpt-4o-mini", "/v1/models/openrouter/openai/gpt-4o-mini", orgKey, "openai/gpt-4o-mini"},
 		{"encoded provider-prefixed", "/v1/models/openrouter%2Fopenai%2Fgpt-4o-mini", orgKey, "openai/gpt-4o-mini"},
@@ -155,7 +155,7 @@ func TestGetModel_SlashAndEncodedIDs(t *testing.T) {
 	}
 
 	// Unauthenticated slash and encoded requests must still be 401.
-	for _, p := range []string{"/v1/models/openai/gpt-5", "/v1/models/openai%2Fgpt-5"} {
+	for _, p := range []string{"/v1/models/openai/gpt-5.4", "/v1/models/openai%2Fgpt-5.4"} {
 		if w := get(p, ""); w.Code != http.StatusUnauthorized {
 			t.Fatalf("unauthenticated GET %s -> %d; want 401", p, w.Code)
 		}

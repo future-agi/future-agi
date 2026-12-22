@@ -181,17 +181,17 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     expect(within(claudeGroup).getByText("2 accounts")).toBeInTheDocument();
     expect(
       within(claudeGroup).getByTestId("pool-group-add-anthropic"),
-    ).toHaveTextContent("+ Add another");
+    ).toHaveTextContent("Add account");
 
     // Scope pills & live health badges
     expect(screen.getByTestId("pool-scope-toggle-a1")).toHaveTextContent(
-      "Team Pool",
+      "Team pool",
     );
     expect(screen.getByTestId("pool-scope-toggle-a3")).toHaveTextContent(
-      "Only Me",
+      "Only me",
     );
     expect(screen.getByTestId("pool-health-badge-a1")).toHaveTextContent(
-      "Active · Auto-refresh",
+      "Active",
     );
     expect(screen.getByTestId("pool-health-badge-a2")).toHaveTextContent(
       "Re-auth needed",
@@ -375,10 +375,10 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     await userEvent.click(screen.getByTestId("pool-group-add-anthropic"));
     const dialog = within(await screen.findByRole("dialog"));
     expect(dialog.getByText("Connect Claude (Pro / Max)")).toBeInTheDocument();
-    expect(dialog.getByText("Team Shared Pool")).toBeInTheDocument();
+    expect(dialog.getByText("Team shared pool")).toBeInTheDocument();
     expect(dialog.getByText("Personal (Only me)")).toBeInTheDocument();
     expect(dialog.getByTestId("pool-start-oauth-btn")).toHaveTextContent(
-      "Continue to Claude Sign-In ↗",
+      "Continue to Claude sign-in",
     );
     expect(dialog.queryByTestId("pool-tab-api-key")).toBeNull();
     expect(dialog.queryByTestId("pool-api-key-input")).toBeNull();
@@ -399,12 +399,12 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     expect(await screen.findByText("Claude Max #1")).toBeInTheDocument();
     expect(
       screen.getByTestId("connected-accounts-tab-accounts"),
-    ).toHaveTextContent("OAuth Accounts");
+    ).toHaveTextContent("OAuth accounts");
     expect(
       screen.getByTestId("connected-accounts-tab-usage"),
-    ).toHaveTextContent("Usage & Logs");
+    ).toHaveTextContent("Usage and logs");
     const byokLink = screen.getByTestId("accounts-to-providers-link");
-    expect(byokLink).toHaveTextContent("Providers (BYOK) →");
+    expect(byokLink).toHaveTextContent("Providers");
     expect(byokLink).toHaveAttribute("href", "/dashboard/gateway/providers");
   });
 

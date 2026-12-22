@@ -1,4 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { enqueueSnackbar } from "notistack";
+import {
+  ACCOUNT_SWITCHED_CLOSE_CODE,
+  ACCOUNT_SWITCHED_CLOSE_REASON,
+  ACCOUNT_SWITCHED_MESSAGE,
+} from "src/components/websocket/socket-auth";
 import { createConversation } from "src/sections/falcon-ai/hooks/useFalconAPI";
 import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import {
@@ -11,6 +17,7 @@ import {
 import { MESSAGE_TYPE, RUN_STATE, STREAM_STATUS } from "../constants";
 import { useErrorFeedStore } from "../store";
 
+vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("src/config-global", () => ({
   HOST_API: "http://api.example.test/",
   CURRENT_ENVIRONMENT: "local",
@@ -361,5 +368,51 @@ describe("lazy rca_trace hydration", () => {
       MESSAGE_TYPE.SYNTHESIS,
       MESSAGE_TYPE.USER_QUESTION,
     ]);
+  });
+});
+
+describe("account-switched 4001 close", () => {
+  it("shows the reload message on a 4001 account_switched close and stays silent on plain 4001", async () => {
+    vi.mocked(enqueueSnackbar).mockClear();
+    const opened = [];
+    class Socket {
+      static CONNECTING = 0;
+      static OPEN = 1;
+      static CLOSING = 2;
+      static CLOSED = 3;
+      constructor() {
+        this.readyState = Socket.OPEN;
+        opened.push(this);
+        Promise.resolve().then(() => this.onopen?.());
+      }
+      send() {}
+      close() {
+        this.readyState = Socket.CLOSED;
+      }
+    }
+    stubTicketFetch();
+    vi.stubGlobal("WebSocket", Socket);
+
+    prewarmSocket({ token: "tok", workspaceId: "ws-1" });
+    await vi.waitFor(() => expect(opened).toHaveLength(1));
+
+    opened[0].onclose?.({
+      code: ACCOUNT_SWITCHED_CLOSE_CODE,
+      reason: ACCOUNT_SWITCHED_CLOSE_REASON,
+    });
+
+    expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+    expect(enqueueSnackbar).toHaveBeenCalledWith(ACCOUNT_SWITCHED_MESSAGE, {
+      variant: "error",
+      key: ACCOUNT_SWITCHED_CLOSE_REASON,
+      preventDuplicate: true,
+    });
+
+    vi.mocked(enqueueSnackbar).mockClear();
+    prewarmSocket({ token: "tok", workspaceId: "ws-1" });
+    await vi.waitFor(() => expect(opened).toHaveLength(2));
+
+    opened[1].onclose?.({ code: 4001 });
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
   });
 });

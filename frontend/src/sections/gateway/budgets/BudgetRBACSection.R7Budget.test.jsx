@@ -152,7 +152,7 @@ describe("BudgetRBACSection (R7-BUDGET)", () => {
     };
   });
 
-  it.each(["Change period", "Manage scopes", "Edit in Org config"])(
+  it.each(["Open in Org config", "Edit in Org config"])(
     "%s opens the real editor on Budgets without losing org or gateway",
     async (link) => {
       const user = userEvent.setup({ pointerEventsCheck: 0 });
@@ -183,7 +183,7 @@ describe("BudgetRBACSection (R7-BUDGET)", () => {
     mockConfig.budgets = {};
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     renderTab();
-    await user.click(screen.getByRole("link", { name: "Manage scopes" }));
+    await user.click(screen.getByRole("link", { name: "Open in Org config" }));
     expect(screen.getByRole("tab", { name: "Budgets" })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -193,7 +193,7 @@ describe("BudgetRBACSection (R7-BUDGET)", () => {
   it("a mocked existing save updates daily spend and period after returning", async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     renderTab("/dashboard/gateway/budgets?org=org-1&gateway=default");
-    await user.click(screen.getByRole("link", { name: "Change period" }));
+    await user.click(screen.getByRole("link", { name: "Open in Org config" }));
     await user.click(screen.getByLabelText("Budget period"));
     await user.click(screen.getByRole("option", { name: "Daily" }));
     await user.click(screen.getByRole("button", { name: "Save and activate" }));
@@ -270,7 +270,10 @@ describe("BudgetRBACSection (R7-BUDGET)", () => {
       mockConfig.budgets = { org_limit: 100, [field]: 0.5 };
       renderTab();
       await user.click(
-        screen.getByRole("button", { name: "Edit budget org_limit" }),
+        screen.getByRole("button", { name: "Actions for budget org_limit" }),
+      );
+      await user.click(
+        screen.getByRole("menuitem", { name: "Edit budget org_limit" }),
       );
       const dialog = screen.getByRole("dialog", { name: "Edit budget" });
       const draft = within(dialog);

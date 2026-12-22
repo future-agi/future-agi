@@ -47,7 +47,10 @@ from agentic_eval.core.llm.provider_keys import (
 )
 from agentic_eval.core.utils.functions import download_image_to_base64
 from agentic_eval.core.utils.model_config import ModelConfigs
-from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
+from agentic_eval.core_evals.fi_utils.token_count_helper import (
+    calculate_total_cost,
+    cost_is_unknown,
+)
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.custom_model_credentials import (
     API_KEY_REQUIRED,
@@ -73,6 +76,9 @@ from model_hub.utils.custom_model_credentials import (
 from model_hub.utils.litellm_client_guard import guarded_litellm_client
 
 logger = structlog.get_logger(__name__)
+
+# _record_call's default cost_response: the response its usage is counted from.
+_SAME_RESPONSE = object()
 from agentic_eval.core.llm.audio_utils import (
     preprocess_messages_for_provider,
 )
@@ -790,8 +796,7 @@ class LLM:
 
     def _managed_route_content(self, response: Any) -> str:
         self._set_last_finish_reason_from_response(response)
-        self._update_token_usage(response)
-        self._update_cost(response)
+        self._record_call(response)
         content = response.choices[0].message.content
         return content if content is not None else ""
 
@@ -1245,15 +1250,36 @@ class LLM:
         response = await asyncio.to_thread(chat_completion, managed_payload)
         return self._to_openai_like_response(response)
 
-    def _update_token_usage(self, response: Any) -> None:
+    def _record_call(
+        self,
+        response: Any,
+        model_name: str | None = None,
+        *,
+        cost_response: Any = _SAME_RESPONSE,
+    ) -> None:
         """
-        Update token usage statistics from the response.
+        Count a call's usage from ``response`` and price it, in one section
+        of the accounting lock, so no call on a judge sharing the counters
+        lands between the two: its usage is priced once, at the rates in force
+        now and at the model it ran on (``model_name``, else this object's),
+        and added. The running usage is never priced again, so earlier calls
+        keep their own rates and models. Each pricing rounds to six decimals,
+        so a sum of calls can differ in its last decimals from one pricing of
+        the total.
 
-        Args:
-            response: The completion response containing usage information.
+        ``cost_response`` is what the response-cost fallback reads, the
+        response by default; a stream passes None, since its last chunk
+        carries usage but no cost.
+
+        Once a call's price is unknown, the cost stays unknown (total, prompt
+        and completion None, source "unknown") whatever the later calls on
+        this object or its judges, in any order; their tokens still count.
         """
+        if cost_response is _SAME_RESPONSE:
+            cost_response = response
         with self._accounting()[1]:
             self._count_usage(response)
+            self._price_new_usage(cost_response, model_name)
 
     def _count_usage(self, response: Any) -> None:
         if hasattr(response, "usage") and response.usage:
@@ -1304,15 +1330,12 @@ class LLM:
     def _cost_is_unknown(self) -> bool:
         """A call on this object (or a judge sharing its cost) had an unknown
         price: no price in the catalogue and no cost in its response."""
-        return (
-            self.cost.get("pricing_source") == "unknown"
-            and self.cost.get("total_cost") is None
-        )
+        return cost_is_unknown(self.cost)
 
     def _add_cost(self, catalog: dict[str, Any]) -> None:
         if catalog.get("total_cost") is None:
             # An unknown price marks the whole cost unknown, so billing flags
-            # it; _update_cost keeps it so whatever comes after.
+            # it; _record_call keeps it so whatever comes after.
             self.cost.update(catalog)
             return
         for key, value in catalog.items():
@@ -1320,21 +1343,6 @@ class LLM:
                 self.cost[key] = (self.cost.get(key) or 0) + (value or 0)
             else:
                 self.cost[key] = value
-
-    def _update_cost(self, response: Any = None, model_name: str | None = None) -> None:
-        """
-        Update cost statistics with the call just counted: its usage is priced
-        once, at the rates in force now and at the model it ran on, and added.
-        The running usage is never priced again, so earlier calls keep their
-        own rates and models. Each pricing rounds to six decimals, so a sum of
-        calls can differ in its last decimals from one pricing of the total.
-
-        Once a call's price is unknown, the cost stays unknown (total, prompt
-        and completion None, source "unknown") whatever the later calls on
-        this object or its judges, in any order; their tokens still count.
-        """
-        with self._accounting()[1]:
-            self._price_new_usage(response, model_name)
 
     def _price_new_usage(self, response: Any, model_name: str | None) -> None:
         added = self._unpriced_usage()
@@ -1520,8 +1528,7 @@ class LLM:
                     )
                     self._set_last_finish_reason_from_response(response)
                     self._validate_judge_choice(response)
-                    self._update_token_usage(response)
-                    self._update_cost(response)
+                    self._record_call(response)
                     if not response.choices:
                         raise ValueError("Empty response from model")
                     content = response.choices[0].message.content
@@ -1533,8 +1540,7 @@ class LLM:
                     if gw_response is not None:
                         self._set_last_finish_reason_from_response(gw_response)
                         self._validate_judge_choice(gw_response)
-                        self._update_token_usage(gw_response)
-                        self._update_cost(gw_response)
+                        self._record_call(gw_response)
                         if not gw_response.choices:
                             raise ValueError("Empty response from model")
                         content = gw_response.choices[0].message.content
@@ -1619,8 +1625,10 @@ class LLM:
                         self._validate_judge_choice(response)
 
                     self._set_last_finish_reason_from_response(response)
-                    self._update_token_usage(response)
-                    self._update_cost(response)
+                    # A stream's last chunk carries usage but no cost.
+                    self._record_call(
+                        response, cost_response=None if streaming else response
+                    )
                     if streaming:
                         return response_content or ""
                     if not response.choices:
@@ -1723,8 +1731,7 @@ class LLM:
                 payload, tools=tools, deadline_monotonic=deadline_monotonic
             )
             self._set_last_finish_reason_from_response(response)
-            self._update_token_usage(response)
-            self._update_cost(response)
+            self._record_call(response)
             return response
 
         for attempt in range(MAX_RETRIES):
@@ -1754,8 +1761,7 @@ class LLM:
                 )
                 if gw_response is not None:
                     self._set_last_finish_reason_from_response(gw_response)
-                    self._update_token_usage(gw_response)
-                    self._update_cost(gw_response)
+                    self._record_call(gw_response)
                     if not gw_response.choices:
                         raise ValueError("Empty response from gateway")
                     return gw_response
@@ -1772,8 +1778,7 @@ class LLM:
                 )
 
                 self._set_last_finish_reason_from_response(response)
-                self._update_token_usage(response)
-                self._update_cost(response)
+                self._record_call(response)
 
                 if not response.choices:
                     raise ValueError("Empty response from model")
@@ -1886,8 +1891,7 @@ class LLM:
                         temperature=self.temperature,
                     )
                     self._validate_judge_choice(response)
-                    self._update_token_usage(response)
-                    self._update_cost(response)
+                    self._record_call(response)
                     if not response.choices:
                         raise ValueError("Empty response from model")
                     content = response.choices[0].message.content
@@ -1901,8 +1905,7 @@ class LLM:
                         gw_response = await self._try_gateway_completion_async(payload)
                         if gw_response is not None:
                             self._validate_judge_choice(gw_response)
-                            self._update_token_usage(gw_response)
-                            self._update_cost(gw_response)
+                            self._record_call(gw_response)
                             if not gw_response.choices:
                                 raise ValueError("Empty response from model")
                             content = gw_response.choices[0].message.content
@@ -2079,13 +2082,11 @@ class LLM:
                         if chunk is None:
                             return ""
 
-                        self._update_token_usage(chunk)
-                        self._update_cost()
+                        self._record_call(chunk, cost_response=None)
                         return response_content or ""
 
                     self._validate_judge_choice(response)
-                    self._update_token_usage(response)
-                    self._update_cost(response)
+                    self._record_call(response)
                     if not response.choices:
                         raise ValueError("Empty response from model")
                     content = response.choices[0].message.content
@@ -2158,8 +2159,7 @@ class LLM:
                 retry_strategy=LITELLM_RETRY_STRATEGY,
             )
             self._validate_judge_choice(response)
-            self._update_token_usage(response)
-            self._update_cost(response, model_name=vertex_cfg.model_name)
+            self._record_call(response, model_name=vertex_cfg.model_name)
             if not response.choices:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content
@@ -2194,8 +2194,7 @@ class LLM:
                 retry_strategy=LITELLM_RETRY_STRATEGY,
             )
             self._validate_judge_choice(response)
-            self._update_token_usage(response)
-            self._update_cost(response, model_name=openai_cfg.model_name)
+            self._record_call(response, model_name=openai_cfg.model_name)
             if not response.choices:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content
@@ -2650,8 +2649,7 @@ class LLM:
                 retry_strategy=LITELLM_RETRY_STRATEGY,
             )
             self._validate_judge_choice(response)
-            self._update_token_usage(response)
-            self._update_cost(response, model_name=vertex_cfg.model_name)
+            self._record_call(response, model_name=vertex_cfg.model_name)
             if not response.choices:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content
@@ -2686,8 +2684,7 @@ class LLM:
                 retry_strategy=LITELLM_RETRY_STRATEGY,
             )
             self._validate_judge_choice(response)
-            self._update_token_usage(response)
-            self._update_cost(response, model_name=openai_cfg.model_name)
+            self._record_call(response, model_name=openai_cfg.model_name)
             if not response.choices:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content
@@ -3131,8 +3128,7 @@ class LLM:
                     gateway_kwargs["response_format"] = response_format
                 response = gateway.chat.completions.create(**gateway_kwargs)
                 self._validate_judge_choice(response)
-                self._update_token_usage(response)
-                self._update_cost(response)
+                self._record_call(response)
                 if not response.choices:
                     raise ValueError("Empty response from model")
                 content = response.choices[0].message.content
@@ -3373,8 +3369,7 @@ class LLM:
                     )
 
             self._validate_judge_choice(response)
-            self._update_token_usage(response)
-            self._update_cost(response)
+            self._record_call(response)
             if not response.choices:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content

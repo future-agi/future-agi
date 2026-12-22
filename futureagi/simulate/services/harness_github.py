@@ -203,6 +203,33 @@ def waiting_until(credential: ReadCredential) -> float | None:
     return float(reset) if reset is not None and float(reset) > time.time() else None
 
 
+def _read_installation_id(
+    organization_id: Any = None, workspace_id: Any = None
+) -> str | None:
+    installation_id = _workspace_installation(organization_id, workspace_id)
+    if installation_id:
+        return installation_id
+    fallback_id = str(
+        getattr(settings, "GITHUB_APP_FALLBACK_INSTALLATION_ID", "") or ""
+    ).strip()
+    return fallback_id or None
+
+
+def waiting_until_for_read(
+    organization_id: Any = None,
+    workspace_id: Any = None,
+    *,
+    allow_public: bool = False,
+) -> float | None:
+    """Return the active cooldown reset timestamp for the installation a read
+    would use, without minting a GitHub App installation token."""
+    installation_id = _read_installation_id(organization_id, workspace_id)
+    if installation_id is None and not allow_public:
+        return None
+    reset = cache.get(_reset_key(installation_id))
+    return float(reset) if reset is not None and float(reset) > time.time() else None
+
+
 def remaining(credential: ReadCredential) -> int | None:
     """GitHub's last reported calls left this hour for the credential's installation."""
     value = cache.get(_remaining_key(credential.installation_id))

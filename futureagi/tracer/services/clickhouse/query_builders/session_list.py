@@ -51,6 +51,7 @@ from tracer.services.clickhouse.query_builders.session_filters import (
 )
 from tracer.services.clickhouse.query_builders.trace_usage import (
     capture_coverage_from_counts,
+    deterministic_sum_sql,
     source_summary_sql,
     usage_aggregate_sql,
     usage_coverage_sql,
@@ -124,7 +125,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
     _COST_AGGREGATE = (
         "if(countIf(span_attr_str['fi.cost.kind'] = 'unknown' AND "
         "span_attr_str['fi.usage.contribution'] != 'none') > 0, "
-        "CAST(NULL, 'Nullable(Float64)'), sum(cost))"
+        "CAST(NULL, 'Nullable(Float64)'), " + deterministic_sum_sql("cost") + ")"
     )
 
     def project_where(self, table_alias: str = "") -> str:
@@ -2577,7 +2578,9 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         session_usage AS (
             SELECT project_id, member_session_id AS session_id,
                 if(countIf(isNull(usage_cost)) > 0,
-                   CAST(NULL, 'Nullable(Float64)'), sum(usage_cost)) AS member_total_cost,
+                   CAST(NULL, 'Nullable(Float64)'), """
+                + deterministic_sum_sql("usage_cost")
+                + """) AS member_total_cost,
                 sum(usage_total_tokens) AS member_total_tokens
             FROM member_trace_usage
             GROUP BY project_id, member_session_id
@@ -3475,6 +3478,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         *,
         include_messages: bool = False,
         message_aggregates: str = "",
+        deterministic_cost: bool = True,
     ) -> str:
         """Reduce latest live member spans to one usage row per session trace.
 
@@ -3496,7 +3500,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                 {", trace_root_start, trace_has_root, trace_message_key" if include_messages else ""}
             FROM (
                 SELECT project_id, member_session_id, trace_id,
-                    {usage_aggregate_sql(prefix="latest_", coverage="latest_usage_coverage", source_summary="latest_source_summary_present", materialized=True)}
+                    {usage_aggregate_sql(prefix="latest_", coverage="latest_usage_coverage", source_summary="latest_source_summary_present", materialized=True, deterministic_cost=deterministic_cost)}
                     {message_aggregates}
                 FROM {source}
                 GROUP BY project_id, member_session_id, trace_id
@@ -3505,11 +3509,21 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         """
 
     @staticmethod
-    def _session_usage_rollup_select(source: str, *, session_alias: str) -> str:
+    def _session_usage_rollup_select(
+        source: str,
+        *,
+        session_alias: str,
+        deterministic_cost: bool = True,
+    ) -> str:
         """Session usage from per-trace rows: unknown cost in any trace is NULL."""
+        cost_sum = (
+            deterministic_sum_sql("usage_cost")
+            if deterministic_cost
+            else "sum(usage_cost)"
+        )
         return f"""SELECT project_id, member_session_id AS {session_alias},
                     if(countIf(isNull(usage_cost)) > 0,
-                       CAST(NULL, 'Nullable(Float64)'), sum(usage_cost)) AS session_usage_cost,
+                       CAST(NULL, 'Nullable(Float64)'), {cost_sum}) AS session_usage_cost,
                     sum(usage_total_tokens) AS session_usage_tokens
                 FROM {source}
                 GROUP BY project_id, member_session_id"""
@@ -3686,7 +3700,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                 SELECT
                     member_session_id,
                     if(countIf(isNull(usage_cost)) > 0,
-                       CAST(NULL, 'Nullable(Float64)'), sum(usage_cost)) AS member_total_cost,
+                       CAST(NULL, 'Nullable(Float64)'), {deterministic_sum_sql("usage_cost")}) AS member_total_cost,
                     sum(usage_total_tokens) AS member_total_tokens,
                     max(usage_source_summary_present) AS member_source_summary_present,
                     sum(usage_request_count) AS member_request_count,
@@ -4548,10 +4562,14 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                   AND trace_session_id IS NOT NULL
                   AND trace_session_id != toUUID('{NIL_UUID}'){time_scope}
             ) AS snapshot_members"""
-        trace_usage = self._member_trace_usage_select(members)
+        # Legacy eval sampling SQL (ResolvedSpanSource.SAMPLING) keeps plain
+        # sum(...) / arraySum(...) to preserve clean-dev compatibility
+        # (test_eval_sampling_legacy_golden.py).
+        trace_usage = self._member_trace_usage_select(members, deterministic_cost=False)
         return self._session_usage_rollup_select(
             f"({trace_usage}) AS snapshot_trace_usage",
             session_alias="snapshot_session_id",
+            deterministic_cost=False,
         )
 
     def _build_having_clauses(self, *, params: dict[str, Any] | None = None) -> str:

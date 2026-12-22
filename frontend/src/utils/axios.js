@@ -125,6 +125,7 @@ const avoidRedirect = [
   "/auth/jwt/login",
   "/auth/jwt/forget-password",
   "/auth/jwt/invitation/accept/",
+  "/auth/jwt/invitation/accept-existing/",
   "/auth/jwt/invitation/set-password/",
   "/auth/jwt/verify/",
   "/mcp/authorize",
@@ -805,6 +806,7 @@ export const endpoints = {
         uidb64,
         token,
       }),
+    accept_existing_invitation: apiPath("/accounts/organization/invite/accept/"),
   },
   model: {
     list: apiPath("/model-hub/custom-models/"),
@@ -1104,6 +1106,7 @@ export const endpoints = {
         workspace_id: workspaceId,
       }),
     auditLog: apiPath("/model-hub/audit/"),
+    decisionModels: apiPath("/agentcc/decisions/models/"),
     getCellData: apiPath("/model-hub/develops/get-cell-data/"),
     getRowsDiff: apiPath("/model-hub/experiments/v2/row-diff/"),
     getDatasetColumns: (datasetId) =>
@@ -1702,6 +1705,8 @@ export const endpoints = {
           dataset_id: datasetId,
         }),
       validateName: apiPath("/model-hub/experiments/v2/validate-name/"),
+      carryOverPreview: () =>
+        apiPath("/model-hub/experiments/v2/carry-over-preview/"),
       getExperimentJSONSchema: (expId) =>
         apiPath("/model-hub/experiments/v2/{experiment_id}/json-schema/", {
           experiment_id: expId,
@@ -1774,6 +1779,16 @@ export const endpoints = {
         apiPath("/model-hub/datasets/{dataset_id}/results/analysis/", {
           dataset_id: datasetId,
         }),
+      // POST E2 resume selected runs of an experiment
+      resume: (experimentId) =>
+        apiPath("/model-hub/experiments/v2/{experiment_id}/resume/", {
+          experiment_id: experimentId,
+        }),
+      // POST V2 submit pairwise or rubric result review votes
+      resultReviews: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/result-reviews/", {
+          dataset_id: datasetId,
+        }),
     },
     w5: {
       // GET · PUT a dataset's custom result columns
@@ -1843,6 +1858,13 @@ export const endpoints = {
         apiPath("/model-hub/datasets/{dataset_id}/task-compare/review/", {
           dataset_id: datasetId,
         }),
+      // GET · POST saved views (grid, leaderboard, row layouts)
+      savedViews: apiPath("/model-hub/r3/saved-views/"),
+      // PUT · DELETE one saved view
+      savedView: (viewId) =>
+        apiPath("/model-hub/r3/saved-views/{view_id}/", {
+          view_id: viewId,
+        }),
     },
     apiKey: {
       create: apiPath("/model-hub/api-keys/"),
@@ -1903,6 +1925,25 @@ export const endpoints = {
           "/model-hub/datasets/{dataset_id}/sources/{source_id}/refresh/",
           { dataset_id: datasetId, source_id: sourceId },
         ),
+      // POST I1 iterate a run on an experiment
+      iterate: (experimentId) =>
+        apiPath("/model-hub/experiments/v2/{experiment_id}/runs/", {
+          experiment_id: experimentId,
+        }),
+      // POST quick test on one dataset row
+      quickTests: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/quick-tests/", {
+          dataset_id: datasetId,
+        }),
+      // GET · POST live code-run session control
+      codeSession: (experimentId, runId) =>
+        apiPath(
+          "/model-hub/experiments/v2/{experiment_id}/runs/{run_id}/session/",
+          {
+            experiment_id: experimentId,
+            run_id: runId,
+          },
+        ),
     },
     // Dataset versions: list, one version (read / tag / description), the
     // saved table of a version and its changes against another version.
@@ -1933,13 +1974,19 @@ export const endpoints = {
           run_id: runId,
         }),
     },
-    // Served runner routes only (src/api/develop/r4.js).
+    // Served r4 routes only (src/api/develop/r4.js).
     r4: {
       connectMachines: apiPath("/model-hub/r4/connect/machines/"),
       runActivity: (runId) =>
         apiPath("/model-hub/r4/runs/{run_id}/activity/", { run_id: runId }),
       runControl: (runId) =>
         apiPath("/model-hub/r4/runs/{run_id}/control/", { run_id: runId }),
+      runPaths: (runId) =>
+        apiPath("/model-hub/r4/runs/{run_id}/paths/", { run_id: runId }),
+      voiceSummary: (datasetId) =>
+        apiPath("/model-hub/r4/datasets/{dataset_id}/voice-summary/", {
+          dataset_id: datasetId,
+        }),
     },
     // Dataset collaboration, review corrections, invites and public review links
     // (api/develop/row-collab.js, api/develop/review.js, api/develop/review-links.js).
@@ -2010,6 +2057,17 @@ export const endpoints = {
           item_id: itemId,
         }),
     },
+    // Run recording visibility mutations (sections/common/RecordRuns/NotRecordedLink.jsx).
+    kh: {
+      recordRun: (experimentId, runId) =>
+        apiPath(
+          "/model-hub/experiments/v2/{experiment_id}/runs/{run_id}/record/",
+          {
+            experiment_id: experimentId,
+            run_id: runId,
+          },
+        ),
+    },
     w7: {
       // Decision trees: POST create, GET · PATCH, Test on a row, a run's paths
       createDag: apiPath("/model-hub/eval-templates/create-dag/"),
@@ -2042,6 +2100,15 @@ export const endpoints = {
       remoteJob: (jobId) =>
         apiPath("/model-hub/eval-templates/remote/jobs/{job_id}/", {
           job_id: jobId,
+        }),
+      // Eval agreement and judge improvement (sections/evals/alignment/)
+      agreement: (templateId) =>
+        apiPath("/model-hub/eval-templates/{template_id}/agreement/", {
+          template_id: templateId,
+        }),
+      improve: (templateId) =>
+        apiPath("/model-hub/eval-templates/{template_id}/improve/", {
+          template_id: templateId,
         }),
     },
   },
@@ -3214,6 +3281,14 @@ export const endpoints = {
     analyticsErrors: apiPath("/agentcc/analytics/error-breakdown/"),
     analyticsModels: apiPath("/agentcc/analytics/model-comparison/"),
     managedCredits: apiPath("/agentcc/managed-credits/"),
+    managedCreditEntries: apiPath("/agentcc/managed-credits/entries/"),
+    managedCreditStatement: apiPath("/agentcc/managed-credits/statement/"),
+    managedCreditCheckout: apiPath("/agentcc/managed-credits/checkout/"),
+    managedCreditCheckoutStatus: (sessionId) =>
+      apiPath("/agentcc/managed-credits/checkout/{session_id}/", {
+        session_id: sessionId,
+      }),
+    managedCreditSettings: apiPath("/agentcc/managed-credits/settings/"),
     providerCredentialTest: (id) =>
       apiPath("/agentcc/provider-credentials/{id}/test/", { id: id }),
     providerCredentialRotate: (id) =>
@@ -3344,6 +3419,58 @@ export const endpoints = {
     },
     validate: apiPath("/integrations/connections/validate/"),
     syncLogs: apiPath("/integrations/sync-logs/"),
+    destinations: apiPath("/integrations/destinations/"),
+  },
+  webhooks: {
+    endpoints: apiPath("/webhooks/endpoints/"),
+    endpoint: (id) =>
+      apiPath("/webhooks/endpoints/{endpoint_id}/", { endpoint_id: id }),
+    enable: (id) =>
+      apiPath("/webhooks/endpoints/{endpoint_id}/enable/", {
+        endpoint_id: id,
+      }),
+    disable: (id) =>
+      apiPath("/webhooks/endpoints/{endpoint_id}/disable/", {
+        endpoint_id: id,
+      }),
+    resume: (id) =>
+      apiPath("/webhooks/endpoints/{endpoint_id}/resume/", {
+        endpoint_id: id,
+      }),
+    rotateSecret: (id) =>
+      apiPath("/webhooks/endpoints/{endpoint_id}/rotate-secret/", {
+        endpoint_id: id,
+      }),
+    revokePreviousSecret: (id) =>
+      apiPath("/webhooks/endpoints/{endpoint_id}/revoke-previous-secret/", {
+        endpoint_id: id,
+      }),
+    test: (id) =>
+      apiPath("/webhooks/endpoints/{endpoint_id}/test/", { endpoint_id: id }),
+    endpointDeliveries: (id) =>
+      apiPath("/webhooks/endpoints/{endpoint_id}/deliveries/", {
+        endpoint_id: id,
+      }),
+    activity: (id) =>
+      apiPath("/webhooks/endpoints/{endpoint_id}/activity/", {
+        endpoint_id: id,
+      }),
+    deliveries: apiPath("/webhooks/deliveries/"),
+    delivery: (id) =>
+      apiPath("/webhooks/deliveries/{delivery_id}/", { delivery_id: id }),
+    redeliver: (id) =>
+      apiPath("/webhooks/deliveries/{delivery_id}/redeliver/", {
+        delivery_id: id,
+      }),
+    redeliverBulk: apiPath("/webhooks/deliveries/redeliver/"),
+    preview: apiPath("/webhooks/preview/"),
+    eventTypes: apiPath("/webhooks/event-types/"),
+    egressIps: apiPath("/webhooks/egress-ips/"),
+    policy: apiPath("/webhooks/policy/"),
+    workspacePolicy: (workspaceId) =>
+      apiPath("/webhooks/policy/workspace/{workspace_id}/", {
+        workspace_id: workspaceId,
+      }),
   },
   agentPlayground: {
     listGraphs: apiPath("/agent-playground/graphs/"),

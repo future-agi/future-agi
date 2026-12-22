@@ -292,7 +292,7 @@ describe("gateway save-path rules with the newer active read", () => {
     deliver(readOf(5, policy));
     await waitFor(() => expect(budgetToggle()).toBeDisabled());
     fireEvent.click(saveButton());
-    await screen.findByText(/Saved · Not applied/);
+    await screen.findByText(/Saved, not applied/);
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByText("All edits stored.")).toBeInTheDocument();
     expect(saveButton()).toBeDisabled();
@@ -339,7 +339,7 @@ describe("gateway save-path rules with the newer active read", () => {
     await act(async () => {
       finishSave({ data: { result: { version: 6, gateway_synced: true } } });
     });
-    await screen.findByText(/Saved · Applied to gateway/);
+    await screen.findByText(/Saved and applied to the gateway/);
     expect(
       screen.getByText(/Unsaved changes are not applied/),
     ).toBeInTheDocument();

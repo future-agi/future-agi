@@ -108,7 +108,7 @@ describe("Cost group request links", () => {
     render(<CostAnalytics start={start} end={end} />);
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
     expect(screen.queryByText(/spent in this range/)).not.toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("Updating Cost");
+    expect(screen.getByRole("status")).toHaveTextContent("Updating cost");
   });
 });
 

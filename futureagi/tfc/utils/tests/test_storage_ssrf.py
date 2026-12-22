@@ -544,6 +544,9 @@ async def test_recording_rehost_blocks_ssrf_url_and_fails_open():
 
     blocked = "http://169.254.169.254/latest/meta-data/"
     with (
+        patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
         patch.object(async_storage, "_existing_rehosted_audio", return_value=None),
         patch.object(async_storage, "download_audio_from_url_async") as mock_dl,
     ):
@@ -599,6 +602,9 @@ async def test_recording_rehost_connects_to_the_checked_address_without_a_proxy(
     monkeypatch.setenv("ALL_PROXY", "http://10.0.0.1:3128")
     url = "https://recordings.example.com/rec.mp3"
     with (
+        patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
         patch(
             "tfc.utils.ssrf_guard.socket.getaddrinfo",
             _resolving("93.184.216.34", "93.184.216.34", "10.0.0.5"),
@@ -765,6 +771,9 @@ async def test_recording_rehost_uploads_audio_after_dns_recovers():
     host = "recordings.example.com"
     stored = "https://storage.example.com/rec.wav"
     with (
+        patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
         patch.object(async_storage, "_existing_rehosted_audio", return_value=None),
         patch(
             "socket.getaddrinfo",
@@ -806,6 +815,9 @@ async def test_recording_rehost_refuses_an_address_that_turns_private(connection
 
     url = "https://recordings.example.com/rec.mp3"
     with (
+        patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
         patch(
             "tfc.utils.ssrf_guard.socket.getaddrinfo",
             side_effect=_resolving("93.184.216.34", "10.0.0.5"),

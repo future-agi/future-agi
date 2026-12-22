@@ -42,6 +42,19 @@ logger = structlog.get_logger(__name__)
 FI_PROJECT_INVALIDATE_CHANNEL = "fi:project:invalidate"
 
 
+class ProjectManagedByEnvironmentError(Exception):
+    """Raised when a project is linked as the production project of an
+    environment-owned agent and cannot be deleted directly."""
+
+    code = "managed_by_environment"
+    default_message = (
+        "An environment manages an agent linked to this project; change it from there"
+    )
+
+    def __init__(self, message: str | None = None) -> None:
+        super().__init__(message or self.default_message)
+
+
 def publish_project_invalidation(
     project_ids: list[str],
     *,
@@ -105,6 +118,21 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
             .select_for_update(no_key=True, of=("self",))
             .values_list("pk", flat=True)
         )
+        if deleted_ids:
+            linked_agent_ids = list(
+                AgentDefinition.no_workspace_objects.filter(
+                    production_project_id__in=deleted_ids,
+                    deleted=False,
+                ).values_list("id", flat=True)
+            )
+            if linked_agent_ids:
+                from simulate.models import HarnessAgentVersionRuntime
+
+                if HarnessAgentVersionRuntime._base_manager.filter(
+                    agent_definition_id__in=linked_agent_ids,
+                    agent_payload__definition_owner="environment",
+                ).exists():
+                    raise ProjectManagedByEnvironmentError()
         list(
             InsightConfig._base_manager.filter(project__in=projects)
             .order_by("pk")

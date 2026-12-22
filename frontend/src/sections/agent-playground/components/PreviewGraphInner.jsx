@@ -11,21 +11,7 @@ import {
   useReactFlow,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import {
-  PromptNode,
-  AgentNode,
-  EvalNode,
-  CodeExecutionNode,
-} from "../AgentBuilder/nodes";
-import { NODE_TYPES } from "../utils/constants";
-
-// Reuse existing node types
-const nodeTypes = {
-  [NODE_TYPES.LLM_PROMPT]: PromptNode,
-  agent: AgentNode,
-  eval: EvalNode,
-  [NODE_TYPES.CODE_EXECUTION]: CodeExecutionNode,
-};
+import { useCanvasNodeTypes } from "../nodeKit/canvasNodeTypes";
 
 // Wrapper component for preview container styling
 export const PreviewContainer = ({
@@ -106,6 +92,8 @@ export const PreviewGraphInner = ({
       })),
     [nodes],
   );
+
+  const nodeTypes = useCanvasNodeTypes(previewNodes);
 
   const defaultEdgeOptions = useMemo(
     () => ({

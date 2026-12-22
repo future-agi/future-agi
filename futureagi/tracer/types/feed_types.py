@@ -76,6 +76,7 @@ class FeedListRow:
     # "voice" | "text" — inherited from the project (voice simulator agent),
     # decides the per-trace surface (call player vs text evidence) in the FE.
     modality: str = "text"
+    voice_provider: str | None = None
     model: str | None = None
     model_version: str | None = None
     project: str | None = None
@@ -307,6 +308,7 @@ class OverviewResponse:
     # Total members in the cluster — representative_traces is capped by
     # rep_limit, so the FE needs this to render "showing N of M".
     representative_total: int = 0
+    voice_provider: str | None = None
 
 
 # ---------------------------------------------------------------------------

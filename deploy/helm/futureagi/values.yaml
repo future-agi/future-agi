@@ -43,6 +43,8 @@ global:
     httpProxy: ""
     # -- [HTTPS_PROXY, https_proxy] e.g. `http://proxy.example.com:3128`. Empty: no proxy.
     httpsProxy: ""
+    # -- Secret holding proxy URLs (`httpProxy` and/or `httpsProxy` keys), referenced via `secretKeyRef` on outbound workloads instead of plaintext pod env values.
+    existingSecret: ""
     # -- [NO_PROXY, no_proxy] extra hosts, domains or CIDRs that bypass the proxy, comma-separated. The chart always adds localhost, 127.0.0.1, the release's Services, `.<namespace>`, `.svc`, `.cluster.local` and the PostgreSQL, ClickHouse, Redis and Temporal hosts; add an external object-storage endpoint here when it is reachable without the proxy (MinIO in your network, an S3 VPC endpoint). Object storage requests match against the host they go to: with `objectStorage.external.endpoint` empty (AWS S3), that is `<bucket>.s3.<region>.amazonaws.com`, so list `.s3.<region>.amazonaws.com`, not `s3.amazonaws.com`. Set only with `httpProxy` or `httpsProxy`.
     noProxy: ""
   # Extra CA certificates (a corporate root, a TLS-inspecting proxy, a private PostgreSQL CA), mounted read-only at /etc/futureagi/ca/ca.crt in the Future AGI pods and the bootstrap job.
@@ -331,6 +333,7 @@ postgres:
     parameters:
       max_connections: "300"
       shared_buffers: 256MB
+      idle_in_transaction_session_timeout: 60s
     persistence:
       # -- Size of the data volume. Install-time only (see "Install-time settings" in README.md).
       size: 20Gi
@@ -649,6 +652,69 @@ backend:
   affinity: {}
   # -- Topology spread constraints. Empty: the top-level `topologySpreadConstraints`.
   topologySpreadConstraints: []
+  logsWebhook:
+    # -- Run a dedicated backend Deployment and Service for gateway request-log ingestion (`/agentcc/webhook/logs/`), isolating log bursts from the main API pods and setting `AGENTCC_LOGS_WEBHOOK_URL` on `agentcc-gateway`.
+    enabled: false
+    # -- Replicas of the dedicated logs-webhook pods when autoscaling is off.
+    replicas: 2
+    # -- Seconds each logs-webhook pod sleeps before stopping (preStop). 0: none.
+    preStopSleepSeconds: 10
+    # -- Seconds a stopping logs-webhook pod gets to drain in-flight webhook batches.
+    terminationGracePeriodSeconds: 60
+    granian:
+      # -- Granian worker processes per logs-webhook pod.
+      workers: 1
+      # -- Runtime threads per Granian worker.
+      threads: 2
+      # -- Log every request.
+      accessLog: false
+    service:
+      # -- Service type of the dedicated logs-webhook pods.
+      type: ClusterIP
+      # -- Service port of the dedicated logs-webhook pods.
+      port: 8000
+      # -- Service annotations.
+      annotations: {}
+    # -- Resources of each logs-webhook pod.
+    resources:
+      requests: { cpu: 250m, memory: 768Mi }
+      limits: { cpu: "2", memory: 2Gi }
+    autoscaling:
+      # -- HorizontalPodAutoscaler for the logs-webhook pods.
+      enabled: false
+      # -- Minimum replicas.
+      minReplicas: 2
+      # -- Maximum replicas.
+      maxReplicas: 6
+      # -- Target average CPU utilization (percent of requests).
+      targetCPUUtilizationPercentage: 70
+      # -- Target average memory utilization (percent of requests). Empty: not used.
+      targetMemoryUtilizationPercentage: ""
+      # -- HorizontalPodAutoscaler `behavior` (autoscaling/v2). Empty: the Kubernetes defaults.
+      behavior: {}
+    pdb:
+      # -- PodDisruptionBudget for the logs-webhook pods.
+      enabled: true
+      # -- At most this many logs-webhook pods down during voluntary disruptions.
+      maxUnavailable: 1
+    # -- Extra environment variables for the logs-webhook pods only, as `NAME: value`.
+    extraEnv: {}
+    # -- Pod annotations.
+    podAnnotations: {}
+    # -- Extra pod labels.
+    podLabels: {}
+    # -- Merged over the chart's pod security context (non-root uid 1000, fsGroup 1000, RuntimeDefault seccomp).
+    podSecurityContext: {}
+    # -- Merged over the chart's container security context (read-only root filesystem, no privilege escalation, all capabilities dropped).
+    containerSecurityContext: {}
+    # -- Node selector of the logs-webhook pods. Empty: the top-level `nodeSelector`.
+    nodeSelector: {}
+    # -- Tolerations of the logs-webhook pods. Empty: the top-level `tolerations`.
+    tolerations: []
+    # -- Affinity of the logs-webhook pods. Empty: the top-level `affinity`.
+    affinity: {}
+    # -- Topology spread constraints of the logs-webhook pods. Empty: the top-level `topologySpreadConstraints`.
+    topologySpreadConstraints: []
 
 worker:
   image:
@@ -846,6 +912,8 @@ fiCollector:
     grpcPort: 4317
     # -- OTLP/HTTP port (POST /v1/traces).
     httpPort: 4318
+    # -- Publish port 9464 (admin/metrics) only on a separate internal ClusterIP Service (`<collector>-admin`), keeping the main Service OTLP-only. Useful when `service.type` is `LoadBalancer` or `NodePort`.
+    separateAdminService: false
     # -- Service annotations (e.g. for a cloud load balancer).
     annotations: {}
   # -- [GOMEMLIMIT] soft memory limit; keep it below the memory limit. The ingest budget is derived from it.
@@ -978,6 +1046,8 @@ agentccGateway:
       max_request_body_size: 10485760
       default_request_timeout: 60s
       max_in_flight: 1024
+    provider_defaults:
+      queue_timeout: 5s
     providers:
       openai:
         base_url: https://api.openai.com
@@ -999,6 +1069,13 @@ agentccGateway:
     control_plane:
       # Replicas re-read keys and org settings from the backend this often.
       sync_interval: 60s
+    rate_limiting:
+      # Enabled by default; set global_rpm (per-key fallback RPM, shared via
+      # Redis) and fair_share_rpm (per-replica multi-org fair-share cap) in
+      # production sizing profiles.
+      enabled: true
+      global_rpm: 0
+      fair_share_rpm: 0
     guardrails:
       enabled: true
     # Per-org ip_acl covers model calls, models list, files, job reads, MCP, and

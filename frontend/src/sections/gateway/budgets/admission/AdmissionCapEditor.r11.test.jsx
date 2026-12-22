@@ -144,10 +144,7 @@ describe("loaded activation draft", () => {
   it("explains immediate activation plainly and shows the exact enforced amount in USD", async () => {
     const { draft } = await openDraft();
     expect(draft).toHaveTextContent(
-      "Activate draft turns on budgets and applies these caps immediately.",
-    );
-    expect(draft).toHaveTextContent(
-      "It does not save other changes in this editor.",
+      "Activate draft turns on budgets and applies these caps immediately; other changes in this editor aren't saved.",
     );
     expect(draft).not.toHaveTextContent(
       /micro-dollar|fail-closed|max_tokens|revision-checked|hierarchical budgets/,

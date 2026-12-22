@@ -84,14 +84,10 @@ describe("ManagedModelsCard", () => {
   it("qualifies the one-key promise with credit eligibility", () => {
     renderCard();
     expect(
-      screen.getByText(
-        /Call eligible catalog models with one Future AGI key/,
-      ),
+      screen.getByText(/Call eligible catalog models with one Future AGI key/),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(
-        /drawn from your organization.s model usage balance/,
-      ),
+      screen.getByText(/drawn from your organization.s model usage balance/),
     ).toBeInTheDocument();
     expect(
       screen.queryByText(/every catalog(?:ue)? model/i),
@@ -102,9 +98,9 @@ describe("ManagedModelsCard", () => {
     renderCard();
     expect(screen.queryByText("Markup")).toBeNull();
     expect(screen.queryAllByText(/5%/)).toHaveLength(0);
-    expect(screen.getByText("Usage balance (USD)").nextSibling).toHaveTextContent(
-      "$20.00",
-    );
+    expect(
+      screen.getByText("Usage balance (USD)").nextSibling,
+    ).toHaveTextContent("$20.00");
     expect(screen.getByText("Enabled")).toBeInTheDocument();
   });
 
@@ -220,7 +216,7 @@ describe("ManagedModelsCard", () => {
     renderCard({ status: { ...STATUS, enabled: true, balance_usd: 0 } });
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent(
-      "Your model usage balance is empty. The gateway refuses requests to gateway-billed models (HTTP 402) until funds are added; contact your Future AGI account team to top up. Requests through your own provider keys are not affected.",
+      "Your model usage balance is empty, so the gateway refuses requests to gateway-billed models (HTTP 402). Contact your Future AGI account team to top up; your own provider keys still work.",
     );
     expect(within(alert).queryByRole("link")).toBeNull();
     expect(screen.queryByText(/Billing/)).toBeNull();

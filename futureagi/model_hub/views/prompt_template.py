@@ -128,6 +128,8 @@ from model_hub.serializers.contracts import (
 )
 from model_hub.serializers.prompt_folder import PromptFolderSerializer
 from model_hub.serializers.prompt_requests import (
+    PromptCreateDraftRequestSerializer,
+    PromptCreateDraftResponseSerializer,
     PromptRunRequestSerializer,
     PromptRunStatusQuerySerializer,
     PromptRunStatusResponseSerializer,
@@ -238,6 +240,30 @@ def _contains_truncation_marker(value: Any) -> bool:
             stack.extend(item.values())
         elif isinstance(item, (list, tuple)):
             stack.extend(item)
+    return False
+
+
+# Explicit run modes a request may name in ``is_run``.
+_IS_RUN_MODES = frozenset({"prompt", "eval", "evaluation"})
+
+
+def _requested_run(value):
+    """Return the run a request asked for through ``is_run``, or False.
+
+    Only boolean true (or the string "true") and an explicit run mode start a
+    run. Any other value saves without running: false, null, empty strings,
+    and "draft", which released SDKs send when they only save a draft. A run
+    mode is returned normalised because downstream code compares it with
+    ``== "prompt"``.
+    """
+    if value is True:
+        return True
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized == "true":
+            return True
+        if normalized in _IS_RUN_MODES:
+            return normalized
     return False
 
 
@@ -1413,7 +1439,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 return self._gm.bad_request(str(parse_serialized_errors(serializer)))
 
             versions = serializer.validated_data.get("versions", [])
-            is_run = serializer.validated_data.get("is_run", False)
+            is_run = _requested_run(serializer.validated_data.get("is_run", False))
 
             if len(versions) < 2:
                 return self._gm.bad_request(
@@ -1591,25 +1617,28 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 f"Failed to create draft: {get_error_message('DRAFT_CREATION_FAILED')}"
             )
 
+    @validated_request(
+        request_serializer=PromptCreateDraftRequestSerializer,
+        responses={
+            200: PromptCreateDraftResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
+    )
     @action(detail=False, methods=["post"], url_path="create-draft")
     def create_draft(self, request):
         """
         Create a draft version of the PromptTemplate and return its details.
         """
         try:
-            # Get UI data if provided
-            prompt_config = request.data.get("prompt_config", [])
-            if not isinstance(prompt_config, list) or not prompt_config:
-                return self._gm.bad_request(
-                    "prompt_config is required and must be a non-empty list."
-                )
-            prompt_name = request.data.get("name", "")
-            is_draft = request.data.get("is_draft", True)
-            variable_names = request.data.get("variable_names", {})
-            description = request.data.get("description", "")
-            metadata = request.data.get("metadata", {})
-            prompt_base_template = request.data.get("prompt_base_template", None)
-            prompt_folder = request.data.get("prompt_folder", None)
+            validated_data = request.validated_data
+            prompt_config = validated_data["prompt_config"]
+            prompt_name = validated_data.get("name") or ""
+            is_draft = validated_data.get("is_draft", True)
+            variable_names = validated_data.get("variable_names") or {}
+            description = validated_data.get("description") or ""
+            metadata = validated_data.get("metadata") or {}
+            prompt_base_template = validated_data.get("prompt_base_template")
+            prompt_folder = validated_data.get("prompt_folder")
 
             if prompt_base_template:
                 try:
@@ -1886,7 +1915,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             variable_names = request.data.get("variable_names", {})
             source = request.data.get("source", "prompt")
             evaluation_configs = request.data.get("evaluation_configs", [])
-            is_run = request.validated_data.get("is_run", False)
+            is_run = _requested_run(request.validated_data.get("is_run", False))
             run_index = request.data.get("run_index", None)
             placeholders = request.validated_data.get("placeholders", {})
 
@@ -2144,6 +2173,14 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     }
                 )
 
+            if version_to_run and named_draft is None and executions[-1].is_draft:
+                # The named version is committed, so the latest draft is a
+                # different version. Saving the request over it would silently
+                # replace that draft with another version's content.
+                return self._gm.bad_request(
+                    get_error_message("ONLY_DRAFT_VERSIONS_UPDATABLE")
+                )
+
             candidate = named_draft or executions[-1]
             with transaction.atomic():
                 parent_template = PromptTemplate.objects.select_for_update(
@@ -2152,14 +2189,26 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 target = PromptVersion.objects.select_for_update().get(
                     pk=candidate.pk, original_template=parent_template
                 )
-                fields = {
-                    "prompt_config_snapshot": prompt_updates[0],
-                    "variable_names": variable_names,
-                    "evaluation_configs": evaluation_configs,
-                }
                 edited_named_draft = named_draft is not None and target.is_draft
-                if not edited_named_draft or placeholders:
-                    fields["placeholders"] = placeholders
+                if edited_named_draft:
+                    # An omitted field keeps the saved value; a field that
+                    # is sent, even empty, replaces it.
+                    fields = {}
+                    if prompt_updates:
+                        fields["prompt_config_snapshot"] = prompt_updates[0]
+                    if "variable_names" in request.data:
+                        fields["variable_names"] = variable_names
+                    if "evaluation_configs" in request.data:
+                        fields["evaluation_configs"] = evaluation_configs
+                    if placeholders:
+                        fields["placeholders"] = placeholders
+                else:
+                    fields = {
+                        "prompt_config_snapshot": prompt_updates[0],
+                        "variable_names": variable_names,
+                        "evaluation_configs": evaluation_configs,
+                        "placeholders": placeholders,
+                    }
                 if target.is_draft:
                     for field, value in fields.items():
                         setattr(target, field, value)
@@ -2184,7 +2233,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     {
                         "prompt_config": [target.prompt_config_snapshot],
                         "variable_names": target.variable_names,
-                        "evaluation_configs": evaluation_configs,
+                        "evaluation_configs": target.evaluation_configs,
                         "template_id": parent_template.id,
                         "placeholders": target.placeholders,
                     }
@@ -2897,7 +2946,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             new_config = serializer.validated_data
             eval_id = new_config.get("id")
-            is_run = request.data.get("is_run", False)
+            is_run = _requested_run(request.data.get("is_run", False))
             version_to_run = request.data.get("version_to_run", [])
             user_eval_id = request.data.get("user_eval_id")
 
@@ -4642,7 +4691,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             first_configuration = first_prompt_config.get("configuration", {})
 
             # Get model configuration from prompt_config
-            model = first_configuration.get("model", "gpt-4")
+            model = first_configuration.get("model", "gpt-4o")
             temperature = first_configuration.get("temperature", 0.7)
 
             # Define available language options and their corresponding code templates

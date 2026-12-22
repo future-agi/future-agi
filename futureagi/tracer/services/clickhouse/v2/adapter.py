@@ -56,7 +56,14 @@ _OVERFLOW_KEY_PREFIXES = (
     "output.value",
     "retrieval.documents",
     "embedding.embeddings",
+    "raw_log",
 )
+
+
+def _is_overflow_key(key: str) -> bool:
+    if key == "raw_log" or key.startswith("raw_log."):
+        return True
+    return any(key.startswith(p) for p in _OVERFLOW_KEY_PREFIXES if p != "raw_log")
 
 
 @dataclass
@@ -153,7 +160,7 @@ def split_attributes(
             # PG JSON object keys are always strings; defensive.
             extra[str(k)] = v
             continue
-        if any(k.startswith(p) for p in _OVERFLOW_KEY_PREFIXES):
+        if _is_overflow_key(k):
             extra[k] = v
             continue
 

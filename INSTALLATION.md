@@ -101,6 +101,15 @@ current phase, and the API answers `503` with
 with a summary of the configuration (setup, version, URLs, which integrations
 are on, telemetry) and ends with `Future AGI is ready in ...`.
 
+In Distributed, the schema migrations run in the one-shot
+`postgres-schema-bootstrap` job before the app services start. The installer
+prints a progress line at least once a minute while they run and waits up to
+`INSTALL_MIGRATION_TIMEOUT_SECONDS` (default 14400, 4 hours; 600 to 86400) set
+in `.env`; once they finish, the rest of the stack has 20 minutes to report
+healthy. If the limit passes, the installer stops waiting but the migrations
+keep running: follow them with `docker compose logs -f postgres-schema-bootstrap`
+and run the installer again once that job has exited with code 0.
+
 For production, do not rely on local-only defaults. See [Production hardening](#production-hardening).
 
 Useful flags:
@@ -1579,6 +1588,14 @@ git pull
 ./bin/install            # add --from-source if you run a branch from source
 ```
 
+If you are upgrading a **Standalone** install from an earlier release that
+bundled MinIO (up to v1.68), `./bin/install` (and `.\bin\install.ps1`) checks
+the `app-data` volume before restarting anything, stops while the previous
+release keeps serving your files, and prints the exact
+`deploy/standalone/migrate-object-store --to-image ...` command to run before
+re-running the installer. See
+[Standalone: moving uploads to the new object store](#upgrading) below.
+
 Re-running the installer keeps your `.env` secrets, adds new keys from
 `.env.example`, stays on the setup `.env` records, pulls the images `.env`
 selects and waits for the stack to be ready. Migrations run automatically on
@@ -1606,6 +1623,25 @@ When you upgrade from an earlier release, note these changes:
   `.env` sets `FI_UI_BIND=0.0.0.0` (and `FI_GATEWAY_BIND=0.0.0.0` if remote
   callers use the gateway on `:8090`) followed by `docker compose up -d`, or a
   reverse proxy on the host forwards to `127.0.0.1`.
+  - **Production Compose (`deploy/.env.production`).** `./bin/update
+    --production apply --stage` keeps the old binds, but `deploy/setup.sh` and
+    the manual upgrade in
+    [`deploy/README.md`](deploy/README.md#upgrading-a-production-install)
+    publish both ports on `127.0.0.1` only. On an existing file
+    `deploy/setup.sh` prints a notice naming each variable the file leaves
+    unset and writes neither; a new file it writes sets both to `127.0.0.1`.
+    The manual upgrade says nothing. Affected: a TLS proxy or
+    load balancer on another machine, a proxy container that reaches the host
+    port through the Docker bridge, and remote SDK or gateway callers on
+    `:8090`. A proxy on the host that forwards to `localhost:3000` keeps
+    working. To keep the old behaviour, add `FI_UI_BIND=0.0.0.0` (and
+    `FI_GATEWAY_BIND=0.0.0.0` for remote gateway callers) to
+    `deploy/.env.production` before the `up`.
+  - **Security.** `0.0.0.0` publishes plain HTTP on every interface, and
+    Docker's published ports bypass host firewalls such as `ufw`. Restrict
+    the ports to your proxy (cloud firewall, security group or the
+    `DOCKER-USER` chain) and keep them off the internet, or leave the
+    variables unset and put the proxy on the host.
 - An install with telemetry turned off sends nothing, no registration
   included. Earlier releases still sent one registration, without email
   addresses.
@@ -1684,13 +1720,14 @@ S3 storage (`STORAGE_BACKEND=s3` or `gcs`) need nothing.
 Until it runs, object storage stays off and the rest of the app keeps running:
 uploads fail, and the app container's health check, which also probes object
 storage on `:9005`, fails, so Docker reports the container unhealthy once the
-check's start period ends. `./bin/update` never runs the migration, but a
-manual `./bin/update apply` checks for it before it restarts anything: while
-the `app-data` volume still holds MinIO's files (or a migration that stopped
-part way), it stops, puts the version keys in `.env` back, keeps the release
-you came from running with your files, and prints the command below. Run the
-script, then `./bin/update apply` again. `./bin/install` and a plain
-`docker compose up -d` do not check: they start this release with object
+check's start period ends. Neither `./bin/update` nor `./bin/install` (or
+`.\bin\install.ps1`) runs the migration automatically, and both check for it
+before restarting anything: while the `app-data` volume still holds MinIO's
+files (or a migration that stopped part way), they stop, keep the release you
+came from running with your files (`./bin/update apply` also puts the version
+keys in `.env` back), and print the exact command below. Run the script, then
+re-run `./bin/update apply` or `./bin/install` (`.\bin\install.ps1`). Only a
+plain `docker compose up -d` does not check: it starts this release with object
 storage off until you run the script. An automatic update (enrolled with
 `./bin/update setup --mode apply`) waits for every container to report
 healthy, which the app container does not while object storage is off, so
@@ -1781,17 +1818,25 @@ futureagi/standalone:vX.Y.Z`.
 If you upgraded first and see the message above, run the script now (it stops
 the app), then start the stack again with `docker compose up -d`.
 
-It refuses, after it stops the app but before it writes anything, a bucket
-with versioning (add `--latest-only` to copy the current version of each
-object), encrypted objects, and object names a directory tree cannot hold,
-such as `a` and `a/b` in one bucket; it lists them by bucket. Releases that
-create the Omega Hub bucket (`omega-hub`) create it with versioning, so on
-those installs run it with `--latest-only`: older versions of Hub bundles are
-not copied, and stay in `/data/objects.minio-legacy` until `--remove-legacy`. A bucket's access policy is copied when
-the new store accepts it. One it refuses is left out, and the bucket has no
-policy until the app's next upload to it: on the bundled store the app then
-writes the bucket's whole policy, as it does for any bucket there that has
-none. Unfinished multipart uploads are not copied.
+Before stopping the app container, the script checks the running store for
+buckets with versioning, encrypted objects, and object names a directory tree
+cannot hold (such as `a` and `a/b` in one bucket). Releases that create the
+Omega Hub bucket (`omega-hub`) create it with versioning enabled: when a
+versioned bucket holds no older object versions or delete markers, the
+migration proceeds without `--latest-only`. When older versions or delete
+markers exist, the script refuses before stopping the app, prints what
+`--latest-only` would drop, and prints the exact `--latest-only` command to
+run (older versions stay in `/data/objects.minio-legacy` until
+`--remove-legacy`). If the migration stops or fails before the swap after
+stopping a running app container, it restarts the app container automatically
+so the previous release stays running with `/data/objects` unchanged. A
+bucket's access policy is copied when the new store accepts it; when VersityGW
+refuses an older MinIO bucket policy (such as one carrying
+`aws:principaltype`), the migration verifies the old policy's public scope,
+writes the application's equivalent VersityGW policy without widening access,
+and checks that a sample public object is readable while a sample private
+object stays denied (refusing if the old policy cannot be expressed safely).
+Unfinished multipart uploads are not copied.
 
 To go back to the release you came from, put MinIO's files back first, then
 roll back as usual (`./bin/update rollback --yes`, or set the version in `.env`
@@ -1860,13 +1905,19 @@ asks. Unless you want that (see [Reset a password](#reset-a-password)), delete
 the line from your `.env` and run `docker compose up -d`. `./bin/install`
 warns while the line is there.
 
-**Simulation environment versioning.** `HARNESS_VERSIONING_ENABLED` is off
-by default. Before you turn it on, give the environments you already have
-their first versions (in Standalone, use `app` in place of `backend`):
+**Simulation environment versioning.** When `HARNESS_VERSIONING_ENABLED=true`,
+`bin/install`, `bin/install.ps1`, manual `bin/update apply`, and Helm
+install/upgrade automatically run `harness_versions_backfill --auto` after
+readiness/bootstrap so existing environments receive their versions without a
+manual pre-upgrade step (scheduled automatic apply does not invoke it). When
+`HARNESS_VERSIONING_ENABLED` is off, `--auto` reports `off` and makes no
+writes. A failed backfill warns and can be retried; if progress still shows
+`not_started` or a previous attempt needs retrying, run the operator command
+below (in Standalone, use `app` in place of `backend`):
 
 ```bash
 docker compose exec backend python manage.py harness_versions_backfill --check
-docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py harness_versions_backfill
+docker compose exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py harness_versions_backfill --auto
 ```
 
 `--check` changes nothing and lists what the backfill would do; fix every
@@ -1874,12 +1925,10 @@ error it reports first. The backfill writes to the database, so it runs as a
 one-off operator process: the three variables apply to that process only, and
 the running services keep `NO_STARTUP_DB_MUTATIONS=true`.
 
-On Helm: `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- python manage.py harness_versions_backfill --check`, then `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py harness_versions_backfill`.
+On Helm: `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- python manage.py harness_versions_backfill --check`, then `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py harness_versions_backfill --auto`.
 
-Then set `HARNESS_VERSIONING_ENABLED=true` in `.env` and run
-`docker compose up -d` (on Helm, set it in `config.extraEnv` and run
-`helm upgrade`). The backfill is safe to run again later, for
-example for environments that were busy the first time. See the
+The backfill is safe to run again later, for example for environments that were
+busy the first time, and respects an explicit versioning-off setting. See the
 [configuration reference](https://docs.futureagi.com/docs/self-hosting/configuration/reference)
 for the two flags that follow it.
 
@@ -1901,13 +1950,21 @@ value cannot be read back.
 **Pinning versions.** In Standalone, `FUTURE_AGI_VERSION` tags the app image.
 In Distributed each image is versioned on its own: `FUTURE_AGI_VERSION` for
 the backend and workers, `FRONTEND_VERSION`, `AGENTCC_GATEWAY_VERSION`,
-`FI_COLLECTOR_VERSION`, `SERVING_VERSION`, `CODE_EXECUTOR_VERSION`. Bump the
-variable(s) in `.env`, then:
+`FI_COLLECTOR_VERSION`, `SERVING_VERSION`, `CODE_EXECUTOR_VERSION`. For a
+release that does not change the Compose layout, bump the variable(s) in `.env`,
+then:
 
 ```bash
 docker compose pull
 docker compose up -d
 ```
+
+Changing only the image version is **not** a supported upgrade to a release
+that adds a new default service (such as `code-executor` in Standalone): an
+older `docker-compose.yml` will not start the new service and its feature will
+be unavailable. Update the checkout's compose files (`git pull` /
+`git checkout vX.Y.Z`) and run `./bin/install` (or `./bin/update` after
+checking out the release) instead.
 
 Downtime is about the time the app (or backend) takes to restart. In
 Standalone, the LLM gateway (port 8090) does not wait for the app's
@@ -1924,6 +1981,14 @@ To pin an exact image digest, use a `docker-compose.override.yml`,
 never `FUTURE_AGI_VERSION`; see [Verifying an image](https://docs.futureagi.com/docs/self-hosting/images#verifying-an-image).
 
 ### Upgrading to this release
+
+Changing only the image version (keeping an earlier `docker-compose.yml` and
+bumping `FUTURE_AGI_VERSION` alone, or using a retained-layout automatic update)
+is **not** a supported upgrade to this release: Standalone now runs
+`code-executor` as a default service, and an older compose file leaves it
+absent so Python code evaluations fail. Check out this release's compose files
+and update manually (`git pull && ./bin/install`, or `git checkout vX.Y.Z`
+before `./bin/update`).
 
 This release adds the trajectory item store to the ClickHouse schema and keeps
 it off. If you change no setting, the upgrade does the following:

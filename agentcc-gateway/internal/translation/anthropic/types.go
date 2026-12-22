@@ -74,6 +74,10 @@ type ContentBlock struct {
 	// image
 	Source *ImageSource `json:"source,omitempty"`
 
+	// document
+	Title   string `json:"title,omitempty"`
+	Context string `json:"context,omitempty"`
+
 	// tool_use (assistant side)
 	ID    string          `json:"id,omitempty"`
 	Name  string          `json:"name,omitempty"`

@@ -459,6 +459,10 @@
     "count": 1,
     "reason": "Existing grant-authority HTTP RPC, not a connector dispatch; exact grant-client function/count only."
   },
+  "internal/middleware/auth.go|CanonicalBearerScheme|AuthorizationIndex": {
+    "count": 1,
+    "reason": "Rewrites the letter case of the caller's own Bearer scheme before the gateway reads its key; the value is not copied, logged or sent."
+  },
   "internal/modeldb/refresh.go|FetchLiteLLMFromURL|Do": {
     "count": 1,
     "reason": "Model database refresh fetches public LiteLLM pricing catalog"
@@ -1042,6 +1046,10 @@
   "internal/redisstate/revocation_historical.go|*KeyRevocationBroadcaster.CheckCredentialRevocation|Do": {
     "count": 1,
     "reason": "Redis wrapper Do, no credential (key ID and hash are not secret): CheckCredentialRevocation runs SISMEMBER of the historical key ID, then of the credential hash, on the gateway's own Redis. Exact function/count only."
+  },
+  "internal/redisstate/revocation_unheld.go|*KeyRevocationBroadcaster.TombstoneUnheldKeyID|Do": {
+    "count": 2,
+    "reason": "Redis wrapper Do, no credential (key ID is not secret): TombstoneUnheldKeyID SADDs the revoked key's ID to the gateway's own ID tombstone set agentcc:key:revoked, then PUBLISHes the same ID on agentcc:key:revoke. Only an ID of the minted random form (\"key_\" + 24 hex) is written, never a key, hash or configuration slot. Exact function/count only."
   },
   "internal/redisstate/spendguard.go|*SpendGuardStore.run|Do": {
     "count": 1,

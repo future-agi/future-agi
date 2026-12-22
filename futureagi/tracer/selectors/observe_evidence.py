@@ -11,12 +11,14 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 import structlog
+from django.db import DatabaseError
 from django.db.models import Q
 
 from model_hub.models.score import Score
@@ -29,6 +31,7 @@ from tracer.services.clickhouse.v2.span_reader import (
     merge_span_attributes,
 )
 from tracer.services.instant_eval_rows import agent_text, message_text
+from tracer.services.simulation_visibility import is_marked_span_attributes
 from tracer.utils.pii_scrubber import (
     BINARY_MARKER,
     MEDIA_MARKER,
@@ -125,6 +128,7 @@ class SourceEvidence:
     labels_truncated: bool = False
     expected: str | None = None
     expected_truncated: bool = False
+    simulated: bool | None = None
 
 
 def observe_evidence(
@@ -192,6 +196,7 @@ def observe_evidence(
                 by_source[source_id][str(root.trace_id)] = root
         child_fallback = _child_turn_fallback(reader, project_id, by_source)
         labels = _labels(reader, project, source_kind, by_source)
+    simulated_map = _simulated_by_source(project, source_kind, by_source)
     return {
         source_id: _evidence(
             source_id,
@@ -200,6 +205,7 @@ def observe_evidence(
             activity,
             labels.get(source_id, ()),
             child_fallback,
+            simulated=simulated_map.get(source_id),
         )
         for source_id, spans in by_source.items()
     }
@@ -284,6 +290,8 @@ def _evidence(
     activity: dict[str, list[dict]] | None,
     labels: tuple[Label, ...],
     child_fallback: dict[str, list[Turn]] | None = None,
+    *,
+    simulated: bool | None = None,
 ) -> SourceEvidence:
     turns: list[Turn] = []
     unreadable = False
@@ -315,6 +323,7 @@ def _evidence(
         tool_calls=calls,
         tool_calls_truncated=calls_truncated,
         labels=labels,
+        simulated=simulated,
     )
 
 
@@ -600,3 +609,110 @@ def _labels(
             )
         )
     return {source_id: tuple(found) for source_id, found in labels.items()}
+
+
+_PROVIDER_CALL_ID_ATTR_KEYS = (
+    "vapi.call_id",
+    "retell.call_id",
+    "bland.call_id",
+    "twilio.call_sid",
+    "elevenlabs.conversation_id",
+    "provider_call_id",
+)
+
+
+def _parse_json_mapping(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, Mapping):
+        return dict(raw)
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+        except (ValueError, TypeError):
+            return {}
+        if isinstance(parsed, Mapping):
+            return dict(parsed)
+    return {}
+
+
+def _provider_call_ids_from_attrs(attrs: Mapping[str, Any]) -> list[str]:
+    ids: list[str] = []
+    for key in _PROVIDER_CALL_ID_ATTR_KEYS:
+        val = attrs.get(key)
+        if isinstance(val, str) and val.strip():
+            ids.append(val.strip())
+    return list(dict.fromkeys(ids))
+
+
+def _simulated_by_source(
+    project: Project,
+    source_kind: SourceKind,
+    by_source: Mapping[str, Mapping[str, CHSpan]],
+) -> dict[str, bool]:
+    """Per-source simulation provenance for voice-provider call imports.
+
+    Checks canonical simulation marks on each call root span first, then matches
+    extracted provider call identifiers against organization-scoped CallExecution
+    records in a single batched query.
+    """
+    if source_kind != "call" or not by_source:
+        return {}
+    result: dict[str, bool] = {}
+    candidates_by_source: dict[str, list[str]] = {}
+    all_candidates: list[str] = []
+    for source_id, spans in by_source.items():
+        marked = False
+        source_candidates: list[str] = []
+        for root in spans.values():
+            attrs = merge_span_attributes(
+                root.attrs_string,
+                root.attrs_number,
+                root.attrs_bool,
+                root.attributes_extra,
+            )
+            resource_attrs = _parse_json_mapping(getattr(root, "resource_attrs", ""))
+            if is_marked_span_attributes(attrs, resource_attrs):
+                marked = True
+                break
+            source_candidates.extend(_provider_call_ids_from_attrs(attrs))
+        if marked:
+            result[source_id] = True
+        else:
+            deduped = list(dict.fromkeys(source_candidates))
+            candidates_by_source[source_id] = deduped
+            all_candidates.extend(deduped)
+            result[source_id] = False
+    unique_candidates = list(dict.fromkeys(all_candidates))
+    org_id = getattr(project, "organization_id", None)
+    if not unique_candidates or not org_id:
+        return result
+    try:
+        from simulate.models.test_execution import CallExecution
+
+        rows = (
+            CallExecution.objects.filter(
+                test_execution__run_test__organization_id=org_id,
+            )
+            .filter(
+                Q(customer_call_id__in=unique_candidates)
+                | Q(service_provider_call_id__in=unique_candidates)
+            )
+            .values_list("customer_call_id", "service_provider_call_id")
+        )
+        matched_ids: set[str] = set()
+        for customer_call_id, service_provider_call_id in rows:
+            if customer_call_id:
+                matched_ids.add(str(customer_call_id))
+            if service_provider_call_id:
+                matched_ids.add(str(service_provider_call_id))
+    except DatabaseError as exc:
+        logger.warning(
+            "observe_evidence_call_execution_lookup_failed",
+            project_id=str(project.id),
+            error_type=type(exc).__name__,
+        )
+        return result
+    if matched_ids:
+        for source_id, cands in candidates_by_source.items():
+            if any(cid in matched_ids for cid in cands):
+                result[source_id] = True
+    return result

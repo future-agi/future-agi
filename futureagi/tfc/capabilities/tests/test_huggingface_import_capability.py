@@ -75,11 +75,11 @@ def test_service_entries_keep_existing_fields_and_advertise_nothing_unbuilt(oss_
     assert "metrics_enabled" in data
     assert "coding_agent_attempts_enabled" in data
     assert "voice_provider_import_enabled" in data
-    # Stars, dataset metadata and run sources are reported by the changes that
-    # ship their routes and fields, never before.
+    # Stars and dataset metadata are reported by the changes that ship their
+    # routes and fields, never before. Run sources ship with their report.
     assert "dataset_stars" not in data["features"]
     assert "dataset_metadata" not in data["features"]
-    assert "experiment_run_sources" not in data
+    assert set(data["experiment_run_sources"]) == {"workspace_id", "sources"}
 
 
 @pytest.mark.parametrize("paused", [False, True])

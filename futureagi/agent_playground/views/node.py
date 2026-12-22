@@ -1,6 +1,9 @@
+import uuid
+
 import structlog
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, OperationalError, transaction
+from django.db.models import Prefetch
 from django.utils.decorators import method_decorator
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
@@ -8,6 +11,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
 from agent_playground.models.choices import PortDirection
+from agent_playground.models.edge import Edge
 from agent_playground.models.graph import Graph
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node import Node
@@ -57,11 +61,28 @@ class NodeCrudViewSet(ModelViewSet):
 
     def get_queryset(self):
         return Node.no_workspace_objects.select_related(
+            "graph_version__graph",
             "node_template",
             "ref_graph_version__graph",
             "prompt_template_node__prompt_template",
             "prompt_template_node__prompt_version",
-        ).prefetch_related("ports__ref_port")
+        ).prefetch_related(
+            Prefetch(
+                "ports",
+                queryset=Port.no_workspace_objects.select_related(
+                    "ref_port__node__graph_version__graph",
+                ).prefetch_related(
+                    Prefetch(
+                        "incoming_edges",
+                        queryset=Edge.no_workspace_objects.select_related(
+                            "source_port__node__graph_version__graph",
+                            "source_port__node__ref_graph_version__graph",
+                            "source_port__ref_port__node__graph_version__graph",
+                        ),
+                    )
+                ),
+            )
+        )
 
     def get_serializer_class(self):
         if self.action == "create":
@@ -279,26 +300,40 @@ class NodeCrudViewSet(ModelViewSet):
                 id=node_id, graph_version=version
             )
 
-            # Find all incoming NodeConnections
-            incoming_connections = NodeConnection.no_workspace_objects.filter(
-                graph_version=version, target_node=node
-            ).select_related("source_node")
-
-            result = []
-            for nc in incoming_connections:
-                # Get all output ports from source node
-                output_ports = Port.no_workspace_objects.filter(
-                    node=nc.source_node, direction=PortDirection.OUTPUT
-                ).order_by("display_name")
-
-                result.append(
-                    {
-                        "source_node_id": nc.source_node.id,
-                        "source_node_name": nc.source_node.name,
-                        "node_connection_id": nc.id,
-                        "output_ports": output_ports,
-                    }
+            # Find all incoming NodeConnections and batch-load their output ports
+            # with linked-graph relations so reference checks stay O(1) queries.
+            incoming_connections = list(
+                NodeConnection.no_workspace_objects.filter(
+                    graph_version=version, target_node=node
+                ).select_related("source_node")
+            )
+            source_node_ids = [nc.source_node_id for nc in incoming_connections]
+            ports_by_node: dict[uuid.UUID, list[Port]] = {}
+            if source_node_ids:
+                output_ports = (
+                    Port.no_workspace_objects.filter(
+                        node_id__in=source_node_ids,
+                        direction=PortDirection.OUTPUT,
+                    )
+                    .select_related(
+                        "node__graph_version__graph",
+                        "node__ref_graph_version__graph",
+                        "ref_port__node__graph_version__graph",
+                    )
+                    .order_by("id")
                 )
+                for port in output_ports:
+                    ports_by_node.setdefault(port.node_id, []).append(port)
+
+            result = [
+                {
+                    "source_node_id": nc.source_node.id,
+                    "source_node_name": nc.source_node.name,
+                    "node_connection_id": nc.id,
+                    "output_ports": ports_by_node.get(nc.source_node_id, []),
+                }
+                for nc in incoming_connections
+            ]
 
             serializer = SourceNodeOutputPortsSerializer(result, many=True)
             return self._gm.success_response(serializer.data)

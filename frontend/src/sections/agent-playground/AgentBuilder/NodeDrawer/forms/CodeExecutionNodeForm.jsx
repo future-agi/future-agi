@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Alert,
@@ -28,6 +28,8 @@ import {
 } from "../../../utils/constants";
 import usePartialNodeUpdate from "../../hooks/usePartialNodeUpdate";
 import { useSaveDraftContext } from "../../saveDraftContext";
+import GenerateCodeAction from "./GenerateCodeAction";
+import { isStarterCode } from "./generateCode";
 
 function formatOutput(value) {
   if (typeof value === "string") return value;
@@ -50,15 +52,26 @@ export default function CodeExecutionNodeForm({ nodeId }) {
 
   const {
     currentAgent,
+    ports,
     updateNodeData,
     clearSelectedNode,
     clearValidationErrorNode,
   } = useAgentPlaygroundStoreShallow((state) => ({
     currentAgent: state.currentAgent,
+    ports: state.nodes.find((n) => n.id === nodeId)?.data?.ports,
     updateNodeData: state.updateNodeData,
     clearSelectedNode: state.clearSelectedNode,
     clearValidationErrorNode: state.clearValidationErrorNode,
   }));
+
+  // Custom input ports reach main() keyed by their display name.
+  const inputNames = useMemo(
+    () =>
+      (ports || [])
+        .filter((p) => p.direction === "input")
+        .map((p) => p.display_name),
+    [ports],
+  );
 
   const { partialUpdate, isPending } = usePartialNodeUpdate();
   const { ensureDraft } = useSaveDraftContext();
@@ -66,12 +79,7 @@ export default function CodeExecutionNodeForm({ nodeId }) {
     useTestRunCodeNode();
 
   const handleLanguageChange = (nextLanguage) => {
-    const currentCode = getValues("code") || "";
-    const isStarter =
-      !currentCode.trim() ||
-      Object.values(DEFAULT_CODE_SNIPPETS).some(
-        (snippet) => snippet.trim() === currentCode.trim(),
-      );
+    const isStarter = isStarterCode(getValues("code"));
     setValue("language", nextLanguage, { shouldDirty: true });
     if (isStarter) {
       setValue("code", DEFAULT_CODE_SNIPPETS[nextLanguage] || "", {
@@ -220,28 +228,36 @@ export default function CodeExecutionNodeForm({ nodeId }) {
               name="code"
               control={control}
               render={({ field, fieldState }) => (
-                <TextField
-                  {...field}
-                  fullWidth
-                  multiline
-                  minRows={10}
-                  placeholder={DEFAULT_CODE_SNIPPETS[language]}
-                  error={Boolean(fieldState.error)}
-                  helperText={fieldState.error?.message}
-                  inputProps={{
-                    "aria-label": "Code",
-                    spellCheck: false,
-                  }}
-                  sx={{
-                    "& .MuiInputBase-input": {
-                      fontFamily: "monospace",
-                      typography: "s2",
-                    },
-                    "& .MuiOutlinedInput-root": {
-                      bgcolor: "background.neutral",
-                    },
-                  }}
-                />
+                <GenerateCodeAction
+                  key={nodeId}
+                  getCode={() => getValues("code")}
+                  onChange={field.onChange}
+                  language={language}
+                  inputNames={inputNames}
+                >
+                  <TextField
+                    {...field}
+                    fullWidth
+                    multiline
+                    minRows={10}
+                    placeholder={DEFAULT_CODE_SNIPPETS[language]}
+                    error={Boolean(fieldState.error)}
+                    helperText={fieldState.error?.message}
+                    inputProps={{
+                      "aria-label": "Code",
+                      spellCheck: false,
+                    }}
+                    sx={{
+                      "& .MuiInputBase-input": {
+                        fontFamily: "monospace",
+                        typography: "s2",
+                      },
+                      "& .MuiOutlinedInput-root": {
+                        bgcolor: "background.neutral",
+                      },
+                    }}
+                  />
+                </GenerateCodeAction>
               )}
             />
           </Stack>

@@ -1,8 +1,39 @@
 import { describe, expect, it } from "vitest";
 import {
   isTraceListProjectReady,
+  resolveEffectiveProjectSource,
   resolveTraceListSources,
 } from "../projectSourceMode";
+
+describe("resolveEffectiveProjectSource", () => {
+  it("routes SDK-instrumented voice projects with has_voice_calls=true to simulator mode", () => {
+    expect(
+      resolveEffectiveProjectSource({
+        source: "prototype",
+        has_voice_calls: true,
+      }),
+    ).toBe("simulator");
+    expect(
+      resolveEffectiveProjectSource({
+        source: "observe",
+        has_voice_calls: true,
+      }),
+    ).toBe("simulator");
+  });
+
+  it("keeps non-voice SDK projects on their raw source", () => {
+    expect(
+      resolveEffectiveProjectSource({
+        source: "prototype",
+        has_voice_calls: false,
+      }),
+    ).toBe("prototype");
+    expect(resolveEffectiveProjectSource({ source: "observe" })).toBe(
+      "observe",
+    );
+    expect(resolveEffectiveProjectSource(undefined)).toBeUndefined();
+  });
+});
 
 describe("isTraceListProjectReady", () => {
   it.each(["prototype", "observe", "demo", "future-direct-write"])(
@@ -71,6 +102,42 @@ describe("resolveTraceListSources", () => {
         rememberedSource: "simulator",
       }),
     ).toEqual({ confirmedSource: "observe", requestSource: "observe" });
+  });
+
+  it("confirms simulator voice mode for SDK-instrumented projects with has_voice_calls=true", () => {
+    const sources = resolveTraceListSources({
+      ...loading,
+      projectDetail: { source: "prototype", has_voice_calls: true },
+      isSuccess: true,
+    });
+    expect(sources).toEqual({
+      confirmedSource: "simulator",
+      requestSource: "simulator",
+    });
+    expect(
+      isTraceListProjectReady({
+        projectId: "project-1",
+        projectSource: sources.confirmedSource,
+      }),
+    ).toBe(false);
+  });
+
+  it("keeps Trace/Span lists active for mixed projects where backend returns has_voice_calls=false", () => {
+    const sources = resolveTraceListSources({
+      ...loading,
+      projectDetail: { source: "observe", has_voice_calls: false },
+      isSuccess: true,
+    });
+    expect(sources).toEqual({
+      confirmedSource: "observe",
+      requestSource: "observe",
+    });
+    expect(
+      isTraceListProjectReady({
+        projectId: "project-1",
+        projectSource: sources.confirmedSource,
+      }),
+    ).toBe(true);
   });
 
   it("never confirms from placeholder data", () => {

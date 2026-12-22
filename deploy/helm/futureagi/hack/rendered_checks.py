@@ -893,7 +893,7 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
     job_hooks = [
         d["metadata"].get("annotations", {}).get("helm.sh/hook", "")
         for d in docs
-        if d["kind"] == "Job"
+        if d["kind"] == "Job" and component(d) == "bootstrap"
     ]
     post_install = any("post-install" in hook for hook in job_hooks)
 

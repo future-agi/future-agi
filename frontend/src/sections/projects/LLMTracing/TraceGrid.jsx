@@ -108,6 +108,14 @@ import SkillFilterPausedState from "./SkillFilterPausedState";
 import { TraceTemplateCell } from "./TraceCustomDisplaySection";
 import { SKILLS_COLUMN_ID, SKILL_AGENT_COLUMN_ID } from "./defaultColumns";
 import {
+  setTopicFilterMeta,
+  topicParamOf,
+} from "src/sections/topics/explore/topicFilterStore";
+import {
+  loadPageTopics,
+  topicColumnDef,
+} from "src/sections/topics/explore/observe/topicColumnDef";
+import {
   skillsColumnDef,
   SkillAgentCell,
   TracePageSkillsProbe,
@@ -399,9 +407,13 @@ const loadTraceObservePage = (params, signal) =>
   readQuery(endpoints.project.getTracesForObserveProject(), {
     params,
     signal,
-  }).then((response) =>
-    parseAxiosResult(response, parseTraceObserveListResponse),
-  );
+  }).then((response) => {
+    // A list narrowed to a topic: the server names the topic back beside
+    // the typed page, for the bar above the list.
+    if (params.topic)
+      setTopicFilterMeta("traces", response?.data?.result?.metadata);
+    return parseAxiosResult(response, parseTraceObserveListResponse);
+  });
 
 const TraceGrid = React.forwardRef(
   (
@@ -438,10 +450,48 @@ const TraceGrid = React.forwardRef(
       // (SKILL-TRACES §7.1: the Skills column is shown by default only when
       // the project has loads in the window).
       onSkillLinksExist,
+      // useObserveTopicColumn's answer: whether and how to show the Topic
+      // column (Insights › Topics).
+      topicColumn = null,
     },
     gridRef,
   ) => {
     const theme = useTheme();
+    // The Topic column, after the server's columns where Topics is live; a
+    // page's rows are looked up together, through a ref so the datasource
+    // is not rebuilt when it turns on.
+    const topicColumnRef = useRef(null);
+    useEffect(() => {
+      topicColumnRef.current = projectId ? topicColumn : null;
+    }, [topicColumn, projectId]);
+    const {
+      enabled: topicEnabled,
+      visible: topicVisible,
+      unit: topicUnit,
+      lenses: topicLenses,
+      filterLens: topicFilterLens,
+    } = topicColumn || {};
+    const topicDef = useMemo(
+      () =>
+        topicColumnDef(
+          {
+            enabled: topicEnabled,
+            visible: topicVisible,
+            unit: topicUnit,
+            lenses: topicLenses,
+            filterLens: topicFilterLens,
+          },
+          { projectId, list: "traces" },
+        ),
+      [
+        topicEnabled,
+        topicVisible,
+        topicUnit,
+        topicLenses,
+        topicFilterLens,
+        projectId,
+      ],
+    );
     const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
     const [phoneCardsEnabled, setPhoneCardsEnabled] = useState(true);
     const [loadedRowCount, setLoadedRowCount] = useState(0);
@@ -658,6 +708,15 @@ const TraceGrid = React.forwardRef(
         setContinuationNotice(null);
       }
     }, [continuationNotice, gridRef]);
+    // A list opened from a topic (`topic=<lens>:<id>`): the server narrows
+    // the rows to the topic's traces and names it back. Read from the
+    // address on each render (the grid re-renders through its URL state).
+    const topicParam = projectId
+      ? topicParamOf(globalThis.location?.search)
+      : null;
+    useEffect(() => {
+      setTopicFilterMeta("traces", null);
+    }, [topicParam]);
     const selectionQueryKey = useMemo(
       () =>
         JSON.stringify({
@@ -672,6 +731,7 @@ const TraceGrid = React.forwardRef(
           bookmarkedOnly,
           compareType,
           listSortKey,
+          topic: topicParam,
         }),
       [
         filters,
@@ -685,6 +745,7 @@ const TraceGrid = React.forwardRef(
         bookmarkedOnly,
         compareType,
         listSortKey,
+        topicParam,
       ],
     );
     const filterRequestKey = useMemo(
@@ -989,6 +1050,7 @@ const TraceGrid = React.forwardRef(
                   // traces turned off since this datasource was built.
                   ...listScope.requestParams(Boolean(projectId)),
                   ...(dateInterval && { interval: dateInterval }),
+                  ...(topicParam && { topic: topicParam }),
                 });
 
               const exactPage = await shareInFlightListPage({
@@ -1132,6 +1194,12 @@ const TraceGrid = React.forwardRef(
                 rowData: rows,
                 rowCount: discoveredRowCount,
               });
+              // The page's rows' topics, in one lookup.
+              loadPageTopics(
+                topicColumnRef.current,
+                { projectId, list: "traces" },
+                rows,
+              );
               if (pageNumber === 0 && metadata) {
                 // Older servers omit the project/window probe.
                 const probe =
@@ -1412,6 +1480,7 @@ const TraceGrid = React.forwardRef(
           }
         }
       }
+      if (topicDef) columnDefsResult.push(topicDef);
       return {
         columnDefs: withLeadingColumns(displayColumns(columnDefsResult)),
         bottomRow: [
@@ -1428,6 +1497,7 @@ const TraceGrid = React.forwardRef(
       skillLinksExist,
       isPhone,
       displayTemplate,
+      topicDef,
     ]);
 
     useEffect(() => {
@@ -1543,6 +1613,8 @@ const TraceGrid = React.forwardRef(
         if (RENDERER_CONFIG.tagColumns.includes(event?.column?.getColId()))
           return;
         if (event?.event?.target?.closest?.("[data-skill-agent]")) return;
+        // A topic chip opens its topic, not the trace.
+        if (event?.event?.target?.closest?.("[data-topic-chip]")) return;
         // A Skills chip adds a filter or opens its menu. AG Grid's native
         // click listener runs before React's, so the chip's own
         // stopPropagation cannot keep the trace drawer from opening.
@@ -1974,6 +2046,7 @@ TraceGrid.propTypes = {
   enabled: PropTypes.bool,
   sourceConfirmed: PropTypes.bool,
   showErrors: PropTypes.bool,
+  topicColumn: PropTypes.object,
   bookmarkedOnly: PropTypes.bool,
 };
 

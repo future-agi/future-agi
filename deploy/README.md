@@ -125,6 +125,11 @@ COMPOSE="python3 -I deploy/update/production_compose.py docker compose --env-fil
 #    and both the
 #    entrypoint and Django's own startup guard refuse a bare `migrate` without
 #    them.
+#    If PostgreSQL sits behind a transaction-mode PgBouncer pooler, also pass
+#    `-e PG_DIRECT_HOST=<direct-postgres-host> -e PG_DIRECT_PORT=5432` (and
+#    optional `-e PG_MIGRATION_LOCK_TIMEOUT_MS=20000`) so migrations connect
+#    directly via `default_direct` with a connection-level `lock_timeout`
+#    instead of running through PgBouncer.
 $COMPOSE run --rm \
   -e SERVICE_TYPE=bootstrap \
   -e STARTUP_DB_MUTATION_MODE=operator \
@@ -890,6 +895,39 @@ and `deploy/setup.sh` refuse to restart while it is not loaded. To opt out, set
 `CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed` (once loaded) or
 `unconfined` in `deploy/.env.production`.
 
+The UI (`FRONTEND_PORT`, `3000`) and LLM gateway (`AGENTCC_GATEWAY_PORT`,
+`8090`) now listen on `127.0.0.1` unless `deploy/.env.production` sets
+`FI_UI_BIND` and `FI_GATEWAY_BIND`; releases up to v1.68.0 listened on every
+interface. `./bin/update --production apply --stage` keeps an install that
+listened on every interface as it was (it writes `0.0.0.0` and says so), but
+this manual upgrade and `deploy/setup.sh` do not. The manual upgrade says
+nothing; `deploy/setup.sh`, on an existing file, prints a notice naming
+whichever of the two variables the file leaves unset, and writes neither (set
+it to `127.0.0.1` to keep the default and silence the notice).
+
+- **Not affected:** a TLS proxy on the same host that forwards to
+  `localhost:3000` or `127.0.0.1:3000`, as in the Caddy and nginx examples
+  in "Reverse proxy + TLS" above.
+- **Affected:** a proxy or load balancer on another machine; a proxy in a
+  container that reaches the host's port through the Docker bridge or the
+  host's address; SDKs and other clients that call the gateway on `:8090` from
+  another machine. After the upgrade they get connection refused.
+
+To keep the old behaviour, add these lines to `deploy/.env.production` before
+the `up` below (or run `$COMPOSE up -d --no-build` again after adding them):
+
+```
+FI_UI_BIND=0.0.0.0
+FI_GATEWAY_BIND=0.0.0.0   # only if callers on other machines use :8090
+```
+
+Both ports serve plain HTTP, and `0.0.0.0` publishes them on every interface
+of the host. Docker's published ports bypass host firewalls such as `ufw`, so
+restrict them to the proxy's address with your cloud firewall, security group
+or the `DOCKER-USER` chain, and keep them off the internet (the pre-flight
+checklist below: the frontend is not exposed publicly on port 3000). Leave
+both unset (or `127.0.0.1`) when the proxy runs on the host.
+
 ```bash
 COMPOSE="python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml"
@@ -920,6 +958,13 @@ earlier releases kept in plaintext (API key secrets and monitor delivery URLs),
 and earlier releases cannot read the result. It prints one JSON summary and is
 idempotent, so running it again changes nothing. Before a later rollback, see
 [update/README.md](update/README.md#roll-back).
+
+The step also encrypts gateway webhook headers and signing secrets that earlier
+releases kept only in plaintext. v1.68.0 and earlier read and write only the
+plaintext columns: once this release has created a webhook or changed its
+headers or secret, an earlier release sends that webhook without them. After a
+rollback to such a release, enter the headers and secret of those webhooks
+again.
 
 The step also encrypts Model Hub provider and BYOK credentials that earlier
 releases stored in the reversible legacy encoding, and new and edited

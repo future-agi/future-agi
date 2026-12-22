@@ -121,8 +121,8 @@ func (p *Plugin) collectMetrics(rc *models.RequestContext) map[string]float64 {
 		metrics["error_count"] = 1
 	}
 
-	if rc.Response != nil && rc.Response.Usage != nil {
-		total := rc.Response.Usage.PromptTokens + rc.Response.Usage.CompletionTokens
+	if usage := rc.UsageForAccounting(); usage != nil {
+		total := usage.PromptTokens + usage.CompletionTokens
 		if total > 0 {
 			metrics["tokens_total"] = float64(total)
 		}
@@ -235,7 +235,14 @@ func (p *Plugin) getOrgManager(orgID string, alertCfg *tenant.AlertingConfig) *a
 		if rc == nil {
 			continue
 		}
-		window := parseDuration(rc.Window, time.Minute)
+		state := states[i]
+		i++
+		window, ok := ruleWindow(rc.Window)
+		if !ok {
+			slog.Warn("org alert rule window cannot be used; the rule does not run",
+				"org_id", orgID, "rule", rc.Name, "window", rc.Window, "minimum", alertpkg.MinWindow.String())
+			continue
+		}
 		severity, known := rc.AlertSeverity()
 		if !known {
 			slog.Warn("org alert rule severity not recognised; sent as the default",
@@ -249,8 +256,7 @@ func (p *Plugin) getOrgManager(orgID string, alertCfg *tenant.AlertingConfig) *a
 		rules = append(rules, alertpkg.NewRule(
 			rc.Name, rc.Metric, rc.Condition, rc.Threshold,
 			window, cooldown, rc.Channels,
-		).WithSeverity(severity).WithCooldownState(states[i]).WithFilter(ruleFilter(rc.Filters)))
-		i++
+		).WithSeverity(severity).WithCooldownState(state).WithFilter(ruleFilter(rc.Filters)))
 	}
 
 	mgr := alertpkg.NewManagerWithChannels(rules, channels)
@@ -284,14 +290,13 @@ func (p *Plugin) cooldownStates(orgID string, names []string) []*alertpkg.Cooldo
 	return out
 }
 
-// parseDuration parses a duration string, returning fallback on error.
-func parseDuration(s string, fallback time.Duration) time.Duration {
+// ruleWindow is the window an org rule counts over: one minute when it sets
+// none. ok is false when the rule sets a window that is not a duration or is
+// shorter than alertpkg.MinWindow.
+func ruleWindow(s string) (window time.Duration, ok bool) {
 	if s == "" {
-		return fallback
+		return time.Minute, true
 	}
 	d, err := time.ParseDuration(s)
-	if err != nil {
-		return fallback
-	}
-	return d
+	return d, err == nil && d >= alertpkg.MinWindow
 }

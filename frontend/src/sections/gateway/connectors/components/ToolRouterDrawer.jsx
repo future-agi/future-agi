@@ -22,7 +22,11 @@ import { useMCPTools } from "../../mcp/hooks/useMCPConfig";
 import { classifyToolApproval } from "../../mcp/virtual/approvalPolicy";
 import { useMCPReleaseFeatures } from "../../mcp/hooks/useMCPReleaseFeatures";
 import { GATEWAY_CONFIG_QUERY_KEY } from "../../providers/hooks/gatewayConfigCache";
-import { appToolCount, isConnected, summarizeCatalogCounts } from "../catalog-model";
+import {
+  appToolCount,
+  isConnected,
+  summarizeCatalogCounts,
+} from "../catalog-model";
 import { PARITY_APP_TOOLS as APP_TOOLS } from "../parity-tools-catalog.generated";
 import {
   UNSERVED_REST_TOOL_CONNECTORS,
@@ -129,7 +133,9 @@ export default function ToolRouterDrawer({
   const [copied, setCopied] = useState(false);
 
   const liveToolsQuery = useMCPTools(gatewayId || "default", {
-    enabled: Boolean(open && tab === "virtual-mcp" && connectedServers.length > 0),
+    enabled: Boolean(
+      open && tab === "virtual-mcp" && connectedServers.length > 0,
+    ),
     meta: { errorHandled: true },
   });
 
@@ -142,13 +148,14 @@ export default function ToolRouterDrawer({
         for (const srv of app.servers || []) {
           const sid = srv?.server_id || app.id;
           if (!sid) continue;
-          const srvCount = Array.isArray(srv?.tools) && srv.tools.length > 0
-            ? srv.tools.length
-            : Number.isFinite(srv?.tool_count) && srv.tool_count > 0
-              ? Number(srv.tool_count)
-              : appCount > 0
-                ? appCount
-                : 0;
+          const srvCount =
+            Array.isArray(srv?.tools) && srv.tools.length > 0
+              ? srv.tools.length
+              : Number.isFinite(srv?.tool_count) && srv.tool_count > 0
+                ? Number(srv.tool_count)
+                : appCount > 0
+                  ? appCount
+                  : 0;
           if (srvCount > 0) {
             counts.set(sid, srvCount);
           }
@@ -175,10 +182,7 @@ export default function ToolRouterDrawer({
     return counts;
   }, [apps, liveToolsQuery.data]);
 
-  const bundleSlug = useMemo(
-    () => slugifyBundleName(bundleName),
-    [bundleName],
-  );
+  const bundleSlug = useMemo(() => slugifyBundleName(bundleName), [bundleName]);
 
   const currentSignature = useMemo(
     () =>
@@ -198,7 +202,9 @@ export default function ToolRouterDrawer({
     if (!requireWriteApproval) return null;
     const selectedSet = new Set(selectedApps);
     const trustedSet = new Set(
-      connectedServers.filter((srv) => srv.trustedAnnotations).map((srv) => srv.id),
+      connectedServers
+        .filter((srv) => srv.trustedAnnotations)
+        .map((srv) => srv.id),
     );
     const rawTools = liveToolsQuery.data;
     const toolList = Array.isArray(rawTools)
@@ -226,11 +232,15 @@ export default function ToolRouterDrawer({
         decision,
       });
     }
-    const heldCount = decisions.filter((d) => d.decision.requiresApproval).length;
+    const heldCount = decisions.filter(
+      (d) => d.decision.requiresApproval,
+    ).length;
     const heldUnreviewedReads = decisions.filter(
       (d) => d.decision.kind === "unreviewed-read",
     );
-    const unreviewedSelected = selectedApps.filter((sid) => !trustedSet.has(sid));
+    const unreviewedSelected = selectedApps.filter(
+      (sid) => !trustedSet.has(sid),
+    );
     return {
       decisions,
       heldCount,
@@ -238,7 +248,12 @@ export default function ToolRouterDrawer({
       heldUnreviewedReads,
       unreviewedSelected,
     };
-  }, [requireWriteApproval, selectedApps, connectedServers, liveToolsQuery.data]);
+  }, [
+    requireWriteApproval,
+    selectedApps,
+    connectedServers,
+    liveToolsQuery.data,
+  ]);
 
   const routeResult = useMemo(
     () => routeCatalogTools(query, { topK: 8, readOnlyOnly }),
@@ -329,7 +344,11 @@ export default function ToolRouterDrawer({
   };
 
   const handleCopyConfig = async () => {
-    if (!isSavedCurrent || !savedBundle?.gatewaySynced || virtualServersDisabled) {
+    if (
+      !isSavedCurrent ||
+      !savedBundle?.gatewaySynced ||
+      virtualServersDisabled
+    ) {
       return;
     }
     try {
@@ -344,7 +363,10 @@ export default function ToolRouterDrawer({
   };
 
   const liveCatalogCounts = useMemo(
-    () => (Array.isArray(apps) && apps.length > 0 ? summarizeCatalogCounts(apps) : null),
+    () =>
+      Array.isArray(apps) && apps.length > 0
+        ? summarizeCatalogCounts(apps)
+        : null,
     [apps],
   );
 
@@ -369,7 +391,7 @@ export default function ToolRouterDrawer({
       open={open}
       onClose={onClose}
       returnLabel="Back to Connectors"
-      width={600}
+      width={640}
       title="Dynamic tool router & Virtual MCP"
     >
       <Box
@@ -384,9 +406,8 @@ export default function ToolRouterDrawer({
           value={tab}
           onChange={(_, next) => setTab(next)}
           aria-label="Tool router and Virtual MCP modes"
-          sx={{ borderBottom: 1, borderColor: "divider" }}
         >
-          <Tab value="router" label="Dynamic BM25-IDF router" />
+          <Tab value="router" label="Search router" />
           <Tab value="virtual-mcp" label="Virtual MCP bundle builder" />
         </CustomTabs>
 
@@ -441,7 +462,7 @@ export default function ToolRouterDrawer({
                 <Typography variant="caption" color="text.secondary">
                   Est. context saved
                 </Typography>
-                <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                <Typography typography="m3" fontWeight="fontWeightMedium">
                   ~{routeResult.tokenReductionPct}%
                 </Typography>
               </Box>
@@ -449,7 +470,7 @@ export default function ToolRouterDrawer({
                 <Typography variant="caption" color="text.secondary">
                   Routing latency
                 </Typography>
-                <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                <Typography typography="m3" fontWeight="fontWeightMedium">
                   {routeResult.latencyMs} ms
                 </Typography>
               </Box>
@@ -457,7 +478,7 @@ export default function ToolRouterDrawer({
                 <Typography variant="caption" color="text.secondary">
                   Catalog indexed
                 </Typography>
-                <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                <Typography typography="m3" fontWeight="fontWeightMedium">
                   {routeResult.toolCount.toLocaleString()} tools
                 </Typography>
               </Box>
@@ -468,9 +489,8 @@ export default function ToolRouterDrawer({
             <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
               {routeResult.matches.length === 0 ? (
                 <Alert severity="info">
-                  No matching tools found for this query. Try naming a REST
-                  connector or action such as AWS Lambda, Twilio SMS, Okta
-                  users, or Jira issues.
+                  No matching tools. Try a connector or action, such as AWS
+                  Lambda, Twilio SMS or Jira issues.
                 </Alert>
               ) : (
                 routeResult.matches.map((match) => (
@@ -495,10 +515,12 @@ export default function ToolRouterDrawer({
                         gap: 1,
                       }}
                     >
-                      <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+                      <Typography typography="s1" fontWeight="fontWeightMedium">
                         {match.fullName}
                       </Typography>
-                      <Box sx={{ display: "flex", gap: 0.5, alignItems: "center" }}>
+                      <Box
+                        sx={{ display: "flex", gap: 0.5, alignItems: "center" }}
+                      >
                         <Chip
                           size="small"
                           label={
@@ -544,6 +566,7 @@ export default function ToolRouterDrawer({
                       </Typography>
                       {onSelectApp && (
                         <Button
+                          variant="outlined"
                           size="small"
                           onClick={() => onSelectApp(match.connector)}
                         >
@@ -567,7 +590,7 @@ export default function ToolRouterDrawer({
             />
 
             <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
-              <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+              <Typography typography="s1" fontWeight="fontWeightMedium">
                 Exposure mode
               </Typography>
               <ToggleButtonGroup
@@ -578,7 +601,7 @@ export default function ToolRouterDrawer({
                 aria-label="Virtual MCP exposure mode"
               >
                 <ToggleButton value="router">
-                  Dynamic BM25-IDF router (3 meta-tools)
+                  Search router (3 meta-tools)
                 </ToggleButton>
                 <ToggleButton value="direct">
                   {bundlePlan.directToolsLabel}
@@ -612,7 +635,9 @@ export default function ToolRouterDrawer({
                 sx={{ py: 0.5 }}
               >
                 {bundleApprovalPreview.totalCount > 0 ? (
-                  <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
+                  <Box
+                    sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}
+                  >
                     <Typography variant="caption">
                       {`${bundleApprovalPreview.heldCount} of ${bundleApprovalPreview.totalCount} candidate tools will wait for approval (${bundleMode} mode). Tool hints bypass approval only on servers marked Trusted annotations.`}
                     </Typography>
@@ -638,7 +663,7 @@ export default function ToolRouterDrawer({
             )}
 
             <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
-              <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+              <Typography typography="s1" fontWeight="fontWeightMedium">
                 Bundle connectors ({bundlePlan.connectors.length} selected)
               </Typography>
               <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}>
@@ -693,7 +718,7 @@ export default function ToolRouterDrawer({
                 <Typography variant="caption" color="text.secondary">
                   Est. context saved
                 </Typography>
-                <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                <Typography typography="m3" fontWeight="fontWeightMedium">
                   {bundlePlan.tokenSavingsKnown
                     ? `~${bundlePlan.tokenSavingsLabel}`
                     : bundlePlan.tokenSavingsLabel}
@@ -703,7 +728,7 @@ export default function ToolRouterDrawer({
                 <Typography variant="caption" color="text.secondary">
                   Exposed tools
                 </Typography>
-                <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                <Typography typography="m3" fontWeight="fontWeightMedium">
                   {bundlePlan.connectors.length === 0
                     ? "Select connectors"
                     : bundlePlan.hasDynamicTools && bundlePlan.totalTools === 0
@@ -719,7 +744,7 @@ export default function ToolRouterDrawer({
                 <Typography variant="caption" color="text.secondary">
                   Schema budget
                 </Typography>
-                <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                <Typography typography="m3" fontWeight="fontWeightMedium">
                   {bundlePlan.exposedTokens === null
                     ? "Dynamic"
                     : bundleMode === "direct" && bundlePlan.hasDynamicTools
@@ -736,7 +761,10 @@ export default function ToolRouterDrawer({
             )}
 
             {virtualServersDisabled ? (
-              <Alert severity="warning" data-testid="virtual-mcp-preview-banner">
+              <Alert
+                severity="warning"
+                data-testid="virtual-mcp-preview-banner"
+              >
                 Preview only — Virtual MCP servers are disabled on this
                 deployment, so /mcp/v/{bundlePlan.slug} is not mounted or
                 enforced.

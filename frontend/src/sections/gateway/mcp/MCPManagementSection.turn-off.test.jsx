@@ -642,7 +642,7 @@ describe("tabs while MCP is off for the organization", () => {
     expect(screen.getAllByText(TRY_REASON)).toHaveLength(1);
     expect(screen.queryByText("playground tab")).toBeNull();
     expectSaidOnce();
-    expect(screen.getByText(ORG_OFF_LINE)).toBeInTheDocument();
+    expect(screen.queryByText(ORG_OFF_LINE)).toBeNull();
   });
 
   it.each([
@@ -652,12 +652,9 @@ describe("tabs while MCP is off for the organization", () => {
     setOrgOff();
     mount(`/dashboard/gateway/mcp?tab=${slug}`);
     expect(screen.getByText(`${slug} tab`)).toBeInTheDocument();
-    const title = expectSaidOnce();
-    // The line under it says what adding does, and only that.
-    const line = screen.getByText(ORG_OFF_LINE);
-    expect(
-      title.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    expectSaidOnce();
+    // No per-tab line repeats the banner.
+    expect(screen.queryByText(ORG_OFF_LINE)).toBeNull();
     expect(screen.queryByTestId("mcp-tab-off-notice")).toBeNull();
   });
 
@@ -677,7 +674,7 @@ describe("tabs while MCP is off for the organization", () => {
     expect(screen.getByText("Connect a client")).toBeInTheDocument();
     // Connect keeps its own, different sentence.
     expect(screen.getByText(CONNECT_NOTE)).toBeInTheDocument();
-    expect(screen.getByText(ORG_OFF_LINE)).toBeInTheDocument();
+    expect(screen.queryByText(ORG_OFF_LINE)).toBeNull();
     expectSaidOnce();
     expect(screen.queryByTestId("mcp-tab-off-notice")).toBeNull();
   });

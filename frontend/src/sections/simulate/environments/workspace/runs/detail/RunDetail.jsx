@@ -1511,13 +1511,17 @@ export default function RunDetail({
 
       {liveGroupBar}
 
-      <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+      <Box
+        data-testid="run-detail-scroll"
+        sx={{ flex: 1, minHeight: 0, overflow: "auto" }}
+      >
         {/* The tabs sit close under the header's divider; 16px above them
             read as an empty band. */}
         <Box
           sx={{
             px: 2,
-            pb: 2,
+            // Clear the fixed bottom-right floating assistant and launcher at scroll end.
+            pb: tab === "logs" ? 2 : 16,
             pt: 0.5,
             // Logs scroll inside their list, which takes the height left below the tabs.
             ...(tab === "logs" && {
@@ -1911,6 +1915,7 @@ export default function RunDetail({
         stats={stats}
         blockedReason={ruleBlocked}
         diagnosisOnly={diagnosisOnly}
+        evalsUpdatedAt={identity?.evalsUpdatedAt ?? null}
         onLaunch={() => {
           setDebugging(false);
           setFixTargets(null);

@@ -95,6 +95,10 @@ class AuthToken(BaseModel):
     # A refresh, an SSO/invite sign-in, a support session, and a reset link leave
     # it null. The Omega session exchange enforces recency against this timestamp.
     interactive_auth_at = models.DateTimeField(null=True, blank=True)
+    # The IdP's `amr` for an SSO step-up, passed through to the host assertion
+    # only while `interactive_auth_at` stands (accounts.services.step_up).
+    # Null when none was sent or when a non-SSO step-up replaced it.
+    interactive_amr = models.JSONField(null=True, blank=True)
 
     def __str__(self):
         return f"Auth Token {self.id}"

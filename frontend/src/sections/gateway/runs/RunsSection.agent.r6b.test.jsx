@@ -139,7 +139,7 @@ describe("Agent references on Runs", () => {
       );
       try {
         const region = detail
-          ? await screen.findByRole("list", { name: "Summary" })
+          ? await screen.findByRole("group", { name: "Summary" })
           : narrow
             ? await screen.findByRole("list", { name: "Runs" })
             : await screen.findByTestId("ag-grid");

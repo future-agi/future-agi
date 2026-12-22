@@ -9,13 +9,13 @@ import React, {
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Link from "@mui/material/Link";
 import Popper from "@mui/material/Popper";
 import Typography from "@mui/material/Typography";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { alpha, useTheme } from "@mui/material/styles";
 
 import { RouterLink } from "src/routes/components";
+import { ROW_HEIGHT } from "src/theme/sizes";
 import { paths } from "src/routes/paths";
 
 import { GatewayGrid, GatewayStatusChip } from "../../components/frame";
@@ -55,6 +55,7 @@ import {
   resolveOwnerLabel,
 } from "../connection-scope";
 import { resolveTileOwnership } from "../connector-ownership";
+import { PageLink } from "../../components/frame";
 
 // An app not added yet sorts as available whether its cell shows Connect or
 // Ready to connect.
@@ -254,10 +255,9 @@ AppCell.propTypes = { data: PropTypes.object.isRequired };
 
 function CustomServerLink({ narrow = false }) {
   return (
-    <Link
-      component={RouterLink}
-      href={CUSTOM_SERVER_HREF}
+    <PageLink
       color="text.link"
+      to={CUSTOM_SERVER_HREF}
       data-custom-server
       sx={{
         ...WRAP_TEXT,
@@ -271,7 +271,7 @@ function CustomServerLink({ narrow = false }) {
       }}
     >
       Use a custom MCP server
-    </Link>
+    </PageLink>
   );
 }
 CustomServerLink.propTypes = { narrow: PropTypes.bool };
@@ -502,7 +502,7 @@ function ConnectorCard({
           <Box sx={{ minWidth: 0, flex: 1 }}>
             <Typography
               typography="s1"
-              fontWeight={600}
+              fontWeight="fontWeightMedium"
               color="text.primary"
               noWrap
             >
@@ -590,11 +590,7 @@ function ConnectorCard({
           {description}
         </Typography>
         {data[MATCH_REASON] && (
-          <Typography
-            typography="s3"
-            color="primary.main"
-            sx={{ mt: 0.5, fontWeight: 500 }}
-          >
+          <Typography typography="s3" color="text.secondary" sx={{ mt: 0.5 }}>
             {data[MATCH_REASON]}
           </Typography>
         )}
@@ -633,7 +629,7 @@ function ConnectorCard({
                   <Box sx={{ minWidth: 0, flex: 1 }}>
                     <Typography
                       typography="s3"
-                      fontWeight={600}
+                      fontWeight="fontWeightMedium"
                       color="text.primary"
                       noWrap
                     >
@@ -717,7 +713,7 @@ function ConnectorCard({
           {(connected || isAppConnected(data)) && (
             <Button
               size="small"
-              variant="text"
+              variant="outlined"
               color="inherit"
               component={RouterLink}
               href={`${paths.dashboard.gateway.connectors}?hub=calls&sub=analytics&connector_id=${encodeURIComponent(data.id)}`}
@@ -730,14 +726,14 @@ function ConnectorCard({
                   onOpenUsage(data);
                 }
               }}
-              sx={{ flexShrink: 0, whiteSpace: "nowrap", px: 0.5, minWidth: 0 }}
+              sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
             >
-              Usage &amp; Logs
+              Usage and logs
             </Button>
           )}
           <Button
             size="small"
-            variant={action.text === "Connect" ? "outlined" : "text"}
+            variant="outlined"
             color="primary"
             aria-label={action.label}
             data-app-action
@@ -745,11 +741,6 @@ function ConnectorCard({
               event.stopPropagation();
               onOpen(data);
             }}
-            endIcon={
-              action.text !== "Connect" ? (
-                <GatewayIcon name="arrowRight" size={14} aria-hidden />
-              ) : undefined
-            }
             sx={{
               flexShrink: 0,
               whiteSpace: "nowrap",
@@ -879,10 +870,10 @@ function NarrowAppRow({ data, action, canCustomServer, onOpen }) {
         >
           {held && canCustomServer && <CustomServerLink narrow />}
           <Button
+            variant="outlined"
             data-catalog-app={data.id}
             aria-label={action.label}
             onClick={() => onOpen(data)}
-            endIcon={<GatewayIcon name="arrowRight" size={14} aria-hidden />}
             sx={{
               ...CONTROL,
               ...WRAP_TEXT,
@@ -1006,7 +997,7 @@ function desktopColumns(actions, onOpen) {
       >
         <Button
           size="small"
-          variant={action.text === "Connect" ? "outlined" : "text"}
+          variant="outlined"
           color="primary"
           aria-label={action.label}
           data-app-action
@@ -1448,7 +1439,7 @@ export default function IntegrationsGrid({
     columnDefs,
     defaultColDef: query ? SEARCH_COLUMNS : BROWSE_COLUMNS,
     getRowId: rowId,
-    rowHeight: 56,
+    rowHeight: ROW_HEIGHT.twoLine,
     onRowClicked: openRow,
     rowStyle: ROW_STYLE,
     tooltipShowMode: "whenTruncated",
@@ -1559,7 +1550,11 @@ export default function IntegrationsGrid({
       >
         {featuredRows.length > 0 && (
           <>
-            <Typography component="h2" typography="s1" fontWeight={600}>
+            <Typography
+              component="h2"
+              typography="s1"
+              fontWeight="fontWeightMedium"
+            >
               Featured apps
             </Typography>
             {renderCards(featuredRows)}
@@ -1567,7 +1562,7 @@ export default function IntegrationsGrid({
               <Typography
                 component="h2"
                 typography="s1"
-                fontWeight={600}
+                fontWeight="fontWeightMedium"
                 sx={{ mt: 1 }}
               >
                 All other apps
@@ -1597,7 +1592,7 @@ export default function IntegrationsGrid({
             </Button>
             {remainingCount <= 200 ? (
               <Button
-                variant="text"
+                variant="outlined"
                 size="small"
                 onClick={() => setVisibleCards(remainingRows.length)}
               >
@@ -1605,7 +1600,7 @@ export default function IntegrationsGrid({
               </Button>
             ) : (
               <Button
-                variant="text"
+                variant="outlined"
                 size="small"
                 onClick={() => setVisibleCards((count) => count + 200)}
               >

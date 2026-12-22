@@ -407,7 +407,11 @@ class TestSummary:
                     {"text": "A grew 73% this week.", "category_ids": ["a"]},
                 ],
                 "highlights": [
-                    {"ref": 1, "reason": "r"},
+                    {
+                        "ref": 1,
+                        "reason": "r",
+                        "short_title": "  Offer repeated,  cancel ignored ",
+                    },
                     {"ref": 9, "reason": "bad ref"},
                 ],
             },
@@ -428,6 +432,16 @@ class TestSummary:
         assert out["key_points"][0]["refs"] == [{"ref": 1, "unit_id": "trace-1"}]
         assert out["dropped_points"] == 1
         assert [h["unit_id"] for h in out["highlights"]] == ["trace-1"]
+        # The card title of six words at most, as the design writes one.
+        assert out["highlights"][0]["short_title"] == "Offer repeated, cancel ignored"
+
+    def test_highlight_short_title_is_kept_only_within_six_words(self):
+        assert summary.short_title("Refund claimed, tool declined") == (
+            "Refund claimed, tool declined"
+        )
+        assert summary.short_title("one two three four five six seven") == ""
+        assert summary.short_title(None) == ""
+        assert summary.short_title("   ") == ""
 
     def test_null_or_malformed_category_ids_and_highlights_are_read_as_empty(
         self, monkeypatch
@@ -1119,6 +1133,32 @@ class TestModelCalls:
         asked.clear()
         llm.check_setup()
         assert asked == []
+
+    def test_setup_check_names_the_managed_service_refusal(self, monkeypatch):
+        """A keyless install: the service refuses with NO_ENTERPRISE_LICENSE,
+        which a run reports with its fix and the LICENSE code, not as a run
+        that 'could not be completed'."""
+        from ee.licensing import activation_client
+
+        def refuse():
+            raise activation_client.ManagedServiceError(
+                "NO_ENTERPRISE_LICENSE", "Managed AI requires an Enterprise license"
+            )
+
+        monkeypatch.setattr(activation_client, "get_service_token", refuse)
+        monkeypatch.setattr(llm, "_managed", lambda model: True)
+        with pytest.raises(llm.InsightModelSetupError) as caught:
+            llm.check_setup()
+        assert caught.value.code == llm.LICENSE
+        assert "need an Enterprise license" in str(caught.value)
+        assert "Managed AI requires" not in str(caught.value)
+
+        def unknown():
+            raise activation_client.ManagedServiceError("SOMETHING_NEW", "x")
+
+        monkeypatch.setattr(activation_client, "get_service_token", unknown)
+        with pytest.raises(activation_client.ManagedServiceError):
+            llm.check_setup()
 
     def test_a_transient_failure_still_says_try_again(self, monkeypatch):
         class Busy(Exception):

@@ -101,8 +101,7 @@ class TestCallLlmGatewayStep:
         llm = _make_llm()
         with (
             patch.object(llm, "_requires_managed_transport", return_value=False),
-            patch.object(llm, "_update_token_usage") as tokens,
-            patch.object(llm, "_update_cost") as cost,
+            patch.object(llm, "_record_call") as record,
             patch("agentic_eval.core.llm.llm.litellm.completion") as direct,
         ):
             assert llm.call_llm(PROMPT, provider="openai") == "gateway text"
@@ -110,8 +109,7 @@ class TestCallLlmGatewayStep:
         gateway.client.chat.completions.create.assert_called_once_with(
             model="gpt-4o", messages=PROMPT, temperature=0.7, max_tokens=8100
         )
-        tokens.assert_called_once_with(response)
-        cost.assert_called_once_with(response)
+        record.assert_called_once_with(response)
 
     def test_a_none_content_is_an_empty_string(self, gateway):
         gateway.client = _gateway_answering(_response(None))
@@ -126,15 +124,13 @@ class TestCallLlmGatewayStep:
         llm = _make_llm(is_judge=True)
         with (
             patch.object(llm, "_requires_managed_transport", return_value=False),
-            patch.object(llm, "_update_token_usage") as tokens,
-            patch.object(llm, "_update_cost") as cost,
+            patch.object(llm, "_record_call") as record,
             patch("agentic_eval.core.llm.llm.litellm.completion") as direct,
             pytest.raises(EmptyCompletionError),
         ):
             llm.call_llm(PROMPT, provider="openai")
         direct.assert_not_called()
-        tokens.assert_not_called()
-        cost.assert_not_called()
+        record.assert_not_called()
 
     def test_a_gateway_400_is_a_provider_refusal_and_litellm_is_not_tried(
         self, gateway

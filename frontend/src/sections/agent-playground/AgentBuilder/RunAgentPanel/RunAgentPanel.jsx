@@ -6,7 +6,10 @@ import ErrorState from "src/components/error-state";
 import { isSelectableExecutionNode } from "src/components/AgentGraph/nodeUtils";
 import useResolvedExecution from "../../hooks/useResolvedExecution";
 import { latestStepId } from "../../hooks/useResolvedExecution";
-import { useWorkflowRunStoreShallow } from "../../store";
+import {
+  useAgentPlaygroundStoreShallow,
+  useWorkflowRunStoreShallow,
+} from "../../store";
 import NodeOutputDetail from "./NodeOutputDetail";
 import NodeOutputListView from "./NodeOutputListView";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
@@ -25,6 +28,7 @@ export default function RunAgentPanel({
   const resizeRef = useRef(null);
   const [isResizing, setIsResizing] = useState(false);
   const isRunning = useWorkflowRunStoreShallow((s) => s.isRunning);
+  const currentAgent = useAgentPlaygroundStoreShallow((s) => s.currentAgent);
   const [selectedNodeId, setSelectedNodeId] = useState(null);
   const {
     nodeExecutionId: selectedNodeExecutionId,
@@ -103,7 +107,7 @@ export default function RunAgentPanel({
   ) : (
     <Box sx={{ display: "flex", height: "100%" }}>
       <NodeOutputListView
-        showTitle={false}
+        currentAgent={currentAgent}
         nodes={listNodes}
         selectedNodeId={selectedNodeId}
         onNodeSelect={setSelectedNodeId}
