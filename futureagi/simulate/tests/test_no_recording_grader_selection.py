@@ -203,6 +203,7 @@ def test_standalone_grader_and_completion_skip_recording_configs_when_no_recordi
             "simulate.utils.recording_visibility.run_test_recordings_kept",
             return_value=False,
         ),
+        patch("simulate.temporal.activities.xl.close_old_connections"),
         patch("simulate.temporal.activities.xl._run_single_evaluation") as run_single,
     ):
         _run_evaluations_standalone(call, eval_config_ids=None)
@@ -286,7 +287,7 @@ def test_native_pending_eval_hold_matches_runnable_configs_when_no_recordings(
         status=CallExecution.CallStatus.COMPLETED,
         agent_version=version,
         duration_seconds=30,
-        call_metadata={},
+        call_metadata={"eval_completed": False},
     )
     tpl_rec = _make_template(organization, name="billing-audio-check")
     tpl_txt = _make_template(organization, name="billing-text-check")
