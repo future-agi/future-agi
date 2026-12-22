@@ -347,7 +347,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					sawOutput = true
 				}
 				for _, tc := range c.Delta.ToolCalls {
-					if tc.Function.Name != "" || tc.Function.Arguments != "" {
+					if tc.Function != nil && (tc.Function.Name != "" || tc.Function.Arguments != "") {
 						sawOutput = true
 						break
 					}
