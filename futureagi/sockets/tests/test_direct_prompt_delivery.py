@@ -4,6 +4,7 @@ import asyncio
 import json
 from types import SimpleNamespace
 from unittest.mock import Mock
+from urllib.parse import quote
 from uuid import UUID
 
 import pytest
@@ -16,7 +17,7 @@ from model_hub.utils import async_generate_prompt_runner, async_improve_prompt_r
 from saml2_auth.tests.ws_helpers import WebsocketCommunicator
 from sockets.routing import websocket_urlpatterns
 from tfc.constants.api_calls import APICallStatusChoices
-from tfc.middleware.jwt_auth import JWTAuthMiddleware
+from tfc.middleware.jwt_auth import AUTH_PROTOCOL, JWTAuthMiddleware
 
 
 @pytest.mark.django_db(transaction=True)
@@ -96,7 +97,8 @@ def test_direct_terminal_matches_committed_log(
     async def run():
         socket = WebsocketCommunicator(
             JWTAuthMiddleware(URLRouter(websocket_urlpatterns)),
-            f"/ws/prompt-stream/?workspace_id={workspace.pk}&token={token}",
+            f"/ws/prompt-stream/?workspace_id={workspace.pk}",
+            subprotocols=[AUTH_PROTOCOL, "bearer." + quote(token, safe="")],
         )
         assert (await socket.connect())[0]
         try:
