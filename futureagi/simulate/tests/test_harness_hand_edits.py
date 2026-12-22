@@ -1188,3 +1188,72 @@ def test_a_hand_edit_is_worded_as_the_review_words_its_change(
     review = review.get("result", review)
     [change] = [one for one in review["changes"] if one["id"] == change_id]
     assert edit["summary"] == change["summary"]
+
+
+def test_a_rule_naming_an_unsupported_tool_does_not_block_another_edit(
+    user, workspace, storage, auth_client, settings
+):
+    from simulate.services.harness_tool_reach import tool_status
+
+    settings.HARNESS_ACTORS_ENABLED = True
+    charge = "Never charge_card twice for one order"
+    contract = {
+        **CONTRACT,
+        "tools": [*CONTRACT["tools"], {"name": "charge_card", "description": "Charge"}],
+        "dependencies": [
+            *CONTRACT["dependencies"],
+            {
+                "name": "payments",
+                "reached": {"url": "https://api.payments.example.com"},
+                "used_by": ["charge_card"],
+            },
+        ],
+        "hard_constraints": [*CONTRACT["hard_constraints"], charge],
+    }
+    environment = _built(user, workspace, "he-unsupported", contract=contract)
+    [status] = [
+        one
+        for one in tool_status(_contract(environment))
+        if one["tool"] == "charge_card"
+    ]
+    assert status["status"] == "unsupported"
+
+    _reword_rule(auth_client, environment)
+
+    rules = _contract(environment)["hard_constraints"]
+    assert rules[0] == "Never refund over $100" and charge in rules
+
+
+def test_a_tool_chat_removed_from_the_draft_is_missing_for_a_hand_rule(
+    user, workspace, storage, auth_client
+):
+    environment = _built(user, workspace, "he-chat-removed-tool")
+    contract = _contract(environment)
+    contract["tools"] = [
+        one for one in contract["tools"] if one["name"] != "send_receipt"
+    ]
+    contract["tool_entrypoints"] = [
+        one for one in contract["tool_entrypoints"] if one["tool"] != "send_receipt"
+    ]
+    contract["tool_entrypoint_details"] = []
+    contract["dependencies"] = [{"name": "mailer", "used_by": ["escalate"]}]
+    _publish(environment, storage, NAMES[:2], sequence=10, contract=contract)
+    assert _draft(environment).origin == "chat"
+    assert "send_receipt" in {
+        one["name"] for one in _saved_contract(environment)["tools"]
+    }
+    before = _written(environment)
+
+    refused = _post(
+        auth_client,
+        environment,
+        {"kind": "rule", "op": "add", "text": "Always send_receipt after a refund"},
+    )
+
+    assert refused.status_code == 422, refused.content
+    body = refused.json()
+    assert (body["error"], body["tools"]) == (
+        "rule_names_missing_tool",
+        ["send_receipt"],
+    )
+    assert _written(environment) == before
