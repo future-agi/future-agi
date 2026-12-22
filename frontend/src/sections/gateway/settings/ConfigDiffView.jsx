@@ -8,6 +8,7 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  Skeleton,
   Stack,
   Typography,
 } from "@mui/material";
@@ -155,8 +156,10 @@ function DiffBody({ target, active, diffQuery }) {
   }
   if (diffQuery.isLoading) {
     return (
-      <Stack alignItems="center" sx={{ py: 4 }}>
-        <CircularProgress size={24} />
+      <Stack spacing={1} role="status" aria-label="Loading changes">
+        {[0, 1, 2].map((row) => (
+          <Skeleton key={row} variant="rounded" height={40} />
+        ))}
       </Stack>
     );
   }
@@ -165,7 +168,19 @@ function DiffBody({ target, active, diffQuery }) {
     return (
       <Stack spacing={2}>
         {flip && <ManagedModelsWarning flip={flip} version={target.version} />}
-        <Alert severity="error">
+        <Alert
+          severity="error"
+          action={
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              onClick={() => diffQuery.refetch()}
+            >
+              Try again
+            </Button>
+          }
+        >
           Could not load the changes in v{target.version}. You can still
           activate it.
         </Alert>
@@ -217,6 +232,7 @@ DiffBody.propTypes = {
     isLoading: PropTypes.bool,
     isError: PropTypes.bool,
     data: PropTypes.object,
+    refetch: PropTypes.func,
   }).isRequired,
 };
 

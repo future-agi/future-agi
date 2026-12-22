@@ -29,6 +29,11 @@ const githubState = vi.hoisted(() => ({
   refetch: () => {},
 }));
 const installRequest = vi.hoisted(() => ({ data: null }));
+const availabilityState = vi.hoisted(() => ({
+  data: { readingEnabled: true, githubAppConfigured: true },
+  isPending: false,
+  isError: false,
+}));
 const scanState = vi.hoisted(() => ({
   data: null,
   isError: false,
@@ -52,6 +57,7 @@ vi.mock("src/api/agents/agentConnect", () => ({
   useStartScan: () => ({ mutate: mockStartScan, isPending: false }),
   useAgentScan: () => ({ ...scanState }),
   useConnectAgent: () => ({ mutate: mockConnect, isPending: false }),
+  useConnectAvailability: () => ({ ...availabilityState }),
   useStopReplacedScan: () => mockStopScan,
 }));
 
@@ -1500,5 +1506,69 @@ describe("GitHubConnectFlow", () => {
       subfolder: "agents/support",
       entry: "agents/support/server.py",
     });
+  });
+
+  it("hides Connect GitHub and defaults to public link when no GitHub App is configured", () => {
+    availabilityState.data = {
+      readingEnabled: true,
+      githubAppConfigured: false,
+    };
+    try {
+      renderWithRouter(<GitHubConnectFlow />);
+
+      expect(screen.queryByText("Connect GitHub")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /Install GitHub App/i }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByText(/This installation has no GitHub App configured/i),
+      ).toBeInTheDocument();
+      expect(screen.getByText(/GITHUB_APP_\*/i)).toBeInTheDocument();
+      expect(
+        screen.getByPlaceholderText("https://github.com/owner/repo"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText("Pick from GitHub instead"),
+      ).not.toBeInTheDocument();
+    } finally {
+      availabilityState.data = {
+        readingEnabled: true,
+        githubAppConfigured: true,
+      };
+    }
+  });
+
+  it("renders a widened branch picker with full branch name title in GitHub App mode", () => {
+    const longBranch = "feat/connected-agent-branch-picker-full-name";
+    githubState.data = { id: "conn-1", status: "active", display_name: "acme" };
+    startAt({
+      mode: "app",
+      repository: {
+        id: 1,
+        full_name: "acme/support-agent",
+        default_branch: longBranch,
+      },
+      branch: longBranch,
+    });
+
+    const branchPicker = screen.getByTestId("github-branch-picker");
+    expect(branchPicker).toBeInTheDocument();
+    const selected = within(branchPicker).getByText(longBranch);
+    expect(selected).toHaveAttribute("title", longBranch);
+  });
+
+  it("renders the side-by-side branch field in paste-link mode", () => {
+    const longBranch = "release/2026-12-connected-agent-patch";
+    startAt({
+      mode: "link",
+      link: "acme/support-agent",
+      linkBranch: longBranch,
+    });
+
+    const linkBranchPicker = screen.getByTestId("github-link-branch-picker");
+    expect(linkBranchPicker).toBeInTheDocument();
+    expect(
+      within(linkBranchPicker).getByDisplayValue(longBranch),
+    ).toBeInTheDocument();
   });
 });

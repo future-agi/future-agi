@@ -4,18 +4,12 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { FormProvider, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 
-import {
-  DEFAULT_CODE_SNIPPETS,
-  NODE_TYPES,
-} from "../../../../utils/constants";
+import { DEFAULT_CODE_SNIPPETS, NODE_TYPES } from "../../../../utils/constants";
 import {
   codeExecutionNodeFormSchema,
   getNodeFormSchema,
 } from "../nodeFormSchemas";
-import {
-  getDefaultValues,
-  mapNodeDetailToNodeData,
-} from "../../nodeFormUtils";
+import { getDefaultValues, mapNodeDetailToNodeData } from "../../nodeFormUtils";
 import CodeExecutionNode from "../../../nodes/CodeExecutionNode";
 import CodeExecutionNodeForm from "../CodeExecutionNodeForm";
 
@@ -44,6 +38,10 @@ vi.mock("src/api/agent-playground/agent-playground", () => ({
   }),
 }));
 
+vi.mock("src/api/agent-playground/nodes", () => ({
+  useGenerateNodeCode: () => ({ mutateAsync: vi.fn(), isPending: false }),
+}));
+
 vi.mock("../../../hooks/usePartialNodeUpdate", () => ({
   default: () => ({
     partialUpdate: mockPartialUpdate,
@@ -58,7 +56,13 @@ vi.mock("../../../saveDraftContext", () => ({
 }));
 
 const storeState = {
-  nodes: [{ id: "node-1", type: NODE_TYPES.CODE_EXECUTION, data: { label: "code_step" } }],
+  nodes: [
+    {
+      id: "node-1",
+      type: NODE_TYPES.CODE_EXECUTION,
+      data: { label: "code_step" },
+    },
+  ],
   currentAgent: { id: "graph-1", version_id: "ver-1" },
   updateNodeData: (...args) => mockUpdateNodeData(...args),
   clearSelectedNode: (...args) => mockClearSelectedNode(...args),
@@ -104,9 +108,18 @@ describe("CodeExecutionNode schema and form utils", () => {
         name: "transform_js",
         language: "javascript",
         code: "function main(inputs) { return inputs; }",
-        timeoutSeconds: 60,
+        timeoutSeconds: 45,
       }).success,
     ).toBe(true);
+
+    expect(
+      schema.safeParse({
+        name: "transform_js",
+        language: "javascript",
+        code: "function main(inputs) { return inputs; }",
+        timeoutSeconds: 46,
+      }).success,
+    ).toBe(false);
 
     expect(
       schema.safeParse({
@@ -178,7 +191,7 @@ describe("CodeExecutionNodeForm", () => {
     renderForm({
       name: "code_step",
       language: "python",
-      code: "def main(inputs):\n    return {\"sum\": 2}\n",
+      code: 'def main(inputs):\n    return {"sum": 2}\n',
       timeoutSeconds: 45,
     });
 
@@ -189,7 +202,7 @@ describe("CodeExecutionNodeForm", () => {
         label: "code_step",
         config: {
           language: "python",
-          code: "def main(inputs):\n    return {\"sum\": 2}\n",
+          code: 'def main(inputs):\n    return {"sum": 2}\n',
           timeout_seconds: 45,
         },
       });
@@ -216,7 +229,7 @@ describe("CodeExecutionNodeForm", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Test saved code/i }));
     fireEvent.change(screen.getByLabelText("Sample inputs (JSON)"), {
-      target: { value: "{\"x\": 1}" },
+      target: { value: '{"x": 1}' },
     });
     fireEvent.click(screen.getByRole("button", { name: "Run test" }));
 

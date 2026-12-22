@@ -105,13 +105,13 @@ describe("Runs words (g24c)", () => {
     });
     renderAt("/dashboard/gateway/runs/run-1");
     const summary = within(
-      await screen.findByRole("list", { name: "Summary" }),
+      await screen.findByRole("group", { name: "Summary" }),
     );
-    expect(summary.getByText("Cost").closest("li")).toHaveTextContent("$0.30");
-    expect(summary.getByText("Cost").closest("li").textContent).not.toMatch(
+    expect(summary.getByText("Cost").parentElement).toHaveTextContent("$0.30");
+    expect(summary.getByText("Cost").parentElement.textContent).not.toMatch(
       /0000000/,
     );
-    const duration = summary.getByText("Duration").closest("li").textContent;
+    const duration = summary.getByText("Duration").parentElement.textContent;
     expect(duration).toMatch(/\d+ h \d+ m/);
     expect(duration).not.toMatch(/\d{4,} s|\.\d\d s/);
     const offset = screen.getByText(/^\+\d+ h \d+ m( \d+ s)?$/);

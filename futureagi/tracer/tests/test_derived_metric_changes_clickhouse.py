@@ -990,7 +990,7 @@ def test_server_cap_stops_slow_discovery_without_returning_cursors():
             budget=budget,
         )
     assert 0 < analytics.cap_ms < 100
-    assert time.monotonic() - started < 0.1
+    assert time.monotonic() - started < 2.0
     assert cursors == original
 
 

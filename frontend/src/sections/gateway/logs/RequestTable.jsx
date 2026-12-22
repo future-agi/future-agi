@@ -9,10 +9,11 @@ import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
-import Typography from "@mui/material/Typography";
+import LinearProgress from "@mui/material/LinearProgress";
 import { useTheme } from "@mui/material/styles";
 import { useNavigate } from "react-router-dom";
 import { paths } from "src/routes/paths";
+import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import { TablePaginationCustom } from "src/components/table";
 import Tooltip from "@mui/material/Tooltip";
 import MenuItem from "@mui/material/MenuItem";
@@ -46,7 +47,8 @@ import {
 import { formatMs, statusOf } from "./logStatus";
 import { callEndOf } from "./callEnd";
 import { NO_CHARGE, formatLogCostCell, noChargeComputed } from "./logCost";
-import { providerLabel } from "../utils/providerLabel";
+import { isManagedMode, providerLabel } from "../utils/providerLabel";
+import { providerDisplayName } from "../providers/providerDisplayName";
 import { deniedLayerOf, deniedToolOf, denialReason } from "./enforcement";
 
 // The Logs table: one dense row per request on the Future AGI grid (AG Grid
@@ -207,25 +209,20 @@ function RefusalStatus({ status }) {
       component="span"
       title={title}
       sx={{
-        typography: "s2",
-        lineHeight: "13px",
-        whiteSpace: "normal",
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 0.5,
         minWidth: 0,
-        overflow: "hidden",
-        display: "-webkit-box",
-        WebkitLineClamp: 2,
-        WebkitBoxOrient: "vertical",
+        maxWidth: "100%",
+        typography: "s2",
       }}
     >
-      <Box
-        component="span"
-        sx={{
-          fontWeight: 500,
-          color: status.tone === "error" ? "error.main" : "warning.dark",
-        }}
-      >
-        {status.refusal}
-      </Box>
+      <StatusBadge
+        role={status.tone === "error" ? "danger" : "warning"}
+        label={status.refusal}
+        size="sm"
+        dot={false}
+      />
       {status.code && (
         <>
           {" "}
@@ -353,7 +350,11 @@ const BUILTIN_RENDERERS = {
     return <Text title={model}>{model}</Text>;
   },
   provider: ({ data }) => {
-    const label = providerLabel(data.provider, data.billing_mode);
+    const raw = providerLabel(data.provider, data.billing_mode);
+    const label =
+      raw && !isManagedMode(data.billing_mode)
+        ? providerDisplayName({ name: raw })
+        : raw;
     return <Text title={label || undefined}>{label}</Text>;
   },
   application: ({ data }) => (
@@ -756,6 +757,7 @@ const RequestTable = ({
   if (error && !results) {
     return (
       <GatewayEmptyState
+        variant="error"
         icon="alertCircle"
         title="Request logs could not be loaded"
         description={
@@ -782,19 +784,12 @@ const RequestTable = ({
         flexDirection: "column",
       }}
     >
-      {(isFetching || isPlaceholderData) && (
-        <Typography
-          role="status"
-          typography="s2"
-          color="text.secondary"
-          sx={{ py: 1 }}
-        >
-          Updating requests…
-          {isPlaceholderData
-            ? " Showing previous results until the new query completes."
-            : ""}
-        </Typography>
-      )}
+      {/* Kept in the layout so a refetch does not shift the table. */}
+      <Box sx={{ height: 2, flexShrink: 0 }}>
+        {(isFetching || isPlaceholderData) && (
+          <LinearProgress aria-label="Updating requests" sx={{ height: 2 }} />
+        )}
+      </Box>
       {error && results && (
         <Alert
           severity="warning"
@@ -833,8 +828,8 @@ const RequestTable = ({
           onGridReady={onGridReady}
           onSortChanged={handleSortChanged}
           getMainMenuItems={withoutColumnChooser}
-          rowHeight={32}
-          headerHeight={36}
+          rowHeight={ROW_HEIGHT.default}
+          headerHeight={TABLE_HEADER_HEIGHT.default}
           suppressMovableColumns
           scrollCue
           rowStyle={{ cursor: "pointer" }}

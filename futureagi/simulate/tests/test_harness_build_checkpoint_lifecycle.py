@@ -1861,6 +1861,10 @@ class TestStaleCancelGuardAndSerializeJob:
                 "simulate.services.harness_versioning.read.versioning_flags",
                 return_value={},
             ),
+            patch(
+                "simulate.services.harness_versioning.upgrade_state.backfill_state",
+                return_value={},
+            ),
         ):
             serialized = serialize_job(job)
 

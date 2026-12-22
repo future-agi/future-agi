@@ -11565,9 +11565,58 @@
                 "title": "Secret refs",
                 "type": "object",
                 "additionalProperties": {
-                  "$ref": "#/definitions/SecretReference"
+                  "$ref": "#/definitions/HarnessAgentSecretReference"
                 },
                 "default": {}
+              }
+            }
+          },
+          "HarnessAgentSecretReference": {
+            "required": [
+              "manager",
+              "key",
+              "purpose"
+            ],
+            "type": "object",
+            "properties": {
+              "manager": {
+                "title": "Manager",
+                "type": "string",
+                "enum": [
+                  "platform-vault",
+                  "platform-config",
+                  "harness_environment_file"
+                ]
+              },
+              "key": {
+                "title": "Key",
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              "version": {
+                "anyOf": [
+                  {
+                    "title": "Version",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "purpose": {
+                "title": "Purpose",
+                "type": "string",
+                "enum": [
+                  "target_provider",
+                  "simulator_provider",
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
+                ]
               }
             }
           },
@@ -12061,54 +12110,6 @@
                 "title": "Whole collection",
                 "type": "boolean",
                 "default": false
-              }
-            }
-          },
-          "SecretReference": {
-            "required": [
-              "manager",
-              "key",
-              "purpose"
-            ],
-            "type": "object",
-            "properties": {
-              "manager": {
-                "title": "Manager",
-                "type": "string",
-                "enum": [
-                  "platform-vault",
-                  "platform-config"
-                ]
-              },
-              "key": {
-                "title": "Key",
-                "type": "string",
-                "maxLength": 255,
-                "minLength": 1
-              },
-              "version": {
-                "anyOf": [
-                  {
-                    "title": "Version",
-                    "type": "string",
-                    "maxLength": 255,
-                    "minLength": 1
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "purpose": {
-                "title": "Purpose",
-                "type": "string",
-                "enum": [
-                  "target_provider",
-                  "simulator_provider",
-                  "source_checkout",
-                  "browser_provider",
-                  "target_site_login"
-                ]
               }
             }
           },
@@ -12456,9 +12457,58 @@
                 "title": "Secret refs",
                 "type": "object",
                 "additionalProperties": {
-                  "$ref": "#/definitions/SecretReference"
+                  "$ref": "#/definitions/HarnessAgentSecretReference"
                 },
                 "default": {}
+              }
+            }
+          },
+          "HarnessAgentSecretReference": {
+            "required": [
+              "manager",
+              "key",
+              "purpose"
+            ],
+            "type": "object",
+            "properties": {
+              "manager": {
+                "title": "Manager",
+                "type": "string",
+                "enum": [
+                  "platform-vault",
+                  "platform-config",
+                  "harness_environment_file"
+                ]
+              },
+              "key": {
+                "title": "Key",
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              "version": {
+                "anyOf": [
+                  {
+                    "title": "Version",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "purpose": {
+                "title": "Purpose",
+                "type": "string",
+                "enum": [
+                  "target_provider",
+                  "simulator_provider",
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
+                ]
               }
             }
           },
@@ -12952,54 +13002,6 @@
                 "title": "Whole collection",
                 "type": "boolean",
                 "default": false
-              }
-            }
-          },
-          "SecretReference": {
-            "required": [
-              "manager",
-              "key",
-              "purpose"
-            ],
-            "type": "object",
-            "properties": {
-              "manager": {
-                "title": "Manager",
-                "type": "string",
-                "enum": [
-                  "platform-vault",
-                  "platform-config"
-                ]
-              },
-              "key": {
-                "title": "Key",
-                "type": "string",
-                "maxLength": 255,
-                "minLength": 1
-              },
-              "version": {
-                "anyOf": [
-                  {
-                    "title": "Version",
-                    "type": "string",
-                    "maxLength": 255,
-                    "minLength": 1
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "purpose": {
-                "title": "Purpose",
-                "type": "string",
-                "enum": [
-                  "target_provider",
-                  "simulator_provider",
-                  "source_checkout",
-                  "browser_provider",
-                  "target_site_login"
-                ]
               }
             }
           },

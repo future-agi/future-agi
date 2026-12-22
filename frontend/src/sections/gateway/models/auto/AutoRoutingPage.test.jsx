@@ -100,7 +100,7 @@ describe("auto routing page", () => {
       level: 1,
       name: "Auto routing",
     });
-    expect(window.getComputedStyle(title).fontSize).toBe("0.9375rem");
+    expect(window.getComputedStyle(title).fontSize).toBe("14px");
   });
 
   // The page reads the latest requests (GET /agentcc/request-logs/, within
@@ -171,52 +171,99 @@ describe("auto routing page", () => {
 
   it("shows the selected request outcome and links to that exact request with its historical date", async () => {
     const requestId = "request / with&symbols";
-    open(responses({
-      [endpoints.gateway.requestLogs]: {
-        count: 1,
-        results: [{ ...AUTO_LOGS.results[0], request_id: requestId, status_code: 503, is_error: true }],
-      },
-    }));
-    const candidates = await screen.findByRole("region", { name: "Candidates" });
+    open(
+      responses({
+        [endpoints.gateway.requestLogs]: {
+          count: 1,
+          results: [
+            {
+              ...AUTO_LOGS.results[0],
+              request_id: requestId,
+              status_code: 503,
+              is_error: true,
+            },
+          ],
+        },
+      }),
+    );
+    const candidates = await screen.findByRole("region", {
+      name: "Candidates",
+    });
     expect(candidates).toHaveTextContent("Request error · HTTP 503");
     expect(candidates).not.toHaveTextContent("No error reported");
-    const href = within(candidates).getByRole("link", { name: "Open request in Logs" }).getAttribute("href");
+    const href = within(candidates)
+      .getByRole("link", { name: "Open request in Logs" })
+      .getAttribute("href");
     const target = new globalThis.URL(href, "https://console.example.test");
     expect(target.pathname).toBe("/dashboard/gateway/logs");
     expect(target.searchParams.get("request_id")).toBe(requestId);
-    expect(target.searchParams.get("started_after")).toBe("2026-10-20T00:00:00.000Z");
-    expect(target.searchParams.get("started_before")).toBe("2026-10-21T00:00:00.000Z");
+    expect(target.searchParams.get("started_after")).toBe(
+      "2026-10-20T00:00:00.000Z",
+    );
+    expect(target.searchParams.get("started_before")).toBe(
+      "2026-10-21T00:00:00.000Z",
+    );
     expect(target.searchParams.has("is_error")).toBe(false);
   });
 
   it("can refresh a successful sample and retains it with an honest failed-refresh warning", async () => {
     const r = responses();
     open(r);
-    const candidates = await screen.findByRole("region", { name: "Candidates" });
+    const candidates = await screen.findByRole("region", {
+      name: "Candidates",
+    });
     expect(candidates).toHaveTextContent("HTTP 200 · No error reported");
     expect(screen.getByText(/Updated \d+ (s|min|h) ago/)).toBeInTheDocument();
     expect(screen.getByText(/latest 200 requests only/)).toBeInTheDocument();
-    const before = api.get.mock.calls.filter(([url]) => url === endpoints.gateway.requestLogs).length;
+    const before = api.get.mock.calls.filter(
+      ([url]) => url === endpoints.gateway.requestLogs,
+    ).length;
     r[endpoints.gateway.requestLogs] = new Error("Refresh failed");
-    await userEvent.click(screen.getByRole("button", { name: "Refresh decisions" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Refresh decisions" }),
+    );
     await screen.findByText(/Could not refresh decisions/);
-    expect(api.get.mock.calls.filter(([url]) => url === endpoints.gateway.requestLogs)).toHaveLength(before + 1);
-    expect(screen.getByRole("region", { name: "Candidates" })).toBeInTheDocument();
+    expect(
+      api.get.mock.calls.filter(
+        ([url]) => url === endpoints.gateway.requestLogs,
+      ),
+    ).toHaveLength(before + 1);
+    expect(
+      screen.getByRole("region", { name: "Candidates" }),
+    ).toBeInTheDocument();
     r[endpoints.gateway.requestLogs] = { count: 0, results: [] };
-    await userEvent.click(screen.getByRole("button", { name: "Refresh decisions" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Refresh decisions" }),
+    );
     await screen.findByText("No auto-routed requests yet");
-    expect(screen.queryByText(/Could not refresh decisions/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Could not refresh decisions/),
+    ).not.toBeInTheDocument();
   });
 
   it("does not invent a successful outcome or a request link when neither was reported", async () => {
-    open(responses({
-      [endpoints.gateway.requestLogs]: {
-        count: 1, results: [{ ...AUTO_LOGS.results[0], request_id: "", status_code: null, is_error: false }],
-      },
-    }));
-    const candidates = await screen.findByRole("region", { name: "Candidates" });
+    open(
+      responses({
+        [endpoints.gateway.requestLogs]: {
+          count: 1,
+          results: [
+            {
+              ...AUTO_LOGS.results[0],
+              request_id: "",
+              status_code: null,
+              is_error: false,
+            },
+          ],
+        },
+      }),
+    );
+    const candidates = await screen.findByRole("region", {
+      name: "Candidates",
+    });
     expect(candidates).toHaveTextContent("Outcome not reported");
-    expect(within(candidates).queryByRole("link", { name: "Open request in Logs" })).not.toBeInTheDocument();
+    expect(
+      within(candidates).queryByRole("link", { name: "Open request in Logs" }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows the models auto chose most often", async () => {
@@ -398,7 +445,9 @@ describe("auto routing page", () => {
     expect(
       await screen.findByText("Couldn't load recent auto decisions"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Try again" }),
+    ).toBeInTheDocument();
   });
 
   // Without the managed catalog the candidate field offers only
@@ -414,7 +463,9 @@ describe("auto routing page", () => {
     expect(alert).toHaveTextContent(/your providers' models only/);
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     r[endpoints.gateway.managedModels] = { status: true, result: MANAGED_ON };
-    await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    await userEvent.click(
+      within(alert).getByRole("button", { name: "Try again" }),
+    );
     await waitFor(() =>
       expect(
         screen.queryByText(/Couldn't load the Future AGI catalogue/),
@@ -525,21 +576,22 @@ describe("auto routing page", () => {
     "http://127.0.0.1:8090/v1",
     "http://[::1]:8090/v1",
     "https://YOUR_GATEWAY_URL/v1",
-  ])("builds hosted Auto requests on the marked placeholder, never at %s", async (baseUrl) => {
-    gw.hosted = true;
-    gw.baseUrl = baseUrl;
-    open();
-    const call = (
-      await screen.findByRole("heading", { name: "Call auto" })
-    ).closest("section");
-    expect(call.textContent).toContain(NO_URL_NOTE);
-    const code = call.querySelector("pre")?.textContent || "";
-    expect(code).toContain("https://YOUR_GATEWAY_URL/v1");
-    // No loopback address anywhere in the section, not just in the code.
-    expect(call.textContent).not.toMatch(
-      /localhost|127\.0\.0\.1|\[::1\]/i,
-    );
-  });
+  ])(
+    "builds hosted Auto requests on the marked placeholder, never at %s",
+    async (baseUrl) => {
+      gw.hosted = true;
+      gw.baseUrl = baseUrl;
+      open();
+      const call = (
+        await screen.findByRole("heading", { name: "Call auto" })
+      ).closest("section");
+      expect(call.textContent).toContain(NO_URL_NOTE);
+      const code = call.querySelector("pre")?.textContent || "";
+      expect(code).toContain("https://YOUR_GATEWAY_URL/v1");
+      // No loopback address anywhere in the section, not just in the code.
+      expect(call.textContent).not.toMatch(/localhost|127\.0\.0\.1|\[::1\]/i);
+    },
+  );
 
   it("offers a deployment-mode retry and a request on the marked placeholder while mode is unconfirmed", async () => {
     gw.deploymentModeConfirmed = false;
@@ -554,7 +606,7 @@ describe("auto routing page", () => {
     );
     expect(call.textContent).not.toContain("https://gateway.example.test/v1");
     await userEvent.click(
-      within(call).getByRole("button", { name: "Try deployment mode again" }),
+      within(call).getByRole("button", { name: "Try again" }),
     );
     expect(gw.retryDeploymentMode).toHaveBeenCalledTimes(1);
   });

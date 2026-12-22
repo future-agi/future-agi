@@ -795,7 +795,12 @@ def alerting_settings_error(value, path="alerting", lookups=None):
     A rule or channel stored with enabled false is not checked. Pass one
     ``Lookups`` to every check a save makes.
     """
-    value = _with_entries_turned_on(value, ("rules", "channels"))
+    # Imported here: that module imports this one.
+    from agentcc.services.org_config_secrets import alerting_as_pushed
+
+    # A stored section can hold a channel's URL and headers encrypted: what
+    # the gateway would get is checked, never the ciphertext.
+    value = _with_entries_turned_on(alerting_as_pushed(value), ("rules", "channels"))
     lookups = Lookups() if lookups is None else lookups
     if reason := env_reference_error(value, path):
         return reason
