@@ -319,6 +319,7 @@ describe("useLockPreview", () => {
       environmentVersionId: "e2",
       suiteVersionId: "s3",
       proved: false,
+      referenceStatus: null,
       canLock: true,
       refusal: null,
       train: 14,
@@ -920,12 +921,13 @@ describe("a ready release's lock line", () => {
       }),
     ).toMatchObject({ readyRelease: ready, comparableWithReady: false });
     expect(
-      lockFromApi({ ready_release: ready, comparable_with_ready: true }),
+      lockFromApi({
+        can_lock: false,
+        ready_release: ready,
+        comparable_with_ready: true,
+      }),
     ).toMatchObject({ readyRelease: ready, comparableWithReady: true });
-    expect(lockFromApi({})).toMatchObject({
-      readyRelease: null,
-      comparableWithReady: null,
-    });
+    expect(lockFromApi({})).toBeNull();
   });
 
   it("reads readiness_not_applicable as nothing to check", () => {
