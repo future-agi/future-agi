@@ -2604,6 +2604,52 @@ def org_left_out_of_last_bulk(org_id: object) -> bool:
     return str(org_id) in record.unbuilt
 
 
+CONFIG_LEFT_OUT_OF_SYNC = (
+    "The gateway's last sync left out this organization's active config, so "
+    "the gateway is not running it."
+)
+
+
+def org_config_delivery(org_id: object) -> dict:
+    """Whether the gateway skipped the org's active config, and why.
+
+    The gateway pulls every org's config through the bulk sync, which leaves
+    out an org whose config it cannot build and only logs it
+    (``org_config_bulk_org_skipped``). The Gateway overview reads this to
+    show that to the org.
+
+    ``skipped`` is True when the last bulk sync left the org out, or when the
+    active config fails ``validate_org_config`` (the next sync leaves it
+    out). ``error`` is the validation message, worded from field paths only,
+    or a fixed sentence when only the sync record says so. Never raises: a
+    check that cannot run reports ``skipped`` False, as an unknown sync
+    record does.
+    """
+    error = None
+    try:
+        # Its own savepoint, so a database error here leaves the caller's
+        # transaction usable.
+        with transaction.atomic():
+            config = AgentccOrgConfig.no_workspace_objects.filter(
+                organization_id=org_id, is_active=True, deleted=False
+            ).first()
+            if config is not None:
+                try:
+                    validate_org_config(config)
+                except OrgConfigRejected as e:
+                    error = str(e)
+        if error is None and org_left_out_of_last_bulk(org_id):
+            error = CONFIG_LEFT_OUT_OF_SYNC
+    except Exception as e:  # noqa: BLE001 - documented never to raise
+        logger.warning(
+            "org_config_delivery_check_failed",
+            org_id=str(org_id),
+            **error_log_fields(e),
+        )
+        return {"skipped": False, "error": None}
+    return {"skipped": error is not None, "error": error}
+
+
 def last_bulk_served_sizes(
     *, log_errors: bool = True
 ) -> tuple[frozenset[str], dict[str, int]]:

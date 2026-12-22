@@ -34,6 +34,20 @@ class AgentccEmptyRequestSerializer(EmptyRequestSerializer):
     """No-body AgentCC action request; rejects any submitted body fields."""
 
 
+class GatewayConfigDeliverySerializer(serializers.Serializer):
+    skipped = serializers.BooleanField(
+        help_text=(
+            "Whether the gateway is not running the organization's active "
+            "config: its last sync left it out, or the config fails the "
+            "gateway's contract."
+        )
+    )
+    error = serializers.CharField(
+        allow_null=True,
+        help_text="Why the config was skipped, or null.",
+    )
+
+
 class GatewaySummaryResultSerializer(serializers.Serializer):
     id = serializers.CharField()
     name = serializers.CharField()
@@ -50,6 +64,10 @@ class GatewaySummaryResultSerializer(serializers.Serializer):
     delegated_batch_available = serializers.BooleanField(
         required=False,
         help_text="Whether this console can submit a batch job through the gateway.",
+    )
+    config_delivery = GatewayConfigDeliverySerializer(
+        required=False,
+        help_text="Whether the gateway skipped the organization's active config.",
     )
 
 
