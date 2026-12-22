@@ -274,4 +274,29 @@ describe("fixEndCard", () => {
       "These unsaved changes started from an older version. Discard them on the page, or ask chat to make them again.",
     );
   });
+
+  it("deduplicates duplicate row and area ids by keeping the worst status", () => {
+    const view = readinessView({
+      pairing: { evidence: "pair_certificate" },
+      answer: { kind: "blocked" },
+      selection: { requested: 2 },
+      areas: [
+        { id: "start_and_message", status: "blocked", rows: ["start"] },
+        { id: "start_and_message", status: "supported", rows: ["start"] },
+      ],
+      rows: [
+        { id: "start", status: "supported", measured: true },
+        {
+          id: "start",
+          status: "blocked",
+          measured: true,
+          reason: "No start command",
+          affected: { count: 2 },
+        },
+      ],
+    });
+    expect(view.open).toHaveLength(1);
+    expect(view.open[0].rowId).toBe("start");
+    expect(view.open[0].status).toBe("blocked");
+  });
 });
