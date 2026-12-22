@@ -3,8 +3,10 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -65,6 +67,42 @@ func validateCallerMetadataMap(parsed map[string]json.RawMessage, keys map[strin
 	}
 	return nil
 }
+
+// hideBodyReadAddresses gives every reader of a request body a fixed message
+// for a failed network read. Go's own text names both socket addresses, and
+// handlers put a body's read error into their answer.
+func hideBodyReadAddresses(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Body != nil && r.Body != http.NoBody {
+			r.Body = addressFreeBody{r.Body}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+type addressFreeBody struct{ io.ReadCloser }
+
+func (b addressFreeBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		err = &bodyReadError{cause: err}
+	}
+	return n, err
+}
+
+// bodyReadError keeps its cause for errors.Is and errors.As, so a timeout is
+// still recognized as one, and never prints it.
+type bodyReadError struct{ cause error }
+
+func (e *bodyReadError) Error() string {
+	if common.ReadTimedOut(e.cause) {
+		return "the request body did not arrive in time; send the request again"
+	}
+	return "the connection failed before the whole request body arrived; send the request again"
+}
+
+func (e *bodyReadError) Unwrap() error { return e.cause }
 
 // rejectDisabledCORSPreflight answers browser CORS preflight requests with 403
 // before authentication runs when CORS is disabled, rather than returning 401

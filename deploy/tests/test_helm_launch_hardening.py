@@ -16,7 +16,10 @@ CHART = REPO / "deploy" / "helm" / "futureagi"
 
 # helm template cannot read a generated FI_API_SECRET_PEPPER back, so the
 # chart refuses to render without one ("API key pepper" in the chart README).
-RENDER_ONLY_PEPPER = ["--set-string", "secrets.apiSecretPepper=render-only-test-pepper-never-applied-00"]
+RENDER_ONLY_PEPPER = [
+    "--set-string",
+    "secrets.apiSecretPepper=render-only-test-pepper-never-applied-00",
+]
 
 
 def _render(*args: str) -> list[dict[str, Any]]:
@@ -320,6 +323,107 @@ class HelmLaunchHardeningTests(unittest.TestCase):
         self.assertIn("built-in function evals such as is_json", disabled_branch)
         self.assertIn("codeExecutor.enabled=true", disabled_branch)
         self.assertNotIn("built-in function evals such as is_json", enabled_branch)
+
+    def test_bundled_postgres_sets_idle_in_transaction_session_timeout(self) -> None:
+        docs = _render("-f", str(CHART / "examples" / "bundled.yaml"))
+        pg_sts = _by_kind_and_suffix(docs, "StatefulSet", "-postgres")
+        pg_args = pg_sts["spec"]["template"]["spec"]["containers"][0]["args"]
+        self.assertIn("idle_in_transaction_session_timeout=60s", pg_args)
+
+    def test_dedicated_logs_webhook_off_by_default_and_isolated_when_enabled(
+        self,
+    ) -> None:
+        default_docs = _render("-f", str(CHART / "examples" / "external.yaml"))
+        self.assertFalse(
+            any(
+                d.get("kind") == "Deployment"
+                and d["metadata"]["name"].endswith("-backend-logs-webhook")
+                for d in default_docs
+            )
+        )
+        default_gw_env = _container_env(
+            _by_kind_and_suffix(default_docs, "Deployment", "-agentcc-gateway")
+        )
+        self.assertNotIn("AGENTCC_LOGS_WEBHOOK_URL", default_gw_env)
+
+        enabled_docs = _render(
+            "-f",
+            str(CHART / "examples" / "external.yaml"),
+            "--set",
+            "backend.logsWebhook.enabled=true",
+            "--set",
+            "networkPolicy.enabled=true",
+            "--set",
+            "ingress.enabled=true",
+            "--set",
+            "ingress.app.host=app.example.com",
+            "--set",
+            "ingress.api.host=api.example.com",
+        )
+        lw_deploy = _by_kind_and_suffix(
+            enabled_docs, "Deployment", "-backend-logs-webhook"
+        )
+        lw_env = _container_env(lw_deploy)
+        self.assertEqual(lw_env["SERVICE_TYPE"], "backend-logs-webhook")
+        self.assertNotEqual(lw_env.get("STARTUP_SCHEMA_GUARD_ENABLED"), "true")
+
+        lw_svc = _by_kind_and_suffix(enabled_docs, "Service", "-backend-logs-webhook")
+        self.assertEqual(lw_svc["spec"]["type"], "ClusterIP")
+
+        gw_env = _container_env(
+            _by_kind_and_suffix(enabled_docs, "Deployment", "-agentcc-gateway")
+        )
+        self.assertEqual(
+            gw_env["AGENTCC_LOGS_WEBHOOK_URL"],
+            "http://futureagi-backend-logs-webhook:8000/agentcc/webhook/logs/",
+        )
+
+        ingress = next(
+            d
+            for d in enabled_docs
+            if d.get("kind") == "Ingress" and d["metadata"]["name"] == "futureagi"
+        )
+        api_rule = next(
+            r for r in ingress["spec"]["rules"] if r["host"] == "api.example.com"
+        )
+        webhook_paths = [
+            p
+            for p in api_rule["http"]["paths"]
+            if p["path"] == "/agentcc/webhook/logs/"
+        ]
+        self.assertEqual(len(webhook_paths), 1)
+        self.assertEqual(
+            webhook_paths[0]["backend"]["service"]["name"],
+            "futureagi-backend-logs-webhook",
+        )
+
+        public_np = _by_kind_and_suffix(enabled_docs, "NetworkPolicy", "-public")
+        public_components = public_np["spec"]["podSelector"]["matchExpressions"][0][
+            "values"
+        ]
+        self.assertIn("backend-logs-webhook", public_components)
+
+    def test_gateway_log_drop_grafana_alert_rules(self) -> None:
+        import json
+
+        alert_path = REPO / "deploy" / "grafana" / "alerts" / "gateway-log-drops.json"
+        data = json.loads(alert_path.read_text(encoding="utf-8"))
+        rules = {rule["uid"]: rule for rule in data["rules"]}
+        self.assertEqual(
+            set(rules), {"gateway-log-flusher-drops", "gateway-logspool-drops"}
+        )
+        self.assertIn(
+            "agentcc_log_flusher_dropped_records_total",
+            rules["gateway-log-flusher-drops"]["data"][0]["model"]["expr"],
+        )
+        self.assertIn(
+            "agentcc_logspool_dropped_batches_total",
+            rules["gateway-logspool-drops"]["data"][0]["model"]["expr"],
+        )
+        self.assertEqual(
+            data["notification_policy_route"]["object_matchers"],
+            [["alert_group", "=", "gateway-logs"]],
+        )
 
 
 if __name__ == "__main__":
