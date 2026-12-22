@@ -23,7 +23,7 @@ import {
   GatewayPageFrame,
   GatewayStatusChip,
 } from "../../components/frame";
-import { drawerFieldSx, fieldRowSx } from "../../components/frame/fieldRow";
+import { smallFieldSx, fieldRowSx } from "../../components/frame/fieldRow";
 import StackedRowCards from "../../components/StackedRowCards";
 import StackedCardsSkeleton from "../../components/StackedCardsSkeleton";
 import useCardLayout from "../../components/useCardLayout";
@@ -310,7 +310,7 @@ export default function ModelCatalogPage() {
                   width: "min(360px, calc(100vw - 48px))",
                   display: "flex",
                   flexDirection: "column",
-                  ...drawerFieldSx,
+                  ...smallFieldSx,
                 },
               }}
             >

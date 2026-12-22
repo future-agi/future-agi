@@ -7,7 +7,7 @@ import IconButton from "@mui/material/IconButton";
 import Typography from "@mui/material/Typography";
 
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
-import { drawerFieldSx } from "./fieldRow";
+import { smallFieldSx } from "./fieldRow";
 
 import { GatewayIcon } from "../../shell/gateway-icons";
 
@@ -50,7 +50,7 @@ export default function GatewayDetailDrawer({
           display: "flex",
           flexDirection: "column",
           backgroundColor: "background.paper",
-          ...drawerFieldSx,
+          ...smallFieldSx,
         },
       }}
     >

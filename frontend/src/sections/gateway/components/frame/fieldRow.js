@@ -29,11 +29,11 @@ export const atFieldSx = {
   flexShrink: 0,
 };
 
-// Every field in a gateway drawer is the 28px small box. A small multi-value
+// Every field in a gateway drawer or dialog is the 28px small box. A small multi-value
 // picker (Autocomplete) pads itself to 36px; this brings it to 28 like the
-// text fields and selects beside it. Spread into the drawer paper's sx; the
+// text fields and selects beside it. Spread into the drawer or dialog paper's sx; the
 // extra .MuiAutocomplete-root outranks MUI's own small-size padding rule.
-export const drawerFieldSx = {
+export const smallFieldSx = {
   "& .MuiAutocomplete-root .MuiAutocomplete-inputRoot.MuiInputBase-sizeSmall":
     { py: "2px" },
 };

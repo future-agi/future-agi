@@ -32,7 +32,7 @@ import EmptyState from "src/components/empty-state";
 import StatusBadge from "src/components/status-badge";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
-import { drawerFieldSx } from "../components/frame/fieldRow";
+import { smallFieldSx } from "../components/frame/fieldRow";
 import { CopyButton, Glyph } from "./ui";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { maskSecrets } from "./maskSecrets";
@@ -199,7 +199,7 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated }) => {
             display: "flex",
             flexDirection: "column",
             backgroundColor: "background.paper",
-            ...drawerFieldSx,
+            ...smallFieldSx,
           },
         }}
       >

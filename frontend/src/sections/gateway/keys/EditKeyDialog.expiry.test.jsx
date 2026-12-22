@@ -130,4 +130,24 @@ describe("R3-KEYS-ONBOARDING-08 expiry editing", () => {
     expect(state.mutate.mock.calls[0][0]).toMatchObject({ keyId: "key-b" });
     expect(state.mutate.mock.calls[0][0]).not.toHaveProperty("expires_at");
   });
+
+  it("keeps every field at the 28px small-field height", () => {
+    show();
+    expect(
+      document.querySelector(
+        ".MuiDialog-paper .MuiAutocomplete-inputRoot.MuiInputBase-sizeSmall",
+      ),
+    ).not.toBeNull();
+    // A small picker pads to 36px without the dialog rule. jsdom doesn't rank
+    // rules by specificity, so check the rule is on the page; heights were
+    // measured live.
+    const css = [...document.querySelectorAll("style")]
+      .map((tag) => tag.textContent)
+      .join("");
+    expect(css).toMatch(
+      /\.MuiAutocomplete-root \.MuiAutocomplete-inputRoot\.MuiInputBase-sizeSmall\{padding-top:2px;padding-bottom:2px;\}/,
+    );
+    // The expiry is the gateway date field, now 28px like the rest.
+    expect(css).toMatch(/\.MuiInputBase-root\{height:28px;/);
+  });
 });

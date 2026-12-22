@@ -21,7 +21,7 @@ export { default as InfoHint } from "./InfoHint";
 export {
   fieldRowSx,
   atFieldSx,
-  drawerFieldSx,
+  smallFieldSx,
   FIELD_ROW_KEEP,
   FIELD_LABEL_OFFSET,
   FIELD_HEIGHT,

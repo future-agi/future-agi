@@ -32,7 +32,7 @@ import {
 import { MANAGED_PROVIDER_LABEL } from "../utils/providerLabel";
 import { ERROR_CATEGORIES, categoryLabel } from "./enforcement";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
-import { drawerFieldSx } from "../components/frame/fieldRow";
+import { smallFieldSx } from "../components/frame/fieldRow";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -381,7 +381,7 @@ const FilterPanel = ({
         ...coveredDrawerSx(covered),
         "& .MuiDrawer-paper": {
           width: { xs: "100%", sm: PANEL_WIDTH },
-          ...drawerFieldSx,
+          ...smallFieldSx,
         },
       }}
     >

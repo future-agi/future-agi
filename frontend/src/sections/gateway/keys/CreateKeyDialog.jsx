@@ -25,6 +25,7 @@ import AccessListField from "./AccessListField";
 import AllowedProvidersField from "./AllowedProvidersField";
 import { LABEL_ABOVE_STYLE } from "./labelAbove";
 import { useKeyAccessOptions } from "./useKeyAccessOptions";
+import { smallFieldSx } from "../components/frame/fieldRow";
 
 // Create an API key. The secret comes back once; the page shows it in the
 // one-time reveal (onCreated), never here.
@@ -225,7 +226,7 @@ const CreateKeyDialog = ({
       onClose={creating ? undefined : handleClose}
       disableEscapeKeyDown={creating}
       maxWidth={false}
-      PaperProps={{ sx: { maxWidth: 720 } }}
+      PaperProps={{ sx: { maxWidth: 720, ...smallFieldSx } }}
       fullWidth
     >
       <DialogTitle>Create API key</DialogTitle>

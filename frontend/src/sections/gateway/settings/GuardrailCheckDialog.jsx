@@ -45,6 +45,7 @@ import {
   parseTopicList,
   topicListToText,
 } from "../guardrails/catalog/form-model";
+import { smallFieldSx } from "../components/frame/fieldRow";
 
 const CREDENTIAL_MASK = "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022";
 const CREDENTIAL_KEYS = PROVIDER_CREDENTIAL_KEYS;
@@ -703,7 +704,7 @@ const GuardrailCheckDialog = ({
       open={open}
       onClose={onClose}
       maxWidth={false}
-      PaperProps={{ sx: { maxWidth: 720 } }}
+      PaperProps={{ sx: { maxWidth: 720, ...smallFieldSx } }}
       fullWidth
     >
       <DialogTitle>
