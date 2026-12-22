@@ -1,17 +1,16 @@
 """Create the agentcc_request_attempt table for log-entry-v2 upstream attempts.
 
 ``agentcc_request_attempt`` is a new, empty table referencing
-``agentcc_request_log`` with ``ON DELETE SET NULL`` so attempt rows can be
-retained or purged independently of request logs. No existing rows are
-rewritten.
+``agentcc_request_log`` with ``db_constraint=False`` and ``ON DELETE SET NULL``
+so creating the table takes no ``SHARE ROW EXCLUSIVE`` lock on the high-volume
+``agentcc_request_log`` table and attempt rows can be retained or purged
+independently of request logs. No existing rows are rewritten.
 
 Reversible: the reverse drops ``agentcc_request_attempt``.
 """
 
 import django.db.models.deletion
 from django.db import migrations, models
-
-UPDATE_SCOPE = ("postgres:agentcc_request_log",)
 
 
 class Migration(migrations.Migration):
@@ -137,6 +136,7 @@ class Migration(migrations.Migration):
                     "request_log",
                     models.ForeignKey(
                         blank=True,
+                        db_constraint=False,
                         null=True,
                         on_delete=django.db.models.deletion.SET_NULL,
                         related_name="attempts",

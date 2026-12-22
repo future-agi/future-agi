@@ -44,6 +44,7 @@ class AgentccRequestAttempt(models.Model):
         related_name="attempts",
         null=True,
         blank=True,
+        db_constraint=False,
     )
     request_id = models.CharField(max_length=255)
     # "<request_id>.<index>"
