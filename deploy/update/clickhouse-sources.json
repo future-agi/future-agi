@@ -439,8 +439,8 @@
     },
     {
       "pattern": "futureagi/conftest.py",
-      "reason": "Inspected pytest collection and disposable database fixtures, including the per-xdist-worker test_<name>_gwN ClickHouse databases on the guarded test sidecar, not product startup. Re-pinned after the owned session mode: FI_OWNED_SESSION_TESTS=1 refuses pytest -n, runs the owned-database preflight instead of the ClickHouse schema apply, and skips the legacy MV drop and score tenant column fixtures; without it the five owned session modules are left uncollected. It adds no statement and changes none.",
-      "sha256": "30240c23794243f7de558e0b5c2f47f25960f26810b54319857d9047b6f7c6a3"
+      "reason": "Inspected pytest collection and disposable database fixtures, including the per-xdist-worker test_<name>_gwN ClickHouse databases on the guarded test sidecar, not product startup. Re-pinned after the owned session mode: FI_OWNED_SESSION_TESTS=1 refuses pytest -n, runs the owned-database preflight instead of the ClickHouse schema apply, and skips the legacy MV drop and score tenant column fixtures; without it the five owned session modules are left uncollected. It adds no statement and changes none. Re-pinned again after a session fixture that imports the URL conf before the first test; it has no ClickHouse statement.",
+      "sha256": "1629f46bfb5f5efc9add305e848c7f34e2e95597a26dc827ce0a983e94d33cd6"
     },
     {
       "pattern": "futureagi/tracer/services/clickhouse/v2/test_property_catalog_schema_contract.py",
@@ -511,6 +511,11 @@
       "pattern": "e2e/lib/harness_environment_seed.py",
       "reason": "Inspected E2E seed (re-pinned after pending_check, chat_calls, and opt-in scenarios/batches/runs seed fixtures, which write only Django ORM rows and add no ClickHouse statement; after chat_eval, which writes a live eval config, a user-owned eval template and each chat call's eval result through the ORM, builds the input-missing row with the product's own builder and adds no statement; after an empty chat_calls list is refused, which adds no statement; and after the opt-in suggested_evals option, which only writes a name list into the environment job's payload metadata and adds no statement; and after the pinned, workspace-stored source and the opt-in launch-refused source, which only build the job's source payload and add no ClickHouse statement; and after the opt-in harness_managed_eval option and unconditional runTestId output, which create a user-owned eval template and bind it through _get_or_create_harness_eval_config via Django ORM and add no ClickHouse statement): the literal is the SQLite schema file packed into a fixture world archive, never run against a platform database.",
       "sha256": "24592673f7387ffebacdee43aaf814912514d48ef718ee330bf34d55d02a9a72"
+    },
+    {
+      "pattern": "e2e/flows/live-view/live_view_seed.py",
+      "reason": "Inspected live-view E2E seed (re-pinned after adding human scenario titles for e2e-06 and e2e-16): the CREATE TABLE literal is a synthetic SQLite schema.sql fixture packed into a test world archive; the module writes only Django ORM fixtures and executes no ClickHouse or raw SQL statements.",
+      "sha256": "fbfd8683b89bbdee24e0224dc3943700b2bd7e426917b641244aaa813fe16843"
     },
     {
       "pattern": "e2e/fixtures/skills-r3/support-application/src/ctxhub_support/business.py",

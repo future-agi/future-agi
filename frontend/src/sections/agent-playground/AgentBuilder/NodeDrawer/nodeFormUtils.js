@@ -1,5 +1,11 @@
 import { getRandomId } from "src/utils/getRandomId";
-import { DEFAULT_CODE_SNIPPETS, NODE_TYPES } from "../../utils/constants";
+import {
+  CONDITIONAL_TEMPLATE_FORMAT_VALUES,
+  DEFAULT_CODE_SNIPPETS,
+  DEFAULT_CONDITIONAL_BRANCHES,
+  NODE_TYPES,
+} from "../../utils/constants";
+import { isGenericNodeType } from "../../nodeKit/overrides/names";
 
 /**
  * Normalize responseFormat to always return a string (for dropdown/form use).
@@ -189,10 +195,11 @@ export function getDefaultValues(nodeData) {
     };
   }
 
-  if (nodeData?.type === "eval") {
+  // Generic (template-driven) nodes edit their raw `config`.
+  if (isGenericNodeType(nodeData?.type)) {
     return {
       ...baseValues,
-      evaluators: mergedConfig?.evaluators || [],
+      config: savedConfig && typeof savedConfig === "object" ? savedConfig : {},
     };
   }
 
@@ -220,6 +227,45 @@ export function getDefaultValues(nodeData) {
       language,
       code: mergedConfig?.code ?? DEFAULT_CODE_SNIPPETS[language],
       timeoutSeconds: mergedConfig?.timeout_seconds ?? 30,
+    };
+  }
+
+  if (nodeData?.type === NODE_TYPES.CONDITIONAL) {
+    const rawBranches = Array.isArray(mergedConfig?.branches)
+      ? mergedConfig.branches
+      : [];
+    const branches =
+      rawBranches.length > 0
+        ? rawBranches.map((branch, idx) => ({
+            id: branch.id || (idx === 0 ? "if" : `else_if_${idx}`),
+            label: branch.label ?? (idx === 0 ? "If" : `Else if ${idx}`),
+            logical_operator: branch.logical_operator === "or" ? "or" : "and",
+            ...(CONDITIONAL_TEMPLATE_FORMAT_VALUES.includes(
+              branch.template_format,
+            )
+              ? { template_format: branch.template_format }
+              : {}),
+            conditions: Array.isArray(branch.conditions)
+              ? branch.conditions.map((cond) => ({
+                  left: cond?.left ?? "",
+                  operator: cond?.operator || "==",
+                  right: cond?.right ?? "",
+                  ...(CONDITIONAL_TEMPLATE_FORMAT_VALUES.includes(
+                    cond?.template_format,
+                  )
+                    ? { template_format: cond.template_format }
+                    : {}),
+                }))
+              : [],
+          }))
+        : DEFAULT_CONDITIONAL_BRANCHES.map((branch) => ({
+            ...branch,
+            conditions: [...branch.conditions],
+          }));
+
+    return {
+      ...baseValues,
+      branches,
     };
   }
 
@@ -406,7 +452,22 @@ export function mapNodeDetailToNodeData(apiNode, existingNode) {
     };
   }
 
-  // Fallback: merge label, ports, and raw config (e.g. http_request, code_execution)
+  if (
+    nodeType === NODE_TYPES.HTTP_REQUEST ||
+    nodeType === NODE_TYPES.CONDITIONAL
+  ) {
+    return {
+      ...existingNode,
+      data: {
+        ...existingNode?.data,
+        label: apiNode.name || existingNode?.data?.label,
+        ports: apiNode.ports || existingNode?.data?.ports || [],
+        config: apiNode.config ?? existingNode?.data?.config ?? {},
+      },
+    };
+  }
+
+  // Fallback: merge label, ports, and raw config (e.g. code_execution)
   return {
     ...existingNode,
     data: {

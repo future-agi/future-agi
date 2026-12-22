@@ -5,21 +5,20 @@ import {
   Alert,
   Box,
   Button,
-  CircularProgress,
   Divider,
+  Skeleton,
   Stack,
-  ToggleButton,
-  ToggleButtonGroup,
   Typography,
 } from "@mui/material";
 import { useAuthContext } from "src/auth/hooks";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import ConfirmDialog from "../../components/ConfirmDialog";
-import { useToggleGroupKeyboardNav } from "../../components/useToggleGroupKeyboardNav";
+import SegmentedFilter from "../../components/SegmentedFilter";
 import EventTime from "../../components/EventTime";
 import GatewayEmptyState from "../../components/GatewayEmptyState";
 import CopyReferenceButton from "../components/CopyReferenceButton";
+import SectionTitle from "../components/SectionTitle";
 import { consentError, listConsents, revokeConsent } from "./consentApi";
 
 // Scopes are protocol strings; the card names what each one lets a client do.
@@ -43,8 +42,6 @@ function approvedBy(row) {
   if (org) return `Approved in ${org} · `;
   return "Approved ";
 }
-
-const cardButton = { height: 32, borderRadius: "6px" };
 
 export default function MCPClientsTab() {
   const { currentOrganizationId } = useOrganization();
@@ -76,11 +73,6 @@ function ClientGrants({ organizationId, userId, canSeeOrganization }) {
     { value: "self", label: "My connections" },
     { value: "organization", label: "Organization clients" },
   ];
-  const { getItemProps } = useToggleGroupKeyboardNav({
-    values: scopeOptions.map((opt) => opt.value),
-    value: scope,
-    onSelect: selectScope,
-  });
   const queryKey = ["gateway-mcp-consents", organizationId, userId, scope];
   const query = useQuery({
     queryKey,
@@ -116,35 +108,21 @@ function ClientGrants({ organizationId, userId, canSeeOrganization }) {
   }
   return (
     <Stack spacing={2}>
-      <Box>
-        <Typography component="h2" variant="subtitle1" sx={{ fontWeight: 600 }}>
-          MCP clients
-        </Typography>
-        <Typography variant="body2" color="text.secondary">
-          Clients you authorized to use this organization’s gateway. Each
-          connection belongs to the person who approved it.
-        </Typography>
-      </Box>
+      <SectionTitle
+        title="MCP clients"
+        note="Clients you authorized to use this organization’s gateway. Each connection belongs to the person who approved it."
+      />
       {canSeeOrganization && (
-        <ToggleButtonGroup
-          size="small"
-          exclusive
-          value={scope}
-          onChange={(_, value) => {
-            if (value) selectScope(value);
-          }}
-          aria-label="Connections scope"
-        >
-          {scopeOptions.map((opt, index) => (
-            <ToggleButton
-              key={opt.value}
-              value={opt.value}
-              {...getItemProps(opt.value, index)}
-            >
-              {opt.label}
-            </ToggleButton>
-          ))}
-        </ToggleButtonGroup>
+        <Box>
+          <SegmentedFilter
+            options={scopeOptions}
+            value={scope}
+            onChange={(value) => {
+              if (value) selectScope(value);
+            }}
+            aria-label="Connections scope"
+          />
+        </Box>
       )}
       {notice && (
         <Alert severity="success" onClose={() => setNotice("")}>
@@ -153,11 +131,10 @@ function ClientGrants({ organizationId, userId, canSeeOrganization }) {
       )}
       {error && !selected && <Alert severity="error">{error}</Alert>}
       {query.isLoading && (
-        <Stack direction="row" spacing={2}>
-          <CircularProgress size={20} />
-          <Typography role="status" variant="body2">
-            Loading MCP clients…
-          </Typography>
+        <Stack spacing={1.5} role="status" aria-label="Loading MCP clients">
+          {[0, 1].map((key) => (
+            <Skeleton key={key} variant="rounded" height={104} />
+          ))}
         </Stack>
       )}
       {query.isError && (
@@ -204,7 +181,9 @@ function ClientGrants({ organizationId, userId, canSeeOrganization }) {
               spacing={1}
             >
               <Box>
-                <Typography variant="subtitle2">{row.client_name}</Typography>
+                <Typography typography="s1" fontWeight="fontWeightMedium">
+                  {row.client_name}
+                </Typography>
               </Box>
               <Stack direction="row" spacing={0.5} alignItems="center">
                 {row.client_id && (
@@ -212,15 +191,12 @@ function ClientGrants({ organizationId, userId, canSeeOrganization }) {
                     value={row.client_id}
                     variant="outlined"
                     color="inherit"
-                    sx={cardButton}
                   />
                 )}
                 {row.can_revoke && (
                   <Button
                     size="small"
                     variant="outlined"
-                    color="error"
-                    sx={cardButton}
                     onClick={() => {
                       setError("");
                       setSelected(row);
@@ -231,21 +207,20 @@ function ClientGrants({ organizationId, userId, canSeeOrganization }) {
                 )}
               </Stack>
             </Stack>
-            <Typography variant="body2">Resource: {row.resource}</Typography>
-            <Typography variant="body2">
+            <Typography typography="s2">Resource: {row.resource}</Typography>
+            <Typography typography="s2">
               Permissions: {permissionWords(row.scopes)}
             </Typography>
-            <Typography variant="caption" color="text.secondary">
+            <Typography typography="s3" color="text.secondary">
               {approvedBy(row)}
               <EventTime value={row.granted_at} />
             </Typography>
           </Stack>
         ))}
       <Divider />
-      <Typography variant="caption" color="text.secondary">
-        Revoking a connection immediately blocks its refresh tokens. Existing
-        access tokens can remain valid for up to 15 minutes. Other people’s
-        connections are read-only.
+      <Typography typography="s3" color="text.secondary">
+        Revoking blocks refresh tokens at once; access tokens can stay valid for
+        up to 15 minutes. Other people’s connections are read-only.
       </Typography>
       <ConfirmDialog
         open={Boolean(selected)}
@@ -259,6 +234,7 @@ function ClientGrants({ organizationId, userId, canSeeOrganization }) {
           "This stops the client from refreshing access to your account in this organization; existing access tokens expire within 15 minutes."
         }
         confirmLabel="Revoke access"
+        confirmColor="error"
         isLoading={revoking}
         showClose
       />

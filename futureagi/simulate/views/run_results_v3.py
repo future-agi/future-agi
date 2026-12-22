@@ -82,6 +82,7 @@ from simulate.serializers.response.run_test import (
     RunVersionLabelSerializer,
 )
 from simulate.serializers.run_dashboard_v3 import RunDashboardV3Serializer
+from simulate.serializers.run_resume import RunResumeSerializer
 from simulate.serializers.test_execution import CallExecutionDetailSerializer
 from simulate.serializers.trial_pass import TrialPassFieldsSerializer, TrialSerializer
 from simulate.services.browser_surface import build_visual_evidence
@@ -132,10 +133,13 @@ from simulate.services.run_results_v3_page import (
 )
 from simulate.services.run_results_v3_queries import (
     GROUP_FIELDS,
+    TRIAL_SCOPES,
+    RunTrialScope,
     apply_run_call_query,
     build_run_analytics,
     build_run_reliability,
     facet_level_labels,
+    filter_finished_trial_calls,
     run_call_facets,
     run_call_rows_queryset,
     run_calls_queryset,
@@ -154,6 +158,7 @@ from simulate.services.scoring_status import (
 )
 from simulate.services.test_executor import build_eval_configs_map
 from simulate.types import SubGoalVerdict, SubjectKind
+from simulate.utils.csv_export import escape_csv_cell as _escape_csv_cell
 from simulate.utils.recording_visibility import (
     RECORDINGS_KEPT_CONTEXT_KEY,
     call_recording_source,
@@ -226,6 +231,7 @@ class RunCallFiltersSerializer(serializers.Serializer):
             "actor_not",
             "goal_outcome",
             "call_execution_id",
+            "trial_scope",
         }
         unknown = set(value) - allowed
         if unknown:
@@ -256,6 +262,11 @@ class RunCallFiltersSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 "Unsupported goal outcomes: "
                 f"{', '.join(sorted(invalid_goal_outcomes))}."
+            )
+        invalid_trial_scopes = set(value.get("trial_scope", [])) - set(TRIAL_SCOPES)
+        if invalid_trial_scopes:
+            raise serializers.ValidationError(
+                f"Unsupported trial scopes: {', '.join(sorted(invalid_trial_scopes))}."
             )
         for call_id in value.get("call_execution_id", []):
             try:
@@ -428,21 +439,6 @@ class RunFixRunSerializer(serializers.Serializer):
     # The engine's name for the run ("baseline", "c2-target").
     label = serializers.CharField(allow_blank=True)
     source_execution_id = serializers.UUIDField(allow_null=True, required=False)
-
-
-class RunResumeEntrySerializer(serializers.Serializer):
-    at = serializers.DateTimeField()
-    by = serializers.UUIDField(allow_null=True)
-    calls = serializers.IntegerField()
-
-
-class RunResumeSerializer(serializers.Serializer):
-    # True when the run's job stopped or failed with a call left unfinished.
-    resumable = serializers.BooleanField()
-    # Calls that finished and calls that did not; null unless the run can resume.
-    finished = serializers.IntegerField(allow_null=True)
-    unfinished = serializers.IntegerField(allow_null=True)
-    history = RunResumeEntrySerializer(many=True)
 
 
 class RunRegradeEvalChangeSerializer(serializers.Serializer):
@@ -657,6 +653,7 @@ class RunCallSerializer(serializers.Serializer):
     harness_outcome_status = serializers.CharField(allow_null=True)
     source_scenario_key = serializers.CharField(allow_null=True)
     trial_index = serializers.IntegerField(allow_null=True)
+    attempt_number = serializers.IntegerField(default=1)
     outcome = serializers.ChoiceField(choices=list(OUTCOME_LABELS))
     required_evals_failed = serializers.ListField(
         child=serializers.CharField(),
@@ -1343,7 +1340,7 @@ def _execution_payload(
             else connected_calls
         ),
         "seed": str(job.seed) if job is not None else None,
-        "resume": asdict(resume or resume_state(execution)),
+        "resume": asdict(resume or resume_state(execution, job)),
         "summary": summary,
         "fix_run": fix_run,
         "must_pass_failed": must_pass_failures(execution),
@@ -1407,31 +1404,53 @@ def _facet_rows(
     execution: TestExecution,
     call_ids: list[str] | None,
     live_evals: LiveEvals,
+    *,
+    finished_only: bool = False,
 ) -> list[dict[str, Any]]:
-    """The run's call values, narrowed to a hand-off's calls.
+    """The run's call values, narrowed to a hand-off's calls or finished trials.
 
     Cached page rows can lag the calls, so facets scan them unless this
     request already read them.
     """
+    scoped_ids: set[str] | None = (
+        {str(uuid.UUID(call_id)) for call_id in call_ids} if call_ids else None
+    )
+    if finished_only:
+        finished_ids = {
+            str(call_id)
+            for call_id in filter_finished_trial_calls(
+                CallExecution.objects.filter(test_execution=execution)
+            ).values_list("id", flat=True)
+        }
+        scoped_ids = (
+            finished_ids & scoped_ids if scoped_ids is not None else finished_ids
+        )
+        if not scoped_ids:
+            return []
+
     if not calls_page["execution_rows_fresh"]:
         return scan_call_values(
             execution,
             [],
             live_evals=live_evals,
-            call_ids=call_ids or None,
+            call_ids=list(scoped_ids) if scoped_ids is not None else None,
             scoring=False,
         )
     rows = calls_page["execution_rows"]
-    if not call_ids:
+    if scoped_ids is None:
         return rows
-    scoped = {str(uuid.UUID(call_id)) for call_id in call_ids}
-    return [row for row in rows if row["id"] in scoped]
+    return [row for row in rows if row["id"] in scoped_ids]
 
 
 def _facet_calls(
-    execution: TestExecution, call_ids: list[str] | None
+    execution: TestExecution,
+    call_ids: list[str] | None,
+    *,
+    finished_only: bool = False,
 ) -> QuerySet[CallExecution]:
     calls = CallExecution.objects.filter(test_execution=execution)
+    if finished_only:
+        calls = filter_finished_trial_calls(calls)
     return calls.filter(id__in=call_ids) if call_ids else calls
 
 
@@ -1504,16 +1523,24 @@ class RunCallsV3View(APIView):
         # Facets span the whole run so filter options never vanish, except under
         # a hand-off of specific calls, which scopes the counts too. The key carries
         # the grading rules version, so a rules change misses cached facets.
-        call_ids = (query.get("filters") or {}).get("call_execution_id")
-        if not call_ids:
+        filters = query.get("filters") or {}
+        call_ids = filters.get("call_execution_id")
+        finished_only = RunTrialScope.FINISHED in (filters.get("trial_scope") or [])
+        if not call_ids and not finished_only:
             facets_cache_key, facets_timeout = facets_cache_spec(
                 execution,
                 total=calls_page["execution_summary"]["total"],
                 watermark=calls_page.get("watermark"),
             )
         facets = run_call_facets(
-            lambda: _facet_rows(calls_page, execution, call_ids, live_evals),
-            lambda: _facet_calls(execution, call_ids),
+            lambda: _facet_rows(
+                calls_page,
+                execution,
+                call_ids,
+                live_evals,
+                finished_only=finished_only,
+            ),
+            lambda: _facet_calls(execution, call_ids, finished_only=finished_only),
             facets_cache_key,
             timeout=facets_timeout,
         )
@@ -2356,14 +2383,6 @@ class _CsvEcho:
         return value
 
 
-def _escape_csv_cell(value: Any) -> Any:
-    if value is None:
-        return ""
-    if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
-        return f"'{value}"
-    return value
-
-
 _UNSCORED_CELLS = {
     "pending": "Scoring",
     "failed": "Scoring failed",
@@ -2425,6 +2444,7 @@ def _csv_rows(
         "trials_passed",
         "trials_scored",
         "trials_total",
+        "started_at",
         "scenario_details",
         "goal",
         "ideal_outcome",
@@ -2468,6 +2488,7 @@ def _csv_rows(
             # display_name carries the worker, so same-named checks stay distinct.
             sub_goals.append(f"{goal.get('display_name') or goal['name']} ({label})")
         rollup = rollups.get(str(row["id"]))
+        started_at = row.get("started_at")
         yield writer.writerow(
             [
                 _escape_csv_cell(value)
@@ -2479,6 +2500,8 @@ def _csv_rows(
                     rollup["trials_passed"] if rollup else None,
                     rollup["trials_scored"] if rollup else None,
                     rollup["trials_total"] if rollup else None,
+                    # Explicit ISO text; str(datetime) uses a space separator.
+                    started_at.isoformat() if started_at else None,
                     row["scenario_details"],
                     row["goal"],
                     row["ideal_outcome"],

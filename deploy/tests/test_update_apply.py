@@ -116,6 +116,7 @@ class FakeInstallation(Installation):
         self.extra_containers = []
         self.hidden = set()         # references `docker image inspect` cannot find
         self.failures = {}          # compose verb -> exception, or callable run first
+        self.results = {}           # compose verb -> CommandResult (check raises on rc)
         self.up_skip = set()        # services `up` does not recreate
         self.third_party = {"postgres": "postgres:16"}  # services whose image is not a Future AGI one
         self.up_pull_never = False  # what supports_up_pull_never() answers
@@ -202,6 +203,11 @@ class FakeInstallation(Installation):
             if isinstance(failure, BaseException):
                 raise failure
             failure(*args)
+        result = self.results.get(verb)
+        if result is not None:
+            if check and result.returncode != 0:
+                raise InstallError(self.explain_failure(result))
+            return result
         if verb == "pull":
             resolved = self.resolved_images()
             for service in args[1:]:
@@ -991,6 +997,24 @@ class ApplySuccessTests(UpdaterCase):
             ),
             ("receipt", "succeeded"),
             ("clear_journal",),
+            # After the receipt: the harness versions backfill.
+            (
+                "compose",
+                (
+                    "exec",
+                    "-T",
+                    "-e",
+                    "SERVICE_TYPE=bootstrap",
+                    "-e",
+                    "STARTUP_DB_MUTATION_MODE=operator",
+                    "app",
+                    "python",
+                    "manage.py",
+                    "harness_versions_backfill",
+                    "--auto",
+                ),
+                False,
+            ),
         ])
 
     def test_journal_is_on_disk_before_the_env_file_changes(self):
@@ -1146,6 +1170,19 @@ class ApplyModeTests(UpdaterCase):
                 ("pull", "backend", "frontend", "worker"),
                 ("up", "-d", "--no-build", "--wait", "--wait-timeout", "1200"),
                 ("exec", "-T", "backend", "python", "manage.py", "seal_org_api_keys", "--status", "--check"),
+                (
+                    "exec",
+                    "-T",
+                    "-e",
+                    "SERVICE_TYPE=bootstrap",
+                    "-e",
+                    "STARTUP_DB_MUTATION_MODE=operator",
+                    "backend",
+                    "python",
+                    "manage.py",
+                    "harness_versions_backfill",
+                    "--auto",
+                ),
             ],
         )
         self.assertIn(("wait_api",), self.log)
@@ -1185,11 +1222,12 @@ class ApplyModeTests(UpdaterCase):
     def test_standalone_apply_runs_seal_org_api_keys_check_and_fails_closed(self):
         self.apply()
         exec_calls = [c for c in self.compose_calls() if c[0] == "exec"]
-        self.assertEqual(len(exec_calls), 1)
-        self.assertEqual(exec_calls[0][:6], ("exec", "-T", "-w", "/app/backend", "app", "sh"))
-        self.assertIn("seal_org_api_keys --status --check", exec_calls[0][-1])
+        seal_calls = [c for c in exec_calls if "seal_org_api_keys" in " ".join(c)]
+        self.assertEqual(len(seal_calls), 1)
+        self.assertEqual(seal_calls[0][:6], ("exec", "-T", "-w", "/app/backend", "app", "sh"))
+        self.assertIn("seal_org_api_keys --status --check", seal_calls[0][-1])
         self.assertGreater(
-            self.log.index(("compose", exec_calls[0], False)),
+            self.log.index(("compose", seal_calls[0], False)),
             self.log.index(("wait_standalone",)),
         )
 
@@ -1209,8 +1247,78 @@ class ApplyModeTests(UpdaterCase):
         self.build("production")
         staged_by(self)
         self.apply(finishing_plan(self))
-        self.assertNotIn("exec", [c[0] for c in self.compose_calls()])
+        self.assertEqual(
+            [c for c in self.compose_calls() if "seal_org_api_keys" in " ".join(c)],
+            [],
+        )
         self.assertIn("reconcile_oss_upgrade_data --phase post-rollout", self.out.getvalue())
+
+    def seal_check_answers(self, returncode, stderr):
+        self.inst.results["exec"] = CommandResult(
+            ["docker", "compose", "exec"], returncode, "", stderr)
+
+    def test_apply_skips_seal_check_when_the_target_has_no_command(self):
+        # Releases without the command: their startup guard refuses it before
+        # Django looks it up (v1.50.0 to v1.68.0), or Django finds no such command.
+        answers = (
+            "Traceback (most recent call last):\n"
+            '  File "/app/backend/manage.py", line 22, in <module>\n'
+            "RuntimeError: seal_org_api_keys is disabled during mutation-free "
+            "startup. Only ['migrate'] may run in a one-shot SERVICE_TYPE=bootstrap "
+            "process\n",
+            "Unknown command: 'seal_org_api_keys'\n"
+            "Type 'manage.py help' for usage.\n",
+        )
+        for mode in ("standalone", "distributed"):
+            for stderr in answers:
+                with self.subTest(mode=mode, stderr=stderr):
+                    self.build(mode)
+                    self.seal_check_answers(1, stderr)
+                    self.apply()
+                    receipt = self.last_receipt()
+                    self.assertEqual(receipt["status"], "succeeded")
+                    self.assertEqual(
+                        receipt["note"],
+                        f"Skipped the API key sealing check: {TARGET} "
+                        "has no `manage.py seal_org_api_keys --status --check`",
+                    )
+                    self.assertIn(receipt["note"], self.out.getvalue())
+                    seal_execs = [
+                        c for c in self.compose_calls()
+                        if c[0] == "exec" and "seal_org_api_keys" in " ".join(c)
+                    ]
+                    self.assertEqual(len(seal_execs), 1)
+
+    def test_apply_with_a_passing_seal_check_records_no_skip(self):
+        for mode in ("standalone", "distributed"):
+            with self.subTest(mode=mode):
+                self.build(mode)
+                self.seal_check_answers(0, "")
+                self.apply()
+                receipt = self.last_receipt()
+                self.assertEqual(receipt["status"], "succeeded")
+                self.assertNotIn("note", receipt)
+                self.assertNotIn("Skipped the API key", self.out.getvalue())
+
+    def test_apply_fails_closed_when_the_seal_check_command_fails(self):
+        # The command exists and reports unsealed keys, or exec itself fails:
+        # the run stops after the restart, whatever the mode.
+        answers = (
+            "CommandError: OrgApiKey seal/hash check failed (legacy_plaintext=1).",
+            'service "app" is not running',
+        )
+        for mode in ("standalone", "distributed"):
+            for stderr in answers:
+                with self.subTest(mode=mode, stderr=stderr):
+                    self.build(mode)
+                    self.seal_check_answers(1, stderr)
+                    with self.assertRaises(UpdateError) as ctx:
+                        self.apply()
+                    self.assertIn("failed with exit code 1", str(ctx.exception))
+                    self.assertIn(stderr, str(ctx.exception))
+                    receipt = self.last_receipt()
+                    self.assertEqual(receipt["status"], "failed_during_rollout")
+                    self.assertNotIn("note", receipt)
 
     def test_distributed_changes_every_version_key_only(self):
         self.build("distributed")
@@ -4194,7 +4302,7 @@ class StagedUpdateTests(UpdaterCase):
         self.assertEqual({c["component"]: c["current_tags"] for c in receipt["components"]},
                          {"standalone": ["v1.0.0"]})
         # The staged images are on the host with their signed digests: verified again, not pulled again.
-        self.assertEqual([c[0] for c in self.compose_calls()], ["config", "up", "exec"])
+        self.assertEqual([c[0] for c in self.compose_calls()], ["config", "up", "exec", "exec"])
         self.assertEqual([e[1] for e in self.log if e[0] == "env_write"], [{}])
         self.assertNotIn(("env_restore",), self.log)
         self.assertEqual(self.inst.running["app"]["image_id"], id_of("futureagi/standalone", "v1.1.0"))
@@ -6317,7 +6425,7 @@ class Round4PullOnlyWhatIsNeededTests(UpdaterCase):
         self.apply(finishing_plan(self))
         receipt = self.last_receipt()
         self.assertEqual((receipt["status"], receipt["resumes"]), ("succeeded", str(staged)))
-        self.assertEqual([call[0] for call in self.compose_calls()], ["config", "up", "exec"])
+        self.assertEqual([call[0] for call in self.compose_calls()], ["config", "up", "exec", "exec"])
         self.assertEqual(self.inst.running["app"]["image_id"], id_of("futureagi/standalone", TARGET))
         self.assertIn("Already on this host with the expected digest, not pulled: futureagi/standalone:v1.1.0",
                       self.out.getvalue())

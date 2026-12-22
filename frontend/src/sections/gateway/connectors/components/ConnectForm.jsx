@@ -12,7 +12,6 @@ import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import FormLabel from "@mui/material/FormLabel";
-import Link from "@mui/material/Link";
 import Radio from "@mui/material/Radio";
 import RadioGroup from "@mui/material/RadioGroup";
 import Stack from "@mui/material/Stack";
@@ -79,6 +78,7 @@ import {
 import { CONNECTION_SCOPES, defaultConnectionScope } from "../connection-scope";
 import ConnectionScopePicker from "./ConnectionScopePicker";
 import MCPTurnOnNotice from "./MCPTurnOnNotice";
+import { PageLink } from "../../components/frame";
 
 // Whether a credential label already starts with the app's name: "Pinecone
 // API key" for Pinecone, "Mistral API key" for Mistral AI, "Recall MCP API
@@ -295,23 +295,20 @@ function KeyHelp({ id, provider, app }) {
         }}
       >
         {url && (
-          <Link
-            href={url}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label={`${linkLabel} (opens in a new tab)`}
+          <PageLink
             color="text.link"
+            href={url}
+            aria-label={`${linkLabel} (opens in a new tab)`}
             sx={HELP_LINK_SX}
           >
             {linkLabel}
-            <Iconify icon="solar:square-top-down-linear" width={13} />
-          </Link>
+          </PageLink>
         )}
         {echo && !direct && (
           <>
             <Button
               type="button"
-              variant="text"
+              variant="outlined"
               size="small"
               aria-expanded={instructions}
               aria-controls={instructionsId}
@@ -329,8 +326,8 @@ function KeyHelp({ id, provider, app }) {
                 E2E Echo API key
               </Typography>
               <Typography typography="s2" color="text.secondary">
-                Use the test key supplied for this E2E Echo fixture. If it was
-                refused, ask whoever runs the fixture for the current test key.
+                Use the fixture&apos;s test key. If it&apos;s refused, ask the
+                fixture owner for the current one.
               </Typography>
             </Box>
           </>
@@ -979,15 +976,15 @@ export default function ConnectForm({
               data-testid="connect-mode-oauth"
             >
               {isOneClickOAuthProvider(oauthProvider)
-                ? "1-Click OAuth (Recommended)"
-                : "Bring Your Own OAuth App"}
+                ? "1-click OAuth (recommended)"
+                : "Bring your own OAuth app"}
             </ToggleButton>
             <ToggleButton
               value={byoApiKeyProvider.id}
               disabled={lockInputs || Boolean(attempt)}
               data-testid="connect-mode-apikey"
             >
-              API Key / Token
+              API key or token
             </ToggleButton>
           </ToggleButtonGroup>
         </Box>
@@ -1212,11 +1209,7 @@ export default function ConnectForm({
                   </Typography>
                 )}
                 {showIssue && (
-                  <Typography
-                    role="alert"
-                    typography="s2"
-                    color="error.main"
-                  >
+                  <Typography role="alert" typography="s2" color="error.main">
                     {issue}
                   </Typography>
                 )}
@@ -1303,9 +1296,7 @@ export default function ConnectForm({
       {isUnreadyManaged ? (
         <Alert severity="info" data-testid="managed-unavailable-panel">
           {`Future AGI platform-managed credentials for ${app.name} are not configured on this deployment.`}
-          {byoApiKeyProvider
-            ? " Connect using your own API key instead."
-            : ""}
+          {byoApiKeyProvider ? " Connect using your own API key instead." : ""}
         </Alert>
       ) : isManaged ? (
         <Box
@@ -1563,7 +1554,7 @@ export default function ConnectForm({
               ? "Enabling…"
               : turnsOn
                 ? CONNECT_AND_TURN_ON
-                : "Enable Instantly — Managed by Future AGI"
+                : "Enable with managed key"
             : isUnreadyManaged
               ? "Managed key unavailable"
               : signIn
@@ -1585,7 +1576,7 @@ export default function ConnectForm({
         {(isManaged || isUnreadyManaged) && byoApiKeyProvider && (
           <Button
             type="button"
-            variant="text"
+            variant="outlined"
             size="small"
             data-testid="switch-to-byo-api-key"
             disabled={lockInputs || Boolean(attempt)}
@@ -1597,13 +1588,13 @@ export default function ConnectForm({
         {!isManaged && isManagedDualMode && managedProvider && (
           <Button
             type="button"
-            variant="text"
+            variant="outlined"
             size="small"
             data-testid="switch-to-managed-instant"
             disabled={lockInputs || Boolean(attempt)}
             onClick={() => onProvider(managedProvider.id)}
           >
-            Use Instant Managed (no API key)
+            Use managed key
           </Button>
         )}
       </Stack>

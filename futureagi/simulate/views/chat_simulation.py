@@ -255,9 +255,16 @@ class RunTestNameView(APIView):
                     organization_id=str(organization.id),
                     count=count,
                 )
+                # With no workspace selected, an Admin or Owner reads every
+                # workspace of the organization (run_test_workspace_filter).
+                scope = (
+                    "workspace"
+                    if getattr(request, "workspace", None) is not None
+                    else "organization"
+                )
                 return self.gm.bad_request(
                     f"{count} run tests are named '{run_test_name}' in your "
-                    "workspace. Rename one or run it by id."
+                    f"{scope}. Rename one or run it by id."
                 )
             run_test = qs.first()
             if not run_test:
@@ -514,7 +521,7 @@ class TestExecutionChatBatchView(APIView):
                                 prompt=fallback_prompt,
                                 voice_provider="vapi",
                                 voice_name="marissa",
-                                model="gpt-4",
+                                model="gpt-4o",
                                 llm_temperature=0.7,
                                 initial_message="Hi!",
                                 max_call_duration_in_minutes=30,

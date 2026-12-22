@@ -260,6 +260,8 @@ class TestLaunchForExistingCustomer:
         response = _launch()
 
         assert response.status_code == 302
+        assert response["Cache-Control"] == "no-store"
+        assert response["Referrer-Policy"] == "no-referrer"
         location, params = _redirect_params(response)
         assert location.path == "/auth/jwt/login"
         assert urllib.parse.parse_qs(location.query) == {
@@ -291,6 +293,9 @@ class TestLaunchForExistingCustomer:
 @pytest.mark.django_db
 class TestLaunchForNewCustomer:
     def test_customer_without_members_goes_to_sign_up_without_a_token(self):
+        from accounts.services.handoff_exchange import HandoffRefused, redeem
+        from accounts.views import aws_marketplace as views
+
         organization = Organization.objects.create(name="AWS customer, no users")
         _customer(organization)
         tokens_before = AuthToken.objects.count()
@@ -298,22 +303,42 @@ class TestLaunchForNewCustomer:
         response = _launch()
 
         assert response.status_code == 302
+        assert response["Cache-Control"] == "no-store"
+        assert response["Referrer-Policy"] == "no-referrer"
         location, params = _redirect_params(response)
         assert location.path == "/auth/jwt/register"
-        assert params["onboarding_token"][0]
+        code = params["onboarding_token"][0]
+        assert code
+        assert cache.get(f"aws_onboard:{code}") is None
+        payload = redeem(code, views.KIND_AWS_ONBOARDING)
+        raw_token = payload["onboarding_token"]
+        assert raw_token != code
+        assert cache.get(f"aws_onboard:{raw_token}") is not None
+        with pytest.raises(HandoffRefused):
+            redeem(code, views.KIND_AWS_ONBOARDING)
         assert not SESSION_PARAMS & set(params)
         assert "aws_link_code" not in params
         assert AuthToken.objects.count() == tokens_before
 
     def test_customer_without_organization_goes_to_sign_up(self):
+        from accounts.services.handoff_exchange import redeem
+        from accounts.views import aws_marketplace as views
+
         _customer(None)
 
         response = _launch()
 
         assert response.status_code == 302
+        assert response["Cache-Control"] == "no-store"
+        assert response["Referrer-Policy"] == "no-referrer"
         location, params = _redirect_params(response)
         assert location.path == "/auth/jwt/register"
-        assert params["onboarding_token"][0]
+        code = params["onboarding_token"][0]
+        assert code
+        assert cache.get(f"aws_onboard:{code}") is None
+        payload = redeem(code, views.KIND_AWS_ONBOARDING)
+        assert payload["onboarding_token"] != code
+        assert cache.get(f"aws_onboard:{payload['onboarding_token']}") is not None
         assert "aws_link_code" not in params
 
 

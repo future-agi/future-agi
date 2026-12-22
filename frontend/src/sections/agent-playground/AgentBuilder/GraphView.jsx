@@ -12,13 +12,6 @@ import {
   useReactFlow,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import {
-  PromptNode,
-  AgentNode,
-  EvalNode,
-  HttpRequestNode,
-  CodeExecutionNode,
-} from "./nodes";
 import { AnimatedEdge } from "./edges";
 import { enqueueSnackbar } from "notistack";
 import {
@@ -26,7 +19,8 @@ import {
   useAgentPlaygroundStoreShallow,
   useWorkflowRunStoreShallow,
 } from "../store";
-import { NODE_TYPES } from "../utils/constants";
+import { useCanvasNodeTypes } from "../nodeKit/canvasNodeTypes";
+import { connectionPortFields } from "../nodeKit/payloads";
 import { useSaveDraftContext } from "./saveDraftContext";
 import { ConfirmationDialog } from "../components/ConfirmationDialog";
 import { useQueryClient } from "@tanstack/react-query";
@@ -39,14 +33,6 @@ import {
 import useAddNodeOptimistic from "./hooks/useAddNodeOptimistic";
 import useCanEditAgent from "../hooks/useCanEditAgent";
 import logger from "src/utils/logger";
-
-const nodeTypes = {
-  [NODE_TYPES.LLM_PROMPT]: PromptNode,
-  agent: AgentNode,
-  eval: EvalNode,
-  [NODE_TYPES.HTTP_REQUEST]: HttpRequestNode,
-  [NODE_TYPES.CODE_EXECUTION]: CodeExecutionNode,
-};
 
 const edgeTypes = {
   animated: AnimatedEdge,
@@ -64,9 +50,11 @@ const MAX_ZOOM = 2;
 
 // Initial viewport
 const DEFAULT_VIEWPORT = { x: 40, y: 400, zoom: 0.8 };
+// Room under the steps for the run buttons that float above the run panel.
+const RUN_CONTROLS_CLEARANCE = 80;
 
 export default function GraphView() {
-  const { screenToFlowPosition } = useReactFlow();
+  const { screenToFlowPosition, fitView } = useReactFlow();
   const queryClient = useQueryClient();
 
   const {
@@ -88,8 +76,34 @@ export default function GraphView() {
     setIsConnecting: state.setIsConnecting,
     setGraphData: state.setGraphData,
   }));
+  const nodeTypes = useCanvasNodeTypes(nodes);
   const { ensureDraft } = useSaveDraftContext();
   const isRunning = useWorkflowRunStoreShallow((s) => s.isRunning);
+  const showOutput = useWorkflowRunStoreShallow((s) => s.showOutput);
+  const outputPanelHeight = useWorkflowRunStoreShallow(
+    (s) => s.outputPanelHeight,
+  );
+
+  // The run panel and buttons float over the canvas: when the panel opens,
+  // fit the steps into the part of the canvas still visible above them.
+  const panelHeightRef = useRef(outputPanelHeight);
+  panelHeightRef.current = outputPanelHeight;
+  useEffect(() => {
+    if (!showOutput) return undefined;
+    const frame = requestAnimationFrame(() =>
+      fitView({
+        padding: {
+          top: "10%",
+          left: "10%",
+          right: "10%",
+          bottom: `${panelHeightRef.current + RUN_CONTROLS_CLEARANCE}px`,
+        },
+        maxZoom: 1,
+        duration: 200,
+      }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [showOutput, fitView]);
   const { isReadOnly } = useCanEditAgent();
   const isLocked = isRunning || isReadOnly;
 
@@ -334,6 +348,7 @@ export default function GraphView() {
             id: edgeId,
             source_node_id: connection.source,
             target_node_id: connection.target,
+            ...connectionPortFields(connection.sourceHandle),
           },
         });
         // Refetch edge mappings now that the connection exists on the backend

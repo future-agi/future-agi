@@ -265,9 +265,9 @@ export default function CheckField({
               severity="warning"
               data-testid="selfhost-cloud-base-url-warning"
             >
-              This Base URL points to Future AGI Cloud (*.futureagi.com) from a
-              self-hosted installation. Leave Base URL empty to use this
-              platform&apos;s own API.
+              This Base URL points to Future AGI Cloud (*.futureagi.com), not
+              this self-hosted install. Leave it empty to use this
+              platform&apos;s API.
             </Alert>
           )}
         </Stack>

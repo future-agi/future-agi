@@ -73,6 +73,7 @@ interface VersionRow {
 // Whether the default pair can be locked (versions.js::lockFromApi).
 interface LockPreview extends VersionPair {
   proved: boolean;
+  referenceStatus?: string | null;
   canLock: boolean;
   refusal: { code: string; message: string } | null;
   train: number | null;
@@ -110,7 +111,7 @@ interface LockMutation<Variables> {
   ) => void;
 }
 const useLockPreview = useLockPreviewJs as unknown as (envId: string) => {
-  data?: LockPreview;
+  data?: LockPreview | null;
   isError?: boolean;
   isFetching?: boolean;
   refetch?: () => void;
@@ -312,6 +313,11 @@ export default function LockedVersionCard({
             compared.test === compared.readyRelease.test),
       )
     : null;
+  const referenceFailed =
+    !lock.proved &&
+    (lock.referenceStatus === "failed" ||
+      lock.refusal?.code === "lock_reference_failed" ||
+      lock.refusal?.code === "reference_failed");
   const confirmLock = confirm && "lock" in confirm ? confirm : null;
   const confirmUnlock = confirm && "unlock" in confirm ? confirm.unlock : null;
 
@@ -342,6 +348,8 @@ export default function LockedVersionCard({
       <Typography
         sx={{
           typography: "s3",
+          fontFamily: "monospace",
+          fontVariantNumeric: "tabular-nums",
           color: "text.secondary",
           px: 1.5,
           py: 0.75,
@@ -439,12 +447,18 @@ export default function LockedVersionCard({
               sx={{
                 ...cell,
                 textAlign: "right",
-                color: lock.proved ? "status.success.fg" : "text.tertiary",
+                color: lock.proved
+                  ? "status.success.fg"
+                  : referenceFailed
+                    ? "status.danger.fg"
+                    : "text.tertiary",
               }}
             >
               {lock.proved
                 ? LOCK_COPY.reference.passed
-                : LOCK_COPY.reference.unproved}
+                : referenceFailed
+                  ? LOCK_COPY.reference.failed
+                  : LOCK_COPY.reference.unproved}
             </Box>
           </Box>
         </Box>
@@ -500,8 +514,7 @@ export default function LockedVersionCard({
                 <span>
                   <LoadingButton
                     size="small"
-                    variant="contained"
-                    color="primary"
+                    variant="outlined"
                     loading={lockVersion.isPending}
                     loadingPosition="start"
                     disabled={!canEdit || !lock.canLock || actionPending}
@@ -517,7 +530,11 @@ export default function LockedVersionCard({
                     startIcon={
                       <Iconify icon="solar:lock-keyhole-linear" width={13} />
                     }
-                    sx={{ flexShrink: 0 }}
+                    sx={{
+                      color: "text.primary",
+                      borderColor: "divider",
+                      flexShrink: 0,
+                    }}
                   >
                     {LOCK_COPY.lock}
                   </LoadingButton>

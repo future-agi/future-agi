@@ -229,6 +229,10 @@ class EvalTaskUsageLogDetailSerializer(serializers.Serializer):
     results_explanation = JsonValueField(allow_null=True)
     error_message = serializers.CharField(allow_null=True, allow_blank=True)
     input_variables = JsonValueField()
+    # Sent only while EVAL_RAN_ON_LABEL_ENABLED is on.
+    ran_on_label = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
 
 
 class EvalTaskUsageLogSerializer(serializers.Serializer):

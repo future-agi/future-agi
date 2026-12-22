@@ -14,6 +14,7 @@ from model_hub.constants import (
 from model_hub.models.ai_model import AIModel
 from model_hub.models.choices import ModelTypes
 from model_hub.serializers.experiments import _ExtraFieldsMixin
+from model_hub.serializers.manual_dataset import ManualDatasetSchemaRequestSerializer
 from model_hub.serializers.optimize_dataset import (
     OptimizeDatasetKbSerializer,
     OptimizeDatasetSerializer,
@@ -1472,7 +1473,7 @@ class ExtractEntitiesRequestSerializer(
 ):
     column_id = serializers.UUIDField()
     instruction = serializers.CharField()
-    language_model_id = serializers.CharField(required=False, default="gpt-4")
+    language_model_id = serializers.CharField(required=False, default="gpt-4o")
     concurrency = serializers.IntegerField(required=False, default=5)
     new_column_name = serializers.CharField(required=False, allow_blank=True)
 
@@ -3424,6 +3425,12 @@ class LegacyEvalTemplatesRequestSerializer(serializers.Serializer):
 
 class HuggingFaceDatasetConfigRequestSerializer(serializers.Serializer):
     dataset_path = serializers.CharField()
+    revision = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=200,
+        help_text="Hub branch, tag or commit to read; send the resolved commit.",
+    )
 
 
 class HuggingFaceDatasetListRequestSerializer(serializers.Serializer):
@@ -3442,6 +3449,12 @@ class HuggingFaceDatasetCreateRequestSerializer(serializers.Serializer):
     huggingface_dataset_name = serializers.CharField()
     huggingface_dataset_config = serializers.CharField(required=False, allow_blank=True)
     huggingface_dataset_split = serializers.CharField()
+    revision = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=200,
+        help_text="Hub branch, tag or commit to read; send the resolved commit.",
+    )
 
 
 class HuggingFaceAddRowsRequestSerializer(serializers.Serializer):
@@ -3449,6 +3462,12 @@ class HuggingFaceAddRowsRequestSerializer(serializers.Serializer):
     huggingface_dataset_name = serializers.CharField()
     huggingface_dataset_config = serializers.CharField()
     huggingface_dataset_split = serializers.CharField()
+    revision = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=200,
+        help_text="Hub branch, tag or commit to read; send the resolved commit.",
+    )
 
 
 class CompareDatasetStatsRequestSerializer(serializers.Serializer):
@@ -3579,14 +3598,8 @@ class CreateEmptyDatasetRequestSerializer(serializers.Serializer):
         return canonical
 
 
-class ManualDatasetCreateRequestSerializer(serializers.Serializer):
-    dataset_name = serializers.CharField()
-    number_of_rows = serializers.IntegerField(required=False, min_value=1, default=1)
-    number_of_columns = serializers.IntegerField(
-        required=False,
-        min_value=1,
-        default=1,
-    )
+class ManualDatasetCreateRequestSerializer(ManualDatasetSchemaRequestSerializer):
+    pass
 
 
 class DatasetAddColumnsRequestSerializer(serializers.Serializer):

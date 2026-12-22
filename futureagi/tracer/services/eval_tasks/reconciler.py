@@ -225,7 +225,8 @@ def _stamp_last_run(task: EvalTask, now: datetime) -> None:
     if not isinstance(task, EvalTask):
         return
     task.last_run = now
-    EvalTask.objects.filter(id=task.id).update(last_run=now)
+    task.updated_at = now
+    EvalTask.objects.filter(id=task.id).update(last_run=now, updated_at=now)
 
 
 def _stamp_reclassified_revision(task: EvalTask) -> None:

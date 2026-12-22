@@ -22,7 +22,10 @@ from accounts.models.workspace import Workspace
 # ClickHouse client warms up at startup. Keep it lazy.
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.code_sandbox_cause import code_sandbox_cause
-from agentic_eval.core_evals.fi_utils.token_count_helper import known_total_cost
+from agentic_eval.core_evals.fi_utils.token_count_helper import (
+    cost_is_unknown,
+    known_total_cost,
+)
 from common.utils.data_injection import normalize as _di_normalize
 from evaluations.api_call_log import record_eval_call_error
 from evaluations.engine.refusals import (
@@ -435,6 +438,15 @@ def _attach_warnings_to_metadata(response, output_metadata, run_warnings):
         return
     response["warnings"] = list(run_warnings)
     output_metadata["warnings"] = list(run_warnings)
+
+
+def _attach_ran_on_model(output_metadata, result):
+    """Record the model an agent evaluator's client ran on in the EvalLogger
+    metadata. Its readers pick named keys only, so nothing shows it, and the
+    response the row keeps still names the configured model."""
+    ran_on_model = getattr(getattr(result, "evaluator", None), "ran_on_model", None)
+    if isinstance(ran_on_model, str) and ran_on_model:
+        output_metadata["ran_on_model"] = ran_on_model
 
 
 GROUND_TRUTH_NOT_APPLIED_WARNING_TYPE = "ground_truth_not_applied"
@@ -2643,15 +2655,12 @@ def _emit_eval_billing(
             return
         billing_config = BillingConfig.get()
         _cost_dict = result.cost or {}
-        _raw_llm_cost = _cost_dict.get("total_cost")
         _llm_cost = known_total_cost(
             _cost_dict,
             source="tracer" if not feedback_id else "feedback",
             model=model or "",
         )
-        _cost_unknown = (
-            _raw_llm_cost is None and _cost_dict.get("pricing_source") == "unknown"
-        )
+        _cost_unknown = cost_is_unknown(_cost_dict)
         _per_run_fee = billing_config.get_eval_per_run_fee()
         _actual_cost = _llm_cost + _per_run_fee
         _token_usage = result.token_usage or {}
@@ -3585,6 +3594,7 @@ def _execute_evaluation(
 
         _output_metadata = {**metadata}
         _attach_warnings_to_metadata(response, _output_metadata, run_warnings)
+        _attach_ran_on_model(_output_metadata, result)
 
         logger_kwargs = {
             "trace": observation_span.trace,
@@ -6116,6 +6126,7 @@ def _execute_evaluation_for_trace(
         }
         _output_metadata = {**metadata}
         _attach_warnings_to_metadata(response, _output_metadata, run_warnings)
+        _attach_ran_on_model(_output_metadata, result)
         logger_kwargs = {
             "target_type": EvalTargetType.TRACE.value,
             "trace": trace,
@@ -6413,6 +6424,7 @@ def _execute_evaluation_for_session(
         }
         _output_metadata = {**metadata}
         _attach_warnings_to_metadata(response, _output_metadata, run_warnings)
+        _attach_ran_on_model(_output_metadata, result)
         logger_kwargs = {
             "target_type": EvalTargetType.SESSION.value,
             "trace": None,

@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import GraphView from "../GraphView";
 import { useAgentPlaygroundStore } from "../../store";
+import { useWorkflowRunStore } from "../../store/workflow-run-store";
 
 // ReactFlow needs a DOM provider, so most tests here check callback logic
 // through the store and isolated callbacks. The node drag tests render
@@ -17,6 +18,7 @@ import { useAgentPlaygroundStore } from "../../store";
 const reactFlowProps = vi.hoisted(() => ({ last: null }));
 
 const mockScreenToFlowPosition = vi.fn((pos) => pos);
+const mockFitView = vi.fn();
 vi.mock("@xyflow/react", () => ({
   ReactFlow: (props) => {
     reactFlowProps.last = props;
@@ -26,6 +28,7 @@ vi.mock("@xyflow/react", () => ({
   ConnectionLineType: { SmoothStep: "smoothstep" },
   useReactFlow: () => ({
     screenToFlowPosition: mockScreenToFlowPosition,
+    fitView: mockFitView,
   }),
   ReactFlowProvider: ({ children }) => <div>{children}</div>,
 }));
@@ -66,9 +69,9 @@ vi.mock("src/utils/logger", () => ({
 vi.mock("../nodes", () => ({
   PromptNode: () => <div />,
   AgentNode: () => <div />,
-  EvalNode: () => <div />,
   HttpRequestNode: () => <div />,
   CodeExecutionNode: () => <div />,
+  ConditionalNode: () => <div />,
 }));
 
 vi.mock("../edges", () => ({
@@ -460,6 +463,40 @@ describe("GraphView – callback logic", () => {
       const state = useAgentPlaygroundStore.getState();
       expect(state.isConnecting).toBe(false);
       expect(state.connectingFromNodeId).toBeNull();
+    });
+  });
+
+  describe("run panel", () => {
+    afterEach(() => {
+      useWorkflowRunStore.setState({ showOutput: false });
+    });
+
+    it("fits the steps above the run panel and its buttons when the panel opens", async () => {
+      mockFitView.mockClear();
+      useWorkflowRunStore.setState({
+        showOutput: false,
+        outputPanelHeight: 300,
+      });
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <GraphView />
+        </QueryClientProvider>,
+      );
+      await act(async () => {
+        await new Promise((r) => requestAnimationFrame(r));
+      });
+      expect(mockFitView).not.toHaveBeenCalled();
+
+      act(() => useWorkflowRunStore.setState({ showOutput: true }));
+      await act(async () => {
+        await new Promise((r) => requestAnimationFrame(r));
+      });
+
+      expect(mockFitView).toHaveBeenCalledTimes(1);
+      expect(mockFitView.mock.calls[0][0]).toMatchObject({
+        padding: { bottom: "380px" },
+        maxZoom: 1,
+      });
     });
   });
 });

@@ -637,7 +637,7 @@ def test_the_documented_harness_backfill_run_is_allowed(monkeypatch, env_type):
         one
         for one in install.read_text(encoding="utf-8").splitlines()
         if one.startswith("docker compose exec")
-        and one.endswith("manage.py harness_versions_backfill")
+        and one.endswith("manage.py harness_versions_backfill --auto")
     ]
     monkeypatch.setenv("ENV_TYPE", env_type)
     monkeypatch.setenv("NO_STARTUP_DB_MUTATIONS", "true")
@@ -645,7 +645,7 @@ def test_the_documented_harness_backfill_run_is_allowed(monkeypatch, env_type):
         monkeypatch.setenv(key, value)
 
     assert explicit_management_mutation_authorized(
-        ["manage.py", "harness_versions_backfill"]
+        ["manage.py", "harness_versions_backfill", "--auto"]
     )
 
 

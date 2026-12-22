@@ -12,6 +12,7 @@ vi.mock("src/utils/axios", () => ({
 }));
 vi.mock("src/utils/recaptchaService", () => ({ getRecaptchaToken: vi.fn() }));
 vi.mock("src/config-global", () => ({ HOST_API: "http://localhost:8100" }));
+vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("src/utils/logger", () => ({
   default: {
     debug: vi.fn(),
@@ -21,7 +22,13 @@ vi.mock("src/utils/logger", () => ({
   },
 }));
 
+import { enqueueSnackbar } from "notistack";
 import logger from "src/utils/logger";
+import {
+  ACCOUNT_SWITCHED_CLOSE_CODE,
+  ACCOUNT_SWITCHED_CLOSE_REASON,
+  ACCOUNT_SWITCHED_MESSAGE,
+} from "./socket-auth";
 import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import { WebSocketContext, WebSocketProvider } from "./use-socket";
 
@@ -449,6 +456,36 @@ it("gives a replaced credential the full retry budget during an outage", async (
   expect(
     sockets.slice(11).map((s) => tokenOf(s)),
   ).toEqual(Array(3).fill("synthetic-token-2"));
+});
+
+it("shows the reload message on a 4001 account_switched close and stays silent on plain 4001", async () => {
+  render(tree());
+  await flushSocket();
+
+  act(() => {
+    sockets[0].emit("close", {
+      code: ACCOUNT_SWITCHED_CLOSE_CODE,
+      reason: ACCOUNT_SWITCHED_CLOSE_REASON,
+    });
+  });
+
+  expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+  expect(enqueueSnackbar).toHaveBeenCalledWith(ACCOUNT_SWITCHED_MESSAGE, {
+    variant: "error",
+    key: ACCOUNT_SWITCHED_CLOSE_REASON,
+    preventDuplicate: true,
+  });
+
+  enqueueSnackbar.mockClear();
+  cleanup();
+  render(tree());
+  await flushSocket();
+
+  act(() => {
+    sockets[sockets.length - 1].emit("close", { code: 4001 });
+  });
+
+  expect(enqueueSnackbar).not.toHaveBeenCalled();
 });
 
 it("does not reset reconnect limits when a short-lived socket receives a message before closing", async () => {

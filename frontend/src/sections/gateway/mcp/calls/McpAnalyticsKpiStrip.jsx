@@ -20,54 +20,46 @@ export default function McpAnalyticsKpiStrip({ summary }) {
   return (
     <Box data-testid="mcp-analytics-kpi-strip" sx={{ minWidth: 0 }}>
       <MetricStrip
-        sx={{
-          gridTemplateColumns: {
-            xs: "1fr",
-            sm: "repeat(2, minmax(0, 1fr))",
-            md: "repeat(3, minmax(0, 1fr))",
-            lg: "repeat(6, minmax(0, 1fr))",
-          },
-        }}
         items={[
           {
             key: "total-calls",
             testId: "mcp-kpi-total-calls",
-            label: "Total Calls",
+            label: "Total calls",
             value: formatCompactNumber(totalCalls),
             hint: `${activeConnectors.toLocaleString()} active ${activeConnectors === 1 ? "connector" : "connectors"}`,
           },
           {
             key: "success-rate",
             testId: "mcp-kpi-success-rate",
-            label: "Success Rate",
+            label: "Success rate",
             value: `${Number(successRate).toFixed(1)}%`,
             hint: `${errorCount.toLocaleString()} errors`,
           },
           {
             key: "latency",
             testId: "mcp-kpi-latency",
-            label: "p50 Latency",
+            label: "p50 latency",
             value: `${Math.round(Number(p50))} ms`,
             hint: "Median tool execution latency",
           },
           {
             key: "p95-latency",
             testId: "mcp-kpi-p95-latency",
-            label: "p95 Latency",
+            label: "p95 latency",
             value: `${Math.round(Number(p95))} ms`,
             hint: "95th percentile tool latency",
           },
           {
             key: "guardrails",
             testId: "mcp-kpi-guardrails",
-            label: "Guardrail Blocks",
+            label: "Guardrail blocks",
             value: guardrailBlocks.toLocaleString(),
             hint: "Blocked by policy or approval gate",
           },
           {
             key: "actors",
             testId: "mcp-kpi-actors",
-            label: "Unique Users & API Keys",
+            label: "Unique users and API keys",
             value: `${uniqueUsers.toLocaleString()} users · ${uniqueKeys.toLocaleString()} keys`,
             hint: "Attributed callers in window",
           },
