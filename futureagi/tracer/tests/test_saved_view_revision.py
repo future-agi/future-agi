@@ -637,7 +637,8 @@ def test_saved_view_revoked_membership_rejected(
     ).update(is_active=False)
     client = real_client_for(writer_b)
     response = client.get(_view_url(shared_view))
-    assert response.status_code == 404
+    # Workspace authentication denies revoked membership before the view runs.
+    assert response.status_code == 403
     assert shared_view.name not in str(response.data)
 
 
