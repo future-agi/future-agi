@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { keyPrefixLabel, matchesKeySearch } from "../key-format";
+import {
+  RESERVED_KEY_METADATA,
+  keyPrefixLabel,
+  matchesKeySearch,
+} from "../key-format";
 
 // The backend now stores the first and last four
 // characters of a key's random part ("sk-agentcc-4f2a…9c1d"), so two keys
@@ -26,5 +30,24 @@ describe("matchesKeySearch", () => {
     const key = { name: "support", keyPrefix: "sk-agentcc-4f2a…9c1d" };
     expect(matchesKeySearch(key, "9c1d")).toBe(true);
     expect(matchesKeySearch(key, "b7e3")).toBe(false);
+  });
+});
+
+describe("RESERVED_KEY_METADATA", () => {
+  it("knows the gateway's reserved names, org_id aside", () => {
+    expect([...RESERVED_KEY_METADATA].sort()).toEqual(
+      [
+        "access_groups",
+        "allow_policy_override",
+        "id",
+        "key_type",
+        "mcp_personal",
+        "name",
+        "owner",
+        "role",
+        "team",
+        "type",
+      ].sort(),
+    );
   });
 });

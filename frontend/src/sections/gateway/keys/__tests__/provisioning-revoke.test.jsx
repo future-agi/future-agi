@@ -54,11 +54,6 @@ vi.mock("../hooks/useApiKeys", async (importOriginal) => {
       isLoading: false,
     }),
     useSyncApiKeys: () => ({ mutate: vi.fn(), isPending: false }),
-    useRotateApiKey: () => ({
-      mutate: vi.fn(),
-      isPending: false,
-      reset: vi.fn(),
-    }),
   };
 });
 vi.mock("../../analytics/hooks/useAnalyticsOverview", () => ({
@@ -104,8 +99,8 @@ beforeEach(() => {
 });
 
 const roleFor = (entry) => (entry === "row" ? "menuitem" : "button");
-// The row menu says Rotate; the drawer button says Rotate key.
-const rotateName = (entry) => (entry === "row" ? "Rotate" : "Rotate key");
+const removedRotateName = (entry) =>
+  entry === "row" ? "Rotate" : "Rotate key";
 async function openActions(user, entry) {
   await user.click(
     screen.getByRole("button", {
@@ -134,15 +129,14 @@ describe.each(["row", "drawer"])("%s provisioning-state revoke", (entry) => {
       );
       if (status === "active") {
         expect(screen.getByRole(role, { name: "Edit" })).toBeVisible();
-        expect(
-          screen.getByRole(role, { name: rotateName(entry) }),
-        ).toBeVisible();
+        expect(screen.getByRole(role, { name: "Rotate secret" })).toBeVisible();
       } else {
         expect(screen.queryByRole(role, { name: "Edit" })).toBeNull();
-        expect(
-          screen.queryByRole(role, { name: rotateName(entry) }),
-        ).toBeNull();
+        expect(screen.queryByRole(role, { name: "Rotate secret" })).toBeNull();
       }
+      expect(
+        screen.queryByRole(role, { name: removedRotateName(entry) }),
+      ).toBeNull();
       await user.click(screen.getByRole(role, { name: "Revoke" }));
       const dialog = await screen.findByRole("dialog", {
         name: "Revoke Lifecycle fixture?",
@@ -181,7 +175,13 @@ describe.each(["row", "drawer"])("%s provisioning-state revoke", (entry) => {
         screen.getAllByRole("menuitem").map((item) => item.textContent),
       ).toEqual(["View details"]);
     }
-    for (const name of ["Revoke", "Delete", rotateName(entry), "Edit"]) {
+    for (const name of [
+      "Revoke",
+      "Delete",
+      removedRotateName(entry),
+      "Rotate secret",
+      "Edit",
+    ]) {
       expect(screen.queryByRole(roleFor(entry), { name })).toBeNull();
     }
     expect(state.post).not.toHaveBeenCalled();

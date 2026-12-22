@@ -1,7 +1,4 @@
-import {
-  GATEWAY_AUTHENTICATION_REMEDY,
-  getGatewayAuthenticationErrorMessage,
-} from "src/utils/errorUtils";
+import { getGatewayAuthenticationErrorMessage } from "src/utils/errorUtils";
 import React, {
   useCallback,
   useEffect,
@@ -69,14 +66,8 @@ import {
 } from "./secretRotation";
 import { useKeyRevocation } from "./useKeyRevocation";
 import {
-  canRotate,
-  ROTATE_DIALOG_MESSAGE,
-  ROTATE_REVOCATION_COPY,
-} from "./rotate";
-import {
   useApiKeys,
   useRevokeApiKey,
-  useRotateApiKey,
   useSyncApiKeys,
 } from "./hooks/useApiKeys";
 import {
@@ -320,7 +311,6 @@ DetailsOnlyActions.propTypes = {
   context: PropTypes.object.isRequired,
 };
 
-// Edit remains administrative; Rotate additionally requires personal ownership.
 function ActionsCell({ data, context }) {
   const [anchor, setAnchor] = useState(null);
   const effectiveStatus = effectiveKeyStatus(data);
@@ -374,14 +364,6 @@ function ActionsCell({ data, context }) {
             Edit
           </MenuItem>
         )}
-        {canRotate(data, context.userId) && canRevoke && (
-          <MenuItem
-            disabled={!context.canWrite}
-            onClick={run(context.canWrite, context.onRotate)}
-          >
-            Rotate
-          </MenuItem>
-        )}
         {effectiveStatus === "active" && canRevoke && (
           <MenuItem
             disabled={!canRotateSecret(data, context.canRevoke)}
@@ -430,45 +412,6 @@ const CreatedCell = timeCell("—");
 const LastUsedCell = timeCell("Never");
 const ExpiresCell = timeCell("Never");
 
-function rotationFeedback(result) {
-  // A locally revoked key isn't necessarily rejected by the gateway, and a
-  // warning takes precedence over an apparently positive confirmation.
-  const confirmed =
-    result.oldRevoked &&
-    result.gatewayRevoked === true &&
-    !result.revokeWarning;
-  const state = confirmed
-    ? "confirmed"
-    : result.oldRevoked
-      ? "local"
-      : "pending";
-  const rotationStatus = {
-    severity: confirmed ? "success" : "warning",
-    text: ROTATE_REVOCATION_COPY[state],
-    // An acknowledgement is not evidence that every replica rejects the key.
-    detail: confirmed
-      ? "Some requests using the old key may still be accepted. Switch your apps to the new key."
-      : undefined,
-  };
-  const notes = [];
-  if (!result.expiryCopied) {
-    notes.push({
-      severity: "warning",
-      text: "The old key's expiry could not be confirmed on the new key. Check the new key's expiry and edit it if needed.",
-    });
-  }
-  // Keep the safe operator remedy from a partial failure. Other server
-  // warning text stays behind the reply-derived status above.
-  if (
-    [result.expiryWarning, result.revokeWarning].includes(
-      GATEWAY_AUTHENTICATION_REMEDY,
-    )
-  ) {
-    notes.push({ severity: "warning", text: GATEWAY_AUTHENTICATION_REMEDY });
-  }
-  return { rotationStatus, notes };
-}
-
 // The server refuses a gateway key write below the organization Member level
 // (CanManageGatewayAPIKeys, agentcc/permissions.py), so a Viewer's Create key
 // is disabled and the page says why, with a key list or without one.
@@ -509,14 +452,10 @@ export default function KeyManagementSection() {
   const [openId, setOpenId] = useState(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [editTarget, setEditTarget] = useState(null);
-  const [rotateTarget, setRotateTarget] = useState(null);
   const [rotateSecretTarget, setRotateSecretTarget] = useState(null);
   const [revokeTarget, setRevokeTarget] = useState(null);
   const [revokeWarning, setRevokeWarning] = useState(null);
   const detailRef = useRef(null);
-  const createButtonRef = useRef(null);
-  const syncButtonRef = useRef(null);
-  const completedRotation = useRef(null);
   const [reveal, setReveal] = useState(null);
 
   // The page shows its own error state for this read, so no app-wide toast.
@@ -524,7 +463,6 @@ export default function KeyManagementSection() {
   const { data: guardrailPolicies = [] } = useGuardrailPolicies();
   const syncMutation = useSyncApiKeys();
   const revokeMutation = useRevokeApiKey();
-  const rotateMutation = useRotateApiKey();
   const isPhone = useResponsive("down", "sm");
   // Below 640px the rows are stacked cards (shell contract section 5).
   const theme = useTheme();
@@ -565,9 +503,6 @@ export default function KeyManagementSection() {
     prevScopeRef.current = { gatewayId, organizationId: currentOrganizationId };
     setCreateOpen(false);
     setReveal(null);
-    rotateMutation.reset?.();
-    // rotateMutation.reset is stable; only clear when scope actually changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gatewayId, currentOrganizationId]);
 
   // A sign-in or sign-out in another tab invalidates the session that issued
@@ -577,11 +512,9 @@ export default function KeyManagementSection() {
       if (event.key !== null && event.key !== "accessToken") return;
       setReveal(null);
       setCreateOpen(false);
-      rotateMutation.reset?.();
     };
     window.addEventListener("storage", handleStorage);
     return () => window.removeEventListener("storage", handleStorage);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const scopedReveal =
@@ -678,100 +611,6 @@ export default function KeyManagementSection() {
     });
   };
 
-  const requestRotate = useCallback(
-    (key) => {
-      if (canWrite && canRotate(key, userId) && canRevoke(key)) {
-        setRotateTarget({
-          ...key,
-          requestedBy: userId,
-          requestedIn: organizationId,
-        });
-      }
-    },
-    [canWrite, canRevoke, userId, organizationId],
-  );
-
-  const confirmRotate = () => {
-    const target = rotateTarget;
-    const currentKey = keys?.find((key) => key.id === target?.id);
-    if (
-      !canWrite ||
-      !target ||
-      target.requestedBy !== userId ||
-      target.requestedIn !== organizationId ||
-      !canRotate(currentKey, userId) ||
-      !canRevoke(currentKey) ||
-      keysQuery.isError ||
-      rotateMutation.isPending
-    )
-      return;
-    // The source may have been refreshed since the confirmation opened.
-    // Use the same grants for the examples as for the replacement command.
-    const requestedModels =
-      currentKey.allowedModels ?? currentKey.allowed_models;
-    const requestedProviders =
-      currentKey.allowedProviders ?? currentKey.allowed_providers;
-    rotateMutation.mutate(currentKey, {
-      onSuccess: (result) => {
-        setRotateTarget(null);
-        setOpenId(null);
-        setReveal({
-          name: result.created?.name || keyReferenceName(target),
-          secret: result.secret,
-          id: result.created?.id,
-          gatewayKeyId:
-            result.created?.gatewayKeyId ?? result.created?.gateway_key_id,
-          allowedModels:
-            result.created?.allowedModels ??
-            result.created?.allowed_models ??
-            requestedModels,
-          allowedProviders:
-            result.created?.allowedProviders ??
-            result.created?.allowed_providers ??
-            requestedProviders,
-          requestedModels,
-          requestedProviders,
-          issuedScope: { gatewayId, organizationId: currentOrganizationId },
-          ...rotationFeedback(result),
-        });
-      },
-      onError: (err) => {
-        enqueueSnackbar(
-          getGatewayAuthenticationErrorMessage(err) ||
-            `Rotation could not be confirmed: ${err?.message || "the new key could not be retrieved"}. Check the key list before you try again.`,
-          { variant: "error" },
-        );
-      },
-    });
-  };
-
-  const clearReveal = () => {
-    setReveal(null);
-    rotateMutation.reset();
-  };
-
-  const finishReveal = () => {
-    // Retain only the non-secret outcome for the exit transition.
-    if (!reveal) return;
-    completedRotation.current = reveal.rotationStatus ?? null;
-    clearReveal();
-  };
-
-  const afterRevealExit = () => {
-    const outcome = completedRotation.current;
-    completedRotation.current = null;
-    if (!outcome) return;
-
-    // The refetched list may no longer contain the row that opened Rotate.
-    const target = [createButtonRef.current, syncButtonRef.current].find(
-      (button) => button && !button.disabled,
-    );
-    target?.focus();
-    enqueueSnackbar(`New key created. ${outcome.text}`, {
-      variant: outcome.severity,
-    });
-  };
-
   // Rotate secret takes the same permission as Revoke (TH-14033).
   const requestRotateSecret = useCallback(
     (key) => {
@@ -784,21 +623,12 @@ export default function KeyManagementSection() {
     () => ({
       canWrite,
       canRevoke,
-      userId,
       onOpen: (key) => setOpenId(key.id),
       onEdit: (key) => setEditTarget(key),
-      onRotate: requestRotate,
       onRotateSecret: requestRotateSecret,
       onRevoke: requestRevoke,
     }),
-    [
-      canWrite,
-      canRevoke,
-      userId,
-      requestRotate,
-      requestRotateSecret,
-      requestRevoke,
-    ],
+    [canWrite, canRevoke, requestRotateSecret, requestRevoke],
   );
 
   const columnDefs = useMemo(
@@ -1050,7 +880,6 @@ export default function KeyManagementSection() {
 
   const createKeyButton = (
     <Button
-      ref={createButtonRef}
       variant="contained"
       color="primary"
       startIcon={<FaIcon name="add" />}
@@ -1071,7 +900,6 @@ export default function KeyManagementSection() {
           <CreditBalanceChip />
           <GatewayAdminOnly allowed={canWrite}>
             <Button
-              ref={syncButtonRef}
               variant="outlined"
               startIcon={<FaIcon name="reload" />}
               onClick={handleSync}
@@ -1111,7 +939,6 @@ export default function KeyManagementSection() {
           revokeWarning?.keyId === openId ? revokeWarning.message : null
         }
         onEdit={(key) => setEditTarget(key)}
-        onRotate={requestRotate}
         onRotateSecret={requestRotateSecret}
         onRevoke={requestRevoke}
       />
@@ -1151,21 +978,6 @@ export default function KeyManagementSection() {
       />
 
       <ConfirmDialog
-        open={Boolean(rotateTarget)}
-        onClose={() => setRotateTarget(null)}
-        title={
-          rotateTarget
-            ? `Rotate ${keyReferenceName(rotateTarget)}?`
-            : "Rotate key"
-        }
-        message={ROTATE_DIALOG_MESSAGE}
-        confirmLabel="Rotate key"
-        isLoading={rotateMutation.isPending}
-        onConfirm={confirmRotate}
-        showClose
-      />
-
-      <ConfirmDialog
         open={Boolean(revokeTarget)}
         onClose={() => setRevokeTarget(null)}
         title={
@@ -1197,9 +1009,7 @@ export default function KeyManagementSection() {
           requestEndpoint.kind === "configured" ? "" : PLACEHOLDER_REQUEST_NOTE
         }
         gatewayId={gatewayId}
-        onDone={finishReveal}
-        onNavigate={clearReveal}
-        onExited={afterRevealExit}
+        onDone={() => setReveal(null)}
       />
     </GatewayPageFrame>
   );

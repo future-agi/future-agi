@@ -38,12 +38,6 @@ import { GATEWAY_MONO } from "../utils/fonts";
 
 import { permits } from "./keyRouteAccess";
 
-// Keep desktop button sizes and give rotation controls a larger hit area on phones.
-const ROTATION_TOUCH_TARGET_SX = {
-  minWidth: { xs: 44, sm: 0 },
-  minHeight: { xs: 44, sm: 0 },
-};
-
 // The select's styled chevron (no native OS arrow); MUI passes the className.
 function SelectChevron({ className }) {
   return <GatewayIcon name="chevronDown" size={16} className={className} />;
@@ -90,7 +84,6 @@ export function Secret({
   label,
   value,
   copyLabel,
-  largerCopyTarget = false,
   display,
   onToggleVisible,
   visible = true,
@@ -155,7 +148,6 @@ export function Secret({
               onClick={onToggleVisible}
               sx={[
                 { width: 32, height: 32, borderRadius: "6px", flexShrink: 0 },
-                largerCopyTarget && ROTATION_TOUCH_TARGET_SX,
               ]}
             >
               <EyeIcon off={visible} />
@@ -167,10 +159,7 @@ export function Secret({
             size="small"
             aria-label={copyLabel}
             onClick={handleCopy}
-            sx={[
-              { width: 32, height: 32, borderRadius: "6px", flexShrink: 0 },
-              largerCopyTarget && ROTATION_TOUCH_TARGET_SX,
-            ]}
+            sx={[{ width: 32, height: 32, borderRadius: "6px", flexShrink: 0 }]}
           >
             <FaIcon name={copied ? "check" : "copy"} />
           </IconButton>
@@ -184,7 +173,6 @@ Secret.propTypes = {
   label: PropTypes.string.isRequired,
   value: PropTypes.string.isRequired,
   copyLabel: PropTypes.string.isRequired,
-  largerCopyTarget: PropTypes.bool,
   display: PropTypes.string,
   onToggleVisible: PropTypes.func,
   visible: PropTypes.bool,
@@ -513,7 +501,6 @@ export default function OneTimeKeyReveal({
   const keyVisible = Boolean(reveal) && shownFor === reveal.secret;
   const canBuildRequest = gatewayId && usableRequestUrl(requestBaseUrl);
   const gatewayKeyId = reveal?.gatewayKeyId;
-  const rotationStatus = reveal?.rotationStatus;
   const logsHref =
     typeof gatewayKeyId === "string" && gatewayKeyId
       ? `${paths.dashboard.gateway.logs}?api_key_id=${encodeURIComponent(gatewayKeyId)}`
@@ -544,7 +531,6 @@ export default function OneTimeKeyReveal({
                 setShownFor(keyVisible ? null : reveal.secret)
               }
               copyLabel="Copy key"
-              largerCopyTarget={Boolean(rotationStatus)}
             />
             {baseUrl && (
               <Secret
@@ -553,17 +539,8 @@ export default function OneTimeKeyReveal({
                 copyLabel="Copy base URL"
               />
             )}
-            {rotationStatus?.severity === "success" && (
-              <Typography typography="s1" color="text.secondary">
-                <span>{rotationStatus.text}</span>
-                {rotationStatus.detail && <> {rotationStatus.detail}</>}
-              </Typography>
-            )}
             <RevealNotes
               notes={[
-                ...(rotationStatus?.severity === "warning"
-                  ? [rotationStatus]
-                  : []),
                 ...(reveal.notes || []),
                 ...(requestBaseUrlNote
                   ? [{ severity: "info", text: requestBaseUrlNote }]
@@ -614,12 +591,7 @@ export default function OneTimeKeyReveal({
         </DialogContent>
       )}
       <DialogActions>
-        <Button
-          variant="contained"
-          color="primary"
-          onClick={onDone}
-          sx={rotationStatus ? ROTATION_TOUCH_TARGET_SX : undefined}
-        >
+        <Button variant="contained" color="primary" onClick={onDone}>
           Done
         </Button>
       </DialogActions>
@@ -637,11 +609,6 @@ OneTimeKeyReveal.propTypes = {
     allowedProviders: PropTypes.arrayOf(PropTypes.string),
     requestedModels: PropTypes.arrayOf(PropTypes.string),
     requestedProviders: PropTypes.arrayOf(PropTypes.string),
-    rotationStatus: PropTypes.shape({
-      severity: PropTypes.oneOf(["warning", "success"]).isRequired,
-      text: PropTypes.string.isRequired,
-      detail: PropTypes.string,
-    }),
     notes: PropTypes.arrayOf(
       PropTypes.shape({
         severity: PropTypes.oneOf(["info", "warning", "success"]).isRequired,

@@ -49,7 +49,6 @@ vi.mock("../hooks/useApiKeys", () => ({
   }),
   useCreateApiKey: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateApiKey: () => ({ mutate: vi.fn(), isPending: false }),
-  useRotateApiKey: () => ({ mutate: vi.fn(), isPending: false }),
   useSyncApiKeys: () => ({ mutate: vi.fn(), isPending: false }),
   useRevokeApiKey: () => ({ mutate: vi.fn(), isPending: false }),
 }));

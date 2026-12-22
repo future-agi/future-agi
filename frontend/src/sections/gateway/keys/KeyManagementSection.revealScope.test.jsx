@@ -7,7 +7,6 @@ import KeyManagementSection from "./KeyManagementSection";
 const fixture = vi.hoisted(() => ({
   organizationId: "org-a",
   gatewayId: "gw-a",
-  rotateReset: vi.fn(),
   revealSeen: null,
 }));
 
@@ -62,11 +61,6 @@ vi.mock("./hooks/useApiKeys", () => ({
   useApiKeyDetail: () => ({ data: null, isLoading: false }),
   useRevokeApiKey: () => ({ mutate: vi.fn(), isPending: false }),
   useSyncApiKeys: () => ({ mutate: vi.fn(), isPending: false }),
-  useRotateApiKey: () => ({
-    isPending: false,
-    reset: fixture.rotateReset,
-    mutate: vi.fn(),
-  }),
 }));
 vi.mock("../analytics/hooks/useAnalyticsOverview", () => ({
   useAnalyticsOverview: () => ({ data: undefined, isError: false }),
@@ -97,7 +91,6 @@ describe("KeyManagementSection one-time reveal scope", () => {
     rerender(<KeyManagementSection />);
     expect(screen.queryByTestId("one-time-reveal")).toBeNull();
     expect(fixture.revealSeen).toBeNull();
-    expect(fixture.rotateReset).toHaveBeenCalled();
 
     // Switching back does not resurrect the cleared secret.
     fixture.organizationId = "org-a";

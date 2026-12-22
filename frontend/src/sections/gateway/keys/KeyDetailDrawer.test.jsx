@@ -401,9 +401,9 @@ describe("KeyDetailDrawer actions", () => {
     };
   });
 
-  it("hands Edit, Rotate and Revoke of its own live key to the page, for a writer", async () => {
+  it("hands Edit, Rotate secret and Revoke of its own live key to the page, for a writer", async () => {
     keyState.data.user = "signed-in-user";
-    const onRotate = vi.fn();
+    const onRotateSecret = vi.fn();
     const onRevoke = vi.fn();
     render(
       <KeyDetailDrawer
@@ -412,13 +412,14 @@ describe("KeyDetailDrawer actions", () => {
         onClose={vi.fn()}
         gatewayId="gw-1"
         onEdit={vi.fn()}
-        onRotate={onRotate}
+        onRotateSecret={onRotateSecret}
         onRevoke={onRevoke}
       />,
     );
-    screen.getByRole("button", { name: "Rotate key" }).click();
+    expect(screen.queryByRole("button", { name: "Rotate key" })).toBeNull();
+    screen.getByRole("button", { name: "Rotate secret" }).click();
     screen.getByRole("button", { name: "Revoke" }).click();
-    expect(onRotate).toHaveBeenCalledWith(keyState.data);
+    expect(onRotateSecret).toHaveBeenCalledWith(keyState.data);
     expect(onRevoke).toHaveBeenCalledWith(keyState.data);
     expect(screen.getByText("All providers")).toBeInTheDocument();
     expect(screen.getByText("gpt-4o")).toBeInTheDocument();
@@ -428,19 +429,21 @@ describe("KeyDetailDrawer actions", () => {
     keyState.data = { ...keyState.data, status: "revoked" };
     render(<KeyDetailDrawer keyId="key-uuid" open onClose={vi.fn()} />);
     expect(screen.queryByRole("button", { name: "Rotate key" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Rotate secret" })).toBeNull();
     expect(screen.getByText("Revoked")).toBeInTheDocument();
     expect(
       screen.getByText(/Gateway enforcement is not confirmed/),
     ).toBeInTheDocument();
   });
 
-  it("hides peer Rotate and shows a reader Edit and Revoke disabled, saying why", () => {
+  it("hides peer Rotate secret and shows a reader Edit and Revoke disabled, saying why", () => {
     org.level = 3;
     render(<KeyDetailDrawer keyId="key-uuid" open onClose={vi.fn()} />);
     for (const name of ["Edit", "Revoke"]) {
       expectAdminOnly(screen.getByRole("button", { name }));
     }
     expect(screen.queryByRole("button", { name: "Rotate key" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Rotate secret" })).toBeNull();
     expect(screen.getByRole("link", { name: /View logs/i })).toBeEnabled();
   });
 });

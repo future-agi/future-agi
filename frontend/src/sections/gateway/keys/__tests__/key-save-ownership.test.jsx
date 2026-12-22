@@ -244,7 +244,7 @@ it("refreshes the list and reports an earlier key without revealing it in a reop
   ).toBeInTheDocument();
   expect(enqueueSnackbar).toHaveBeenCalledWith(
     expect.stringMatching(
-      /created an API key.*Rotate the key to get a new secret/,
+      /created an API key.*Rotate its secret to get a new one/,
     ),
     expect.any(Object),
   );

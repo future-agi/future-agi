@@ -141,7 +141,13 @@ class AgentccAPIKeyUpdateSerializer(StrictInputSerializer):
         return _validate_key_metadata(value)
 
 
-class AgentccAPIKeyCreateSerializer(serializers.Serializer):
+class AgentccAPIKeyCreateSerializer(StrictInputSerializer):
+    gateway_id = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="The console's gateway. Accepted and not used: keys belong "
+        "to the organization, not to one gateway.",
+    )
     project_id = serializers.UUIDField(required=False, allow_null=True)
     name = serializers.CharField(max_length=255)
     owner = serializers.CharField(
@@ -159,6 +165,7 @@ class AgentccAPIKeyCreateSerializer(serializers.Serializer):
         required=False,
         default="off",
     )
+    expires_at = serializers.DateTimeField(required=False, allow_null=True)
 
     def validate_name(self, value):
         try:
@@ -168,6 +175,11 @@ class AgentccAPIKeyCreateSerializer(serializers.Serializer):
 
     def validate_metadata(self, value):
         return _validate_key_metadata(value)
+
+    def validate_expires_at(self, value):
+        if value is not None and value <= timezone.now():
+            raise serializers.ValidationError("Expiry must be in the future.")
+        return value
 
 
 class AgentccAPIKeyRotateSecretSerializer(StrictInputSerializer):

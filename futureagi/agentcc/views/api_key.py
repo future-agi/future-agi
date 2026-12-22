@@ -171,6 +171,7 @@ class AgentccAPIKeyViewSet(
                 metadata=data.get("metadata"),
                 metadata_enforcement=data["metadata_enforcement"],
                 organization=org,
+                expires_at=data.get("expires_at"),
             )
 
             from accounts.models.audit_log import AuditAction, AuditScope

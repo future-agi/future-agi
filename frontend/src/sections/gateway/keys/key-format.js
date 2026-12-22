@@ -142,3 +142,16 @@ export function matchesKeySearch(key, query) {
     .filter(Boolean)
     .some((text) => String(text).toLowerCase().includes(q));
 }
+
+export const RESERVED_KEY_METADATA = new Set([
+  "access_groups",
+  "type",
+  "key_type",
+  "role",
+  "allow_policy_override",
+  "team",
+  "id",
+  "name",
+  "owner",
+  "mcp_personal",
+]);

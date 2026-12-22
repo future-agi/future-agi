@@ -42,6 +42,7 @@ test('GW-E2E-036: Rotating a gateway key secret keeps the key and lets the old s
       'after the revoke the gateway answers 401 to the new secret too',
     ],
     browserChecks: [
+      'the key row menu offers Rotate secret and no longer offers the removed Rotate action',
       'the Rotate secret dialog offers None, 1 hour, 24 hours, 7 days and 30 days with 24 hours chosen',
       'the dialog shows the new secret once and says until when the previous secret works',
       'the key page shows Previous secret valid until and an End grace period now action',
@@ -66,6 +67,8 @@ test('GW-E2E-036: Rotating a gateway key secret keeps the key and lets the old s
 
     await page.goto(KEYS_ROUTE);
     await page.getByRole('button', { name: `Actions for ${name}`, exact: true }).click({ timeout: UI_READY });
+    await expect(page.getByRole('menuitem', { name: 'Rotate secret', exact: true })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Rotate', exact: true })).toHaveCount(0);
     await page.getByRole('menuitem', { name: 'Rotate secret', exact: true }).click();
     const dialog = page.getByTestId('rotate-secret-dialog');
     for (const label of ['None', '1 hour', '7 days', '30 days']) {

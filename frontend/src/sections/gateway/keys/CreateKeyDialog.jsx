@@ -178,7 +178,7 @@ const CreateKeyDialog = ({
         onStale: ({ ok }) => {
           if (ok) {
             enqueueSnackbar(
-              "An earlier request created an API key. Its secret can’t be shown. Rotate the key to get a new secret.",
+              "An earlier request created an API key. Its secret can’t be shown. Rotate its secret to get a new one.",
               { variant: "warning" },
             );
           }

@@ -48,11 +48,6 @@ vi.mock("../hooks/useApiKeys", () => ({
   }),
   useUpdateApiKey: () => ({ mutate: vi.fn(), isPending: false }),
   useRevokeApiKey: () => ({ mutate: vi.fn(), isPending: false }),
-  useRotateApiKey: () => ({
-    mutate: vi.fn(),
-    isPending: false,
-    reset: vi.fn(),
-  }),
   useSyncApiKeys: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 vi.mock("../../providers/hooks/useGatewayConfig", () => ({

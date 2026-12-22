@@ -41,9 +41,9 @@ import { formatPercent } from "../utils/formatters";
 import { DetailRow, DetailSection } from "../providers/ui/DetailRows";
 import FaIcon from "../providers/ui/FaIcon";
 import { copyText } from "../models/copyText";
-import { RESERVED_KEY_METADATA, canRotate } from "./rotate";
 import {
   KEY_STATUS,
+  RESERVED_KEY_METADATA,
   effectiveKeyStatus,
   keyDisplayName,
   keyPrefixLabel,
@@ -138,16 +138,15 @@ ChipList.propTypes = {
 const KEY_USAGE_RANGE = "7d";
 
 // One API key: its details and access, its last 7 days of use from the
-// request logs, and (on a live key) Edit, Rotate and Revoke, which the page
-// carries out. Rotate also requires ownership; an active member may revoke their
-// own key, identified by the server's user ID rather than its contact label.
+// request logs, and (on a live key) Edit, Rotate secret and Revoke, which the
+// page carries out. An active member may revoke their own key, identified by
+// the server's user ID rather than its contact label.
 const KeyDetailDrawer = ({
   keyId,
   open,
   onClose,
   gatewayId,
   onEdit,
-  onRotate,
   onRotateSecret,
   onRevoke,
   revokeWarning,
@@ -155,7 +154,7 @@ const KeyDetailDrawer = ({
 }) => {
   const theme = useTheme();
   const { canEdit: canWrite } = useGatewayAdmin();
-  const { canRevoke, userId } = useKeyRevocation();
+  const { canRevoke } = useKeyRevocation();
   const { data, isLoading, isError, error, refetch, isFetching } =
     useApiKeyDetail(open ? keyId : null);
   const readFailed = isError || Boolean(error);
@@ -314,18 +313,6 @@ const KeyDetailDrawer = ({
                   disabled={!canWrite}
                 >
                   Edit
-                </Button>
-              </GatewayAdminOnly>
-            )}
-            {canRotate(keyData, userId) && canRevoke(keyData) && (
-              <GatewayAdminOnly allowed={canWrite}>
-                <Button
-                  variant="outlined"
-                  startIcon={<FaIcon name="reload" />}
-                  onClick={() => canWrite && onRotate?.(keyData)}
-                  disabled={!canWrite}
-                >
-                  Rotate key
                 </Button>
               </GatewayAdminOnly>
             )}
@@ -652,7 +639,6 @@ KeyDetailDrawer.propTypes = {
   onClose: PropTypes.func.isRequired,
   gatewayId: PropTypes.string,
   onEdit: PropTypes.func,
-  onRotate: PropTypes.func,
   onRotateSecret: PropTypes.func,
   onRevoke: PropTypes.func,
   revokeWarning: PropTypes.string,

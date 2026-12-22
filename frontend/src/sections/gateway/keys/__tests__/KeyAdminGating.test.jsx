@@ -13,7 +13,7 @@ import {
 } from "../../testing/adminOnly";
 
 // Admin controls stay gated; active members may create personal keys.
-// A peer key never offers Rotate, regardless of the actor's role.
+// Only an admin may rotate a peer key's secret.
 // Readers keep Edit/Revoke disabled and View logs open.
 
 vi.mock("src/auth/hooks", () => ({
@@ -67,7 +67,6 @@ vi.mock("../hooks/useApiKeys", () => ({
   useSyncApiKeys: () => mutation(),
   useApiKeyDetail: () => ({ data: KEY, isLoading: false }),
   useRevokeApiKey: () => mutation(),
-  useRotateApiKey: () => mutation(),
   useUpdateApiKey: () => mutation(),
   useCreateApiKey: () => mutation(),
 }));
@@ -148,25 +147,31 @@ describe("API keys", () => {
   });
 
   it.each(NOT_ADMIN_LEVELS)(
-    "%s reads a peer key with Rotate hidden, Edit/Revoke disabled and View logs open",
+    "%s reads a peer key with Rotate secret hidden, Edit/Revoke disabled and View logs open",
     (_who, level) => {
       mockOrgLevel = level;
       renderDrawer();
       expect(screen.getAllByText("prod key").length).toBeGreaterThan(0);
       expectAdminOnly(screen.getByRole("button", { name: "Edit" }));
       expect(screen.queryByRole("button", { name: "Rotate key" })).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "Rotate secret" }),
+      ).toBeNull();
       expectAdminOnly(screen.getByRole("button", { name: "Revoke" }));
       expect(screen.getByRole("link", { name: /View logs/ })).toBeEnabled();
     },
   );
 
   it.each(ADMIN_LEVELS)(
-    "%s can edit and revoke another person's key, but cannot rotate it",
+    "%s can edit, rotate the secret of and revoke another person's key",
     (_who, level) => {
       mockOrgLevel = level;
       renderDrawer();
       expectEditable(screen.getByRole("button", { name: "Edit" }));
       expect(screen.queryByRole("button", { name: "Rotate key" })).toBeNull();
+      expect(
+        screen.getByRole("button", { name: "Rotate secret" }),
+      ).toBeEnabled();
       expectEditable(screen.getByRole("button", { name: "Revoke" }));
     },
   );

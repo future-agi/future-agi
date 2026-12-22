@@ -34,7 +34,6 @@ vi.mock("./hooks/useApiKeys", () => ({
   }),
   useRevokeApiKey: () => ({ mutate: vi.fn() }),
   useUpdateApiKey: () => ({ mutate: vi.fn() }),
-  useRotateApiKey: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 vi.mock("../guardrails/hooks/useGuardrailPolicies", async (importOriginal) => ({
   ...(await importOriginal()),

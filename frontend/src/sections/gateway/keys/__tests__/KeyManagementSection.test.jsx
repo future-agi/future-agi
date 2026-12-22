@@ -16,7 +16,6 @@ import {
 } from "vitest";
 
 import KeyManagementSection from "../KeyManagementSection";
-import { ROTATE_REVOCATION_COPY } from "../rotate";
 
 import { PLACEHOLDER_REQUEST_NOTE } from "../../utils/snippetBaseUrl";
 import { faTestTheme } from "../../__tests__/faTheme";
@@ -57,8 +56,6 @@ const state = vi.hoisted(() => ({
   refetch: vi.fn(),
   create: vi.fn(),
   createResult: null,
-  rotate: vi.fn(),
-  rotateResult: null,
   revoke: vi.fn(),
   revokeResult: null,
   sync: vi.fn(),
@@ -109,14 +106,6 @@ vi.mock("../hooks/useApiKeys", () => ({
       opts?.onSuccess?.(state.revokeResult);
     },
     isPending: false,
-  }),
-  useRotateApiKey: () => ({
-    mutate: (key, opts) => {
-      state.rotate(key);
-      opts?.onSuccess?.(state.rotateResult);
-    },
-    isPending: false,
-    reset: vi.fn(),
   }),
   useSyncApiKeys: () => ({
     mutate: (id, opts) => {
@@ -320,15 +309,6 @@ beforeEach(() => {
     id: "k-new",
     name: "ci",
     key: "sk-agentcc-SECRET-ONCE",
-  };
-  state.rotate.mockReset();
-  state.rotateResult = {
-    secret: "sk-agentcc-ROTATED",
-    created: { id: "k-rot", name: "support-bot" },
-    expiryCopied: true,
-    oldRevoked: true,
-    gatewayRevoked: true,
-    revokeWarning: null,
   };
   state.revoke.mockReset();
   state.revokeResult = { status: "revoked" };
@@ -610,7 +590,7 @@ describe("API keys page", () => {
     expect(screen.getByRole("option", { name: "openai" })).toBeInTheDocument();
   });
 
-  it("rotates its own key: says what happens, then shows the new key once", async () => {
+  it("offers Rotate secret, never the removed Rotate, on its own active key", async () => {
     state.keys[0].user = state.userId;
     const user = userEvent.setup();
     renderPage();
@@ -619,57 +599,24 @@ describe("API keys page", () => {
         name: /Actions for support-bot/,
       }),
     );
-    await user.click(screen.getByRole("menuitem", { name: "Rotate" }));
-    const confirm = await screen.findByRole("dialog", {
-      name: "Rotate support-bot?",
-    });
     expect(
-      within(confirm).getByText(
-        /requests revocation of the old key, which stops working when the gateway applies the change/i,
-      ),
-    ).toBeInTheDocument();
-    await user.click(
-      within(confirm).getByRole("button", { name: "Rotate key" }),
-    );
-    expect(state.rotate).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "k1" }),
-    );
-    const reveal = await screen.findByRole("dialog", {
-      name: "Copy your new key",
-    });
-    // The key is masked until shown (key-masking change): show it first.
-    await user.click(within(reveal).getByRole("button", { name: "Show key" }));
-    expect(within(reveal).getByText("sk-agentcc-ROTATED")).toBeInTheDocument();
+      screen.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual(["Edit", "Rotate secret", "Revoke"]);
+    expect(screen.queryByRole("menuitem", { name: "Rotate" })).toBeNull();
     expect(
-      within(reveal).getByText(ROTATE_REVOCATION_COPY.confirmed),
-    ).toBeInTheDocument();
+      screen.getByRole("menuitem", { name: "Rotate secret" }),
+    ).not.toHaveAttribute("aria-disabled", "true");
   });
 
-  it("keeps the new key on screen and does not infer old-key activity from an unconfirmed revoke", async () => {
+  it("offers Rotate secret, never the removed Rotate key, in its own key's drawer", async () => {
     state.keys[0].user = state.userId;
     const user = userEvent.setup();
-    state.rotateResult = { ...state.rotateResult, oldRevoked: false };
     renderPage();
     await user.click(
-      within(rowFor("support-bot")).getByRole("button", {
-        name: /Actions for support-bot/,
-      }),
+      screen.getByRole("button", { name: "View details for support-bot" }),
     );
-    await user.click(screen.getByRole("menuitem", { name: "Rotate" }));
-    await user.click(
-      within(
-        await screen.findByRole("dialog", { name: "Rotate support-bot?" }),
-      ).getByRole("button", { name: "Rotate key" }),
-    );
-    const reveal = await screen.findByRole("dialog", {
-      name: "Copy your new key",
-    });
-    // The key is masked until shown (key-masking change): show it first.
-    await user.click(within(reveal).getByRole("button", { name: "Show key" }));
-    expect(within(reveal).getByText("sk-agentcc-ROTATED")).toBeInTheDocument();
-    expect(
-      within(reveal).getByText(ROTATE_REVOCATION_COPY.pending),
-    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Rotate key" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Rotate secret" })).toBeEnabled();
   });
 
   it("revokes a key from its row after a confirmation", async () => {
@@ -852,18 +799,20 @@ describe.each(["Member", "Viewer"])("%s personal-key lifecycle", (role) => {
           "aria-disabled",
           "true",
         );
+        expect(screen.queryByRole("menuitem", { name: "Rotate" })).toBeNull();
         expect(
-          screen.getByRole("menuitem", { name: "Rotate" }),
-        ).toHaveAttribute("aria-disabled", "true");
+          screen.getByRole("menuitem", { name: "Rotate secret" }),
+        ).not.toHaveAttribute("aria-disabled", "true");
         await user.click(screen.getByRole("menuitem", { name: "Revoke" }));
       } else {
         await user.click(
           screen.getByRole("button", { name: "View details for support-bot" }),
         );
         expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
+        expect(screen.queryByRole("button", { name: "Rotate key" })).toBeNull();
         expect(
-          screen.getByRole("button", { name: "Rotate key" }),
-        ).toBeDisabled();
+          screen.getByRole("button", { name: "Rotate secret" }),
+        ).toBeEnabled();
         expect(screen.getByRole("button", { name: "Revoke" })).toBeEnabled();
         await user.click(screen.getByRole("button", { name: "Revoke" }));
       }
@@ -875,7 +824,6 @@ describe.each(["Member", "Viewer"])("%s personal-key lifecycle", (role) => {
       );
       expect(state.revoke).toHaveBeenCalledExactlyOnceWith("k1");
       expect(state.sync).not.toHaveBeenCalled();
-      expect(state.rotate).not.toHaveBeenCalled();
     },
   );
 
@@ -1152,7 +1100,6 @@ describe("first request from a fresh key", () => {
     }
     expect(writes.mock.calls.flat().join("\n")).not.toContain("fresh-");
     expect(state.create).toHaveBeenCalledTimes(1);
-    expect(state.rotate).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -1186,7 +1133,6 @@ describe("first request from a fresh key", () => {
       ).toBeNull();
       expect(writes.mock.calls.flat().join("\n")).not.toContain("fresh-");
       expect(state.create).toHaveBeenCalledTimes(1);
-      expect(state.rotate).not.toHaveBeenCalled();
     },
   );
 
@@ -1384,7 +1330,6 @@ describe("first request from a fresh key", () => {
     await user.click(within(reveal).getByRole("button", { name: "Show key" }));
     expect(within(reveal).getByText(state.createResult.key)).toBeVisible();
     expect(state.create).toHaveBeenCalledTimes(1);
-    expect(state.rotate).not.toHaveBeenCalled();
   });
 
   it("prefers a measured healthy allowed route and excludes unapplied or unhealthy routes", async () => {
