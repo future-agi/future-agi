@@ -686,6 +686,7 @@ def org_ch(monkeypatch):
                     "known": known,
                     "n": n if alone or spread else known,
                     "spread": n if spread else 0,
+                    "in_kinds": n * traces["kinds"] if spread else 0,
                     "in_runs": n * len({hour.timestamp() // run for hour in spread}),
                     "at_start": n * len(spread & set(params["starts"])),
                 }
@@ -980,6 +981,7 @@ def test_an_hour_too_full_to_read_whole_is_read_over_some_of_its_blocks(org_ch):
             # Carried by four kinds of a trace's spans, each in blocks of its
             # own: seen more often than one block in ``one_block_in``.
             *sent(by_hour, ("status", "OK"), kinds=4),
+            *sent(by_hour, ("status", "ERROR"), kinds=2, share=1 / 10),
             *sent(full, ("model", "import"), share=1),
             *sent(by_hour, ("model", "gpt-5.1-mini"), share=1 / 2),
         ]
@@ -990,8 +992,9 @@ def test_an_hour_too_full_to_read_whole_is_read_over_some_of_its_blocks(org_ch):
     assert HOURS[100] in params["hours"] and HOURS[100] not in params["alone"]
     assert counts["import"] == pytest.approx(6_000_000, rel=0.02)
     assert counts["gpt-5.1-mini"] == pytest.approx(sum(by_hour.values()) / 20, rel=0.02)
-    # The root spans say how many traces there are.
+    # How many kinds carry a value is told from the hours read whole.
     assert counts["OK"] == pytest.approx(sum(by_hour.values()) / 10, rel=0.02)
+    assert counts["ERROR"] == pytest.approx(sum(by_hour.values()) / 100, rel=0.02)
     # Several such hours: more of each one's blocks are left out.
     hours = scope._org_hours({"a": dict.fromkeys(HOURS, 30_000_000)}, 20_000_000)
     assert hours.in_blocks == HOURS and hours.spread == []

@@ -241,9 +241,10 @@ _ORG_SPAN_VALUES = _ORG_VALUES_SQL.partition("ARRAY JOIN [\n")[2].partition(
 #   other blocks' too; 2, the hours not read too (3: the first such hour of a
 #   run). A value's traces are counted apart for each, a trace in several once,
 #   in the first: ``alone``, then ``known`` less that, then ``n`` less that.
-# - ``spread`` counts them in the hours that stand for others, ``in_runs`` in
-#   each run of those they are in, and ``at_start`` those the run's first hour
-#   holds: the rest start in it (``_org_traces``).
+# - ``spread`` counts them in the hours that stand for others, ``in_kinds`` for
+#   each kind of span and service there that carries the value, ``in_runs`` in
+#   each run of those hours they are in, and ``at_start`` those the run's first
+#   hour holds: the rest start in it (``_org_traces``).
 # - The field ``trace`` is not one of the panel's: every trace, and those that
 #   start in the hours read in blocks.
 _ORG_TRACES = "trace"
@@ -256,12 +257,14 @@ SELECT
     uniqIf(trace, reading <= 1) AS known,
     uniq(trace) AS n,
     uniqIf(trace, reading >= 2) AS spread,
+    uniqIf(in_kind, reading >= 2) AS in_kinds,
     uniqIf(in_run, reading >= 2) AS in_runs,
     uniqIf(in_run, reading = 3) AS at_start
 FROM (
     SELECT project_id, parent_span_id, name, status, model, observation_type,
         service_name, provider, prompt_version_id, prompt_label_id,
         cityHash64(trace_id) AS trace,
+        cityHash64(trace_id, observation_type, service_name) AS in_kind,
         cityHash64(trace_id, intDiv(toUnixTimestamp(start_time),
             {ORG_RUN_HOURS * 3600})) AS in_run,
         multiIf(toStartOfHour(start_time) IN %(alone)s, 0,
@@ -1474,11 +1477,12 @@ def _org_traces(
     ``row`` of ``_ORG_HOURS_VALUES_SQL`` and the project's span rows in each
     hour of the window.
 
-    Those of the hours that stand for themselves are as counted. In an hour
-    read in blocks each is one of ``one_block_in``; a trace's kinds of spans
-    lie in blocks of their own there, so a value that several of them carry
-    is seen more often than that, and is held to the traces that start there
-    (``roots``, when the project sends any: a root span is in one block).
+    Those of the hours that stand for themselves are as counted. An hour read
+    in blocks shows one in ``one_block_in`` of them, and more of a value that
+    several kinds of a trace's spans carry, as each kind lies in a block of its
+    own: how many do is told from the spread hours, which are read whole. No
+    value is in more traces than start there (``roots``, when the project
+    sends any: a root span is in one block).
 
     One seen in a spread hour stands for as many as the hours left out hold
     its rows, at most. A trace that carries the value for several hours is
@@ -1487,9 +1491,13 @@ def _org_traces(
     those that start in a run, not in its first hour already, are scaled by
     its later hours' rows alone, and added to those there at one time, less
     the ones counted above."""
-    alone = int(row["alone"])
+    alone, spread = int(row["alone"]), int(row["spread"])
+    n = float(alone)
     in_blocks = max(int(row["known"]) - alone, 0)
-    n = alone + min(in_blocks, roots or in_blocks) * hours.one_block_in
+    if in_blocks:
+        kinds = max(int(row["in_kinds"]) / spread, 1.0) if spread else 1.0
+        shown = 1 - (1 - 1 / hours.one_block_in) ** kinds
+        n += min(in_blocks / shown, roots * hours.one_block_in or math.inf)
     seen = max(int(row["n"]) - alone - in_blocks, 0)
     if not seen:
         return n
@@ -1504,7 +1512,7 @@ def _org_traces(
     at_start = int(row["at_start"])
     starting = max(int(row["in_runs"]) - at_start, 0) * stand_for * rows / later
     at_one_time = at_start / max(sum(1 for held in starts if held), 1)
-    counted = max(int(row["spread"]) - seen, 0)
+    counted = max(spread - seen, 0)
     return n + min(most, max(starting + at_one_time - counted, seen))
 
 
