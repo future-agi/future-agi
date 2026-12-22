@@ -270,9 +270,7 @@ class TestSigninUnlockService:
         assert consume_owner_signin_pass(email, owner_ip) is True
         assert consume_owner_signin_pass(email, owner_ip) is False
 
-    def test_failed_recaptcha_does_not_burn_owner_signin_pass(
-        self, organization
-    ):
+    def test_failed_recaptcha_does_not_burn_owner_signin_pass(self, organization):
         from rest_framework.test import APIClient
 
         owner_ip = "198.51.100.66"
@@ -347,4 +345,3 @@ class TestSigninUnlockService:
         ):
             assert has_owner_signin_pass("err@example.com", "198.51.100.1") is False
             assert consume_owner_signin_pass("err@example.com", "198.51.100.1") is False
-
