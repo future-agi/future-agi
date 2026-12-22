@@ -37546,24 +37546,7 @@
             "get": {
                 "operationId": "model-hub_dataset_annotation-summary_list",
                 "description": "",
-                "parameters": [
-                    {
-                        "name": "split_ids",
-                        "in": "query",
-                        "description": "Comma-separated split ids. Only rows in these splits are summarized.",
-                        "required": false,
-                        "type": "string",
-                        "minLength": 1
-                    },
-                    {
-                        "name": "version",
-                        "in": "query",
-                        "description": "Saved dataset version, by id or number.",
-                        "required": false,
-                        "type": "string",
-                        "minLength": 1
-                    }
-                ],
+                "parameters": [],
                 "responses": {
                     "200": {
                         "description": "",
@@ -37589,18 +37572,6 @@
                             "$ref": "#/definitions/ApiTextErrorResponse"
                         }
                     },
-                    "404": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/ApiTextErrorResponse"
-                        }
-                    },
-                    "409": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/ApiTextErrorResponse"
-                        }
-                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -37610,9 +37581,7 @@
                 },
                 "tags": [
                     "model-hub"
-                ],
-                "x-runtime-request-validation": true,
-                "x-runtime-response-validation": true
+                ]
             },
             "parameters": [
                 {
@@ -188477,16 +188446,6 @@
                         "description": "Any valid JSON value."
                     }
                 },
-                "managed_models": {
-                    "title": "Managed models",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "object",
-                        "x-nullable": true,
-                        "x-json-value": true,
-                        "description": "Any valid JSON value."
-                    }
-                },
                 "change_description": {
                     "title": "Change description",
                     "type": "string",
@@ -197745,78 +197704,6 @@
                 }
             }
         },
-        "ExperimentRunSourceCapability": {
-            "required": [
-                "available",
-                "reason"
-            ],
-            "type": "object",
-            "properties": {
-                "available": {
-                    "title": "Available",
-                    "type": "boolean"
-                },
-                "reason": {
-                    "title": "Reason",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                }
-            }
-        },
-        "ExperimentRunSourceKinds": {
-            "required": [
-                "prompt",
-                "agent",
-                "http",
-                "a2a",
-                "mcp_tool",
-                "traces",
-                "voice"
-            ],
-            "type": "object",
-            "properties": {
-                "prompt": {
-                    "$ref": "#/definitions/ExperimentRunSourceCapability"
-                },
-                "agent": {
-                    "$ref": "#/definitions/ExperimentRunSourceCapability"
-                },
-                "http": {
-                    "$ref": "#/definitions/ExperimentRunSourceCapability"
-                },
-                "a2a": {
-                    "$ref": "#/definitions/ExperimentRunSourceCapability"
-                },
-                "mcp_tool": {
-                    "$ref": "#/definitions/ExperimentRunSourceCapability"
-                },
-                "traces": {
-                    "$ref": "#/definitions/ExperimentRunSourceCapability"
-                },
-                "voice": {
-                    "$ref": "#/definitions/ExperimentRunSourceCapability"
-                }
-            }
-        },
-        "ExperimentRunSources": {
-            "required": [
-                "workspace_id",
-                "sources"
-            ],
-            "type": "object",
-            "properties": {
-                "workspace_id": {
-                    "title": "Workspace id",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                },
-                "sources": {
-                    "$ref": "#/definitions/ExperimentRunSourceKinds"
-                }
-            }
-        },
         "LicenseDetails": {
             "required": [
                 "issued_to",
@@ -197887,8 +197774,7 @@
                 "deployment_flavor",
                 "display_mode",
                 "license_state",
-                "features",
-                "experiment_run_sources"
+                "features"
             ],
             "type": "object",
             "properties": {
@@ -197949,9 +197835,6 @@
                     "title": "Voice provider import enabled",
                     "type": "boolean",
                     "default": false
-                },
-                "experiment_run_sources": {
-                    "$ref": "#/definitions/ExperimentRunSources"
                 },
                 "license": {
                     "$ref": "#/definitions/LicenseDetails"
@@ -293485,11 +293368,6 @@
                     "type": "boolean",
                     "readOnly": true
                 },
-                "github_app_configured": {
-                    "title": "Github app configured",
-                    "type": "boolean",
-                    "readOnly": true
-                },
                 "hosted_runner_ready": {
                     "title": "Hosted runner ready",
                     "type": "boolean",
@@ -295566,12 +295444,6 @@
                 "reason": {
                     "title": "Reason",
                     "type": "string"
-                },
-                "simulated": {
-                    "title": "Simulated",
-                    "description": "True when this case came from a simulated conversation rather than production traffic.",
-                    "type": "boolean",
-                    "default": false
                 },
                 "source_available": {
                     "title": "Source available",
@@ -320888,12 +320760,6 @@
                 "reason": {
                     "title": "Reason",
                     "type": "string"
-                },
-                "simulated": {
-                    "title": "Simulated",
-                    "description": "True when this case came from a simulated conversation rather than production traffic.",
-                    "type": "boolean",
-                    "default": false
                 },
                 "source_available": {
                     "title": "Source available",
@@ -368030,12 +367896,6 @@
                     "type": "string",
                     "minLength": 1
                 },
-                "voice_provider": {
-                    "title": "Voice provider",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
                 "error": {
                     "$ref": "#/definitions/ErrorName"
                 },
@@ -368993,12 +368853,6 @@
                     "title": "Representative total",
                     "type": "integer",
                     "default": 0
-                },
-                "voice_provider": {
-                    "title": "Voice provider",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
                 }
             }
         },

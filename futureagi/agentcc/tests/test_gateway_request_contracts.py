@@ -74,7 +74,6 @@ PATCH_SECTIONS = [
     "a2a",
     "audit",
     "model_map",
-    "managed_models",
 ]
 
 

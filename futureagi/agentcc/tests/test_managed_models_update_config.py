@@ -9,13 +9,37 @@ from rest_framework import status
 
 from agentcc.contracts.gateway_admin import OrgConfig as GatewayOrgConfig
 from agentcc.models.org_config import AgentccOrgConfig
+from agentcc.serializers.contracts import GatewayConfigPatchRequestSerializer
 from agentcc.services.config_push import (
     OrgConfigRejected,
     _build_payload,
     validate_org_config,
 )
+from tfc.utils.serializer_fields import JsonValueField
 
 UPDATE_CONFIG = "/agentcc/gateways/default/update-config/"
+
+
+def test_config_patch_serializer_accepts_open_json_managed_models():
+    field = GatewayConfigPatchRequestSerializer().fields["managed_models"]
+    assert isinstance(field.child, JsonValueField)
+
+    valid = GatewayConfigPatchRequestSerializer(
+        data={
+            "managed_models": {
+                "enabled": True,
+                "deny_models": ["gpt-4o"],
+                "deny_vendors": ["acme"],
+            }
+        }
+    )
+    assert valid.is_valid(), valid.errors
+
+    invalid = GatewayConfigPatchRequestSerializer(
+        data={"managed_models": "not-an-object"}
+    )
+    assert not invalid.is_valid()
+    assert "managed_models" in invalid.errors
 
 
 @patch("agentcc.services.config_push._assemble_providers", return_value={})
