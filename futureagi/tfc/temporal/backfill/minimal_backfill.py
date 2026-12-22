@@ -221,8 +221,8 @@ def _heartbeats(*details: Any) -> Iterator[None]:
         while not stop.wait(HEARTBEAT_SECONDS):
             try:
                 context.run(activity.heartbeat, *details)
-            except Exception:  # noqa: BLE001 - one missed beat must not end the rest
-                continue
+            except Exception as exc:  # noqa: BLE001 - logged; the next beat still runs
+                _log_missed_heartbeat(type(exc).__name__)
 
     helper = threading.Thread(target=beat, name="vapi-backfill-heartbeat", daemon=True)
     helper.start()
@@ -494,6 +494,14 @@ def _log_key_lookup_failure(event: str, **fields: str) -> None:
     import structlog
 
     structlog.get_logger(__name__).exception(f"vapi_backfill.{event}", **fields)
+
+
+def _log_missed_heartbeat(error_type: str) -> None:
+    import structlog
+
+    structlog.get_logger(__name__).warning(
+        "vapi_backfill.heartbeat_failed", error_type=error_type
+    )
 
 
 def _project_organization_id(project_id: str) -> str | None:
