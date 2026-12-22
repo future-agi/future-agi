@@ -18,6 +18,15 @@ describe("approval policy preserves explicit user choice", () => {
     };
     expect(approvalPatch(approvalForm(policy))).toEqual(policy);
   });
+  it("round-trips a write policy the gateway already stores", () => {
+    const policy = {
+      require: "write",
+      tools: [],
+      validity: "once",
+      ttl_seconds: 300,
+    };
+    expect(approvalPatch(approvalForm(policy))).toEqual(policy);
+  });
   it.each(["0", "86401", "1.5", "NaN"])("rejects invalid expiry %s", (ttl) => {
     expect(() =>
       approvalPatch({
