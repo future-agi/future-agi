@@ -2421,6 +2421,74 @@ class TestPR5700ReviewAndCIRegressions:
         assert epoch_logs["live"] is True
         assert epoch_logs["outcome"] == "running"
 
+    def test_a_retried_preflight_shows_only_the_running_attempt(
+        self, organization, workspace, fake_storage
+    ):
+        from simulate.services.sandbox_logs import build_version_preflight_sandbox_logs
+
+        agent = AgentDefinition.objects.create(
+            agent_name="retried-agent",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            inbound=True,
+            organization=organization,
+            workspace=workspace,
+        )
+        version = AgentVersion.objects.create(
+            agent_definition=agent,
+            version_number=1,
+            version_name="v1",
+            configuration_snapshot={},
+            commit_message="test",
+            organization=organization,
+            workspace=workspace,
+        )
+        restarted = timezone.now() - timedelta(seconds=20)
+        old_start = restarted - timedelta(minutes=65)
+        old_end = restarted - timedelta(minutes=62)
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=version,
+            agent_definition=agent,
+            organization=organization,
+            workspace=workspace,
+            hash="sha256:" + "d" * 64,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.GITHUB,
+            source={"repository": "acme/retried"},
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PENDING,
+            check_started_at=restarted,
+            preflighted_at=old_end,
+            preflight_report={
+                "reading": {
+                    "status": "failed",
+                    "message": "Gateway timeout 504",
+                    "code": "agent_reading_failed",
+                    "details": {"calls": 6, "limit": 60},
+                },
+                "step": "reading",
+                "error": "Gateway timeout 504",
+                "message": "Gateway timeout 504",
+                "checks": [{"id": "source", "status": "failed"}],
+                "_diagnostics": {
+                    "sandbox_id": "sbx-old-attempt",
+                    "started_at": old_start.isoformat(),
+                    "finished_at": old_end.isoformat(),
+                },
+            },
+            trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+        )
+
+        logs = build_version_preflight_sandbox_logs(version)
+
+        assert logs["live"] is True
+        assert logs["finished_at"] is None
+        assert logs["sandbox_id"] != "sbx-old-attempt"
+        texts = [
+            f"{entry.get('message') or ''} {entry.get('detail') or ''}"
+            for step in logs["steps"]
+            for entry in step.get("entries") or []
+        ]
+        assert texts
+        assert not [text for text in texts if "504" in text or "Model calls" in text]
+
     def test_malformed_log_dates_return_200_and_preserve_raw_prefix(
         self, organization, workspace, auth_client, fake_storage
     ):
