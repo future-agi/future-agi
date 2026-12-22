@@ -189107,11 +189107,15 @@ export const TracerProjectReadParams = zod.object({
 });
 
 export const tracerProjectReadQueryIncludeHasTracesDefault = false;
+export const tracerProjectReadQueryIncludeHasVoiceCallsDefault = false;
 
 export const TracerProjectReadQueryParams = zod.object({
   include_has_traces: zod
     .boolean()
     .default(tracerProjectReadQueryIncludeHasTracesDefault),
+  include_has_voice_calls: zod
+    .boolean()
+    .default(tracerProjectReadQueryIncludeHasVoiceCallsDefault),
 });
 
 export const tracerProjectReadResponseStatusDefault = true;
@@ -189164,6 +189168,7 @@ export const TracerProjectReadResponse = zod.object({
       })
       .optional(),
     has_traces: zod.boolean().optional(),
+    has_voice_calls: zod.boolean().optional(),
   }),
 });
 

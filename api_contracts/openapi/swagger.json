@@ -143441,6 +143441,13 @@
                         "required": false,
                         "type": "boolean",
                         "default": false
+                    },
+                    {
+                        "name": "include_has_voice_calls",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
                     }
                 ],
                 "responses": {
@@ -379785,6 +379792,11 @@
                 },
                 "has_traces": {
                     "title": "Has traces",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "has_voice_calls": {
+                    "title": "Has voice calls",
                     "type": "boolean",
                     "x-nullable": true
                 }

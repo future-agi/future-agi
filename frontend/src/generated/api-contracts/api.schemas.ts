@@ -80470,6 +80470,7 @@ export interface ProjectDetailResultApi {
   sampling_rate: number;
   linked_agent?: LinkedAgentRefApi;
   has_traces?: boolean;
+  has_voice_calls?: boolean;
 }
 
 export interface ProjectDetailResponseApi {
@@ -104955,6 +104956,7 @@ export type TracerProjectRunSummaryBatchParams = {
 
 export type TracerProjectReadParams = {
   include_has_traces?: boolean;
+  include_has_voice_calls?: boolean;
 };
 
 export type TracerProjectRunSummaryReadParams = {

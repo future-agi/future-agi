@@ -39,7 +39,7 @@ from tfc.utils.general_methods import GeneralMethods
 from tracer.db_routing import DATABASE_FOR_PROJECT_LIST
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.monitor import UserAlertMonitor
-from tracer.models.project import Project
+from tracer.models.project import Project, ProjectSourceChoices
 from tracer.models.trace_scan import TraceScanConfig
 from tracer.queries.projects import (
     annotate_linked_agent,
@@ -260,6 +260,31 @@ def _project_has_traces(project_id: str) -> bool | None:
             exc_info=True,
         )
         return None
+
+
+def _project_has_voice_calls(project: Project) -> bool:
+    """Detect whether an Observe project has voice/conversation root spans.
+
+    Simulator projects always use the voice call grid without touching ClickHouse.
+    SDK-instrumented voice projects probe ClickHouse via the bounded
+    ``_has_voice_conversation_roots`` helper and fail open to ``False`` on errors.
+    """
+    if getattr(project, "source", None) == ProjectSourceChoices.SIMULATOR.value:
+        return True
+    try:
+        from tracer.views.trace import _has_voice_conversation_roots
+
+        deadline = ReadDeadline.start(_PROJECT_HAS_TRACES_TIMEOUT_MS)
+        return bool(
+            _has_voice_conversation_roots(str(project.id), read_deadline=deadline)
+        )
+    except Exception:
+        logger.warning(
+            "project_has_voice_calls_unavailable",
+            project_id=str(project.id),
+            exc_info=True,
+        )
+        return False
 
 
 def _project_trace_counts(project_ids):
@@ -662,6 +687,11 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             and request.validated_query_data["include_has_traces"]
         ):
             data["has_traces"] = _project_has_traces(str(instance.id))
+        if (
+            instance.trace_type == "observe"
+            and request.validated_query_data["include_has_voice_calls"]
+        ):
+            data["has_voice_calls"] = _project_has_voice_calls(instance)
 
         return self._gm.success_response(data)
 
