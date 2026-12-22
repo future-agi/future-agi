@@ -6,7 +6,6 @@ import structlog
 from django.core.cache import caches
 from django.db import DatabaseError, InterfaceError
 from django_redis.cache import RedisCache
-from drf_yasg.utils import swagger_auto_schema
 from redis import exceptions as redis_errors
 from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
@@ -16,6 +15,7 @@ from agentcc.models import AgentccOrgConfig
 from agentcc.permissions import IsAdminToken
 from agentcc.serializers.contracts import (
     AgentccErrorResponseSerializer,
+    OrgConfigBulkQuerySerializer,
     OrgConfigBulkResponseSerializer,
 )
 from agentcc.services.config_push import (
@@ -31,6 +31,7 @@ from agentcc.services.config_push import (
     unbuilt_reason,
 )
 from tfc.routers import uses_db
+from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -114,13 +115,40 @@ def _bulk_budget_sort_key(
     return (2, size, size, org_id)
 
 
+def _build_org(cfg: AgentccOrgConfig) -> tuple[int, Any] | _Unbuilt:
+    """``(entry size, payload)`` for one org, or why it cannot be built."""
+    org_id = str(cfg.organization_id)
+    try:
+        payload = _build_payload(org_id, cfg)
+        # Rendered here as the response renders it, so a payload the gateway
+        # cannot read (a number that is not finite or out of its range, text
+        # that is not valid UTF-8), or one over the per-org size limit, fails
+        # this org only, not the response for every org.
+        return bulk_entry_size(org_id, len(rendered_org_payload(payload))), payload
+    except TRANSIENT_ERRORS:
+        # A database, network or timeout error is not a property of the
+        # config: the whole sync fails (503), which the gateway keeps every
+        # org's last config through, and the next sync retries.
+        raise
+    except Exception as e:  # noqa: BLE001 - one org must not fail all
+        # Any other error is this org's config: the org is named unbuilt and
+        # the sync goes on for the others.
+        return _Unbuilt.from_error(org_id, cfg.pk, cfg.version, e)
+
+
 def _record_and_warn_unbuilt(
     unbuilt: list[_Unbuilt],
     *,
     served_org_ids: Iterable[str] = (),
     org_sizes: Mapping[str, int] | None = None,
+    record: bool = True,
 ) -> list[str]:
-    """Record the bulk sync snapshot, warn for unbuilt orgs, return skipped ids."""
+    """Record the bulk sync snapshot, warn for unbuilt orgs, return skipped ids.
+
+    A page of a paged sync passes ``record=False``: the snapshot is what one
+    full answer held, and it limits what all orgs may take together, which
+    does not apply to a gateway that loads in pages.
+    """
     skipped = sorted(row.org_id for row in unbuilt)
     try:
         claims = _claim_warnings(unbuilt) if unbuilt else []
@@ -129,7 +157,9 @@ def _record_and_warn_unbuilt(
 
     # Claim first so marker writes cannot evict this sync's last-sync record.
     # Replace the record even if there were no omissions or the claims failed.
-    recorded = remember_last_bulk_sync(served_org_ids, skipped, org_sizes=org_sizes)
+    recorded = not record or remember_last_bulk_sync(
+        served_org_ids, skipped, org_sizes=org_sizes
+    )
     if not recorded or claims is None:
         logger.warning(
             "org_config_bulk_warning_cache_failed", skipped_count=len(unbuilt)
@@ -151,6 +181,12 @@ class OrgConfigBulkView(APIView):
     payload cannot be built (any error but a transient one), or has no room in
     the response budget. A transient error (database, timeout, connection)
     fails the request (503) instead.
+
+    With ``limit`` the orgs come in pages, in org id order. A page ends at
+    ``limit`` orgs, or before the org that would take it over the response
+    budget, so no org is left out for the size of the others. While more orgs
+    remain, ``next_after_id`` is the ``after_id`` of the next page.
+
     Authenticated by admin token (not user JWT).
     """
 
@@ -160,11 +196,12 @@ class OrgConfigBulkView(APIView):
     _gm = GeneralMethods()
 
     @uses_db(DATABASE_FOR_ORG_CONFIG_BULK, feature_key="feature:org_config_bulk")
-    @swagger_auto_schema(
+    @validated_request(
+        query_serializer=OrgConfigBulkQuerySerializer,
         responses={
             200: OrgConfigBulkResponseSerializer,
             400: AgentccErrorResponseSerializer,
-        }
+        },
     )
     def get(self, request):
         try:
@@ -178,31 +215,21 @@ class OrgConfigBulkView(APIView):
                 .select_related("organization")
                 .order_by("organization_id")
             )
+            query = request.validated_query_data
+            if "limit" in query:
+                return self._page(configs, query["limit"], query.get("after_id"))
 
             unbuilt: list[_Unbuilt] = []
             built: list[tuple[int, str, Any, int, Any]] = []
             for cfg in configs:
-                org_id = str(cfg.organization_id)
-                try:
-                    payload = _build_payload(org_id, cfg)
-                    # Rendered here as the response renders it, so a payload
-                    # the gateway cannot read (a number that is not finite or
-                    # out of its range, text that is not valid UTF-8), or one
-                    # over the per-org size limit, fails this org only, not
-                    # the response for every org.
-                    size = bulk_entry_size(org_id, len(rendered_org_payload(payload)))
-                except TRANSIENT_ERRORS:
-                    # A database, network or timeout error is not a property
-                    # of the config: the whole sync fails (503), which the
-                    # gateway keeps every org's last config through, and the
-                    # next sync retries.
-                    raise
-                except Exception as e:  # noqa: BLE001 - one org must not fail all
-                    # Any other error is this org's config: the org is named
-                    # unbuilt and the sync goes on for the others.
-                    unbuilt.append(_Unbuilt.from_error(org_id, cfg.pk, cfg.version, e))
+                entry = _build_org(cfg)
+                if isinstance(entry, _Unbuilt):
+                    unbuilt.append(entry)
                     continue
-                built.append((size, org_id, cfg.pk, cfg.version, payload))
+                size, payload = entry
+                built.append(
+                    (size, str(cfg.organization_id), cfg.pk, cfg.version, payload)
+                )
 
             # The gateway decodes none of a response over its read limit, so
             # the orgs the budget has no room for are named unbuilt, which
@@ -240,19 +267,49 @@ class OrgConfigBulkView(APIView):
             skipped = _record_and_warn_unbuilt(
                 unbuilt, served_org_ids=result.keys(), org_sizes=org_sizes
             )
-            if skipped:
-                logger.error(
-                    "org_config_bulk_partial",
-                    skipped_count=len(skipped),
-                    served_count=len(result),
-                )
-
-            response = self._gm.success_response(result)
-            response.data["unbuilt_org_ids"] = skipped
-            return response
+            return self._answer(result, skipped)
         except Exception as e:
             # The sync failed: no org list is returned, the gateway retries.
             logger.warning("org_config_bulk_sync_failed", **error_log_fields(e))
             return self._gm.custom_error_response(
                 503, f"Org configs could not be listed ({type(e).__name__})."
             )
+
+    def _page(self, configs, limit: int, after_id: UUID | None):
+        if after_id is not None:
+            configs = configs.filter(organization_id__gt=after_id)
+        rows = list(configs[: limit + 1])
+
+        unbuilt: list[_Unbuilt] = []
+        result: dict[str, Any] = {}
+        result_bytes = 0
+        last_id: UUID | None = None
+        for cfg in rows[:limit]:
+            entry = _build_org(cfg)
+            if isinstance(entry, _Unbuilt):
+                unbuilt.append(entry)
+            else:
+                size, payload = entry
+                # The per-org limit is under the budget, so a page always
+                # holds at least one org and the cursor always moves.
+                if result and result_bytes + size > BULK_RESULT_MAX_BYTES:
+                    break
+                result[str(cfg.organization_id)] = payload
+                result_bytes += size
+            last_id = cfg.organization_id
+
+        response = self._answer(result, _record_and_warn_unbuilt(unbuilt, record=False))
+        if rows and rows[-1].organization_id != last_id:
+            response.data["next_after_id"] = str(last_id)
+        return response
+
+    def _answer(self, result, skipped: list[str]):
+        if skipped:
+            logger.error(
+                "org_config_bulk_partial",
+                skipped_count=len(skipped),
+                served_count=len(result),
+            )
+        response = self._gm.success_response(result)
+        response.data["unbuilt_org_ids"] = skipped
+        return response
