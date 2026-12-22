@@ -17,10 +17,16 @@ describe("formatEvalVersionLabel", () => {
     expect(formatEvalVersionLabel({ versionPin: "5" })).toBe("V5");
   });
 
-  it("returns null for unpinned or latest values", () => {
+  it("returns null for unpinned, latest, zero, negative, or non-integer values", () => {
     expect(formatEvalVersionLabel({})).toBeNull();
     expect(formatEvalVersionLabel({ config: { version_pin: "latest" } })).toBeNull();
     expect(formatEvalVersionLabel({ config: { version_pin: "" } })).toBeNull();
+    expect(formatEvalVersionLabel({ pinned_version_number: 0 })).toBeNull();
+    expect(formatEvalVersionLabel({ pinned_version_number: -1 })).toBeNull();
+    expect(formatEvalVersionLabel({ pinned_version_number: 1.5 })).toBeNull();
+    expect(formatEvalVersionLabel({ config: { version_pin: "0" } })).toBeNull();
+    expect(formatEvalVersionLabel({ config: { version_pin: "v0" } })).toBeNull();
+    expect(formatEvalVersionLabel({ config: { version_pin: "-1" } })).toBeNull();
   });
 });
 

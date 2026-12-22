@@ -126,13 +126,13 @@ export const formatEvalVersionLabel = (evalItem) => {
     evalItem?.pinnedVersionNumber ??
     null;
   if (raw === null || raw === undefined || raw === "") return null;
-  if (typeof raw === "number" && Number.isFinite(raw)) {
-    return `V${raw}`;
+  if (typeof raw === "number") {
+    return Number.isInteger(raw) && raw > 0 ? `V${raw}` : null;
   }
   const str = String(raw).trim();
   if (!str || str.toLowerCase() === "latest") return null;
-  const match = str.match(/^v?(\d+)$/i);
-  return match ? `V${match[1]}` : str.toUpperCase();
+  const match = str.match(/^v?([1-9]\d*)$/i);
+  return match ? `V${match[1]}` : null;
 };
 
 // ── Configured Eval Card ──
