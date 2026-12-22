@@ -296,6 +296,18 @@ class HostedHarnessError(Exception):
         return {}
 
 
+class SchedulerUnavailable(HostedHarnessError):
+    """Admission failed in storage or the scheduler; retrying the same request is safe."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "scheduler_unavailable",
+            "Hosted harness scheduler is unavailable",
+            status_code=503,
+            retryable=True,
+        )
+
+
 def is_harness_refusal(error: BaseException) -> TypeGuard[HostedHarnessError]:
     """Whether ``error`` is a hosted harness refusal answered with a 4xx: an outcome
     of the request, to log below ERROR so it raises no error event."""

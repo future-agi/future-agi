@@ -14,7 +14,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import replace
 from decimal import Decimal
@@ -4832,6 +4832,551 @@ def _should_dispatch_run_replay(
         return False
 
 
+def admit_hosted_job(
+    organization,
+    workspace,
+    user,
+    payload: dict,
+    idempotency_key: str,
+    base_url: str,
+    *,
+    secret_values: Mapping[str, str] | None = None,
+    request_digest: str | None = None,
+    select_sources: Callable[[HostedHarnessJob], None] | None = None,
+    form_required_names: Sequence[str] = (),
+    form_required_choices: Sequence[Sequence[str]] = (),
+    hold_until_checked: bool = False,
+) -> tuple[HostedHarnessJob, bool]:
+    """Validate and admit one hosted job payload; the caller starts its workflow.
+
+    Raises ``HostedHarnessError`` for a refusal (``SchedulerUnavailable`` for
+    unexpected storage/scheduler failures) and lets usage-limit refusals
+    propagate. ``select_sources(job)`` runs inside the creating transaction when
+    the job names a source selection. ``request_digest`` is of the client's
+    request, when the payload resolves more than it.
+    """
+    from simulate.serializers.harness_job import names_agent_version
+    from simulate.services.harness_agent_versions import (
+        advisory_xact_lock,
+        uploaded_fingerprint,
+    )
+    from simulate.services.harness_design_review import (
+        design_review_pending,
+        review_contract_for,
+        review_wanted,
+        unreviewed_build,
+    )
+    from simulate.services.harness_versioning.versions import versioning_enabled
+    from simulate.services.hosted_harness import (
+        HostedHarnessError,
+        SchedulerUnavailable,
+        create_hosted_job,
+        find_replayed_job,
+        idempotency_lock_name,
+    )
+
+    secret_values = dict(secret_values or {})
+    client_digest = request_digest or canonical_digest(payload)
+    # This uses only references/configuration and deployment env presence.
+    # Definitive launch validation runs again after vault resolution.
+    version_bound = False
+    agent_reused = False
+    # What admission matched, held in memory for the creation hook's bind.
+    admitted = None
+    # Looked up before any version is read, whatever the request names: a
+    # same-key replay answers with its job even when the version it was
+    # built on was discarded since, or has nothing stored.
+    replay = find_replayed_job(
+        organization,
+        payload,
+        idempotency_key=idempotency_key,
+        workspace=workspace,
+        request_digest=client_digest,
+    )
+    try:
+        # A same-key replay builds what its job was admitted with, never the
+        # production version of now.
+        replayed_version_id = _replayed_version_id(
+            organization,
+            payload,
+            idempotency_key=idempotency_key,
+            workspace=workspace,
+            request_digest=client_digest,
+        )
+        connected_runtime = _connected_build_runtime(
+            organization.id,
+            workspace,
+            payload,
+            replayed_version_id=replayed_version_id,
+        )
+        from simulate.services.harness_agent_versions import (
+            ADMITTED_VERSION_KEY,
+            named_match,
+        )
+
+        if connected_runtime is not None:
+            admitted = named_match(connected_runtime)
+        elif replayed_version_id is not None and not (
+            payload.get("metadata") or {}
+        ).get("agent_definition_id"):
+            from simulate.services.harness_agent_versions import _side_row
+
+            # A replay of a reused agent's build: its job's version, never
+            # production resolved again, and no readiness asked again.
+            connected_runtime = _side_row(replayed_version_id)
+            agent_reused = connected_runtime is not None
+        else:
+            from simulate.services.harness_agent_versions import _require_ready
+
+            # Matched on the request as submitted, before its source is
+            # rewritten below. A version the creation names is read through the
+            # agent it reuses, so the version reviewed is the one built.
+            reused = _admitted_reuse(organization.id, workspace, payload)
+            if reused is not None:
+                admitted, connected_runtime = reused
+            agent_reused = connected_runtime is not None
+            if agent_reused:
+                # Never build on a version still being read or checked; the
+                # binder refuses it again.
+                _require_ready(connected_runtime)
+                if legacy_refusal := _legacy_reused_version_refusal(connected_runtime):
+                    raise legacy_refusal
+        if connected_runtime is not None:
+            payload["source"] = _connected_build_source(connected_runtime, payload)
+            metadata = payload.get("metadata") or {}
+            if not metadata.get("agent_version_id"):
+                # Pinned now: the review reads this version, and the binder
+                # builds it even if production moves before the job is made.
+                payload["metadata"] = {
+                    **metadata,
+                    ADMITTED_VERSION_KEY: str(connected_runtime.agent_version_id),
+                }
+        else:
+            connected_runtime = _environment_build_runtime(
+                organization.id, workspace, payload
+            )
+            if connected_runtime is not None:
+                from simulate.services.harness_agent_versions import (
+                    apply_agent_version,
+                )
+
+                apply_agent_version(payload, connected_runtime)
+                version_bound = True
+    except HostedHarnessError:
+        if replay is None:
+            raise
+        # A replay answers with its job, whatever its version reads as now.
+        connected_runtime = _replayed_job_runtime(replay, payload)
+        version_bound = False
+        agent_reused = False
+        admitted = None
+    except (ValueError, ValidationError) as exc:
+        if replay is None and (payload.get("metadata") or {}).get("agent_version_id"):
+            # A build of a named version reads and builds that version or
+            # nothing: another version must never stand in for it.
+            raise _named_version_unreadable(payload["metadata"]) from exc
+        connected_runtime = (
+            None if replay is None else _replayed_job_runtime(replay, payload)
+        )
+        version_bound = False
+        agent_reused = False
+        admitted = None
+    connected_build = connected_runtime is not None
+    source = payload.get("source") or {}
+    named_entry = source_entry((payload.get("metadata") or {}).get("agent_entry"))
+    if (
+        source.get("kind") in {"github", "archive"}
+        and named_entry
+        and not source.get("entry")
+    ):
+        source = {**source, "entry": named_entry}
+        payload["source"] = source
+    if (
+        not connected_build
+        and source.get("kind") == "github"
+        and source.get("commit_sha")
+        and source.get("commit_sha_explicit") is True
+    ):
+        # A scanned branch head is not an explicit pin. Only the caller's
+        # separate intent signal opts this environment out of watching.
+        payload["metadata"] = {
+            **(payload.get("metadata") or {}),
+            "agent_source_explicit_commit": True,
+        }
+    review_contract = (
+        review_contract_for(connected_runtime)
+        if connected_build and not unreviewed_build(payload)
+        else None
+    )
+    review_pending = review_contract is not None or (
+        review_wanted(payload, connected_runtime)
+        and (connected_build or versioning_enabled())
+    )
+    from simulate.services.harness_agent_versions import MATCH_NAMED
+    from simulate.services.harness_held_builds import (
+        HOLD_KEY,
+        HOLD_STAGE,
+        hold_record,
+        waits_for_check,
+    )
+
+    held = (
+        hold_until_checked
+        and replay is None
+        and admitted is not None
+        and admitted.kind == MATCH_NAMED
+        and select_sources is None
+        and not configured_runtime(connected_runtime)
+        and waits_for_check(connected_runtime, payload.get("metadata") or {})
+    )
+    if (
+        replay is None
+        and not connected_build
+        and (payload.get("source") or {}).get("kind") == "provider"
+        and names_agent_version(payload["agent"], payload.get("metadata"))
+    ):
+        from simulate.services.harness_agent_versions import (
+            VERSION_UNOWNED,
+            named_version_refusal,
+        )
+
+        reason = named_version_refusal(
+            organization.id,
+            workspace,
+            payload.get("metadata") or {},
+        )
+        if reason == VERSION_UNOWNED:
+            refusal = HostedHarnessError(
+                "version_not_buildable",
+                "This agent version can't be built from here: its agent is not"
+                " connected on the Agents page. Connect the agent to make a version"
+                " that can be built",
+                status_code=409,
+                details={"reason": reason},
+            )
+        else:
+            refusal = _unchecked_version_refusal(
+                organization.id, workspace, payload.get("metadata") or {}
+            )
+        raise refusal
+    # As the build preflight refuses it: a version, or an agent named with no
+    # version, that has nothing stored to build from.
+    unstored = (
+        None
+        if connected_build or replay is not None
+        else (
+            _unstored_version_refusal(organization.id, workspace, payload)
+            or _unowned_named_version_refusal(organization.id, workspace, payload)
+            or _unstored_agent_refusal(organization.id, workspace, payload)
+        )
+    )
+    if unstored is not None:
+        raise unstored
+    available_names: list[str] = []
+    if connected_build:
+        from simulate.services.harness_agent_versions import (
+            version_credential_names,
+        )
+
+        available_names = [
+            *version_credential_names(connected_runtime),
+            *secret_values,
+        ]
+    from simulate.services.hosted_harness_gateway import _effective_connector
+    from simulate.services.hosted_harness_ingress import (
+        refuse_callbacks_without_ingress,
+    )
+    from simulate.services.phone_telephony import (
+        refuse_while_platform_telephony_paused,
+    )
+
+    # Before anything is written, a replay included: `auto` resolves from the
+    # credential names as the launch resolves it, never from their values.
+    credential_names = dict.fromkeys(
+        [*payload["agent"]["secret_refs"], *secret_values, *available_names]
+    )
+    refuse_while_platform_telephony_paused(
+        payload, _effective_connector(payload, credential_names)
+    )
+    _validate_secret_refs_hosted(payload["agent"]["secret_refs"])
+    _validate_phone_connectivity(payload)
+    _validate_known_hosted_egress(payload, base_url)
+    refuse_callbacks_without_ingress(payload)
+    _refuse_unpaired_browser_build(connected_runtime, payload)
+    # A replay answers with its job, whatever GitHub says now.
+    replayed = find_replayed_job(
+        organization,
+        payload,
+        idempotency_key=idempotency_key,
+        workspace=workspace,
+        request_digest=client_digest,
+    )
+    if replayed is None and source.get("kind") == "bundle":
+        from simulate.services.harness_bundle_upload import prepare_bundle_job
+
+        bundle = prepare_bundle_job(
+            organization_id=organization.id,
+            workspace_id=getattr(workspace, "id", None),
+            bundle_artifact_id=source["bundle_artifact_id"],
+        )
+        payload["metadata"] = {
+            **(payload.get("metadata") or {}),
+            **bundle.job_metadata(),
+        }
+    reuse_override_pending: tuple[dict[str, str], tuple[Any, ...]] | None = None
+    if replayed is None and connected_build:
+        from simulate.services.harness_agent_versions import (
+            _require_ready,
+            browser_gate,
+            refuse_rejected_values,
+            reused_credentials_differ,
+            submitted_credentials,
+            values_gate,
+        )
+        from simulate.services.harness_credentials import is_names_only_ref
+
+        if configured_runtime(connected_runtime):
+            # A LiveKit or phone version whose check has not passed is
+            # never built, with versioning on or off.
+            _require_ready(connected_runtime)
+        # Before anything is spent; a replay answers with its job.
+        browser_gate(connected_runtime)
+        values_gate(connected_runtime)
+        if (
+            _credential_reuse_guard_enabled()
+            and agent_reused
+            and admitted is not None
+            and admitted.version_id is not None
+        ):
+            non_names_refs = {
+                alias: ref
+                for alias, ref in (payload["agent"].get("secret_refs") or {}).items()
+                if not is_names_only_ref(ref)
+            }
+            if secret_values or non_names_refs:
+                submitted_for_guard = submitted_credentials(
+                    organization, non_names_refs, secret_values, workspace
+                )
+                submitted_vals = {
+                    **submitted_for_guard.secret_set.env,
+                    **submitted_for_guard.provider_secrets,
+                }
+                submitted_files = tuple(submitted_for_guard.secret_set.files.values())
+                if (submitted_vals or submitted_files) and reused_credentials_differ(
+                    organization,
+                    workspace,
+                    payload,
+                    admitted.version_id,
+                    submitted_vals,
+                    submitted_files=submitted_files,
+                ):
+                    reuse_override_pending = (submitted_vals, submitted_files)
+        if reuse_override_pending is None:
+            refuse_rejected_values(connected_runtime)
+    if replayed is None and versioning_enabled() and not connected_build:
+        from simulate.services.harness_agent_changes import (
+            validate_github_source,
+        )
+
+        # Before the source is cloned; GitHub is asked once replays are out.
+        validate_github_source(payload, lookup=False)
+    if replayed is None:
+        _validate_github_installation(
+            organization.id, getattr(workspace, "id", None), payload
+        )
+    from simulate.services.harness_usage import (
+        require_harness_run_usage,
+        require_harness_source_call_usage,
+    )
+
+    if select_sources is None or review_pending:
+        require_harness_run_usage(str(organization.id), payload)
+    source_analysis = _validate_required_credential_files(
+        organization,
+        payload,
+        getattr(workspace, "id", None),
+        available_names=available_names,
+        values=secret_values,
+        stored_secrets=_stored_secrets_for(
+            connected_runtime if connected_build else None
+        ),
+        refuse_blocked=replayed is None,
+    )
+    if select_sources is None or review_pending:
+        require_harness_source_call_usage(
+            str(organization.id),
+            payload,
+            source_analysis[0] if source_analysis else (),
+        )
+    if reuse_override_pending is not None and admitted is not None:
+        from simulate.services.harness_agent_versions import (
+            ADMITTED_VERSION_KEY,
+            _side_row,
+            fork_reused_version_with_credentials,
+        )
+
+        submitted_vals, submitted_files = reuse_override_pending
+        # Fork and preflight after usage/file gates and outside the job's
+        # atomic block so over-quota calls never fork, and a failed
+        # non-activated child version stays recorded while parent stays untouched.
+        child = fork_reused_version_with_credentials(
+            organization,
+            parent_version_id=admitted.version_id,
+            secret_values=submitted_vals,
+            secret_files=submitted_files,
+            user=user,
+        )
+        admitted = replace(admitted, version_id=child.id)
+        connected_runtime = _side_row(child.id)
+        metadata = payload.get("metadata") or {}
+        if not metadata.get("agent_version_id"):
+            payload["metadata"] = {
+                **metadata,
+                ADMITTED_VERSION_KEY: str(child.id),
+            }
+    from simulate.services.hosted_harness_gateway import resolve_detected_connector
+
+    # Settled once, here, before the job and its agent version are stored: an
+    # ``auto`` job whose source uses Vapi or Retell and that carries that
+    # provider's complete credential family is stored on that connector. Every
+    # launch reads the stored connector and never infers one from key names.
+    # A build of an existing agent version takes that version's connector,
+    # settled when the version itself was checked.
+    if not connected_build:
+        payload = resolve_detected_connector(
+            payload, source_analysis[0] if source_analysis else ()
+        )
+    design_runtime = connected_runtime
+    if review_pending and replayed is None and not held:
+        from simulate.services.harness_design_review import refreshed_agent
+
+        design_runtime = refreshed_agent(connected_runtime)
+    design_moved = design_runtime is not connected_runtime
+    try:
+        # Asked of storage, so before the transaction and its lock. Only a creation
+        # that makes an agent version of its own has a use for it.
+        source_fingerprint = None
+        if (
+            replayed is None
+            and versioning_enabled()
+            and not version_bound
+            and not (payload.get("metadata") or {}).get("adaptation")
+            and not _builds_connected_agent(organization, workspace, payload)
+        ):
+            source_fingerprint = uploaded_fingerprint(
+                organization.id, payload.get("source") or {}
+            )
+        if held:
+            payload["metadata"] = {
+                **payload["metadata"],
+                HOLD_KEY: hold_record(connected_runtime),
+            }
+        prepared_job_id = None
+        bundle_authoring_key = None
+        if replayed is None and source.get("kind") == "bundle":
+            from simulate.services.harness_bundle_upload import (
+                store_bundle_authoring,
+            )
+
+            prepared_job_id = uuid.uuid4()
+            bundle_authoring_key = store_bundle_authoring(
+                organization.id,
+                getattr(workspace, "id", None),
+                source["bundle_artifact_id"],
+                prepared_job_id,
+            )
+        with transaction.atomic():
+            # A same-key create waits here and then replays the first's job, so
+            # credentials are checked once; a replay never reads them again.
+            advisory_xact_lock(idempotency_lock_name(organization, idempotency_key))
+            replayed = find_replayed_job(
+                organization,
+                payload,
+                idempotency_key=idempotency_key,
+                workspace=workspace,
+                request_digest=client_digest,
+            )
+            on_create = None
+            if replayed is None and versioning_enabled():
+                from simulate.services.harness_agent_changes import (
+                    validate_github_source,
+                )
+
+                # A replay answers with its job, whatever GitHub says now.
+                repository_id = (
+                    None
+                    if connected_build
+                    else validate_github_source(
+                        payload,
+                        organization_id=organization.id,
+                        workspace_id=getattr(workspace, "id", None),
+                    )
+                )
+                on_create = _environment_agent_maker(
+                    organization,
+                    payload,
+                    secret_values,
+                    source_analysis,
+                    user,
+                    repository_id,
+                    workspace=workspace,
+                    version_bound=version_bound,
+                    agent_reused=agent_reused,
+                    source_fingerprint=source_fingerprint,
+                    admitted=admitted,
+                    form_required_names=form_required_names,
+                    form_required_choices=form_required_choices,
+                )
+            elif replayed is None and secret_values:
+                on_create = _secret_ref_minter(secret_values)
+            if review_pending and not held:
+                on_create = _with_design_review(
+                    on_create,
+                    design_runtime,
+                    None if design_moved else review_contract,
+                    design_moved,
+                )
+            job, created = create_hosted_job(
+                organization,
+                payload,
+                idempotency_key=idempotency_key,
+                workspace=workspace,
+                on_create=on_create,
+                request_digest=client_digest,
+                job_id=prepared_job_id,
+                state=(
+                    HostedHarnessJob.State.RECEIVED
+                    if review_pending or held
+                    else HostedHarnessJob.State.QUEUED
+                ),
+            )
+            if created and held:
+                job.current_stage = HOLD_STAGE
+                job.save(update_fields=["current_stage", "updated_at"])
+            if created and source.get("kind") == "bundle":
+                job.payload["metadata"]["authoring_object_key"] = bundle_authoring_key
+                job.bundle_digest = payload["metadata"]["bundle_digest"]
+                job.save(update_fields=["payload", "bundle_digest", "updated_at"])
+            if select_sources is not None and created:
+                from simulate.services.harness_designs import AWAITING_REVIEW
+
+                if not design_review_pending(job):
+                    job.current_stage = AWAITING_REVIEW
+                    job.save(update_fields=["current_stage", "updated_at"])
+                select_sources(job)
+                job.refresh_from_db()
+    except HostedHarnessError:
+        raise
+    except Exception as exc:
+        logger.warning(
+            "harness_create_failed org=%s error=%s",
+            organization.id,
+            type(exc).__name__,
+        )
+        raise SchedulerUnavailable() from exc
+    return job, created
+
+
 class HostedHarnessProvider:
     """Persist jobs and drive the configured managed sandbox through Temporal."""
 
@@ -5536,23 +6081,14 @@ class HostedHarnessProvider:
     ) -> Response:
         """Admit one validated hosted job payload and start its gateway workflow.
         `request_digest` is of the client's request, when the payload resolves more than it."""
-        from simulate.serializers.harness_job import names_agent_version
-        from simulate.services.harness_agent_versions import (
-            advisory_xact_lock,
-            uploaded_fingerprint,
+        from simulate.services.harness_design_review import design_review_pending
+        from simulate.services.harness_held_builds import (
+            held_version_id,
+            release_held_build,
         )
-        from simulate.services.harness_design_review import (
-            design_review_pending,
-            review_contract_for,
-            review_wanted,
-            unreviewed_build,
-        )
-        from simulate.services.harness_versioning.versions import versioning_enabled
         from simulate.services.hosted_harness import (
             HostedHarnessError,
-            create_hosted_job,
-            find_replayed_job,
-            idempotency_lock_name,
+            SchedulerUnavailable,
         )
         from simulate.services.hosted_harness_ingress import _public_base_url
 
@@ -5635,558 +6171,51 @@ class HostedHarnessProvider:
             payload["metadata"]["build_source_selection"] = json.loads(
                 json.dumps(selection, default=str)
             )
-        client_digest = request_digest or canonical_digest(payload)
         # Refused before a job exists: its sandbox could not call back.
         try:
             base_url = _public_base_url(request)
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
-        # This uses only references/configuration and deployment env presence.
-        # Definitive launch validation runs again after vault resolution.
-        workspace = request_workspace(request)
-        version_bound = False
-        agent_reused = False
-        # What admission matched, held in memory for the creation hook's bind.
-        admitted = None
+        select_sources = None
+        if selection is not None:
+
+            def select_sources(job: HostedHarnessJob) -> None:
+                from simulate.services.harness_source_reviews import create_review
+
+                create_review(
+                    request,
+                    scope={"kind": "build_job", "id": str(job.id)},
+                    idempotency_key="build-selection",
+                    **selection,
+                )
+
         try:
-            # Looked up before any version is read, whatever the request names: a
-            # same-key replay answers with its job even when the version it was
-            # built on was discarded since, or has nothing stored.
-            replay = find_replayed_job(
+            job, _created = admit_hosted_job(
                 organization,
+                request_workspace(request),
+                request.user,
                 payload,
-                idempotency_key=idempotency_key,
-                workspace=workspace,
-                request_digest=client_digest,
+                idempotency_key,
+                base_url,
+                secret_values=secret_values,
+                request_digest=request_digest,
+                select_sources=select_sources,
+                form_required_names=form_required_names,
+                form_required_choices=form_required_choices,
+                hold_until_checked=hold_until_checked,
             )
-        except HostedHarnessError as exc:
-            return Response(exc.as_dict(), status=exc.status_code)
-        try:
-            # A same-key replay builds what its job was admitted with, never the
-            # production version of now.
-            replayed_version_id = _replayed_version_id(
-                organization,
-                payload,
-                idempotency_key=idempotency_key,
-                workspace=workspace,
-                request_digest=client_digest,
-            )
-            connected_runtime = _connected_build_runtime(
-                organization.id,
-                workspace,
-                payload,
-                replayed_version_id=replayed_version_id,
-            )
-            from simulate.services.harness_agent_versions import (
-                ADMITTED_VERSION_KEY,
-                named_match,
-            )
-
-            if connected_runtime is not None:
-                admitted = named_match(connected_runtime)
-            elif replayed_version_id is not None and not (
-                payload.get("metadata") or {}
-            ).get("agent_definition_id"):
-                from simulate.services.harness_agent_versions import _side_row
-
-                # A replay of a reused agent's build: its job's version, never
-                # production resolved again, and no readiness asked again.
-                connected_runtime = _side_row(replayed_version_id)
-                agent_reused = connected_runtime is not None
-            else:
-                from simulate.services.harness_agent_versions import _require_ready
-
-                # Matched on the request as submitted, before its source is
-                # rewritten below. A version the creation names is read through the
-                # agent it reuses, so the version reviewed is the one built.
-                reused = _admitted_reuse(organization.id, workspace, payload)
-                if reused is not None:
-                    admitted, connected_runtime = reused
-                agent_reused = connected_runtime is not None
-                if agent_reused:
-                    # Never build on a version still being read or checked; the
-                    # binder refuses it again.
-                    _require_ready(connected_runtime)
-                    if legacy_refusal := _legacy_reused_version_refusal(
-                        connected_runtime
-                    ):
-                        raise legacy_refusal
-            if connected_runtime is not None:
-                payload["source"] = _connected_build_source(connected_runtime, payload)
-                metadata = payload.get("metadata") or {}
-                if not metadata.get("agent_version_id"):
-                    # Pinned now: the review reads this version, and the binder
-                    # builds it even if production moves before the job is made.
-                    payload["metadata"] = {
-                        **metadata,
-                        ADMITTED_VERSION_KEY: str(connected_runtime.agent_version_id),
-                    }
-            else:
-                connected_runtime = _environment_build_runtime(
-                    organization.id, workspace, payload
-                )
-                if connected_runtime is not None:
-                    from simulate.services.harness_agent_versions import (
-                        apply_agent_version,
-                    )
-
-                    apply_agent_version(payload, connected_runtime)
-                    version_bound = True
-        except HostedHarnessError as exc:
-            if replay is None:
-                return Response(exc.as_dict(), status=exc.status_code)
-            # A replay answers with its job, whatever its version reads as now.
-            connected_runtime = _replayed_job_runtime(replay, payload)
-            version_bound = False
-            agent_reused = False
-            admitted = None
-        except (ValueError, ValidationError):
-            if replay is None and (payload.get("metadata") or {}).get(
-                "agent_version_id"
-            ):
-                # A build of a named version reads and builds that version or
-                # nothing: another version must never stand in for it.
-                refusal = _named_version_unreadable(payload["metadata"])
-                return Response(refusal.as_dict(), status=refusal.status_code)
-            connected_runtime = (
-                None if replay is None else _replayed_job_runtime(replay, payload)
-            )
-            version_bound = False
-            agent_reused = False
-            admitted = None
-        connected_build = connected_runtime is not None
-        source = payload.get("source") or {}
-        named_entry = source_entry((payload.get("metadata") or {}).get("agent_entry"))
-        if (
-            source.get("kind") in {"github", "archive"}
-            and named_entry
-            and not source.get("entry")
-        ):
-            source = {**source, "entry": named_entry}
-            payload["source"] = source
-        if (
-            not connected_build
-            and source.get("kind") == "github"
-            and source.get("commit_sha")
-            and source.get("commit_sha_explicit") is True
-        ):
-            # A scanned branch head is not an explicit pin. Only the caller's
-            # separate intent signal opts this environment out of watching.
-            payload["metadata"] = {
-                **(payload.get("metadata") or {}),
-                "agent_source_explicit_commit": True,
-            }
-        review_contract = (
-            review_contract_for(connected_runtime)
-            if connected_build and not unreviewed_build(payload)
-            else None
-        )
-        review_pending = review_contract is not None or (
-            review_wanted(payload, connected_runtime)
-            and (connected_build or versioning_enabled())
-        )
-        from simulate.services.harness_agent_versions import MATCH_NAMED
-        from simulate.services.harness_held_builds import (
-            HOLD_KEY,
-            HOLD_STAGE,
-            held_version_id,
-            hold_record,
-            release_held_build,
-            waits_for_check,
-        )
-
-        held = (
-            hold_until_checked
-            and replay is None
-            and admitted is not None
-            and admitted.kind == MATCH_NAMED
-            and selection is None
-            and not configured_runtime(connected_runtime)
-            and waits_for_check(connected_runtime, payload.get("metadata") or {})
-        )
-        if (
-            replay is None
-            and not connected_build
-            and (payload.get("source") or {}).get("kind") == "provider"
-            and names_agent_version(payload["agent"], payload.get("metadata"))
-        ):
-            from simulate.services.harness_agent_versions import (
-                VERSION_UNOWNED,
-                named_version_refusal,
-            )
-
-            reason = named_version_refusal(
-                organization.id,
-                workspace,
-                payload.get("metadata") or {},
-            )
-            if reason == VERSION_UNOWNED:
-                refusal = HostedHarnessError(
-                    "version_not_buildable",
-                    "This agent version can't be built from here: its agent is not"
-                    " connected on the Agents page. Connect the agent to make a version"
-                    " that can be built",
-                    status_code=409,
-                    details={"reason": reason},
-                )
-            else:
-                refusal = _unchecked_version_refusal(
-                    organization.id, workspace, payload.get("metadata") or {}
-                )
-            return Response(refusal.as_dict(), status=refusal.status_code)
-        # As the build preflight refuses it: a version, or an agent named with no
-        # version, that has nothing stored to build from.
-        unstored = (
-            None
-            if connected_build or replay is not None
-            else (
-                _unstored_version_refusal(organization.id, workspace, payload)
-                or _unowned_named_version_refusal(organization.id, workspace, payload)
-                or _unstored_agent_refusal(organization.id, workspace, payload)
-            )
-        )
-        if unstored is not None:
-            return Response(unstored.as_dict(), status=unstored.status_code)
-        available_names: list[str] = []
-        if connected_build:
-            from simulate.services.harness_agent_versions import (
-                version_credential_names,
-            )
-
-            available_names = [
-                *version_credential_names(connected_runtime),
-                *secret_values,
-            ]
-        try:
-            from simulate.services.hosted_harness_gateway import _effective_connector
-            from simulate.services.hosted_harness_ingress import (
-                refuse_callbacks_without_ingress,
-            )
-            from simulate.services.phone_telephony import (
-                refuse_while_platform_telephony_paused,
-            )
-
-            # Before anything is written, a replay included: `auto` resolves from the
-            # credential names as the launch resolves it, never from their values.
-            credential_names = dict.fromkeys(
-                [*payload["agent"]["secret_refs"], *secret_values, *available_names]
-            )
-            refuse_while_platform_telephony_paused(
-                payload, _effective_connector(payload, credential_names)
-            )
-            _validate_secret_refs_hosted(payload["agent"]["secret_refs"])
-            _validate_phone_connectivity(payload)
-            _validate_known_hosted_egress(payload, base_url)
-            refuse_callbacks_without_ingress(payload)
-            _refuse_unpaired_browser_build(connected_runtime, payload)
-            # A replay answers with its job, whatever GitHub says now.
-            replayed = find_replayed_job(
-                organization,
-                payload,
-                idempotency_key=idempotency_key,
-                workspace=workspace,
-                request_digest=client_digest,
-            )
-            if replayed is None and source.get("kind") == "bundle":
-                from simulate.services.harness_bundle_upload import prepare_bundle_job
-
-                bundle = prepare_bundle_job(
-                    organization_id=organization.id,
-                    workspace_id=getattr(workspace, "id", None),
-                    bundle_artifact_id=source["bundle_artifact_id"],
-                )
-                payload["metadata"] = {
-                    **(payload.get("metadata") or {}),
-                    **bundle.job_metadata(),
-                }
-            reuse_override_pending: tuple[dict[str, str], tuple[Any, ...]] | None = None
-            if replayed is None and connected_build:
-                from simulate.services.harness_agent_versions import (
-                    _require_ready,
-                    browser_gate,
-                    refuse_rejected_values,
-                    reused_credentials_differ,
-                    submitted_credentials,
-                    values_gate,
-                )
-                from simulate.services.harness_credentials import is_names_only_ref
-
-                if configured_runtime(connected_runtime):
-                    # A LiveKit or phone version whose check has not passed is
-                    # never built, with versioning on or off.
-                    _require_ready(connected_runtime)
-                # Before anything is spent; a replay answers with its job.
-                browser_gate(connected_runtime)
-                values_gate(connected_runtime)
-                if (
-                    _credential_reuse_guard_enabled()
-                    and agent_reused
-                    and admitted is not None
-                    and admitted.version_id is not None
-                ):
-                    non_names_refs = {
-                        alias: ref
-                        for alias, ref in (
-                            payload["agent"].get("secret_refs") or {}
-                        ).items()
-                        if not is_names_only_ref(ref)
-                    }
-                    if secret_values or non_names_refs:
-                        submitted_for_guard = submitted_credentials(
-                            organization, non_names_refs, secret_values, workspace
-                        )
-                        submitted_vals = {
-                            **submitted_for_guard.secret_set.env,
-                            **submitted_for_guard.provider_secrets,
-                        }
-                        submitted_files = tuple(
-                            submitted_for_guard.secret_set.files.values()
-                        )
-                        if (
-                            submitted_vals or submitted_files
-                        ) and reused_credentials_differ(
-                            organization,
-                            workspace,
-                            payload,
-                            admitted.version_id,
-                            submitted_vals,
-                            submitted_files=submitted_files,
-                        ):
-                            reuse_override_pending = (submitted_vals, submitted_files)
-                if reuse_override_pending is None:
-                    refuse_rejected_values(connected_runtime)
-            if replayed is None and versioning_enabled() and not connected_build:
-                from simulate.services.harness_agent_changes import (
-                    validate_github_source,
-                )
-
-                # Before the source is cloned; GitHub is asked once replays are out.
-                validate_github_source(payload, lookup=False)
-            if replayed is None:
-                _validate_github_installation(
-                    organization.id, getattr(workspace, "id", None), payload
-                )
-        except HostedHarnessError as exc:
-            return Response(exc.as_dict(), status=exc.status_code)
-        from simulate.services.harness_usage import (
-            require_harness_run_usage,
-            require_harness_source_call_usage,
-        )
-
-        try:
-            if not selection or review_pending:
-                require_harness_run_usage(str(organization.id), payload)
-        except Exception as exc:
-            response = _usage_limit_response(exc)
-            if response is not None:
-                return response
-            raise
-        try:
-            source_analysis = _validate_required_credential_files(
-                organization,
-                payload,
-                getattr(workspace, "id", None),
-                available_names=available_names,
-                values=secret_values,
-                stored_secrets=_stored_secrets_for(
-                    connected_runtime if connected_build else None
-                ),
-                refuse_blocked=replayed is None,
-            )
-        except HostedHarnessError as exc:
-            return Response(exc.as_dict(), status=exc.status_code)
-        try:
-            if not selection or review_pending:
-                require_harness_source_call_usage(
-                    str(organization.id),
-                    payload,
-                    source_analysis[0] if source_analysis else (),
-                )
-        except Exception as exc:
-            response = _usage_limit_response(exc)
-            if response is not None:
-                return response
-            raise
-        if reuse_override_pending is not None and admitted is not None:
-            from simulate.services.harness_agent_versions import (
-                ADMITTED_VERSION_KEY,
-                _side_row,
-                fork_reused_version_with_credentials,
-            )
-
-            submitted_vals, submitted_files = reuse_override_pending
-            try:
-                # Fork and preflight after usage/file gates and outside the job's
-                # atomic block so over-quota calls never fork, and a failed
-                # non-activated child version stays recorded while parent stays untouched.
-                child = fork_reused_version_with_credentials(
-                    organization,
-                    parent_version_id=admitted.version_id,
-                    secret_values=submitted_vals,
-                    secret_files=submitted_files,
-                    user=request.user,
-                )
-            except HostedHarnessError as exc:
-                return Response(exc.as_dict(), status=exc.status_code)
-            admitted = replace(admitted, version_id=child.id)
-            connected_runtime = _side_row(child.id)
-            metadata = payload.get("metadata") or {}
-            if not metadata.get("agent_version_id"):
-                payload["metadata"] = {
-                    **metadata,
-                    ADMITTED_VERSION_KEY: str(child.id),
-                }
-        from simulate.services.hosted_harness_gateway import resolve_detected_connector
-
-        # Settled once, here, before the job and its agent version are stored: an
-        # ``auto`` job whose source uses Vapi or Retell and that carries that
-        # provider's complete credential family is stored on that connector. Every
-        # launch reads the stored connector and never infers one from key names.
-        # A build of an existing agent version takes that version's connector,
-        # settled when the version itself was checked.
-        if not connected_build:
-            payload = resolve_detected_connector(
-                payload, source_analysis[0] if source_analysis else ()
-            )
-        design_runtime = connected_runtime
-        if review_pending and replayed is None and not held:
-            from simulate.services.harness_design_review import refreshed_agent
-
-            design_runtime = refreshed_agent(connected_runtime)
-        design_moved = design_runtime is not connected_runtime
-        try:
-            # Asked of storage, so before the transaction and its lock. Only a creation
-            # that makes an agent version of its own has a use for it.
-            source_fingerprint = None
-            if (
-                replayed is None
-                and versioning_enabled()
-                and not version_bound
-                and not (payload.get("metadata") or {}).get("adaptation")
-                and not _builds_connected_agent(organization, workspace, payload)
-            ):
-                source_fingerprint = uploaded_fingerprint(
-                    organization.id, payload.get("source") or {}
-                )
-            if held:
-                payload["metadata"] = {
-                    **payload["metadata"],
-                    HOLD_KEY: hold_record(connected_runtime),
-                }
-            prepared_job_id = None
-            bundle_authoring_key = None
-            if replayed is None and source.get("kind") == "bundle":
-                from simulate.services.harness_bundle_upload import (
-                    store_bundle_authoring,
-                )
-
-                prepared_job_id = uuid.uuid4()
-                bundle_authoring_key = store_bundle_authoring(
-                    organization.id,
-                    getattr(workspace, "id", None),
-                    source["bundle_artifact_id"],
-                    prepared_job_id,
-                )
-            with transaction.atomic():
-                # A same-key create waits here and then replays the first's job, so
-                # credentials are checked once; a replay never reads them again.
-                advisory_xact_lock(idempotency_lock_name(organization, idempotency_key))
-                replayed = find_replayed_job(
-                    organization,
-                    payload,
-                    idempotency_key=idempotency_key,
-                    workspace=workspace,
-                    request_digest=client_digest,
-                )
-                on_create = None
-                if replayed is None and versioning_enabled():
-                    from simulate.services.harness_agent_changes import (
-                        validate_github_source,
-                    )
-
-                    # A replay answers with its job, whatever GitHub says now.
-                    repository_id = (
-                        None
-                        if connected_build
-                        else validate_github_source(
-                            payload,
-                            organization_id=organization.id,
-                            workspace_id=getattr(workspace, "id", None),
-                        )
-                    )
-                    on_create = _environment_agent_maker(
-                        organization,
-                        payload,
-                        secret_values,
-                        source_analysis,
-                        request.user,
-                        repository_id,
-                        workspace=workspace,
-                        version_bound=version_bound,
-                        agent_reused=agent_reused,
-                        source_fingerprint=source_fingerprint,
-                        admitted=admitted,
-                        form_required_names=form_required_names,
-                        form_required_choices=form_required_choices,
-                    )
-                elif replayed is None and secret_values:
-                    on_create = _secret_ref_minter(secret_values)
-                if review_pending and not held:
-                    on_create = _with_design_review(
-                        on_create,
-                        design_runtime,
-                        None if design_moved else review_contract,
-                        design_moved,
-                    )
-                job, created = create_hosted_job(
-                    organization,
-                    payload,
-                    idempotency_key=idempotency_key,
-                    workspace=workspace,
-                    on_create=on_create,
-                    request_digest=client_digest,
-                    job_id=prepared_job_id,
-                    state=(
-                        HostedHarnessJob.State.RECEIVED
-                        if review_pending or held
-                        else HostedHarnessJob.State.QUEUED
-                    ),
-                )
-                if created and held:
-                    job.current_stage = HOLD_STAGE
-                    job.save(update_fields=["current_stage", "updated_at"])
-                if created and source.get("kind") == "bundle":
-                    job.payload["metadata"]["authoring_object_key"] = (
-                        bundle_authoring_key
-                    )
-                    job.bundle_digest = payload["metadata"]["bundle_digest"]
-                    job.save(update_fields=["payload", "bundle_digest", "updated_at"])
-                if selection and created:
-                    from simulate.services.harness_designs import AWAITING_REVIEW
-                    from simulate.services.harness_source_reviews import create_review
-
-                    if not design_review_pending(job):
-                        job.current_stage = AWAITING_REVIEW
-                        job.save(update_fields=["current_stage", "updated_at"])
-                    create_review(
-                        request,
-                        scope={"kind": "build_job", "id": str(job.id)},
-                        idempotency_key="build-selection",
-                        **selection,
-                    )
-                    job.refresh_from_db()
-        except HostedHarnessError as exc:
-            return Response(exc.as_dict(), status=exc.status_code)
-        except Exception as exc:
-            logger.warning(
-                "harness_create_failed org=%s error=%s",
-                organization.id,
-                type(exc).__name__,
-            )
+        except SchedulerUnavailable:
             return Response(
                 {"detail": "Hosted harness scheduler is unavailable"},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
+        except Exception as exc:
+            response = _usage_limit_response(exc)
+            if response is not None:
+                return response
+            raise
         if selection or design_review_pending(job):
             from simulate.services.harness_failure_attribution import viewer_audience
 

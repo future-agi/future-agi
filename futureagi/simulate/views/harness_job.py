@@ -231,6 +231,10 @@ class HarnessJobViewSet(viewsets.ViewSet):
                     {"detail": "credential file may not exceed 5 MiB"}, status=413
                 )
             if environment_name == "GOOGLE_APPLICATION_CREDENTIALS":
+                from simulate.credential_validation import (
+                    validate_google_service_account,
+                )
+
                 try:
                     secret_document = json.loads(secret_content.decode("utf-8"))
                 except (UnicodeDecodeError, json.JSONDecodeError):
@@ -240,20 +244,8 @@ class HarnessJobViewSet(viewsets.ViewSet):
                         },
                         status=status.HTTP_400_BAD_REQUEST,
                     )
-                if not isinstance(secret_document, dict):
-                    return Response(
-                        {"detail": "Google credential JSON must contain an object"},
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
-                required_fields = {"type", "project_id", "client_email", "private_key"}
-                missing_fields = sorted(
-                    field for field in required_fields if not secret_document.get(field)
-                )
-                if secret_document.get("type") != "service_account" or missing_fields:
-                    detail = (
-                        "Google credential file must be service-account JSON containing "
-                        "type, project_id, client_email, and private_key"
-                    )
+                detail = validate_google_service_account(secret_document)
+                if detail is not None:
                     return Response(
                         {"detail": detail}, status=status.HTTP_400_BAD_REQUEST
                     )
