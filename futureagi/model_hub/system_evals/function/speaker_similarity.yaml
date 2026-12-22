@@ -27,9 +27,6 @@ config:
         import json
         import math
 
-        def _clamp01(val):
-            return max(0.0, min(1.0, float(val)))
-
         def _finite(val):
             if isinstance(val, bool) or val is None:
                 return None
@@ -38,6 +35,12 @@ config:
             except (TypeError, ValueError):
                 return None
             return num if math.isfinite(num) else None
+
+        def _clamp01(val):
+            num = _finite(val)
+            if num is None:
+                return None
+            return max(0.0, min(1.0, num))
 
         def _load_json(val):
             if isinstance(val, str):
@@ -63,11 +66,11 @@ config:
         payload = _load_json(output)
         expected_val = _load_json(expected)
 
-        direct = _finite(kwargs.get("speaker_similarity"))
+        direct = _clamp01(kwargs.get("speaker_similarity"))
         if direct is None and isinstance(payload, dict):
-            direct = _finite(payload.get("speaker_similarity"))
+            direct = _clamp01(payload.get("speaker_similarity"))
         if direct is not None:
-            score = round(_clamp01(direct), 4)
+            score = round(direct, 4)
             return {
                 "score": score,
                 "reason": f"Speaker similarity: {score:.4f}",
@@ -92,15 +95,29 @@ config:
                 raise ValueError(
                     f"Embedding dimensions must match ({len(emb_a)} != {len(emb_b)})"
                 )
-            norm_a = math.sqrt(sum(x * x for x in emb_a))
-            norm_b = math.sqrt(sum(y * y for y in emb_b))
+            norm_a = math.hypot(*emb_a)
+            norm_b = math.hypot(*emb_b)
+            if not (math.isfinite(norm_a) and math.isfinite(norm_b)):
+                return {
+                    "score": None,
+                    "status": "skipped",
+                    "reason": "Skipped (N/A): embedding norm overflowed finite precision",
+                }
             if norm_a == 0.0 or norm_b == 0.0:
                 return {
                     "score": 0.0,
                     "reason": "Speaker similarity: 0.0000 (zero-norm embedding)",
                 }
-            cos = sum(x * y for x, y in zip(emb_a, emb_b)) / (norm_a * norm_b)
-            score = round(_clamp01((cos + 1.0) / 2.0), 4)
+            dot = sum((x / norm_a) * (y / norm_b) for x, y in zip(emb_a, emb_b))
+            cos = _finite(dot)
+            if cos is None:
+                return {
+                    "score": None,
+                    "status": "skipped",
+                    "reason": "Skipped (N/A): cosine similarity was non-finite",
+                }
+            clamped = _clamp01((cos + 1.0) / 2.0)
+            score = round(clamped, 4)
             return {
                 "score": score,
                 "reason": (
@@ -145,8 +162,26 @@ config:
                 ),
             }
 
-        raw_sim = float(compute_speaker_similarity(str(audio_path), str(ref_path)))
-        score = round(_clamp01(raw_sim), 4)
+        res = compute_speaker_similarity(
+            reference_audio=str(ref_path),
+            candidate_audio=str(audio_path),
+        )
+        norm = None
+        if hasattr(res, "normalized_score"):
+            norm = _clamp01(res.normalized_score)
+        if norm is None and hasattr(res, "cosine_similarity"):
+            cos = _finite(res.cosine_similarity)
+            if cos is not None:
+                norm = _clamp01((cos + 1.0) / 2.0)
+        if norm is None and not hasattr(res, "normalized_score") and not hasattr(res, "cosine_similarity"):
+            norm = _clamp01(res)
+        if norm is None:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): speaker model returned a non-finite similarity",
+            }
+        score = round(norm, 4)
         return {
             "score": score,
             "reason": f"Speaker similarity: {score:.4f}",

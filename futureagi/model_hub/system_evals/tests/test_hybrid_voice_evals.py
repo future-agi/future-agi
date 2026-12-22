@@ -7,6 +7,7 @@ import json
 import sys
 import types
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -64,7 +65,7 @@ def test_hybrid_voice_evals_load_with_unique_ids_and_metadata() -> None:
         assert fields["config"]["display_name"] == display_name
 
 
-def test_stt_confidence_score_inline_and_mocked_voice_module(monkeypatch) -> None:
+def test_stt_confidence_score_inline_kwonly_and_overflow_guard(monkeypatch) -> None:
     _, evaluate = _load_eval("stt_confidence_score")
 
     res = evaluate(
@@ -75,18 +76,40 @@ def test_stt_confidence_score_inline_and_mocked_voice_module(monkeypatch) -> Non
     )
     assert res["score"] == pytest.approx(0.8, abs=1e-4)
 
+    # Large finite positive avg_logprob must not raise OverflowError.
+    huge_lp = evaluate(
+        "",
+        json.dumps({"segments": [{"avg_logprob": 1000.0}]}),
+        "",
+        "",
+    )
+    assert huge_lp["score"] == 1.0
+
     skipped = evaluate("", "", "", "")
     assert skipped["status"] == "skipped"
     assert skipped["score"] is None
 
     fake_mod = types.ModuleType("fi.evals.local.voice.stt")
-    fake_mod.compute_stt_confidence = lambda path: 0.9123
+
+    def _compute_stt_confidence(*, audio_path: str):
+        assert audio_path == "/tmp/sample.wav"
+        return SimpleNamespace(score=0.9123)
+
+    fake_mod.compute_stt_confidence = _compute_stt_confidence
     monkeypatch.setitem(sys.modules, "fi.evals.local.voice.stt", fake_mod)
     via_model = evaluate("", "/tmp/sample.wav", "", "")
     assert via_model["score"] == pytest.approx(0.9123, abs=1e-4)
 
+    # Non-finite model return must skip cleanly rather than inflating to 1.0.
+    fake_mod.compute_stt_confidence = lambda *, audio_path: SimpleNamespace(
+        score=float("nan")
+    )
+    nan_res = evaluate("", "/tmp/sample.wav", "", "")
+    assert nan_res["status"] == "skipped"
+    assert nan_res["score"] is None
 
-def test_pronunciation_accuracy_phonemes_and_fallback() -> None:
+
+def test_pronunciation_accuracy_phonemes_and_kwonly_model(monkeypatch) -> None:
     _, evaluate = _load_eval("pronunciation_accuracy")
 
     exact = evaluate(
@@ -115,11 +138,28 @@ def test_pronunciation_accuracy_phonemes_and_fallback() -> None:
     )
     assert partial["score"] == pytest.approx(0.75, abs=1e-4)
 
+    fake_mod = types.ModuleType("fi.evals.local.voice.pronunciation")
+
+    def _compute_pron(*, reference_text: str, audio_path: str):
+        assert reference_text == "hello world"
+        assert audio_path == "/tmp/hello.wav"
+        return SimpleNamespace(score=0.875)
+
+    fake_mod.compute_pronunciation_accuracy = _compute_pron
+    monkeypatch.setitem(sys.modules, "fi.evals.local.voice.pronunciation", fake_mod)
+    via_model = evaluate(
+        "",
+        json.dumps({"audio_path": "/tmp/hello.wav"}),
+        "hello world",
+        "",
+    )
+    assert via_model["score"] == pytest.approx(0.875, abs=1e-4)
+
     skipped = evaluate("", "", "", "")
     assert skipped["status"] == "skipped"
 
 
-def test_mean_opinion_score_normalization_and_mocked_model(monkeypatch) -> None:
+def test_mean_opinion_score_normalization_and_boundary_one(monkeypatch) -> None:
     _, evaluate = _load_eval("mean_opinion_score")
 
     res = evaluate("", json.dumps({"mos_scores": [4.0, 5.0]}), "", "")
@@ -129,13 +169,30 @@ def test_mean_opinion_score_normalization_and_mocked_model(monkeypatch) -> None:
     assert low["score"] == 0.0
 
     fake_mod = types.ModuleType("fi.evals.local.voice.mos")
-    fake_mod.compute_mos = lambda path: 3.0
+
+    def _compute_mos_worst(*, audio_path: str):
+        assert audio_path == "/tmp/bad.wav"
+        return SimpleNamespace(mos=1.0, normalized_score=0.0)
+
+    fake_mod.compute_mos = _compute_mos_worst
     monkeypatch.setitem(sys.modules, "fi.evals.local.voice.mos", fake_mod)
-    via_model = evaluate("", "/tmp/tts.wav", "", "")
-    assert via_model["score"] == pytest.approx(0.5, abs=1e-4)
+    worst = evaluate("", "/tmp/bad.wav", "", "")
+    assert worst["score"] == 0.0
+
+    # Raw float 1.0 fallback must also map to 0.0 (never invert to 1.0).
+    fake_mod.compute_mos = lambda *, audio_path: 1.0
+    worst_raw = evaluate("", "/tmp/bad.wav", "", "")
+    assert worst_raw["score"] == 0.0
+
+    # Non-finite MOS must skip cleanly.
+    fake_mod.compute_mos = lambda *, audio_path: SimpleNamespace(
+        mos=float("nan"), normalized_score=float("nan")
+    )
+    nan_res = evaluate("", "/tmp/bad.wav", "", "")
+    assert nan_res["status"] == "skipped"
 
 
-def test_speaker_similarity_embeddings_and_dimension_guard() -> None:
+def test_speaker_similarity_embeddings_kwonly_and_nan_overflow(monkeypatch) -> None:
     _, evaluate = _load_eval("speaker_similarity")
 
     identical = evaluate(
@@ -154,6 +211,15 @@ def test_speaker_similarity_embeddings_and_dimension_guard() -> None:
     )
     assert opposite["score"] == 0.0
 
+    # Very large finite coordinates must not overflow to NaN/Inf.
+    huge = evaluate(
+        "",
+        json.dumps({"embedding": [1e200, 0.0], "target_embedding": [1e200, 0.0]}),
+        "",
+        "",
+    )
+    assert huge["score"] == 1.0
+
     with pytest.raises(ValueError, match="dimensions must match"):
         evaluate(
             "",
@@ -161,6 +227,26 @@ def test_speaker_similarity_embeddings_and_dimension_guard() -> None:
             "",
             "",
         )
+
+    fake_mod = types.ModuleType("fi.evals.local.voice.speaker")
+
+    def _compute_sim(*, reference_audio: str, candidate_audio: str):
+        assert reference_audio == "/tmp/ref.wav"
+        assert candidate_audio == "/tmp/cand.wav"
+        return SimpleNamespace(cosine_similarity=0.5, normalized_score=0.75)
+
+    fake_mod.compute_speaker_similarity = _compute_sim
+    monkeypatch.setitem(sys.modules, "fi.evals.local.voice.speaker", fake_mod)
+    via_model = evaluate("", "/tmp/cand.wav", "/tmp/ref.wav", "")
+    assert via_model["score"] == pytest.approx(0.75, abs=1e-4)
+
+    fake_mod.compute_speaker_similarity = (
+        lambda *, reference_audio, candidate_audio: SimpleNamespace(
+            cosine_similarity=float("nan"), normalized_score=float("nan")
+        )
+    )
+    nan_res = evaluate("", "/tmp/cand.wav", "/tmp/ref.wav", "")
+    assert nan_res["status"] == "skipped"
 
 
 @pytest.mark.django_db

@@ -28,9 +28,6 @@ config:
         import math
         import re
 
-        def _clamp01(val):
-            return max(0.0, min(1.0, float(val)))
-
         def _finite(val):
             if isinstance(val, bool) or val is None:
                 return None
@@ -39,6 +36,12 @@ config:
             except (TypeError, ValueError):
                 return None
             return num if math.isfinite(num) else None
+
+        def _clamp01(val):
+            num = _finite(val)
+            if num is None:
+                return None
+            return max(0.0, min(1.0, num))
 
         def _load_json(val):
             if isinstance(val, str):
@@ -76,11 +79,11 @@ config:
             return prev[-1]
 
         payload = _load_json(output)
-        direct = _finite(kwargs.get("pronunciation_accuracy"))
+        direct = _clamp01(kwargs.get("pronunciation_accuracy"))
         if direct is None and isinstance(payload, dict):
-            direct = _finite(payload.get("pronunciation_accuracy"))
+            direct = _clamp01(payload.get("pronunciation_accuracy"))
         if direct is not None:
-            score = round(_clamp01(direct), 4)
+            score = round(direct, 4)
             return {
                 "score": score,
                 "reason": f"Pronunciation accuracy: {score:.4f}",
@@ -105,7 +108,7 @@ config:
                 }
             dist = _levenshtein(obs_u, ref_u)
             denom = max(len(ref_u), len(obs_u), 1)
-            score = round(_clamp01(1.0 - dist / denom), 4)
+            score = round(_clamp01(1.0 - dist / denom) or 0.0, 4)
             return {
                 "score": score,
                 "reason": (
@@ -129,10 +132,21 @@ config:
             except ImportError:
                 pass
             else:
-                raw_score = compute_pronunciation_accuracy(
-                    str(audio_path), str(reference_text)
+                res = compute_pronunciation_accuracy(
+                    reference_text=str(reference_text),
+                    audio_path=str(audio_path),
                 )
-                score = round(_clamp01(raw_score), 4)
+                raw_score = res.score if hasattr(res, "score") else res
+                clamped = _clamp01(raw_score)
+                if clamped is None:
+                    return {
+                        "score": None,
+                        "status": "skipped",
+                        "reason": (
+                            "Skipped (N/A): pronunciation model returned a non-finite score"
+                        ),
+                    }
+                score = round(clamped, 4)
                 return {
                     "score": score,
                     "reason": f"Pronunciation accuracy: {score:.4f}",
@@ -148,7 +162,7 @@ config:
         if ref_u and obs_u:
             dist = _levenshtein(obs_u, ref_u)
             denom = max(len(ref_u), len(obs_u), 1)
-            score = round(_clamp01(1.0 - dist / denom), 4)
+            score = round(_clamp01(1.0 - dist / denom) or 0.0, 4)
             return {
                 "score": score,
                 "reason": (
