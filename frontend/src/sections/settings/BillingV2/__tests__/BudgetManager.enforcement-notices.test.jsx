@@ -33,7 +33,7 @@ const NOT_SENT = "Email notices are not sent for this budget.";
 const NOT_CHECKED =
   "Couldn't check whether budgets are enforced. Reload the page.";
 const COUNTS =
-  "Total spend is this billing period's usage charges so far, Credits usage included: the same figure as Usage charges (MTD) on the Usage summary page. Your platform fee and AI Gateway model spend paid with AI Gateway credits are not part of it; limit AI Gateway model spend in AI Gateway → Budgets.";
+  "Total spend is this billing period's usage charges so far, Credits usage included: the same figure as Usage charges for this month on the Usage & Billing page. Your platform fee and AI Gateway model spend paid with AI Gateway credits are not part of it; limit AI Gateway model spend in AI Gateway → Budgets.";
 const THRESHOLD_INVALID = "Enter a positive number";
 // Every Scope option other than Total Spend, as the dialog names them.
 const OTHER_SCOPES = [

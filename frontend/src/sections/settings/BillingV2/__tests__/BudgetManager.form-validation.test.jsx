@@ -107,6 +107,16 @@ describe("BudgetManager form validation and UX", () => {
 
     const createBtn = screen.getByRole("button", { name: "Create Budget" });
     expect(createBtn).not.toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText(/^Threshold/), {
+      target: { value: "1,5" },
+    });
+    expect(screen.getByText("Enter a positive number")).toBeInTheDocument();
+    expect(createBtn).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText(/^Threshold/), {
+      target: { value: " 1,000.50 " },
+    });
     fireEvent.click(createBtn);
 
     await waitFor(() =>
