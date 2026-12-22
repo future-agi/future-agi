@@ -173,8 +173,27 @@ vi.mock("./ModelDatabaseConfigTab", () => ({
   default: () => <div>Model database tab</div>,
 }));
 
+// Stands in for the model map form: each click adds one alias.
+const MockModelMapTab = ({ modelMap, onChange }) => (
+  <button
+    type="button"
+    onClick={() =>
+      onChange({
+        ...modelMap,
+        [`alias-${Object.keys(modelMap || {}).length}`]: "gpt-4o",
+      })
+    }
+  >
+    Model map tab
+  </button>
+);
+MockModelMapTab.propTypes = {
+  modelMap: PropTypes.object,
+  onChange: PropTypes.func.isRequired,
+};
+
 vi.mock("./ModelMapConfigTab", () => ({
-  default: () => <div>Model map tab</div>,
+  default: (props) => <MockModelMapTab {...props} />,
 }));
 
 const ACTIVE_CONFIG = {
@@ -1221,6 +1240,46 @@ describe("stored and applied config receipts", () => {
       expect(post.mock.calls[1][1].expected_version).toBe(expected_version);
     },
   );
+
+  it("sends the oldest version when the sections of one save have different ones", async () => {
+    // Someone else changed the rate limits in version 6, so they stay based on
+    // 5. The guardrails did not change, so they are based on 6.
+    const save = () =>
+      userEvent.click(
+        screen.getByRole("button", { name: "Save and activate" }),
+      );
+    client.setQueryData(["agentcc-org-config"], STORED_CONFIG);
+    render(editor({ defaultTab: "model_map" }));
+    for (const version of [6, 7]) {
+      post.mockResolvedValueOnce({
+        data: { result: { version, gateway_synced: false } },
+      });
+      await userEvent.click(
+        screen.getByRole("button", { name: "Model map tab" }),
+      );
+      await save();
+      await screen.findByText(`Last save: version ${version}.`);
+    }
+
+    await userEvent.click(screen.getByRole("tab", { name: "Guardrails" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Disable moderation" }),
+    );
+    await userEvent.click(screen.getByRole("tab", { name: "Rate limiting" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Raise global RPM" }),
+    );
+    await save();
+
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
+    expect(post.mock.calls.map(([, body]) => body.expected_version)).toEqual([
+      5, 6, 5,
+    ]);
+    expect(post.mock.calls[2][1]).toMatchObject({
+      guardrails: expect.anything(),
+      rate_limiting: { global_rpm: 120 },
+    });
+  });
 
   it("does not let a read-only member retry apply", async () => {
     post.mockResolvedValueOnce({

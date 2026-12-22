@@ -442,16 +442,18 @@ const ScopedOrgConfigEditor = ({
       return;
     setSaveUnconfirmed(false);
     const submittedDraft = draft;
+    // One version goes with the patch. Of several bases the oldest is sent, so
+    // a change made since then to any of the sections is seen.
+    const bases = Object.keys(patch)
+      .map((key) => olderBases[key])
+      .filter(Boolean);
     saveConfig.mutate(
       {
         gatewayId,
         patch,
         saved: {
           ...saved,
-          version:
-            Object.keys(patch)
-              .map((key) => olderBases[key])
-              .find(Boolean) ?? savedVersion,
+          version: bases.length ? Math.min(...bases) : savedVersion,
         },
         changeDescription: changeNote,
       },
