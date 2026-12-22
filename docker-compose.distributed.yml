@@ -30,7 +30,10 @@ x-peerdb-minio-env: &peerdb-minio-env
 x-backend-env: &backend-env
   # Local-only defaults. deploy/docker-compose.production.yml re-binds these
   # with ${VAR:?error} guards so prod refuses to boot on the dev values.
-  SECRET_KEY: ${SECRET_KEY:-local-dev-only-not-for-production-replace-me}
+  # When SECRET_KEY is unset, bootstrap generates a persistent random key on
+  # the shared secrets-data volume and Django reads it via SECRET_KEY_FILE.
+  SECRET_KEY: ${SECRET_KEY:-}
+  SECRET_KEY_FILE: /run/futureagi-secrets/secret_key
   ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
   FI_REQUIRE_ID_TOKEN_SECRET: ${FI_REQUIRE_ID_TOKEN_SECRET:-false}
   # 'local' (not 'development') so settings.py's _IS_LOCAL fallbacks (DEBUG,
@@ -315,6 +318,8 @@ services:
       # Preserve the existing application schedules; workers only start after
       # CDC readiness. This is not a catalog refresh/backfill scheduler.
       REGISTER_TEMPORAL_SCHEDULES: "true"
+    volumes:
+      - secrets-data:/run/futureagi-secrets
     depends_on:
       postgres:
         condition: service_healthy
@@ -370,6 +375,8 @@ services:
       <<: *backend-env
       SERVICE_TYPE: bootstrap
       FI_MIGRATION_USER: metrics-schema-bootstrap
+    volumes:
+      - secrets-data:/run/futureagi-secrets
     depends_on:
       clickhouse-cdc-bootstrap:
         condition: service_completed_successfully
@@ -395,6 +402,8 @@ services:
       STARTUP_DB_MUTATION_MODE: operator
       NO_STARTUP_DB_MUTATIONS: "false"
       FI_UPGRADE_RECONCILE_PHASE: post-rollout
+    volumes:
+      - secrets-data:/run/futureagi-secrets:ro
     depends_on:
       backend:
         condition: service_started
@@ -438,7 +447,7 @@ services:
     image: futureagi/frontend:${FRONTEND_VERSION:-v1.68.0}
     # x-release-please-end
     ports:
-      - "${FI_UI_BIND:-127.0.0.1}:${FRONTEND_PORT:-3000}:8080"
+      - "${FI_UI_BIND-127.0.0.1}:${FRONTEND_PORT:-3000}:8080"
     environment:
       # The API as browsers reach it: the backend's published port unless set.
       # Override per deployment (e.g. https://api.example.com for split-domain).
@@ -523,6 +532,7 @@ services:
         condition: service_started
     volumes:
       - telemetry-data:/data/telemetry
+      - secrets-data:/run/futureagi-secrets:ro
     restart: unless-stopped
 
   worker:
@@ -558,6 +568,7 @@ services:
         condition: service_started
     volumes:
       - telemetry-data:/data/telemetry
+      - secrets-data:/run/futureagi-secrets:ro
     restart: unless-stopped
 
   worker-default:
@@ -586,6 +597,8 @@ services:
           condition: service_healthy
         minio:
           condition: service_started
+      volumes:
+        - secrets-data:/run/futureagi-secrets:ro
       restart: unless-stopped
     environment:
       <<: *backend-env
@@ -739,6 +752,7 @@ services:
     volumes:
       # Runner image lacks the key (only the backend image has it); mount it.
       - ${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}:/app/backend/Vertex_AI_Creds.json:ro
+      - secrets-data:/run/futureagi-secrets:ro
       # The SDK child's key: its own file when set, else the worker's.
       - ${HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS:-${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}}:/app/backend/Hosted_Simulator_Creds.json:ro
 
@@ -749,7 +763,7 @@ services:
     image: futureagi/agentcc-gateway:${AGENTCC_GATEWAY_VERSION:-v1.68.0}
     # x-release-please-end
     ports:
-      - "${FI_GATEWAY_BIND:-127.0.0.1}:${AGENTCC_GATEWAY_PORT:-8090}:8080"
+      - "${FI_GATEWAY_BIND-127.0.0.1}:${AGENTCC_GATEWAY_PORT:-8090}:8080"
     env_file:
       - path: .env
         required: false
@@ -800,9 +814,10 @@ services:
         required: false
     environment:
       <<: *backend-env
-      # Serving does not call code-executor; clear inherited token from
-      # *backend-env and .env so it is not exposed to the serving container.
+      # Serving does not call code-executor or Django sessions; clear inherited
+      # secrets from *backend-env and .env so they are not exposed here.
       CODE_EXECUTOR_API_TOKEN: ""
+      SECRET_KEY_FILE: ""
     depends_on:
       - backend
     restart: unless-stopped
@@ -1517,6 +1532,7 @@ services:
 
 
 volumes:
+  secrets-data:
   telemetry-data:
   postgres-data:
   clickhouse-data:
