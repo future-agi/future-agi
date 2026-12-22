@@ -66,8 +66,9 @@ def test_sampled_seed_applies_remapped_checkpoint_before_group_by() -> None:
     builder = SessionListQueryBuilderV2(
         project_id=PROJECT,
         filters=_status_filters(),
+        bounded_sampling_rate=50.0,
+        bounded_sampling_salt="salt-1",
     )
-    builder.set_bounded_sampling(rate=50.0, salt="salt-1")
     sql, params = builder.build_filter_seed_page(
         slice_start=START,
         slice_end=END,
