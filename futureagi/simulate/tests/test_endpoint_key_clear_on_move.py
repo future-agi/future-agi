@@ -202,6 +202,7 @@ def test_a_draft_above_the_active_version_loses_the_old_key(
     assert _key(active_row.pk) == TYPED_KEY
     assert _key(draft_row.pk) == ""
     agent.refresh_from_db()
+    draft = AgentVersion.objects.get(pk=draft.pk)
     assert agent.latest_version == draft
     active_target = _build_target(agent)
     assert active_target["config"]["url"] == MOVED_URL
