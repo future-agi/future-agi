@@ -41,7 +41,7 @@ const CreateApiKey = ({
   onCreated,
   showAccess = true,
   showTracingHandoff = false,
-  source = "unknown",
+  source = "keys_page",
 }) => {
   const navigate = useNavigate();
   const [keyName, setKeyName] = useState("");
@@ -433,5 +433,5 @@ CreateApiKey.propTypes = {
   onCreated: PropTypes.func,
   showAccess: PropTypes.bool,
   showTracingHandoff: PropTypes.bool,
-  source: PropTypes.string,
+  source: PropTypes.oneOf(["get_started", "keys_page", "observe_step"]),
 };

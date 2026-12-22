@@ -15,6 +15,7 @@ import CreateApiKey from "../CreateApiKey";
 const mocks = vi.hoisted(() => ({
   post: vi.fn(),
   trackEvent: vi.fn(),
+  trackPostHogEvent: vi.fn(),
   navigate: vi.fn(),
 }));
 
@@ -26,6 +27,10 @@ vi.mock("react-router-dom", async (importOriginal) => ({
 vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
   ...(await importOriginal()),
   trackEvent: mocks.trackEvent,
+}));
+
+vi.mock("src/utils/PostHog/posthog", () => ({
+  trackPostHogEvent: mocks.trackPostHogEvent,
 }));
 
 vi.mock("src/utils/axios", () => ({
@@ -226,6 +231,9 @@ describe("CreateApiKey", () => {
     fireEvent.click(doneBtn);
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(mocks.trackPostHogEvent).toHaveBeenCalledWith("api_key_created", {
+      source: "keys_page",
+    });
   });
 
   it("shows next tracing step with replay-blocked env snippet when showTracingHandoff is enabled", async () => {

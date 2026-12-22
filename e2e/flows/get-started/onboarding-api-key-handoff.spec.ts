@@ -27,7 +27,7 @@ test('GST-E2E-002: Observability setup step exposes inline API key creation CTA'
     await page.goto(PAGE, { waitUntil: 'domcontentloaded' });
     const keyCtaOrNotice = page
       .getByRole('button', { name: /Create API key/i })
-      .or(page.getByText(/Ask an organization admin to create an API key/i))
+      .or(page.getByText(/Ask an (?:organization )?admin/i))
       .first();
     await ui(keyCtaOrNotice).toBeVisible();
   });

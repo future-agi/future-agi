@@ -22,7 +22,11 @@ import CreateApiKey from "src/sections/keys/view/CreateApiKey";
 import { canManageKeys } from "src/sections/keys/view/keyAccess";
 import ObserveInstruments from "./ObserveInstuments";
 
-const NewObserve = ({ showPlaceholderHint = false, onSnippetCopy } = {}) => {
+const NewObserve = ({
+  showPlaceholderHint = false,
+  showApiKeyActions = true,
+  onSnippetCopy,
+} = {}) => {
   const navigate = useNavigate();
   const { currentOrganizationRole } = useOrganization() ?? {};
   const { currentWorkspaceRole } = useWorkspace() ?? {};
@@ -124,35 +128,36 @@ const NewObserve = ({ showPlaceholderHint = false, onSnippetCopy } = {}) => {
               title="Load API keys"
               description="Use your Future AGI API key and secret key to authenticate traces."
             />
-            {canCreateKey ? (
-              <Stack direction="row" spacing={1} alignItems="center">
-                <Button
-                  size="small"
-                  variant="contained"
-                  color="primary"
-                  onClick={() => {
-                    trackEvent(Events.onboardingStartHereClicked, {
-                      surface: "observe_step",
-                      action: "create_key",
-                    });
-                    setOpenCreateKey(true);
-                  }}
-                >
-                  Create API key
-                </Button>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={() => navigate("/dashboard/keys")}
-                >
-                  Manage keys
-                </Button>
-              </Stack>
-            ) : (
-              <Typography variant="body2" color="text.secondary">
-                Ask an organization admin to create an API key for you.
-              </Typography>
-            )}
+            {showApiKeyActions &&
+              (canCreateKey ? (
+                <Stack direction="row" spacing={1} alignItems="center">
+                  <Button
+                    size="small"
+                    variant="contained"
+                    color="primary"
+                    onClick={() => {
+                      trackEvent(Events.onboardingStartHereClicked, {
+                        surface: "observe_step",
+                        action: "create_key",
+                      });
+                      setOpenCreateKey(true);
+                    }}
+                  >
+                    Create API key
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={() => navigate("/dashboard/keys")}
+                  >
+                    Manage keys
+                  </Button>
+                </Stack>
+              ) : (
+                <Typography variant="body2" color="text.secondary">
+                  Ask an organization admin to create an API key for you.
+                </Typography>
+              ))}
           </Stack>
           {showPlaceholderHint && (
             <Typography
@@ -165,7 +170,7 @@ const NewObserve = ({ showPlaceholderHint = false, onSnippetCopy } = {}) => {
             </Typography>
           )}
         </Box>
-        {openCreateKey && (
+        {showApiKeyActions && openCreateKey && (
           <CreateApiKey
             open={openCreateKey}
             onClose={() => setOpenCreateKey(false)}
@@ -237,6 +242,7 @@ const NewObserve = ({ showPlaceholderHint = false, onSnippetCopy } = {}) => {
 
 NewObserve.propTypes = {
   showPlaceholderHint: PropTypes.bool,
+  showApiKeyActions: PropTypes.bool,
   onSnippetCopy: PropTypes.func,
 };
 

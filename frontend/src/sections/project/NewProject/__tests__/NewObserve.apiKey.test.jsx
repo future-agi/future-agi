@@ -93,4 +93,28 @@ describe("NewObserve API key creation guidance", () => {
       screen.queryByRole("button", { name: "Create API key" }),
     ).not.toBeInTheDocument();
   });
+
+  it("hides API key buttons and member guidance when showApiKeyActions is false", async () => {
+    const { unmount } = render(<NewObserve showApiKeyActions={false} />);
+
+    expect(await screen.findByText("Load API keys")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Create API key" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Manage keys" }),
+    ).not.toBeInTheDocument();
+
+    unmount();
+
+    mocks.orgRole = "Member";
+    render(<NewObserve showApiKeyActions={false} />);
+
+    expect(await screen.findByText("Load API keys")).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        "Ask an organization admin to create an API key for you.",
+      ),
+    ).not.toBeInTheDocument();
+  });
 });
