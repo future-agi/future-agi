@@ -914,6 +914,7 @@ def _refuse_while_workflow_exits(job: HostedHarnessJob) -> None:
             "customization_still_stopping",
             "This copy is still stopping. Try again in a moment.",
             status_code=409,
+            retryable=True,
         )
 
 
@@ -995,9 +996,15 @@ def request_workspace(request):
 
     from accounts.models.workspace import Workspace
 
+    try:
+        parsed_workspace_id = uuid.UUID(str(workspace_id))
+    except (ValueError, TypeError):
+        raise PermissionDenied("Access denied to this workspace") from None
+    if organization is None:
+        raise PermissionDenied("Access denied to this workspace")
     workspace = (
         Workspace.no_workspace_objects.select_related("organization")
-        .filter(id=workspace_id, organization=organization, is_active=True)
+        .filter(id=parsed_workspace_id, organization=organization, is_active=True)
         .first()
     )
     if workspace is None or not request.user.can_access_workspace(workspace):
@@ -1935,9 +1942,9 @@ def serialize_job(
     )
     public_metadata = _metadata_for_read(job, source_review=resolved_review)
     if public_metadata.get("customization"):
-        from simulate.services.harness_releases import recoverable_customization
+        from simulate.services.harness_releases import continuable_customization
 
-        public_metadata["customization_can_continue"] = recoverable_customization(
+        public_metadata["customization_can_continue"] = continuable_customization(
             job, conversation
         )
     from simulate.services.sandbox_admission import get_capacity_queue_summary
@@ -5113,9 +5120,9 @@ class HostedHarnessProvider:
         """Start a parked copy again from its stored workspace; one already continuing is
         answered as it is."""
         from simulate.services.harness_releases import (
+            continuable_customization,
             continue_customization,
             customization_of,
-            recoverable_customization,
             resuming_customization,
         )
         from simulate.services.harness_usage import require_harness_authoring
@@ -5135,9 +5142,7 @@ class HostedHarnessProvider:
             _public_base_url(request)
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
-        resumable = (
-            job.state == HostedHarnessJob.State.PARKED or recoverable_customization(job)
-        )
+        resumable = continuable_customization(job)
         if resumable:
             try:
                 require_harness_authoring(str(job.organization_id))
@@ -6690,10 +6695,16 @@ class HostedHarnessProvider:
     def run(self, request, pk) -> Response:
         """Create and dispatch one immutable selected-scenario simulation Run."""
 
+        from simulate.constants.live_view import RunSubmitOutcomeCode
         from simulate.selectors.held_back import (
             coding_agent_key,
             refusal_body,
             refuse_coding_agent_split,
+        )
+        from simulate.services.harness_submit import (
+            RUN_NOT_CREATED_DETAIL,
+            classify_dispatch_error,
+            delete_unstarted_run,
         )
         from simulate.services.harness_verify import require_default_suite
         from simulate.services.harness_versioning.run_warnings import created_run
@@ -6705,6 +6716,7 @@ class HostedHarnessProvider:
             requeue_unscheduled_run,
         )
         from simulate.services.hosted_harness_ingress import _public_base_url
+        from simulate.services.live_view_flag import live_view_enabled
         from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
         environment = self._job(request, pk)
@@ -6728,8 +6740,27 @@ class HostedHarnessProvider:
             if response is not None:
                 return response
             raise
+
+        def _marked_scheduler_unavailable(run: HostedHarnessJob) -> bool:
+            if fail_unscheduled_run(run):
+                return True
+            run.refresh_from_db()
+            return (
+                run.state == HostedHarnessJob.State.FAILED
+                and (run.failure or {}).get("code") == "scheduler_unavailable"
+            )
+
+        def _scheduler_unavailable_response() -> Response:
+            return Response(
+                {"detail": "Hosted harness scheduler is unavailable"},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
         coder = coding_agent_key(request)
         split = request.validated_data.get("split")
+        child: HostedHarnessJob | None = None
+        created = False
+        requeued = None
         try:
             # Refused before a Run exists: its sandbox could not call back.
             base_url = _public_base_url(request)
@@ -6800,14 +6831,26 @@ class HostedHarnessProvider:
                 apply_policy=True,
                 persona_id=request.validated_data.get("persona_id"),
             )
-            requeued = None
             if not created:
                 requeued = requeue_unscheduled_run(child)
                 if requeued is not None:
                     child = requeued
 
-            if _should_dispatch_run_replay(created, requeued, child):
-                retry_cfg = child.payload["retry"]
+        except HostedHarnessError as exc:
+            return Response(refusal_body(exc, request), status=exc.status_code)
+        except Exception:
+            if live_view_enabled(org=environment.organization):
+                raise
+            logger.exception(
+                "selected harness Run dispatch failed environment=%s", environment.id
+            )
+            if child is None or _marked_scheduler_unavailable(child):
+                return _scheduler_unavailable_response()
+
+        unconfirmed: dict[str, str] = {}
+        if _should_dispatch_run_replay(created, requeued, child):
+            retry_cfg = child.payload["retry"]
+            try:
                 start_hosted_harness_gateway_workflow(
                     str(child.id),
                     base_url,
@@ -6815,32 +6858,39 @@ class HostedHarnessProvider:
                     retry_cfg["initial_backoff_seconds"],
                     retry_cfg["max_backoff_seconds"],
                 )
-        except HostedHarnessError as exc:
-            return Response(refusal_body(exc, request), status=exc.status_code)
-        except Exception:
-            logger.exception(
-                "selected harness Run dispatch failed environment=%s", environment.id
-            )
-            if "child" in locals():
-                if fail_unscheduled_run(child):
-                    return Response(
-                        {"detail": "Hosted harness scheduler is unavailable"},
-                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    )
-                child.refresh_from_db()
-                if (
-                    child.state == HostedHarnessJob.State.FAILED
-                    and (child.failure or {}).get("code") == "scheduler_unavailable"
-                ):
-                    return Response(
-                        {"detail": "Hosted harness scheduler is unavailable"},
-                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    )
-            else:
-                return Response(
-                    {"detail": "Hosted harness scheduler is unavailable"},
-                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            except Exception as exc:
+                logger.exception(
+                    "selected harness Run dispatch failed environment=%s job=%s",
+                    environment.id,
+                    child.id,
                 )
+                if not live_view_enabled(org=environment.organization):
+                    if _marked_scheduler_unavailable(child):
+                        return _scheduler_unavailable_response()
+                else:
+                    outcome = classify_dispatch_error(exc)
+                    if outcome == RunSubmitOutcomeCode.RUN_NOT_CREATED:
+                        run_not_created = (
+                            delete_unstarted_run(child)
+                            if created
+                            else _marked_scheduler_unavailable(child)
+                        )
+                        if run_not_created:
+                            return Response(
+                                build_error_envelope(
+                                    RUN_NOT_CREATED_DETAIL,
+                                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                                    code=RunSubmitOutcomeCode.RUN_NOT_CREATED.value,
+                                ),
+                                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            )
+                    # The rows are committed and the workflow may already be
+                    # running: answer with the full created-run body, flagged so the
+                    # client confirms it by idempotency key.
+                    unconfirmed = {
+                        "code": RunSubmitOutcomeCode.RUN_SUBMIT_UNCONFIRMED.value,
+                        "idempotency_key": idempotency_key,
+                    }
 
         manifest = list(
             (child.payload.get("metadata") or {}).get("execution_manifest") or []
@@ -6870,6 +6920,7 @@ class HostedHarnessProvider:
                     )
                 ),
                 **created_run(environment, child, hidden=hidden),
+                **unconfirmed,
             },
             status=status.HTTP_202_ACCEPTED,
         )
@@ -6919,26 +6970,36 @@ class HostedHarnessProvider:
                 "hosted harness workflow cancellation signal failed job=%s",
                 job.id,
             )
-            try:
-                from simulate.services.hosted_harness_gateway import (
-                    HostedHarnessGateway,
-                )
+            from simulate.services.live_view_flag import live_view_enabled
+            from simulate.tasks.hosted_harness_cancel import (
+                schedule_deferred_harness_cancel,
+            )
 
-                HostedHarnessGateway(require_provider=False).cancel(job, reason=reason)
-            except Exception:
-                logger.exception(
-                    "hosted harness direct cancellation fallback failed job=%s",
-                    job.id,
-                )
-                return Response(
-                    {
-                        "detail": (
-                            "Cancellation was recorded but cleanup could not be "
-                            "confirmed; it will be retried."
-                        )
-                    },
-                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                )
+            if not live_view_enabled(
+                org=getattr(job, "organization_id", None)
+            ) or not schedule_deferred_harness_cancel(str(job.id), reason=reason):
+                try:
+                    from simulate.services.hosted_harness_gateway import (
+                        HostedHarnessGateway,
+                    )
+
+                    HostedHarnessGateway(require_provider=False).cancel(
+                        job, reason=reason
+                    )
+                except Exception:
+                    logger.exception(
+                        "hosted harness direct cancellation fallback failed job=%s",
+                        job.id,
+                    )
+                    return Response(
+                        {
+                            "detail": (
+                                "Cancellation was recorded but cleanup could not be "
+                                "confirmed; it will be retried."
+                            )
+                        },
+                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    )
         job.refresh_from_db()
         return Response(serialize_job(job, audience=audience))
 
@@ -7012,6 +7073,24 @@ class HostedHarnessProvider:
                     "This design stopped before it was finished; continue it to carry on."
                     if waiting
                     else "This design has finished; start a new design from it to change it.",
+                    status_code=status.HTTP_409_CONFLICT,
+                    code="conversation_closed",
+                ),
+                status=status.HTTP_409_CONFLICT,
+            )
+        if (
+            job.state in terminal_states or job.state == HostedHarnessJob.State.PARKED
+        ) and ((job.payload or {}).get("metadata") or {}).get("customization"):
+            # Only the customization process answers its conversation, and it is paused
+            # (waiting on Continue) or has exited.
+            from simulate.services.harness_releases import continuable_customization
+
+            continuable = continuable_customization(job)
+            return Response(
+                build_error_envelope(
+                    "This customization stopped before it was finished; continue it to carry on."
+                    if continuable
+                    else "This customization has finished; start a new one to change it.",
                     status_code=status.HTTP_409_CONFLICT,
                     code="conversation_closed",
                 ),
@@ -9346,15 +9425,21 @@ class SandboxHarnessProvider:
         return Response(result, status=status.HTTP_201_CREATED)
 
     def health(self) -> dict[str, Any]:
-        from simulate.services.harness_sandbox import HarnessSandboxUnavailable
+        from simulate.services.harness_sandbox import (
+            HarnessSandboxRejected,
+            HarnessSandboxUnavailable,
+        )
 
         client = self._client()
         try:
             client.health()
-            reachable = True
-        except HarnessSandboxUnavailable:
-            reachable = False
-        return {"configured": reachable, "provider": "sandbox", "url": client.base_url}
+            # /health needs no token, so an authenticated read follows: the server
+            # refuses a wrong or missing token there, as it does on every real call.
+            client.list_jobs()
+            configured = True
+        except (HarnessSandboxRejected, HarnessSandboxUnavailable):
+            configured = False
+        return {"configured": configured, "provider": "sandbox", "url": client.base_url}
 
 
 class _SandboxMappingError(RuntimeError):

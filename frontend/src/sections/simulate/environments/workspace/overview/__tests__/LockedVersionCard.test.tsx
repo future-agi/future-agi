@@ -118,6 +118,7 @@ vi.mock("../../../hooks/useSimulationAccess", () => ({
 
 const { default: LockedVersionCard } = await import("../LockedVersionCard");
 const { versionLine } = await import("../overview.constants");
+const { lockFromApi } = await import("src/api/simulate-environments/versions");
 
 const piece = (id: string, label: string): PieceRow => ({
   id,
@@ -250,7 +251,7 @@ describe("LockedVersionCard", () => {
     ).toBeInTheDocument();
     expect(
       within(dialog).getByText(
-        "The scenarios, their train and test splits and the scorer environment freeze. Each scenario keeps its split in every later lock. Edits make a new, unlocked version.",
+        "The scenarios, their train and test splits and the scorer environment freeze. Each scenario keeps its split in every later lock. Edits make a new, unlocked version. A locked environment cannot be deleted until an admin unlocks it.",
       ),
     ).toBeInTheDocument();
     await userEvent.click(
@@ -711,5 +712,37 @@ describe("LockedVersionCard read errors, pending states, and viewer hint", () =>
     render(<LockedVersionCard envId="env-viewer" />);
 
     expect(screen.getByTestId("lock-viewer-hint")).toBeInTheDocument();
+  });
+
+  it("keeps an absent lock preview as null instead of a blocked preview", () => {
+    expect(lockFromApi(null)).toBeNull();
+    expect(lockFromApi(undefined)).toBeNull();
+    expect(lockFromApi({})).toBeNull();
+  });
+
+  it("shows Failed instead of Not proved when the reference check failed", () => {
+    state.server = answer({
+      lock: {
+        proved: false,
+        can_lock: false,
+        refusal: {
+          code: "lock_reference_failed",
+          message: "The reference solution failed one or more scenarios.",
+        },
+      },
+    });
+
+    render(<LockedVersionCard envId="env-ref-fail" />);
+
+    expect(screen.getByText("Failed")).toBeInTheDocument();
+    expect(screen.queryByText("Not proved")).not.toBeInTheDocument();
+  });
+
+  it("renders Lock versions as an outlined secondary action so Run simulation stays primary", () => {
+    render(<LockedVersionCard envId="env-ds" />);
+
+    const lockBtn = screen.getByRole("button", { name: "Lock versions" });
+    expect(lockBtn.className).toContain("MuiButton-outlined");
+    expect(lockBtn.className).not.toContain("MuiButton-containedPrimary");
   });
 });

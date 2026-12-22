@@ -103,6 +103,7 @@ from .hosted_harness import (
     HostedHarnessScenario,
     HostedHarnessSecret,
     HostedHarnessStageOutput,
+    RunStopRecord,
 )
 from .persona import Persona
 from .prompt_trial import PromptTrial
@@ -112,7 +113,9 @@ from .rl_evaluation import RlEvaluation, RlEvaluationTrial
 from .rl_session import RlSession
 from .rl_training_run import RlTrainingRun
 from .run_calibration import RunVerdictOverride
+from .run_group import SimulationRunGroup, SimulationRunGroupMember
 from .run_policy import SimulationRunPolicy
+from .run_share_link import SimulationRunShareLink
 from .run_test import RunTest
 from .sandbox_slot import SandboxSlot
 from .scenario_graph import NodeType, ScenarioGraph
@@ -202,7 +205,10 @@ __all__ = [
     "RlEvaluationTrial",
     "RlSession",
     "RlTrainingRun",
+    "SimulationRunGroup",
+    "SimulationRunGroupMember",
     "RunTest",
+    "SimulationRunShareLink",
     "SimulateEvalConfig",
     "SimulateEvalConfigRemovedKeys",
     "TestExecution",
@@ -238,6 +244,7 @@ __all__ = [
     "HostedHarnessSecret",
     "HostedHarnessScenario",
     "HostedHarnessStageOutput",
+    "RunStopRecord",
     "ReadinessFixRun",
     "SandboxSlot",
     "SimulationRunPolicy",

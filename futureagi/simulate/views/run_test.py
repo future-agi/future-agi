@@ -68,6 +68,7 @@ from simulate.models import (
     CallExecution,
     CallLogEntry,
     ChatMessageModel,
+    HostedHarnessJob,
     RunTest,
     Scenarios,
     SimulateEvalConfig,
@@ -401,6 +402,13 @@ def _filter_run_test_list(
         pattern = rf"(?i){re.escape(search)}"
         queryset = queryset.filter(
             Q(name__regex=pattern) | Q(agent_definition__agent_name__regex=pattern)
+        )
+
+    if query_data.get("environment_runs"):
+        queryset = queryset.filter(
+            Exists(
+                HostedHarnessJob.no_workspace_objects.filter(run_test_id=OuterRef("pk"))
+            )
         )
 
     agent_type = query_data.get("agent_type")
@@ -833,6 +841,8 @@ class RunTestListView(APIView):
         - agent_type: filter by agent type ('voice' or 'text'); 'text' also
             matches prompt simulations
         - summary: return the bounded list-card representation
+        - environment_runs: when true, return only run tests owned by a hosted
+            harness environment
         """
         try:
             # Get the organization of the logged-in user
@@ -1967,6 +1977,81 @@ class TestExecutionCancelView(APIView):
                 f"Failed to cancel test: {str(e)}"
             )
 
+    def _cancel_hosted_harness_job(self, test_execution, hosted_job) -> dict:
+        """Record cancellation for a hosted harness job and signal its runner."""
+        from simulate.models import HostedHarnessJob
+        from simulate.services.hosted_harness import request_cancellation
+        from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
+
+        reason = "user_canceled"
+        test_execution_id = str(test_execution.id)
+        was_waiting = hosted_job.state == HostedHarnessJob.State.WAITING_FOR_CAPACITY
+        canceled_job = request_cancellation(hosted_job, reason)
+        if canceled_job.state == HostedHarnessJob.State.CANCELED:
+            if (
+                was_waiting
+                or canceled_job.cancel_confirmed_by
+                == HostedHarnessJob.CancelConfirmation.SANDBOX_ABSENT
+            ):
+                try:
+                    cancel_hosted_harness_gateway_workflow(str(hosted_job.id))
+                except Exception:
+                    logger.warning(
+                        "hosted simulation waiting workflow cancel signal failed job=%s",
+                        hosted_job.id,
+                        exc_info=True,
+                    )
+            return {
+                "success": True,
+                "message": "Hosted simulation cancelled",
+                "test_execution_id": test_execution_id,
+            }
+        signal_sent = True
+        try:
+            cancel_hosted_harness_gateway_workflow(str(hosted_job.id))
+        except Exception as exc:
+            signal_sent = False
+            if _is_temporal_workflow_not_found(exc):
+                logger.info(
+                    "hosted simulation workflow already ended before cancel signal job=%s",
+                    hosted_job.id,
+                )
+            else:
+                logger.warning(
+                    "hosted simulation workflow cancellation signal failed job=%s: %s",
+                    hosted_job.id,
+                    exc,
+                )
+            from simulate.services.live_view_flag import live_view_enabled
+            from simulate.tasks.hosted_harness_cancel import (
+                schedule_deferred_harness_cancel,
+            )
+
+            # With live view on, cleanup is retried by a deferred workflow; otherwise
+            # (or when it cannot be scheduled) it runs here.
+            if not live_view_enabled(
+                org=getattr(hosted_job, "organization_id", None)
+            ) or not schedule_deferred_harness_cancel(
+                str(hosted_job.id), reason=reason
+            ):
+                from simulate.services.hosted_harness_gateway import (
+                    HostedHarnessGateway,
+                )
+
+                HostedHarnessGateway(require_provider=False).cancel(
+                    hosted_job, reason=reason
+                )
+                signal_sent = True
+        return {
+            "success": True,
+            "message": (
+                "Cancellation signal sent to hosted simulation"
+                if signal_sent
+                else "Cancellation recorded; cleanup deferred"
+            ),
+            "test_execution_id": test_execution_id,
+        }
+
     def _cancel_with_temporal(self, test_execution) -> dict:
         """Cancel test execution via Temporal workflow, with DB fallback.
 
@@ -1974,9 +2059,7 @@ class TestExecutionCancelView(APIView):
         SimulationRunnerWorkflow, and any active RerunCoordinatorWorkflow.
         """
         from simulate.models import HostedHarnessJob
-        from simulate.services.hosted_harness import request_cancellation
         from simulate.temporal.client import (
-            cancel_hosted_harness_gateway_workflow,
             cancel_simulation_runner_workflow,
             cancel_test_execution,
             cancel_workflow,
@@ -1988,56 +2071,7 @@ class TestExecutionCancelView(APIView):
             test_execution_id=test_execution.id
         ).first()
         if hosted_job is not None:
-            reason = "user_canceled"
-            was_waiting = (
-                hosted_job.state == HostedHarnessJob.State.WAITING_FOR_CAPACITY
-            )
-            canceled_job = request_cancellation(hosted_job, reason)
-            if canceled_job.state == HostedHarnessJob.State.CANCELED:
-                if (
-                    was_waiting
-                    or canceled_job.cancel_confirmed_by
-                    == HostedHarnessJob.CancelConfirmation.SANDBOX_ABSENT
-                ):
-                    try:
-                        cancel_hosted_harness_gateway_workflow(str(hosted_job.id))
-                    except Exception:
-                        logger.warning(
-                            "hosted simulation waiting workflow cancel signal failed job=%s",
-                            hosted_job.id,
-                            exc_info=True,
-                        )
-                return {
-                    "success": True,
-                    "message": "Hosted simulation cancelled",
-                    "test_execution_id": test_execution_id,
-                }
-            try:
-                cancel_hosted_harness_gateway_workflow(str(hosted_job.id))
-            except Exception as exc:
-                if _is_temporal_workflow_not_found(exc):
-                    logger.info(
-                        "hosted simulation workflow already ended before cancel signal job=%s",
-                        hosted_job.id,
-                    )
-                else:
-                    logger.warning(
-                        "hosted simulation workflow cancellation signal failed job=%s: %s",
-                        hosted_job.id,
-                        exc,
-                    )
-                from simulate.services.hosted_harness_gateway import (
-                    HostedHarnessGateway,
-                )
-
-                HostedHarnessGateway(require_provider=False).cancel(
-                    hosted_job, reason=reason
-                )
-            return {
-                "success": True,
-                "message": "Cancellation signal sent to hosted simulation",
-                "test_execution_id": test_execution_id,
-            }
+            return self._cancel_hosted_harness_job(test_execution, hosted_job)
 
         any_cancelled = False
 
@@ -2173,6 +2207,8 @@ class RunTestAPIView(APIView):
         - agent_type: filter by agent type ('voice' or 'text'); 'text' also
             matches prompt simulations
         - summary: return the bounded list-card representation
+        - environment_runs: when true, return only run tests owned by a hosted
+            harness environment
         """
         try:
             # Get the organization of the logged-in user
@@ -7267,6 +7303,14 @@ class RunTestExecutionsView(APIView):
             )
 
 
+def _escape_csv_cell(value):
+    if value is None:
+        return ""
+    if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
+        return f"'{value}"
+    return value
+
+
 class CSVExportView(APIView):
     """
     API View to export data as CSV - supports both RunTest and TestExecution
@@ -7459,11 +7503,11 @@ class CSVExportView(APIView):
                 fieldnames.append(tool_name)
                 fieldnames.append(f"{tool_name}_reason")
 
-            # Create a CSV writer
-            writer = csv.DictWriter(response, fieldnames=fieldnames)
+            # Create a CSV writer and neutralise formula-prefixed headers/cells
+            writer = csv.writer(response)
 
             # Write the header
-            writer.writeheader()
+            writer.writerow([_escape_csv_cell(name) for name in fieldnames])
 
             # Write data rows
             for call_execution in call_executions:
@@ -7549,7 +7593,9 @@ class CSVExportView(APIView):
                         for column, value in row_data.items()
                     }
 
-                writer.writerow(row_data)
+                writer.writerow(
+                    [_escape_csv_cell(row_data.get(name, "")) for name in fieldnames]
+                )
 
             return response
 
