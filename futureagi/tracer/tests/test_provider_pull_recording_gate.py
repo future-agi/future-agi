@@ -114,9 +114,7 @@ def _run_provider_pull(
             usage_mock,
         ),
     ):
-        outcome = process_and_store_logs(
-            [{"id": "call-log-1"}], provider, api_key="k"
-        )
+        outcome = process_and_store_logs([{"id": "call-log-1"}], provider, api_key="k")
 
     assert outcome.stored == 1
     assert len(captured) == 1
