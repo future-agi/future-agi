@@ -22,12 +22,12 @@ from model_hub.models.annotation_queues import AnnotationQueue, QueueItem
 def find_mismatched_default_queues():
     """Return active default queues whose organization differs from their scope."""
     mismatch = (
-        Q(project__isnull=False) & ~Q(organization_id=F("project__organization_id"))
-    ) | (
-        Q(dataset__isnull=False) & ~Q(organization_id=F("dataset__organization_id"))
-    ) | (
-        Q(agent_definition__isnull=False)
-        & ~Q(organization_id=F("agent_definition__organization_id"))
+        (Q(project__isnull=False) & ~Q(organization_id=F("project__organization_id")))
+        | (Q(dataset__isnull=False) & ~Q(organization_id=F("dataset__organization_id")))
+        | (
+            Q(agent_definition__isnull=False)
+            & ~Q(organization_id=F("agent_definition__organization_id"))
+        )
     )
     return AnnotationQueue.no_workspace_objects.filter(
         is_default=True,
@@ -79,9 +79,7 @@ def cleanup_mismatched_default_queues(*, apply: bool = False) -> dict:
     )
     cascade_item_ids = (
         list(
-            QueueItem.no_workspace_objects.filter(
-                deleted=False, queue_id__in=queue_ids
-            )
+            QueueItem.no_workspace_objects.filter(deleted=False, queue_id__in=queue_ids)
             .exclude(pk__in=item_ids)
             .order_by("pk")
             .values_list("pk", flat=True)
