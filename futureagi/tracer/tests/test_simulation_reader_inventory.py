@@ -1330,8 +1330,9 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     },
     "tracer.services.clickhouse.cluster_rca_spans": {
         "_RCA_DEV_SEARCH_SCOPE": _ROOT_CAUSE_AGENT_READ,
-        "_RCA_LOGICAL_SEARCH_SCOPE": _ROOT_CAUSE_AGENT_READ,
+        "_RCA_SCOPED_ROWS": _ROOT_CAUSE_AGENT_READ,
         "_latest_spans": _ROOT_CAUSE_AGENT_READ,
+        "_rca_text_search": _ROOT_CAUSE_AGENT_READ,
         "aggregate_span_field": _ROOT_CAUSE_AGENT_READ,
         "aggregate_trace_field": _ROOT_CAUSE_AGENT_READ,
         "distinct_sessions": _ROOT_CAUSE_AGENT_READ,
@@ -3903,6 +3904,10 @@ BY_ID_WITHOUT_AN_ID = {
         "wraps the root-cause agent's reads, which name the trace ids or the "
         "session they were given in the where clause the caller passes"
     ),
+    "tracer.services.clickhouse.cluster_rca_spans:_rca_text_search": (
+        "builds the root-cause agent's text search SQL and readers, whose "
+        "callers bind the trace ids they were given via %(tids)s"
+    ),
     "ee.agenthub.insights.evidence:EvidenceQueryBuilder.content_query": (
         "reads the physical span identities (trace, span and version) that "
         "identity_query returned for the trace ids it was given"
@@ -5070,6 +5075,9 @@ ROW_TYPES = {
     # reorder view that will (#3285) takes the project from the caller's scoped
     # project queryset, like SavedView.
     "tracer.SavedViewTabOrder.project": USER_MADE,
+    # Span notes are created only by user annotation/queue/score views on spans
+    # resolved through the caller's scoped project queryset.
+    "tracer.SpanNotes.project": USER_MADE,
     # Topics settings are made only by the enable and settings views, which take
     # the project from project_queryset_for_request; edits only by the edit,
     # review and track views, from that same queryset. The seed command writes

@@ -173,10 +173,6 @@ services:
 
   serving:
     image: futureagi/serving:${SERVING_VERSION:?must be set for production}
-    environment:
-      BASE_URL: *production-base-url
-      ENV_TYPE: production
-      SECRET_KEY: ${SECRET_KEY:?must be set for production}
     restart: always
 
   postgres:

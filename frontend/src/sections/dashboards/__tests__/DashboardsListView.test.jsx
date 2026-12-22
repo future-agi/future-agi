@@ -11,6 +11,8 @@ const h = vi.hoisted(() => ({
   navigate: vi.fn(),
   deleteDashboard: { mutate: vi.fn(), isPending: false },
   createDashboard: { mutateAsync: vi.fn(), isPending: false },
+  exportDashboard: { mutateAsync: vi.fn(), isPending: false },
+  importDashboard: { mutateAsync: vi.fn(), isPending: false },
   canEdit: {
     canCreate: true,
     canUpdate: true,
@@ -23,6 +25,8 @@ vi.mock("src/hooks/useDashboards", () => ({
   useDashboardList: () => h.list,
   useCreateDashboard: () => h.createDashboard,
   useDeleteDashboard: () => h.deleteDashboard,
+  useExportDashboard: () => h.exportDashboard,
+  useImportDashboard: () => h.importDashboard,
 }));
 
 vi.mock("react-router-dom", async (orig) => ({
