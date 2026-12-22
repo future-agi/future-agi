@@ -56,6 +56,11 @@ from agentcc.services.credential_manager import (
 )
 from agentcc.services.guardrail_sync import push_active_org_config
 from agentcc.services.org_config_service import get_or_create_org_config
+from agentcc.services.provider_key_hint import (
+    carry_key_hint,
+    make_key_hint,
+    with_key_hint,
+)
 from agentcc.services.provider_model_safety import (
     InvalidProviderCredentialContext,
     credential_context_strings,
@@ -646,6 +651,13 @@ class AgentccProviderCredentialViewSet(
                 return self._gm.bad_request(str(e))
 
             encrypted = CredentialManager.encrypt(data["credentials"])
+            api_key = data["credentials"].get("api_key")
+            extra_config = with_key_hint(
+                clear_discovery_result(data.get("extra_config", {})),
+                make_key_hint(api_key, request.user, org)
+                if isinstance(api_key, str) and api_key.strip()
+                else None,
+            )
 
             with transaction.atomic():
                 lock_org_payload(org.id)
@@ -662,8 +674,8 @@ class AgentccProviderCredentialViewSet(
                     default_timeout_seconds=data.get("default_timeout_seconds", 60),
                     max_concurrent=data.get("max_concurrent", 100),
                     conn_pool_size=data.get("conn_pool_size", 100),
-                    # The model-discovery keys are written by the server only.
-                    extra_config=clear_discovery_result(data.get("extra_config", {})),
+                    # The model-discovery and key-hint keys are written by the server only.
+                    extra_config=extra_config,
                 )
                 # Measured as the gateway would receive it: a row it would
                 # leave out, or one that takes the organization over its
@@ -757,6 +769,23 @@ class AgentccProviderCredentialViewSet(
                     instance, data, moves
                 )
                 data = _keep_server_discovery(instance, data, moves)
+                if "credentials" in data:
+                    api_key = data["credentials"].get("api_key")
+                    hint = (
+                        make_key_hint(api_key, request.user, instance.organization)
+                        if isinstance(api_key, str) and api_key.strip()
+                        else None
+                    )
+                    base_extra = (
+                        data["extra_config"]
+                        if "extra_config" in data
+                        else instance.extra_config
+                    )
+                    data["extra_config"] = with_key_hint(base_extra, hint)
+                elif "extra_config" in data:
+                    data["extra_config"] = carry_key_hint(
+                        data["extra_config"], instance.extra_config
+                    )
                 before = measure_org_payload(instance.organization_id)
 
                 safe_fields = {
@@ -873,9 +902,15 @@ class AgentccProviderCredentialViewSet(
                 # The new credentials replace every saved secret, one an
                 # older save left in extra_config included.
                 kept = _without_pushed_secrets(instance.extra_config)
-                if kept is not None:
-                    instance.extra_config = kept
-                    update_fields.append("extra_config")
+                base_extra = kept if kept is not None else instance.extra_config
+                api_key = credentials.get("api_key")
+                hint = (
+                    make_key_hint(api_key, request.user, instance.organization)
+                    if isinstance(api_key, str) and api_key.strip()
+                    else None
+                )
+                instance.extra_config = with_key_hint(base_extra, hint)
+                update_fields.append("extra_config")
                 instance.encrypted_credentials = CredentialManager.encrypt(credentials)
                 instance.last_rotated_at = timezone.now()
                 instance.save(update_fields=[*update_fields, "updated_at"])

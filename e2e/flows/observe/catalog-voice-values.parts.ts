@@ -5,6 +5,7 @@ import { newBackendRequest } from '../../lib/backend-request';
 import { test, expect } from '../../lib/fixtures';
 import { sendTrace, type OtlpAttributes } from '../../lib/otlp';
 import { E2E } from '../../lib/env';
+import { followCursor } from '../../lib/cursor-walk';
 import { POLL, type StateProbe } from '../../lib/state-probe';
 import type { TestActor } from '../../lib/provisioning';
 
@@ -94,7 +95,15 @@ const leaf = (column: string, type: 'text' | 'number', op: 'in' | 'equals', valu
 //   scope:           sibling project scope and a fresh primary document, after a document change (UI 4)
 // A stage that ended filtered runs one explicit `clear` last, because the next stage used to open with it.
 export type VoicePart = 'discovery' | 'status-choices' | 'status-fields' | 'routes-positive' | 'routes-edge' | 'scope';
-// Test ceilings: 15 s source + 60 s catalog + 60 s per UI step + 45 s headroom, in UI steps.
+// The source step gets this much beyond its 15 s span poll for the Postgres and
+// per-attribute checks that run after the poll matches.
+const SOURCE_HEADROOM = 10_000;
+// Filter-value walks follow next_cursor to has_more=false. Slices walk back from
+// recent data to the oldest retained span of the whole store, not of the project,
+// so a small project on a store with old data gets its values on page one and
+// then empty continuation pages.
+const VALUE_PAGES = 40;
+// Test ceilings: 25 s source + 60 s catalog + 60 s per UI step + 45 s headroom, in UI steps.
 const UI_STEPS: Record<VoicePart, number> = {
   discovery: 28,
   'status-choices': 6,
@@ -107,7 +116,7 @@ const UI_STEPS: Record<VoicePart, number> = {
 export const voiceFlow = async (part: VoicePart, { page, actor, probe }: { page: Page; actor: TestActor; probe: StateProbe },
   testInfo: TestInfo) => {
   // Every UI step is UI_READY.
-  test.setTimeout((15 + 60 + 45 + UI_STEPS[part] * 60) * 1000);
+  test.setTimeout((25 + 60 + 45 + UI_STEPS[part] * 60) * 1000);
   page.setDefaultTimeout(UI_READY);
   const prefix = `e2e-obs8-${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const routeKey = `${prefix}.route`, childKey = `${prefix}.child`;
@@ -243,11 +252,15 @@ export const voiceFlow = async (part: VoicePart, { page, actor, probe }: { page:
     await test.step('authoritative scoped source facts', async () => {
       await expect.poll(async () => {
         const [spans, traces] = await Promise.all([
+          // project_id leads the spans sorting key, so under FINAL it can filter
+          // as PREWHERE, but ClickHouse only moves it there with
+          // optimize_move_to_prewhere_if_final=1. Without it every poll decodes
+          // other projects' map columns from each part (7-9 s on a populated store).
           probe.ch<Source>('SELECT org_id,project_id,trace_id,id,parent_span_id,observation_type,'
             + 'toString(toUnixTimestamp64Micro(start_time)) AS start_us,toString(toUnixTimestamp64Micro(end_time)) AS end_us,'
             + 'is_deleted,attrs_string,attrs_number,toString(attributes_extra) AS extra FROM spans FINAL'
-            + ' WHERE project_id IN (SELECT arrayJoin(JSONExtract({p:String},\'Array(UUID)\'))) ORDER BY id'
-            + ' SETTINGS readonly=1,max_threads=1', { p: JSON.stringify(projects.map(p => p.id)) }),
+            + ' WHERE project_id IN ({primary:UUID},{sibling:UUID}) ORDER BY id'
+            + ' SETTINGS readonly=1,optimize_move_to_prewhere_if_final=1', { primary: primary.id, sibling: sibling.id }),
           probe.ch<{ id: string; project_id: string; is_deleted: number }>(
             'SELECT id,project_id,is_deleted FROM traces FINAL WHERE project_id IN (SELECT arrayJoin(JSONExtract({p:String},\'Array(UUID)\')))'
             + ' ORDER BY toString(id) SETTINGS readonly=1,max_threads=1', { p: JSON.stringify(projects.map(p => p.id)) }),
@@ -278,7 +291,7 @@ export const voiceFlow = async (part: VoicePart, { page, actor, probe }: { page:
       expect(sorted(pg)).toStrictEqual(sorted(projects.map(p => ({ ...p, organization_id: actor.organizationId,
         workspace_id: actor.workspaceId, source: 'simulator' }))));
       await attach('source-and-projects', { rows, pg });
-    }, { timeout: POLL.SPAN_VISIBLE.timeout });
+    }, { timeout: POLL.SPAN_VISIBLE.timeout + SOURCE_HEADROOM });
 
     const expectedRows = (expected: Fact[]) => [...expected].sort((x, y) => y.at - x.at || y.traceId.localeCompare(x.traceId))
       .map(f => ({ id: f.traceId, trace_id: f.traceId, project_id: f.project.id, call_id: f.callId, status: f.status,
@@ -331,18 +344,14 @@ export const voiceFlow = async (part: VoicePart, { page, actor, probe }: { page:
       return metrics;
     };
     const values = async (project: Project, property: string, source: string, pageSize = 25) => {
-      const options: Value[] = [], pages: ValuePage[] = [], seen = new Set<string>();
-      let cursor: string | undefined;
-      for (let i = 0; i < 4; i++) {
+      // Callers assert the union of every page equals the expected values.
+      const pages = await followCursor(async cursor => {
         const body = await actor.api.post<ValuePage>(VALUES, { project_ids: project.id, property_id: property,
           source, page_size: pageSize, ...(cursor ? { cursor } : {}) });
-        pages.push(body); options.push(...body.result.values);
         expect(body.result.query_complete).toBe(true); expect(body.result.query_status).toBe('complete');
-        if (!body.result.has_more) { expect(body.result.next_cursor).toBe(null); break; }
-        expect(body.result.next_cursor).toBeTruthy(); expect(seen.has(body.result.next_cursor!)).toBe(false);
-        seen.add(body.result.next_cursor!); cursor = body.result.next_cursor!;
-      }
-      expect(pages.at(-1)!.result.has_more).toBe(false);
+        return body;
+      }, body => body.result, VALUE_PAGES);
+      const options: Value[] = pages.flatMap(body => body.result.values);
       expect(new Set(options.map(o => JSON.stringify([o.value, o.type]))).size).toBe(options.length);
       evidence.push({ phase: 'values', project, property, source, pageSize, pages });
       return options;
