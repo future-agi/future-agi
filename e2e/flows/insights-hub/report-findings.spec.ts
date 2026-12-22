@@ -60,9 +60,11 @@ const HIGH_HEADLINE = 'Order lookups stall when the order number is already give
 const HIGH_DETAIL = 'The agent asks for the order number again in three conversations.';
 const LEAD = 'Shipping questions get a generic answer.';
 const REST = 'The agent never reads the tracking status back to the customer.';
-// The hub's method dialog words the verdict as the line under Observe's
-// findings does (insightsFindings.js verificationNote, with the run's engine).
-const CHECKS = '2 findings checked by an independent verifier against the statistics and cited examples · 1 dropped';
+// The hub's method dialog gives the verdict's short form (insightsFindings.js checksText, read
+// from the run's engine as verificationNote reads it), as the design shortens it
+// (Analytics-Prototype.html methodTip: "3 findings verified · 0 dropped"). "verified" only
+// when the independent verifier passed the findings.
+const CHECKS = '2 findings verified · 1 dropped';
 const RESULT = {
   totals: { count: 5, sessions: 5 },
   excluded: 0,

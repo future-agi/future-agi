@@ -1092,6 +1092,17 @@
           },
           "config": {
             "$ref": "#/definitions/PromptConfig"
+          },
+          "scope": {
+            "title": "Scope",
+            "description": "Rows to re-run on save: every row, only rows whose inputs or execution settings changed since their output was generated, or only rows whose output failed.",
+            "type": "string",
+            "enum": [
+              "all",
+              "changed",
+              "failed"
+            ],
+            "default": "all"
           }
         },
         "additionalProperties": false,
@@ -1314,7 +1325,8 @@
             "dataset_id",
             "column_id",
             "name",
-            "config"
+            "config",
+            "scope"
           ]
         }
       },

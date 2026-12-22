@@ -331,6 +331,7 @@ postgres:
     parameters:
       max_connections: "300"
       shared_buffers: 256MB
+      idle_in_transaction_session_timeout: 60s
     persistence:
       # -- Size of the data volume. Install-time only (see "Install-time settings" in README.md).
       size: 20Gi
@@ -649,6 +650,69 @@ backend:
   affinity: {}
   # -- Topology spread constraints. Empty: the top-level `topologySpreadConstraints`.
   topologySpreadConstraints: []
+  logsWebhook:
+    # -- Run a dedicated backend Deployment and Service for gateway request-log ingestion (`/agentcc/webhook/logs/`), isolating log bursts from the main API pods and setting `AGENTCC_LOGS_WEBHOOK_URL` on `agentcc-gateway`.
+    enabled: false
+    # -- Replicas of the dedicated logs-webhook pods when autoscaling is off.
+    replicas: 2
+    # -- Seconds each logs-webhook pod sleeps before stopping (preStop). 0: none.
+    preStopSleepSeconds: 10
+    # -- Seconds a stopping logs-webhook pod gets to drain in-flight webhook batches.
+    terminationGracePeriodSeconds: 60
+    granian:
+      # -- Granian worker processes per logs-webhook pod.
+      workers: 1
+      # -- Runtime threads per Granian worker.
+      threads: 2
+      # -- Log every request.
+      accessLog: false
+    service:
+      # -- Service type of the dedicated logs-webhook pods.
+      type: ClusterIP
+      # -- Service port of the dedicated logs-webhook pods.
+      port: 8000
+      # -- Service annotations.
+      annotations: {}
+    # -- Resources of each logs-webhook pod.
+    resources:
+      requests: { cpu: 250m, memory: 768Mi }
+      limits: { cpu: "2", memory: 2Gi }
+    autoscaling:
+      # -- HorizontalPodAutoscaler for the logs-webhook pods.
+      enabled: false
+      # -- Minimum replicas.
+      minReplicas: 2
+      # -- Maximum replicas.
+      maxReplicas: 6
+      # -- Target average CPU utilization (percent of requests).
+      targetCPUUtilizationPercentage: 70
+      # -- Target average memory utilization (percent of requests). Empty: not used.
+      targetMemoryUtilizationPercentage: ""
+      # -- HorizontalPodAutoscaler `behavior` (autoscaling/v2). Empty: the Kubernetes defaults.
+      behavior: {}
+    pdb:
+      # -- PodDisruptionBudget for the logs-webhook pods.
+      enabled: true
+      # -- At most this many logs-webhook pods down during voluntary disruptions.
+      maxUnavailable: 1
+    # -- Extra environment variables for the logs-webhook pods only, as `NAME: value`.
+    extraEnv: {}
+    # -- Pod annotations.
+    podAnnotations: {}
+    # -- Extra pod labels.
+    podLabels: {}
+    # -- Merged over the chart's pod security context (non-root uid 1000, fsGroup 1000, RuntimeDefault seccomp).
+    podSecurityContext: {}
+    # -- Merged over the chart's container security context (read-only root filesystem, no privilege escalation, all capabilities dropped).
+    containerSecurityContext: {}
+    # -- Node selector of the logs-webhook pods. Empty: the top-level `nodeSelector`.
+    nodeSelector: {}
+    # -- Tolerations of the logs-webhook pods. Empty: the top-level `tolerations`.
+    tolerations: []
+    # -- Affinity of the logs-webhook pods. Empty: the top-level `affinity`.
+    affinity: {}
+    # -- Topology spread constraints of the logs-webhook pods. Empty: the top-level `topologySpreadConstraints`.
+    topologySpreadConstraints: []
 
 worker:
   image:
@@ -978,6 +1042,8 @@ agentccGateway:
       max_request_body_size: 10485760
       default_request_timeout: 60s
       max_in_flight: 1024
+    provider_defaults:
+      queue_timeout: 5s
     providers:
       openai:
         base_url: https://api.openai.com
@@ -999,6 +1065,13 @@ agentccGateway:
     control_plane:
       # Replicas re-read keys and org settings from the backend this often.
       sync_interval: 60s
+    rate_limiting:
+      # Enabled by default; set global_rpm (per-key fallback RPM, shared via
+      # Redis) and fair_share_rpm (per-replica multi-org fair-share cap) in
+      # production sizing profiles.
+      enabled: true
+      global_rpm: 0
+      fair_share_rpm: 0
     guardrails:
       enabled: true
     # Per-org ip_acl covers model calls, models list, files, job reads, MCP, and

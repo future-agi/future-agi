@@ -54,6 +54,7 @@ vi.mock("src/sections/topics/explore/api/trackApi", () => ({
   },
   trackKeys: {
     tracked: (pid, cid) => ["topics", "track", "tracked", pid, cid],
+    matched: (pid, cid) => ["topics", "track", "matched", pid, cid],
   },
 }));
 
@@ -66,8 +67,8 @@ import {
 
 const BUILTINS = [
   { id: "want", name: "What users want", enabled: true },
-  { id: "short", name: "Where it falls short", enabled: true },
-  { id: "feel", name: "How it feels", enabled: true },
+  { id: "short", name: "Where AI falls short", enabled: true },
+  { id: "feel", name: "How users feel", enabled: true },
 ];
 const CONFIG = {
   status: "live",
@@ -89,10 +90,10 @@ function Where() {
   return <div data-testid="where">{`${pathname}${search}`}</div>;
 }
 
-function renderItem(props = {}) {
+function renderItem(props = {}, client = new QueryClient()) {
   const onClose = vi.fn();
-  render(
-    <QueryClientProvider client={new QueryClient()}>
+  const view = render(
+    <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={["/dashboard/insights/p1/reports"]}>
         <MenuList>
           <TrackCategoryMenuItem
@@ -111,10 +112,11 @@ function renderItem(props = {}) {
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  return { onClose };
+  return { onClose, unmount: view.unmount };
 }
 
 const item = () => screen.getByRole("menuitem", { name: "Track as a topic" });
+const openItem = () => screen.getByRole("menuitem", { name: "Open in Topics" });
 const lastToast = () => vi.mocked(enqueueSnackbar).mock.calls.at(-1);
 
 /** Renders the last toast's action and clicks it. */
@@ -212,13 +214,47 @@ describe("TrackCategoryMenuItem", () => {
     fireEvent.click(item());
     await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalled());
     const [text, options] = lastToast();
-    expect(text).toBe("Already a topic in Where it falls short: Card declined");
+    expect(text).toBe("Already a topic in Where AI falls short: Card declined");
     expect(options.variant).toBe("info");
     // The live topic, not a report's sample.
     clickToastAction("Open topic");
     expect(screen.getAllByTestId("where").at(-1)).toHaveTextContent(
       "/dashboard/insights/p1/topics/short/t9?source=live",
     );
+  });
+
+  it("opens the matching topic from then on, without asking again", async () => {
+    track.mutateAsync.mockResolvedValueOnce({
+      topic_id: "t9",
+      already_exists: true,
+      existing: {
+        topic_id: "t9",
+        name: "Card declined",
+        lens: "short",
+        reason: "matches",
+      },
+    });
+    const client = new QueryClient();
+    const first = renderItem({}, client);
+    fireEvent.click(item());
+    await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalled());
+    first.unmount();
+
+    // The row's menu opened again: the item says where it leads.
+    const again = renderItem({}, client);
+    expect(openItem()).toHaveAttribute(
+      "title",
+      "Topics already counts this as “Card declined” in Where AI falls short. Opens that topic.",
+    );
+    fireEvent.click(openItem());
+    expect(track.mutateAsync).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByTestId("where").at(-1)).toHaveTextContent(
+      "/dashboard/insights/p1/topics/short/t9?source=live",
+    );
+    again.unmount();
+    // Another category of the same report still offers to track it.
+    renderItem({ category: { ...CATEGORY, id: "c2" } }, client);
+    expect(item()).toHaveAttribute("title", TIP_ADD);
   });
 
   it("says a category added before is already in Topics", async () => {
@@ -259,29 +295,28 @@ describe("TrackCategoryMenuItem", () => {
     expect(lastToast()[0]).toBe("Couldn't add it to Topics. Try again.");
   });
 
-  it("does not post a category already tracked", () => {
-    renderItem({
+  it("opens Topics for a category already tracked instead of posting it", () => {
+    const { onClose } = renderItem({
       tracked: { topic_id: "t1", lens: "want", sorting: true },
     });
-    expect(item()).toHaveAttribute(
+    expect(openItem()).toHaveAttribute(
       "title",
-      "Already in Topics · What users want, sorting the last 30 days",
+      "In Topics · What users want. Sorting the last 30 days. Opens Topics.",
     );
-    fireEvent.click(item());
+    fireEvent.click(openItem());
+    expect(onClose).toHaveBeenCalled();
     expect(track.mutateAsync).not.toHaveBeenCalled();
-    expect(lastToast()[0]).toBe("Already added to Topics · What users want");
-    expect(lastToast()[1].variant).toBe("info");
-    clickToastAction("Open topic");
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
     expect(screen.getAllByTestId("where").at(-1)).toHaveTextContent(
-      "/dashboard/insights/p1/topics/want/t1?source=live",
+      "/dashboard/insights/p1/topics?lens=want",
     );
   });
 
   it("says a tracked category is in Topics once it is sorted", () => {
     renderItem({ tracked: { topic_id: "t1", lens: "want", sorting: false } });
-    expect(item()).toHaveAttribute(
+    expect(openItem()).toHaveAttribute(
       "title",
-      "Already in Topics · What users want",
+      "In Topics · What users want. Opens Topics.",
     );
   });
 });
@@ -352,7 +387,7 @@ describe("CategoryTracking", () => {
     const value = probe.mock.calls.at(-1)[0];
     expect(value).toMatchObject({
       lensId: "short",
-      lensName: "Where it falls short",
+      lensName: "Where AI falls short",
       unitOne: "session",
     });
     expect(value.byCategory.get("c1")).toEqual(state.tracked[0]);

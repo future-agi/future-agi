@@ -72,6 +72,8 @@ class Store:
         self.assigned: list[tuple] = []
         monkeypatch.setattr(store, "facts", self.facts)
         monkeypatch.setattr(store, "assign", self.assign)
+        # A person's moves are written in one batch.
+        monkeypatch.setattr(store, "assign_many", self.assign_many)
         monkeypatch.setattr(store, "assignments", self.assignments)
 
     def add_fact(self, unit_id, topic_id=None):
@@ -101,6 +103,20 @@ class Store:
         self.assigned.append((fact.unit_id, topic_id, assigned_by, taxonomy_version))
         self.current[fact.unit_id] = topic_id
         return SimpleNamespace(unit_id=fact.unit_id, topic_id=topic_id)
+
+    def assign_many(
+        self, project, lens, facts, topic_id, *, assigned_by, taxonomy_version
+    ):
+        for fact in facts:
+            self.assign(
+                project,
+                lens,
+                fact,
+                topic_id,
+                assigned_by=assigned_by,
+                taxonomy_version=taxonomy_version,
+            )
+        return len(list(facts))
 
     def assignments(
         self,
@@ -235,7 +251,17 @@ def test_add_with_sessions_places_them_by_hand(auth_client, observe_project, fac
     (made_id,) = result["topic_ids"]
     assert facts.assigned == [("u1", made_id, "human", 1), ("u2", made_id, "human", 1)]
     made = Topic.objects.get(id=made_id)
-    assert made.origin_ref == {"seed": {"unit_ids": ["u1", "u2", "u3"]}}
+    assert made.origin_ref["seed"] == {"unit_ids": ["u1", "u2", "u3"]}
+    # Where each placed session was, so undoing the add gives it back.
+    assert made.origin_ref["took"]["from"] == [
+        {
+            "topic": None,
+            "sub": None,
+            "by": "centroid",
+            "units": ["u1", "u2"],
+            "dist": [None, None],
+        }
+    ]
     assert TopicEdit.objects.get().payload["unit_ids_count"] == 2
 
 
@@ -281,9 +307,11 @@ def test_add_takes_up_to_three_examples(auth_client, observe_project):
 
 
 # ─── Split ───────────────────────────────────────────────────────────────────
-def test_split_hides_the_source_and_makes_its_parts(
+def test_split_keeps_the_source_sorting_and_makes_its_parts(
     auth_client, observe_project, resorts
 ):
+    """The source stays on the list, sorting, until its parts finish (the
+    re-sort hides it then): the design keeps it while the new topics sort."""
     source = topic(observe_project, "Refunds")
     child = topic(observe_project, "Late refunds", parent=source)
 
@@ -303,7 +331,9 @@ def test_split_hides_the_source_and_makes_its_parts(
     assert result["resort"] == "queued"
     late, refund_status = (Topic.objects.get(id=i) for i in result["topic_ids"])
     source.refresh_from_db()
-    assert source.status == TopicStatus.HIDDEN
+    assert source.status == TopicStatus.ACTIVE
+    assert source.sort_progress["started_at"]
+    assert source.sort_progress["finished_at"] is None
     assert source.origin_ref["split_into"] == result["topic_ids"]
     for part in (late, refund_status):
         assert part.status == TopicStatus.CANDIDATE
@@ -319,6 +349,45 @@ def test_split_hides_the_source_and_makes_its_parts(
     payload = TopicEdit.objects.get(op="split").payload
     assert payload["from_status"] == {str(source.id): "active"}
     assert [p["name"] for p in payload["parts"]] == ["late refunds", "Refund status"]
+
+
+def test_split_parts_count_only_what_the_source_holds(
+    auth_client, observe_project, facts, monkeypatch
+):
+    """The progress denominator is the split topic's own units from the
+    first write (QA saw the whole lens, 4,426, before 512)."""
+    source = topic(observe_project, "Add an endpoint")
+    other = topic(observe_project, "Orders")
+    for i in range(3):
+        facts.add_fact(f"s{i}", source.id)
+    for i in range(5):
+        facts.add_fact(f"o{i}", other.id)
+    every = facts.assignments
+
+    def held(project, lens, *, topic_ids=None, **kwargs):
+        rows = every(project, lens, **kwargs)
+        return [r for r in rows if topic_ids is None or r.topic_id in topic_ids]
+
+    monkeypatch.setattr(store, "assignments", held)
+
+    result = ok(
+        edit(
+            auth_client,
+            observe_project,
+            "split",
+            topic_ids=ids(source),
+            parts=[
+                {"name": "REST route", "unit_ids": ["s0"]},
+                {"name": "Webhook receiver", "unit_ids": ["s1"]},
+            ],
+        )
+    )
+
+    source.refresh_from_db()
+    assert source.sort_progress["total"] == 3
+    for part in Topic.objects.filter(id__in=result["topic_ids"]):
+        assert part.sort_progress["total"] == 3
+        assert part.sort_progress["done"] == 0
 
 
 def test_a_topic_still_sorting_cannot_be_split(auth_client, observe_project):
@@ -482,6 +551,32 @@ def test_hiding_a_topic_still_sorting_removes_it(auth_client, observe_project, r
     assert payload["from_status"] == {str(fresh.id): "active"}
 
 
+def test_removing_a_topic_that_could_not_sort_removes_it(
+    auth_client, observe_project, resorts
+):
+    # It holds nothing ("Couldn't sort"): Remove topic takes it off as
+    # removed, with nothing to give back or sort again (it was only hidden).
+    probe = topic(
+        observe_project,
+        "Price match request",
+        origin="user",
+        sort_progress={
+            "done": 0,
+            "total": 0,
+            "started_at": "2026-12-01T00:00:00+00:00",
+            "finished_at": "2026-12-01T00:00:02+00:00",
+            "error": "no_seed",
+        },
+    )
+    result = ok(edit(auth_client, observe_project, "hide", topic_ids=ids(probe)))
+    probe.refresh_from_db()
+    assert probe.status == TopicStatus.HIDDEN
+    assert probe.origin_ref["removed"] is True
+    assert result["resort"] == "none"
+    assert resorts.calls == []
+    assert TopicEdit.objects.get().payload["removed"] == [str(probe.id)]
+
+
 def test_a_plain_hide_queues_nothing(auth_client, observe_project, resorts):
     done = topic(observe_project, "Refunds")
     result = ok(edit(auth_client, observe_project, "hide", topic_ids=ids(done)))
@@ -489,6 +584,34 @@ def test_a_plain_hide_queues_nothing(auth_client, observe_project, resorts):
     assert "removed" not in done.origin_ref
     assert result["resort"] == "none"
     assert resorts.calls == []
+
+
+def test_hiding_a_topic_a_person_added_removes_it_once_sorted(
+    auth_client, observe_project, resorts
+):
+    """A topic a person added is removed, not hidden, whatever its sorting
+    state; a part of a split topic is hidden as any topic is."""
+    finished = {**SORTING, "finished_at": "2026-12-01T01:00:00+00:00"}
+    mine = topic(observe_project, "Flaky retry", origin="user", sort_progress=finished)
+    part = topic(
+        observe_project,
+        "Card refunds",
+        origin="user",
+        origin_ref={"split_from": "src"},
+        sort_progress=finished,
+    )
+
+    result = ok(edit(auth_client, observe_project, "hide", topic_ids=ids(mine)))
+    mine.refresh_from_db()
+    assert mine.status == TopicStatus.HIDDEN
+    assert mine.origin_ref["removed"] is True
+    assert result["resort"] == "queued"
+    assert TopicEdit.objects.get().payload["removed"] == [str(mine.id)]
+
+    split = ok(edit(auth_client, observe_project, "hide", topic_ids=ids(part)))
+    part.refresh_from_db()
+    assert "removed" not in part.origin_ref
+    assert split["resort"] == "none"
 
 
 # ─── Alerts come back with the topic ─────────────────────────────────────────
@@ -516,6 +639,31 @@ def swept(project, watched, reason: str) -> None:
 def muted(monitor: UserAlertMonitor) -> bool:
     monitor.refresh_from_db()
     return bool(monitor.is_mute)
+
+
+def test_hiding_or_merging_stops_the_alert_at_once(auth_client, observe_project):
+    """The alert stops watching with the edit, not at the next sweep, so
+    Alerts never reads Healthy for a topic that is off the list."""
+    refunds = topic(observe_project, "Refunds")
+    orders = topic(observe_project, "Orders")
+    hidden = alert_on(observe_project, refunds)
+    merged = alert_on(observe_project, orders)
+    ok(edit(auth_client, observe_project, "hide", topic_ids=ids(refunds)))
+    assert muted(hidden)
+    assert hidden.logs[-1]["event"] == "topic_hidden"
+
+    target = topic(observe_project, "Account")
+    ok(
+        edit(
+            auth_client,
+            observe_project,
+            "merge",
+            topic_ids=ids(orders),
+            into=str(target.id),
+        )
+    )
+    assert muted(merged)
+    assert merged.logs[-1]["event"] == "topic_merged"
 
 
 def test_unhiding_turns_the_topics_alert_back_on(auth_client, observe_project):

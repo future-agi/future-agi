@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 
 const state = vi.hoisted(() => ({ query: null }));
+const topicUnits = vi.hoisted(() => vi.fn());
 
 vi.mock("react-apexcharts", () => ({ default: () => null }));
 vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
@@ -21,13 +22,17 @@ vi.mock("../whyApi", async (importOriginal) => ({
   ...(await importOriginal()),
   useWhyExplanation: () => state.query,
 }));
+vi.mock("src/sections/topics/explore/api/topicApi", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchTopicUnits: topicUnits,
+}));
 
 import { readHandoff } from "src/sections/projects/observeHandoff";
 import { setTopicsTabOverride } from "../../topicsTabFlag";
 import { setWhyExplainerOverride } from "../whyExplainerFlag";
 import { countWords, waterfallModel } from "../whyApi";
 import AskAboutChange from "../AskAboutChange";
-import Waterfall, { waterfallCaption } from "../Waterfall";
+import Waterfall, { leadTip, waterfallCaption } from "../Waterfall";
 import WhyPage from "../WhyPage";
 import { behaviour } from "./whyBehaviourFixtures";
 import {
@@ -170,10 +175,24 @@ afterEach(() => {
   setWhyExplainerOverride(null);
 });
 
+// The same explanation on a score, which keeps the headline's rounding at
+// any size; a rate that moved 10 points or more reads in whole points.
+const scoreOf = (result) =>
+  breakdownExplanation({
+    result: {
+      ...result,
+      series: { ...explanation().result.series, unit: "" },
+    },
+  });
+
 describe("What caused how much", () => {
-  it("shows Before, the cause, the rest and After, rounded like the headline", () => {
+  // The design's one rounding rule per story: a 31-point drop reads in
+  // whole points on the title, the bars and "overall", "92% → −30 → −1 →
+  // 61%". The bars used to keep the headline's tenths ("−30.2").
+  it("shows Before, the cause, the rest and After, in whole points", () => {
     renderPage();
-    expect(barValues()).toEqual(["92%", "−30.2", "−0.8", "61%"]);
+    expect(barValues()).toEqual(["92%", "−30", "−1", "61%"]);
+    expect(screen.getByTestId("why-delta")).toHaveTextContent(/61%\s*↓31/);
     const labels = within(waterfall()).getAllByText(
       /^(Before|Prompt v2.4|Not explained|After)$/,
     );
@@ -222,71 +241,125 @@ describe("What caused how much", () => {
     );
   });
 
-  it("goes to the cause's row from its bar", () => {
+  it("goes to the cause's row from its bar, and opens it", () => {
     renderPage();
     const row = within(caused()).getByTestId("why-cause-row");
     row.scrollIntoView = vi.fn();
+    expect(row).not.toHaveAttribute("data-open");
     fireEvent.click(waterfall().querySelector("[data-head='true']"));
     expect(row.scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(row).toHaveAttribute("data-open", "true");
+    expect(within(row).getByTestId("why-cause-name")).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
     // An end column goes nowhere.
     fireEvent.click(waterfall().querySelector("[data-kind='anchor']"));
     expect(row.scrollIntoView).toHaveBeenCalledTimes(1);
   });
 
-  it("prints the cause's points as the headline does", async () => {
+  it("prints the cause's points as the bar does", async () => {
     renderPage();
-    await expectOneCauseString("30.2 of 31 points", "30.2");
-    expect(barValues()[1]).toBe("−30.2");
+    // The saved "30.2 of 31 points" reads in the story's whole points.
+    await expectOneCauseString("30 of 31 points", "30");
+    expect(barValues()[1]).toBe("−30");
   });
 
-  it("keeps the cause at the headline's points where a shared rounding would not", async () => {
+  it("writes a half cause, its title and its ends in one rounding", async () => {
+    // 92.1% to 60.6% with a cause of −31.5: "61% ↓31" in the title, and
+    // 92% −31 61% in the bars, nothing left not explained.
     const base = explanation().result;
     state.query = loaded(
       breakdownExplanation({
         result: {
-          // What the engine writes for this waterfall.
           verdict: {
             ...base.verdict,
-            headline: "Prompt v2.4 · 30.2 of 30.9 points",
+            headline: "Prompt v2.4 · 31.5 of 31.5 points",
+          },
+          change: {
+            ...base.change,
+            onset: { ...base.change.onset, delta: -31.5 },
+            segments: [
+              { ...base.change.segments[0], mean: 92.1 },
+              ...base.change.segments.slice(1),
+            ],
           },
           waterfall: waterfallOf(
-            92,
-            61.13,
-            [step("Prompt v2.4", -30.24, PROMPT_EVENT, "prompt")],
-            -0.63,
+            92.1,
+            60.6,
+            [step("Prompt v2.4", -31.5, PROMPT_EVENT, "prompt")],
+            0,
           ),
         },
       }),
     );
     renderPage();
+    expect(barValues()).toEqual(["92%", "−31", "61%"]);
+    expect(screen.getByTestId("why-delta")).toHaveTextContent(/61%\s*↓31/);
+    await expectOneCauseString("31 of 31 points", "31");
+  });
+
+  it("keeps the cause at the headline's points where a shared rounding would not", async () => {
+    const base = explanation().result;
+    // On a score, which keeps the headline's rounding at any size.
+    state.query = loaded(
+      scoreOf({
+        // What the engine writes for this waterfall.
+        verdict: {
+          ...base.verdict,
+          headline: "Prompt v2.4 · 30.2 of 30.9 points",
+        },
+        waterfall: waterfallOf(
+          92,
+          61.13,
+          [step("Prompt v2.4", -30.24, PROMPT_EVENT, "prompt")],
+          -0.63,
+        ),
+      }),
+    );
+    renderPage();
     await expectOneCauseString("30.2 of 30.9 points", "30.2");
-    expect(barValues()).toEqual(["92%", "−30.2", "−0.7", "61.1%"]);
+    expect(barValues()).toEqual(["92", "−30.2", "−0.7", "61.1"]);
   });
 
   it("keeps the parts adding up to the change where rounding each would not", () => {
     state.query = loaded(
-      breakdownExplanation({
-        result: {
-          cause_event_id: null,
-          waterfall: waterfallOf(
-            92,
-            61,
-            [
-              step("Prompt v2.4", -10.25, PROMPT_EVENT, "prompt"),
-              step("claude-haiku-5-5", -10.25, MODEL_EVENT, "model"),
-            ],
-            -10.5,
-          ),
-        },
+      scoreOf({
+        cause_event_id: null,
+        waterfall: waterfallOf(
+          92,
+          61,
+          [
+            step("Prompt v2.4", -10.25, PROMPT_EVENT, "prompt"),
+            step("claude-haiku-5-5", -10.25, MODEL_EVENT, "model"),
+          ],
+          -10.5,
+        ),
       }),
     );
     renderPage();
     // Largest remainder: the first of two equal halves takes the missing
     // tenth, so the parts add up to −31 (rounding each gives −31.1).
-    expect(barValues()).toEqual(["92%", "−10.2", "−10.3", "−10.5", "61%"]);
+    expect(barValues()).toEqual(["92", "−10.2", "−10.3", "−10.5", "61"]);
   });
 
   it("prints end bars that agree with the parts", () => {
+    state.query = loaded(
+      scoreOf({
+        waterfall: waterfallOf(
+          92.25,
+          61.5,
+          [step("Prompt v2.4", -29.5, PROMPT_EVENT, "prompt")],
+          -1.25,
+        ),
+      }),
+    );
+    renderPage();
+    // 92.3 − 29.5 − 1.3 = 61.5, where whole numbers would read 92 − 31 = 62.
+    expect(barValues()).toEqual(["92.3", "−29.5", "−1.3", "61.5"]);
+  });
+
+  it("writes a rate's ends as the title's whole percents, the parts adding up", () => {
     state.query = loaded(
       breakdownExplanation({
         result: {
@@ -300,8 +373,8 @@ describe("What caused how much", () => {
       }),
     );
     renderPage();
-    // 92.3 − 29.5 − 1.3 = 61.5, where whole numbers would read 92 − 31 = 62.
-    expect(barValues()).toEqual(["92.3%", "−29.5", "−1.3", "61.5%"]);
+    // 92% − 29 − 1 = 62%: 92.25% and 61.5% as the title writes them.
+    expect(barValues()).toEqual(["92%", "−29", "−1", "62%"]);
   });
 
   it("writes every part at the same decimals when the cause is 10 or more and the change under 10", async () => {
@@ -468,12 +541,26 @@ describe("What caused how much", () => {
     renderPage();
     const rollout = within(waterfall()).getByTestId("why-waterfall-rollout");
     expect(rollout).toHaveTextContent(/^84% rolled out$/);
+    // Focusable, and its tooltip says what the share is, and what it is not.
+    expect(rollout).toHaveAttribute("tabindex", "0");
     expect(
       within(waterfall()).getAllByTestId("why-waterfall-rollout"),
     ).toHaveLength(1);
     // Under the cause's own label.
     expect(rollout.parentElement).toHaveTextContent(/^Prompt v2\.4/);
-    expect(barValues()).toEqual(["92%", "−30.2", "−0.8", "61%"]);
+    expect(barValues()).toEqual(["92%", "−30", "−1", "61%"]);
+  });
+
+  it("says in the rolled-out note's tooltip that reach is not cause", async () => {
+    renderPage();
+    fireEvent.mouseOver(
+      within(waterfall()).getByTestId("why-waterfall-rollout"),
+    );
+    expect(
+      await screen.findByRole("tooltip", {}, { timeout: 5000 }),
+    ).toHaveTextContent(
+      "84% this week. How far the change reached, not how much it explains.",
+    );
   });
 
   it("labels only the cause's bar when another measured change has its own ramp", () => {
@@ -518,7 +605,10 @@ describe("What caused how much", () => {
     expect(other.parentElement).not.toHaveTextContent("rolled out");
   });
 
-  it("gives no rollout label to a cause that saved no ramp", () => {
+  it("labels a cause that saved no ramp from the sessions compared", () => {
+    // A prompt version read from live spans keeps no ramp: the share of the
+    // compared sessions that had it says how far it had rolled out. With
+    // neither, there is no label (waterfallModel's tests).
     const { events } = breakdownExplanation().result;
     state.query = loaded(
       breakdownExplanation({
@@ -527,9 +617,9 @@ describe("What caused how much", () => {
     );
     renderPage();
     expect(
-      within(waterfall()).queryByTestId("why-waterfall-rollout"),
-    ).toBeNull();
-    expect(barValues()).toEqual(["92%", "−30.2", "−0.8", "61%"]);
+      within(waterfall()).getByTestId("why-waterfall-rollout"),
+    ).toHaveTextContent(/^84% rolled out$/);
+    expect(barValues()).toEqual(["92%", "−30", "−1", "61%"]);
   });
 
   it("shows nothing when nothing was measured or ruled out", () => {
@@ -550,6 +640,29 @@ describe("What caused how much", () => {
   });
 });
 
+describe("leadTip", () => {
+  it("names the open sources and asks to check those not checked", () => {
+    const result = {
+      sources: [
+        {
+          source: "model",
+          state: "not_tested",
+          word: "Default model: claude-sonnet-5-5, Dec 12, not checked",
+        },
+        { source: "tool", state: "after", word: "" },
+      ],
+    };
+    expect(leadTip({ state: "not_tested", lanes: ["model"] }, result)).toBe(
+      "Default model: claude-sonnet-5-5, Dec 12, not checked. Click to check it.",
+    );
+    // A source with no words reads by its lane; one that came after is not
+    // offered a check.
+    expect(leadTip({ state: "after", lanes: ["tool"] }, result)).not.toMatch(
+      /Click to check it/,
+    );
+  });
+});
+
 describe("The cause rows", () => {
   const toggle = () =>
     screen.getByRole("button", {
@@ -560,13 +673,15 @@ describe("The cause rows", () => {
     renderPage();
     const row = within(caused()).getByTestId("why-cause-row");
     expect(row).toHaveAttribute("data-event", PROMPT_EVENT);
+    // The waterfall's whole points for a 31-point drop.
     expect(within(row).getByTestId("why-cause-points")).toHaveTextContent(
-      /^−30\.2$/,
+      /^−30$/,
     );
-    // One-word bar labels: the row already names the change.
-    expect(within(row).getByText("With")).toBeInTheDocument();
-    expect(within(row).getByText("Without")).toBeInTheDocument();
-    expect(within(row).queryByText("Other versions")).toBeNull();
+    // One-word bar labels, the version's own and the other versions': the
+    // row already names the change.
+    expect(within(row).getByText("v2.4")).toBeInTheDocument();
+    expect(within(row).getByText("Earlier")).toBeInTheDocument();
+    expect(within(row).queryByText("Earlier versions")).toBeNull();
     expect(within(row).getByText("55%")).toBeInTheDocument();
     expect(within(row).getByText("91%")).toBeInTheDocument();
     // Both likely ranges are drawn on the bars.
@@ -584,15 +699,25 @@ describe("The cause rows", () => {
       "Prompt v2.4: 55% · ±1.9 points · 1,200 traces",
     );
     expect(tip).toHaveTextContent(
-      "Other versions: 91% · ±1.4 points · 310 traces",
+      "Earlier versions: 91% · ±1.4 points · 310 traces",
     );
     expect(tip).toHaveTextContent("Both on the same days");
+  });
+
+  it("colours the bar with the change as the change, the other grey", () => {
+    renderPage();
+    const fills = within(caused()).getAllByTestId("why-bar-fill");
+    // The drop is for the worse, and the cause pulls the same way.
+    expect(fills.map((fill) => fill.dataset.tone)).toEqual([
+      "status.danger.solid",
+      undefined,
+    ]);
   });
 
   it("keeps the points and the bars outside the control that opens the diff", () => {
     renderPage();
     const row = within(caused()).getByTestId("why-cause-row");
-    const points = within(row).getByText("−30.2");
+    const points = within(row).getByText("−30");
     expect(toggle()).not.toContainElement(points);
     expect(points.closest("button, [role='button']")).toBeNull();
     expect(toggle()).not.toContainElement(within(row).getByText("55%"));
@@ -614,8 +739,10 @@ describe("The cause rows", () => {
       "id",
       button.getAttribute("aria-controls"),
     );
-    // No caption sentence: the +/− tints say old → new.
-    expect(diff).not.toHaveTextContent("What changed in the prompt");
+    // The design's heading sits above the diff, which names the group.
+    expect(screen.getByTestId("why-prompt-diff-heading")).toHaveTextContent(
+      "What changed in the prompt",
+    );
     const lines = [...diff.querySelectorAll("[data-op]")];
     expect(lines.map((line) => line.dataset.op)).toEqual([
       "same",
@@ -688,8 +815,6 @@ describe("The cause rows", () => {
     expect(within(row).getByTestId("why-cause-points")).toHaveTextContent(
       /^−31$/,
     );
-    // Changes that landed together have nothing of their own to open.
-    expect(within(row).queryByRole("button")).toBeNull();
     // They show when the first and the last of them landed, and so does
     // the tooltip.
     expect(within(row).getByTestId("why-cause-when")).toHaveTextContent(
@@ -699,6 +824,15 @@ describe("The cause rows", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Prompts + Model & provider · Nov 24, 22:10 – Nov 26, 09:00 UTC",
     );
+    // The row opens to each change that landed together (its bar and name
+    // opened nothing before), and is found by its first change.
+    expect(row).toHaveAttribute("data-event", PROMPT_EVENT);
+    fireEvent.click(within(row).getByTestId("why-cause-name"));
+    const members = within(row).getAllByTestId("why-joint-member");
+    expect(members.map((member) => member.textContent)).toEqual([
+      "Prompt v2.4Nov 24, 22:10 UTC",
+      "claude-haiku-5-5Nov 26, 09:00 UTC",
+    ]);
   });
 
   it("shows when the change landed beside its name, inside the control", () => {
@@ -765,26 +899,33 @@ describe("The cause rows", () => {
     });
   };
 
-  it("shows the other numbers the change moved once opened", () => {
+  it("shows the other numbers the change moved once opened", async () => {
     state.query = loaded(withMeasures(ALSO_MOVED));
     renderPage();
     expect(screen.queryByTestId("why-also-moved")).toBeNull();
     fireEvent.click(toggle());
     const moved = screen.getByTestId("why-also-moved");
     const chips = within(moved).getAllByTestId("why-also-moved-chip");
+    // The chip says how far the measure moved; its tooltip, from what to
+    // what.
     expect(chips.map((chip) => chip.textContent)).toEqual([
-      "Error rate 1.2% → 4.3%",
+      "Error rate +3.1 points",
       "Cost per trace · no change",
     ]);
+    fireEvent.mouseOver(chips[0]);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Without this change 1.2% → with it 4.3%",
+    );
   });
 
   it.each([
-    [0.0001, 0.0004, "Cost per trace $0.0001 → $0.0004"],
+    [0.0001, 0.0004, "+300%", "$0.0001 → with it $0.0004"],
     // Both read "$0" at three decimals, and at four, where they first read
     // apart, one of them is still "$0".
-    [0.000049, 0.000051, "Cost per trace $0.000049 → $0.000051"],
-    [1e-7, 4e-7, "Cost per trace $0.0000001 → $0.0000004"],
-  ])("writes costs of %s and %s apart, never as no change", (was, is, text) => {
+    [0.000049, 0.000051, "+4.1%", "$0.000049 → with it $0.000051"],
+    [1e-7, 4e-7, "+300%", "$0.0000001 → with it $0.0000004"],
+    // Never "no change": the chip and its tooltip read the costs apart.
+  ])("writes costs %s and %s apart", async (was, is, moved, levels) => {
     state.query = loaded(
       withMeasures([
         {
@@ -801,8 +942,14 @@ describe("The cause rows", () => {
     const chips = within(screen.getByTestId("why-also-moved")).getAllByTestId(
       "why-also-moved-chip",
     );
-    expect(chips.map((chip) => chip.textContent)).toEqual([text]);
+    expect(chips.map((chip) => chip.textContent)).toEqual([
+      `Cost per trace ${moved}`,
+    ]);
     expect(wordsIn(chips[0])).toBeLessThanOrEqual(6);
+    fireEvent.mouseOver(chips[0]);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      `Without this change ${levels}`,
+    );
   });
 
   it("says what the chips compare in the heading's tooltip", async () => {
@@ -867,6 +1014,33 @@ describe("The cause rows", () => {
       screen.getByRole("button", { name: "release-42, Nov 27, 10:00 UTC" }),
     );
 
+  it("shows the tools a release removed and added as chips, apart from its notes", () => {
+    state.query = loaded(
+      releaseCause({
+        commit: "abc123",
+        tools_removed: "docs_lookup",
+        tools_added: "code_search, web_fetch",
+      }),
+    );
+    renderPage();
+    openRelease();
+    const tools = screen.getByTestId("why-release-tools");
+    const chips = [...tools.querySelectorAll("[data-side]")];
+    expect(chips.map((chip) => [chip.dataset.side, chip.textContent])).toEqual([
+      ["removed", "− docs_lookup"],
+      ["added", "+ code_search"],
+      ["added", "+ web_fetch"],
+    ]);
+    expect(chips[0]).toHaveAccessibleName("Removed docs_lookup");
+    // The tool lists are not notes too.
+    const notes = screen.getByTestId("why-release-notes");
+    expect(
+      within(notes)
+        .getAllByTestId("why-release-note")
+        .map((item) => item.textContent),
+    ).toEqual(["commitabc123"]);
+  });
+
   it("lists a release's notes as text, linking only its http(s) url", () => {
     state.query = loaded(
       releaseCause({ commit: "abc123", url: "https://ci.example.com/run/42" }),
@@ -920,7 +1094,8 @@ describe("Checked, not the cause", () => {
     expect(button).toHaveAttribute("aria-expanded", "true");
     const proof = within(row).getByTestId("why-proof");
     expect(proof).toHaveAttribute("id", button.getAttribute("aria-controls"));
-    expect(within(proof).getByText("Without")).toBeInTheDocument();
+    // The bars are named by model, as the design names them.
+    expect(within(proof).getByText("Other models")).toBeInTheDocument();
     expect(within(proof).getByText("60%")).toBeInTheDocument();
     expect(within(proof).getByText("61%")).toBeInTheDocument();
     // The counts are in the bars' tooltip, not a grey sentence.
@@ -1278,7 +1453,6 @@ describe("Where it dropped", () => {
 
 describe("Ask about this change", () => {
   const WINDOW = ["2026-11-18T00:00:00.000Z", "2026-12-02T00:00:00.000Z"];
-  const AFTER = ["2026-11-24T22:00:00.000Z", "2026-12-02T00:00:00.000Z"];
   const input = () =>
     screen.getByRole("textbox", { name: "Ask about this change" });
 
@@ -1329,8 +1503,8 @@ describe("Ask about this change", () => {
     const chips = within(suggestions).getAllByRole("button");
     expect(chips.map((chip) => chip.textContent)).toEqual([
       "Did replies change after Prompt v2.4?",
+      "Which Prompt v2.4 traces went wrong?",
       "What went wrong in checkout?",
-      "What changed around Nov 24?",
     ]);
     // A chip cut short by its width still names its whole question.
     expect(chips[0]).toHaveAttribute(
@@ -1339,8 +1513,44 @@ describe("Ask about this change", () => {
     );
     fireEvent.click(chips[2]);
     expect(landing().seed.questions).toEqual([
-      { question: "What changed around Nov 24?" },
+      { question: "What went wrong in checkout?" },
     ]);
+  });
+
+  it("puts the story's own question first, from what the runs did differently", () => {
+    // The runs with Prompt v2.4 called reminder.create far less: the
+    // coloured behaviour row is the story's question, as the design's
+    // first chip asks the story's own check.
+    state.query = loaded(
+      breakdownExplanation({ result: { behaviour: behaviour() } }),
+    );
+    renderPage();
+    fireEvent.focus(input());
+    const suggestions = screen.getByTestId("why-ask-suggestions");
+    const chips = within(suggestions).getAllByRole("button");
+    expect(chips.map((chip) => chip.textContent)).toEqual([
+      "Fewer reminder.create calls with Prompt v2.4?",
+      "Which Prompt v2.4 traces went wrong?",
+      "What went wrong in checkout?",
+    ]);
+    expect(countWords(chips[0].textContent)).toBeLessThanOrEqual(6);
+    const question =
+      "Why do runs with Prompt v2.4 have fewer reminder.create calls than runs without it?";
+    expect(chips[0]).toHaveAttribute("title", question);
+    fireEvent.click(chips[0]);
+    expect(landing().seed.questions).toEqual([{ question }]);
+  });
+
+  it("keeps the general first question when no behaviour row stands out", () => {
+    const flat = behaviour({
+      summary: { rows: [{ label: "Spans", a: 2, b: 2.1, change: 0.05 }] },
+    });
+    state.query = loaded(breakdownExplanation({ result: { behaviour: flat } }));
+    renderPage();
+    fireEvent.focus(input());
+    const suggestions = screen.getByTestId("why-ask-suggestions");
+    const chips = within(suggestions).getAllByRole("button");
+    expect(chips[0]).toHaveTextContent("Did replies change after Prompt v2.4?");
   });
 
   it("writes the first suggestion from the family", () => {
@@ -1363,14 +1573,14 @@ describe("Ask about this change", () => {
     fireEvent.focus(input());
     const suggestions = screen.getByTestId("why-ask-suggestions");
     const chip = within(suggestions).getByRole("button", {
-      name: "What changed around Nov 24?",
+      name: "What went wrong in checkout?",
     });
     fireEvent.blur(input(), { relatedTarget: chip });
     fireEvent.focus(chip);
     expect(screen.getByTestId("why-ask-suggestions")).toContainElement(chip);
     fireEvent.keyDown(chip, { key: "Enter" });
     expect(landing().seed.questions[0].question).toBe(
-      "What changed around Nov 24?",
+      "What went wrong in checkout?",
     );
   });
 
@@ -1382,14 +1592,152 @@ describe("Ask about this change", () => {
     expect(screen.queryByTestId("why-ask-suggestions")).toBeNull();
   });
 
-  it("does nothing on Enter with nothing typed", () => {
+  it("asks the first suggestion on Enter with nothing typed", () => {
     renderPage();
-    fireEvent.keyDown(input(), { key: "Enter" });
     fireEvent.change(input(), { target: { value: "   " } });
+    fireEvent.keyDown(input(), { key: "Enter" });
+    expect(landing().seed.questions).toEqual([
+      { question: "Did replies change after Prompt v2.4?" },
+    ]);
+  });
+
+  it("does nothing on Enter with nothing typed and nothing to suggest", () => {
+    // Nothing moved and nothing leads: no suggestion to ask.
+    const quiet = explanation({
+      result: { change: null, cause_event_id: null },
+    });
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter initialEntries={["/"]}>
+          <Routes>
+            <Route
+              path="/"
+              element={<AskAboutChange explanation={quiet} projectId="p1" />}
+            />
+            <Route path="*" element={<Landed />} />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
     fireEvent.keyDown(input(), { key: "Enter" });
     expect(screen.queryByTestId("landed")).toBeNull();
     expect(input()).toBeInTheDocument();
     expect(handoffs()).toEqual([]);
+  });
+
+  it("hands a live topic over to Ask whole, in Topics' units, with the way back", () => {
+    const base = explanation();
+    const topic = {
+      type: "topic_measure",
+      id: "resolution_rate",
+      topic_id: "refund-status",
+      lens: "want",
+      name: "Refund status",
+    };
+    const topicExplanation = explanation({
+      metric: topic,
+      request: { ...base.request, metric: topic },
+    });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ThemeProvider theme={theme}>
+          <MemoryRouter initialEntries={["/"]}>
+            <Routes>
+              <Route
+                path="/"
+                element={
+                  <AskAboutChange
+                    explanation={topicExplanation}
+                    projectId="p1"
+                  />
+                }
+              />
+              <Route path="*" element={<Landed />} />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.change(input(), { target: { value: "Was it resolved?" } });
+    fireEvent.keyDown(input(), { key: "Enter" });
+    const { path, seed } = landing();
+    expect(path).toBe("/dashboard/insights/p1/ask");
+    expect(seed).toMatchObject({
+      unit: "sessions",
+      topic: {
+        lens: "want",
+        topicId: "refund-status",
+        name: "Refund status",
+      },
+      label: "Refund status · Nov 18 – Dec 1",
+      questions: [{ question: "Was it resolved?" }],
+      back: {
+        label: "Back",
+        href: "/dashboard/insights/p1/reports/why/e1",
+        from: "From the explanation: Why did Refund status drop? · split by prompt version",
+      },
+    });
+  });
+
+  it("reports on a topic's sessions from both sides of the change when the groups are a version split", async () => {
+    const base = explanation();
+    const topic = {
+      type: "topic_measure",
+      id: "resolution_rate",
+      topic_id: "refund-status",
+      lens: "want",
+      name: "Refund status",
+    };
+    const topicExplanation = explanation({
+      metric: topic,
+      request: { ...base.request, metric: topic },
+    });
+    topicUnits.mockReset();
+    topicUnits.mockResolvedValue({ unit: "sessions", unit_ids: ["s1", "s2"] });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ThemeProvider theme={theme}>
+          <MemoryRouter initialEntries={["/"]}>
+            <Routes>
+              <Route
+                path="/"
+                element={
+                  <AskAboutChange
+                    explanation={topicExplanation}
+                    projectId="p1"
+                  />
+                }
+              />
+              <Route path="*" element={<Landed />} />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Report" }));
+    await screen.findByTestId("landed");
+    const { path, seed } = landing();
+    expect(path).toBe("/dashboard/insights/p1/reports");
+    // As many of the topic's sessions from the days after the change as
+    // from the days before, so the earlier versions are not crowded out by
+    // the newest sessions, and the report spans the days Ask reads. The
+    // server puts each in its group by the prompt version it ran.
+    expect(topicUnits).toHaveBeenCalledTimes(2);
+    const [first, second] = topicUnits.mock.calls;
+    expect(first.slice(0, 2)).toEqual(["p1", "refund-status"]);
+    expect(second.slice(0, 2)).toEqual(["p1", "refund-status"]);
+    expect([first[2].start, first[2].end]).toEqual(seed.windows.after);
+    expect([second[2].start, second[2].end]).toEqual(seed.windows.before);
+    expect([first[2].limit, second[2].limit]).toEqual([500, 500]);
+    expect([seed.windows.before[0], seed.windows.after[1]]).toEqual(
+      seed.compare.split.window,
+    );
+    expect(seed.compare).toMatchObject({
+      a: { label: "Prompt v2.4" },
+      b: { label: "earlier versions" },
+      split: { lane: "prompt" },
+    });
+    expect(seed.population.map((row) => row.id)).toEqual(["s1", "s2"]);
   });
 
   it("asks nothing and opens no report without a project", () => {
@@ -1428,25 +1776,33 @@ describe("Ask about this change", () => {
     const { path, params, seed } = landing();
     expect(path).toBe("/dashboard/insights/p1/reports");
     expect(params.get("new")).toBe("1");
+    // A before/after report over both groups' days, its groups split by the
+    // prompt version each trace ran.
     expect(seed).toMatchObject({
       unit: "traces",
       dateOption: "Custom",
-      window: AFTER,
-      label: "Whole project · Nov 24 – Dec 1",
+      window: WINDOW,
+      label: "Whole project · Nov 18 – Dec 1",
       source: "Change explanation",
       title: "Why did Task completion drop?",
       explanationId: "e1",
       question:
-        "What do traces with Prompt v2.4 do differently from other versions?",
+        "What do Prompt v2.4 traces do differently from earlier versions?",
       split: { lane: "prompt", label: "Prompt v2.4" },
+      compare: {
+        a: { label: "Prompt v2.4" },
+        b: { label: "earlier versions" },
+        split: { lane: "prompt" },
+      },
     });
+    expect(seed.compare.a.window).toBeUndefined();
   });
 
   it("names the report's scope in the button's tooltip", async () => {
     renderPage();
     fireEvent.mouseOver(screen.getByRole("button", { name: "Report" }));
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "New report on Whole project · Nov 24 – Dec 1",
+      "New report on Whole project · Nov 18 – Dec 1",
     );
   });
 
@@ -1546,7 +1902,7 @@ describe("Word caps", () => {
     );
     renderPage();
     const row = within(caused()).getByTestId("why-cause-row");
-    // "Prompt v2.4 Nov 24, 22:10 UTC −30.2 With 55% Without 91%".
+    // "Prompt v2.4 Nov 24, 22:10 UTC −30 With 55% Without 91%".
     expect(wordsIn(row)).toBeLessThanOrEqual(12);
     fireEvent.click(
       screen.getByRole("button", { name: "Prompt v2.4, Nov 24, 22:10 UTC" }),

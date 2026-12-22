@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
@@ -284,7 +284,7 @@ describe("TrendCard with one completed run", () => {
     expect(screen.getByText(/Run 1 of 2/)).toBeInTheDocument();
   });
 
-  it("lists a size-folded bar as the hub draws it: N more, then Other apart", () => {
+  it("lists a size-folded bar as the hub draws it: N more, then Other apart", async () => {
     // Ten categories (20 down to 11) and 10 that matched none, of 165.
     const run = {
       id: "run-9",
@@ -332,10 +332,22 @@ describe("TrendCard with one completed run", () => {
       "aria-label",
       expect.stringMatching(/, 2 more 14%, Other 6%$/),
     );
-    // A named category opens; neither remainder does.
+    // A named category opens; Other doesn't. "2 more" says which two it
+    // holds, and opens into them, each one opening too.
     expect(screen.getByRole("button", { name: "Topic 8" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "2 more" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Other" })).toBeNull();
+    const more = screen.getByRole("button", { name: "2 more" });
+    fireEvent.mouseOver(more);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /Topic 9 · 7%\s*Topic 10 · 7%/,
+    );
+    fireEvent.click(more);
+    expect(screen.getByRole("button", { name: "Topic 9" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Topic 10" }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+    expect(screen.queryByRole("button", { name: "Topic 9" })).toBeNull();
   });
 
   it("doesn't call a run with no categories one that didn't complete", () => {

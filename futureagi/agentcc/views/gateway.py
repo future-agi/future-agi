@@ -110,9 +110,11 @@ from agentcc.serializers.org_config import (
     MissingEvalId,
     MissingGuardrailCredentials,
     futureagi_checks,
+    ip_acl_error,
     mcp_server_id_error,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
+    privacy_patterns_error,
     validate_guardrail_credentials,
     validate_inline_key_policies,
 )
@@ -191,6 +193,7 @@ from agentcc.services.guardrail_sync import (
     lock_ui_guardrails_policy,
     mirror_quick_editor_checks,
     org_config_versions,
+    policy_owner_for_check,
     strip_guardrails_internal_keys,
     submitted_guardrail_secret_keys,
 )
@@ -211,6 +214,7 @@ from agentcc.services.org_config_secrets import (
 from agentcc.services.org_config_service import get_or_create_org_config
 from agentcc.services.outbound_settings import (
     Lookups,
+    alert_rule_windows_error,
     alerting_settings_error,
     guardrail_secret_reference_error,
     guardrail_settings_error,
@@ -638,6 +642,31 @@ def _guardrail_check_fields(guardrail_config):
     if "threshold" in guardrail_config:
         fields["confidence_threshold"] = guardrail_config["threshold"]
     return fields
+
+
+def _refuse_policy_owned_guardrail(
+    org: Any,
+    guardrails: object,
+    guardrail_name: str,
+    *,
+    target_field: str | None = None,
+) -> None:
+    """Raise SettingsRefused if ``guardrail_name`` is owned by a named policy."""
+    owner = policy_owner_for_check(
+        org, guardrails, guardrail_name, target_field=target_field
+    )
+    if owner is None:
+        return
+    _, policy_name = owner
+    if policy_name:
+        raise SettingsRefused(
+            f"Guardrail '{guardrail_name}' is owned by policy '{policy_name}'. "
+            "Edit the owning policy instead."
+        )
+    raise SettingsRefused(
+        f"Guardrail '{guardrail_name}' is owned by a policy. "
+        "Edit the owning policy instead."
+    )
 
 
 def _require_supported_remediation(entry, name):
@@ -1577,8 +1606,13 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         )
                     elif field == "alerting":
                         reason = alerting_settings_error(value, lookups=lookups)
+                        reason = reason or alert_rule_windows_error(value)
                     elif field == "budgets":
                         reason = budget_keys_validation_error(org, value)
+                    elif field == "privacy":
+                        reason = privacy_patterns_error(value)
+                    elif field == "ip_acl":
+                        reason = ip_acl_error(value)
                     elif field == "mcp":
                         reason = (
                             mcp_server_id_error(value, stored_mcp=existing)
@@ -2198,6 +2232,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 # The deadline starts once the row lock is held.
                 lookups = Lookups(org, request.user)
                 guardrails = cfg.guardrails or {}
+                _refuse_policy_owned_guardrail(org, guardrails, guardrail_name)
                 checks = _guardrail_checks_map(guardrails)
                 if checks is not None:
                     # Same upsert defaults as a new rule below
@@ -2391,6 +2426,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 merged_lookups = Lookups(org, request.user)
                 merged_lookups.reasons.update(lookups.reasons)
                 guardrails = cfg.guardrails or {}
+                _refuse_policy_owned_guardrail(org, guardrails, guardrail_name)
                 checks = _guardrail_checks_map(guardrails)
                 if checks is not None:
                     # Merge, so _policy and fields the payload leaves out stay.

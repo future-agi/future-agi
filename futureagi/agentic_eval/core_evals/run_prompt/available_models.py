@@ -2723,7 +2723,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["High-stakes reasoning", "Software architecture", "Research"],
         "cutoff": "11-2026",
         "context_window": 1000000,
-        "pricing": {"input_per_1M_tokens": 15.0, "output_per_1M_tokens": 75.0},
+        "pricing": {"input_per_1M_tokens": 8.0, "output_per_1M_tokens": 40.0},
         "notes": "Anthropic Claude Mythos 5.2; 1M context window.",
     },
     {

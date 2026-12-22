@@ -278,7 +278,8 @@ describe("AskTimeline at scale", () => {
     ).toBeInTheDocument();
     expect(svg).toHaveTextContent("100%");
     fireEvent.click(screen.getByRole("button", { name: "Count" }));
-    expect(container.querySelector("svg[role='img']")).toHaveTextContent("1K");
+    // The count axis writes thousands as the design does: "1k", not "1K".
+    expect(container.querySelector("svg[role='img']")).toHaveTextContent("1k");
     expect(container.querySelector("svg[role='img']")).not.toHaveTextContent(
       /\+\d/,
     );

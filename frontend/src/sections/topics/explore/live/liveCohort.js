@@ -25,12 +25,27 @@ function token() {
   return Array.from(bytes, (n) => n.toString(16).padStart(2, "0")).join("");
 }
 
-export function createLiveCohorts(projectId, workspaceId, userId) {
+// `carried`: the panel rows a switch from another project brought along
+// ({rows, from}), in memory only. Topics takes them once, keeps the ones
+// this project has, and says which it removed.
+export function createLiveCohorts(
+  projectId,
+  workspaceId,
+  userId,
+  carried = null,
+) {
   const saved = new Map();
+  let carry = carried?.rows?.length ? carried : null;
   return {
     projectId,
     workspaceId,
     userId,
+    peekCarried: () => carry,
+    takeCarried() {
+      const taken = carry;
+      carry = null;
+      return taken;
+    },
     save(rows) {
       if (!rows?.length) return null;
       // The panel can continue editing its drafts after applying. Keep the
@@ -59,5 +74,21 @@ export function useLiveCohort(projectId, cohort) {
     rows: entry?.rows ?? EMPTY,
     filters: entry?.filters ?? EMPTY,
     save: current?.save,
+    store: current,
   };
+}
+
+/**
+ * The project and selection a hub page shows now, kept from render to
+ * render, so a project switch can carry the selection's rows to the next
+ * project's store: same workspace and viewer only, never across them.
+ */
+export function carriedFrom(before, { projectId, workspaceId, userId }) {
+  if (!before || before.projectId === projectId) return null;
+  if (before.workspaceId !== workspaceId || before.userId !== userId)
+    return null;
+  const entry = before.cohort ? before.store?.get(before.cohort) : null;
+  return entry?.rows?.length
+    ? { rows: entry.rows, from: before.projectId }
+    : null;
 }

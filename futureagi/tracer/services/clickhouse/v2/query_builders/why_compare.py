@@ -33,7 +33,11 @@ from tracer.services.clickhouse.v2.query_builders.why_events import (
 
 PROMPT = "prompt"
 MODEL = "model"
-KINDS = (PROMPT, MODEL)
+# A release, by the name the spans' ``release`` column holds (written from
+# ``service.version``, ``release`` or ``langfuse.release``). Every span of a
+# trace names it, not only its LLM spans.
+RELEASE = "release"
+KINDS = (PROMPT, MODEL, RELEASE)
 MAX_SIDE_LEVELS = 10
 DAY = "day"
 DIMENSIONS = (DAY, MODEL, PROMPT)
@@ -45,11 +49,12 @@ SYSTEM_METRICS = ("error_rate",)
 # in neither group, but still count in the metric's whole.
 TRACE_LOOKBACK = timedelta(days=1)
 
-_ARRAYS = {PROMPT: "prompts", MODEL: "models"}
+_ARRAYS = {PROMPT: "prompts", MODEL: "models", RELEASE: "releases"}
 # Each trace's set of values on a lane, as one balance level.
 _SETS = {
     PROMPT: "arrayStringConcat(arraySort(prompts), ', ')",
     MODEL: "arrayStringConcat(arraySort(models), ', ')",
+    RELEASE: "arrayStringConcat(arraySort(releases), ', ')",
 }
 # The prompt versions and models of a trace's LLM spans, as plain strings. A
 # model reads "provider/model", as the model lane names it. Membership never
@@ -60,7 +65,9 @@ _RAN = """groupUniqArrayIf(toString(assumeNotNull(latest_prompt_version_id)),
             groupUniqArrayIf(
                 CAST(if(latest_provider != '',
                     concat(latest_provider, '/', latest_model), latest_model) AS String),
-                latest_observation_type = 'llm' AND latest_model != '') AS models"""
+                latest_observation_type = 'llm' AND latest_model != '') AS models,
+            groupUniqArrayIf(CAST(latest_release AS String),
+                latest_release != '') AS releases"""
 # A span's storage key: every version of a span shares it.
 _SPAN_KEY = (
     "project_id, observation_type, service_name, toStartOfHour(start_time), "
@@ -100,7 +107,7 @@ def _trace_spans(start) -> str:
     columns = """project_id, observation_type, service_name, start_time, trace_id,
                 id, parent_span_id, name, status, prompt_version_id, model, provider,
                 cost, total_tokens, prompt_tokens, completion_tokens, latency_ms,
-                is_deleted, _version"""
+                release, is_deleted, _version"""
     hours = f"""project_id = %(project_id)s
               AND toStartOfHour(start_time) >= %({start}_hour)s
               AND toStartOfHour(start_time) < %(end_hour)s"""
@@ -135,7 +142,7 @@ def _trace_spans(start) -> str:
                     prompt_version_id, model, provider, ifNull(cost, 0),
                     ifNull(total_tokens, 0), ifNull(prompt_tokens, 0),
                     ifNull(completion_tokens, 0), ifNull(latency_ms, 0),
-                    is_deleted, token_flags), _version) AS latest_span,
+                    is_deleted, token_flags, release), _version) AS latest_span,
                 latest_span.1 AS latest_start_time,
                 latest_span.2 AS latest_parent_span_id,
                 latest_span.3 AS latest_name,
@@ -149,7 +156,8 @@ def _trace_spans(start) -> str:
                 latest_span.11 AS latest_completion_tokens,
                 latest_span.12 AS latest_latency_ms,
                 latest_span.13 AS latest_is_deleted,
-                latest_span.14 AS latest_usage_coverage
+                latest_span.14 AS latest_usage_coverage,
+                latest_span.15 AS latest_release
             FROM ({spans}) AS versions
             GROUP BY {_SPAN_KEY}
         ) AS latest_spans
@@ -163,7 +171,8 @@ def _span_traces() -> str:
     use the latest live spans. A trace with no live spans stays in the whole."""
     return f"""
         SELECT if(ran.span_n > 0, ran.first_day, reported.day) AS day,
-            prompts, models, reported.total AS total, reported.items AS items,
+            prompts, models, releases, reported.total AS total,
+            reported.items AS items,
             span_hours AS observations, errored, span_n, cost_sum, latency_root,
             rooted, llm_n, output_tokens_sum, tool_n, toUInt8(0) AS session_row
         FROM (
@@ -204,7 +213,8 @@ def _eval_traces(output) -> str:
         kept = "output_float IS NOT NULL AND isFinite(output_float)"
     return f"""
         SELECT scored.day AS day, ran.prompts AS prompts, ran.models AS models,
-            scored.total AS total, scored.items AS items, scored.eval_hours AS observations,
+            ran.releases AS releases, scored.total AS total, scored.items AS items,
+            scored.eval_hours AS observations,
             ran.errored AS errored, ran.span_n AS span_n, ran.cost_sum AS cost_sum,
             ran.latency_root AS latency_root, ran.rooted AS rooted,
             ran.llm_n AS llm_n, ran.output_tokens_sum AS output_tokens_sum,
@@ -240,7 +250,8 @@ def _traces(project_id, metric, start, end, candidate) -> tuple[str, str, dict]:
     """The per-trace statement, the membership predicate and the params.
 
     A trace is compared when it ran the candidate or, for a prompt, another
-    version of the candidate's template (``peers``); for a model, any model.
+    version of the candidate's template (``peers``); for a model, any model;
+    for a release, any release.
     """
     params = bounded_params(project_id, start, end)
     params["value"] = candidate["value"]
@@ -264,6 +275,8 @@ def _traces(project_id, metric, start, end, candidate) -> tuple[str, str, dict]:
             "(has(prompts, %(value)s)"
             " OR hasAny(prompts, CAST(%(peers)s, 'Array(String)')))"
         )
+    elif candidate["kind"] == RELEASE:
+        member = "notEmpty(releases)"
     else:
         member = "notEmpty(models)"
     return traces, member, params

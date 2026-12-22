@@ -1,5 +1,11 @@
 """Tool lane: tools that got slower or started failing more often, from the
-hourly calls of each tool span name."""
+hourly calls of each tool span name.
+
+A tool called too rarely to read hour by hour (fewer than MIN_CALLS calls in
+most of the hours it ran) is read by UTC day instead, from the same hourly
+rows: its calls and errors summed, and its slowest-1-in-20 latency read as
+the calls-weighted median of its hours'. Its step then lands on the day it
+was first seen, and its event says so (``diff.bucket``)."""
 
 import math
 from datetime import timedelta
@@ -22,9 +28,19 @@ MIN_CALLS = 5
 SLOWER_SHARE = 0.5
 MIN_SLOWER_MS = 100.0
 MIN_ERROR_STEP = 0.05
+# A step needs at least this many calls read on each side of it: a few
+# dozen calls at the edge of the data (the first hours of a tool, or the
+# last) are too few to tell a step from the tool's usual errors.
+MIN_SIDE_CALLS = 200
 # The event carries the tool's hours this long either side of its step.
 SERIES_SPAN = timedelta(days=3)
 HOUR = timedelta(hours=1)
+DAY = timedelta(days=1)
+# A tool is read by day when fewer than this share of the hours it ran in
+# had MIN_CALLS calls.
+DAILY_BELOW = 0.5
+BY_HOUR = "hour"
+BY_DAY = "day"
 
 
 def _finite(value, digits):
@@ -46,6 +62,45 @@ def _hours(rows) -> list[dict]:
         for row in rows
     ]
     return sorted(hours, key=lambda hour: hour["t"])
+
+
+def _weighted_median(hours) -> float | None:
+    """The slowest-1-in-20 latency of the hours that read one, each weighted
+    by its calls: the value half the calls sit at or under."""
+    timed = sorted(
+        (hour for hour in hours if hour["p95_ms"] is not None),
+        key=lambda hour: hour["p95_ms"],
+    )
+    total = sum(hour["n"] for hour in timed)
+    seen = 0
+    for hour in timed:
+        seen += hour["n"]
+        if 2 * seen >= total:
+            return float(hour["p95_ms"])
+    return None
+
+
+def by_day(hours) -> bool:
+    """Whether the tool is too rarely called to read hour by hour."""
+    readable = sum(1 for hour in hours if hour["n"] >= MIN_CALLS)
+    return bool(hours) and readable < DAILY_BELOW * len(hours)
+
+
+def days_of(hours) -> list[dict]:
+    """One tool's hours rolled up into UTC days, in time order."""
+    grouped: dict = {}
+    for hour in hours:
+        day = hour["t"].replace(hour=0, minute=0, second=0, microsecond=0)
+        grouped.setdefault(day, []).append(hour)
+    return [
+        {
+            "t": day,
+            "n": sum(hour["n"] for hour in members),
+            "errors": sum(hour["errors"] for hour in members),
+            "p95_ms": _finite(_weighted_median(members), 1),
+        }
+        for day, members in sorted(grouped.items())
+    ]
 
 
 def _points(hours, metric) -> list[dict]:
@@ -112,14 +167,18 @@ def _side(hours, since, until) -> dict:
     }
 
 
-def _event(name, metric, hours, at, before, after) -> dict:
+def _event(name, metric, hours, at, before, after, bucket=BY_HOUR) -> dict:
+    """The tool's step as an event; ``hours`` are its days when ``bucket``
+    is a day."""
     label = LABELS[metric].format(name)
     found = lanes.event("tool", f"{name}:{metric}", at, label, FROM_SPANS, name)
+    step = DAY if bucket == BY_DAY else HOUR
     found["diff"] = {
         "tool": name,
         "metric": metric,
+        "bucket": bucket,
         "before": _side(hours, lanes.utc(before["start"]), at),
-        "after": _side(hours, at, lanes.utc(after["end"]) + HOUR),
+        "after": _side(hours, at, lanes.utc(after["end"]) + step),
         "series": [
             {**hour, "t": hour["t"].isoformat()}
             for hour in hours
@@ -156,9 +215,17 @@ def collect(project, start, end, run) -> tuple[str, list[dict]]:
     events = []
     for name, tool_rows in sorted(by_tool.items()):
         hours = _hours(tool_rows)
+        bucket = BY_HOUR
+        if by_day(hours):
+            # Too few calls an hour to read: the same calls, by day.
+            hours, bucket = days_of(hours), BY_DAY
         for metric in (LATENCY, ERRORS):
-            for step in _steps(hours, metric, start):
-                events.append(_event(name, metric, hours, *step))
+            for at, before, after in _steps(hours, metric, start):
+                found = _event(name, metric, hours, at, before, after, bucket=bucket)
+                sides = (found["diff"]["before"]["n"], found["diff"]["after"]["n"])
+                if min(sides) < MIN_SIDE_CALLS:
+                    continue
+                events.append(found)
                 if len(events) > lanes.MAX_NEW_KEYS:
                     raise lanes.TooManyKeys(f"over {lanes.MAX_NEW_KEYS} tool changes")
     return FROM_SPANS, events
