@@ -5,6 +5,7 @@ from rest_framework import serializers
 
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
+from model_hub.utils.code_eval_inputs import code_eval_entry
 from model_hub.utils.eval_template_visibility import visible_eval_template_q
 from model_hub.utils.function_eval_params import normalize_eval_runtime_config
 
@@ -101,6 +102,88 @@ def _composite_accepted_keys(
         list(dict.fromkeys(named)),
         False,
     )
+
+
+def unexpected_input_keys_message(eval_template, inputs, *, empty_inputs_allowed=True):
+    """Why ``inputs`` holds keys ``eval_template`` does not take, or None.
+
+    A template takes the keys its required_keys declare. A user's code eval
+    with code also takes the parameters of its code's entry function, as the
+    app's variable-mapping form offers them next to the declared keys
+    (frontend/src/utils/codeEvalParams.js), or any key when that function
+    takes **kwargs or cannot be read. Other templates, the built-in code evals
+    included, take only the keys they declare.
+    ``empty_inputs_allowed`` is False on a route that needs at least one input.
+    """
+    config = eval_template.config or {}
+    declared = list(config.get("required_keys") or [])
+    # "{{ }}" in instructions declares a blank key: still accepted, never named.
+    declared_names = [key for key in declared if isinstance(key, str) and key.strip()]
+    accepted = declared
+    named = declared_names
+    is_code_eval = config.get("eval_type_id") == "CustomCodeEval"
+    code = config.get("code")
+    entry = None
+    if (
+        is_code_eval
+        and eval_template.owner == OwnerChoices.USER.value
+        and isinstance(code, str)
+        and code.strip()
+    ):
+        entry = code_eval_entry(code)
+        if entry is None:
+            return None
+        accepted = list(dict.fromkeys([*entry.parameters, *declared]))
+        named = list(dict.fromkeys([*entry.parameters, *declared_names]))
+
+    unexpected = sorted(set(inputs) - set(accepted))
+    if not unexpected:
+        return None
+    provided = f"Unexpected keys provided: {', '.join(unexpected)}."
+    if entry is not None and declared_names:
+        return (
+            f"{provided} Code eval '{eval_template.name}' accepts the "
+            f"parameters of its {entry.name}() function and the keys it "
+            f"declares: {', '.join(named)}. Send inputs with these keys, or "
+            f"add **kwargs to {entry.name}() to accept any key."
+        )
+    if entry is not None and named:
+        return (
+            f"{provided} Code eval '{eval_template.name}' reads only the "
+            f"parameters of its {entry.name}() function: {', '.join(named)}. "
+            f"Send inputs with these keys, or add **kwargs to {entry.name}() to "
+            "accept any key."
+        )
+    if entry is not None:
+        return (
+            f"{provided} Code eval '{eval_template.name}' reads no inputs: its "
+            f"{entry.name}() function takes no parameters. Add the keys you send "
+            f"as parameters of {entry.name}(), or add **kwargs to accept any key."
+        )
+    if named:
+        return f"{provided} Accepted keys are: {', '.join(named)}"
+
+    fixes = []
+    if empty_inputs_allowed:
+        fixes.append("send an empty inputs object")
+    if eval_template.owner != OwnerChoices.SYSTEM.value:
+        if is_code_eval:
+            fixes.append("add code with an evaluate() function that takes these keys")
+        else:
+            fixes.append(
+                "add the keys to the template as variables, for example "
+                f"{{{{{unexpected[0]}}}}} in its instructions"
+            )
+    declares = (
+        f"{provided} Evaluation template '{eval_template.name}' declares no input keys"
+    )
+    if not fixes:
+        return (
+            f"{declares}, and this endpoint needs at least one input, so the "
+            "template cannot run here."
+        )
+    advice = ", or ".join(fixes)
+    return f"{declares}. {advice[0].upper()}{advice[1:]}."
 
 
 class ConfigureEvaluationsSerializer(serializers.Serializer):
@@ -203,13 +286,9 @@ class ConfigureEvaluationsSerializer(serializers.Serializer):
             compulsory_keys = set(required_keys) - set(optional_keys)
             is_user_custom_eval = bool(eval_template.config.get("custom_eval", False))
 
-            extra_keys = set(inputs.keys()) - set(required_keys)
-            if extra_keys:
-                raise serializers.ValidationError(
-                    {
-                        "inputs": f"Unexpected keys provided: {', '.join(extra_keys)}. Accepted keys are: {', '.join(required_keys)}"
-                    }
-                )
+            unexpected_keys = unexpected_input_keys_message(eval_template, inputs)
+            if unexpected_keys:
+                raise serializers.ValidationError({"inputs": unexpected_keys})
 
             # System evals: every required key must be present in the SDK
             # payload. User-built custom evals get the partial-input rule —
