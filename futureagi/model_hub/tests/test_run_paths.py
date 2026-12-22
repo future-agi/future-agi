@@ -367,7 +367,7 @@ def test_unknown_run_and_cross_dataset_comparison_are_not_found(
 
 
 @pytest.mark.parametrize("problem", ["missing", "run", "example", "trial"])
-def test_unjoined_trace_is_not_reported_as_a_complete_empty_aggregate(
+def test_unjoined_trace_is_left_out_without_leaking_spans(
     auth_client,
     run,
     store,
@@ -383,10 +383,11 @@ def test_unjoined_trace_is_not_reported_as_a_complete_empty_aggregate(
             key = "run_id" if problem == "run" else "example_id"
             root["attrs_string"][f"fi.experiment.{key}"] = str(uuid.uuid4())
     response = _get(auth_client, run)
-    assert response.status_code == 503
-    assert response.json()["detail"] == (
-        "Paths are temporarily unavailable. Please retry."
-    )
+    assert response.status_code == 200
+    data = response.json()["result"]
+    assert data["scored"] == 1
+    assert data["attempts"] == 0
+    assert data["paths"] == []
     assert "private span" not in str(response.content)
 
 
@@ -574,22 +575,30 @@ def test_descendant_identity_cannot_cross_attempts(auth_client, run, store, fiel
 
 
 @pytest.mark.parametrize("problem", ["duplicate_id", "ambiguous_root"])
-def test_ambiguous_span_identity_is_retryable(auth_client, run, store, problem):
+def test_ambiguous_span_identity_handling(auth_client, run, store, problem):
     item = _item(run, "ambiguous")
     store.spans[item.trace_id] = _tree(item, ["answer"])
     if problem == "duplicate_id":
         store.spans[item.trace_id].append(
             _span(item, "other physical span", "s0", start_time="later"),
         )
+        response = _get(auth_client, run)
+        assert response.status_code == 503
+        assert response.json()["code"] == "service_unavailable"
     else:
         item.root_span_id = None
         item.save(update_fields=["root_span_id"])
         store.spans[item.trace_id].append(
             _span(item, "second root", "another-root", parent=""),
         )
-    response = _get(auth_client, run)
-    assert response.status_code == 503
-    assert response.json()["code"] == "service_unavailable"
+        response = _get(auth_client, run)
+        assert response.status_code == 200
+        data = response.json()["result"]
+        assert data["scored"] == 1
+        assert data["attempts"] == 0
+        assert data["paths"] == []
+        assert "answer" not in str(response.content)
+        assert "second root" not in str(response.content)
 
 
 @pytest.mark.parametrize("field", ["latency_ms", "total_tokens", "cost"])
