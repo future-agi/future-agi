@@ -63,7 +63,7 @@ def test_pinned_drawer_prefers_the_exact_item_over_an_earlier_unresolved_item(
     assert entry["item"]["id"] == str(item.id)
 
 
-def test_migration_0152_builds_partial_unique_indexes_concurrently():
+def test_migration_0153_builds_partial_unique_indexes_concurrently():
     import importlib
 
     from django.db import migrations
@@ -72,7 +72,7 @@ def test_migration_0152_builds_partial_unique_indexes_concurrently():
         "model_hub.migrations.0153_queueitem_telemetry_identity"
     )
     assert mod.Migration.atomic is False
-    assert mod.Migration.dependencies == [("model_hub", "0151_annotationexportjob")]
+    assert mod.Migration.dependencies == [("model_hub", "0152_score_end_user_feedback")]
     assert mod.UPDATE_SAFETY["risk_classes"] == ["constraint", "data_migration"]
     assert mod.UPDATE_SAFETY["tables"] == ["postgres:model_hub_queueitem"]
 
@@ -91,7 +91,7 @@ def test_migration_0152_builds_partial_unique_indexes_concurrently():
     assert len(mod.OLD_INDEXES) == 3
 
 
-def test_migration_0152_rebuilds_invalid_leftover_index_before_dropping_old():
+def test_migration_0153_rebuilds_invalid_leftover_index_before_dropping_old():
     import importlib
     from types import SimpleNamespace
 
@@ -219,7 +219,7 @@ def test_migration_0152_rebuilds_invalid_leftover_index_before_dropping_old():
 
 
 @pytest.mark.django_db(transaction=True)
-def test_migration_0152_live_pg_rebuilds_invalid_index_and_blocks_duplicates(
+def test_migration_0153_live_pg_rebuilds_invalid_index_and_blocks_duplicates(
     user,
     replayed_span,  # noqa: F811
 ):
@@ -273,7 +273,7 @@ def test_migration_0152_live_pg_rebuilds_invalid_index_and_blocks_duplicates(
                 )
 
 
-def test_migration_0152_preflight_duplicate_checks_fail_fast_with_offending_keys():
+def test_migration_0153_preflight_duplicate_checks_fail_fast_with_offending_keys():
     import importlib
     from types import SimpleNamespace
     from typing import Any

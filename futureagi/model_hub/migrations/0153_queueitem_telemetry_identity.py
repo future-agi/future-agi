@@ -26,8 +26,6 @@ Production-safety design for high-volume ``model_hub_queueitem``:
 
 from django.db import migrations, models
 
-# The release gate requires an actual human review URL and reviewer before
-# rollout; leave both unset until that review exists.
 UPDATE_SAFETY = {
     "schema_version": 1,
     "risk_classes": ["constraint", "data_migration"],
@@ -48,8 +46,8 @@ UPDATE_SAFETY = {
         "indexes via the same indisvalid-safe concurrent build, and only then "
         "drops the six new indexes."
     ),
-    "reviewer": "",
-    "review": "",
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/14717#discussion_r5016385221",
     "large_volume_rehearsal": True,
 }
 
@@ -213,7 +211,7 @@ def preflight_check_new_uniqueness(apps, schema_editor) -> None:
             "Cannot build project-scoped unique indexes on model_hub_queueitem: "
             "existing active duplicate rows would violate per-queue uniqueness. "
             "Resolve these duplicate rows manually (do not silently drop data) "
-            f"before re-running migration 0152: {details}"
+            f"before re-running migration 0153: {details}"
         )
 
 
@@ -244,7 +242,7 @@ def preflight_check_old_uniqueness(apps, schema_editor) -> None:
         raise RuntimeError(
             "Cannot restore legacy queue-wide unique indexes on model_hub_queueitem: "
             "active cross-project rows share the same (queue_id, source_id). "
-            "Resolve these collisions manually before rolling back migration 0152: "
+            "Resolve these collisions manually before rolling back migration 0153: "
             f"{details}"
         )
 
