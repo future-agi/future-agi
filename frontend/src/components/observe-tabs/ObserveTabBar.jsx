@@ -51,6 +51,7 @@ import ShareViewDialog from "./ShareViewDialog";
 import FixedTab from "./FixedTab";
 import CustomViewTab from "./CustomViewTab";
 import { insideOverlay, typingInto } from "./shortcutGuards";
+import { handleTabListKeyDown } from "./tabListKeys";
 import SaveViewPopover from "src/components/traceDetail/SaveViewDialog";
 import {
   useCreateSavedView,
@@ -347,6 +348,9 @@ const ObserveTabBar = ({
   );
 
   const sortableIds = allCustomTabs.map((t) => t.view.id);
+  const hasOpenTab = [...visibleFixedTabs, ...allCustomTabs].some(
+    (t) => t.key === activeTab,
+  );
 
   // -----------------------------------------------------------------------
   // DnD handler
@@ -521,30 +525,7 @@ const ObserveTabBar = ({
         data-observe-tabs-group
         role="tablist"
         aria-label="Observe views"
-        onKeyDown={(event) => {
-          if (
-            !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) ||
-            event.target.closest("input")
-          )
-            return;
-          // DnD handles arrows on its own drag handle.
-          if (event.target.getAttribute("role") !== "tab") return;
-          const tabs = [
-            ...event.currentTarget.querySelectorAll('[role="tab"]'),
-          ];
-          const index = tabs.indexOf(event.target);
-          const next =
-            event.key === "Home"
-              ? 0
-              : event.key === "End"
-                ? tabs.length - 1
-                : (index +
-                    (event.key === "ArrowRight" ? 1 : -1) +
-                    tabs.length) %
-                  tabs.length;
-          event.preventDefault();
-          tabs[next]?.focus();
-        }}
+        onKeyDown={handleTabListKeyDown}
         sx={{
           display: "flex",
           alignItems: "center",
@@ -574,6 +555,7 @@ const ObserveTabBar = ({
               icon={tab.icon}
               shortcut={tab.shortcut}
               isActive={activeTab === tab.key}
+              isTabStop={!hasOpenTab && tab === visibleFixedTabs[0]}
               locked={tab.feature === CAPABILITY.INSIGHTS && insightsDenied}
               onClick={(key) =>
                 // Re-clicking Insights would reset its URL (mode, scope).

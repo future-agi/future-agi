@@ -18,6 +18,8 @@ const hoverText = ({ tooltip, shortcut, isActive, locked }) =>
 
 // `locked`: the tab's feature isn't in this deployment's license or plan. It
 // still opens, onto the upgrade gate; a lock says so.
+// `isTabStop`: Tab lands on this tab although it isn't the open one, for a bar
+// that has no open tab (a saved view that is gone or still loading).
 const FixedTab = ({
   tabKey,
   label,
@@ -25,6 +27,7 @@ const FixedTab = ({
   shortcut,
   tooltip,
   isActive,
+  isTabStop = false,
   locked = false,
   onClick,
 }) => (
@@ -41,7 +44,7 @@ const FixedTab = ({
     <ButtonBase
       role="tab"
       aria-selected={isActive}
-      tabIndex={isActive ? 0 : -1}
+      tabIndex={isActive || isTabStop ? 0 : -1}
       onClick={() => onClick(tabKey)}
       // The tooltip would otherwise become the tab's name ("Press 3").
       aria-label={locked ? `${label}, Enterprise feature` : label}
@@ -89,6 +92,7 @@ FixedTab.propTypes = {
   shortcut: PropTypes.string,
   tooltip: PropTypes.string,
   isActive: PropTypes.bool.isRequired,
+  isTabStop: PropTypes.bool,
   locked: PropTypes.bool,
   onClick: PropTypes.func.isRequired,
 };

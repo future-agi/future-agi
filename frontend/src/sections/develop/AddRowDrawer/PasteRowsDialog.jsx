@@ -29,6 +29,7 @@ import {
   useChangeSetStore,
   useCreatedColumnsStore,
 } from "src/sections/develop-detail/DataTab/Versions/changeSetStore";
+import { usesClassicDatasetWrites } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import { useDatasetColumns } from "src/sections/develop-detail/DataTab/DatapointDrawerV2/itemHooks";
 import { useDevelopDetailContext } from "src/sections/develop-detail/Context/DevelopDetailContext";
 import { parsePasted } from "./pasteRows";
@@ -87,7 +88,9 @@ const PasteRowsDialog = ({ open, onClose, datasetId }) => {
   const [text, setText] = useState("");
   const [mapping, setMapping] = useState({});
   const [busy, setBusy] = useState(false);
-  const classic = gridWritesClassic();
+  // Follows the write mode of the grid and the Row view: where they save each
+  // edit at once, a row that is still pending can't take one.
+  const classic = usesClassicDatasetWrites(gridWritesClassic(), endpoints);
   // Column creation persists independently of the row batch. Keep successful
   // creates during this attempt so a rejected row write can be retried.
   const createdByName = useRef(new Map());
