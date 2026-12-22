@@ -28627,7 +28627,7 @@ export const agentccProviderCredentialsCreate = async (
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(agentccProviderCredentialApi),
+      body: JSON.stringify(agentccProviderCredentialCreateApi),
     },
   );
 };
@@ -28887,7 +28887,7 @@ export const agentccProviderCredentialsRotate = async (
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(agentccProviderCredentialCreateApi),
+      body: JSON.stringify(agentccProviderCredentialApi),
     },
   );
 };

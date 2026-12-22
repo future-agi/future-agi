@@ -21820,7 +21820,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/AgentccProviderCredential"
+                            "$ref": "#/definitions/AgentccProviderCredentialCreate"
                         }
                     }
                 ],
@@ -21828,7 +21828,7 @@
                     "201": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/AgentccProviderCredential"
+                            "$ref": "#/definitions/AgentccProviderCredentialCreate"
                         }
                     },
                     "default": {
@@ -21840,7 +21840,8 @@
                 },
                 "tags": [
                     "agentcc"
-                ]
+                ],
+                "x-runtime-request-validation": true
             },
             "parameters": []
         },
@@ -21875,8 +21876,7 @@
                 },
                 "tags": [
                     "agentcc"
-                ],
-                "x-runtime-request-validation": true
+                ]
             },
             "parameters": []
         },
@@ -22007,7 +22007,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/AgentccProviderCredentialCreate"
+                            "$ref": "#/definitions/AgentccProviderCredential"
                         }
                     }
                 ],
@@ -22015,7 +22015,7 @@
                     "201": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/AgentccProviderCredentialCreate"
+                            "$ref": "#/definitions/AgentccProviderCredential"
                         }
                     },
                     "default": {
