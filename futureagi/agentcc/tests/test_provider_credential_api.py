@@ -2113,9 +2113,7 @@ class TestUpdateProviderNeedsAKeyToChangeTheDestination:
         self, secondary_org_context, secondary_org_client, push, is_active
     ):
         org_b, _ = secondary_org_context
-        cred = self._credential(
-            org_b, provider_name="Google", is_active=is_active
-        )
+        cred = self._credential(org_b, provider_name="Google", is_active=is_active)
         saved = bytes(cred.encrypted_credentials)
 
         response = self._update(
