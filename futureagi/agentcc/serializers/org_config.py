@@ -23,6 +23,7 @@ from agentcc.guardrail_config_validation import (
     check_collision_error,
     guardrail_check_collisions,
     guardrail_check_config_error,
+    guardrails_empty_pattern_error,
     guardrails_remediation_error,
     mask_guardrail_config_secrets,
     redact_action_error,
@@ -1047,6 +1048,8 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
         if reason := redact_action_error(value):
             raise serializers.ValidationError(reason)
         if reason := guardrails_remediation_error(value):
+            raise serializers.ValidationError(reason)
+        if reason := guardrails_empty_pattern_error(value):
             raise serializers.ValidationError(reason)
         validate_inline_key_policies(
             value, organization=self.context.get("organization"), lookups=lookups

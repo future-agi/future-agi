@@ -112,6 +112,8 @@ class AgentccShadowExperimentViewSet(
             return self._gm.success_response(
                 AgentccShadowExperimentSerializer(experiment).data
             )
+        except Http404:
+            return self._gm.not_found("Experiment not found")
         except Exception as e:
             logger.exception("shadow_experiment_update_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -131,6 +133,8 @@ class AgentccShadowExperimentViewSet(
                 deleted=True
             )
             return self._gm.success_response({"deleted": True})
+        except Http404:
+            return self._gm.not_found("Experiment not found")
         except Exception as e:
             logger.exception("shadow_experiment_delete_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -151,6 +155,8 @@ class AgentccShadowExperimentViewSet(
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
+        except Http404:
+            return self._gm.not_found("Experiment not found")
         except Exception as e:
             logger.exception("shadow_experiment_pause_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -171,6 +177,8 @@ class AgentccShadowExperimentViewSet(
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
+        except Http404:
+            return self._gm.not_found("Experiment not found")
         except Exception as e:
             logger.exception("shadow_experiment_resume_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -191,6 +199,8 @@ class AgentccShadowExperimentViewSet(
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
+        except Http404:
+            return self._gm.not_found("Experiment not found")
         except Exception as e:
             logger.exception("shadow_experiment_complete_error", error=str(e))
             return self._gm.bad_request(str(e))

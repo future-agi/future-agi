@@ -105,7 +105,11 @@ def budget_limits_error(budgets: Any) -> str | None:
     if not isinstance(budgets, dict):
         return None
     limits: list[tuple[str, Any]] = []
-    levels = [("the organization", budgets.get(k)) for k in ("organization", "org")]
+    # A boolean hard_limit is a mode, not a level, and is skipped below.
+    levels = [
+        ("the organization", budgets.get(k))
+        for k in ("organization", "org", "hard_limit", "hardLimit")
+    ]
     for key in ("org_limit", "orgLimit"):
         # The console stores a number here, set-budget the whole level.
         value = budgets.get(key)

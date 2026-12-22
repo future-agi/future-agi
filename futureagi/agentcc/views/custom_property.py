@@ -1,5 +1,6 @@
 import structlog
 from django.db import IntegrityError, transaction
+from django.http import Http404
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
@@ -91,6 +92,8 @@ class AgentccCustomPropertySchemaViewSet(
             return self._gm.success_response(
                 AgentccCustomPropertySchemaSerializer(schema).data
             )
+        except Http404:
+            return self._gm.not_found("Custom property schema not found")
         except IntegrityError as e:
             # Its text names the constraint and quotes the row.
             if "unique_agentcc_custom_property_name" not in str(e):
@@ -110,6 +113,8 @@ class AgentccCustomPropertySchemaViewSet(
             instance = self.get_object()
             instance.delete()
             return self._gm.success_response({"deleted": True})
+        except Http404:
+            return self._gm.not_found("Custom property schema not found")
         except Exception as e:
             logger.exception("custom_property_delete_error", error=str(e))
             return self._gm.bad_request(_FAILED)

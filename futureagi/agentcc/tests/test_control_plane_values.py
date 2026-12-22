@@ -6,9 +6,9 @@ from unittest.mock import patch
 
 import pytest
 
-from agentcc.guardrail_config_validation import builtin_config_error
 from agentcc.models import (
     AgentccAPIKey,
+    AgentccGuardrailPolicy,
     AgentccOrgConfig,
     AgentccProviderCredential,
     AgentccRequestLog,
@@ -25,6 +25,7 @@ SET_BUDGET = f"{GATEWAY}set-budget/"
 ORG_CONFIGS = "/agentcc/org-configs/"
 CREDENTIALS = "/agentcc/provider-credentials/"
 PROPERTIES = "/agentcc/custom-properties/"
+POLICIES = "/agentcc/guardrail-policies/"
 MAX_LIMIT = 2_147_483_647
 
 
@@ -69,15 +70,32 @@ def _refused(response, *words):
 
 
 @pytest.mark.parametrize("url", [UPDATE_CONFIG, ORG_CONFIGS])
-@pytest.mark.parametrize("ttl", ["1h30m", "soon", "-5m", -1, True])
+@pytest.mark.parametrize(
+    "ttl", ["1h30m", "soon", "-5m", -1, True, 0.5, 9_223_372_037, "106752d"]
+)
 def test_unusable_cache_lifetime_is_refused(auth_client, user, url, ttl):
     _store(user)
     response = auth_client.post(url, {"cache": {"default_ttl": ttl}}, format="json")
-    _refused(response, "cache lifetime", "90m")
+    _refused(response, "cache lifetime", "90m", "Use 0 for the gateway's default")
     assert _active(user).version == 1
 
 
-@pytest.mark.parametrize("ttl", ["90m", "5m", "1h", "2d", "300", 300, 0, None, ""])
+@pytest.mark.parametrize(
+    "ttl",
+    [
+        "90m",
+        "5m",
+        "1h",
+        "2d",
+        "300",
+        300,
+        9_223_372_036,
+        0,
+        "0m",
+        None,
+        "",
+    ],
+)
 def test_usable_cache_lifetime_is_saved(auth_client, user, ttl):
     _store(user)
     response = auth_client.post(
@@ -109,6 +127,8 @@ def test_update_config_refuses_a_similarity_threshold_out_of_range(auth_client, 
     "budgets",
     [
         {"org_limit": -1},
+        {"hard_limit": {"limit": -1, "action": "block"}},
+        {"hardLimit": {"limit": -1, "action": "block"}},
         {"keys": {"real-key": {"limit": -5}}},
         {"teams": {"core": {"limit": "-5"}}},
         {"users": {"u1": {"limit": 5, "per_model": {"gpt-4o": -1}}}},
@@ -129,8 +149,9 @@ def test_negative_budget_is_refused(auth_client, user, key, url, budgets):
     [
         ("teams", lambda n: {"core": {"limit": n}}, "team 'core'"),
         ("org_limit", lambda n: {"limit": n}, "the organization"),
+        ("hard_limit", lambda n: {"limit": n, "action": "block"}, "the organization"),
     ],
-    ids=["team", "organization"],
+    ids=["team", "organization", "hard_limit"],
 )
 def test_set_budget_refuses_a_negative_limit(auth_client, user, level, config, owner):
     _store(user)
@@ -224,12 +245,96 @@ def test_non_ascii_saved_key_is_refused_before_the_provider_is_called(
 # --- guardrails ---
 
 
-@pytest.mark.parametrize("field", ["deny_patterns", "require_patterns"])
-def test_empty_guardrail_pattern_is_refused(field):
-    assert builtin_config_error("input-validation", {field: ["ok", ""]}) == (
-        f"{field} must not contain an empty pattern"
+def _input_validation(field, *patterns, **extra):
+    return {"name": "input-validation", "config": {field: list(patterns)}, **extra}
+
+
+def _save_policy(client, check, scope, key):
+    return client.post(
+        POLICIES,
+        {
+            "name": "patterns",
+            "scope": scope,
+            "mode": "enforce",
+            "applied_keys": [str(key.id)] if scope == "key" else [],
+            "checks": [check],
+        },
+        format="json",
     )
-    assert builtin_config_error("input-validation", {field: ["ok"]}) is None
+
+
+PATTERN_SAVES = {
+    "key policy": lambda c, check, key: _save_policy(c, check, "key", key),
+    "global policy": lambda c, check, key: _save_policy(c, check, "global", key),
+    "update-config": lambda c, check, key: c.post(
+        UPDATE_CONFIG, {"guardrails": {"rules": [check]}}, format="json"
+    ),
+    "full save": lambda c, check, key: c.post(
+        ORG_CONFIGS, {"guardrails": {"rules": [check]}}, format="json"
+    ),
+    "update-guardrail": lambda c, check, key: c.post(
+        f"{GATEWAY}update-guardrail/",
+        {
+            "name": check["name"],
+            "config": {k: v for k, v in check.items() if k != "name"},
+        },
+        format="json",
+    ),
+}
+
+
+@pytest.mark.parametrize("field", ["deny_patterns", "require_patterns"])
+@pytest.mark.parametrize("route", PATTERN_SAVES)
+def test_empty_guardrail_pattern_is_refused(auth_client, user, key, route, field):
+    _store(user)
+    save = PATTERN_SAVES[route]
+    bad = _input_validation(field, "ok", "")
+    _refused(save(auth_client, bad, key), f"{field} must not contain an empty pattern")
+    good = save(auth_client, _input_validation(field, "ok"), key)
+    assert good.status_code == 200, good.json()
+
+
+@pytest.mark.parametrize("route", ["global policy", "update-config", "full save"])
+def test_empty_pattern_in_a_check_turned_off_is_saved(auth_client, user, key, route):
+    _store(user)
+    check = _input_validation("deny_patterns", "", enabled=False)
+    response = PATTERN_SAVES[route](auth_client, check, key)
+    assert response.status_code == 200, response.json()
+
+
+@pytest.mark.parametrize("scope", ["key", "global"])
+def test_stored_empty_pattern_does_not_block_a_rename(auth_client, user, key, scope):
+    policy = AgentccGuardrailPolicy.no_workspace_objects.create(
+        organization=user.organization,
+        name="old",
+        scope=scope,
+        applied_keys=[str(key.id)] if scope == "key" else [],
+        checks=[_input_validation("deny_patterns", "ok", "")],
+    )
+    response = auth_client.patch(
+        f"{POLICIES}{policy.id}/", {"name": "new"}, format="json"
+    )
+    assert response.status_code == 200, response.json()
+
+
+def test_stored_empty_pattern_does_not_block_another_check(auth_client, user):
+    _store(
+        user,
+        guardrails={
+            "checks": {
+                "input-validation": {
+                    "enabled": True,
+                    "config": {"deny_patterns": [""]},
+                }
+            }
+        },
+    )
+    response = auth_client.post(
+        UPDATE_CONFIG,
+        {"guardrails": {"checks": {"secret-detection": {"enabled": True}}}},
+        format="json",
+    )
+    assert response.status_code == 200, response.json()
 
 
 # --- custom properties ---
@@ -240,6 +345,7 @@ def test_duplicate_custom_property_names_the_field(auth_client, user):
     assert auth_client.post(PROPERTIES, body, format="json").status_code == 200
     duplicate = auth_client.post(PROPERTIES, body, format="json")
     _refused(duplicate, "A property with this name already exists.")
+    assert "name" in duplicate.json()["result"]
     assert "unique_agentcc" not in duplicate.content.decode()
 
     other = AgentccCustomPropertySchema.no_workspace_objects.create(
@@ -249,6 +355,7 @@ def test_duplicate_custom_property_names_the_field(auth_client, user):
         f"{PROPERTIES}{other.id}/", {"name": "team"}, format="json"
     )
     _refused(rename, "A property with this name already exists.")
+    assert "name" in rename.json()["result"]
     assert "unique_agentcc" not in rename.content.decode()
 
 
@@ -267,10 +374,22 @@ def test_non_ascii_internal_token_is_refused(api_client, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "path", ["shadow-experiments/{}/stats/", "org-configs/{}/diff/"]
+    "method,path",
+    [
+        ("get", "shadow-experiments/{}/stats/"),
+        ("patch", "shadow-experiments/{}/"),
+        ("delete", "shadow-experiments/{}/"),
+        ("patch", "shadow-experiments/{}/pause/"),
+        ("patch", "shadow-experiments/{}/resume/"),
+        ("patch", "shadow-experiments/{}/complete/"),
+        ("patch", "custom-properties/{}/"),
+        ("delete", "custom-properties/{}/"),
+        ("get", "org-configs/{}/diff/"),
+    ],
 )
-def test_unknown_id_is_not_found(auth_client, user, path):
-    response = auth_client.get("/agentcc/" + path.format(uuid.uuid4()))
+def test_unknown_id_is_not_found(auth_client, user, method, path):
+    url = "/agentcc/" + path.format(uuid.uuid4())
+    response = getattr(auth_client, method)(url, format="json")
     assert response.status_code == 404, response.json()
 
 

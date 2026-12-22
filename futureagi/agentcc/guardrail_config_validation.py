@@ -417,8 +417,24 @@ def remediation_error(name, config):
     )
 
 
-def _remediation_rows_error(entries, path):
-    """First remediation reason in a checks map or a checks/rules list, or None."""
+def empty_pattern_error(name, config):
+    """Reason an input-validation pattern is empty, or None.
+
+    An empty deny pattern matches every message, an empty require pattern
+    requires nothing. For settings a request submits: a stored one does not
+    block a save that leaves the check alone.
+    """
+    if canonical_check_name(name) != "input-validation" or not isinstance(config, dict):
+        return None
+    for field in ("deny_patterns", "require_patterns"):
+        patterns = config.get(field)
+        if isinstance(patterns, list) and "" in patterns:
+            return f"Check '{name}': {field} must not contain an empty pattern"
+    return None
+
+
+def _check_rows_error(entries, path, row_error):
+    """First ``row_error`` reason in a checks map or a checks/rules list, or None."""
     if isinstance(entries, dict):
         rows = list(entries.items())
     elif isinstance(entries, list):
@@ -434,12 +450,19 @@ def _remediation_rows_error(entries, path):
                 config = dict(config)  # Rule projection accepts key/value pairs.
             except (TypeError, ValueError):
                 continue
-        if isinstance(name, str) and (reason := remediation_error(name, config)):
+        if isinstance(name, str) and (reason := row_error(name, config)):
             return f"{path}: {reason}"
     return None
 
 
-def guardrails_remediation_error(guardrails, path="guardrails"):
+def guardrails_empty_pattern_error(guardrails, path="guardrails"):
+    """First empty_pattern_error reason in an org guardrails section, or None."""
+    return guardrails_remediation_error(guardrails, path, empty_pattern_error)
+
+
+def guardrails_remediation_error(
+    guardrails, path="guardrails", row_error=remediation_error
+):
     """First remediation reason in an org guardrails section, or None.
 
     Reads the same list or map the push would use (a non-empty ``checks``
@@ -452,7 +475,7 @@ def guardrails_remediation_error(guardrails, path="guardrails"):
     if not (isinstance(checks, dict | list) and checks):
         rules = guardrails.get("rules")
         checks = rules if isinstance(rules, list) else None
-    if reason := _remediation_rows_error(checks, path):
+    if reason := _check_rows_error(checks, path, row_error):
         return reason
     for section in ("key_policies", "keyPolicies"):
         policies = guardrails.get(section)
@@ -461,8 +484,8 @@ def guardrails_remediation_error(guardrails, path="guardrails"):
         for index, policy in enumerate(policies):
             if not isinstance(policy, dict):
                 continue
-            reason = _remediation_rows_error(
-                policy.get("checks"), f"{path}.{section}[{index}]"
+            reason = _check_rows_error(
+                policy.get("checks"), f"{path}.{section}[{index}]", row_error
             )
             if reason:
                 return reason
@@ -576,9 +599,6 @@ def builtin_config_error(name, config, threshold=None):
             if not _string_array(patterns):
                 return f"{field} must be an array of strings"
             for pattern in patterns:
-                if not pattern:
-                    # It matches every message.
-                    return f"{field} must not contain an empty pattern"
                 if reason := bounded_go_pattern_error(pattern):
                     return f"{field}: {reason}; Go runtime validates remaining syntax"
         return _length_error(config)

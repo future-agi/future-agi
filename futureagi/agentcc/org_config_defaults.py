@@ -15,8 +15,11 @@ SEMANTIC_THRESHOLD_ERROR = "cache.semantic.threshold must be between 0.50 and 1.
 
 DEFAULT_TTL_ERROR = (
     "The cache lifetime (cache.default_ttl) must be a number of seconds, such as "
-    "300, or one number with one unit (s, m, h or d), such as 90m or 1h."
+    "300, or one number with one unit (s, m, h or d), such as 90m or 1h. "
+    "It must be from 1 second to 9223372036 seconds. Use 0 for the gateway's default."
 )
+# The gateway reads the lifetime as a Go duration, which holds no more.
+_MAX_TTL_SECONDS = 9_223_372_036
 
 _DURATION_UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 
@@ -51,7 +54,9 @@ def cache_default_ttl_error(value: object) -> str | None:
         if ttl is None or ttl == "":
             continue
         parsed = _parse_ttl_seconds(ttl)
-        if parsed is None or parsed < 0:
+        # A part of a second is cut to 0, which means the gateway's default.
+        cut_to_zero = parsed == 0 and isinstance(ttl, float) and ttl != 0
+        if parsed is None or not 0 <= parsed <= _MAX_TTL_SECONDS or cut_to_zero:
             return DEFAULT_TTL_ERROR
     return None
 

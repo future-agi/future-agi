@@ -29,6 +29,7 @@ from agentcc.guardrail_config_validation import (
     canonical_check_name,
     check_collision_error,
     guardrail_check_config_error,
+    guardrails_empty_pattern_error,
     guardrails_remediation_error,
     redact_action_error,
     redact_check_error,
@@ -1603,6 +1604,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         reason = redact_action_error(value)
                         if not reason:
                             reason = guardrails_remediation_error(value)
+                        if not reason:
+                            reason = guardrails_empty_pattern_error(submitted)
                         if reason:
                             raise SettingsRefused(reason)
                         reason = guardrail_settings_error(
@@ -2416,6 +2419,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 path="config",
                 check_name=guardrail_name,
                 lookups=lookups,
+            )
+            reason = reason or guardrails_empty_pattern_error(
+                {"checks": {guardrail_name: guardrail_config}}, "config"
             )
             if reason:
                 return self._gm.bad_request(reason)
