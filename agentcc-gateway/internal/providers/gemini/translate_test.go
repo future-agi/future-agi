@@ -1493,6 +1493,12 @@ func TestTranslateRequest_FunctionResponseTurnTakesNoText(t *testing.T) {
 			badHistory: true,
 		},
 		{
+			name:       "extra result straight after the call was answered",
+			messages:   []models.Message{ask, call("a"), result("a"), result("b")},
+			want:       []string{"user: ask", "model: Looking it up. fc:a", "user: fr:a fr:b"},
+			badHistory: true,
+		},
+		{
 			name:       "extra result after the call was answered and the user spoke",
 			messages:   []models.Message{ask, call("a"), result("a"), text("user", "next"), result("b")},
 			want:       []string{"user: ask", "model: Looking it up. fc:a", "user: fr:a", "user: next", "user: fr:b"},
