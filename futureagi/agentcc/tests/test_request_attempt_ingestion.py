@@ -8,7 +8,7 @@ from accounts.models import Organization
 from agentcc.models import AgentccOrgConfig, AgentccRequestAttempt, AgentccRequestLog
 from agentcc.serializers.request_log import AgentccRequestLogDetailSerializer
 from agentcc.services.log_ingestion import MAX_ATTEMPTS, ingest_request_logs
-from agentcc.services.retention import RetentionPolicy, purge_org
+from agentcc.services.retention import RetentionPolicy, purge_org_request_records
 
 
 def _entry(request_id, organization, **fields):
@@ -215,7 +215,7 @@ class TestRequestAttemptIngestion:
             created_at=now - timedelta(days=2)
         )
 
-        counts = purge_org(
+        counts = purge_org_request_records(
             organization,
             RetentionPolicy(request_log_days=30, attempt_days=7),
             now=now,
