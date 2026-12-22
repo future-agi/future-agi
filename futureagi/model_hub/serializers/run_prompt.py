@@ -739,6 +739,15 @@ class EditRunPromptColumnSerializer(serializers.Serializer):
     column_id = serializers.UUIDField(required=True)
     name = serializers.CharField(required=False, allow_null=True)
     config = PromptConfigSerializer(required=False, allow_null=True)
+    scope = serializers.ChoiceField(
+        choices=("all", "changed", "failed"),
+        default="all",
+        help_text=(
+            "Rows to re-run on save: every row, only rows whose inputs or "
+            "execution settings changed since their output was generated, or "
+            "only rows whose output failed."
+        ),
+    )
 
     def validate(self, attrs):
         PromptConfigSerializer.validate_audio_support(

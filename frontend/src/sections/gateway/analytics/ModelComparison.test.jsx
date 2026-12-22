@@ -26,7 +26,10 @@ describe("ModelComparison", () => {
     const table = within(screen.getByRole("table"));
     expect(table.getByText("OpenAI")).toBeInTheDocument();
     expect(table.getByText("Anthropic")).toBeInTheDocument();
-    // A row with no provider still shows the placeholder.
-    expect(table.getAllByText(/—|--/).length).toBeGreaterThan(0);
+    // Scope the placeholder check to the empty-provider row's Provider cell.
+    const localRow = table.getByText("local-model").closest("tr");
+    expect(localRow).not.toBeNull();
+    const localCells = within(localRow).getAllByRole("cell");
+    expect(localCells[1]).toHaveTextContent(/^(--|—)$/);
   });
 });

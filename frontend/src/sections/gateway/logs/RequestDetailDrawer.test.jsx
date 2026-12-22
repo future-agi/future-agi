@@ -281,4 +281,20 @@ describe("RequestDetailDrawer Metadata tab", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("table")).toBeNull();
   });
+
+
+  it("formats non-managed provider names in the header and keeps Future AGI for managed calls", () => {
+    extraDetail.current = ownKeyLog({ cost: "0.002000" });
+    const { rerender } = render(
+      <RequestDetailDrawer open logId="log-detail-id" onClose={() => {}} />,
+    );
+    expect(screen.getByText(/·\s*OpenAI/)).toBeInTheDocument();
+    expect(screen.queryByText(/·\s*openai/)).toBeNull();
+
+    extraDetail.current = creditsLog({ cost: "0.002000" });
+    rerender(
+      <RequestDetailDrawer open logId="log-detail-id" onClose={() => {}} />,
+    );
+    expect(screen.getByText(/·\s*Future AGI/)).toBeInTheDocument();
+  });
 });
