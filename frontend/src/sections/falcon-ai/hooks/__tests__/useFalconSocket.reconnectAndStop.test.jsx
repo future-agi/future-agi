@@ -163,4 +163,35 @@ describe("useFalconSocket reconnect deduplication and post-reconnect stop", () =
 
     expect(useFalconStore.getState().isStreaming).toBe(false);
   });
+
+  it("sendReconnect subscribes an already-open socket to a deep-linked running conversation", async () => {
+    const { result } = renderHook(() => useFalconSocket());
+    await flush();
+
+    const ws = sockets[0];
+    const sendSpy = vi.spyOn(ws, "send");
+    ws.readyState = WebSocket.OPEN;
+
+    let sent;
+    act(() => {
+      sent = result.current.sendReconnect("deep-linked-conv");
+    });
+
+    expect(sent).toBe(true);
+    expect(JSON.parse(sendSpy.mock.calls[0][0])).toEqual({
+      type: "reconnect",
+      conversation_id: "deep-linked-conv",
+      last_seq: 0,
+    });
+
+    sendSpy.mockClear();
+    ws.readyState = WebSocket.CLOSED;
+
+    act(() => {
+      sent = result.current.sendReconnect("deep-linked-conv");
+    });
+
+    expect(sent).toBe(false);
+    expect(sendSpy).not.toHaveBeenCalled();
+  });
 });
