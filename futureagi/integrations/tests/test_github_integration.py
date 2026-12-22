@@ -175,6 +175,8 @@ def _handoff(api_client, state, **params):
     saved by nobody yet."""
     query = {"state": state, "setup_action": "install", **params}
     response = api_client.get("/integrations/github/callback/", query)
+    # The popup that ran the install must stay linked to the page that opened it.
+    assert response["Cross-Origin-Opener-Policy"] == "unsafe-none"
     landed = parse_qs(urlparse(response["Location"]).query)
     assert landed.get("github") == ["complete"], landed
     return {key: values[0] for key, values in landed.items() if key != "github"}
@@ -739,6 +741,7 @@ class TestGitHubInstall:
 
         assert response.status_code == 302
         assert parse_qs(urlparse(response["Location"]).query) == {"github": ["error"]}
+        assert response["Cross-Origin-Opener-Policy"] == "unsafe-none"
         assert not IntegrationConnection.no_workspace_objects.exists()
         assert github.calls == []
 
