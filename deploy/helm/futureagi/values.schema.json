@@ -47,6 +47,10 @@
               "pattern": "^((http|https|socks5h?)://[^/]+/?)?$",
               "description": "[HTTPS_PROXY, https_proxy] e.g. `http://proxy.example.com:3128`. Empty: no proxy."
             },
+            "existingSecret": {
+              "type": "string",
+              "description": "Secret holding proxy URLs (`httpProxy` and/or `httpsProxy` keys), referenced via `secretKeyRef` on outbound workloads instead of plaintext pod env values."
+            },
             "noProxy": {
               "type": "string",
               "description": "[NO_PROXY, no_proxy] extra hosts, domains or CIDRs that bypass the proxy, comma-separated. The chart always adds localhost, 127.0.0.1, the release's Services, `.<namespace>`, `.svc`, `.cluster.local` and the PostgreSQL, ClickHouse, Redis and Temporal hosts; add an external object-storage endpoint here when it is reachable without the proxy (MinIO in your network, an S3 VPC endpoint). Object storage requests match against the host they go to: with `objectStorage.external.endpoint` empty (AWS S3), that is `<bucket>.s3.<region>.amazonaws.com`, so list `.s3.<region>.amazonaws.com`, not `s3.amazonaws.com`. Set only with `httpProxy` or `httpsProxy`."
@@ -2550,6 +2554,10 @@
               "minimum": 1,
               "maximum": 65535,
               "description": "OTLP/HTTP port (POST /v1/traces)."
+            },
+            "separateAdminService": {
+              "type": "boolean",
+              "description": "Publish port 9464 (admin/metrics) only on a separate internal ClusterIP Service (`<collector>-admin`), keeping the main Service OTLP-only. Useful when `service.type` is `LoadBalancer` or `NodePort`."
             },
             "annotations": {
               "type": "object",

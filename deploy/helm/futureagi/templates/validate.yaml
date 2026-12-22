@@ -295,8 +295,8 @@ empty is no storageClassName (the cluster default), "-" is storageClassName
 {{- $errors = append $errors (printf "global.compatibility.openshift.adaptSecurityContext must be auto, force or disabled (got %q)" $adapt) -}}
 {{- end -}}
 {{- $proxy := $v.global.proxy | default dict -}}
-{{- if and $proxy.noProxy (not (or $proxy.httpProxy $proxy.httpsProxy)) -}}
-{{- $errors = append $errors "global.proxy.noProxy is set without global.proxy.httpProxy or httpsProxy" -}}
+{{- if and $proxy.noProxy (not (or $proxy.httpProxy $proxy.httpsProxy $proxy.existingSecret)) -}}
+{{- $errors = append $errors "global.proxy.noProxy is set without global.proxy.httpProxy, httpsProxy, or existingSecret" -}}
 {{- end -}}
 {{- range $name := list "httpProxy" "httpsProxy" -}}
 {{- with get $proxy $name -}}

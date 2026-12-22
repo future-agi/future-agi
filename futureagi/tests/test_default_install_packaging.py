@@ -957,6 +957,10 @@ STANDALONE_OWN_BACKEND_ENV = {
     "FUTURE_AGI_VERSION": (
         "Standalone pins its default tag to the release manifest version"
     ),
+    "SECRET_KEY": (
+        "Standalone uses its local default; Distributed leaves SECRET_KEY "
+        "unset and generates a persistent key on secrets-data via SECRET_KEY_FILE"
+    ),
 }
 
 
@@ -966,6 +970,10 @@ DISTRIBUTED_OWN_BACKEND_ENV = {
     "FI_TRAJECTORY_SEEN_REDIS_URL": (
         "the seen store's own Redis; Standalone's one collector keeps its seen store "
         "in memory (FI_TRAJECTORY_SEEN_REDIS=off in supervisord.conf)"
+    ),
+    "SECRET_KEY_FILE": (
+        "Distributed shares a generated SECRET_KEY across backend/worker "
+        "containers via the secrets-data volume"
     ),
 }
 

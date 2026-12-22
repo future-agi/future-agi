@@ -13,7 +13,7 @@ import (
 // a later request. The collector therefore claims each single-trace event_id
 // in Redis in the same MULTI/EXEC as its XADD, one key per event:
 //
-//	traj:billed:v2:{event_id}   STRING "1", SET NX EX BilledClaimTTL
+//	traj:billed:v2:{org_id}:{event_id}   STRING "1", SET NX EX BilledClaimTTL
 //
 // The claim is first when the SET wrote the key. A request whose claim is
 // not first records its items as unbilled (ItemCommit.Unbilled: nothing is
@@ -35,8 +35,8 @@ import (
 // event is dropped; see BilledClaimTTL.
 
 const (
-	// BilledKeyPrefix is the prefix of a billed claim key; the event_id
-	// follows it.
+	// BilledKeyPrefix is the prefix of a billed claim key; "{org_id}:{event_id}"
+	// follows it (or "{event_id}" when org_id is empty).
 	BilledKeyPrefix = "traj:billed:v2:"
 	// BilledClaimTTL is how long a claim is kept: a later chunk of the same
 	// trace is recognized when it arrives within BilledClaimTTL of the first
@@ -45,5 +45,10 @@ const (
 	BilledClaimTTL = 3*24*time.Hour + seenKeySlack
 )
 
-// BilledClaimKey is the claim key of eventID.
-func BilledClaimKey(eventID string) string { return BilledKeyPrefix + eventID }
+// BilledClaimKey is the per-organisation claim key of orgID and eventID.
+func BilledClaimKey(orgID, eventID string) string {
+	if orgID == "" {
+		return BilledKeyPrefix + eventID
+	}
+	return BilledKeyPrefix + orgID + ":" + eventID
+}

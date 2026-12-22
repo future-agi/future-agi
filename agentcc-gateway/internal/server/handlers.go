@@ -156,7 +156,6 @@ type Handlers struct {
 
 	// Phase 12A: Advanced routing components.
 	complexityAnalyzer   *routing.ComplexityAnalyzer
-	raceExecutor         *routing.RaceExecutor
 	providerLockResolver *routing.ProviderLockResolver
 	accessGroupChecker   *routing.AccessGroupChecker
 	routingStrategy      string // "fastest", "adaptive", etc.
@@ -320,15 +319,8 @@ func (h *Handlers) resolveProviderWithOrgFallback(ctx context.Context, rc *model
 		return nil, "", err
 	}
 
-	// A call the org's own key serves is the org's own call (byok), even when
-	// it was resolved through the Future AGI provider's id, as chat's route
-	// is (resolveRoute): it is never billed to Future AGI credits.
 	if shouldApplyOrgProviderOverride(rc) {
-		resolved := provider
-		provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
-		if provider != resolved {
-			rc.Metadata["billing_mode"] = billingBYOK
-		}
+		provider = h.overrideWithOrgKey(rc, orgID, orgCfg, provider)
 	}
 	return provider, upstreamModel, nil
 }
@@ -727,14 +719,26 @@ func (h *Handlers) applyOrgProviderOverride(orgID string, orgCfg *tenant.OrgConf
 	return orgProvider
 }
 
+// overrideWithOrgKey is applyOrgProviderOverride for the provider rc was
+// routed to. A call the org's own key serves is the org's own call (byok),
+// even when it was resolved through the Future AGI provider's id, as chat's
+// route is (resolveRoute): it is never billed to Future AGI credits.
+func (h *Handlers) overrideWithOrgKey(rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, provider providers.Provider) providers.Provider {
+	own := h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
+	if own != provider {
+		rc.Metadata["billing_mode"] = billingBYOK
+	}
+	return own
+}
+
 // resolveOrgProvider finds the org's own provider for model (orgRouteFor)
 // for a handler that does not apply the org's model_map: a model_map alias
 // whose provider would be sent another model name is not taken here, so it
 // resolves as before the map was read. It returns the provider, its ID and
 // the model to send it (the id the org registered, in the form its adapter
-// needs: orgModelFor), which the caller puts on its request, and records the
-// id the org registered on rc when it differs from model
-// (metaOrgUpstreamModel).
+// needs: orgModelFor), which the caller puts on its request, and records on rc
+// that the call is the org's own (byok) and the id the org registered when it
+// differs from model (metaOrgUpstreamModel).
 func (h *Handlers) resolveOrgProvider(rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string, string) {
 	p, providerID, upstream, host, _ := h.orgRouteFor(orgID, orgCfg, model)
 	if p == nil {
@@ -743,6 +747,7 @@ func (h *Handlers) resolveOrgProvider(rc *models.RequestContext, orgID string, o
 	if host == "" && upstream != model {
 		return nil, "", ""
 	}
+	rc.Metadata["billing_mode"] = billingBYOK
 	noteOrgUpstreamModel(rc, model, host)
 	return p, providerID, upstream
 }

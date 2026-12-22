@@ -7,6 +7,7 @@ import { BILLING_MODE_LABEL, billingModeLabel } from "../utils/providerLabel";
 import { formatEventTime } from "../utils/eventTime";
 import { parseFilterTime } from "./logDates";
 import { categoryLabel } from "./enforcement";
+import { ERROR_CLASSES, labelOf } from "./explorerLabels";
 
 export const QUICK_FILTERS = [
   { key: "all", label: "All" },
@@ -129,6 +130,7 @@ const RANGE = new Set([
 const VALUE_LABELS = {
   billingMode: billingModeLabel,
   errorCategory: (category) => categoryLabel(category) || category,
+  errorClass: (value) => labelOf(ERROR_CLASSES, value),
 };
 
 // Id filters never put the id on screen (1122 ruling, A6): the chip says what

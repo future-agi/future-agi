@@ -35,6 +35,7 @@ from tfc.settings.runtime_setting_specs import (
 from tfc.settings.skill_load_via import (
     parse_skill_load_via_denylist as _parse_skill_load_via_denylist,
 )
+from tfc.utils.compose_secrets import load_secret_key as _load_secret_key
 
 configure_structlog()
 
@@ -692,10 +693,11 @@ REST_FRAMEWORK = {
     "EXCEPTION_HANDLER": "accounts.authentication.custom_exception_handler",
 }
 
-# SECRET_KEY — sentinel default so the app starts for first-run self-host;
-# non-local environments using the default bail out loudly.
+# SECRET_KEY — explicit env var wins; otherwise read SECRET_KEY_FILE (used by
+# Distributed compose's shared secrets volume); finally fall back to the
+# sentinel default so non-local environments bail out loudly.
 _DEFAULT_SECRET_KEY = "django-insecure-<default-SECRET_KEY-replace-in-production>"
-SECRET_KEY = os.getenv("SECRET_KEY") or _DEFAULT_SECRET_KEY
+SECRET_KEY = _load_secret_key(default=_DEFAULT_SECRET_KEY)
 
 if not _IS_LOCAL and SECRET_KEY == _DEFAULT_SECRET_KEY:
     import sys as _sys
@@ -2843,6 +2845,14 @@ USAGE_EVENTS_ENABLED = (
     else usage_event_consumer_available()
 )
 USAGE_EVENTS_MAX_LEN = env_int("USAGE_EVENTS_MAX_LEN", 1_000_000, minimum=1)
+
+# Outbound gateway webhook event housekeeping limits (0 disables a limit).
+AGENTCC_WEBHOOK_PENDING_MAX_AGE_HOURS = env_int(
+    "AGENTCC_WEBHOOK_PENDING_MAX_AGE_HOURS", 24, minimum=0
+)
+AGENTCC_WEBHOOK_MAX_PENDING_PER_WEBHOOK = env_int(
+    "AGENTCC_WEBHOOK_MAX_PENDING_PER_WEBHOOK", 10_000, minimum=0
+)
 
 # Orgs created at or after this instant see only Environments in Simulate. Set it
 # to the start of the deploy that introduces the restriction, in UTC, the same
