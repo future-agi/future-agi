@@ -1,5 +1,9 @@
 import { getDateRangeDisplayEnd } from "src/components/custom-datepicker/dateRange";
+import ConflictDialog from "src/components/observe-tabs/ConflictDialog";
+import { useTabStore } from "./tabStore";
+import { savedViewStorageKeys } from "./savedViewStorage";
 import {
+  Alert,
   Checkbox,
   Badge,
   Box,
@@ -325,12 +329,12 @@ import { enqueueSnackbar } from "notistack";
 import { useSpanAnnotationSave } from "./useSpanAnnotationSave";
 import {
   useUpdateSavedView,
-  useCreateSavedView,
+  useGetWorkspaceSavedViews,
+  useRefreshSavedViews,
+  classifySavedViewError,
+  removeSavedViewFromCache,
   useUpdateWorkspaceSavedView,
   useGetSavedViews,
-  defaultViewNameFor,
-  findOwnDefaultView,
-  tabTypeForSelectedTab,
 } from "src/api/project/saved-views";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
 import { getDefaultDateRangeForMode } from "../dateRangeDefaults";
@@ -1363,6 +1367,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     activeViewConfig,
     setActiveViewConfig,
     registerGetViewConfig,
+    registerGetViewRevision,
   } = useObserveHeader();
   const [displayTemplate, setDisplayTemplate] = useState(null);
 
@@ -2497,7 +2502,9 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       // Re-hydrate from localStorage — the mount hydrate is keyed on
       // displayStorageKey and won't re-fire on a same-project tab toggle.
       try {
-        const raw = localStorage.getItem(displayStorageKey);
+        const raw = displayStorageKey
+          ? localStorage.getItem(displayStorageKey)
+          : null;
         const saved = raw ? JSON.parse(raw) : null;
         if (saved?.customColumns) {
           // customColumns may be a legacy array or new {trace, spans}
@@ -2884,12 +2891,13 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   // ---------------------------------------------------------------------------
   // View persistence — auto-save display + reset/default
   // ---------------------------------------------------------------------------
-  const displayStorageKey = isUserMode
-    ? `user-display-${userIdForUserMode}`
-    : `observe-display-${observeId}`;
-  const filtersStorageKey = isUserMode
-    ? `user-filters-${userIdForUserMode}`
-    : `observe-filters-${observeId}`;
+  const { display: displayStorageKey, filters: filtersStorageKey } =
+    savedViewStorageKeys(
+      user?.id,
+      currentWorkspaceId,
+      observeId,
+      isUserMode ? userIdForUserMode : null,
+    );
 
   // User-initiated clears (popover "Clear all" / chip-strip "Clear all").
   // Wipes the localStorage entry too — without this the saved filter
@@ -2897,7 +2905,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   // `filtersStorageKey` restores any non-empty extraFilters it finds.
   const clearPrimaryExtraFilters = useCallback(() => {
     setExtraFilters([]);
-    localStorage.removeItem(filtersStorageKey);
+    if (filtersStorageKey) localStorage.removeItem(filtersStorageKey);
   }, [setExtraFilters, filtersStorageKey]);
   const handlePanelApplyExtraFilters = useCallback(
     (filters) => {
@@ -2928,7 +2936,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   }, [setExtraFilters]);
   const clearCompareExtraFilters = useCallback(() => {
     setCompareExtraFilters([]);
-    localStorage.removeItem(filtersStorageKey);
+    if (filtersStorageKey) localStorage.removeItem(filtersStorageKey);
   }, [setCompareExtraFilters, filtersStorageKey]);
 
   // The toolbar search is one reserved "input_output" contains leaf in the
@@ -2978,7 +2986,9 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   useEffect(() => {
     if (activeViewTabId) return;
     try {
-      const raw = localStorage.getItem(displayStorageKey);
+      const raw = displayStorageKey
+        ? localStorage.getItem(displayStorageKey)
+        : null;
       if (!raw) return;
       const saved = JSON.parse(raw);
       if (saved.viewMode) setViewMode(saved.viewMode);
@@ -3114,7 +3124,9 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     const urlHoldsPrimary =
       urlParams.has("primaryTraceFilter") || urlParams.has("primarySpanFilter");
     try {
-      const raw = localStorage.getItem(filtersStorageKey);
+      const raw = filtersStorageKey
+        ? localStorage.getItem(filtersStorageKey)
+        : null;
       if (!raw) return;
       const saved = JSON.parse(raw);
       if (!urlHoldsPrimary && saved.filters?.length > 0) {
@@ -3181,19 +3193,46 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     return selectCustomColumnsByTab(columns);
   }, [columns]);
 
-  const { mutate: updateSavedView } = useUpdateSavedView(observeId);
-  const { mutate: createSavedView } = useCreateSavedView(observeId);
+  const { mutate: updateSavedView, isPending: isUpdatingSavedView } =
+    useUpdateSavedView(observeId);
   // Shares the tab bar's query cache (same key) — no extra fetch.
   const { data: savedViewsData } = useGetSavedViews(observeId);
+  const { data: workspaceSavedViews } = useGetWorkspaceSavedViews(
+    isUserMode ? USER_DETAIL_TAB_TYPE : null,
+  );
+  const refreshSavedViews = useRefreshSavedViews(
+    observeId,
+    isUserMode ? USER_DETAIL_TAB_TYPE : undefined,
+  );
+  const [viewConflict, setViewConflict] = useState(null);
+  const [saveTransportError, setSaveTransportError] = useState(false);
+  const loadedViewRef = useRef(null);
   // Workspace-scoped update for user_detail mode — only invoked when isUserMode.
-  const { mutate: updateWorkspaceSavedView } =
-    useUpdateWorkspaceSavedView(USER_DETAIL_TAB_TYPE);
+  const {
+    mutate: updateWorkspaceSavedView,
+    isPending: isUpdatingWorkspaceView,
+  } = useUpdateWorkspaceSavedView(USER_DETAIL_TAB_TYPE);
 
   // activeViewConfig is the only dep that re-reads the URL after a view
   // switch, so keep it even though the body doesn't use it.
   const activeViewTabId = useMemo(
     () => readActiveViewTabId(isUserMode),
     [activeViewConfig, isUserMode],
+  );
+
+  const activeSavedView = (
+    isUserMode ? workspaceSavedViews : savedViewsData
+  )?.custom_views?.find((v) => v.id === activeViewTabId);
+  // Keep the revision the editor actually loaded, even if a background list
+  // refresh sees a newer version while this draft is dirty.
+  useEffect(() => {
+    if (!activeViewTabId) loadedViewRef.current = null;
+    else if (activeSavedView && loadedViewRef.current?.id !== activeViewTabId)
+      loadedViewRef.current = activeSavedView;
+  }, [activeViewTabId, activeSavedView]);
+  const handleSaveAsNewView = useCallback(
+    () => useTabStore.getState().requestSaveAsNew(),
+    [],
   );
 
   const buildViewConfig = useCallback(() => {
@@ -3241,6 +3280,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
         })
       : rawColumnState;
     const currentDisplay = {
+      ...activeViewConfig?.display,
       viewMode,
       cellHeight,
       showErrors,
@@ -3256,6 +3296,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       ...(columnState ? { columnState } : {}),
     };
     const config = {
+      ...activeViewConfig,
       display: currentDisplay,
       filters: serializeTraceFiltersForPersistence(
         selectedTab === "trace" ? primaryTraceFilters : primarySpanFilters,
@@ -3274,8 +3315,14 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       config.compare_extra_filters =
         serializeTraceFiltersForPersistence(compareExtraFilters);
     }
+    if (!showCompare) {
+      delete config.compare_filters;
+      delete config.compare_date_filter;
+      delete config.compare_extra_filters;
+    }
     return config;
   }, [
+    activeViewConfig,
     viewMode,
     cellHeight,
     showErrors,
@@ -3306,29 +3353,79 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     return () => registerGetViewConfig(null);
   }, [registerGetViewConfig, buildViewConfig]);
 
-  // Bound to ObserveToolbar's Save view button.
+  useEffect(() => {
+    registerGetViewRevision?.(() => loadedViewRef.current?.revision ?? null);
+    return () => registerGetViewRevision?.(null);
+  }, [registerGetViewRevision]);
+
+  // The save precondition belongs to the editor baseline, not a newer list response.
   const handleSaveView = useCallback(() => {
-    if (!activeViewTabId) return;
+    if (!activeViewTabId || isUpdatingSavedView || isUpdatingWorkspaceView)
+      return;
+    if (activeSavedView && !activeSavedView.can_edit) {
+      handleSaveAsNewView();
+      return;
+    }
     const config = buildViewConfig();
     const mutate = isUserMode ? updateWorkspaceSavedView : updateSavedView;
+    setSaveTransportError(false);
     mutate(
-      { id: activeViewTabId, config },
+      {
+        id: activeViewTabId,
+        config,
+        expected_revision: loadedViewRef.current?.revision,
+      },
       {
         onSuccess: (response) => {
+          loadedViewRef.current = response?.data?.result;
           setActiveViewConfig(response?.data?.result?.config ?? config);
-          enqueueSnackbar("View updated", { variant: "success" });
+          useTabStore.getState().clearDirty();
+          enqueueSnackbar("Saved", { variant: "success" });
         },
-        onError: () =>
-          enqueueSnackbar("Failed to update view", { variant: "error" }),
+        onError: (err) => {
+          const { kind, current } = classifySavedViewError(err);
+          if (kind === "conflict") setViewConflict(current);
+          else if (kind === "unavailable_record") {
+            removeSavedViewFromCache(queryClient, activeViewTabId);
+            loadedViewRef.current = null;
+            setActiveViewConfig(null);
+            useTabStore.getState().clearDirty();
+            enqueueSnackbar("This view is unavailable", { variant: "error" });
+            if (isUserMode) {
+              const url = new URL(window.location.href);
+              url.searchParams.delete("userTab");
+              navigate(`${url.pathname}${url.search}`, { replace: true });
+            } else
+              navigate(
+                `/dashboard/observe/${observeId}/llm-tracing?tab=traces&selectedTab=trace`,
+                { replace: true },
+              );
+          } else if (kind === "unavailable_transport")
+            setSaveTransportError(true);
+          else
+            enqueueSnackbar(
+              kind === "precondition"
+                ? "Refresh the page and try again."
+                : getRequestErrorMessage(err, "Failed to update view"),
+              { variant: "error" },
+            );
+        },
       },
     );
   }, [
     activeViewTabId,
+    activeSavedView,
     buildViewConfig,
     isUserMode,
     updateSavedView,
     updateWorkspaceSavedView,
     setActiveViewConfig,
+    handleSaveAsNewView,
+    isUpdatingSavedView,
+    isUpdatingWorkspaceView,
+    navigate,
+    observeId,
+    queryClient,
   ]);
 
   // Filter-bar Save on a saved view. Moving the baseline on success keeps
@@ -3359,7 +3456,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       customColumns: getCustomColumnsByTab(),
     };
     try {
-      localStorage.setItem(displayStorageKey, JSON.stringify(currentDisplay));
+      if (displayStorageKey)
+        localStorage.setItem(displayStorageKey, JSON.stringify(currentDisplay));
     } catch {
       /* quota exceeded */
     }
@@ -3511,6 +3609,11 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   ]);
 
   const handleResetView = useCallback(() => {
+    if (activeViewConfig) {
+      setActiveViewConfig({ ...activeViewConfig });
+      useTabStore.getState().clearDirty();
+      return;
+    }
     setViewMode(DEFAULT_DISPLAY_CONFIG.viewMode);
     setHasEvalFilter(DEFAULT_DISPLAY_CONFIG.hasEvalFilter);
     setShowCompare(DEFAULT_DISPLAY_CONFIG.showCompare);
@@ -3556,108 +3659,22 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       withGridRefApi(ref, (api) => api.resetColumnState?.()),
     );
     try {
-      localStorage.removeItem(displayStorageKey);
+      if (displayStorageKey) localStorage.removeItem(displayStorageKey);
     } catch {
       /* noop */
     }
     try {
-      localStorage.removeItem(filtersStorageKey);
+      if (filtersStorageKey) localStorage.removeItem(filtersStorageKey);
     } catch {
       /* noop */
     }
     enqueueSnackbar("View reset to defaults", { variant: "info" });
-  }, [selectedTab, displayStorageKey, filtersStorageKey]);
-
-  const handleSetDefaultView = useCallback(() => {
-    const configPayload = buildViewConfig();
-    const onDone = {
-      onSuccess: () =>
-        enqueueSnackbar("View set as default for everyone", {
-          variant: "success",
-        }),
-      onError: (err) =>
-        enqueueSnackbar(
-          getRequestErrorMessage(err, "Failed to set view as default"),
-          { variant: "error" },
-        ),
-    };
-
-    if (activeViewTabId) {
-      updateSavedView(
-        { id: activeViewTabId, visibility: "project", config: configPayload },
-        onDone,
-      );
-      return;
-    }
-
-    const tabType = tabTypeForSelectedTab(selectedTab);
-
-    // Adopt the user's own default for THIS tab_type (a blind create would 400
-    // on the name). Scoped to the current user so we never overwrite a
-    // teammate's shared default, and to tab_type so a spans click can't PATCH
-    // the traces default with spans-shaped config.
-    const existingDefault = findOwnDefaultView(savedViewsData?.custom_views, {
-      tabType,
-      userId: user?.id,
-    });
-    if (existingDefault) {
-      updateSavedView(
-        {
-          id: existingDefault.id,
-          visibility: "project",
-          config: configPayload,
-        },
-        {
-          ...onDone,
-          onSuccess: () => {
-            if (!isUserMode) {
-              navigate(
-                `/dashboard/observe/${observeId}/llm-tracing?tab=view-${existingDefault.id}&selectedTab=${selectedTab}`,
-                { replace: true },
-              );
-            }
-            onDone.onSuccess();
-          },
-        },
-      );
-      return;
-    }
-
-    createSavedView(
-      {
-        project_id: observeId,
-        name: defaultViewNameFor(tabType),
-        tab_type: tabType,
-        visibility: "project",
-        config: configPayload,
-      },
-      {
-        ...onDone,
-        onSuccess: (res) => {
-          // Adopt the created view as the active tab so subsequent clicks
-          // take the update-by-id branch.
-          const newId = res?.data?.result?.id;
-          if (newId && !isUserMode) {
-            navigate(
-              `/dashboard/observe/${observeId}/llm-tracing?tab=view-${newId}&selectedTab=${selectedTab}`,
-              { replace: true },
-            );
-          }
-          onDone.onSuccess();
-        },
-      },
-    );
   }, [
-    activeViewTabId,
     selectedTab,
-    observeId,
-    isUserMode,
-    navigate,
-    savedViewsData,
-    user,
-    buildViewConfig,
-    updateSavedView,
-    createSavedView,
+    displayStorageKey,
+    filtersStorageKey,
+    activeViewConfig,
+    setActiveViewConfig,
   ]);
 
   // Eval filter chips — drives the Filter button's red "active" dot.
@@ -3839,6 +3856,20 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   // Defer the visibility signal so a view-switch doesn't briefly flip
   // canSaveView true if the baseline trails the filter state by a render.
   const canSaveViewDeferred = useDeferredValue(canSaveView);
+  useEffect(() => {
+    const draft = canSaveViewDeferred ? buildViewConfig() : null;
+    if (!_.isEqual(useTabStore.getState().dirtyConfig, draft))
+      useTabStore.getState().setDirtyConfig(draft);
+  }, [canSaveViewDeferred, buildViewConfig]);
+  useEffect(() => {
+    if (!canSaveViewDeferred) return undefined;
+    const warn = (event) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [canSaveViewDeferred]);
 
   const currentGridRef = useMemo(() => {
     if (selectedGraph === "primary" && selectedTab === "trace") {
@@ -4460,7 +4491,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
             setExternalFilterAnchor(null);
             handleChipClearFilters();
             try {
-              localStorage.removeItem(filtersStorageKey);
+              if (filtersStorageKey) localStorage.removeItem(filtersStorageKey);
             } catch {
               /* noop */
             }
@@ -4481,19 +4512,20 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               saveFiltersToActiveView();
             } else {
               try {
-                localStorage.setItem(
-                  filtersStorageKey,
-                  JSON.stringify({
-                    tabType: selectedTab,
-                    filters: serializeTraceFiltersForPersistence(
-                      selectedTab === "trace"
-                        ? primaryTraceFilters
-                        : primarySpanFilters,
-                    ),
-                    extra_filters:
-                      serializeTraceFiltersForPersistence(extraFilters),
-                  }),
-                );
+                filtersStorageKey &&
+                  localStorage.setItem(
+                    filtersStorageKey,
+                    JSON.stringify({
+                      tabType: selectedTab,
+                      filters: serializeTraceFiltersForPersistence(
+                        selectedTab === "trace"
+                          ? primaryTraceFilters
+                          : primarySpanFilters,
+                      ),
+                      extra_filters:
+                        serializeTraceFiltersForPersistence(extraFilters),
+                    }),
+                  );
               } catch {
                 /* quota exceeded */
               }
@@ -4521,7 +4553,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 setExtraFilters([]);
                 setCompareExtraFilters([]);
                 try {
-                  localStorage.removeItem(filtersStorageKey);
+                  if (filtersStorageKey)
+                    localStorage.removeItem(filtersStorageKey);
                 } catch {
                   /* noop */
                 }
@@ -4543,33 +4576,34 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   saveFiltersToActiveView();
                 } else {
                   try {
-                    localStorage.setItem(
-                      filtersStorageKey,
-                      JSON.stringify({
-                        tabType: selectedTab,
-                        showCompare: true,
-                        filters: serializeTraceFiltersForPersistence(
-                          selectedTab === "trace"
-                            ? primaryTraceFilters
-                            : primarySpanFilters,
-                        ),
-                        compare_filters: serializeTraceFiltersForPersistence(
-                          selectedTab === "trace"
-                            ? compareTraceFilters
-                            : compareSpansFilters,
-                        ),
-                        compare_date_filter:
-                          selectedTab === "trace"
-                            ? compareTraceDateFilter
-                            : compareSpansDateFilter,
-                        extra_filters:
-                          serializeTraceFiltersForPersistence(extraFilters),
-                        compare_extra_filters:
-                          serializeTraceFiltersForPersistence(
-                            compareExtraFilters,
+                    filtersStorageKey &&
+                      localStorage.setItem(
+                        filtersStorageKey,
+                        JSON.stringify({
+                          tabType: selectedTab,
+                          showCompare: true,
+                          filters: serializeTraceFiltersForPersistence(
+                            selectedTab === "trace"
+                              ? primaryTraceFilters
+                              : primarySpanFilters,
                           ),
-                      }),
-                    );
+                          compare_filters: serializeTraceFiltersForPersistence(
+                            selectedTab === "trace"
+                              ? compareTraceFilters
+                              : compareSpansFilters,
+                          ),
+                          compare_date_filter:
+                            selectedTab === "trace"
+                              ? compareTraceDateFilter
+                              : compareSpansDateFilter,
+                          extra_filters:
+                            serializeTraceFiltersForPersistence(extraFilters),
+                          compare_extra_filters:
+                            serializeTraceFiltersForPersistence(
+                              compareExtraFilters,
+                            ),
+                        }),
+                      );
                   } catch {
                     /* quota exceeded */
                   }
@@ -4915,6 +4949,37 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
             </Box>
           </ShowComponent>
           <>
+            <ConflictDialog
+              open={Boolean(viewConflict)}
+              viewName={activeSavedView?.name}
+              onClose={() => setViewConflict(null)}
+              onSaveCopy={() => {
+                setViewConflict(null);
+                handleSaveAsNewView();
+              }}
+              onReload={() => {
+                loadedViewRef.current = viewConflict;
+                setActiveViewConfig(viewConflict.config);
+                useTabStore.getState().clearDirty();
+                setViewConflict(null);
+                refreshSavedViews();
+              }}
+            />
+            {saveTransportError && (
+              <Alert
+                severity="error"
+                action={
+                  <Button
+                    onClick={handleSaveView}
+                    disabled={isUpdatingSavedView || isUpdatingWorkspaceView}
+                  >
+                    Retry
+                  </Button>
+                }
+              >
+                Could not save this view. Your unsaved changes are kept.
+              </Alert>
+            )}
             {/* Toolbar */}
             <ObserveToolbar
               dateLabel={dateLabel}
@@ -4930,7 +4995,16 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               }}
               skillPickerWindow={skillValueRange}
               hasActiveFilter={hasActiveFilter}
-              canSaveView={canSaveViewDeferred}
+              canSaveView={
+                canSaveViewDeferred ||
+                Boolean(activeSavedView && !activeSavedView.can_edit)
+              }
+              saveViewLabel={
+                activeSavedView && !activeSavedView.can_edit
+                  ? "Save a copy"
+                  : "Save view"
+              }
+              isSavingView={isUpdatingSavedView || isUpdatingWorkspaceView}
               onSaveView={handleSaveView}
               onFilterToggle={() => {
                 // Clear any chip/+ anchor so the popover re-anchors to the
@@ -5019,7 +5093,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               onCompareToggle={() => setShowCompare(!showCompare)}
               isCompareActive={showCompare}
               onResetView={handleResetView}
-              onSetDefaultView={handleSetDefaultView}
+              onSaveAsNewView={handleSaveAsNewView}
               projectId={toolbarProjectId}
               allowWorkspaceScope={isUserMode}
               agentGraphEnabled={Boolean(primaryAgentGraphProjectId)}
