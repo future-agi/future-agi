@@ -73,12 +73,14 @@ func r7OrgAlerting(t *testing.T, rule string, webhookURL, slackURL string) *tena
 	return &cfg
 }
 
-func r7Requests(p *Plugin, orgID string, n int) {
+func r7Requests(t *testing.T, p *Plugin, orgID string, n int) {
+	t.Helper()
 	for i := 0; i < n; i++ {
 		rc := newTestRC()
 		rc.Metadata[tenant.MetadataKeyOrgID] = orgID
 		p.ProcessResponse(context.Background(), rc)
 	}
+	settle(t, p)
 }
 
 func TestR7AlertRuleCooldownAndSeverity(t *testing.T) {
@@ -90,7 +92,7 @@ func TestR7AlertRuleCooldownAndSeverity(t *testing.T) {
 			hook.srv.URL+"/hook", chat.srv.URL+"/slack"))
 		p := New(nil, false, store, egressGuard(t, hook.hostPort(), chat.hostPort()))
 
-		r7Requests(p, "org-a", 5)
+		r7Requests(t, p, "org-a", 5)
 
 		hooks, chats := hook.Bodies(), chat.Bodies()
 		if len(hooks) != 1 || len(chats) != 1 {
@@ -121,14 +123,14 @@ func TestR7AlertRuleCooldownAndSeverity(t *testing.T) {
 		store.Set("org-a", cfg)
 		p := New(nil, false, store, egressGuard(t, hook.hostPort(), chat.hostPort()))
 
-		r7Requests(p, "org-a", 2)
+		r7Requests(t, p, "org-a", 2)
 		// What main.go's onOrgConfigChange does on every org config push,
 		// whichever section changed.
 		store.Set("org-a", r7OrgAlerting(t,
 			`{"name":"any-request","metric":"request_count","condition":">=","threshold":1,"cooldown":"1h","severity":"warning"}`,
 			hook.srv.URL+"/hook", chat.srv.URL+"/slack"))
 		p.InvalidateOrg("org-a")
-		r7Requests(p, "org-a", 3)
+		r7Requests(t, p, "org-a", 3)
 
 		if n := len(hook.Bodies()); n != 1 {
 			t.Fatalf("the rule fired %d times across a config push inside its 1h cooldown; want 1", n)
@@ -144,10 +146,10 @@ func TestR7AlertRuleCooldownAndSeverity(t *testing.T) {
 		store.Set("org-a", cfg)
 		p := New(nil, false, store, egressGuard(t, hook.hostPort(), chat.hostPort()))
 
-		r7Requests(p, "org-a", 2)
+		r7Requests(t, p, "org-a", 2)
 		store.Set("org-a", r7OrgAlerting(t, runs, hook.srv.URL+"/hook", chat.srv.URL+"/slack"))
 		p.InvalidateOrg("org-a")
-		r7Requests(p, "org-a", 2)
+		r7Requests(t, p, "org-a", 2)
 
 		if n := len(hook.Bodies()); n != 1 {
 			t.Fatalf("the rule fired %d times inside its 1h cooldown after the unusable rule was removed; want 1", n)
@@ -162,7 +164,7 @@ func TestR7AlertRuleCooldownAndSeverity(t *testing.T) {
 			hook.srv.URL+"/hook", chat.srv.URL+"/slack"))
 		p := New(nil, false, store, egressGuard(t, hook.hostPort(), chat.hostPort()))
 
-		r7Requests(p, "org-a", 3)
+		r7Requests(t, p, "org-a", 3)
 
 		if n := len(hook.Bodies()); n != 3 {
 			t.Fatalf("an explicit 0s cooldown fired %d times for 3 requests; want 3", n)
@@ -179,7 +181,7 @@ func TestR7AlertRuleCooldownAndSeverity(t *testing.T) {
 			store.Set("org-a", r7OrgAlerting(t, rule, hook.srv.URL+"/hook", chat.srv.URL+"/slack"))
 			p := New(nil, false, store, egressGuard(t, hook.hostPort(), chat.hostPort()))
 
-			r7Requests(p, "org-a", 1)
+			r7Requests(t, p, "org-a", 1)
 
 			hooks := hook.Bodies()
 			if len(hooks) != 1 {

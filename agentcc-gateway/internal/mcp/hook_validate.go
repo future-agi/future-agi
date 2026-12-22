@@ -23,22 +23,22 @@ func validateArgs(s *Server, cc *CallContext) *Denial {
 }
 
 // basicValidator is today's check: required arguments and top-level types
-// (validateArgsAgainstSchema, hook_validate.go).
+// (ValidateArgsAgainstSchema, hook_validate.go).
 type basicValidator struct{}
 
 func (basicValidator) Validate(cc *CallContext, schema json.RawMessage) *Denial {
 	if len(schema) == 0 {
 		return nil
 	}
-	if errMsg := validateArgsAgainstSchema(schema, cc.legacy.arguments); errMsg != "" {
+	if errMsg := ValidateArgsAgainstSchema(schema, cc.legacy.arguments); errMsg != "" {
 		return rpcDenial(ErrCodeInvalidParams, "invalid_arguments", errMsg)
 	}
 	return nil
 }
 
-// validateArgsAgainstSchema validates tool call arguments against a JSON Schema.
+// ValidateArgsAgainstSchema validates tool call arguments against a JSON Schema.
 // Checks required fields and basic type validation.
-func validateArgsAgainstSchema(schemaRaw json.RawMessage, args map[string]interface{}) string {
+func ValidateArgsAgainstSchema(schemaRaw json.RawMessage, args map[string]interface{}) string {
 	var schema struct {
 		Type       string                            `json:"type"`
 		Required   []string                          `json:"required"`
