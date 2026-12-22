@@ -125,3 +125,54 @@ export function reasonColumnFor(columnConfig = [], setupCol, evalName) {
 /** Whether a setup's row preview already shows its whole output. */
 export const previewIsComplete = (col) =>
   col?.data_type === "audio" && !(col?.is_agent || col?.isAgent);
+
+const finite = (n) =>
+  n !== null && n !== undefined && n !== "" && Number.isFinite(Number(n))
+    ? Number(n)
+    : null;
+
+/** Latency (ms), tokens and cost the backend recorded for one cell. */
+export function cellMetrics(cell) {
+  const meta = cell?.metadata ?? {};
+  const inner = meta.cell_metadata ?? {};
+  return {
+    ms: finite(meta.response_time_ms ?? inner.response_time),
+    tokens: finite(meta.token_count ?? inner.usage?.total_tokens),
+    promptTokens: finite(inner.usage?.prompt_tokens),
+    completionTokens: finite(inner.usage?.completion_tokens),
+    cost: finite(meta.cost?.total_cost ?? inner.cost?.total_cost),
+  };
+}
+
+// 850 ms · 1.5 s · 23 s · 3m 51s
+const formatMs = (ms) => {
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 10000) return `${(ms / 1000).toFixed(1)} s`;
+  const secs = Math.round(ms / 1000);
+  if (secs < 60) return `${secs} s`;
+  return `${Math.floor(secs / 60)}m ${secs % 60}s`;
+};
+
+const formatCost = (cost) =>
+  cost >= 0.01 ? `$${cost.toFixed(2)}` : `$${Number(cost.toPrecision(2))}`;
+
+const count = (n) => n.toLocaleString("en-US");
+
+/** "1.5 s · 190 tok · $0.0022", leaving out what wasn't recorded. */
+export function formatMetrics(metrics) {
+  const { ms = null, tokens = null, cost = null } = metrics ?? {};
+  return [
+    ms !== null ? formatMs(ms) : null,
+    tokens !== null ? `${count(tokens)} tok` : null,
+    cost !== null ? formatCost(cost) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** Hover text splitting tokens into input and output, when known. */
+export function metricsTitle(metrics) {
+  const { promptTokens = null, completionTokens = null } = metrics ?? {};
+  if (promptTokens === null || completionTokens === null) return undefined;
+  return `${count(promptTokens)} input · ${count(completionTokens)} output tokens`;
+}

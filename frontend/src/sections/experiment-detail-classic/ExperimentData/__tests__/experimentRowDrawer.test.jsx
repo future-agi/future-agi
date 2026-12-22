@@ -5,6 +5,8 @@ import {
   buildExperimentRow,
   evalColumnFor,
   previewText,
+  cellMetrics,
+  formatMetrics,
 } from "../experimentRowModel";
 import ClassicDrawerContent from "../ExperimentDetailDrawerContent";
 import SingleDrawerContent from "src/sections/experiment-detail/ExperimentData/ExperimentDetailDrawerContent";
@@ -59,12 +61,29 @@ const columnConfig = [
 const row = {
   row_id: "row-1",
   index: 0,
-  o1: { cell_value: "Answer one", status: "completed" },
+  o1: {
+    cell_value: "Answer one",
+    status: "completed",
+    metadata: {
+      response_time_ms: 1498,
+      token_count: 190,
+      cost: { total_cost: 0.0022 },
+      cell_metadata: { usage: { prompt_tokens: 16, completion_tokens: 174 } },
+    },
+  },
   o2: { cell_value: "Answer two", status: "completed" },
   o3: { cell_value: "Answer three", status: "completed" },
   i1: { cell_value: "What is term life?" },
   i2: { cell_value: "28" },
-  v1: { cell_value: "Passed", status: "completed" },
+  v1: {
+    cell_value: "Passed",
+    status: "completed",
+    metadata: {
+      response_time_ms: 142782,
+      token_count: 15218,
+      cost: { total_cost: 0.005992 },
+    },
+  },
   v2: { cell_value: "Failed", status: "completed" },
   v3: { cell_value: "Passed", status: "completed" },
 };
@@ -236,5 +255,60 @@ describe("Experiment row drawer — what a setup expands to", () => {
     expect(setup).not.toHaveAttribute("aria-expanded");
     fireEvent.click(setup);
     expect(screen.queryByTestId("experiment-row-detail")).toBeNull();
+  });
+});
+
+describe("row metrics", () => {
+  it("formats latency, tokens and cost compactly", () => {
+    expect(formatMetrics(cellMetrics(row.o1))).toBe(
+      "1.5 s · 190 tok · $0.0022",
+    );
+    expect(formatMetrics(cellMetrics(row.v1))).toBe(
+      "2m 23s · 15,218 tok · $0.006",
+    );
+    expect(formatMetrics({ ms: 850, tokens: null, cost: 1.234 })).toBe(
+      "850 ms · $1.23",
+    );
+  });
+
+  it("reads the nested cell_metadata when the top level is missing", () => {
+    const m = cellMetrics({
+      metadata: {
+        cell_metadata: {
+          response_time: 300,
+          usage: { total_tokens: 12 },
+          cost: { total_cost: 0 },
+        },
+      },
+    });
+    expect(formatMetrics(m)).toBe("300 ms · 12 tok · $0");
+  });
+
+  it("is empty when nothing was recorded", () => {
+    expect(formatMetrics(cellMetrics({ cell_value: "x" }))).toBe("");
+  });
+
+  it("shows under the output that has them, and in the eval's details", () => {
+    render(
+      <ClassicDrawerContent
+        onClose={vi.fn()}
+        row={row}
+        columnConfig={columnConfig}
+        showDiff={false}
+        setShowDiff={vi.fn()}
+        handleToggleDiff={vi.fn()}
+        isPending={false}
+      />,
+    );
+    const lines = screen.getAllByTestId("experiment-row-metrics");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toHaveTextContent("1.5 s · 190 tok · $0.0022");
+    expect(lines[0]).toHaveAttribute("title", "16 input · 174 output tokens");
+    fireEvent.click(
+      screen.getByRole("button", { name: "is_concise details for gpt-4o" }),
+    );
+    expect(screen.getByTestId("eval-detail-metrics")).toHaveTextContent(
+      "2m 23s · 15,218 tok · $0.006",
+    );
   });
 });

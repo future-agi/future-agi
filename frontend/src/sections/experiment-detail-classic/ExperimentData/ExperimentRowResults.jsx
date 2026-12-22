@@ -20,7 +20,10 @@ import { getUniqueColorPalette } from "src/utils/utils";
 import AudioCellPlayer from "src/sections/common/Media/AudioCellPlayer";
 import { mediaRefOf } from "src/sections/common/Media/mediaRef";
 import {
+  cellMetrics,
   evalColumnFor,
+  formatMetrics,
+  metricsTitle,
   previewIsComplete,
   previewText,
   reasonColumnFor,
@@ -136,6 +139,29 @@ const OutputPreview = ({ col, value }) => {
 
 OutputPreview.propTypes = { col: PropTypes.object, value: PropTypes.object };
 
+// Latency · tokens · cost of the setup's call, as recorded by the backend.
+const OutputMetrics = ({ cell }) => {
+  if (!cell || cell.status === "running" || cell.status === "error") {
+    return null;
+  }
+  const metrics = cellMetrics(cell);
+  const text = formatMetrics(metrics);
+  if (!text) return null;
+  return (
+    <Typography
+      data-testid="experiment-row-metrics"
+      typography="s3"
+      color="text.disabled"
+      title={metricsTitle(metrics)}
+      sx={{ display: "block", mt: 0.5, fontVariantNumeric: "tabular-nums" }}
+    >
+      {text}
+    </Typography>
+  );
+};
+
+OutputMetrics.propTypes = { cell: PropTypes.object };
+
 export default function ExperimentRowResults({
   row,
   columnConfig,
@@ -230,6 +256,7 @@ export default function ExperimentRowResults({
                   </TableCell>
                   <TableCell sx={{ py: 1 }}>
                     <OutputPreview col={col} value={row?.[col.id]} />
+                    <OutputMetrics cell={row?.[col.id]} />
                   </TableCell>
                   {evalNames.map((name) => {
                     const evalCol = evalColumnFor(columnConfig, col, name);
