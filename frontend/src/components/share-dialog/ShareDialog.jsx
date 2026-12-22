@@ -5,6 +5,7 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
+  DialogActions,
   DialogContent,
   IconButton,
   Stack,
@@ -908,6 +909,23 @@ const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
           )}
         </Box>
       </DialogContent>
+      <DialogActions
+        sx={{
+          px: 2.5,
+          py: 1.5,
+          borderTop: "1px solid",
+          borderColor: "divider",
+        }}
+      >
+        <Button
+          size="small"
+          variant="contained"
+          onClick={onClose}
+          disabled={aclBusy || access.settling}
+        >
+          Done
+        </Button>
+      </DialogActions>
     </ClosableDialog>
   );
 };

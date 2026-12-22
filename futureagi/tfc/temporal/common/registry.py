@@ -72,6 +72,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tracer.tasks.span_tombstones",
     # Attachment recording imports/derivatives/sweeps (no-op when disabled)
     "tracer.tasks.attachment_recordings",
+    # Offloaded observe media purge (PII redaction on) and prefix sweeps
+    "tracer.tasks.media_purge",
     "tracer.services.feed_escalation",
     # The sweep-lost-insight-runs schedule's activity
     "tfc.temporal.insights.activities",

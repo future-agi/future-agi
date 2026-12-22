@@ -3647,6 +3647,15 @@ def resume_run(
                 apply_policy=True,
                 voice=_resolve_scenario_modality(job, {}) == "voice",
             )
+            # A legacy $0.01-credit limit resolves below what was sent; the limit
+            # it resolves to must still be above the spend.
+            if resolved_limit is not None and resolved_limit <= spent_credits:
+                raise HostedHarnessError(
+                    "run_limit_too_low",
+                    f"Raise the limit above the {spent_credits:g} credits already used.",
+                    status_code=422,
+                    details={"current_usage": spent_credits},
+                )
             job.max_credits = resolved_limit
             # The raised limit is in $1.00 credits; mark it so the cap migrator
             # never rescales it as a legacy $0.01 value.

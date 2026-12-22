@@ -285,7 +285,10 @@ from simulate.utils.eval_summary import (
     _get_eval_configs_with_template,
     iter_live_eval_outputs,
 )
-from simulate.utils.owned_relations import with_owned_run_relation
+from simulate.utils.owned_relations import (
+    organization_default_workspace_id,
+    with_owned_run_relation,
+)
 from simulate.utils.recording_visibility import (
     RECORDINGS_KEPT_CONTEXT_KEY,
     call_recording_source,
@@ -443,13 +446,26 @@ def _readable_run_tests(request, organization):
     )
 
 
-def _run_test_read_queryset(queryset):
+def _default_workspace_id(request, organization):
+    """The caller organization's default workspace id, for legacy relations.
+
+    A caller in the default workspace already holds it; otherwise one lookup.
+    """
+    workspace = getattr(request, "workspace", None)
+    if workspace is not None and getattr(workspace, "is_default", False):
+        return workspace.pk
+    return organization_default_workspace_id(getattr(organization, "pk", None))
+
+
+def _run_test_read_queryset(queryset, *, default_workspace_id=None):
     """Attach every relation used by ``RunTestSerializer`` in bounded batches.
 
     The nested scenario serializer otherwise performs a row count, column
     lookup, and active-graph lookup for every scenario.  The nested agent
     serializer also asks for active/latest versions repeatedly.  A list page
     or one wide detail row must not turn those helpers into an N+1 request.
+    ``default_workspace_id`` lets a default-workspace run keep a legacy
+    simulator agent that has no workspace.
     """
 
     row_count_subquery = (
@@ -493,7 +509,9 @@ def _run_test_read_queryset(queryset):
     # The simulator agent and the prompt version's owner come from the same
     # query, so the serializer's ownership checks read no row of their own.
     live_version = Q(prompt_version__deleted=False)
-    queryset = with_owned_run_relation(queryset, "simulator_agent").annotate(
+    queryset = with_owned_run_relation(
+        queryset, "simulator_agent", default_workspace_id=default_workspace_id
+    ).annotate(
         _prompt_version_organization_id=Case(
             When(
                 live_version,
@@ -537,11 +555,16 @@ def _run_test_response_data(run_test):
     alone.
     """
     return RunTestSerializer(
-        _run_test_read_queryset(RunTest.no_workspace_objects).get(id=run_test.id)
+        _run_test_read_queryset(
+            RunTest.no_workspace_objects,
+            default_workspace_id=organization_default_workspace_id(
+                run_test.organization_id
+            ),
+        ).get(id=run_test.id)
     ).data
 
 
-def _run_test_summary_queryset(queryset):
+def _run_test_summary_queryset(queryset, *, default_workspace_id=None):
     """Load only relations and columns rendered by run-test list cards."""
 
     row_count_subquery = (
@@ -574,6 +597,7 @@ def _run_test_summary_queryset(queryset):
         queryset,
         "agent_definition",
         fields=RunTestListAgentSerializer.Meta.fields,
+        default_workspace_id=default_workspace_id,
     )
     return queryset.only(
         "id",
@@ -825,10 +849,15 @@ class RunTestListView(APIView):
                 _readable_run_tests(request, user_organization),
                 query_data,
             )
+            default_workspace_id = _default_workspace_id(request, user_organization)
             run_tests = (
-                _run_test_summary_queryset(run_tests)
+                _run_test_summary_queryset(
+                    run_tests, default_workspace_id=default_workspace_id
+                )
                 if summary
-                else _run_test_read_queryset(run_tests)
+                else _run_test_read_queryset(
+                    run_tests, default_workspace_id=default_workspace_id
+                )
             )
 
             # Annotate with the most recent execution's created_at
@@ -1099,7 +1128,10 @@ class RunTestDetailView(APIView):
 
             run_test = get_object_or_404(
                 _run_test_read_queryset(
-                    _readable_run_tests(request, user_organization)
+                    _readable_run_tests(request, user_organization),
+                    default_workspace_id=_default_workspace_id(
+                        request, user_organization
+                    ),
                 ),
                 id=run_test_id,
             )
@@ -2181,10 +2213,15 @@ class RunTestAPIView(APIView):
                 _readable_run_tests(request, user_organization),
                 query_data,
             )
+            default_workspace_id = _default_workspace_id(request, user_organization)
             run_tests = (
-                _run_test_summary_queryset(run_tests)
+                _run_test_summary_queryset(
+                    run_tests, default_workspace_id=default_workspace_id
+                )
                 if summary
-                else _run_test_read_queryset(run_tests)
+                else _run_test_read_queryset(
+                    run_tests, default_workspace_id=default_workspace_id
+                )
             )
 
             if summary:
