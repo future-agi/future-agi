@@ -171,6 +171,16 @@ class CanManageTargetUser(BasePermission):
         else:
             target_level = target_membership.level_or_legacy
 
+        from accounts.models.user import User
+        from accounts.services.organization_access import pending_invite_levels
+
+        target_user = User.objects.filter(id=target_user_id).only("id", "email").first()
+        invite_levels = pending_invite_levels(
+            target_user, actor_membership.organization
+        )
+        if invite_levels:
+            target_level = max(target_level, max(invite_levels))
+
         actor_level = actor_membership.level_or_legacy
 
         # Owner can manage other Owners

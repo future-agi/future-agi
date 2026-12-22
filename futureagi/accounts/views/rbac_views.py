@@ -1945,7 +1945,15 @@ class MemberRemoveAPIView(APIView):
                     legacy_target_level = Level.ORG_STRING_TO_LEVEL.get(
                         target_account.organization_role or "", Level.VIEWER
                     )
-                    if actor_level < Level.OWNER and actor_level <= legacy_target_level:
+                    from accounts.services.organization_access import can_manage_member
+
+                    if not can_manage_member(
+                        request.user,
+                        target_account,
+                        organization,
+                        actor_level=actor_level,
+                        target_level=legacy_target_level,
+                    ):
                         return gm.forbidden_response(
                             "You cannot manage a user at or above your own level."
                         )
