@@ -617,7 +617,16 @@ def get_user_info(request):
     # Serialize the resolved profile, not the historical foreign key. This
     # instance is local to this read; neither field is written back.
     user.organization = current_org
-    user.organization_role = membership.role if membership else None
+    if membership is None:
+        user.organization_role = None
+    elif membership.level is not None:
+        from tfc.constants.levels import Level
+
+        user.organization_role = Level.LEVEL_TO_ORG_STRING.get(
+            membership.level_or_legacy, membership.role
+        )
+    else:
+        user.organization_role = membership.role
     user_serializer = UserSerializer(user)
     get_started_completed = bool(membership) and (
         user.invited_by_id is not None
