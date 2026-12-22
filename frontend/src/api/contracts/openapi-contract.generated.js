@@ -4394,7 +4394,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "TimezoneRequest": {"required":["timezone"],"type":"object","properties":{"timezone":{"type":"string","maxLength":64,"minLength":1}}},
     "TimezoneResponse": {"required":["timezone"],"type":"object","properties":{"timezone":{"type":"string","minLength":1}}},
     "ToggleRequest": {"type":"object","properties":{"reason":{"type":"string","maxLength":500}}},
-    "TokenRefreshRequest": {"type":"object","properties":{"refresh":{"type":"string"},"recaptcha_response":{"type":"string"},"localhost_bypass":{"type":"boolean","default":false}}},
+    "TokenRefreshRequest": {"type":"object","properties":{"refresh":{"type":"string"},"recaptcha_response":{"type":"string"}}},
     "ToolDiscoveryResponse": {"required":["result"],"type":"object","properties":{"status":{"type":"boolean","default":true},"result":{"$ref":"#/definitions/ToolDiscoveryResult"}}},
     "ToolPriceRatesFeedResponse": {"required":["schema","generated_at","count","cards"],"type":"object","properties":{"schema":{"type":"string","minLength":1},"generated_at":{"type":"string","minLength":1},"count":{"type":"integer"},"cards":{"type":"array","items":{"$ref":"#/definitions/ToolPriceRateCard"}}}},
     "Tools": {"required":["name","description","config"],"type":"object","properties":{"id":{"type":"string","format":"uuid","readOnly":true},"name":{"type":"string","maxLength":255,"minLength":1},"description":{"type":"string","maxLength":255,"minLength":1},"config":{"type":"object"},"config_type":{"type":"string","enum":["json","yaml"]},"organization":{"type":"string","format":"uuid","readOnly":true,"x-nullable":true}}},

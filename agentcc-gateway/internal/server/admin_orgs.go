@@ -342,7 +342,8 @@ func (h *OrgConfigHandlers) SetOrgConfig(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	if err := h.store.Set(orgID, cfg); err != nil {
+	applied, err := h.store.SetReturningApplied(orgID, cfg)
+	if err != nil {
 		writeOrgPublicationError(w, err)
 		return
 	}
@@ -359,6 +360,8 @@ func (h *OrgConfigHandlers) SetOrgConfig(w http.ResponseWriter, r *http.Request)
 	resp := map[string]interface{}{
 		"status": "ok",
 		"org_id": orgID,
+		// false: this gateway keeps the newer config of the org that it holds.
+		"applied": applied,
 	}
 	if h.capLedgerStatus != nil {
 		if status := h.capLedgerStatus(r.Context()); status != "" {

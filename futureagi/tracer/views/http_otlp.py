@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import APIKeyAuthentication, LangfuseBasicAuthentication
+from model_hub.utils.workspace_scope import request_organization
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -66,12 +67,11 @@ class OTLPTraceHTTPView(APIView):
         """
         try:
             user = request.user
-            if not hasattr(user, "organization") or not user.organization:
+            organization = request_organization(request)
+            if organization is None:
                 return self._gm.forbidden_response("User has no organization.")
 
-            organization_id = (
-                getattr(request, "organization", None) or user.organization
-            ).id
+            organization_id = organization.id
             user_id = user.id
             workspace = getattr(request, "workspace", None)
             workspace_id = str(workspace.id) if workspace else None

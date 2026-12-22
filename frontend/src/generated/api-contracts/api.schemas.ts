@@ -1842,7 +1842,6 @@ export interface LoginRequestApi {
 export interface TokenRefreshRequestApi {
   refresh?: string;
   recaptcha_response?: string;
-  localhost_bypass?: boolean;
 }
 
 export interface AccountsAccessTokenResponseApi {

@@ -2178,14 +2178,9 @@ export const AccountsTokenCreateResponse = zod.object({
   recovery_codes_warning: zod.string().min(1).optional(),
 });
 
-export const accountsTokenRefreshCreateBodyLocalhostBypassDefault = false;
-
 export const AccountsTokenRefreshCreateBody = zod.object({
   refresh: zod.string().optional(),
   recaptcha_response: zod.string().optional(),
-  localhost_bypass: zod
-    .boolean()
-    .default(accountsTokenRefreshCreateBodyLocalhostBypassDefault),
 });
 
 export const AccountsTokenRefreshCreateResponse = zod.object({

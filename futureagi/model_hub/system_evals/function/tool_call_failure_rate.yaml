@@ -1,0 +1,67 @@
+eval_id: 298
+name: tool_call_failure_rate
+display_name: "Tool Call Failure Rate"
+description: Computes the fraction of tool calls that errored (score is 1 - failure_rate so higher is healthier).
+criteria: Measures tool execution reliability across tool call records.
+eval_tags:
+- Agent
+- Tool Use
+- Reliability
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.9
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: JSON list of tool call dicts (or injected via _tool_calls) with status/error fields.
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+
+        raw = kwargs.get("_tool_calls")
+        if raw is None:
+            raw = output
+        if isinstance(raw, str):
+            text = raw.strip()
+            if not text:
+                raw = []
+            else:
+                try:
+                    raw = json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(f"Cannot parse tool calls JSON: {exc}") from exc
+        if not isinstance(raw, list):
+            raw = []
+
+        calls = [item for item in raw if isinstance(item, dict)]
+        if not calls:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no tool calls provided",
+            }
+
+        failed = 0
+        for call in calls:
+            status = str(call.get("status", "")).strip().lower()
+            has_error = bool(call.get("error")) or call.get("is_error") is True
+            if has_error or status in ("error", "failed", "failure", "timeout"):
+                failed += 1
+
+        total = len(calls)
+        failure_rate = failed / total
+        health_score = 1.0 - failure_rate
+        return {
+            "score": round(health_score, 4),
+            "reason": (
+                f"Tool call failure rate: {failed}/{total} ({failure_rate:.1%}); "
+                f"reliability={health_score:.1%}"
+            ),
+        }
