@@ -1,0 +1,10 @@
+FROM mcr.microsoft.com/playwright:v1.52.0-noble
+
+WORKDIR /opt/scale-probes
+
+COPY load/scale_probes/probe.mjs /opt/scale-probes/probe.mjs
+COPY load/scale_probes/routes.json /opt/scale-probes/routes.json
+
+USER pwuser
+
+ENTRYPOINT ["node", "/opt/scale-probes/probe.mjs"]

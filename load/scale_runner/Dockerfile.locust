@@ -1,0 +1,17 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/opt/scale
+
+WORKDIR /opt/scale
+
+COPY load/scale_runner/requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt && rm -f /tmp/requirements.txt
+
+COPY load/locustfiles /opt/scale/load/locustfiles
+
+RUN useradd --create-home --uid 10001 locustuser
+USER locustuser
+
+ENTRYPOINT ["locust"]

@@ -1,0 +1,940 @@
+"""Deterministic unit and end-to-end contract tests for load/scale_runner/."""
+
+from __future__ import annotations
+
+import gzip
+import io
+import json
+import pathlib
+import sys
+import tarfile
+import tempfile
+import unittest
+from typing import Any
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
+SCALE_CHECK_DIR = REPO_ROOT / "load" / "scale_check"
+for p in (str(REPO_ROOT), str(SCALE_CHECK_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+import scale_check
+import scale_drain
+import scale_inputs
+
+from load.locustfiles import common
+from load.scale_runner import drain_config, resources, run_scale, seed_adapter
+
+SAMPLE_ORG_ID = "11111111-1111-4111-8111-111111111111"
+SAMPLE_HEAD = "a" * 40
+
+
+class TestDrainConfig(unittest.TestCase):
+    def test_covers_every_infra_key_for_every_journey_with_zero_secrets(self) -> None:
+        sets = drain_config.load_finished_sets()
+        for journey in common.JOURNEYS:
+            cfg = drain_config.build_drain_config(
+                journey,
+                [SAMPLE_ORG_ID],
+                pg_container="scale-pg",
+                backend_container="scale-backend",
+                kafka_container="scale-kafka",
+                simulation_runner_container="scale-sim-runner",
+                sets=sets,
+            )
+            scale_drain.validate_config(cfg)
+            drain_config.assert_no_secrets_in_argv(cfg)
+            required = set(drain_config.required_infra_for_journey(journey, sets))
+            self.assertEqual(set(cfg["infra_commands"]), required, journey)
+            self.assertEqual(
+                cfg["psql"],
+                [
+                    "docker",
+                    "exec",
+                    "scale-pg",
+                    "psql",
+                    "-U",
+                    "futureagi",
+                    "-d",
+                    "futureagi",
+                ],
+            )
+            if "mock_daytona_active_sandboxes" in required:
+                self.assertEqual(cfg["daytona_url"], "http://mock-daytona:8080")
+
+    def test_rejects_secret_arguments_in_argv(self) -> None:
+        bad = {
+            "psql": ["docker", "exec", "-e", "PGPASSWORD=bad", "pg", "psql"],
+            "infra_commands": {},
+        }
+        with self.assertRaises(ValueError):
+            drain_config.assert_no_secrets_in_argv(bad)
+
+    def test_all_python_infra_scripts_compile_and_reject_bad_kafka_ident(self) -> None:
+        for journey in common.JOURNEYS:
+            cfg = drain_config.build_drain_config(
+                journey,
+                [SAMPLE_ORG_ID],
+                pg_container="scale-pg",
+                backend_container="scale-backend",
+                kafka_container="scale-kafka",
+            )
+            for name, argv in cfg["infra_commands"].items():
+                if "python3" in argv and "-c" in argv:
+                    script = argv[argv.index("-c") + 1]
+                    compile(script, f"<infra:{name}>", "exec")
+        with self.assertRaises(ValueError):
+            drain_config.build_drain_config(
+                "j4",
+                [SAMPLE_ORG_ID],
+                pg_container="scale-pg",
+                backend_container="scale-backend",
+                kafka_container="scale-kafka",
+                error_feed_kafka_group="bad;rm -rf /",
+            )
+
+    def test_drain_config_accepted_by_scale_check_drain_for_all_journeys(self) -> None:
+        for journey in common.JOURNEYS:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_dir = pathlib.Path(tmp)
+                cfg = drain_config.build_drain_config(
+                    journey,
+                    [SAMPLE_ORG_ID],
+                    pg_container="scale-pg",
+                    backend_container="scale-backend",
+                    kafka_container="scale-kafka",
+                )
+                cfg_path = tmp_dir / "drain-config.json"
+                out_path = tmp_dir / "drain.json"
+                cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+
+                def fake_runner(argv: list[str]) -> str:
+                    # Work terminal queries return 10 so work.submitted > 0; checks & infra return 0.
+                    joined = " ".join(argv)
+                    if "/* work.terminal." in joined:
+                        return "10\n"
+                    return "0\n"
+
+                def fake_opener(_url: str) -> str:
+                    return json.dumps({"count": 0})
+
+                rc = scale_check.main(
+                    [
+                        "drain",
+                        "--journey",
+                        journey,
+                        "--config",
+                        str(cfg_path),
+                        "--out",
+                        str(out_path),
+                    ],
+                    runner=fake_runner,
+                    opener=fake_opener,
+                    clock=lambda: 100.0,
+                    sleep=lambda _s: None,
+                )
+                self.assertEqual(rc, 0, journey)
+                drain_doc = json.loads(out_path.read_text(encoding="utf-8"))
+                scale_inputs.validate_drain(drain_doc)
+                self.assertEqual(drain_doc["in_flight"], 0)
+                self.assertFalse(drain_doc["details"]["timed_out"])
+
+
+class TestResourceSamplerMath(unittest.TestCase):
+    def test_parsers_and_hold_core_pinning_streak(self) -> None:
+        self.assertEqual(resources.parse_vmstat_oom_kill("pgpgin 1\noom_kill 2\n"), 2)
+        self.assertEqual(resources.parse_vmstat_oom_kill("pgpgin 1\n"), 0)
+
+        total, used = resources.parse_meminfo(
+            "MemTotal:       33554432 kB\nMemAvailable:   16777216 kB\n"
+        )
+        self.assertEqual(total, 32 * 1024**3)
+        self.assertEqual(used, 16 * 1024**3)
+
+        self.assertEqual(resources.parse_cgroup_memory_events("low 0\noom_kill 1\n"), 1)
+        self.assertEqual(resources.parse_cgroup_memory_bytes("1073741824\n"), 1024**3)
+        self.assertEqual(resources.parse_pg_stat_activity("42,17\n"), (42, 17))
+        self.assertEqual(
+            resources.count_pool_wait_timeouts(
+                "ok\nquery_wait_timeout\npool_wait_timeout\n"
+            ),
+            2,
+        )
+
+        inspect_json = json.dumps(
+            [
+                {
+                    "Id": "abc123456789",
+                    "Name": "/proj-clickhouse-1",
+                    "Config": {"Labels": {"com.docker.compose.service": "clickhouse"}},
+                    "State": {"OOMKilled": False, "Pid": 1234},
+                    "RestartCount": 0,
+                    "HostConfig": {"Memory": 3 * 1024**3},
+                }
+            ]
+        )
+        parsed = resources.parse_docker_inspect_containers(inspect_json)
+        self.assertEqual(parsed[0]["name"], "clickhouse")
+        self.assertEqual(parsed[0]["memory_limit_bytes"], 3 * 1024**3)
+
+        tracker = resources.ResourceTracker(
+            baseline_host_oom_kill=5,
+            host_ram_total_bytes=32 * 1024**3,
+        )
+        # Pinning BEFORE hold must not count toward hold streak.
+        tracker.record_sample(
+            timestamp=0.0,
+            cpu_jiffies={c: (1000, 900) for c in range(6)},
+            in_hold=False,
+        )
+        tracker.record_sample(
+            timestamp=10.0,
+            cpu_jiffies={c: (2000, 1890) for c in range(6)},
+            in_hold=False,
+        )
+        self.assertEqual(tracker.max_pin_streak_seconds, 0.0)
+
+        # Pinning >= 95% during hold accumulates continuous streak.
+        tracker.record_sample(
+            timestamp=12.0,
+            cpu_jiffies={c: (3000, 2870) for c in range(6)},  # 98% over 2s
+            in_hold=True,
+        )
+        tracker.record_sample(
+            timestamp=14.0,
+            cpu_jiffies={c: (4000, 3840) for c in range(6)},  # 97% over 2s
+            in_hold=True,
+        )
+        # Drop below 95% resets current streak, keeping max=4.0.
+        tracker.record_sample(
+            timestamp=16.0,
+            cpu_jiffies={c: (5000, 4340) for c in range(6)},  # 50%
+            in_hold=True,
+            containers=[
+                resources.ContainerSample(name="backend", memory_peak_bytes=1024**3),
+                resources.ContainerSample(
+                    name="clickhouse",
+                    memory_peak_bytes=1024**3,
+                    memory_limit_bytes=3 * 1024**3,
+                ),
+            ],
+            host_oom_kill=5,
+            host_ram_used_bytes=12 * 1024**3,
+            pg_total_connections=80,
+            pg_active_plus_idle_in_tx=25,
+            clickhouse_pool_wait_timeouts=0,
+        )
+        doc = tracker.to_resources_dict()
+        scale_inputs.validate_resources(doc)
+        self.assertEqual(
+            doc["stack_cores"]["max_seconds_at_or_above_95_pct_during_hold"], 4.0
+        )
+        self.assertEqual(doc["host"]["oom_kill_delta"], 0)
+        self.assertEqual(doc["postgres"]["total_connections_peak"], 80)
+
+    def test_resource_sampler_sample_once_against_fake_proc_and_docker(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root = pathlib.Path(tmp) / "proc"
+            proc_root.mkdir()
+            (proc_root / "vmstat").write_text("oom_kill 3\n", encoding="utf-8")
+            (proc_root / "meminfo").write_text(
+                "MemTotal:       33554432 kB\nMemAvailable:   25165824 kB\n",
+                encoding="utf-8",
+            )
+            (proc_root / "stat").write_text(
+                "\n".join(f"cpu{i} 100 0 100 800 0 0 0 0" for i in range(6)) + "\n",
+                encoding="utf-8",
+            )
+
+            inspect_payload = json.dumps(
+                [
+                    {
+                        "Id": "cid1",
+                        "Name": "/proj-backend-1",
+                        "Config": {"Labels": {"com.docker.compose.service": "backend"}},
+                        "State": {"OOMKilled": False, "Pid": 0},
+                        "RestartCount": 0,
+                        "HostConfig": {"Memory": 2 * 1024**3},
+                    },
+                    {
+                        "Id": "cid2",
+                        "Name": "/proj-clickhouse-1",
+                        "Config": {
+                            "Labels": {"com.docker.compose.service": "clickhouse"}
+                        },
+                        "State": {"OOMKilled": False, "Pid": 0},
+                        "RestartCount": 0,
+                        "HostConfig": {"Memory": 3 * 1024**3},
+                    },
+                ]
+            )
+
+            def fake_cmd(argv: list[str], _timeout: float) -> tuple[int, str]:
+                if argv[:2] == ["docker", "ps"]:
+                    return 0, "cid1\ncid2\n"
+                if argv[:2] == ["docker", "inspect"]:
+                    return 0, inspect_payload
+                if "psql" in argv:
+                    return 0, "33,7\n"
+                if argv[:2] == ["docker", "logs"]:
+                    return 0, "all healthy\n"
+                return 0, ""
+
+            sampler = resources.ResourceSampler(
+                compose_project="proj",
+                pg_container="proj-pg",
+                backend_container="proj-backend",
+                runner=fake_cmd,
+                proc_root=proc_root,
+                clock=lambda: 10.0,
+            )
+            sampler.sample_once()
+            doc = sampler.stop()
+            scale_inputs.validate_resources(doc)
+            self.assertEqual(doc["postgres"]["total_connections_peak"], 33)
+            self.assertEqual(doc["postgres"]["active_plus_idle_in_tx_peak"], 7)
+            self.assertEqual(doc["host"]["oom_kill_delta"], 0)
+
+
+class TestSeedAdapterHelpers(unittest.TestCase):
+    def test_deterministic_tar_gz_and_minio_key_and_storage_state(self) -> None:
+        a = seed_adapter.deterministic_source_archive_bytes(0, 42)
+        b = seed_adapter.deterministic_source_archive_bytes(0, 42)
+        self.assertEqual(a, b)
+        with (
+            gzip.GzipFile(fileobj=io.BytesIO(a)) as gz,
+            tarfile.open(fileobj=gz, mode="r:") as tar,
+        ):
+            names = tar.getnames()
+        self.assertEqual(names, ["source/main.py", "source/requirements.txt"])
+        self.assertEqual(
+            seed_adapter.source_object_key(SAMPLE_ORG_ID, "src-1"),
+            f"harness-sources/{SAMPLE_ORG_ID}/src-1.tar.gz",
+        )
+        state = seed_adapter.build_browser_storage_state(
+            "http://frontend:3000/",
+            {"access_token": "acc-1", "refresh_token": "ref-1"},
+        )
+        self.assertEqual(state["origins"][0]["origin"], "http://frontend:3000")
+        ls = {
+            item["name"]: item["value"] for item in state["origins"][0]["localStorage"]
+        }
+        self.assertEqual(ls["accessToken"], "acc-1")
+        self.assertEqual(ls["refreshToken"], "ref-1")
+
+
+class _StubSampler:
+    def __init__(self, **_kwargs: Any) -> None:
+        self.started = False
+        self.stopped = False
+        self.hold_events: list[bool] = []
+
+    def start(self) -> None:
+        self.started = True
+
+    def set_in_hold(self, active: bool) -> None:
+        self.hold_events.append(active)
+
+    def stop(self) -> dict[str, Any]:
+        self.stopped = True
+        return {
+            "schema": "scale-resources/1",
+            "containers": [
+                {
+                    "name": "backend",
+                    "oom_killed": False,
+                    "restart_count": 0,
+                    "cgroup_oom_kill": 0,
+                    "memory_peak_bytes": 1024**3,
+                },
+                {
+                    "name": "clickhouse",
+                    "oom_killed": False,
+                    "restart_count": 0,
+                    "cgroup_oom_kill": 0,
+                    "memory_peak_bytes": 1024**3,
+                },
+            ],
+            "host": {
+                "oom_kill_delta": 0,
+                "ram_peak_bytes": 12 * 1024**3,
+                "ram_total_bytes": 32 * 1024**3,
+            },
+            "postgres": {
+                "total_connections_peak": 50,
+                "active_plus_idle_in_tx_peak": 20,
+            },
+            "clickhouse": {
+                "memory_peak_bytes": 1024**3,
+                "memory_limit_bytes": 3 * 1024**3,
+                "pool_wait_timeouts": 0,
+            },
+            "stack_cores": {"max_seconds_at_or_above_95_pct_during_hold": 0.0},
+        }
+
+
+class TestScaleRunnerLifecycle(unittest.TestCase):
+    def _make_fake_repo(self, base: pathlib.Path) -> pathlib.Path:
+        (base / "e2e" / "stack" / "scale").mkdir(parents=True)
+        (base / "e2e" / "stack" / "scale" / "preflight.py").write_text(
+            "print('ok')\n", encoding="utf-8"
+        )
+        (base / "e2e" / "stack" / "scale" / "generate_scale_certs.py").write_text(
+            "print('certs')\n", encoding="utf-8"
+        )
+        (base / "load" / "scale_runner").mkdir(parents=True)
+        (base / "load" / "scale_runner" / "seed_adapter.py").write_text(
+            "print('seed')\n", encoding="utf-8"
+        )
+        (base / "load" / "scale_check").mkdir(parents=True)
+        (base / "load" / "scale_check" / "scale_check.py").write_text(
+            "print('drain')\n", encoding="utf-8"
+        )
+        return base
+
+    def test_refuses_when_e2e_put_lock_exists(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            lock_file = tmp_dir / "E2E-PUT-IN-PROGRESS"
+            lock_file.write_text("busy\n", encoding="utf-8")
+            calls: list[list[str]] = []
+
+            cfg = run_scale.RunnerConfig(
+                journey="j1",
+                head=SAMPLE_HEAD,
+                out_dir=tmp_dir / "out",
+                put_lock_file=lock_file,
+                repo_root=self._make_fake_repo(tmp_dir / "repo"),
+            )
+            runner = run_scale.ScaleRunner(
+                cfg,
+                exec_fn=lambda argv, **_kw: (
+                    calls.append(list(argv)) or run_scale.CmdResult(0)
+                ),
+                sampler_factory=_StubSampler,
+                install_signals=False,
+            )
+            self.assertEqual(runner.run(), 3)
+            self.assertEqual(calls, [])
+
+    def test_refuses_unsafe_target_url_before_touching_docker(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            calls: list[list[str]] = []
+            cfg = run_scale.RunnerConfig(
+                journey="j1",
+                head=SAMPLE_HEAD,
+                out_dir=tmp_dir / "out",
+                put_lock_file=tmp_dir / "missing-lock",
+                target_url="https://app.futureagi.com",
+                repo_root=self._make_fake_repo(tmp_dir / "repo"),
+            )
+            runner = run_scale.ScaleRunner(
+                cfg,
+                exec_fn=lambda argv, **_kw: (
+                    calls.append(list(argv)) or run_scale.CmdResult(0)
+                ),
+                sampler_factory=_StubSampler,
+                install_signals=False,
+            )
+            self.assertEqual(runner.run(), 3)
+            self.assertEqual(calls, [])
+
+    def test_audit_env_keys_blocks_unapproved_secrets(self) -> None:
+        self.assertEqual(
+            run_scale.audit_env_keys(
+                [
+                    "AGENTCC_INTERNAL_API_KEY=x",
+                    "AGENTCC_WEBHOOK_SECRET=x",
+                    "AGENTCC_CONTROL_PLANE_TOKEN=x",
+                    "AGENTCC_MCP_DJANGO_SECRET=x",
+                    "ANTHROPIC_API_KEY=",
+                    "AWS_ACCESS_KEY_ID=",
+                    "GOOGLE_APPLICATION_CREDENTIALS=",
+                    "AWS_SECRET_ACCESS_KEY=x",
+                    "E2B_API_KEY=x",
+                    "GOOGLE_APPLICATION_CREDENTIALS=/app/Vertex_AI_Creds.json",
+                ]
+            ),
+            ["AWS_SECRET_ACCESS_KEY", "E2B_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"],
+        )
+
+    def _run_with_drain_behavior(
+        self,
+        *,
+        drain_rc: int = 0,
+        drain_payload: dict[str, Any] | None = None,
+        preempt_during_locust: bool = False,
+        intentional_failures: int = 0,
+    ) -> tuple[int, list[list[str]], pathlib.Path, dict[str, Any]]:
+        tmp_obj = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_obj.cleanup)
+        tmp_dir = pathlib.Path(tmp_obj.name)
+        repo = self._make_fake_repo(tmp_dir / "repo")
+        out_dir = tmp_dir / "out"
+        calls: list[list[str]] = []
+
+        cfg = run_scale.RunnerConfig(
+            journey="j1",
+            head=SAMPLE_HEAD,
+            out_dir=out_dir,
+            run_id="j1-test-run",
+            put_lock_file=tmp_dir / "missing-lock",
+            skip_probes=True,
+            repo_root=repo,
+        )
+
+        runner_box: list[run_scale.ScaleRunner] = []
+
+        def fake_exec(argv: list[str], **_kw: Any) -> run_scale.CmdResult:
+            calls.append(list(argv))
+            cmd = list(argv)
+            if "ps" in cmd and "-q" in cmd:
+                service = cmd[-1]
+                return run_scale.CmdResult(0, f"cid-{service}\n")
+            if cmd[:2] == ["docker", "inspect"]:
+                return run_scale.CmdResult(
+                    0, json.dumps(["AGENTCC_INTERNAL_API_KEY=local"])
+                )
+            if cmd[:2] == ["docker", "cp"] and cmd[-1].endswith("seed-manifest.json"):
+                manifest = {
+                    "org_ids": [SAMPLE_ORG_ID],
+                    "orgs": [{"organization_id": SAMPLE_ORG_ID}],
+                }
+                pathlib.Path(cmd[-1]).write_text(json.dumps(manifest), encoding="utf-8")
+                return run_scale.CmdResult(0)
+            if cmd[:2] == ["docker", "cp"] and cmd[-1].endswith("storage-state.json"):
+                pathlib.Path(cmd[-1]).write_text("{}", encoding="utf-8")
+                return run_scale.CmdResult(0)
+            if cmd[:2] == ["docker", "run"] and any(
+                "j1_sandbox_queuing.py" in a for a in cmd
+            ):
+                if preempt_during_locust:
+                    runner_box[0].preempted.set()
+                    raise run_scale.PreemptedError("SIGTERM")
+                (out_dir / ".runner" / "load-handoff.json").write_text(
+                    json.dumps({"intentional_failures": intentional_failures}),
+                    encoding="utf-8",
+                )
+                return run_scale.CmdResult(0)
+            if len(cmd) >= 3 and cmd[2] == "drain":
+                if drain_rc == 0 and drain_payload is not None:
+                    out_idx = cmd.index("--out") + 1
+                    pathlib.Path(cmd[out_idx]).write_text(
+                        json.dumps(drain_payload), encoding="utf-8"
+                    )
+                return run_scale.CmdResult(
+                    drain_rc, "", "drain err" if drain_rc else ""
+                )
+            if "ps" in cmd and "-a" in cmd:
+                return run_scale.CmdResult(0, "backend Up\n")
+            if "logs" in cmd:
+                return run_scale.CmdResult(0, "tail logs\n")
+            return run_scale.CmdResult(0)
+
+        runner = run_scale.ScaleRunner(
+            cfg,
+            exec_fn=fake_exec,
+            sampler_factory=_StubSampler,
+            install_signals=False,
+        )
+        runner_box.append(runner)
+        rc = runner.run()
+        run_doc = (
+            json.loads((out_dir / "run.json").read_text(encoding="utf-8"))
+            if (out_dir / "run.json").is_file()
+            else {}
+        )
+        return rc, calls, out_dir, run_doc
+
+    def test_drain_exit_5_captures_diagnostics_before_teardown_and_propagates_5(
+        self,
+    ) -> None:
+        rc, calls, out_dir, run_doc = self._run_with_drain_behavior(drain_rc=5)
+        self.assertEqual(rc, 5)
+        self.assertEqual(run_doc, {})
+        self.assertTrue((out_dir / "diagnostics" / "compose-ps.txt").is_file())
+        self.assertTrue((out_dir / "diagnostics" / "compose-logs-tail.txt").is_file())
+        # Diagnostics ps/logs must occur strictly BEFORE compose down.
+        logs_idx = next(
+            i for i, c in enumerate(calls) if "logs" in c and "--tail=200" in c
+        )
+        down_idx = next(i for i, c in enumerate(calls) if "down" in c and "-v" in c)
+        self.assertLess(logs_idx, down_idx)
+
+    def test_drain_timeout_exits_0_captures_diagnostics_and_writes_run_json(
+        self,
+    ) -> None:
+        drain_payload = {
+            "schema": "scale-drain/1",
+            "journey": "j1",
+            "in_flight": 2,
+            "failed_count": 0,
+            "reaped_count": 0,
+            "total_terminal": 5,
+            "drain_seconds": 300.0,
+            "details": {"checks": [], "infra": [], "timed_out": True},
+        }
+        rc, calls, out_dir, run_doc = self._run_with_drain_behavior(
+            drain_rc=0, drain_payload=drain_payload, intentional_failures=4
+        )
+        self.assertEqual(rc, 0)
+        scale_inputs.validate_run(run_doc)
+        self.assertEqual(run_doc["intentional_failures"], 4)
+        self.assertTrue((out_dir / "diagnostics" / "compose-logs-tail.txt").is_file())
+        self.assertTrue(any("down" in c and "-v" in c for c in calls))
+
+    def test_preemption_writes_interrupted_75_skips_drain_and_tears_down(self) -> None:
+        rc, calls, out_dir, run_doc = self._run_with_drain_behavior(
+            preempt_during_locust=True
+        )
+        self.assertEqual(rc, 75)
+        scale_inputs.validate_run(run_doc)
+        self.assertEqual(run_doc["outcome"], "interrupted")
+        self.assertEqual(run_doc["exit_code"], 75)
+        self.assertFalse(any(len(c) >= 3 and c[2] == "drain" for c in calls))
+        self.assertTrue(any("down" in c and "-v" in c for c in calls))
+        # Feeding interrupted run.json to scale_check check must exit 75.
+        check_rc = scale_check.main(["check", str(out_dir)])
+        self.assertEqual(check_rc, 75)
+
+    def test_compose_command_layers_scale_env_and_three_compose_files(self) -> None:
+        argv = run_scale.build_compose_base_argv(
+            repo_root=REPO_ROOT, compose_project="futureagi-scale-j1"
+        )
+        self.assertIn("--env-file", argv)
+        env_idx = argv.index("--env-file") + 1
+        self.assertTrue(argv[env_idx].endswith("e2e/stack/scale.env"))
+        files = [argv[i + 1] for i, tok in enumerate(argv) if tok == "-f"]
+        self.assertEqual(
+            [pathlib.Path(f).name for f in files],
+            [
+                "docker-compose.distributed.yml",
+                "docker-compose.e2e.yml",
+                "docker-compose.scale.yml",
+            ],
+        )
+
+    def test_docker_cpu_and_memory_pinning_on_locust_and_probe_argvs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            locust_argv = run_scale.build_locust_docker_argv(
+                container_name="proj-locust",
+                network="proj_default",
+                image="futureagi-scale-locust:latest",
+                journey="j1",
+                target_url="http://backend:8000",
+                gateway_url="http://agentcc-gateway:8080",
+                collector_url="http://fi-collector:4318",
+                run_dir=tmp_dir,
+                work_dir=tmp_dir,
+                seed=42,
+            )
+            self.assertIn("--cpuset-cpus=6", locust_argv)
+            self.assertIn("--cpus=1.0", locust_argv)
+            self.assertIn("proj_default", locust_argv)
+
+            probe_argv = run_scale.build_probe_docker_argv(
+                container_name="proj-probe",
+                network="proj_default",
+                image="futureagi-scale-probe:latest",
+                journey="j1",
+                frontend_url="http://frontend:3000",
+                run_dir=tmp_dir,
+                work_dir=tmp_dir,
+                duration_seconds=110,
+            )
+            self.assertIn("--cpuset-cpus=7", probe_argv)
+            self.assertIn("--cpus=1.0", probe_argv)
+            self.assertIn("--memory=2g", probe_argv)
+            self.assertIn("--shm-size=512m", probe_argv)
+            self.assertIn("proj_default", probe_argv)
+
+    def test_real_sigterm_handler_writes_interrupted_75_and_restores_handler(
+        self,
+    ) -> None:
+        import os
+        import signal
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            repo = self._make_fake_repo(tmp_dir / "repo")
+            out_dir = tmp_dir / "out"
+            calls: list[list[str]] = []
+            prev_term = signal.getsignal(signal.SIGTERM)
+
+            cfg = run_scale.RunnerConfig(
+                journey="j1",
+                head=SAMPLE_HEAD,
+                out_dir=out_dir,
+                run_id="j1-sigterm-test",
+                put_lock_file=tmp_dir / "missing-lock",
+                skip_probes=True,
+                repo_root=repo,
+            )
+
+            def fake_exec(argv: list[str], **_kw: Any) -> run_scale.CmdResult:
+                calls.append(list(argv))
+                cmd = list(argv)
+                if "up" in cmd and "--wait" in cmd:
+                    os.kill(os.getpid(), signal.SIGTERM)
+                return run_scale.CmdResult(0)
+
+            runner = run_scale.ScaleRunner(
+                cfg,
+                exec_fn=fake_exec,
+                sampler_factory=_StubSampler,
+                install_signals=True,
+            )
+            rc = runner.run()
+            self.assertEqual(rc, 75)
+            self.assertIs(signal.getsignal(signal.SIGTERM), prev_term)
+            run_doc = json.loads((out_dir / "run.json").read_text(encoding="utf-8"))
+            scale_inputs.validate_run(run_doc)
+            self.assertEqual(run_doc["outcome"], "interrupted")
+            self.assertEqual(run_doc["exit_code"], 75)
+            self.assertTrue(any("down" in c and "-v" in c for c in calls))
+
+    def test_preflight_gateway_secret_leak_refuses_and_tears_down(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            repo = self._make_fake_repo(tmp_dir / "repo")
+            out_dir = tmp_dir / "out"
+            calls: list[list[str]] = []
+            cfg = run_scale.RunnerConfig(
+                journey="j1",
+                head=SAMPLE_HEAD,
+                out_dir=out_dir,
+                put_lock_file=tmp_dir / "missing-lock",
+                skip_probes=True,
+                repo_root=repo,
+            )
+
+            def fake_exec(argv: list[str], **_kw: Any) -> run_scale.CmdResult:
+                calls.append(list(argv))
+                cmd = list(argv)
+                if "ps" in cmd and "-q" in cmd:
+                    return run_scale.CmdResult(0, f"cid-{cmd[-1]}\n")
+                if cmd[:2] == ["docker", "inspect"]:
+                    return run_scale.CmdResult(
+                        0, json.dumps(["AWS_SECRET_ACCESS_KEY=leaked"])
+                    )
+                return run_scale.CmdResult(0)
+
+            runner = run_scale.ScaleRunner(
+                cfg,
+                exec_fn=fake_exec,
+                sampler_factory=_StubSampler,
+                install_signals=False,
+            )
+            rc = runner.run()
+            self.assertEqual(rc, 3)
+            self.assertTrue(any("down" in c and "-v" in c for c in calls))
+            self.assertTrue((out_dir / "diagnostics" / "reason.txt").is_file())
+
+    def test_in_flight_without_timeout_still_captures_diagnostics_and_exits_0(
+        self,
+    ) -> None:
+        drain_payload = {
+            "schema": "scale-drain/1",
+            "journey": "j1",
+            "in_flight": 1,
+            "failed_count": 0,
+            "reaped_count": 0,
+            "total_terminal": 10,
+            "drain_seconds": 15.0,
+            "details": {"checks": [], "infra": [], "timed_out": False},
+        }
+        rc, calls, out_dir, run_doc = self._run_with_drain_behavior(
+            drain_rc=0, drain_payload=drain_payload
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(run_doc["outcome"], "completed")
+        self.assertTrue((out_dir / "diagnostics" / "compose-ps.txt").is_file())
+        self.assertTrue(any("down" in c and "-v" in c for c in calls))
+
+
+class TestEndToEndContractWithScaleCheck(unittest.TestCase):
+    def test_every_journey_generated_bundle_passes_scale_check_exit_0(self) -> None:
+        routes = json.loads(
+            (REPO_ROOT / "load" / "scale_probes" / "routes.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        for journey in common.JOURNEYS:
+            with tempfile.TemporaryDirectory() as tmp:
+                run_dir = pathlib.Path(tmp) / journey
+                run_dir.mkdir()
+                sched = common.PhaseSchedule(common.JOURNEY_SPECS[journey])
+                collector = common.MetricsCollector(
+                    journey,
+                    include_burst=sched.burst_seconds > 0,
+                    schedule=sched,
+                )
+                for phase in (
+                    ("hold", "burst") if sched.burst_seconds > 0 else ("hold",)
+                ):
+                    cls = (
+                        "read"
+                        if journey in ("j5", "smoke")
+                        else "span_ingest"
+                        if journey == "j6"
+                        else "write"
+                    )
+                    for i in range(25):
+                        collector.record_request(
+                            name=f"{journey}_primary",
+                            request_class=cls,
+                            elapsed_ms=40.0 + i,
+                            phase=phase,
+                        )
+                        if journey == "j6":
+                            collector.record_series(
+                                "gateway_overhead_ms", 50.0 + i, phase=phase
+                            )
+                        elif journey == "j7":
+                            collector.record_series(
+                                "relay_overhead_ms", 45.0 + i, phase=phase
+                            )
+                if journey == "j4":
+                    for i in range(25):
+                        collector.record_fairness("quiet", 100.0 + i)
+                        collector.record_fairness("normal", 130.0 + i)
+
+                collector.write_outputs(run_dir / "load.json")
+
+                cfg = drain_config.build_drain_config(
+                    journey,
+                    [SAMPLE_ORG_ID],
+                    pg_container="scale-pg",
+                    backend_container="scale-backend",
+                    kafka_container="scale-kafka",
+                )
+                cfg_path = pathlib.Path(tmp) / f"{journey}-drain-cfg.json"
+                cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+                drain_rc = scale_check.main(
+                    [
+                        "drain",
+                        "--journey",
+                        journey,
+                        "--config",
+                        str(cfg_path),
+                        "--out",
+                        str(run_dir / "drain.json"),
+                    ],
+                    runner=lambda argv: (
+                        "100\n" if "/* work.terminal." in " ".join(argv) else "0\n"
+                    ),
+                    opener=lambda _u: json.dumps({"count": 0}),
+                    clock=lambda: 12.5,
+                    sleep=lambda _s: None,
+                )
+                self.assertEqual(drain_rc, 0, journey)
+
+                tracker = resources.ResourceTracker(
+                    baseline_host_oom_kill=0,
+                    host_ram_total_bytes=32 * 1024**3,
+                )
+                tracker.record_sample(
+                    timestamp=1.0,
+                    containers=[
+                        resources.ContainerSample(
+                            name="backend", memory_peak_bytes=1024**3
+                        ),
+                        resources.ContainerSample(
+                            name="clickhouse",
+                            memory_peak_bytes=1024**3,
+                            memory_limit_bytes=3 * 1024**3,
+                        ),
+                    ],
+                    host_oom_kill=0,
+                    host_ram_used_bytes=10 * 1024**3,
+                    pg_total_connections=60,
+                    pg_active_plus_idle_in_tx=20,
+                    clickhouse_pool_wait_timeouts=0,
+                )
+                (run_dir / "resources.json").write_text(
+                    json.dumps(tracker.to_resources_dict()), encoding="utf-8"
+                )
+
+                route = (
+                    routes[journey].get("fallback_route") or routes[journey]["route"]
+                )
+                (run_dir / "probes.json").write_text(
+                    json.dumps(
+                        {
+                            "schema": "scale-probes/1",
+                            "journey": journey,
+                            "route": route,
+                            "probe_count": 25 if journey != "smoke" else 2,
+                            "main_content_p95_ms": 420.0,
+                            "first_click_p95_ms": 35.0,
+                            "page_errors": 0,
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+
+                (run_dir / "run.json").write_text(
+                    json.dumps(
+                        run_scale.build_run_json(
+                            journey=journey,
+                            run_id=f"{journey}-contract-001",
+                            head=SAMPLE_HEAD,
+                            implementation="python-django",
+                            version=SAMPLE_HEAD,
+                            outcome="completed",
+                            exit_code=0,
+                            intentional_failures=0,
+                            phases=sched.phases_metadata(),
+                        )
+                    ),
+                    encoding="utf-8",
+                )
+
+                check_rc = scale_check.main(
+                    [
+                        "check",
+                        str(run_dir),
+                        "--baseline-dir",
+                        str(pathlib.Path(tmp) / "empty-baselines"),
+                    ]
+                )
+                report = json.loads(
+                    (run_dir / "report.json").read_text(encoding="utf-8")
+                )
+                self.assertEqual(
+                    check_rc,
+                    0,
+                    f"{journey} failed gates: {[g for g in report['gates'] if g['status'] == 'fail']}",
+                )
+                self.assertEqual(report["verdict"], "PASS", journey)
+
+    def test_probe_mjs_output_validates_against_python_scale_inputs(self) -> None:
+        import subprocess
+
+        script = (
+            "import { buildProbesResult } from './load/scale_probes/probe.mjs';\n"
+            "console.log(JSON.stringify(buildProbesResult({\n"
+            "  journey: 'j1',\n"
+            "  route: '/dashboard/simulate/environments',\n"
+            "  mainContentMs: [120, 150, 210, 240, 290],\n"
+            "  firstClickMs: [18, 22, 29, 34, 41],\n"
+            "  pageErrors: 0,\n"
+            "})));\n"
+        )
+        proc = subprocess.run(
+            ["node", "--input-type=module", "-e", script],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        probes_doc = json.loads(proc.stdout)
+        scale_inputs.validate_probes(probes_doc)
+        self.assertEqual(probes_doc["schema"], "scale-probes/1")
+        self.assertEqual(probes_doc["probe_count"], 5)
+
+
+if __name__ == "__main__":
+    unittest.main()

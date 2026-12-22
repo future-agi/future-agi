@@ -1,0 +1,565 @@
+"""2-second container, cgroup, host, Postgres, ClickHouse, and CPU resource sampler.
+
+Emits ``scale-resources/1`` JSON validated by ``load/scale_check/scale_inputs.py``.
+"""
+
+from __future__ import annotations
+
+import json
+import pathlib
+import re
+import subprocess
+import threading
+import time
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+RESOURCES_SCHEMA = "scale-resources/1"
+DEFAULT_STACK_CORES = (0, 1, 2, 3, 4, 5)
+DEFAULT_CLICKHOUSE_LIMIT_BYTES = 3 * 1024**3
+DEFAULT_HOST_RAM_BYTES = 32 * 1024**3
+
+_PG_STAT_QUERY = (
+    "SELECT COUNT(*), "
+    "COUNT(*) FILTER (WHERE state IN ('active', 'idle in transaction', 'idle in transaction (aborted)')) "
+    "FROM pg_stat_activity;"
+)
+_POOL_WAIT_RE = re.compile(r"query_wait_timeout|pool_wait_timeout", re.IGNORECASE)
+
+
+def parse_vmstat_oom_kill(text: str) -> int:
+    """Parse ``oom_kill`` counter from ``/proc/vmstat`` text (0 if absent)."""
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0] == "oom_kill":
+            try:
+                return max(0, int(parts[1]))
+            except ValueError:
+                return 0
+    return 0
+
+
+def parse_meminfo(text: str) -> tuple[int, int]:
+    """Return ``(ram_total_bytes, ram_used_bytes)`` from ``/proc/meminfo`` text."""
+    values_kb: dict[str, int] = {}
+    for line in text.splitlines():
+        if ":" not in line:
+            continue
+        key, rest = line.split(":", 1)
+        fields = rest.strip().split()
+        if not fields:
+            continue
+        try:
+            values_kb[key.strip()] = int(fields[0])
+        except ValueError:
+            continue
+    total_kb = values_kb.get("MemTotal", 0)
+    if total_kb <= 0:
+        return 0, 0
+    if "MemAvailable" in values_kb:
+        avail_kb = values_kb["MemAvailable"]
+    else:
+        avail_kb = (
+            values_kb.get("MemFree", 0)
+            + values_kb.get("Buffers", 0)
+            + values_kb.get("Cached", 0)
+        )
+    used_kb = max(0, total_kb - min(total_kb, avail_kb))
+    return total_kb * 1024, used_kb * 1024
+
+
+def parse_cgroup_memory_events(text: str) -> int:
+    """Parse ``oom_kill`` count from cgroup v2 ``memory.events``."""
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0] == "oom_kill":
+            try:
+                return max(0, int(parts[1]))
+            except ValueError:
+                return 0
+    return 0
+
+
+def parse_cgroup_memory_bytes(text: str) -> int:
+    """Parse byte count from cgroup v2 ``memory.peak`` or ``memory.current``."""
+    cleaned = text.strip()
+    if not cleaned or cleaned == "max":
+        return 0
+    try:
+        return max(0, int(cleaned))
+    except ValueError:
+        return 0
+
+
+def parse_proc_stat_cpus(
+    text: str, cores: Sequence[int] = DEFAULT_STACK_CORES
+) -> dict[int, tuple[int, int]]:
+    """Parse per-core ``(total_jiffies, busy_jiffies)`` from ``/proc/stat``."""
+    wanted = {int(c) for c in cores}
+    out: dict[int, tuple[int, int]] = {}
+    for line in text.splitlines():
+        parts = line.split()
+        if not parts or not parts[0].startswith("cpu") or parts[0] == "cpu":
+            continue
+        suffix = parts[0][3:]
+        if not suffix.isdigit():
+            continue
+        cpu_idx = int(suffix)
+        if cpu_idx not in wanted:
+            continue
+        try:
+            nums = [int(x) for x in parts[1:]]
+        except ValueError:
+            continue
+        if len(nums) < 4:
+            continue
+        idle = nums[3] + (nums[4] if len(nums) > 4 else 0)
+        total = sum(nums)
+        busy = max(0, total - idle)
+        out[cpu_idx] = (total, busy)
+    return out
+
+
+def compute_stack_cores_utilization_pct(
+    prev: Mapping[int, tuple[int, int]],
+    curr: Mapping[int, tuple[int, int]],
+) -> float | None:
+    """Compute average utilization % across monitored stack cores between two snapshots."""
+    shared = sorted(set(prev) & set(curr))
+    if not shared:
+        return None
+    total_delta = 0
+    busy_delta = 0
+    for cpu in shared:
+        dt = curr[cpu][0] - prev[cpu][0]
+        db = curr[cpu][1] - prev[cpu][1]
+        if dt > 0:
+            total_delta += dt
+            busy_delta += max(0, min(db, dt))
+    if total_delta <= 0:
+        return None
+    return 100.0 * busy_delta / total_delta
+
+
+def parse_pg_stat_activity(text: str) -> tuple[int, int]:
+    """Parse ``total,active_plus_idle_in_tx`` output from psql ``-At -F,``."""
+    cleaned = text.strip()
+    if not cleaned:
+        return 0, 0
+    line = cleaned.splitlines()[-1].strip()
+    parts = [p.strip() for p in line.split(",")]
+    if len(parts) != 2:
+        return 0, 0
+    try:
+        return max(0, int(parts[0])), max(0, int(parts[1]))
+    except ValueError:
+        return 0, 0
+
+
+def parse_docker_inspect_containers(json_text: str) -> list[dict[str, Any]]:
+    """Extract container status, restart, OOM, PID, and memory limit fields from ``docker inspect``."""
+    raw = json.loads(json_text)
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, Mapping):
+            continue
+        labels = (item.get("Config") or {}).get("Labels") or {}
+        service_name = labels.get("com.docker.compose.service")
+        raw_name = str(item.get("Name") or "").lstrip("/")
+        name = str(service_name or raw_name or item.get("Id", "")[:12])
+        state = item.get("State") or {}
+        host_cfg = item.get("HostConfig") or {}
+        out.append(
+            {
+                "id": str(item.get("Id") or ""),
+                "name": name,
+                "oom_killed": bool(state.get("OOMKilled", False)),
+                "restart_count": max(0, int(item.get("RestartCount", 0) or 0)),
+                "pid": max(0, int(state.get("Pid", 0) or 0)),
+                "memory_limit_bytes": max(0, int(host_cfg.get("Memory", 0) or 0)),
+            }
+        )
+    return out
+
+
+def count_pool_wait_timeouts(log_text: str) -> int:
+    """Count ClickHouse / PgBouncer pool wait timeout occurrences in log text."""
+    return len(_POOL_WAIT_RE.findall(log_text or ""))
+
+
+def cgroup_dir_for_pid(
+    pid: int, proc_root: pathlib.Path = pathlib.Path("/proc")
+) -> pathlib.Path | None:
+    """Resolve cgroup v2 directory path for a container PID."""
+    if pid <= 0:
+        return None
+    cgroup_file = proc_root / str(pid) / "cgroup"
+    try:
+        content = cgroup_file.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in content.splitlines():
+        parts = line.split(":", 2)
+        if len(parts) == 3 and parts[0] == "0":
+            rel = parts[2].strip().lstrip("/")
+            return pathlib.Path("/sys/fs/cgroup") / rel
+    return None
+
+
+@dataclass
+class ContainerSample:
+    name: str
+    oom_killed: bool = False
+    restart_count: int = 0
+    cgroup_oom_kill: int = 0
+    memory_peak_bytes: int = 0
+    memory_limit_bytes: int = 0
+
+
+class ResourceTracker:
+    """Accumulates 2-second samples into a single ``scale-resources/1`` snapshot."""
+
+    def __init__(
+        self,
+        *,
+        baseline_host_oom_kill: int = 0,
+        host_ram_total_bytes: int = DEFAULT_HOST_RAM_BYTES,
+        clickhouse_limit_bytes: int = DEFAULT_CLICKHOUSE_LIMIT_BYTES,
+        pin_threshold_pct: float = 95.0,
+    ) -> None:
+        self._lock = threading.Lock()
+        self.baseline_host_oom_kill = max(0, int(baseline_host_oom_kill))
+        self.latest_host_oom_kill = self.baseline_host_oom_kill
+        self.host_ram_total_bytes = max(1, int(host_ram_total_bytes))
+        self.host_ram_peak_bytes = 0
+        self.pg_total_peak = 0
+        self.pg_active_peak = 0
+        self.ch_memory_peak_bytes = 0
+        self.ch_memory_limit_bytes = max(1, int(clickhouse_limit_bytes))
+        self.ch_pool_wait_timeouts = 0
+        self.pin_threshold_pct = float(pin_threshold_pct)
+        self._containers: dict[str, dict[str, Any]] = {}
+        self._prev_cpu: dict[int, tuple[int, int]] | None = None
+        self._prev_cpu_ts: float | None = None
+        self._current_pin_streak: float = 0.0
+        self.max_pin_streak_seconds: float = 0.0
+        self._in_hold = False
+
+    def set_in_hold(self, active: bool) -> None:
+        with self._lock:
+            if not active:
+                self._current_pin_streak = 0.0
+            self._in_hold = bool(active)
+
+    def record_sample(
+        self,
+        *,
+        timestamp: float,
+        containers: Sequence[ContainerSample] = (),
+        host_oom_kill: int | None = None,
+        host_ram_total_bytes: int | None = None,
+        host_ram_used_bytes: int | None = None,
+        pg_total_connections: int | None = None,
+        pg_active_plus_idle_in_tx: int | None = None,
+        clickhouse_pool_wait_timeouts: int | None = None,
+        cpu_jiffies: Mapping[int, tuple[int, int]] | None = None,
+        in_hold: bool | None = None,
+    ) -> None:
+        with self._lock:
+            hold_active = self._in_hold if in_hold is None else bool(in_hold)
+            for item in containers:
+                entry = self._containers.get(item.name)
+                if entry is None:
+                    entry = {
+                        "name": item.name,
+                        "oom_killed": False,
+                        "restart_count": 0,
+                        "cgroup_oom_kill": 0,
+                        "memory_peak_bytes": 0,
+                    }
+                    self._containers[item.name] = entry
+                entry["oom_killed"] = bool(entry["oom_killed"] or item.oom_killed)
+                entry["restart_count"] = max(
+                    entry["restart_count"], max(0, int(item.restart_count))
+                )
+                entry["cgroup_oom_kill"] = max(
+                    entry["cgroup_oom_kill"], max(0, int(item.cgroup_oom_kill))
+                )
+                entry["memory_peak_bytes"] = max(
+                    entry["memory_peak_bytes"], max(0, int(item.memory_peak_bytes))
+                )
+                if item.name == "clickhouse":
+                    self.ch_memory_peak_bytes = max(
+                        self.ch_memory_peak_bytes, entry["memory_peak_bytes"]
+                    )
+                    if item.memory_limit_bytes > 0:
+                        self.ch_memory_limit_bytes = int(item.memory_limit_bytes)
+
+            if host_oom_kill is not None:
+                self.latest_host_oom_kill = max(
+                    self.latest_host_oom_kill, int(host_oom_kill)
+                )
+            if host_ram_total_bytes is not None and host_ram_total_bytes > 0:
+                self.host_ram_total_bytes = int(host_ram_total_bytes)
+            if host_ram_used_bytes is not None:
+                self.host_ram_peak_bytes = max(
+                    self.host_ram_peak_bytes, max(0, int(host_ram_used_bytes))
+                )
+            if pg_total_connections is not None:
+                self.pg_total_peak = max(
+                    self.pg_total_peak, max(0, int(pg_total_connections))
+                )
+            if pg_active_plus_idle_in_tx is not None:
+                self.pg_active_peak = max(
+                    self.pg_active_peak, max(0, int(pg_active_plus_idle_in_tx))
+                )
+            if clickhouse_pool_wait_timeouts is not None:
+                self.ch_pool_wait_timeouts = max(
+                    self.ch_pool_wait_timeouts,
+                    max(0, int(clickhouse_pool_wait_timeouts)),
+                )
+
+            if cpu_jiffies is not None:
+                if self._prev_cpu is not None and self._prev_cpu_ts is not None:
+                    dt = max(0.0, float(timestamp) - self._prev_cpu_ts)
+                    util = compute_stack_cores_utilization_pct(
+                        self._prev_cpu, cpu_jiffies
+                    )
+                    if (
+                        hold_active
+                        and util is not None
+                        and util >= self.pin_threshold_pct
+                    ):
+                        self._current_pin_streak += dt
+                        self.max_pin_streak_seconds = max(
+                            self.max_pin_streak_seconds, self._current_pin_streak
+                        )
+                    else:
+                        self._current_pin_streak = 0.0
+                self._prev_cpu = dict(cpu_jiffies)
+                self._prev_cpu_ts = float(timestamp)
+
+    def to_resources_dict(self) -> dict[str, Any]:
+        with self._lock:
+            containers = [
+                dict(self._containers[name]) for name in sorted(self._containers)
+            ]
+            oom_delta = max(0, self.latest_host_oom_kill - self.baseline_host_oom_kill)
+            return {
+                "schema": RESOURCES_SCHEMA,
+                "containers": containers,
+                "host": {
+                    "oom_kill_delta": oom_delta,
+                    "ram_peak_bytes": int(self.host_ram_peak_bytes),
+                    "ram_total_bytes": int(self.host_ram_total_bytes),
+                },
+                "postgres": {
+                    "total_connections_peak": int(self.pg_total_peak),
+                    "active_plus_idle_in_tx_peak": int(self.pg_active_peak),
+                },
+                "clickhouse": {
+                    "memory_peak_bytes": int(self.ch_memory_peak_bytes),
+                    "memory_limit_bytes": int(self.ch_memory_limit_bytes),
+                    "pool_wait_timeouts": int(self.ch_pool_wait_timeouts),
+                },
+                "stack_cores": {
+                    "max_seconds_at_or_above_95_pct_during_hold": round(
+                        self.max_pin_streak_seconds, 3
+                    )
+                },
+            }
+
+
+def _default_run_cmd(argv: Sequence[str], timeout: float = 10.0) -> tuple[int, str]:
+    try:
+        proc = subprocess.run(
+            list(argv),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        return proc.returncode, proc.stdout
+    except (OSError, subprocess.SubprocessError):
+        return 1, ""
+
+
+def _read_text_optional(path: pathlib.Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+class ResourceSampler:
+    """Background 2-second sampler driving ``ResourceTracker`` on a live host."""
+
+    def __init__(
+        self,
+        *,
+        compose_project: str,
+        pg_container: str,
+        pg_user: str = "futureagi",
+        pg_db: str = "futureagi",
+        backend_container: str | None = None,
+        interval_seconds: float = 2.0,
+        runner: Callable[[Sequence[str], float], tuple[int, str]] | None = None,
+        proc_root: pathlib.Path = pathlib.Path("/proc"),
+        clock: Callable[[], float] | None = None,
+    ) -> None:
+        self.compose_project = compose_project
+        self.pg_container = pg_container
+        self.pg_user = pg_user
+        self.pg_db = pg_db
+        self.backend_container = backend_container
+        self.interval_seconds = max(0.2, float(interval_seconds))
+        self._run = runner or _default_run_cmd
+        self._proc_root = proc_root
+        self._clock = clock or time.monotonic
+
+        baseline_oom = parse_vmstat_oom_kill(
+            _read_text_optional(self._proc_root / "vmstat")
+        )
+        ram_total, _ = parse_meminfo(_read_text_optional(self._proc_root / "meminfo"))
+        self.tracker = ResourceTracker(
+            baseline_host_oom_kill=baseline_oom,
+            host_ram_total_bytes=ram_total or DEFAULT_HOST_RAM_BYTES,
+        )
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def set_in_hold(self, active: bool) -> None:
+        self.tracker.set_in_hold(active)
+
+    def _sample_containers(self) -> list[ContainerSample]:
+        rc, ids_out = self._run(
+            [
+                "docker",
+                "ps",
+                "-a",
+                "--filter",
+                f"label=com.docker.compose.project={self.compose_project}",
+                "-q",
+            ],
+            10.0,
+        )
+        if rc != 0:
+            return []
+        ids = [line.strip() for line in ids_out.splitlines() if line.strip()]
+        if not ids:
+            return []
+        rc, inspect_out = self._run(["docker", "inspect", *ids], 15.0)
+        if rc != 0 or not inspect_out.strip():
+            return []
+        try:
+            inspected = parse_docker_inspect_containers(inspect_out)
+        except ValueError:
+            return []
+        samples: list[ContainerSample] = []
+        for item in inspected:
+            cg_dir = cgroup_dir_for_pid(item["pid"], proc_root=self._proc_root)
+            cg_oom = 0
+            mem_peak = 0
+            if cg_dir is not None:
+                cg_oom = parse_cgroup_memory_events(
+                    _read_text_optional(cg_dir / "memory.events")
+                )
+                mem_peak = parse_cgroup_memory_bytes(
+                    _read_text_optional(cg_dir / "memory.peak")
+                ) or parse_cgroup_memory_bytes(
+                    _read_text_optional(cg_dir / "memory.current")
+                )
+            samples.append(
+                ContainerSample(
+                    name=item["name"],
+                    oom_killed=item["oom_killed"],
+                    restart_count=item["restart_count"],
+                    cgroup_oom_kill=cg_oom,
+                    memory_peak_bytes=mem_peak,
+                    memory_limit_bytes=item["memory_limit_bytes"],
+                )
+            )
+        return samples
+
+    def sample_once(self) -> None:
+        containers = self._sample_containers()
+        vmstat_text = _read_text_optional(self._proc_root / "vmstat")
+        meminfo_text = _read_text_optional(self._proc_root / "meminfo")
+        stat_text = _read_text_optional(self._proc_root / "stat")
+
+        host_oom = parse_vmstat_oom_kill(vmstat_text) if vmstat_text else None
+        ram_total, ram_used = (
+            parse_meminfo(meminfo_text) if meminfo_text else (None, None)
+        )
+        cpu_jiffies = parse_proc_stat_cpus(stat_text) if stat_text else None
+
+        pg_total: int | None = None
+        pg_active: int | None = None
+        if self.pg_container:
+            rc, pg_out = self._run(
+                [
+                    "docker",
+                    "exec",
+                    self.pg_container,
+                    "psql",
+                    "-U",
+                    self.pg_user,
+                    "-d",
+                    self.pg_db,
+                    "-X",
+                    "-At",
+                    "-F,",
+                    "-c",
+                    _PG_STAT_QUERY,
+                ],
+                10.0,
+            )
+            if rc == 0:
+                pg_total, pg_active = parse_pg_stat_activity(pg_out)
+
+        pool_waits: int | None = None
+        if self.backend_container:
+            rc, logs_out = self._run(
+                ["docker", "logs", "--tail", "500", self.backend_container],
+                10.0,
+            )
+            if rc == 0:
+                pool_waits = count_pool_wait_timeouts(logs_out)
+
+        self.tracker.record_sample(
+            timestamp=self._clock(),
+            containers=containers,
+            host_oom_kill=host_oom,
+            host_ram_total_bytes=ram_total,
+            host_ram_used_bytes=ram_used,
+            pg_total_connections=pg_total,
+            pg_active_plus_idle_in_tx=pg_active,
+            clickhouse_pool_wait_timeouts=pool_waits,
+            cpu_jiffies=cpu_jiffies,
+        )
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+        self._stop_event.clear()
+
+        def _loop() -> None:
+            while not self._stop_event.is_set():
+                self.sample_once()
+                self._stop_event.wait(self.interval_seconds)
+
+        self._thread = threading.Thread(
+            target=_loop, name="scale-resources", daemon=True
+        )
+        self._thread.start()
+
+    def stop(self) -> dict[str, Any]:
+        self._stop_event.set()
+        if self._thread is not None:
+            self._thread.join(timeout=15.0)
+            self._thread = None
+        self.sample_once()
+        return self.tracker.to_resources_dict()
