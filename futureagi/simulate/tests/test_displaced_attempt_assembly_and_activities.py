@@ -51,6 +51,7 @@ def _make_job_and_attempt(user, workspace, settings, *, key: str):
     attempt = register_attempt(
         job.pk, endpoint_base_url=BASE_URL, provider_ref=f"sbx-{key}"
     ).attempt
+    job.refresh_from_db()
     return job, attempt
 
 
@@ -64,7 +65,11 @@ def _make_pending_bundle(job: HostedHarnessJob) -> HarnessAssembledBundle:
     agent_ver = AgentVersion.no_workspace_objects.create(
         agent_definition=agent_def,
         organization=job.organization,
+        workspace=job.workspace,
         version_number=1,
+        version_name="v1",
+        configuration_snapshot={},
+        commit_message="test",
         description="v1",
     )
     env_ver = HarnessEnvironmentVersion.no_workspace_objects.create(
