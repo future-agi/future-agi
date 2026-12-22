@@ -226,8 +226,8 @@ class AgentccGuardrailFeedbackViewSet(
         return self.update(request, *args, **kwargs)
 
     def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
         try:
-            instance = self.get_object()
             denied = self._check_reviewer_owner(instance, request.user, "delete")
             if denied is not None:
                 return denied
