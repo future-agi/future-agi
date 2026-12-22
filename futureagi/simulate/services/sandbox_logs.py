@@ -833,6 +833,11 @@ def _iso(dt: datetime | None) -> str | None:
     return dt.isoformat() if dt is not None else None
 
 
+def _before(value: Any, moment: datetime | None) -> bool:
+    parsed = _parse_dt(value)
+    return moment is not None and parsed is not None and parsed < moment
+
+
 def _duration_ms_between(start: datetime | None, end: datetime | None) -> int | None:
     if start is None or end is None:
         return None
@@ -3489,6 +3494,12 @@ def build_version_preflight_sandbox_logs(
     meta = _ephemeral_meta(report)
     Status = HarnessAgentVersionRuntime.PreflightStatus
     live = runtime.preflight_status == Status.PENDING
+    attempt_started = _parse_dt(runtime.check_started_at) if live else None
+    if _before(
+        meta.get("started_at") or meta.get("captured_at") or meta.get("finished_at"),
+        attempt_started,
+    ):
+        meta = {}
     if (
         runtime.preflight_status == Status.PENDING
         and not meta
@@ -3534,8 +3545,10 @@ def build_version_preflight_sandbox_logs(
     finished_at = (
         _parse_dt((diagnostics or {}).get("finished_at"))
         or _parse_dt(meta.get("finished_at"))
-        or _parse_dt(runtime.preflighted_at)
+        or (None if live else _parse_dt(runtime.preflighted_at))
     )
+    if _before(finished_at, attempt_started):
+        finished_at = None
     cleaned_at = _parse_dt((diagnostics or {}).get("cleaned_at")) or _parse_dt(
         meta.get("cleaned_at")
     )
@@ -3569,8 +3582,12 @@ def build_version_preflight_sandbox_logs(
             if isinstance(report.get("reading"), Mapping)
             else None
         )
+        if live and reading is not None and reading.get("status") == "failed":
+            reading = None
         checks = (
-            report.get("checks") if isinstance(report.get("checks"), list) else None
+            report.get("checks")
+            if not live and isinstance(report.get("checks"), list)
+            else None
         )
         source_scan = (
             report.get("source_scan")
@@ -3700,7 +3717,7 @@ def build_version_preflight_sandbox_logs(
                             abs_dt=finished_at,
                         )
                     )
-            if report.get("message") and not reading:
+            if report.get("message") and not reading and not live:
                 ts, ts_ms = _format_ts(finished_at, started_at)
                 read_entries.append(
                     _make_entry(
