@@ -3384,6 +3384,12 @@ class LegacyEvalTemplatesRequestSerializer(serializers.Serializer):
 
 class HuggingFaceDatasetConfigRequestSerializer(serializers.Serializer):
     dataset_path = serializers.CharField()
+    revision = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=200,
+        help_text="Hub branch, tag or commit to read; send the resolved commit.",
+    )
 
 
 class HuggingFaceDatasetListRequestSerializer(serializers.Serializer):
@@ -3402,6 +3408,12 @@ class HuggingFaceDatasetCreateRequestSerializer(serializers.Serializer):
     huggingface_dataset_name = serializers.CharField()
     huggingface_dataset_config = serializers.CharField(required=False, allow_blank=True)
     huggingface_dataset_split = serializers.CharField()
+    revision = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=200,
+        help_text="Hub branch, tag or commit to read; send the resolved commit.",
+    )
 
 
 class HuggingFaceAddRowsRequestSerializer(serializers.Serializer):
@@ -3409,6 +3421,12 @@ class HuggingFaceAddRowsRequestSerializer(serializers.Serializer):
     huggingface_dataset_name = serializers.CharField()
     huggingface_dataset_config = serializers.CharField()
     huggingface_dataset_split = serializers.CharField()
+    revision = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=200,
+        help_text="Hub branch, tag or commit to read; send the resolved commit.",
+    )
 
 
 class CompareDatasetStatsRequestSerializer(serializers.Serializer):

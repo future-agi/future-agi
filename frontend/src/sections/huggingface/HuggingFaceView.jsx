@@ -44,6 +44,7 @@ import {
   GraphMLTasks,
 } from "src/utils/constant";
 import HuggingFaceDetailDrawer from "./HuggingFaceDetailDrawer";
+import { hfRequestFields } from "./hfLaunchModel";
 import CustomRowCountSlider from "src/components/custom-slider/CustomRowCountSlider";
 import PaginationBox from "src/components/custom-pagination/PaginationBox";
 import { SortIcon } from "src/components/custom-components/FilterChip";
@@ -395,15 +396,19 @@ const HuggingFaceView = () => {
         [PropertyName.addSelectedRows]: data?.num_rows,
       });
 
+      // Import the commit the subset and split options were read from.
+      const revisionFields = hfRequestFields(loadedDataset?.data?.result);
       if (location.state) {
         createHuggingRow({
           ...data,
+          ...revisionFields,
           huggingface_dataset_name:
             huggingFaceDetail?.data?.result?.dataset?.id,
         });
       } else {
         createHuggingFaceDataset({
           ...data,
+          ...revisionFields,
           num_rows: data?.num_rows,
           huggingface_dataset_name:
             huggingFaceDetail?.data?.result?.dataset?.id,
