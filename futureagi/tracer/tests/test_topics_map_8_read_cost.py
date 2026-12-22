@@ -698,16 +698,20 @@ def test_a_build_kept_only_while_fresh_lapses_with_its_stamp():
     assert cache.get("a-build") is None
 
 
-# ─── Count scoping: the dots are the counted units ───────────────────────────
-def test_dots_are_drawn_from_the_units_the_counts_count(live_project, no_map_lobes):
+# ─── Count scoping: the dots and links are of the counted units ──────────────
+def test_dots_and_links_are_of_the_units_the_counts_count(live_project, no_map_lobes):
     from tracer.models.topics import TopicSessionFact
 
     refunds = topic(live_project, "Refund status")
+    looked = topic(live_project, "Looked up the order", lens="did")
+    handed = topic(live_project, "Handed to a person", lens="did")
     maps.layout(live_project, "want")
     made = maps.group(live_project, "want", refunds, 8, prefix="r")
     # Live assignments whose facts the counts don't count: one deleted, one
     # started before the window.
     gone, moved = made[0], made[1]
+    for f in made:
+        maps.assign(live_project, "did", f, handed if f in (gone, moved) else looked)
     TopicSessionFact._base_manager.filter(id=gone.id).update(deleted=True)
     TopicSessionFact._base_manager.filter(id=moved.id).update(
         started_at=NOW - timedelta(days=20)
@@ -723,6 +727,14 @@ def test_dots_are_drawn_from_the_units_the_counts_count(live_project, no_map_lob
     }
     assert cluster["size"] == 6
     assert drawn == {f.unit_id for f in made[2:]}
+    assert [(link["cluster_id"], link["share"]) for link in cluster["links"]] == [
+        (str(looked.id), 1.0)
+    ]
+    window = (THIS_START, NOW)
+    assert map_read._pair_counts(live_project, "want", window, ("did",)) == [
+        [str(refunds.id), None, "did", str(looked.id), 6],
+        [str(refunds.id), None, None, None, 6],
+    ]
 
 
 # ─── A topic page of another kind: its parts from the build's counts ─────────

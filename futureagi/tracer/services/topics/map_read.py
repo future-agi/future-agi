@@ -2987,18 +2987,24 @@ def _pair_counts(project, lens: str, window, paired_lenses) -> list[list]:
     row with no paired lens holds the units of that topic and subtopic in
     all, paired or not; ids are None for no topic.
 
-    One grouped statement: the grouping's assignments of the week joined on
-    the unit's fact to the paired groupings' of the same week (a unit's
-    assignments all carry its fact's start), every side read from the
-    covering index alone (``topic_asg_window_cover_idx``), never the facts
-    or the assignments' rows; a unit holds at most one live assignment per
-    grouping. Where it falls short counts only units with a shortfall."""
+    One grouped statement: the grouping's assignments of the week, of the
+    units the week counts count (a live fact started in it,
+    ``store.with_fact_scope``), joined on the unit's fact to the paired
+    groupings' of the same week (a unit's assignments all carry its fact's
+    start). Every side is read from an index alone (the assignments'
+    ``topic_asg_window_cover_idx``, the facts' narrow window index), never
+    the rows; a unit holds at most one live assignment per grouping. Where
+    it falls short counts only units with a shortfall."""
     from django.db import connections
 
     from tracer.models.topics import TopicAssignment
     from tracer.services.topics import store
 
-    own = store.assignments(project, lens, window=window, include_other=True)
+    own = store.with_fact_scope(
+        store.assignments(project, lens, window=window, include_other=True),
+        project,
+        window,
+    )
     if lens == "short":
         own = own.filter(topic_id__isnull=False)
     own = own.order_by().values(
