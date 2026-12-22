@@ -274,3 +274,16 @@ func TestReserveHoldLoneCallNeedsAnUnspentLimit(t *testing.T) {
 		t.Fatal("admitted a call on a spent limit")
 	}
 }
+
+// A hold whose release never arrived, because its replica stopped, frees the
+// budget when its time runs out.
+func TestReserveHoldLeftBehindExpires(t *testing.T) {
+	r := newRollingBudget(t)
+	if !r.newReserve("left", 1, 50*time.Millisecond, true) || r.newReserve("next", 0.5, time.Minute, true) {
+		t.Fatal("want the whole limit held and the next call refused")
+	}
+	time.Sleep(60 * time.Millisecond)
+	if !r.newReserve("later", 0.5, time.Minute, true) {
+		t.Fatal("the hold outlived its time")
+	}
+}
