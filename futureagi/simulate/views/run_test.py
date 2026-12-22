@@ -3519,6 +3519,14 @@ class TestExecutionDetailView(APIView):
             all_eval_configs_map = {
                 str(config.id): config for config in all_eval_configs
             }
+            # A soft-deleted template still backs this run's column, and an
+            # Admin/Owner on a non-default workspace still reads the
+            # organization's legacy no-workspace templates; other workspaces'
+            # and organizations' templates stay hidden.
+            has_global_access = bool(
+                hasattr(request.user, "has_global_workspace_access")
+                and request.user.has_global_workspace_access(user_organization)
+            )
             visible_template_ids = visible_eval_template_ids(
                 [
                     config.eval_template_id
@@ -3527,9 +3535,9 @@ class TestExecutionDetailView(APIView):
                 ],
                 user_organization.id,
                 getattr(request, "workspace", None),
-                has_global_workspace_access=bool(
-                    getattr(request, "has_global_workspace_access", False)
-                ),
+                has_global_workspace_access=has_global_access,
+                include_deleted=True,
+                include_legacy_org_level=True,
             )
             # The live-only view. The list builds a fresh column order; the map
             # is only what grouping is handed, an argument it accepts and never
