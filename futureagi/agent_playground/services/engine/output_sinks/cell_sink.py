@@ -38,34 +38,47 @@ _STATUS_MAP = {
 }
 
 
-def _check_target_in_run_org(
-    graph_execution_id: UUID | None, dataset_id: Any, column_id: Any, row_id: Any
-) -> None:
-    """Raise ValueError unless dataset, column and row belong to the run's org."""
-    # Import here to avoid circular imports at module load time
+def _resolve_target_in_run_scope(
+    graph_execution_id: UUID | None,
+    config: dict[str, Any],
+    *,
+    using: str,
+) -> tuple[dict[str, UUID], Any]:
+    """Lock and verify dataset, column and row belong to the run's graph scope."""
     from agent_playground.models import GraphExecution
-    from model_hub.models.develop_dataset import Column, Dataset, Row
-
-    organization_id = (
-        GraphExecution.no_workspace_objects.filter(id=graph_execution_id)
-        .values_list("graph_version__graph__organization_id", flat=True)
-        .first()
-        if graph_execution_id
-        else None
+    from agent_playground.services.engine.output_sinks.scope import (
+        SinkScopeError,
+        resolve_cell_destination,
     )
-    if (
-        organization_id is None
-        or not Dataset.no_workspace_objects.filter(
-            id=dataset_id, organization_id=organization_id
-        ).exists()
-        or not Column.no_workspace_objects.filter(
-            id=column_id, dataset__organization_id=organization_id
-        ).exists()
-        or not Row.no_workspace_objects.filter(
-            id=row_id, dataset__organization_id=organization_id
-        ).exists()
-    ):
+
+    if not graph_execution_id:
         raise ValueError("CellOutputSink target is outside the run's organization")
+
+    execution = (
+        GraphExecution.no_workspace_objects.using(using)
+        .select_related("graph_version__graph")
+        .filter(
+            id=graph_execution_id,
+            graph_version__deleted=False,
+            graph_version__graph__deleted=False,
+        )
+        .first()
+    )
+    if execution is None:
+        raise ValueError("CellOutputSink target is outside the run's organization")
+
+    graph = execution.graph_version.graph
+    try:
+        ids = resolve_cell_destination(
+            config,
+            graph.organization_id,
+            graph.workspace_id,
+            using=using,
+            lock=True,
+        )
+    except SinkScopeError as exc:
+        raise ValueError(str(exc)) from exc
+    return ids, graph
 
 
 class CellOutputSink(BaseOutputSink):
@@ -88,79 +101,108 @@ class CellOutputSink(BaseOutputSink):
 
     def store(self, context: OutputSinkContext) -> None:
         # Import here to avoid circular imports at module load time
+        from django.db import router, transaction
+
         from model_hub.models.develop_dataset import Cell
 
-        dataset_id = context.config["dataset_id"]
-        column_id = context.config["column_id"]
-        row_id = context.config["row_id"]
-        output_key = context.config.get("output_key")
+        using = router.db_for_write(Cell)
+        with transaction.atomic(using=using):
+            ids, graph = _resolve_target_in_run_scope(
+                context.graph_execution_id, context.config, using=using
+            )
+            dataset_id = ids["dataset_id"]
+            column_id = ids["column_id"]
+            row_id = ids["row_id"]
+            output_key = context.config.get("output_key")
 
-        _check_target_in_run_org(
-            context.graph_execution_id, dataset_id, column_id, row_id
-        )
+            # Guard: don't overwrite cleanup state if experiment was cancelled
+            # while the graph execution activity's thread was in-flight, and
+            # verify the referenced experiment belongs to the graph's scope.
+            experiment_id = context.config.get("experiment_id")
+            if experiment_id:
+                import uuid as _uuid
 
-        # Guard: don't overwrite cleanup state if experiment was cancelled
-        # while the graph execution activity's thread was in-flight.
-        experiment_id = context.config.get("experiment_id")
-        if experiment_id:
-            import uuid as _uuid
+                from model_hub.models.experiments import ExperimentsTable
+                from model_hub.services.experiment_utils import is_experiment_cancelled
 
-            from model_hub.services.experiment_utils import is_experiment_cancelled
-
-            if is_experiment_cancelled(_uuid.UUID(str(experiment_id))):
-                logger.info(
-                    "cell_output_sink_skipped_cancelled",
-                    dataset_id=dataset_id,
-                    column_id=column_id,
-                    row_id=row_id,
+                exp_uuid = _uuid.UUID(str(experiment_id))
+                in_scope = (
+                    ExperimentsTable.no_workspace_objects.using(using)
+                    .filter(
+                        pk=exp_uuid,
+                        dataset__organization_id=graph.organization_id,
+                        dataset__workspace_id=graph.workspace_id,
+                        dataset__deleted=False,
+                    )
+                    .exists()
                 )
-                return
+                if not in_scope:
+                    raise ValueError("Experiment is outside the graph scope.")
+                if is_experiment_cancelled(exp_uuid):
+                    logger.info(
+                        "cell_output_sink_skipped_cancelled",
+                        dataset_id=dataset_id,
+                        column_id=column_id,
+                        row_id=row_id,
+                    )
+                    return
 
-        cell_status = _STATUS_MAP.get(context.status, "pass")
+            cell_status = _STATUS_MAP.get(context.status, "pass")
 
-        if context.status == "SUCCESS":
-            # Extract value from outputs
-            if output_key and output_key in context.outputs:
-                value = context.outputs[output_key]
-            elif context.outputs:
-                value = next(iter(context.outputs.values()))
+            if context.status == "SUCCESS":
+                # Extract value from outputs
+                if output_key and output_key in context.outputs:
+                    value = context.outputs[output_key]
+                elif context.outputs:
+                    value = next(iter(context.outputs.values()))
+                else:
+                    value = ""
+
+                # Serialize non-string values
+                if value is not None and not isinstance(value, str):
+                    value = json.dumps(value)
+
+                value_infos = context.metadata if context.metadata else {}
             else:
-                value = ""
+                # FAILED — store error info
+                error_msg = (
+                    context.metadata.get("error", "") if context.metadata else ""
+                )
+                if not error_msg and context.outputs:
+                    error_msg = str(next(iter(context.outputs.values()), ""))
+                value = error_msg
+                value_infos = {"reason": error_msg}
 
-            # Serialize non-string values
-            if value is not None and not isinstance(value, str):
-                value = json.dumps(value)
+            cells = Cell.all_objects.using(using).filter(
+                dataset__organization_id=graph.organization_id,
+                dataset__workspace_id=graph.workspace_id,
+                dataset__deleted=False,
+                column__dataset_id=dataset_id,
+                column__deleted=False,
+                row__dataset_id=dataset_id,
+                row__deleted=False,
+            )
+            cells.update_or_create(
+                column_id=column_id,
+                row_id=row_id,
+                dataset_id=dataset_id,
+                defaults={
+                    "value": str(value) if value else "",
+                    "value_infos": json.dumps(value_infos),
+                    "status": cell_status,
+                    "deleted": False,
+                },
+            )
 
-            value_infos = context.metadata if context.metadata else {}
-        else:
-            # FAILED — store error info
-            error_msg = context.metadata.get("error", "") if context.metadata else ""
-            if not error_msg and context.outputs:
-                error_msg = str(next(iter(context.outputs.values()), ""))
-            value = error_msg
-            value_infos = {"reason": error_msg}
-
-        Cell.objects.update_or_create(
-            column_id=column_id,
-            row_id=row_id,
-            dataset_id=dataset_id,
-            defaults={
-                "value": str(value) if value else "",
-                "value_infos": json.dumps(value_infos),
-                "status": cell_status,
-                "deleted": False,
-            },
-        )
-
-        logger.info(
-            "cell_output_sink_stored",
-            node_id=context.node_id,
-            node_name=context.node_name,
-            dataset_id=dataset_id,
-            column_id=column_id,
-            row_id=row_id,
-            status=cell_status,
-        )
+            logger.info(
+                "cell_output_sink_stored",
+                node_id=context.node_id,
+                node_name=context.node_name,
+                dataset_id=dataset_id,
+                column_id=column_id,
+                row_id=row_id,
+                status=cell_status,
+            )
 
 
 register_sink("cell", CellOutputSink())
