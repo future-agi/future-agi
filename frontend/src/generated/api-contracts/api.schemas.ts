@@ -8806,6 +8806,97 @@ export interface AgentccProviderCredentialApi {
   readonly updated_at?: string;
 }
 
+export type AgentccProviderCredentialCreateApiCredentials = {
+  [key: string]: string;
+};
+
+export type AgentccProviderCredentialCreateApiExtraConfig = {
+  [key: string]: string;
+};
+
+export interface AgentccProviderCredentialCreateApi {
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  provider_name: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  display_name?: string;
+  credentials: AgentccProviderCredentialCreateApiCredentials;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  base_url?: string;
+  /**
+   * @minLength 1
+   * @maxLength 50
+   */
+  api_format?: string;
+  models_list?: string[];
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  default_timeout_seconds?: number;
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  max_concurrent?: number;
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  conn_pool_size?: number;
+  extra_config?: AgentccProviderCredentialCreateApiExtraConfig;
+}
+
+export type AgentccProviderCredentialUpdateApiCredentials = {
+  [key: string]: string;
+};
+
+export type AgentccProviderCredentialUpdateApiExtraConfig = {
+  [key: string]: string;
+};
+
+export interface AgentccProviderCredentialUpdateApi {
+  credentials?: AgentccProviderCredentialUpdateApiCredentials;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  display_name?: string;
+  /** @maxLength 500 */
+  base_url?: string;
+  /**
+   * @minLength 1
+   * @maxLength 50
+   */
+  api_format?: string;
+  models_list?: string[];
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  default_timeout_seconds?: number;
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  max_concurrent?: number;
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  conn_pool_size?: number;
+  extra_config?: AgentccProviderCredentialUpdateApiExtraConfig;
+  is_active?: boolean;
+}
+
 export type ProviderConnectionTestResultApiOutcome =
   (typeof ProviderConnectionTestResultApiOutcome)[keyof typeof ProviderConnectionTestResultApiOutcome];
 
