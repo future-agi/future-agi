@@ -244,14 +244,43 @@ def patch_environment_settings(
                 )
 
         if cleaned_egress_domains is not None:
+            from simulate.services.browser_sites import browser_sites_at_pin
+            from simulate.services.hosted_harness_gateway import (
+                _known_simulator_egress_inputs,
+                _resolved_egress_domains,
+                _validate_resolved_egress_domains,
+            )
+            from simulate.services.hosted_sandbox import sandbox_egress_domain_limit
+            from simulate.services.public_benchmarks import assert_benchmark_mutable
+
             locked_egress: HostedHarnessJob = (
                 HostedHarnessJob.no_workspace_objects.select_for_update().get(
                     id=fresh.id
                 )
             )
-            locked_egress.payload = _merge_allowed_egress_domains(
+            assert_benchmark_mutable(locked_egress)
+            merged_payload = _merge_allowed_egress_domains(
                 locked_egress.payload, cleaned_egress_domains
             )
+            effective_sites = browser_sites_at_pin(merged_payload)
+            agent_block = merged_payload.get("agent") or {}
+            secret_refs = (
+                agent_block.get("secret_refs")
+                if isinstance(agent_block, dict)
+                else None
+            ) or {}
+            target_inputs = {str(alias): "" for alias in secret_refs}
+            resolved_domains = _resolved_egress_domains(
+                merged_payload,
+                target_inputs,
+                _known_simulator_egress_inputs(),
+                None,
+                browser_sites=effective_sites,
+            )
+            _validate_resolved_egress_domains(
+                resolved_domains, max_domains=sandbox_egress_domain_limit()
+            )
+            locked_egress.payload = merged_payload
             locked_egress.content_updated_at = timezone.now()
             locked_egress.save(
                 update_fields=["payload", "content_updated_at", "updated_at"]

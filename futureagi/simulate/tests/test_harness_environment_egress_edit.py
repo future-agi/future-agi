@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from django.test import override_settings
 
 from simulate.services.hosted_harness_gateway import _MAX_EGRESS_DOMAINS
 from simulate.tests import test_harness_environment_evals as env_evals
@@ -102,6 +103,37 @@ def test_patch_rejects_egress_domain_list_over_limit(
         {"allowed_egress_domains": too_many},
     )
     assert response.status_code == 400
+
+
+@override_settings(
+    HARNESS_PROVIDER="daytona",
+    ALK_HOSTED_BASE_EGRESS_DOMAINS=["gateway.futureagi.com"],
+)
+def test_patch_rejects_resolved_egress_over_provider_limit_without_mutating(
+    env_client, environment, workspace
+):
+    seed = _patch_env(
+        env_client,
+        environment.id,
+        workspace,
+        {"allowed_egress_domains": ["api.acme.com"]},
+    )
+    assert seed.status_code == 200
+
+    # 20 distinct customer domains pass _validate_egress_domains on their own,
+    # but the resolved union also includes the platform base egress domain (21 > 20 on Daytona).
+    twenty_domains = [f"host{i}.example.com" for i in range(20)]
+    rejected = _patch_env(
+        env_client,
+        environment.id,
+        workspace,
+        {"allowed_egress_domains": twenty_domains},
+    )
+    assert rejected.status_code == 400
+    assert rejected.json()["error"] == "egress_domain_limit_exceeded"
+
+    environment.refresh_from_db()
+    assert environment.payload["security"]["allowed_egress_domains"] == ["api.acme.com"]
 
 
 def test_rename_preserves_existing_allowed_egress_domains(
