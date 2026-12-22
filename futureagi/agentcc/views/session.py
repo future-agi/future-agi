@@ -16,6 +16,7 @@ from agentcc.services.cost_pricing import (
     UNPRICED_LOG_Q,
     priced_total_or_none,
 )
+from agentcc.services.session_activity import filter_status, with_activity
 from tfc.constants.levels import Level
 from tfc.permissions.utils import get_org_membership
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
@@ -37,10 +38,10 @@ class AgentccSessionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     _gm = GeneralMethods()
 
     def get_queryset(self):
-        qs = super().get_queryset()
+        qs = with_activity(super().get_queryset()).order_by("-created_at", "-id")
         status = self.request.query_params.get("status")
         if status:
-            qs = qs.filter(status=status)
+            qs = filter_status(qs, status)
         search = self.request.query_params.get("search")
         if search:
             qs = qs.filter(Q(session_id__icontains=search) | Q(name__icontains=search))
@@ -53,12 +54,12 @@ class AgentccSessionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             if page is not None:
                 serializer = AgentccSessionSerializer(page, many=True)
                 data = serializer.data
-                for row, session in zip(data, page):
+                for row, session in zip(data, page, strict=True):
                     row["stats"] = self._get_session_stats(session)
                 return self.get_paginated_response(data)
             serializer = AgentccSessionSerializer(queryset, many=True)
             data = serializer.data
-            for row, session in zip(data, queryset):
+            for row, session in zip(data, queryset, strict=True):
                 row["stats"] = self._get_session_stats(session)
             return self._gm.success_response(data)
         except Exception:

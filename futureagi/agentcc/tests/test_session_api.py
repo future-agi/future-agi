@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta
+
 import pytest
 from django.utils import timezone
 from rest_framework import status
@@ -163,3 +165,187 @@ class TestAgentccSessionStats:
         assert requests.status_code == status.HTTP_200_OK
         rows = requests.json()["result"]
         assert [row["request_id"] for row in rows] == ["in-workspace"]
+
+
+def _session(user, workspace, session_id, **fields):
+    return AgentccSession.no_workspace_objects.create(
+        organization=user.organization,
+        workspace=workspace,
+        session_id=session_id,
+        name=fields.pop("name", session_id),
+        **fields,
+    )
+
+
+def _request(user, workspace, session_id, request_id, started_at):
+    return AgentccRequestLog.no_workspace_objects.create(
+        organization=user.organization,
+        workspace=workspace,
+        session_id=session_id,
+        request_id=request_id,
+        started_at=started_at,
+    )
+
+
+def _listed(auth_client, **params):
+    response = auth_client.get("/agentcc/sessions/", params)
+    assert response.status_code == status.HTTP_200_OK, response.content
+    return {row["session_id"]: row for row in response.json()["results"]}
+
+
+def _same_instant(value, expected):
+    return datetime.fromisoformat(value.replace("Z", "+00:00")) == expected
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestAgentccSessionActivity:
+    def test_list_reports_first_and_last_request_times(
+        self, auth_client, user, workspace
+    ):
+        now = timezone.now()
+        _session(user, workspace, "sess-times")
+        first = now - timedelta(minutes=9)
+        last = now - timedelta(minutes=2)
+        _request(user, workspace, "sess-times", "req-first", first)
+        _request(user, workspace, "sess-times", "req-last", last)
+        _request(
+            user, workspace, "sess-times", "req-middle", now - timedelta(minutes=5)
+        )
+
+        row = _listed(auth_client)["sess-times"]
+
+        assert _same_instant(row["first_request_at"], first)
+        assert _same_instant(row["last_request_at"], last)
+        assert row["status"] == AgentccSession.ACTIVE
+        assert row["closed_reason"] == ""
+
+    def test_a_session_past_its_idle_timeout_reads_closed_as_idle(
+        self, auth_client, user, workspace
+    ):
+        old = timezone.now() - timedelta(hours=3)
+        _session(user, workspace, "sess-old")
+        _request(user, workspace, "sess-old", "req-old", old)
+
+        row = _listed(auth_client)["sess-old"]
+
+        assert row["status"] == AgentccSession.CLOSED
+        assert row["closed_reason"] == "idle"
+        assert _same_instant(row["last_request_at"], old)
+        stored = AgentccSession.no_workspace_objects.get(session_id="sess-old")
+        assert stored.status == AgentccSession.ACTIVE
+
+    def test_a_session_with_no_request_idles_from_its_creation(
+        self, auth_client, user, workspace
+    ):
+        fresh = _session(user, workspace, "sess-fresh")
+        stale = _session(user, workspace, "sess-stale")
+        AgentccSession.no_workspace_objects.filter(pk=stale.pk).update(
+            created_at=timezone.now() - timedelta(hours=2)
+        )
+
+        rows = _listed(auth_client)
+
+        assert rows[fresh.session_id]["status"] == AgentccSession.ACTIVE
+        assert rows[fresh.session_id]["last_request_at"] is None
+        assert rows[stale.session_id]["status"] == AgentccSession.CLOSED
+        assert rows[stale.session_id]["closed_reason"] == "idle"
+
+    def test_a_session_someone_closed_reads_closed_for_good(
+        self, auth_client, user, workspace
+    ):
+        _session(user, workspace, "sess-closed", status=AgentccSession.CLOSED)
+        _request(user, workspace, "sess-closed", "req-recent", timezone.now())
+
+        row = _listed(auth_client)["sess-closed"]
+
+        assert row["status"] == AgentccSession.CLOSED
+        assert row["closed_reason"] == "closed"
+
+    def test_status_filter_counts_idle_sessions_as_closed(
+        self, auth_client, user, workspace
+    ):
+        now = timezone.now()
+        _session(user, workspace, "sess-live")
+        _request(user, workspace, "sess-live", "req-live", now)
+        _session(user, workspace, "sess-idle")
+        _request(user, workspace, "sess-idle", "req-idle", now - timedelta(days=1))
+        _session(user, workspace, "sess-shut", status=AgentccSession.CLOSED)
+
+        assert set(_listed(auth_client, status="active")) == {"sess-live"}
+        assert set(_listed(auth_client, status="closed")) == {"sess-idle", "sess-shut"}
+
+    def test_idle_timeout_follows_the_setting(
+        self, auth_client, user, workspace, settings
+    ):
+        settings.AGENTCC_SESSION_IDLE_TIMEOUT_SECONDS = 60
+        _session(user, workspace, "sess-minute")
+        _request(
+            user,
+            workspace,
+            "sess-minute",
+            "req-minute",
+            timezone.now() - timedelta(minutes=5),
+        )
+
+        row = _listed(auth_client)["sess-minute"]
+
+        assert row["idle_timeout_seconds"] == 60
+        assert row["closed_reason"] == "idle"
+
+    def test_detail_reports_last_request_and_status_as_read(
+        self, auth_client, user, workspace
+    ):
+        old = timezone.now() - timedelta(hours=5)
+        session = _session(user, workspace, "sess-detail-idle")
+        _request(user, workspace, "sess-detail-idle", "req-detail", old)
+
+        response = auth_client.get(f"/agentcc/sessions/{session.id}/")
+
+        assert response.status_code == status.HTTP_200_OK
+        payload = response.json()["result"]
+        assert _same_instant(payload["last_request_at"], old)
+        assert payload["status"] == AgentccSession.CLOSED
+        assert payload["closed_reason"] == "idle"
+        assert payload["stats"]["request_count"] == 1
+
+    def test_requests_in_another_workspace_do_not_move_last_request(
+        self, auth_client, user, workspace
+    ):
+        other_workspace = Workspace.objects.create(
+            name="Other Activity Workspace",
+            organization=user.organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        now = timezone.now()
+        own = now - timedelta(hours=4)
+        _session(user, workspace, "sess-scoped")
+        _request(user, workspace, "sess-scoped", "req-own", own)
+        _request(user, other_workspace, "sess-scoped", "req-other", now)
+
+        row = _listed(auth_client)["sess-scoped"]
+
+        assert _same_instant(row["last_request_at"], own)
+        assert row["closed_reason"] == "idle"
+
+    def test_sessions_stored_in_one_batch_page_without_repeats(
+        self, auth_client, user, workspace
+    ):
+        sessions = [
+            _session(user, workspace, f"sess-batch-{index}") for index in range(5)
+        ]
+        batch_time = timezone.now()
+        AgentccSession.no_workspace_objects.filter(
+            pk__in=[session.pk for session in sessions]
+        ).update(created_at=batch_time)
+
+        seen: list[str] = []
+        for page in (1, 2, 3):
+            response = auth_client.get("/agentcc/sessions/", {"limit": 2, "page": page})
+            assert response.status_code == status.HTTP_200_OK, response.content
+            seen.extend(row["id"] for row in response.json()["results"])
+
+        expected = sorted((session.pk for session in sessions), reverse=True)
+        assert seen == [str(pk) for pk in expected]

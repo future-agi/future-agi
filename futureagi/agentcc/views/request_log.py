@@ -11,6 +11,7 @@ from django.db.models import (
     FloatField,
     Max,
     Min,
+    OrderBy,
     Q,
     Sum,
     Value,
@@ -117,6 +118,39 @@ V2_LIST_FILTERS = {
     "step": "agent_step",
     "policy_variant": "policy_variant",
     "env": "agent_env",
+}
+
+
+_NEWEST_FIRST = ("-started_at", "-id")
+
+LOG_ORDERINGS: dict[str, tuple[str | OrderBy, ...]] = {
+    "started_at": ("started_at", "id"),
+    "-started_at": _NEWEST_FIRST,
+    "latency_ms": ("latency_ms", *_NEWEST_FIRST),
+    "-latency_ms": ("-latency_ms", *_NEWEST_FIRST),
+    "cost": (F("_effective_cost").asc(nulls_last=True), *_NEWEST_FIRST),
+    "-cost": (F("_effective_cost").desc(nulls_last=True), *_NEWEST_FIRST),
+    "total_tokens": ("total_tokens", *_NEWEST_FIRST),
+    "-total_tokens": ("-total_tokens", *_NEWEST_FIRST),
+    "status_code": ("status_code", *_NEWEST_FIRST),
+    "-status_code": ("-status_code", *_NEWEST_FIRST),
+}
+
+SESSION_ORDERINGS: dict[str, tuple[str | OrderBy, ...]] = {
+    "last_request_at": ("last_request_at", "session_id"),
+    "-last_request_at": ("-last_request_at", "session_id"),
+    "request_count": ("request_count", "-last_request_at", "session_id"),
+    "-request_count": ("-request_count", "-last_request_at", "session_id"),
+    "total_cost": (
+        F("total_cost").asc(nulls_last=True),
+        "-last_request_at",
+        "session_id",
+    ),
+    "-total_cost": (
+        F("total_cost").desc(nulls_last=True),
+        "-last_request_at",
+        "session_id",
+    ),
 }
 
 
@@ -369,34 +403,13 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
         search_query = params.get("q") or params.get("search")
         queryset = _apply_search(queryset, search_query)
 
-        # Ordering
-        ordering = params.get("ordering")
-        if ordering:
-            allowed = {
-                "started_at",
-                "-started_at",
-                "latency_ms",
-                "-latency_ms",
-                "cost",
-                "-cost",
-                "total_tokens",
-                "-total_tokens",
-                "status_code",
-                "-status_code",
-            }
-            if ordering in allowed:
-                if ordering == "cost":
-                    queryset = queryset.annotate(
-                        _effective_cost=effective_cost_expression()
-                    ).order_by(F("_effective_cost").asc(nulls_last=True), "-started_at")
-                elif ordering == "-cost":
-                    queryset = queryset.annotate(
-                        _effective_cost=effective_cost_expression()
-                    ).order_by(
-                        F("_effective_cost").desc(nulls_last=True), "-started_at"
-                    )
-                else:
-                    queryset = queryset.order_by(ordering)
+        ordering = params.get("ordering") or ""
+        if ordering in LOG_ORDERINGS:
+            if ordering in ("cost", "-cost"):
+                queryset = queryset.annotate(
+                    _effective_cost=effective_cost_expression()
+                )
+            queryset = queryset.order_by(*LOG_ORDERINGS[ordering])
 
         return queryset
 
@@ -532,16 +545,8 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
                 Q(session_id="") | Q(session_id__isnull=True)
             )
 
-            ordering = request.query_params.get("ordering") or "-last_request_at"
-            allowed_ordering = {
-                "last_request_at",
-                "-last_request_at",
-                "request_count",
-                "-request_count",
-                "total_cost",
-                "-total_cost",
-            }
-            if ordering not in allowed_ordering:
+            ordering = request.query_params.get("ordering") or ""
+            if ordering not in SESSION_ORDERINGS:
                 ordering = "-last_request_at"
 
             sessions_qs = queryset.values("session_id").annotate(
@@ -559,16 +564,7 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
                 models=ArrayAgg("model", distinct=True),
                 providers=ArrayAgg("provider", distinct=True),
             )
-            if ordering == "total_cost":
-                sessions = sessions_qs.order_by(
-                    F("total_cost").asc(nulls_last=True), "-last_request_at"
-                )
-            elif ordering == "-total_cost":
-                sessions = sessions_qs.order_by(
-                    F("total_cost").desc(nulls_last=True), "-last_request_at"
-                )
-            else:
-                sessions = sessions_qs.order_by(ordering)
+            sessions = sessions_qs.order_by(*SESSION_ORDERINGS[ordering])
 
             page = self.paginate_queryset(list(sessions))
             if page is not None:
@@ -615,16 +611,23 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
         self._status_codes = self._validated_status_codes(request.query_params)
         try:
             queryset = self.get_queryset()
-            count = queryset.count()
-
-            if count == 0:
-                return self._gm.bad_request("No data to export")
-
-            if count > MAX_EXPORT_ROWS:
-                return self._gm.bad_request(
-                    f"Export limited to {MAX_EXPORT_ROWS:,} rows. "
-                    f"Current filter returns {count:,} rows. Please narrow your filters."
-                )
+            max_rows = request.query_params.get("max_rows")
+            if max_rows is None:
+                count = queryset.count()
+                if count == 0:
+                    return self._gm.bad_request("No data to export")
+                if count > MAX_EXPORT_ROWS:
+                    return self._gm.bad_request(
+                        f"Export limited to {MAX_EXPORT_ROWS:,} rows. "
+                        f"Current filter returns {count:,} rows. Please narrow your filters."
+                    )
+            else:
+                row_limit = _parse_int(max_rows)
+                if row_limit is None or row_limit < 1:
+                    return self._gm.bad_request("max_rows must be a positive integer")
+                if not queryset.exists():
+                    return self._gm.bad_request("No data to export")
+                queryset = queryset[: min(row_limit, MAX_EXPORT_ROWS)]
 
             fmt = request.query_params.get("export_format", "csv").lower()
             # The export stops once the requester leaves the organization.
