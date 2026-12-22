@@ -434,6 +434,13 @@ func TestInvalidGuardrailPolicyRejectedWithoutActiveGuardrails(t *testing.T) {
 		t.Helper()
 		var upstreamCalls atomic.Int32
 		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Ignore background GET /v1/models connectivity probes from NewRegistry.
+			if r.Method != http.MethodPost {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, `{"data":[]}`)
+				return
+			}
 			upstreamCalls.Add(1)
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"id":"chatcmpl-1","object":"chat.completion","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)

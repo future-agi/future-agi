@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"time"
 
@@ -46,10 +46,18 @@ func TestEffectiveAPIFormat_CohereCompatibilityURLs(t *testing.T) {
 }
 
 func TestOrgProviderCache_CohereCompatRoutesToOpenAIChatCompletions(t *testing.T) {
-	var lastPath atomic.Value
-	lastPath.Store("")
+	var (
+		mu       sync.Mutex
+		lastPath string
+	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		lastPath.Store(r.URL.Path)
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		mu.Lock()
+		lastPath = r.URL.Path
+		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(models.ChatCompletionResponse{
 			ID:      "chatcmpl-cohere-compat",
@@ -66,6 +74,9 @@ func TestOrgProviderCache_CohereCompatRoutesToOpenAIChatCompletions(t *testing.T
 
 	for _, apiFormat := range []string{"", "cohere"} {
 		t.Run("api_format="+apiFormat, func(t *testing.T) {
+			mu.Lock()
+			lastPath = ""
+			mu.Unlock()
 			cache := NewOrgProviderCache(nil, true)
 			baseURL := "http://localhost:" + port + "/compatibility/v1"
 			tenantCfg := &tenant.ProviderConfig{
@@ -104,7 +115,10 @@ func TestOrgProviderCache_CohereCompatRoutesToOpenAIChatCompletions(t *testing.T
 			}); err != nil {
 				t.Fatalf("ChatCompletion: %v", err)
 			}
-			if got := lastPath.Load(); got != "/compatibility/v1/chat/completions" {
+			mu.Lock()
+			got := lastPath
+			mu.Unlock()
+			if got != "/compatibility/v1/chat/completions" {
 				t.Fatalf("upstream path = %q, want /compatibility/v1/chat/completions", got)
 			}
 		})
@@ -112,10 +126,21 @@ func TestOrgProviderCache_CohereCompatRoutesToOpenAIChatCompletions(t *testing.T
 }
 
 func TestNewRegistry_NormalizesCohereFormatOnCompatibilityURL(t *testing.T) {
-	var lastPath atomic.Value
-	lastPath.Store("")
+	var (
+		mu       sync.Mutex
+		lastPath string
+	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		lastPath.Store(r.URL.Path)
+		// Ignore background GET /compatibility/v1/models connectivity probes from NewRegistry.
+		if r.Method != http.MethodPost {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"data":[]}`))
+			return
+		}
+		mu.Lock()
+		lastPath = r.URL.Path
+		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(models.ChatCompletionResponse{
 			ID:      "chatcmpl-cohere-reg",
@@ -149,7 +174,10 @@ func TestNewRegistry_NormalizesCohereFormatOnCompatibilityURL(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("ChatCompletion: %v", err)
 	}
-	if got := lastPath.Load(); got != "/compatibility/v1/chat/completions" {
+	mu.Lock()
+	got := lastPath
+	mu.Unlock()
+	if got != "/compatibility/v1/chat/completions" {
 		t.Fatalf("upstream path = %q, want /compatibility/v1/chat/completions", got)
 	}
 }

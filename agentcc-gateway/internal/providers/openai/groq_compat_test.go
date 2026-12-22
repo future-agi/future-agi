@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -44,8 +45,15 @@ func TestSupportsNativeTextCompletion(t *testing.T) {
 }
 
 func TestChatMetadataStrippedForGroqAndPreservedForOpenAI(t *testing.T) {
-	var seenBodies []map[string]any
+	var (
+		mu         sync.Mutex
+		seenBodies []map[string]any
+	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		raw, err := io.ReadAll(r.Body)
 		if err != nil {
 			t.Errorf("read body: %v", err)
@@ -58,7 +66,9 @@ func TestChatMetadataStrippedForGroqAndPreservedForOpenAI(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		mu.Lock()
 		seenBodies = append(seenBodies, payload)
+		mu.Unlock()
 		if payload["stream"] == true {
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = io.WriteString(w, "data: {\"id\":\"cmpl-1\",\"object\":\"chat.completion.chunk\",\"model\":\"llama-3.1-8b-instant\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
@@ -108,17 +118,21 @@ func TestChatMetadataStrippedForGroqAndPreservedForOpenAI(t *testing.T) {
 		t.Fatalf("openai ChatCompletion: %v", err)
 	}
 
-	if len(seenBodies) != 3 {
-		t.Fatalf("captured %d upstream requests, want 3", len(seenBodies))
+	mu.Lock()
+	bodies := append([]map[string]any(nil), seenBodies...)
+	mu.Unlock()
+
+	if len(bodies) != 3 {
+		t.Fatalf("captured %d upstream requests, want 3", len(bodies))
 	}
 	for i, label := range []string{"groq non-stream", "groq stream"} {
-		if _, hasMeta := seenBodies[i]["metadata"]; hasMeta {
-			t.Errorf("%s forwarded metadata upstream: %v", label, seenBodies[i]["metadata"])
+		if _, hasMeta := bodies[i]["metadata"]; hasMeta {
+			t.Errorf("%s forwarded metadata upstream: %v", label, bodies[i]["metadata"])
 		}
 	}
-	meta, ok := seenBodies[2]["metadata"].(map[string]any)
+	meta, ok := bodies[2]["metadata"].(map[string]any)
 	if !ok || meta["session_id"] != "sess-1" || meta["env"] != "prod" {
-		t.Errorf("generic openai upstream metadata = %v, want preserved", seenBodies[2]["metadata"])
+		t.Errorf("generic openai upstream metadata = %v, want preserved", bodies[2]["metadata"])
 	}
 }
 
