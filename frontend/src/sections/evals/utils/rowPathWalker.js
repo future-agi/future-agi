@@ -34,21 +34,38 @@ export const NO_RECURSE_KEYS = new Set([
 
 const isObjectLike = (v) => v !== null && typeof v === "object";
 
+// Strict JSON.parse only (BE parse_json_safely also accepts repaired JSON and
+// Python-literal dicts, which remain missing in the preview). Bounded cache
+// avoids re-parsing multi-MB attribute strings across mappings.
+const PARSE_CACHE_LIMIT = 16;
+const parseCache = new Map();
+
 function tryParseJsonContainer(value) {
   if (typeof value !== "string") return null;
+  if (parseCache.has(value)) {
+    const hit = parseCache.get(value);
+    parseCache.delete(value);
+    parseCache.set(value, hit);
+    return hit;
+  }
   const trimmed = value.trim();
+  let result = null;
   if (
-    !(trimmed.startsWith("{") && trimmed.endsWith("}")) &&
-    !(trimmed.startsWith("[") && trimmed.endsWith("]"))
+    (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]"))
   ) {
-    return null;
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (isObjectLike(parsed)) result = parsed;
+    } catch {
+      result = null;
+    }
   }
-  try {
-    const parsed = JSON.parse(trimmed);
-    return isObjectLike(parsed) ? parsed : null;
-  } catch {
-    return null;
+  parseCache.set(value, result);
+  if (parseCache.size > PARSE_CACHE_LIMIT) {
+    parseCache.delete(parseCache.keys().next().value);
   }
+  return result;
 }
 
 // Wrapper keys that stripAttributePathPrefix removes from surfaced paths.
@@ -128,21 +145,22 @@ export function walkPaths(root, { maxDepth = EAGER_DEPTH } = {}) {
 // child object's sides come only from its own marker.
 const NOT_FOUND = { found: false, unknown: false };
 
-function descendSegments(node, segments, ownerSides = []) {
+function descendSegments(
+  node,
+  segments,
+  ownerSides = [],
+  allowStringFallback = true,
+) {
   if (!segments.length) {
     return { found: true, value: node, unknown: false, side: null };
   }
-  if (!isObjectLike(node)) {
-    const parsed = tryParseJsonContainer(node);
-    if (!parsed) return NOT_FOUND;
-    return descendSegments(parsed, segments, ownerSides);
-  }
+  if (!isObjectLike(node)) return NOT_FOUND;
   if (Array.isArray(node)) {
     const idx = Number(segments[0]);
     if (!Number.isInteger(idx) || idx < 0 || idx >= node.length) {
       return NOT_FOUND;
     }
-    return descendSegments(node[idx], segments.slice(1), ownerSides);
+    return descendSegments(node[idx], segments.slice(1), ownerSides, false);
   }
   // Descending into a collection whose contents were never fetched
   // (session traces beyond the first) is unknowable, not missing.
@@ -162,6 +180,7 @@ function descendSegments(node, segments, ownerSides = []) {
         entries[key],
         segments.slice(k),
         FREE_KEYS.has(key) ? sides : [],
+        FREE_KEYS.has(key),
       );
       if (res.found) {
         return { ...res, side: res.side ?? unavailableSideForKey(sides, key) };
@@ -169,42 +188,31 @@ function descendSegments(node, segments, ownerSides = []) {
       if (res.unknown) return res;
     }
   }
-  // Mirror BE _resolve_attr `.value` parent fallback (e.g. `input.prompt` ->
-  // `input.value` JSON string or nested `input.value` container).
-  for (let k = segments.length - 1; k >= 1; k -= 1) {
-    const prefix = segments.slice(0, k).join(".");
-    const remainder = segments.slice(k);
-    const valueKey = `${prefix}.value`;
-    const candidates = [];
-    if (valueKey in entries) {
-      candidates.push([valueKey, entries[valueKey]]);
-    }
-    if (
-      prefix in entries &&
-      isObjectLike(entries[prefix]) &&
-      !Array.isArray(entries[prefix]) &&
-      "value" in entries[prefix]
-    ) {
-      candidates.push([valueKey, entries[prefix].value]);
-    }
-    for (const [sideKey, rawValue] of candidates) {
-      const container = isObjectLike(rawValue)
-        ? rawValue
-        : tryParseJsonContainer(rawValue);
-      if (!container) continue;
-      const res = descendSegments(container, remainder, []);
-      if (res.found) {
-        return {
-          ...res,
-          side: res.side ?? unavailableSideForKey(sides, sideKey),
-        };
+  // Mirror BE _resolve_attr flat JSON-stringified attribute fallback: try flat
+  // `<prefix>.value` then `<prefix>`, parse the string once, and walk the
+  // remainder without further string parsing.
+  if (allowStringFallback) {
+    for (let k = segments.length - 1; k >= 1; k -= 1) {
+      const prefix = segments.slice(0, k).join(".");
+      const remainder = segments.slice(k);
+      for (const candidateKey of [`${prefix}.value`, prefix]) {
+        if (!(candidateKey in entries)) continue;
+        const container = tryParseJsonContainer(entries[candidateKey]);
+        if (!container) continue;
+        const res = descendSegments(container, remainder, [], false);
+        if (res.found) {
+          return {
+            ...res,
+            side: res.side ?? unavailableSideForKey(sides, candidateKey),
+          };
+        }
+        if (res.unknown) return res;
       }
-      if (res.unknown) return res;
     }
   }
   const attrs = entries.span_attributes ?? entries.spanAttributes;
   if (isObjectLike(attrs) && !Array.isArray(attrs) && attrs !== node) {
-    return descendSegments(attrs, segments, sides);
+    return descendSegments(attrs, segments, sides, true);
   }
   return NOT_FOUND;
 }

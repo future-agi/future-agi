@@ -3,6 +3,7 @@ import {
   walkPaths,
   expandPaths,
   resolvePath,
+  unavailableSideForPath,
   sortSpansForMapping,
 } from "./rowPathWalker";
 
@@ -360,16 +361,42 @@ describe("JSON-stringified span attributes (_resolve_attr parity)", () => {
     });
   });
 
-  it("falls back to nested object `.value` parent when span_attributes is structured", () => {
+  it("returns missing for nested object `.value` containers and double-encoded JSON (BE parity)", () => {
     const structured = {
       span_attributes: {
         input: { value: JSON.stringify({ prompt: "nested-prompt" }) },
       },
     };
     expect(resolvePath(structured, "input.prompt")).toEqual({
-      status: "resolved",
-      value: "nested-prompt",
+      status: "missing",
     });
+    expect(resolvePath(structured, "input.value.prompt")).toEqual({
+      status: "missing",
+    });
+
+    const doubleEncoded = {
+      span_attributes: {
+        "input.value": JSON.stringify({
+          prompt: JSON.stringify({ x: 1 }),
+        }),
+      },
+    };
+    expect(resolvePath(doubleEncoded, "input.value.prompt.x")).toEqual({
+      status: "missing",
+    });
+  });
+
+  it("reports content_unavailable side through flat JSON-stringified `.value` fallback", () => {
+    const unavailable = {
+      content_unavailable: ["input"],
+      span_attributes: {
+        "input.value": JSON.stringify({ prompt: "shortened" }),
+      },
+    };
+    expect(unavailableSideForPath(unavailable, "input.prompt")).toBe("input");
+    expect(unavailableSideForPath(unavailable, "input.value.prompt")).toBe(
+      "input",
+    );
   });
 
   it("returns missing cleanly on malformed JSON or out-of-range array index", () => {
