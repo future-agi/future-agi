@@ -342,16 +342,19 @@ def absorb_merged(
         if similarity < floor:
             continue
         _, target_id, merge_version = targets[best]
-        store.assign(
-            project,
-            lens,
-            row.fact,
-            target_id,
-            distance=1.0 - similarity,
-            assigned_by=REFIT_ASSIGNED,
-            taxonomy_version=merge_version,
-        )
-        moved += 1
+        with transaction.atomic():
+            store.lock_project(project)
+            placed = store.assign(
+                project,
+                lens,
+                row.fact,
+                target_id,
+                distance=1.0 - similarity,
+                assigned_by=REFIT_ASSIGNED,
+                taxonomy_version=merge_version,
+            )
+        if placed is not None:
+            moved += 1
     return moved
 
 

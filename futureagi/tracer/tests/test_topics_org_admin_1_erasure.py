@@ -181,6 +181,51 @@ def test_end_users_map_to_their_units(observe_project):
     assert erasure.unit_ids_for_users(str(observe_project.id), []) == []
 
 
+def test_a_removed_sessions_words_leave_an_accepted_topics_examples(observe_project):
+    """Accepting a suggestion copies its quotes, one line and cut short, into
+    the topic's examples without their session. The copies go with the
+    quotes; the same words typed into another topic stay."""
+    from tracer.views.topics.review import _examples
+
+    gone, kept = uuid.uuid4(), uuid.uuid4()
+    item = TopicReviewItem.objects.create(
+        project=observe_project,
+        lens="want",
+        proposed_name="Late refunds",
+        state="accepted",
+        quotes=[
+            {"quote": "Where is\n my   money? " * 10, "session_id": str(gone)},
+            {"quote": "It never arrived", "session_id": str(kept)},
+        ],
+    )
+    copied = _examples(item)
+    accepted, other, typed = (
+        Topic.objects.create(
+            project=observe_project,
+            lens="want",
+            name=name,
+            origin=origin,
+            origin_ref=ref,
+            examples=copied,
+        )
+        for name, origin, ref in (
+            ("Late refunds", "review", {"review_id": str(item.id)}),
+            ("Another suggestion", "review", {"review_id": str(uuid.uuid4())}),
+            ("Typed by a person", "user", {}),
+        )
+    )
+    assert len(copied) == 2 and len(copied[0]) == 120
+
+    changed = erasure.scrub_quotes(observe_project.id, [gone.hex])
+
+    assert changed == 2
+    for row in (item, accepted, other, typed):
+        row.refresh_from_db()
+    assert [quote["session_id"] for quote in item.quotes] == [str(kept)]
+    assert accepted.examples == ["It never arrived"]
+    assert other.examples == typed.examples == copied
+
+
 def test_scrubbing_a_deleted_project_is_a_no_op(observe_project):
     TopicReviewItem.objects.create(
         project=observe_project,

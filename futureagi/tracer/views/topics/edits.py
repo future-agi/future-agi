@@ -66,6 +66,7 @@ from tracer.serializers.topics_edit_tools import (
 )
 from tracer.services.topics import alerts as topic_alerts
 from tracer.services.topics.gate import topics_gated
+from tracer.services.topics.store import lock_project
 from tracer.views._license import TopicsLicenseRequired
 from tracer.views.topics._common import (
     ERROR_RESPONSES,
@@ -1167,6 +1168,7 @@ class TopicEditsView(TopicsLicenseRequired, APIView):
         change = _Change(self._gm, request, project, config, data)
         try:
             with transaction.atomic():
+                lock_project(project)
                 done = getattr(change, op)()
                 if done.resort_ids and start_resort is None:
                     raise _Refused(self._needs_sorting())

@@ -616,10 +616,12 @@ def _claim_subs(project, lens: str, by_sub: dict, window, version: int, now) -> 
     from django.db import transaction
 
     from tracer.models.topics import Topic, TopicAssignment
+    from tracer.services.topics import store
 
     moved = 0
     for part_id, (source_id, sub_id) in by_sub.items():
         with transaction.atomic():
+            store.lock_project(project)
             pair = Topic.no_workspace_objects.select_for_update().filter(
                 id__in=[source_id, part_id]
             )
@@ -663,6 +665,7 @@ def _claim_members(store, project, lens: str, sorting, window, version, now) -> 
         if not review_id:
             continue
         with transaction.atomic():
+            store.lock_project(project)
             locked = (
                 Topic.no_workspace_objects.select_for_update()
                 .filter(id=topic.id)
@@ -851,6 +854,7 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
         norms = np.linalg.norm(matrix, axis=1, keepdims=True)
         matrix = matrix / np.where(norms == 0, 1, norms)
         with transaction.atomic():
+            store.lock_project(project)
             # The topics being sorted stay locked for the batch: an undo or a
             # removal waits for it, and one that landed before it takes
             # nothing more. What an added topic takes is noted in the same
@@ -902,7 +906,7 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
                 if unchanged and not stale:
                     continue
                 keeps_sub = unchanged or rules.part_of.get(topic_id or "") == held
-                store.assign(
+                placed = store.assign(
                     project,
                     lens,
                     fact,
@@ -918,6 +922,10 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
                     assigned_by="centroid",
                     taxonomy_version=version,
                 )
+                if placed is None:
+                    # Removed since the pass read it: no topic holds it.
+                    members[topic_id] -= 1
+                    continue
                 if not unchanged:
                     moved += 1
                     if topic_id in noting:

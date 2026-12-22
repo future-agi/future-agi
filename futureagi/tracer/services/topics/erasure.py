@@ -18,6 +18,7 @@ from django.db import transaction
 logger = structlog.get_logger(__name__)
 
 CHUNK = 200
+EXAMPLE_CHARS = 120
 _REVIEW_KEYS = ("session_id", "unit_id")
 _EVIDENCE_KEYS = ("unit_id",)
 
@@ -64,6 +65,33 @@ def unit_ids_for_users(project_id, user_ids) -> list[str]:
     return list(dict.fromkeys(str(value) for value in rows))
 
 
+def example_text(quote) -> str:
+    """A suggestion's quote as the topic it is accepted as keeps it among its
+    examples: one line, short."""
+    text = quote.get("quote") if isinstance(quote, dict) else quote
+    return " ".join(str(text or "").split())[:EXAMPLE_CHARS]
+
+
+def _scrub_examples(project_id, review_id, gone: set[str]) -> int:
+    """Drops from the topics made by accepting a suggestion the examples
+    copied from these quotes of it. The copies name no session, but such a
+    topic names its suggestion, and nobody types examples into it."""
+    from tracer.models.topics import Topic, TopicOrigin
+
+    changed = 0
+    topics = Topic._base_manager.filter(
+        project_id=project_id,
+        origin=TopicOrigin.REVIEW,
+        origin_ref__review_id=str(review_id),
+    )
+    for pk, examples in topics.order_by("pk").values_list("pk", "examples"):
+        examples = examples if isinstance(examples, list) else []
+        kept = [example for example in examples if example not in gone]
+        if len(kept) != len(examples):
+            changed += Topic._base_manager.filter(pk=pk).update(examples=kept)
+    return changed
+
+
 def _scrub_review_quotes(project_id, ids: set[str]) -> int:
     from tracer.models.topics import ProjectDeleted, TopicReviewItem
 
@@ -78,17 +106,20 @@ def _scrub_review_quotes(project_id, ids: set[str]) -> int:
         quotes = quotes if isinstance(quotes, list) else []
         kept = [quote for quote in quotes if not _cites(quote, ids, _REVIEW_KEYS)]
         if len(kept) != len(quotes):
-            pending.append((pk, kept))
+            cited = [quote for quote in quotes if _cites(quote, ids, _REVIEW_KEYS)]
+            pending.append((pk, kept, {example_text(quote) for quote in cited}))
     changed = 0
     for start in range(0, len(pending), CHUNK):
         try:
             with transaction.atomic():
-                for pk, kept in pending[start : start + CHUNK]:
+                for pk, kept, gone in pending[start : start + CHUNK]:
                     # The guarded queryset locks the project as its deletion
                     # does, so quotes cleared by a deletion never come back.
                     changed += TopicReviewItem.no_workspace_objects.filter(
                         pk=pk
                     ).update(quotes=kept)
+                    # With the quotes, which are what the copies are known by.
+                    changed += _scrub_examples(project_id, pk, gone)
         except ProjectDeleted:
             # Deleting the project already cleared every quote it held.
             break
@@ -126,7 +157,8 @@ def _scrub_root_cause(project_id, ids: set[str]) -> int:
 
 def scrub_quotes(project_id, unit_ids) -> int:
     """Drops the review quotes and root-cause evidence of the project that
-    cite these units (any spelling of their ids). Returns the rows changed."""
+    cite these units (any spelling of their ids), and the examples an
+    accepted topic copied from those quotes. Returns the rows changed."""
     ids = _spellings(unit_ids)
     if not ids:
         return 0

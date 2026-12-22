@@ -2244,6 +2244,21 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "from Project.no_workspace_objects"
             ),
         ),
+        "session_ids_of_traces": filed(
+            PROJECT_SET,
+            why=(
+                "session ids, and nothing else, of deleted collector traces in the "
+                "one project the delete took from Project.no_workspace_objects"
+            ),
+        ),
+        "every_span_deleted": filed(
+            PROJECT_SET,
+            why=(
+                "counts live and deleted spans of one Topics unit in the project "
+                "the transcript view took from project_queryset_for_request, "
+                "which uses Project.no_workspace_objects"
+            ),
+        ),
     },
     "tracer.services.clickhouse.v2.query_builders.observe_runtime": {
         "RuntimeLatencyQueryBuilderV2.build_runtime_latency_page": filed(

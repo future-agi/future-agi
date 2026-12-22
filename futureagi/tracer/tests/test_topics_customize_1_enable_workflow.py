@@ -266,6 +266,47 @@ def test_a_lens_with_topics_already_is_skipped(
 
 
 @needs_buildout
+def test_a_grouping_leaves_out_a_unit_removed_since_its_fact_was_loaded(
+    observe_project, monkeypatch
+):
+    """The new grouping's answers merge into the stored readings; a unit
+    removed meanwhile gets neither a reading nor a place."""
+    from tracer.services.topics import store as facts_store
+
+    loaded = [
+        facts_store.upsert_fact(
+            observe_project,
+            "sessions",
+            unit_id,
+            lens_readings={"short": {"answer": "Private words", "label": ""}},
+        )
+        for unit_id in ("u1", "u2")
+    ]
+    facts_store.tombstone_units(str(observe_project.id), ["u1"])
+    # As a read that has not caught up with the removal gives them.
+    monkeypatch.setattr(facts_store, "facts", lambda *args, **kwargs: loaded)
+
+    written = enable._write_facts(
+        observe_project,
+        "sessions",
+        FOUND["readings"],
+        FOUND["vectors"],
+        ["want"],
+        {"want": {}},
+        None,
+        "hash-v1",
+        merge_only=True,
+        source_data=({}, {}, {}),
+    )
+
+    assert written == 1
+    live = topic_models.TopicSessionFact.objects.filter(project=observe_project)
+    assert list(live.values_list("unit_id", flat=True)) == ["u2"]
+    placed = facts_store.assignments(observe_project, "want")
+    assert list(placed.values_list("unit_id", flat=True)) == ["u2"]
+
+
+@needs_buildout
 def test_a_new_attribute_grouping_is_sorted_with_no_model(
     observe_project, config, store, monkeypatch
 ):

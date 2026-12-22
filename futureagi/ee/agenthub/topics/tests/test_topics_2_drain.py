@@ -29,7 +29,7 @@ from tracer.models.topics import (
     TopicConfigStatus,
     TopicSessionFact,
 )
-from tracer.services.topics import store
+from tracer.services.topics import erasure, store
 
 E1 = [1.0, 0.0, 0.0]
 TEXT = (
@@ -524,6 +524,81 @@ def test_a_new_attribute_grouping_sorts_stored_units_with_no_reading(
     rows = TopicAssignment.objects.filter(project=project, lens="plan")
     placed = dict(rows.values_list("unit_id", "topic_id"))
     assert placed == {"s1": pro.pk, "s2": None}
+
+
+# ─── A unit removed while it is read ─────────────────────────────────────────
+def _removed_while_read(monkeypatch, world, remove):
+    """``remove`` lands after the batch was read with the model and before
+    anything of it is stored."""
+
+    def embed_texts(texts, **kwargs):
+        remove()
+        return world.embed_texts(texts, **kwargs)
+
+    monkeypatch.setattr(drain.embed, "embed_texts", embed_texts)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("lenses", [None, ["c1"]], ids=["whole", "new-grouping"])
+@pytest.mark.parametrize(
+    "remove",
+    [store.tombstone_units, erasure.erase_for_request],
+    ids=["expired", "erased"],
+)
+def test_a_unit_removed_while_it_is_read_is_not_written_back(
+    project, config, refund, world, monkeypatch, remove, lenses
+):
+    """Retention and an erasure remove a reading without stopping the reads
+    under way: the batch leaves that unit out, neither charged nor sorted,
+    and keeps the rest."""
+    world.billing = Billing()
+    earlier = world.now - timedelta(hours=3)
+    for unit_id in ("s1", "s2"):
+        store.upsert_fact(
+            project,
+            "sessions",
+            unit_id,
+            last_seen_at=earlier,
+            lens_readings={"want": {"answer": "Private words", "label": ""}},
+        )
+    _removed_while_read(monkeypatch, world, lambda: remove(str(project.id), ["s1"]))
+
+    result = drain.drain_units(
+        str(project.id), ["s1", "s2"], reason="live", lenses=lenses
+    )
+
+    assert world.read_calls == ["s1", "s2"]
+    assert result["read"] == result["summarised"] == 1
+    ((charged, _),) = world.billing.charged
+    assert charged == 1
+    assert _stored(project) == ["s2"]
+    placed = store.assignments(project, "want").values_list("unit_id", flat=True)
+    assert "s1" not in set(placed)
+
+
+@pytest.mark.django_db
+def test_an_attribute_grouping_leaves_out_a_unit_removed_since_it_was_loaded(
+    project, config, world, monkeypatch
+):
+    TopicConfig.objects.filter(pk=config.pk).update(lenses=["want", PLAN_LENS])
+    for unit_id in ("s1", "s2"):
+        store.upsert_fact(project, "sessions", unit_id, attrs={"plan": "Pro"})
+    only = drain.attribute_lens.only
+
+    def removed_meanwhile(lenses):
+        store.tombstone_units(str(project.id), ["s1"])
+        return only(lenses)
+
+    monkeypatch.setattr(drain.attribute_lens, "only", removed_meanwhile)
+
+    result = drain.drain_units(
+        str(project.id), ["s1", "s2"], reason="backfill", lenses=["plan"]
+    )
+
+    assert result["read"] == 1
+    assert _stored(project) == ["s2"]
+    placed = store.assignments(project, "plan").values_list("unit_id", flat=True)
+    assert list(placed) == ["s2"]
 
 
 @pytest.mark.django_db

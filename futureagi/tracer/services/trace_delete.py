@@ -210,6 +210,10 @@ def _retire_ch_only_dependents(
     before it, so a retry never retires what a re-sent trace wrote after the
     deletion. ``span_ids`` are the spans of these traces: a score kept on a
     span (its trace left empty) is retired with them.
+
+    The analysis copies include what was read from the traces' sessions, as
+    in the Postgres soft delete: a session's reading can quote any of its
+    traces, so it goes whole even while other traces keep the session live.
     """
     from model_hub.models.score import Score
     from tracer.models.eval_task import EvalTask
@@ -221,6 +225,8 @@ def _retire_ch_only_dependents(
     now = timezone.now()
     until = {"created_at__lte": cutoff} if cutoff is not None else {}
     span_ids = list(span_ids)
+    # Raises when ClickHouse can't say, so the whole cascade is retried.
+    session_ids = collector_tombstones.session_ids_of_traces(project.id, ch_ids)
     with transaction.atomic():
         task_ids = [
             str(task_id)
@@ -249,7 +255,9 @@ def _retire_ch_only_dependents(
             deleted=False,
             **until,
         ).update(deleted=True, deleted_at=now)
-        retire_analysis_sources(project_id=project.id, trace_ids=ch_ids)
+        retire_analysis_sources(
+            project_id=project.id, trace_ids=ch_ids, session_ids=session_ids
+        )
         # In the cascade, so a failure here is retried with the rest.
         _retire_comments(project, ch_ids, span_ids=span_ids, cutoff=cutoff)
 

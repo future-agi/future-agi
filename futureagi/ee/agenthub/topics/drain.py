@@ -460,7 +460,11 @@ def _sort_by_attribute(project, config, unit, batch, lenses, existing, totals):
             merged = {**(before.lens_readings or {})}
             for lens in lenses:
                 merged[lens["id"]] = attribute_lens.answer(lens, before.attrs)
-            fact = store.upsert_fact(project, unit, unit_id, lens_readings=merged)
+            fact = store.upsert_fact(
+                project, unit, unit_id, replaces=before, lens_readings=merged
+            )
+            if fact is None:
+                continue
             assign.assign_fact(project, fact, lenses)
             totals["read"] += 1
             totals["basic"] += 1
@@ -599,12 +603,15 @@ def _drain_batch(
                         **vectors[unit_id],
                     }
                     fields["embed_model"] = embed_model
-                fact = store.upsert_fact(project, unit, unit_id, **fields)
+                fact = store.upsert_fact(
+                    project, unit, unit_id, replaces=before, **fields
+                )
             else:
                 fact = store.upsert_fact(
                     project,
                     unit,
                     unit_id,
+                    replaces=existing.get(unit_id),
                     **fact_fields(
                         reading,
                         mode,
@@ -619,6 +626,9 @@ def _drain_batch(
                         now=now,
                     ),
                 )
+            if fact is None:
+                # Removed while it was read: its words are not written back.
+                continue
             assign.assign_fact(project, fact, lenses, frozen_centroids=frozen_centroids)
             if mode == read.BASIC:
                 totals["basic"] += 1

@@ -796,7 +796,9 @@ def _write_facts(
             }
         if embed_model:
             fields["embed_model"] = embed_model
-        fact = store.upsert_fact(project, unit, unit_id, **fields)
+        fact = store.upsert_fact(project, unit, unit_id, replaces=before, **fields)
+        if fact is None:
+            continue
         written += 1
         for lens_id in lens_ids:
             topic_id, sub_id, centroid = sorted_by_lens.get(lens_id, {}).get(
