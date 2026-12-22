@@ -957,7 +957,7 @@ def run_eval_func(
             # here from its tokens, so the lookup above is that cost (and "no
             # price" from it is a real unknown price). Otherwise it is the
             # evaluator's own cost: one it never collected is not unknown.
-            _amount_cost: Mapping[str, Any] = eval_cost
+            _amount_cost: dict = eval_cost
             if (
                 is_composite_source
                 and not llm_cost
