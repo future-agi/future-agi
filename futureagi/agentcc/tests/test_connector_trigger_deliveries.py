@@ -640,6 +640,7 @@ def test_dispatch_delivery_sends_omega_ee_wire_headers_and_prefers_os_api_key(
             # - Rejects legacy X-Omega-Organization-Id header
             # - Requires X-Omega-Org matching org_id
             # - Requires operator credential via Authorization: Bearer and X-Omega-Api-Key
+            # - Verifies signed X-Omega-Tenant-Assertion over (org_id, timestamp, raw_body)
             auth_ok = (
                 lower_headers.get("authorization") == f"Bearer {expected_key}"
                 and lower_headers.get("x-omega-api-key") == expected_key
@@ -648,7 +649,13 @@ def test_dispatch_delivery_sends_omega_ee_wire_headers_and_prefers_os_api_key(
                 lower_headers.get("x-omega-org") == org_id
                 and "x-omega-organization-id" not in lower_headers
             )
-            if not auth_ok or not org_ok:
+            assertion_ok, _ = deliveries.verify_tenant_assertion(
+                lower_headers.get("x-omega-tenant-assertion"),
+                lower_headers.get("x-omega-org"),
+                raw,
+                expected_key,
+            )
+            if not auth_ok or not org_ok or not assertion_ok:
                 resp_body = json.dumps({"error": "unauthorized"}).encode("utf-8")
                 self.send_response(401)
                 self.send_header("Content-Type", "application/json")
@@ -677,6 +684,7 @@ def test_dispatch_delivery_sends_omega_ee_wire_headers_and_prefers_os_api_key(
     monkeypatch.setenv(
         "OMEGA_EE_INTERNAL_URL", f"http://127.0.0.1:{server.server_address[1]}"
     )
+    monkeypatch.delenv("OMEGA_TRIGGER_ASSERTION_SECRET", raising=False)
     try:
         # 1. Wrong credential -> Omega EE returns 401 -> receiver fails closed with 502 without caching.
         monkeypatch.delenv("OMEGA_OS_API_KEY", raising=False)
@@ -705,7 +713,7 @@ def test_dispatch_delivery_sends_omega_ee_wire_headers_and_prefers_os_api_key(
         assert deliveries.get_delivery(org_id, agent_id, "deliv-wire-bad") is None
 
         # 2. OMEGA_OS_API_KEY set alongside OMEGA_EE_INTERNAL_TOKEN -> prefers OMEGA_OS_API_KEY
-        #    and sends exact wire headers accepted by Omega EE.
+        #    and sends exact wire headers + valid X-Omega-Tenant-Assertion accepted by Omega EE.
         monkeypatch.setenv("OMEGA_OS_API_KEY", expected_key)
         payload_ok = json.dumps(
             {
@@ -736,10 +744,160 @@ def test_dispatch_delivery_sends_omega_ee_wire_headers_and_prefers_os_api_key(
         assert wire["headers"]["x-omega-api-key"] == expected_key
         assert wire["headers"]["x-omega-org"] == org_id
         assert "x-omega-organization-id" not in wire["headers"]
+        assert "x-omega-tenant-assertion" in wire["headers"]
         assert (
             wire["headers"]["idempotency-key"]
             == f"connector-trigger:{org_id}:{agent_id}:deliv-wire-ok"
         )
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_tenant_assertion_golden_vector_and_verification():
+    # Shared golden vector pinned identically in future-agi/omega-ee tenant-assertion.test.ts.
+    secret = "test-tenant-assertion-secret-v1-example"
+    org_id = "org-11111111-2222-3333-4444-555555555555"
+    ts = 1766400000
+    body = b'{"agentId":"agent-1","input":"hello"}'
+    expected_header = (
+        "t=1766400000,"
+        "v1=82541bb5591dbec40763fdd82dd1f036310bada93b13470070cdeb532c177cb2"
+    )
+
+    header = deliveries.sign_tenant_assertion(secret, org_id, body, timestamp=ts)
+    assert header == expected_header
+    assert deliveries.verify_tenant_assertion(header, org_id, body, secret, now=ts) == (
+        True,
+        "ok",
+    )
+
+    # Forged / mismatched X-Omega-Org must be rejected.
+    assert deliveries.verify_tenant_assertion(
+        header, "org-forged-tenant", body, secret, now=ts
+    ) == (False, "tenant_assertion_invalid")
+
+    # Tampered request body must be rejected.
+    assert deliveries.verify_tenant_assertion(
+        header, org_id, b'{"agentId":"agent-1","input":"tampered"}', secret, now=ts
+    ) == (False, "tenant_assertion_invalid")
+
+    # Wrong signing secret must be rejected.
+    assert deliveries.verify_tenant_assertion(
+        header, org_id, body, "wrong-secret", now=ts
+    ) == (False, "tenant_assertion_invalid")
+
+    # Expired or future timestamps beyond ±300s must be rejected.
+    assert deliveries.verify_tenant_assertion(
+        header,
+        org_id,
+        body,
+        secret,
+        now=ts + deliveries.TENANT_ASSERTION_TOLERANCE_SECONDS + 1,
+    ) == (False, "tenant_assertion_expired")
+    assert deliveries.verify_tenant_assertion(
+        header,
+        org_id,
+        body,
+        secret,
+        now=ts - deliveries.TENANT_ASSERTION_TOLERANCE_SECONDS - 1,
+    ) == (False, "tenant_assertion_expired")
+
+    # Missing or malformed headers must be rejected.
+    assert deliveries.verify_tenant_assertion(None, org_id, body, secret, now=ts) == (
+        False,
+        "tenant_assertion_required",
+    )
+    assert deliveries.verify_tenant_assertion(
+        "v1=malformed", org_id, body, secret, now=ts
+    ) == (False, "tenant_assertion_invalid")
+
+
+def test_dispatch_delivery_uses_dedicated_tenant_assertion_secret_and_fails_closed(
+    monkeypatch,
+):
+    expected_operator_key = "omega-os-operator-key-split"
+    expected_assertion_secret = "dedicated-trigger-assertion-secret-v1"
+    org_id = "org-dedicated-assertion-1"
+    captured: list[dict] = []
+
+    class _AssertionEnforcingOmegaEEHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length)
+            lower_headers = {k.lower(): v for k, v in self.headers.items()}
+            ok, reason = deliveries.verify_tenant_assertion(
+                lower_headers.get("x-omega-tenant-assertion"),
+                lower_headers.get("x-omega-org"),
+                raw,
+                expected_assertion_secret,
+            )
+            captured.append(
+                {
+                    "headers": lower_headers,
+                    "raw": raw,
+                    "assertion_ok": ok,
+                    "assertion_reason": reason,
+                }
+            )
+            if (
+                lower_headers.get("authorization") != f"Bearer {expected_operator_key}"
+                or not ok
+            ):
+                resp_body = json.dumps({"error": {"code": reason}}).encode("utf-8")
+                self.send_response(401)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp_body)))
+                self.end_headers()
+                self.wfile.write(resp_body)
+                return
+
+            resp_body = json.dumps({"runId": "run-dedicated-assert-1"}).encode("utf-8")
+            self.send_response(201)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(resp_body)))
+            self.end_headers()
+            self.wfile.write(resp_body)
+
+        def log_message(self, format, *args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _AssertionEnforcingOmegaEEHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    delivery = deliveries.ConnectorTriggerDelivery(
+        run_id="fallback-run",
+        org_id=org_id,
+        agent_id="agent-assert-1",
+        subscription_id="sub-assert-1",
+        delivery_id="deliv-assert-1",
+        connector_id="gmail-personal",
+        event="new_email",
+        occurred_at="2026-12-22T12:00:00Z",
+        received_at="2026-12-22T12:00:01Z",
+        data={"id": "msg-assert-1"},
+    )
+    monkeypatch.setenv(
+        "OMEGA_EE_INTERNAL_URL", f"http://127.0.0.1:{server.server_address[1]}"
+    )
+    monkeypatch.setenv("OMEGA_OS_API_KEY", expected_operator_key)
+    try:
+        # Wrong dedicated secret -> Omega EE returns 401 -> dispatch fails closed with 502.
+        monkeypatch.setenv("OMEGA_TRIGGER_ASSERTION_SECRET", "mismatched-secret")
+        with pytest.raises(deliveries.TriggerDispatchError) as exc_info:
+            deliveries.dispatch_delivery_to_omega_ee(delivery)
+        assert exc_info.value.status == 502
+        assert exc_info.value.code == "dispatch_rejected"
+        assert captured[-1]["assertion_ok"] is False
+        assert captured[-1]["assertion_reason"] == "tenant_assertion_invalid"
+
+        # Matching dedicated secret -> Omega EE verifies exact wire bytes and returns 201.
+        monkeypatch.setenv("OMEGA_TRIGGER_ASSERTION_SECRET", expected_assertion_secret)
+        run_id = deliveries.dispatch_delivery_to_omega_ee(delivery)
+        assert run_id == "run-dedicated-assert-1"
+        assert captured[-1]["assertion_ok"] is True
+        assert captured[-1]["headers"]["x-omega-org"] == org_id
     finally:
         server.shutdown()
         server.server_close()
