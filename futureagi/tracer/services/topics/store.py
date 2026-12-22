@@ -72,7 +72,7 @@ _MERGE_ONLY_KEYS = frozenset({"lens_readings", "embeddings", "embed_model"})
 FACT_JSON_BUDGET = {"metrics": 1200, "signals": 300}
 # A fact's numbers and signals, among them every one the Topics reads use:
 # over the budget, every other key goes before these.
-FACT_READER_KEYS = {
+FACT_READ_KEYS = {
     "metrics": frozenset(
         {
             "cost_usd",
@@ -228,7 +228,7 @@ def _stored_jsonb_bytes(value) -> int:
 def _within_index_row(name: str, value, budget: int, **fact_ids):
     """``value`` (a fact's metrics or signals) cut to ``budget`` jsonb bytes:
     keys the reads don't use go first (their lists and objects, then the
-    largest), the reads' own keys (``FACT_READER_KEYS``) last, largest first.
+    largest), the reads' own keys (``FACT_READ_KEYS``) last, largest first.
     A non-object over the budget is replaced by ``{}``. Logs the dropped
     keys' names with ``fact_ids`` (the fact's project and unit)."""
     size = _stored_jsonb_bytes(value)
@@ -240,7 +240,7 @@ def _within_index_row(name: str, value, budget: int, **fact_ids):
         )
         return {}
     kept = dict(value)
-    readers = FACT_READER_KEYS.get(name, frozenset())
+    readers = FACT_READ_KEYS.get(name, frozenset())
     order = sorted(
         kept,
         key=lambda key: (

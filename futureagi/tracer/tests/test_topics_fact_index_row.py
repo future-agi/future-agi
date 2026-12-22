@@ -130,7 +130,7 @@ def test_an_enable_fact_ends_where_its_unit_did_for_the_sweep_and_the_drain(
         )
     }
     fact = facts["into-window"]
-    assert set(fact.metrics) == store.FACT_READER_KEYS["metrics"]
+    assert set(fact.metrics) == store.FACT_READ_KEYS["metrics"]
     assert (fact.metrics["turns"], fact.metrics["duration_ms"]) == (1600, 2_400_000)
     assert fact.last_seen_at == ended
     assert facts["before-window"].last_seen_at == started + timedelta(minutes=20)
@@ -249,7 +249,7 @@ def test_the_guard_keeps_the_keys_the_reads_use():
     from ee.agenthub.topics import drain
     from tracer.services.topics import measures
 
-    assert store.FACT_READER_KEYS["signals"] == frozenset(measures.SIGNALS)
+    assert store.FACT_READ_KEYS["signals"] == frozenset(measures.SIGNALS)
     numbers = {
         "cost_usd": 0.012345,
         "error_count": 3,
@@ -259,10 +259,10 @@ def test_the_guard_keeps_the_keys_the_reads_use():
         "traces": 40,
         "turns": 40,
     }
-    assert set(numbers) == store.FACT_READER_KEYS["metrics"]
+    assert set(numbers) == store.FACT_READ_KEYS["metrics"]
     # Every number the drain and the enable fallback store is one of them.
     assert set(drain._metrics(None, None)) == set(_fact_metrics(None, None))
-    assert set(drain._metrics(None, None)) == store.FACT_READER_KEYS["metrics"]
+    assert set(drain._metrics(None, None)) == store.FACT_READ_KEYS["metrics"]
     junk = {f"extra_{i:03d}": i for i in range(300)}
     with capture_logs():
         kept = store._within_index_row("metrics", {**junk, **numbers}, 1200)
