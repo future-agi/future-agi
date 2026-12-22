@@ -1,14 +1,35 @@
 """Grader config selection skips recording configs on no-recording environments."""
 
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from django.conf import settings
+from django.db.models import Count, IntegerField, OuterRef, Subquery
+from django.db.models.functions import Coalesce
 
+from model_hub.models.evals_metric import EvalTemplate
+from simulate.models import (
+    AgentDefinition,
+    AgentFixRun,
+    CallExecution,
+    RunTest,
+    SimulateEvalConfig,
+    SimulatorAgent,
+    TestExecution,
+)
+from simulate.models.agent_version import AgentVersion
+from simulate.selectors.agent_fix import with_spend
 from simulate.services.harness_evals import (
     filter_configs_for_recordings,
     runnable_eval_config_ids,
     runnable_eval_configs,
+)
+from simulate.services.harness_usage import native_pending_eval_hold_usd
+from simulate.temporal.activities.xl import (
+    _check_eval_completion,
+    _run_evaluations_standalone,
 )
 
 RECORDING_MAPPING = {"input_audio": "voice_recording"}
@@ -17,6 +38,69 @@ TEXT_MAPPING = {"input": "transcript"}
 
 def _stub_cfg(cfg_id: str, mapping: dict) -> SimpleNamespace:
     return SimpleNamespace(id=cfg_id, mapping=mapping)
+
+
+def _make_run_test(organization, workspace, *, name: str):
+    agent = AgentDefinition.objects.create(
+        agent_name=f"{name} Agent",
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        contact_number="+15551230000",
+        inbound=True,
+        description="No-recording grader test agent",
+        organization=organization,
+        workspace=workspace,
+        languages=["en"],
+    )
+    version = AgentVersion.objects.create(
+        agent_definition=agent,
+        organization=organization,
+        workspace=workspace,
+        version_number=1,
+        version_name="v1",
+        configuration_snapshot={"description": "Test agent"},
+    )
+    simulator = SimulatorAgent.objects.create(
+        name=f"{name} Simulator",
+        prompt="You are a test simulator agent.",
+        voice_provider="elevenlabs",
+        voice_name="marissa",
+        model="gpt-4",
+        organization=organization,
+        workspace=workspace,
+    )
+    run_test = RunTest.objects.create(
+        name=name,
+        description=name,
+        agent_definition=agent,
+        simulator_agent=simulator,
+        organization=organization,
+        workspace=workspace,
+    )
+    return run_test, agent, version, simulator
+
+
+def _make_template(organization, *, name: str) -> EvalTemplate:
+    return EvalTemplate.objects.create(
+        name=name,
+        config={"prompt": "Score the call"},
+        organization=organization,
+    )
+
+
+def _make_eval_config(
+    run_test: RunTest,
+    template: EvalTemplate,
+    *,
+    name: str,
+    mapping: dict[str, str],
+) -> SimulateEvalConfig:
+    return SimulateEvalConfig.objects.create(
+        run_test=run_test,
+        eval_template=template,
+        name=name,
+        mapping=mapping,
+        config={},
+    )
 
 
 def test_filter_configs_for_recordings_drops_recording_configs_when_no_recordings() -> (
@@ -45,42 +129,18 @@ def test_filter_configs_for_recordings_keeps_all_when_recordings_kept() -> None:
 
 @pytest.mark.django_db
 def test_runnable_eval_configs_excludes_recording_configs_when_no_recordings(
-    organization, workspace, user
+    organization, workspace
 ) -> None:
-    from model_hub.models import EvalTemplates
-    from simulate.models import RunTest, SimulateEvalConfig
-
-    run_test = RunTest.objects.create(
-        name="No-recording env",
-        organization=organization,
-        workspace=workspace,
-        created_by=user,
+    run_test, _, _, _ = _make_run_test(
+        organization, workspace, name="No-recording env"
     )
-    tpl_rec = EvalTemplates.objects.create(
-        name="audio-check",
-        organization=organization,
-        workspace=workspace,
+    tpl_rec = _make_template(organization, name="audio-check")
+    tpl_txt = _make_template(organization, name="text-check")
+    cfg_rec = _make_eval_config(
+        run_test, tpl_rec, name="audio-check", mapping=RECORDING_MAPPING
     )
-    tpl_txt = EvalTemplates.objects.create(
-        name="text-check",
-        organization=organization,
-        workspace=workspace,
-    )
-    cfg_rec = SimulateEvalConfig.objects.create(
-        run_test=run_test,
-        eval_template=tpl_rec,
-        name="audio-check",
-        mapping=RECORDING_MAPPING,
-        organization=organization,
-        workspace=workspace,
-    )
-    cfg_txt = SimulateEvalConfig.objects.create(
-        run_test=run_test,
-        eval_template=tpl_txt,
-        name="text-check",
-        mapping=TEXT_MAPPING,
-        organization=organization,
-        workspace=workspace,
+    cfg_txt = _make_eval_config(
+        run_test, tpl_txt, name="text-check", mapping=TEXT_MAPPING
     )
 
     with patch(
@@ -100,49 +160,29 @@ def test_runnable_eval_configs_excludes_recording_configs_when_no_recordings(
 
 @pytest.mark.django_db
 def test_standalone_grader_and_completion_skip_recording_configs_when_no_recordings(
-    organization, workspace, user
+    organization, workspace
 ) -> None:
-    from model_hub.models import EvalTemplates
-    from simulate.models import (
-        CallExecution,
-        RunTest,
-        SimulateEvalConfig,
-        TestExecution,
-    )
-    from simulate.temporal.activities.xl import (
-        _check_eval_completion,
-        _run_evaluations_standalone,
-    )
-
-    run_test = RunTest.objects.create(
-        name="No-recording rerun env",
-        organization=organization,
-        workspace=workspace,
-        created_by=user,
+    run_test, agent, version, simulator = _make_run_test(
+        organization, workspace, name="No-recording rerun env"
     )
     te = TestExecution.objects.create(
         run_test=run_test,
-        organization=organization,
-        workspace=workspace,
+        status=TestExecution.ExecutionStatus.COMPLETED,
+        total_scenarios=1,
+        total_calls=1,
+        simulator_agent=simulator,
+        agent_definition=agent,
+        agent_version=version,
     )
     call = CallExecution.objects.create(
         test_execution=te,
-        organization=organization,
-        workspace=workspace,
+        status=CallExecution.CallStatus.COMPLETED,
+        agent_version=version,
         call_metadata={},
     )
-    tpl_rec = EvalTemplates.objects.create(
-        name="audio-rerun-check",
-        organization=organization,
-        workspace=workspace,
-    )
-    cfg_rec = SimulateEvalConfig.objects.create(
-        run_test=run_test,
-        eval_template=tpl_rec,
-        name="audio-rerun-check",
-        mapping=RECORDING_MAPPING,
-        organization=organization,
-        workspace=workspace,
+    tpl_rec = _make_template(organization, name="audio-rerun-check")
+    cfg_rec = _make_eval_config(
+        run_test, tpl_rec, name="audio-rerun-check", mapping=RECORDING_MAPPING
     )
 
     # Path 1 (eval-only rerun: eval_config_ids=None) and Path 2/3 (explicit IDs)
@@ -171,47 +211,22 @@ def test_standalone_grader_and_completion_skip_recording_configs_when_no_recordi
         _check_eval_completion(call, eval_config_ids=None, run_test=run_test)
         call.refresh_from_db()
         assert call.call_metadata.get("eval_completed") is True
+
+
 @pytest.mark.django_db
 def test_runnable_eval_configs_accepts_outer_ref_in_subquery(
-    organization, workspace, user
+    organization, workspace
 ) -> None:
-    from django.db.models import Count, IntegerField, OuterRef, Subquery
-    from django.db.models.functions import Coalesce
-    from model_hub.models import EvalTemplates
-    from simulate.models import AgentFixRun, RunTest, SimulateEvalConfig
-    from simulate.selectors.agent_fix import with_spend
-
-    run_test = RunTest.objects.create(
-        name="OuterRef no-recording env",
-        organization=organization,
-        workspace=workspace,
-        created_by=user,
+    run_test, _, _, _ = _make_run_test(
+        organization, workspace, name="OuterRef no-recording env"
     )
-    tpl_rec = EvalTemplates.objects.create(
-        name="outerref-audio-check",
-        organization=organization,
-        workspace=workspace,
+    tpl_rec = _make_template(organization, name="outerref-audio-check")
+    tpl_txt = _make_template(organization, name="outerref-text-check")
+    _make_eval_config(
+        run_test, tpl_rec, name="outerref-audio-check", mapping=RECORDING_MAPPING
     )
-    tpl_txt = EvalTemplates.objects.create(
-        name="outerref-text-check",
-        organization=organization,
-        workspace=workspace,
-    )
-    SimulateEvalConfig.objects.create(
-        run_test=run_test,
-        eval_template=tpl_rec,
-        name="outerref-audio-check",
-        mapping=RECORDING_MAPPING,
-        organization=organization,
-        workspace=workspace,
-    )
-    SimulateEvalConfig.objects.create(
-        run_test=run_test,
-        eval_template=tpl_txt,
-        name="outerref-text-check",
-        mapping=TEXT_MAPPING,
-        organization=organization,
-        workspace=workspace,
+    _make_eval_config(
+        run_test, tpl_txt, name="outerref-text-check", mapping=TEXT_MAPPING
     )
 
     with patch(
@@ -240,63 +255,34 @@ def test_runnable_eval_configs_accepts_outer_ref_in_subquery(
 
 @pytest.mark.django_db
 def test_native_pending_eval_hold_matches_runnable_configs_when_no_recordings(
-    organization, workspace, user
+    organization, workspace
 ) -> None:
-    from decimal import Decimal
-
-    from django.conf import settings
-    from model_hub.models import EvalTemplates
-    from simulate.models import (
-        CallExecution,
-        RunTest,
-        SimulateEvalConfig,
-        TestExecution,
-    )
-    from simulate.services.harness_usage import native_pending_eval_hold_usd
-
-    run_test = RunTest.objects.create(
-        name="No-recording billing env",
-        organization=organization,
-        workspace=workspace,
-        created_by=user,
+    run_test, agent, version, simulator = _make_run_test(
+        organization, workspace, name="No-recording billing env"
     )
     te = TestExecution.objects.create(
         run_test=run_test,
-        organization=organization,
-        workspace=workspace,
+        status=TestExecution.ExecutionStatus.COMPLETED,
+        total_scenarios=1,
+        total_calls=1,
+        simulator_agent=simulator,
+        agent_definition=agent,
+        agent_version=version,
     )
     CallExecution.objects.create(
         test_execution=te,
-        organization=organization,
-        workspace=workspace,
+        status=CallExecution.CallStatus.COMPLETED,
+        agent_version=version,
         duration_seconds=30,
         call_metadata={},
     )
-    tpl_rec = EvalTemplates.objects.create(
-        name="billing-audio-check",
-        organization=organization,
-        workspace=workspace,
+    tpl_rec = _make_template(organization, name="billing-audio-check")
+    tpl_txt = _make_template(organization, name="billing-text-check")
+    _make_eval_config(
+        run_test, tpl_rec, name="billing-audio-check", mapping=RECORDING_MAPPING
     )
-    tpl_txt = EvalTemplates.objects.create(
-        name="billing-text-check",
-        organization=organization,
-        workspace=workspace,
-    )
-    SimulateEvalConfig.objects.create(
-        run_test=run_test,
-        eval_template=tpl_rec,
-        name="billing-audio-check",
-        mapping=RECORDING_MAPPING,
-        organization=organization,
-        workspace=workspace,
-    )
-    SimulateEvalConfig.objects.create(
-        run_test=run_test,
-        eval_template=tpl_txt,
-        name="billing-text-check",
-        mapping=TEXT_MAPPING,
-        organization=organization,
-        workspace=workspace,
+    _make_eval_config(
+        run_test, tpl_txt, name="billing-text-check", mapping=TEXT_MAPPING
     )
 
     per_eval_usd = Decimal(
