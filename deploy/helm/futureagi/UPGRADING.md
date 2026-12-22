@@ -158,6 +158,16 @@ Review four release changes before upgrading an existing release:
      pods. If an old writer accidentally salt-wrapped an `enc::` row, new pods
      unwrap it transparently on read and `encrypt_provider_credentials --repair`
      (or normal backfill) normalizes it to a single `enc::` ciphertext.
+5. **Gateway webhook headers and signing secrets are stored encrypted.** New and
+   edited webhooks keep them only in the encrypted columns. The post-rollout step
+   encrypts webhooks saved earlier and reports counts under
+   `webhook_credentials`; it needs a persistent `INTEGRATION_ENCRYPTION_KEY` and
+   can be run again. v1.68.0 and earlier read and write only the plaintext
+   columns. During the rollout, a pod of such a release sends a webhook that a new
+   pod created or edited without its headers and signature, and a header or secret
+   change saved by an old pod on that webhook is not used. Avoid editing webhooks
+   until every old pod has exited. After a rollback to such a release, enter the
+   headers and secret of webhooks changed since the upgrade again.
 
 ### Django admin defaults (`config.adminEnabled` and `config.adminRequire2fa`)
 
