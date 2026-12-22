@@ -396,7 +396,6 @@ const PrimaryGraph = ({
   // Optional: override the graph API endpoint (for sessions/users graphs)
   graphEndpoint,
   allowSkillSplit = false,
-  includeSkillFilters,
   // Optional: override the default metric (e.g. "session_count" for sessions)
   defaultMetric,
   // Optional: static metric options (instead of fetching from dashboard API)
@@ -553,8 +552,6 @@ const PrimaryGraph = ({
   }, [metricGroups, pickerSearch]);
 
   const skillTracesEnabled = useSkillTracesEnabled();
-  const effectiveIncludeSkillFilters =
-    includeSkillFilters ?? Boolean(allowSkillSplit || skillTracesEnabled);
   const combinedFilters = useMemo(
     () =>
       combineGraphFilters({
@@ -563,20 +560,17 @@ const PrimaryGraph = ({
         metricFilters,
         dateFilter,
         hasEvalFilter,
-        includeSkillFilters: effectiveIncludeSkillFilters,
       }),
-    [
-      filters,
-      extraFilters,
-      metricFilters,
-      dateFilter,
-      hasEvalFilter,
-      effectiveIncludeSkillFilters,
-    ],
+    [filters, extraFilters, metricFilters, dateFilter, hasEvalFilter],
   );
+  // Mirror useObserveListScope: when skill traces are off and a SKILL filter
+  // is present, pause the graph instead of widening to unfiltered traces.
+  const skillFilterBlocked =
+    !skillTracesEnabled && hasSkillFilter(combinedFilters);
 
   const [splitRequested, setSplitRequested] = useState(false);
   const splitAvailable =
+    skillTracesEnabled &&
     allowSkillSplit &&
     hasSkillFilter(combinedFilters) &&
     (!metricDef.apiType || metricDef.apiType === "SYSTEM_METRIC") &&
@@ -751,7 +745,7 @@ const PrimaryGraph = ({
       recordAggregationResponse(result);
       return result;
     },
-    enabled: !!effectiveObserveId && !!metricDef.id,
+    enabled: !!effectiveObserveId && !!metricDef.id && !skillFilterBlocked,
     staleTime: Infinity,
     // Rolling presets now keep one window for an hour, so an in-app revisit
     // has the same key. Ask the server anyway: it serves the cached exact
@@ -961,7 +955,9 @@ const PrimaryGraph = ({
     (Boolean(graphData) &&
       graphReadState !== "complete" &&
       graphReadState !== "pending");
-  const graphStatusMessage = graphReadFailed
+  const graphStatusMessage = skillFilterBlocked
+    ? OBSERVE_SKILL_COPY.skillsUnavailable
+    : graphReadFailed
     ? QUERY_FAILED_RETRY_MESSAGE
     : aggregationPollingPaused
       ? AGGREGATION_POLLING_PAUSED_MESSAGE
@@ -1585,7 +1581,21 @@ const PrimaryGraph = ({
       ) : null}
       {/* Only the chart area loads: the header stays mounted because an open
           filter panel is anchored to its Filter button. */}
-      {isColdGraphLoading ? (
+      {skillFilterBlocked ? (
+        <Box
+          role="status"
+          sx={{
+            height: CHART_HEIGHT,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
+            {OBSERVE_SKILL_COPY.skillsUnavailable}
+          </Typography>
+        </Box>
+      ) : isColdGraphLoading ? (
         <Box
           role="status"
           aria-label={GRAPH_LOADING_MESSAGE}
@@ -1634,7 +1644,6 @@ PrimaryGraph.propTypes = {
   barColorOverride: PropTypes.string,
   graphLabel: PropTypes.string,
   allowSkillSplit: PropTypes.bool,
-  includeSkillFilters: PropTypes.bool,
   showDateFilter: PropTypes.bool,
   observeIdOverride: PropTypes.string,
   hasActiveFilter: PropTypes.bool,

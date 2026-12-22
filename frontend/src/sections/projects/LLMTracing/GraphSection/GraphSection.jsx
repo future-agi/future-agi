@@ -27,7 +27,7 @@ import LeftControl from "./LeftControl";
 import Legend from "./Legend";
 import GraphSkeleton from "./GraphSkeleton";
 import { formatYAxisValue, getYAxisUnit, getLineSeriesName } from "./common";
-import { hasSkillFilter, isSkillFilterItem } from "../skillFilters";
+import { hasSkillFilter, OBSERVE_SKILL_COPY } from "../skillFilters";
 import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
 
 import SkillVersionGraph, { skillVersionSeries } from "./SkillVersionGraph";
@@ -121,15 +121,8 @@ const GraphSection = ({
   const [isDragging, setIsDragging] = useState(false);
   const [selectedGraphConfig, setSelectedGraphConfig] = useState(null);
   const skillTracesEnabled = useSkillTracesEnabled();
-  const effectiveFilters = useMemo(
-    () =>
-      skillTracesEnabled
-        ? filters || []
-        : (filters || []).filter((filter) => !isSkillFilterItem(filter)),
-    [filters, skillTracesEnabled],
-  );
   const [splitRequested, setSplitRequested] = useState(false);
-  const splitAvailable = skillTracesEnabled && selectedTab === "trace" && hasSkillFilter(effectiveFilters) &&
+  const splitAvailable = skillTracesEnabled && selectedTab === "trace" && hasSkillFilter(filters) &&
     selectedGraphConfig?.type === "SYSTEM_METRIC" &&
     ["latency", "cost", "tokens", "total_tokens", "traffic", "error_rate"].includes(String(selectedGraphConfig?.id).toLowerCase());
   const splitEnabled = splitAvailable && splitRequested;
@@ -194,12 +187,16 @@ const GraphSection = ({
 
   const combinedFilters = useMemo(
     () => [
-      ...effectiveFilters,
+      ...(filters || []),
       ...(hasEvalFilter ? [FILTER_FOR_HAS_EVAL] : []),
-      ...buildDefaultDateEntry(effectiveFilters, dateFilter),
+      ...buildDefaultDateEntry(filters, dateFilter),
     ],
-    [effectiveFilters, dateFilter, hasEvalFilter],
+    [filters, dateFilter, hasEvalFilter],
   );
+  // Mirror useObserveListScope: when skill traces are off and a SKILL filter
+  // is present, pause the graph instead of widening to unfiltered traces.
+  const skillFilterBlocked =
+    !skillTracesEnabled && hasSkillFilter(combinedFilters);
 
   const handleGraphConfigChange = (config) => {
     setSelectedGraphConfig(withGraphPropertyIdentity(config, selectedTab));
@@ -352,7 +349,7 @@ const GraphSection = ({
       recordAggregationResponse(result);
       return result;
     },
-    enabled: selectedTab === "trace" && Boolean(selectedGraphConfig?.id),
+    enabled: selectedTab === "trace" && Boolean(selectedGraphConfig?.id) && !skillFilterBlocked,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
@@ -450,7 +447,7 @@ const GraphSection = ({
       recordAggregationResponse(result);
       return result;
     },
-    enabled: selectedTab === "spans" && Boolean(selectedGraphConfig?.id),
+    enabled: selectedTab === "spans" && Boolean(selectedGraphConfig?.id) && !skillFilterBlocked,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
@@ -663,8 +660,11 @@ const GraphSection = ({
     (Boolean(apiGraphData) &&
       apiGraphReadState !== "complete" &&
       apiGraphReadState !== "pending");
-  const graphRequestEnabled = Boolean(selectedGraphConfig?.id);
-  const apiGraphReadMessage = !graphRequestEnabled
+  const graphRequestEnabled =
+    Boolean(selectedGraphConfig?.id) && !skillFilterBlocked;
+  const apiGraphReadMessage = skillFilterBlocked
+    ? OBSERVE_SKILL_COPY.skillsUnavailable
+    : !graphRequestEnabled
     ? null
     : apiGraphReadFailed
       ? QUERY_FAILED_RETRY_MESSAGE
@@ -1105,6 +1105,7 @@ const GraphSection = ({
 
             <ShowComponent
               condition={
+                !skillFilterBlocked &&
                 selectedGraphProperty &&
                 (selectedGraphConfig ||
                   selectedGraphEvals?.length > 0 ||
@@ -1135,8 +1136,26 @@ const GraphSection = ({
               )}
             </ShowComponent>
 
+            <ShowComponent condition={skillFilterBlocked}>
+              <Box
+                role="status"
+                sx={{
+                  minHeight: isCollapsed ? 124 : 248,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  color: "text.secondary",
+                }}
+              >
+                <Typography fontSize="11px">
+                  {OBSERVE_SKILL_COPY.skillsUnavailable}
+                </Typography>
+              </Box>
+            </ShowComponent>
+
             <ShowComponent
               condition={
+                !skillFilterBlocked &&
                 !apiGraphLoading &&
                 Boolean(exactSnapshot) &&
                 !hasExactGraphPoints

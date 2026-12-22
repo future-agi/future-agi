@@ -1,5 +1,4 @@
 import { FILTER_FOR_HAS_EVAL } from "../common";
-import { isSkillFilterItem } from "../skillFilters";
 import { isNativeColumnType } from "src/api/contracts/filter-contract";
 
 // Shared by PrimaryGraph.jsx and GraphSection.jsx so the "created_at"
@@ -53,16 +52,12 @@ export const combineGraphFilters = ({
   metricFilters,
   dateFilter,
   hasEvalFilter,
-  includeSkillFilters = true,
 }) => {
-  const rawMerged = [
+  const merged = [
     ...(filters || []),
     ...(extraFilters || []),
     ...(metricFilters || []),
   ];
-  const merged = includeSkillFilters
-    ? rawMerged
-    : rawMerged.filter((filter) => !isSkillFilterItem(filter));
   const explicitDateFilters = merged.filter(isCreatedAtFilter);
   const nonDateFilters = merged.filter((filter) => !isCreatedAtFilter(filter));
 

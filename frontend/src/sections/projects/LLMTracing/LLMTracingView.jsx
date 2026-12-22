@@ -382,12 +382,14 @@ const AgentVisualizationProjectScopePrompt = () => (
  * project resolves.
  */
 export const CompareAgentGraph = ({ projectId, filters, onNodeClick }) => {
+  const skillTracesEnabled = useSkillTracesEnabled();
   const hasProjectScope = Boolean(projectId);
+  const skillFilterBlocked = !skillTracesEnabled && hasSkillFilter(filters);
   const { data, isLoading, isError, pollingPaused } = useAgentGraph(
     projectId,
     filters,
     {
-      enabled: hasProjectScope,
+      enabled: hasProjectScope && !skillFilterBlocked,
     },
   );
 
@@ -1762,6 +1764,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   } = useAgentGraph(primaryAgentGraphProjectId, primaryAgentGraphFilters, {
     enabled:
       Boolean(primaryAgentGraphProjectId) &&
+      !(hasSkillFilter(primaryAgentGraphFilters) && !skillTracesEnabled) &&
       (effectiveViewMode === "agentGraph" || effectiveViewMode === "agentPath"),
   });
 
@@ -1774,6 +1777,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   } = useAgentGraph(compareAgentGraphProjectId, compareAgentGraphFilters, {
     enabled:
       Boolean(compareAgentGraphProjectId) &&
+      !(hasSkillFilter(compareAgentGraphFilters) && !skillTracesEnabled) &&
       showCompare &&
       effectiveViewMode === "agentPath",
   });
@@ -4535,7 +4539,6 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
           {effectiveViewMode === "graph" && !isUserMode && (
             <>
               <PrimaryGraph
-                includeSkillFilters={skillTracesEnabled}
                 allowSkillSplit={
                   skillTracesEnabled &&
                   selectedTab === "trace" &&
@@ -4579,7 +4582,6 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               />
               {showCompare && (
                 <PrimaryGraph
-                  includeSkillFilters={skillTracesEnabled}
                   allowSkillSplit={
                     skillTracesEnabled &&
                     selectedTab === "trace" &&

@@ -11,6 +11,7 @@ import {
   QUERY_FAILED_RETRY_MESSAGE,
 } from "src/utils/queryReadState";
 import { setSkillTracesOverride } from "src/sections/skills/runtime/skillTracesFlag";
+import { OBSERVE_SKILL_COPY } from "../../skillFilters";
 import GraphSection from "../GraphSection";
 
 vi.mock("react-apexcharts", () => ({
@@ -176,29 +177,10 @@ describe("GraphSection exact graph boundary", () => {
     }
   });
 
-  it("omits SKILL filters from graph POST payload and hides split checkbox when skill traces are off", async () => {
+  it("pauses the graph without sending a POST when skill traces are off and a SKILL filter is present", () => {
     setSkillTracesOverride(false);
     try {
       const version = "00000000-0000-4000-8000-000000000001";
-      axios.post.mockResolvedValue({
-        data: {
-          status: true,
-          result: {
-            metric_name: "Root latency p95",
-            query_complete: true,
-            query_exact: true,
-            query_status: "complete",
-            query_sampled: false,
-            data: [
-              {
-                timestamp: "2026-08-02T00:00:00Z",
-                value: 123,
-                primary_traffic: 12,
-              },
-            ],
-          },
-        },
-      });
       renderGraph({
         filters: [
           {
@@ -222,17 +204,10 @@ describe("GraphSection exact graph boundary", () => {
         ],
       });
       fireEvent.click(screen.getByRole("button", { name: "Select latency" }));
-      await waitFor(() => expect(axios.post).toHaveBeenCalled());
-      const [, body] = axios.post.mock.calls.at(-1);
+      expect(axios.post).not.toHaveBeenCalled();
       expect(
-        (body.filters ?? []).some(
-          (f) => f?.filter_config?.col_type === "SKILL",
-        ),
-      ).toBe(false);
-      expect(
-        (body.filters ?? []).some((f) => f?.column_id === "status"),
-      ).toBe(true);
-      expect(body.split_by).toBeUndefined();
+        screen.getByText(OBSERVE_SKILL_COPY.skillsUnavailable),
+      ).toBeInTheDocument();
       expect(
         screen.queryByRole("checkbox", { name: "Split by skill version" }),
       ).not.toBeInTheDocument();
