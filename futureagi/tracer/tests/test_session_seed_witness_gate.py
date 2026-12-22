@@ -424,13 +424,17 @@ def _read_page(world: _SessionWorld, builder) -> list[tuple[str, datetime]]:
         key_field="session_id",
         page_number=0,
         page_size=builder.page_size,
-        deadline_ms=5_000,
+        # The stub never waits, so the wall-clock deadline only has to outlast
+        # a stalled CI shard; a tight one flips the page to incomplete.
+        deadline_ms=60_000,
         max_candidates=200,
         classify_batch_size=builder.recommended_filter_classify_batch_size(),
         include_incomplete_rows=True,
         bounded_continuation=True,
     )
-    assert page.complete is True
+    assert page.complete is True, (
+        f"incomplete page: status={page.status!r} elapsed_ms={page.elapsed_ms!r}"
+    )
     return [(str(row["session_id"]), row["start_time"]) for row in page.rows]
 
 

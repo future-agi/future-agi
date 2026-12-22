@@ -714,16 +714,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		}
 	}
 
-	// Fastest-response (race) mode.
-	if cfg.Routing.DefaultStrategy == "fastest" || cfg.Routing.Fastest.MaxConcurrent > 0 {
-		handlers.raceExecutor = routing.NewRaceExecutor(
-			cfg.Routing.Fastest.MaxConcurrent,
-			cfg.Routing.Fastest.CancelDelay,
-			cfg.Routing.Fastest.ExcludedProviders,
-		)
-		slog.Info("fastest-response (race) mode enabled",
-			"max_concurrent", cfg.Routing.Fastest.MaxConcurrent,
-		)
+	// Fastest-response (race) mode is accepted, and does not race.
+	if routing.CanonicalStrategy(cfg.Routing.DefaultStrategy) == "fastest" || cfg.Routing.Fastest.MaxConcurrent > 0 {
+		slog.Warn("fastest-response (race) mode is not available: default_strategy \"fastest\" runs as round-robin and routing.fastest has no effect")
 	}
 
 	// Decision calls by internal callers take only a base_url from config.yaml.
