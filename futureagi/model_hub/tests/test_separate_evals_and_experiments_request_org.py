@@ -192,9 +192,21 @@ def test_force_auth_user_routes_through_workspace_context_only_when_unset():
     def _bind(req, _u):
         req.organization = org
 
+    unauth_user = SimpleNamespace(organization=user_org, is_authenticated=False)
+    unauth_request = SimpleNamespace(_force_auth_user=unauth_user, user=unauth_user)
+    assert experiment_feedback_v2._request_organization(unauth_request) is None
+
     with patch(
         "accounts.authentication.APIKeyAuthentication._set_workspace_context",
         side_effect=_bind,
     ) as mock_set:
         assert experiments._request_organization(forced_request) is org
         mock_set.assert_called_once_with(forced_request, force_user)
+
+    fb_forced = SimpleNamespace(_force_auth_user=force_user, user=force_user)
+    with patch(
+        "accounts.authentication.APIKeyAuthentication._set_workspace_context",
+        side_effect=_bind,
+    ) as mock_set:
+        assert experiment_feedback_v2._request_organization(fb_forced) is org
+        mock_set.assert_called_once_with(fb_forced, force_user)

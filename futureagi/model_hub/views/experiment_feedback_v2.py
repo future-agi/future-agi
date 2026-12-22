@@ -99,7 +99,7 @@ _ORG_UNSET = object()
 
 
 def _request_organization(request):
-    organization = _request_organization(request)
+    organization = request_organization(request)
     if organization is not None:
         return organization
     if getattr(request, "organization", _ORG_UNSET) is not _ORG_UNSET:
@@ -110,7 +110,7 @@ def _request_organization(request):
         if scope is not _ORG_UNSET:
             return None
     force_user = getattr(raw_req, "_force_auth_user", None)
-    if force_user is not None:
+    if force_user is not None and getattr(force_user, "is_authenticated", False):
         from accounts.authentication import APIKeyAuthentication
 
         APIKeyAuthentication()._set_workspace_context(request, force_user)
