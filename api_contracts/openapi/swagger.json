@@ -188532,6 +188532,16 @@
                         "description": "Any valid JSON value."
                     }
                 },
+                "managed_models": {
+                    "title": "Managed models",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
                 "change_description": {
                     "title": "Change description",
                     "type": "string",
@@ -211577,6 +211587,11 @@
                 "is_active": {
                     "title": "Is active",
                     "type": "boolean"
+                },
+                "reconnect_required": {
+                    "title": "Reconnect required",
+                    "type": "boolean",
+                    "readOnly": true
                 },
                 "client_name": {
                     "title": "Client name",
