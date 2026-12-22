@@ -34,7 +34,11 @@ import {
   keywordConfigNeedsJson,
   selectedConfigErrors,
 } from "./guardrailChecks";
-import { scoresOneOnMatch } from "../guardrails/catalog";
+import {
+  PROVIDER_CREDENTIAL_KEYS,
+  missingRequiredFieldErrors,
+  scoresOneOnMatch,
+} from "../guardrails/catalog";
 import { RUNS_AS_LOG, actionHelp } from "../guardrails/catalog/actions";
 import {
   parseLineList,
@@ -43,7 +47,7 @@ import {
 } from "../guardrails/catalog/form-model";
 
 const CREDENTIAL_MASK = "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022";
-const CREDENTIAL_KEYS = new Set(["api_key", "secret_key", "access_key"]);
+const CREDENTIAL_KEYS = PROVIDER_CREDENTIAL_KEYS;
 
 const parseMultilineList = (value) => {
   if (Array.isArray(value)) return value;
@@ -236,6 +240,13 @@ const GuardrailCheckDialog = ({
 
   const handleFieldChange = (key, value) => {
     setProviderFields((prev) => ({ ...prev, [key]: value }));
+    if (fieldErrors[key]) {
+      setFieldErrors((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    }
     // If user edits a masked credential field, clear the mask tracking
     if (maskedCredentials[key] && value !== CREDENTIAL_MASK) {
       setMaskedCredentials((prev) => {
@@ -361,6 +372,13 @@ const GuardrailCheckDialog = ({
         }
       });
 
+      if (form.enabled && providerMeta?.provider) {
+        const credErrs = missingRequiredFieldErrors(providerMeta, cfg);
+        if (Object.keys(credErrs).length > 0) {
+          setFieldErrors(credErrs);
+          return;
+        }
+      }
       if (checkName === "input-validation" && form.enabled) {
         const errs = selectedConfigErrors(
           "input-validation",
@@ -427,6 +445,8 @@ const GuardrailCheckDialog = ({
             fullWidth
             size="small"
             placeholder={placeholder}
+            error={Boolean(fieldErrors[key])}
+            helperText={fieldErrors[key] || helperText}
           />
         );
 
@@ -521,6 +541,8 @@ const GuardrailCheckDialog = ({
                 label={label}
                 size="small"
                 required={required}
+                error={Boolean(fieldErrors[key])}
+                helperText={fieldErrors[key] || helperText}
                 InputProps={{
                   ...params.InputProps,
                   endAdornment: (
@@ -624,7 +646,8 @@ const GuardrailCheckDialog = ({
               fullWidth
               size="small"
               placeholder={placeholder || field.defaultValue}
-              helperText={helperText}
+              error={Boolean(fieldErrors[key])}
+              helperText={fieldErrors[key] || helperText}
             />
             {checkName === "futureagi-eval" &&
               key === "base_url" &&
@@ -697,9 +720,11 @@ const GuardrailCheckDialog = ({
             control={
               <Switch
                 checked={form.enabled}
-                onChange={(e) =>
-                  setForm((p) => ({ ...p, enabled: e.target.checked }))
-                }
+                onChange={(e) => {
+                  const nextEnabled = e.target.checked;
+                  if (!nextEnabled) setFieldErrors({});
+                  setForm((p) => ({ ...p, enabled: nextEnabled }));
+                }}
               />
             }
             label="Enabled"

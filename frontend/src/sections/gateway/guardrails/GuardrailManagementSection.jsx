@@ -18,6 +18,10 @@ import {
   useOrgConfig,
 } from "../providers/hooks/useOrgConfig";
 import GuardrailConfigTab from "../settings/GuardrailConfigTab";
+import {
+  enabledChecksMissingCredentials,
+  MODEL_GUARDRAIL_CHECKS,
+} from "./catalog";
 import { GUARDRAILS_OFF_BANNER } from "../utils/guardrailPipeline";
 import { writableOrgConfig } from "../utils/orgConfig";
 import FeedbackSummaryCard from "./FeedbackSummaryCard";
@@ -39,6 +43,11 @@ const GuardrailConfigurationTab = () => {
   const [dirty, setDirty] = useState(false);
 
   const guardrailData = localGuardrails ?? orgConfig?.guardrails ?? {};
+  const missingCredentialChecks = enabledChecksMissingCredentials(
+    guardrailData,
+    MODEL_GUARDRAIL_CHECKS,
+  );
+  const hasMissingCredentials = missingCredentialChecks.length > 0;
 
   const handleChange = (updated) => {
     setLocalGuardrails(updated);
@@ -49,6 +58,7 @@ const GuardrailConfigurationTab = () => {
   // a list, a rule beside it stays a rule, and untouched entries keep their
   // stored shape, _policy and credentials.
   const handleSave = () => {
+    if (hasMissingCredentials) return;
     const toSave = guardrailsForSave(localGuardrails, orgConfig?.guardrails);
     createOrgConfig.mutate(
       { ...writableOrgConfig(orgConfig), guardrails: toSave },
@@ -77,6 +87,18 @@ const GuardrailConfigurationTab = () => {
 
   return (
     <Stack spacing={2}>
+      {hasMissingCredentials && (
+        <Alert
+          severity="error"
+          data-testid="guardrail-missing-credentials-alert"
+        >
+          Configure required credentials before saving:{" "}
+          {missingCredentialChecks
+            .map((item) => `${item.label} (${item.missingLabels.join(", ")})`)
+            .join("; ")}
+          .
+        </Alert>
+      )}
       {dirty && (
         <Alert
           severity="info"
@@ -95,7 +117,7 @@ const GuardrailConfigurationTab = () => {
                 variant="contained"
                 color="primary"
                 onClick={handleSave}
-                disabled={createOrgConfig.isPending}
+                disabled={createOrgConfig.isPending || hasMissingCredentials}
               >
                 {createOrgConfig.isPending ? "Saving…" : "Save and activate"}
               </Button>
