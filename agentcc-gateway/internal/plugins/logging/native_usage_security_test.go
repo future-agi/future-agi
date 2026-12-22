@@ -279,6 +279,12 @@ func TestGuardrailWithheldChatUsagePreservedForFreshAndZeroForCached(t *testing.
 				rc.Metadata["cache_status"] = "hit_exact"
 			}
 			engine.RunPostPlugins(context.Background(), rc)
+			// Alerts are sent in the background: wait for them before counting.
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if n := alerts.Close(ctx); n != 0 {
+				t.Fatalf("%d alerts were not sent", n)
+			}
 
 			rec := buildRecord(rc, config.RequestLoggingConfig{IncludeBodies: true})
 			if rec.StatusCode != 403 || rec.ResolvedModel != "gpt-5.5" || rec.ResponseBody != nil {
