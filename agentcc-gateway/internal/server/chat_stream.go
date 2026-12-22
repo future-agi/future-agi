@@ -357,6 +357,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	}
 
 	var terminalErr *models.APIError
+	var pendingDisclaimer string
 	for {
 		// After observing a terminal error, consume queued chunks before
 		// settlement. Their identity and usage precede that error upstream.
@@ -404,6 +405,8 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				if res := streamChecker.ProcessChunk(checkerCtx, chunk); res.Blocked {
 					stopStream(markStreamBlocked(rc, res.Message))
 					return
+				} else if res.Disclaimer != "" && pendingDisclaimer == "" {
+					pendingDisclaimer = res.Disclaimer
 				}
 			}
 
@@ -482,8 +485,11 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 							blockErr = nil
 						}
 						answered = true
-					} else if res.Disclaimer != "" {
-						disclaimer := res.Disclaimer
+					} else if disclaimer := res.Disclaimer; disclaimer != "" || pendingDisclaimer != "" {
+						if disclaimer == "" {
+							disclaimer = pendingDisclaimer
+						}
+						pendingDisclaimer = ""
 						disclaimerChunk := models.StreamChunk{
 							Choices: []models.StreamChoice{
 								{Delta: models.Delta{Content: &disclaimer}},
@@ -570,6 +576,8 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				if res := streamChecker.ProcessChunk(checkerCtx, chunk); res.Blocked {
 					stopStream(markStreamBlocked(rc, res.Message))
 					return
+				} else if res.Disclaimer != "" && pendingDisclaimer == "" {
+					pendingDisclaimer = res.Disclaimer
 				}
 			}
 
