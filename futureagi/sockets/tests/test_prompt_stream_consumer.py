@@ -562,7 +562,8 @@ def _record_improve_path(monkeypatch, calls):
 def test_handle_improve_prompt_leaves_placeholders_to_the_gated_run(monkeypatch):
     calls = []
     _record_improve_path(monkeypatch, calls)
-    consumer = _make_consumer(workspace_id="ws-a")
+    consumer = _make_write_check_consumer(monkeypatch, can_write=True)
+    consumer.user.id = "user-1"
     scheduled = []
     consumer._create_task = scheduled.append
 

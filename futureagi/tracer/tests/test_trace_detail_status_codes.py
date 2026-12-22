@@ -125,3 +125,30 @@ def test_trace_detail_keeps_400_for_invalid_query_and_scope_limit_and_503_for_re
     unavailable = auth_client.get(f"/tracer/trace/{trace_id}/")
     assert unavailable.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     assert unavailable.json()["code"] == "service_unavailable"
+    assert (
+        unavailable.json()["detail"]
+        == "Trace details are temporarily unavailable. Please retry."
+    )
+
+
+@pytest.mark.django_db
+def test_trace_detail_span_limit_keeps_503_and_says_retry_cannot_help(
+    auth_client, monkeypatch
+):
+    # The 1,000-span cap is fixed: status and code are kept for clients keyed
+    # on them, but the message names the limit instead of asking for a retry.
+    trace_id = str(uuid.uuid4())
+    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", object)
+    monkeypatch.setattr(
+        TraceDetailHandlerV2,
+        "fetch",
+        _raise(TraceDetailReadUnavailable("span_limit_exceeded")),
+    )
+
+    response = auth_client.get(f"/tracer/trace/{trace_id}/")
+
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    body = response.json()
+    assert body["code"] == "service_unavailable"
+    assert "1,000 spans" in body["detail"]
+    assert "retry" not in body["detail"].lower()

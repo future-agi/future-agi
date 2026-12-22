@@ -632,6 +632,28 @@ class TraceErrorTaskView(APIView):
                 update_fields.append("status")
 
             task.save(update_fields=update_fields)
+            if sampling_rate != old_rate and project.organization_id:
+                from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
+
+                actor = (
+                    request.user
+                    if getattr(request.user, "is_authenticated", False)
+                    else None
+                )
+                AuditLog.objects.create(
+                    organization_id=project.organization_id,
+                    actor=actor,
+                    action=AuditAction.EVAL_TASK_SAMPLING_UPDATED,
+                    scope=AuditScope.WORKSPACE,
+                    target_id=task.id,
+                    metadata={
+                        "task_id": str(task.id),
+                        "project_id": str(project.id),
+                        "project_name": project.name,
+                        "old_sampling_rate": old_rate,
+                        "new_sampling_rate": task.sampling_rate,
+                    },
+                )
 
             # Determine what will happen
             action_message = ""
