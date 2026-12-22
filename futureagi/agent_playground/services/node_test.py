@@ -14,6 +14,7 @@ import structlog
 from agent_playground.models.choices import NodeType
 from agent_playground.models.node import Node
 from agent_playground.services.engine import get_runner, has_runner
+from agent_playground.templates.code_execution import CODE_EXECUTION_TEMPLATE_NAME
 
 logger = structlog.get_logger(__name__)
 
@@ -107,6 +108,11 @@ def run_node_test(
         raise NodeNotTestableError("Only atomic nodes can be tested.")
 
     template_name = node.node_template.name
+    if template_name == CODE_EXECUTION_TEMPLATE_NAME:
+        # Code runs only through the limited code test-run endpoint.
+        raise NodeNotTestableError(
+            "Code nodes are tested with the code test run, not this endpoint."
+        )
     if not has_runner(template_name):
         raise NodeNotTestableError(
             f"Testing is not yet supported for node type '{template_name}'."

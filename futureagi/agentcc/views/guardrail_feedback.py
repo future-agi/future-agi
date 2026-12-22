@@ -8,6 +8,7 @@ from rest_framework.viewsets import ModelViewSet
 from agentcc.models import AgentccRequestLog
 from agentcc.models.guardrail_feedback import AgentccGuardrailFeedback
 from agentcc.permissions import GatewaySettingsWritePermissionMixin
+from agentcc.request_log_scope import reads_organization_request_logs
 from agentcc.serializers.guardrail_feedback import AgentccGuardrailFeedbackSerializer
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg, workspace_q
 from tfc.utils.general_methods import GeneralMethods
@@ -43,7 +44,11 @@ def _latest_answers(queryset):
 class AgentccGuardrailFeedbackViewSet(
     GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
 ):
-    """Feedback on guardrail decisions, scoped to the request log's workspace."""
+    """Feedback on guardrail decisions, scoped to the request log's workspace.
+
+    An Owner or Admin answers about, and reads, the feedback of every request
+    log the Logs view shows them (``reads_organization_request_logs``).
+    """
 
     permission_classes = [IsAuthenticated]
     serializer_class = AgentccGuardrailFeedbackSerializer
@@ -52,6 +57,8 @@ class AgentccGuardrailFeedbackViewSet(
 
     def _workspace_scoped_queryset(self):
         qs = super().get_queryset()
+        if reads_organization_request_logs(self.request):
+            return qs
         workspace = getattr(self.request, "workspace", None)
         if workspace is not None:
             qs = qs.filter(
@@ -104,7 +111,9 @@ class AgentccGuardrailFeedbackViewSet(
 
     def create(self, request, *args, **kwargs):
         try:
-            serializer = AgentccGuardrailFeedbackSerializer(data=request.data)
+            serializer = AgentccGuardrailFeedbackSerializer(
+                data=request.data, context={"request": request}
+            )
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
 
@@ -121,16 +130,16 @@ class AgentccGuardrailFeedbackViewSet(
             workspace = getattr(request, "workspace", None)
             if request_log is not None:
                 if workspace is not None:
-                    in_workspace = (
-                        AgentccRequestLog.no_workspace_objects.filter(
-                            pk=request_log.pk,
-                            organization_id=org.id,
-                            deleted=False,
-                        )
-                        .filter(workspace_q(workspace, "workspace", AgentccRequestLog))
-                        .exists()
+                    readable_logs = AgentccRequestLog.no_workspace_objects.filter(
+                        pk=request_log.pk,
+                        organization_id=org.id,
+                        deleted=False,
                     )
-                    if not in_workspace:
+                    if not reads_organization_request_logs(request):
+                        readable_logs = readable_logs.filter(
+                            workspace_q(workspace, "workspace", AgentccRequestLog)
+                        )
+                    if not readable_logs.exists():
                         return self._gm.bad_request(
                             "Request log does not belong to your workspace"
                         )

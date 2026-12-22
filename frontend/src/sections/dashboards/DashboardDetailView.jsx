@@ -72,6 +72,12 @@ import {
 } from "./dashboardDateRange";
 import useCanEditDashboard from "./hooks/useCanEditDashboard";
 import TruncatedTooltipText from "./TruncatedTooltipText";
+import { useAuthContext } from "src/auth/hooks";
+import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import {
+  buildWidgetAlertCreateUrl,
+  canCreateAlertFromWidget,
+} from "./widgetAlertPrefill";
 import {
   DndContext,
   DragOverlay,
@@ -507,6 +513,8 @@ function DraggableWidgetCard({
   dashboardId,
   navigate,
   onMenuOpen,
+  onCreateAlert,
+  canCreateAlerts,
   globalDateRange,
   _isDragActive,
   rowHeight,
@@ -522,6 +530,8 @@ function DraggableWidgetCard({
     disabled: isReadOnly,
   });
   const description = widget.description?.trim();
+  const canCreateAlert =
+    Boolean(canCreateAlerts) && canCreateAlertFromWidget(widget);
 
   const widgetHeight =
     rowHeight ||
@@ -608,7 +618,7 @@ function DraggableWidgetCard({
               </Typography>
 
               {/* Actions */}
-              {!isReadOnly && (
+              {(canCreateAlert || !isReadOnly) && (
                 <Stack
                   className="widget-actions"
                   direction="row"
@@ -616,28 +626,45 @@ function DraggableWidgetCard({
                   onPointerDown={(e) => e.stopPropagation()}
                   sx={{ opacity: 0, transition: "opacity 0.15s" }}
                 >
-                  <Tooltip title="Edit">
-                    <IconButton
-                      size="small"
-                      onClick={() =>
-                        navigate(widgetEditPath(widget, dashboardId, timeQuery))
-                      }
-                    >
-                      <Iconify icon="solar:pen-linear" width={14} />
-                    </IconButton>
-                  </Tooltip>
-                  <Tooltip title="More">
-                    <IconButton
-                      size="small"
-                      aria-label="Widget options"
-                      onClick={(e) => onMenuOpen(e, widget)}
-                    >
-                      <Iconify
-                        icon="solar:menu-dots-vertical-linear"
-                        width={14}
-                      />
-                    </IconButton>
-                  </Tooltip>
+                  {canCreateAlert && (
+                    <Tooltip title="Create alert">
+                      <IconButton
+                        size="small"
+                        aria-label="Create alert"
+                        onClick={() => onCreateAlert?.(widget)}
+                      >
+                        <Iconify icon="solar:bell-bing-linear" width={14} />
+                      </IconButton>
+                    </Tooltip>
+                  )}
+                  {!isReadOnly && (
+                    <>
+                      <Tooltip title="Edit">
+                        <IconButton
+                          size="small"
+                          onClick={() =>
+                            navigate(
+                              widgetEditPath(widget, dashboardId, timeQuery),
+                            )
+                          }
+                        >
+                          <Iconify icon="solar:pen-linear" width={14} />
+                        </IconButton>
+                      </Tooltip>
+                      <Tooltip title="More">
+                        <IconButton
+                          size="small"
+                          aria-label="Widget options"
+                          onClick={(e) => onMenuOpen(e, widget)}
+                        >
+                          <Iconify
+                            icon="solar:menu-dots-vertical-linear"
+                            width={14}
+                          />
+                        </IconButton>
+                      </Tooltip>
+                    </>
+                  )}
                 </Stack>
               )}
             </div>
@@ -699,6 +726,8 @@ DraggableWidgetCard.propTypes = {
     .isRequired,
   navigate: PropTypes.func.isRequired,
   onMenuOpen: PropTypes.func.isRequired,
+  onCreateAlert: PropTypes.func,
+  canCreateAlerts: PropTypes.bool,
   globalDateRange: PropTypes.object,
   _isDragActive: PropTypes.bool,
   rowHeight: PropTypes.number,
@@ -772,6 +801,10 @@ export default function DashboardDetailView() {
   const { enqueueSnackbar } = useSnackbar();
 
   const { canUpdate, isReadOnly } = useCanEditDashboard();
+  const { role } = useAuthContext();
+  const canCreateAlerts = Boolean(
+    RolePermission.OBSERVABILITY[PERMISSIONS.ADD_TASKS_ALERTS][role],
+  );
 
   const {
     data: dashboard,
@@ -1181,6 +1214,14 @@ export default function DashboardDetailView() {
     setMenuAnchor(e.currentTarget);
     setMenuWidget(widget);
   }, []);
+
+  const handleCreateWidgetAlert = useCallback(
+    (widget) => {
+      if (!canCreateAlertFromWidget(widget)) return;
+      navigate(buildWidgetAlertCreateUrl(widget, dashboard));
+    },
+    [navigate, dashboard],
+  );
 
   const closeWidgetMenu = () => {
     setMenuAnchor(null);
@@ -1828,6 +1869,8 @@ export default function DashboardDetailView() {
                               dashboardId={dashboardId}
                               navigate={navigate}
                               onMenuOpen={handleWidgetMenuOpen}
+                              onCreateAlert={handleCreateWidgetAlert}
+                              canCreateAlerts={canCreateAlerts}
                               globalDateRange={globalDateRange}
                               isDragActive={!!activeWidget}
                               rowHeight={rowHeight}
@@ -1927,6 +1970,21 @@ export default function DashboardDetailView() {
           </ListItemIcon>
           <ListItemText>Edit</ListItemText>
         </MenuItem>
+        {canCreateAlerts && canCreateAlertFromWidget(menuWidget) && (
+          <MenuItem
+            onClick={() => {
+              if (menuWidget) {
+                handleCreateWidgetAlert(menuWidget);
+              }
+              closeWidgetMenu();
+            }}
+          >
+            <ListItemIcon>
+              <Iconify icon="solar:bell-bing-linear" width={14} />
+            </ListItemIcon>
+            <ListItemText>Create alert</ListItemText>
+          </MenuItem>
+        )}
         <MenuItem onClick={handleDuplicateWidget}>
           <ListItemIcon>
             <Iconify icon="solar:copy-linear" width={14} />

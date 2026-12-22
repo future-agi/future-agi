@@ -6,11 +6,8 @@ from typing import Any, ClassVar
 
 from django.core.exceptions import ValidationError
 
-from agent_playground.models.choices import PortDirection
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node import Node
-from agent_playground.models.node_connection import NodeConnection
-from agent_playground.models.port import Port
 from agent_playground.services.engine.utils.eval_node_config import (
     OUTPUT_PORT_SCHEMA,
     input_refs,
@@ -18,10 +15,12 @@ from agent_playground.services.engine.utils.eval_node_config import (
     resolve_evaluators,
 )
 from agent_playground.services.handlers._registry import register_handler
-from agent_playground.services.handlers.base import NodePortHandler
-from agent_playground.services.node_crud import (
-    _auto_create_edges_for_node,
-    _soft_delete_ports,
+from agent_playground.services.handlers.base import (
+    DerivedPort,
+    DerivedPorts,
+    NodePortHandler,
+    refresh_connected_edges,
+    sync_derived_ports,
 )
 from agent_playground.templates.eval_node import EVAL_TEMPLATE_NAME, is_eval_node
 
@@ -30,6 +29,26 @@ class EvalHandler(NodePortHandler):
     """One output per evaluator plus 'passthrough'; inputs from mappings."""
 
     derives_ports: ClassVar[bool] = True
+
+    def derive_ports(self, config: Any) -> DerivedPorts:
+        return DerivedPorts(
+            inputs=[DerivedPort(name=ref) for ref in input_refs(config)],
+            outputs=[
+                DerivedPort(name=name, data_schema=dict(OUTPUT_PORT_SCHEMA))
+                for name in output_ports(config)
+            ],
+        )
+
+    def config_errors(
+        self, config: Any, organization: Any, workspace: Any
+    ) -> list[str]:
+        _, errors = resolve_evaluators(
+            config,
+            getattr(organization, "id", None),
+            getattr(workspace, "id", None),
+            strict=False,
+        )
+        return errors
 
     def handle(
         self,
@@ -41,7 +60,7 @@ class EvalHandler(NodePortHandler):
         skip_validation: bool = True,
     ) -> None:
         _apply_config(node)
-        _sync_ports(node, skip_validation)
+        sync_derived_ports(node, self.derive_ports(node.config), skip_validation)
 
     def handle_update(
         self,
@@ -54,12 +73,8 @@ class EvalHandler(NodePortHandler):
         if "config" not in data:
             return
         _apply_config(node)
-        _sync_ports(node, skip_validation=True)
-        _auto_create_edges_for_node(node)
-        for nc in NodeConnection.no_workspace_objects.filter(
-            source_node=node
-        ).select_related("target_node"):
-            _auto_create_edges_for_node(nc.target_node)
+        sync_derived_ports(node, self.derive_ports(node.config), skip_validation=True)
+        refresh_connected_edges(node)
 
 
 def _apply_config(node: Node) -> None:
@@ -77,38 +92,6 @@ def _apply_config(node: Node) -> None:
             pinned = True
     if pinned:
         node.save(update_fields=["config"], skip_validation=True)
-
-
-def _sync_ports(node: Node, skip_validation: bool) -> None:
-    """Diff live ports against config by (direction, name); kept ports keep ids and edges."""
-    outputs = output_ports(node.config)
-    inputs = input_refs(node.config)
-    desired = {(PortDirection.OUTPUT, name) for name in outputs} | {
-        (PortDirection.INPUT, ref) for ref in inputs
-    }
-    live = list(Port.no_workspace_objects.filter(node=node))
-    _soft_delete_ports(
-        [port for port in live if (port.direction, port.display_name) not in desired]
-    )
-    existing = {(port.direction, port.display_name) for port in live}
-    for name in outputs:
-        if (PortDirection.OUTPUT, name) not in existing:
-            Port(
-                node=node,
-                key="custom",
-                display_name=name,
-                direction=PortDirection.OUTPUT,
-                data_schema=dict(OUTPUT_PORT_SCHEMA),
-            ).save(skip_validation=skip_validation)
-    for ref in inputs:
-        if (PortDirection.INPUT, ref) not in existing:
-            Port(
-                node=node,
-                key="custom",
-                display_name=ref,
-                direction=PortDirection.INPUT,
-                data_schema={},
-            ).save(skip_validation=skip_validation)
 
 
 def eval_activation_errors(nodes: list[Node], version: GraphVersion) -> list[str]:

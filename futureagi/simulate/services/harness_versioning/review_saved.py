@@ -130,6 +130,37 @@ def carry_untouched_proofs(
     )
 
 
+def store_revalidate_keys(version: Any, suite_version: Any) -> bool:
+    """Keep, on each accepted graded change of ``version``, the keys of the suite's members its folder names reach
+    now. A later suite Save can rename a member, but its key stays, so the run warning still lists it. Returns whether
+    ``version.documents`` changed."""
+    from simulate.services.harness_starting_records import scenario_token
+    from simulate.services.harness_versioning.versions import suite_cases
+
+    documents = version.documents
+    found = documents.get("review_changes") if isinstance(documents, Mapping) else None
+    if suite_version is None or not isinstance(found, list):
+        return False
+    members = [(key, content) for key, _, content in suite_cases(suite_version)]
+    entries: list[Any] = []
+    changed = False
+    for one in found:
+        if (
+            isinstance(one, Mapping)
+            and one.get("decision") != "rejected"
+            and one.get("graded") is True
+        ):
+            tokens = {scenario_token(name) for name in one.get("revalidate") or []}
+            keys = sorted(touched_members(tokens, members))
+            if keys:
+                one = {**one, "revalidate_keys": keys}
+                changed = True
+        entries.append(one)
+    if changed:
+        version.documents = {**documents, "review_changes": entries}
+    return changed
+
+
 def name_saved(activated: Mapping[str, tuple[Any, bool]], *, name: str) -> None:
     """Give each version a save created the person's name and, when it was reviewed, a summary of what they
     accepted. A version the save reused keeps what it had."""
@@ -149,6 +180,8 @@ def name_saved(activated: Mapping[str, tuple[Any, bool]], *, name: str) -> None:
                 ],
             )
             if version.__class__.__name__ == "HarnessEnvironmentVersion":
+                if store_revalidate_keys(version, version.job.suite_version):
+                    fields = [*fields, "documents"]
                 carry_untouched_proofs(
                     version.parent, version, version.job.suite_version, reviewed
                 )

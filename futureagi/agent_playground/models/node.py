@@ -65,6 +65,21 @@ def _strip_required(schema: Any) -> Any:
     return stripped
 
 
+def validate_config_schema(
+    config: Any, schema: dict[str, Any], partial: bool = False
+) -> None:
+    """Raise ValidationError when ``config`` does not match ``schema``.
+
+    partial=True checks shape only (``required`` stripped, see _strip_required).
+    """
+    if partial:
+        schema = _strip_required(schema)
+    try:
+        jsonschema.validate(instance=config, schema=schema)
+    except jsonschema.ValidationError as e:
+        raise ValidationError(f"Invalid config: {e.message}") from e
+
+
 class Node(BaseModel):
     """
     Atomic unit of execution or Subgraph reference.
@@ -174,13 +189,7 @@ class Node(BaseModel):
 
             if PromptTemplateNode.no_workspace_objects.filter(node_id=self.pk).exists():
                 return
-        schema = self.node_template.config_schema
-        if partial:
-            schema = _strip_required(schema)
-        try:
-            jsonschema.validate(instance=self.config, schema=schema)
-        except jsonschema.ValidationError as e:
-            raise ValidationError(f"Invalid config: {e.message}") from e
+        validate_config_schema(self.config, self.node_template.config_schema, partial)
 
     def _validate_position(self) -> None:
         """

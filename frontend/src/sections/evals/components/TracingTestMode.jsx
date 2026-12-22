@@ -354,6 +354,7 @@ const MappingRow = React.memo(function MappingRow({
   onSelect,
   onType,
   onOpen,
+  onClose,
 }) {
   const [inputValue, setInputValue] = useState(value || "");
   const commitTimer = useRef(null);
@@ -376,6 +377,7 @@ const MappingRow = React.memo(function MappingRow({
       options={options}
       value={value || null}
       onOpen={() => onOpen(variable, value)}
+      onClose={() => onClose?.(variable)}
       onChange={(_, val) => {
         const next = val || "";
         clearTimeout(commitTimer.current);
@@ -418,7 +420,7 @@ const MappingRow = React.memo(function MappingRow({
             errorMessage ? <span role="alert">{errorMessage}</span> : undefined
           }
           placeholder={
-            isFetchingColumns
+            disabled
               ? "Loading columns..."
               : allowCustomFieldPath
                 ? "Search or type a path (e.g. attributes.input.value)"
@@ -512,6 +514,7 @@ MappingRow.propTypes = {
   onSelect: PropTypes.func.isRequired,
   onType: PropTypes.func.isRequired,
   onOpen: PropTypes.func.isRequired,
+  onClose: PropTypes.func,
 };
 
 const TracingTestMode = React.forwardRef(
@@ -743,6 +746,7 @@ const TracingTestMode = React.forwardRef(
       [taskMapping, isComposite, variables, draftMapping],
     );
     const [mappingSearch, setMappingSearch] = useState("");
+    const [activeMappingVariable, setActiveMappingVariable] = useState(null);
     const {
       data: exactAttributeFields,
       queryReadState: exactAttributeReadState,
@@ -772,6 +776,7 @@ const TracingTestMode = React.forwardRef(
     }, [mapping, selectedProjectId, rowType]);
 
     const handleMappingSelect = useCallback((variable, path) => {
+      setActiveMappingVariable((prev) => (prev === variable ? null : prev));
       setMapping((prev) => ({ ...prev, [variable]: path }));
       onMappingEdit?.(variable, path);
     }, [onMappingEdit]);
@@ -1622,17 +1627,23 @@ const TracingTestMode = React.forwardRef(
 
     const handleMappingType = useCallback(
       (variable, val) => {
+        setActiveMappingVariable(variable);
         handleMappingInputChange(null, val);
-        handleMappingSelect(variable, val);
+        setMapping((prev) => ({ ...prev, [variable]: val }));
+        onMappingEdit?.(variable, val);
       },
-      [handleMappingInputChange, handleMappingSelect],
+      [handleMappingInputChange, onMappingEdit],
     );
     const handleMappingOpen = useCallback(
       (variable, val) => {
+        setActiveMappingVariable(variable);
         if (allowCustomFieldPath) setMappingSearch(val || variable);
       },
       [allowCustomFieldPath],
     );
+    const handleMappingClose = useCallback((variable) => {
+      setActiveMappingVariable((prev) => (prev === variable ? null : prev));
+    }, []);
 
     // Notify parent of available fields for autocomplete
     useEffect(() => {
@@ -2636,10 +2647,10 @@ const TracingTestMode = React.forwardRef(
               !!selectedProjectId &&
               (loading || isPendingNewFetch || loadingDetail);
             // The exact lookup refetches per keystroke; disabling the control
-            // would close its popup, so it only drives the spinner.
-            const isFetchingColumns =
-              isLoadingRowColumns ||
-              (!!selectedProjectId && isFetchingExactAttributes);
+            // would close its popup, so it only drives the spinner on the
+            // actively edited row.
+            const isFetchingExactForProject =
+              !!selectedProjectId && isFetchingExactAttributes;
             const mappingDisabledTooltip = isLoadingRowColumns
               ? "Columns are being fetched"
               : "";
@@ -2647,7 +2658,28 @@ const TracingTestMode = React.forwardRef(
               exactAttributeReadState,
             );
             return (
-              <Box>
+              <Box
+                data-testid={
+                  taskMapping ? "task-variable-mapping-section" : undefined
+                }
+                sx={
+                  taskMapping
+                    ? {
+                        position: "sticky",
+                        bottom: 0,
+                        zIndex: 2,
+                        bgcolor: "background.paper",
+                        borderTop: "1px solid",
+                        borderColor: "divider",
+                        pt: 1.5,
+                        pb: 1,
+                        mt: 1,
+                        maxHeight: 260,
+                        overflowY: "auto",
+                      }
+                    : undefined
+                }
+              >
                 <Typography
                   variant="caption"
                   fontWeight={600}
@@ -2713,11 +2745,16 @@ const TracingTestMode = React.forwardRef(
                       }
                       allowCustomFieldPath={allowCustomFieldPath}
                       disabled={isLoadingRowColumns}
-                      isFetchingColumns={isFetchingColumns}
+                      isFetchingColumns={
+                        isLoadingRowColumns ||
+                        (isFetchingExactForProject &&
+                          activeMappingVariable === variable)
+                      }
                       disabledTooltip={mappingDisabledTooltip}
                       onSelect={handleMappingSelect}
                       onType={handleMappingType}
                       onOpen={handleMappingOpen}
+                      onClose={handleMappingClose}
                     />
                   ))}
                 </Box>

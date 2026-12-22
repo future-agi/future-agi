@@ -134,6 +134,10 @@ def test_mcp_tool_wrapper_sync_passes_before_send_to_proxy():
 
     with (
         patch("ee.falcon_ai.mcp_tools.connector_for_execution", return_value=connector),
+        patch(
+            "ee.falcon_ai.mcp_tools._caller_connector_permissions",
+            return_value=(True, True),
+        ),
         patch.object(
             MCPConnectorProxy, "execute_tool_sync", side_effect=fake_exec_sync
         ),

@@ -600,6 +600,17 @@ class TestFileUploadView:
         assert resp.status_code == 400
         assert FalconFile.objects.count() == 0
 
+    def test_upload_rejects_html_behind_a_byte_order_mark(self, auth_client):
+        upload = SimpleUploadedFile(
+            "notes.txt",
+            b"\xef\xbb\xbf<html><script>alert(1)</script></html>",
+            content_type="text/plain",
+        )
+        resp = auth_client.post(self.URL, {"file": upload}, format="multipart")
+
+        assert resp.status_code == 400
+        assert FalconFile.objects.count() == 0
+
     def test_upload_rejects_dangerous_signature(self, auth_client):
         upload = SimpleUploadedFile(
             "script.txt",

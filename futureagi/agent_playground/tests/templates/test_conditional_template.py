@@ -32,7 +32,9 @@ class TestConditionalTemplate:
 
     def test_schema_is_valid_draft7(self, db):
         Draft7Validator.check_schema(CONDITIONAL_TEMPLATE["config_schema"])
-        rest = {k: v for k, v in CONDITIONAL_TEMPLATE.items() if k != "name"}
+        rest = {
+            k: v for k, v in CONDITIONAL_TEMPLATE.items() if k not in ("name", "ui")
+        }
         template = NodeTemplate(name=CONDITIONAL_TEMPLATE_NAME, **rest)
         template.clean()
 
