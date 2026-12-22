@@ -11,7 +11,8 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from accounts.models import Organization, OrganizationMembership
+from accounts.models import Organization
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.services.token_service import issue_tokens
 from agentcc.models import (
