@@ -38,7 +38,7 @@ class ManualDatasetSchemaRequestSerializer(serializers.Serializer):
     number_of_columns = serializers.IntegerField(
         required=False, min_value=1, max_value=MAX_MANUAL_COLUMNS
     )
-    columns = ManualDatasetColumnSerializer(
+    columns = ManualDatasetColumnSerializer(  # type: ignore[call-arg]
         many=True, required=False, allow_empty=True, max_length=MAX_MANUAL_COLUMNS
     )
     # What the dataset is for. Absent means a plain dataset of rows.
