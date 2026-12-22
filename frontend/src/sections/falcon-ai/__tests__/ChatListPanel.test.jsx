@@ -183,3 +183,12 @@ describe("ChatListPanel stream status does not wait for the history", () => {
     expect(screen.queryByTitle("Stop")).not.toBeInTheDocument();
   });
 });
+
+describe("ChatListPanel density", () => {
+  it("lists chats in compact 28px rows", async () => {
+    render(<ChatListPanel />);
+
+    const title = await screen.findByText(CONV.title);
+    expect(getComputedStyle(title.parentElement).height).toBe("28px");
+  });
+});
