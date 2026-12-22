@@ -1355,6 +1355,25 @@ _ATTRIBUTE_KEYS = tuple(
         )
     )
 )
+# Trajectory READY-mode surface contract: simulation_recordings SQL reads only
+# these non-content metadata/link keys from ``attributes_extra``, never the
+# promoted LLM input/output payload keys compacted into ``trajectory_items``.
+TRAJECTORY_ATTRIBUTES_EXTRA_KEYS: tuple[str, ...] = _ATTRIBUTE_KEYS
+
+
+def assert_recording_attributes_not_promoted(promoted_keys: Iterable[str]) -> None:
+    """Verify none of the ``attributes_extra`` keys read by recording SQL are
+    compacted by trajectory promotion; fail closed with a non-retryable
+    ``TrajectoryHydrationUnavailable`` if any key ever overlaps."""
+    overlap = set(TRAJECTORY_ATTRIBUTES_EXTRA_KEYS).intersection(promoted_keys)
+    if overlap:
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryHydrationUnavailable,
+        )
+
+        raise TrajectoryHydrationUnavailable("logical_recording_attributes_unsupported")
+
+
 # The containers decoded, by the alias suffix of their columns.
 _CONTAINERS = (
     ("eval", _EVAL_ATTRIBUTES_KEY, "ev_c_s_eval"),
