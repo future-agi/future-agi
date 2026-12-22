@@ -13,7 +13,6 @@ from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.registry import registry
 from ee.falcon_ai.agent import (
     _CONFIRM_BEFORE_RUN_TOOLS,
-    AgentLoop,
     _requires_turn_confirmation,
 )
 from ee.falcon_ai.modes import (
@@ -22,6 +21,7 @@ from ee.falcon_ai.modes import (
     load_tools_for_mode,
 )
 from ee.falcon_ai.tests.test_destructive_confirmation_gate import (
+    _make_agent,
     _text_stream,
     _tool_call_stream,
 )
@@ -60,6 +60,7 @@ def test_read_only_epoch_and_skill_tools_do_not_require_confirmation():
         assert _requires_turn_confirmation(stub, outside_content=False) is False
 
 
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "tool_name",
@@ -71,40 +72,47 @@ def test_read_only_epoch_and_skill_tools_do_not_require_confirmation():
         "launch_epoch",
     ],
 )
-async def test_agent_loop_suspends_then_executes_after_confirmation(tool_name):
+async def test_agent_loop_suspends_then_executes_after_confirmation(
+    falcon_context, tool_name
+):
     tool = _StubActionTool(tool_name)
-    conversation = SimpleNamespace(id="conv-1", metadata={})
-    llm = SimpleNamespace(
-        stream_chat=AsyncMock(
-            side_effect=[
-                _tool_call_stream("call-1", tool_name, {"item_id": "abc"})(),
-                _text_stream("Please confirm.")(),
-                _tool_call_stream("call-2", tool_name, {"item_id": "abc"})(),
-                _text_stream("Done.")(),
-            ]
-        )
-    )
-    loop = AgentLoop(
-        llm_client=llm,
-        tool_context=ToolContext(
-            user=SimpleNamespace(id="user-1"),
-            organization=SimpleNamespace(id=uuid.uuid4()),
-            workspace=SimpleNamespace(id=uuid.uuid4()),
-            support_session=False,
-        ),
-        conversation=conversation,
+    conversation = SimpleNamespace(
+        id="conv-1",
+        title="General Chat",
+        metadata={},
+        context_summary="",
+        summary_up_to_message_id=None,
     )
 
     # First turn: suspended for confirmation, never executed.
-    await loop.run(
-        messages=[{"role": "user", "content": f"Run {tool_name}"}],
+    agent1 = _make_agent(
+        conversation,
+        [_tool_call_stream("call-1", tool_name, {"item_id": "abc"})],
+        falcon_context,
+    )
+    res1 = await agent1.run(
+        user_message=f"Run {tool_name}",
+        history_messages=[],
+        send_callback=AsyncMock(),
         tools_override=[tool],
     )
     assert tool.executed == []
+    assert res1["finish_reason"] == "confirmation_required"
+    assert len(conversation.metadata["pending_destructive_confirmation"]) == 1
 
     # Second turn: explicit confirmation executes the tool.
-    await loop.run(
-        messages=[{"role": "user", "content": "Yes, confirm and proceed"}],
+    agent2 = _make_agent(
+        conversation,
+        [
+            _tool_call_stream("call-2", tool_name, {"item_id": "abc"}),
+            _text_stream("Done."),
+        ],
+        falcon_context,
+    )
+    await agent2.run(
+        user_message="Yes, confirm and proceed",
+        history_messages=[],
+        send_callback=AsyncMock(),
         tools_override=[tool],
     )
     assert tool.executed == ["abc"]
@@ -129,9 +137,7 @@ def test_drop_unentitled_tools_hides_all_entitled_tools_on_service_failure(
 
     kept_names = {
         t.name
-        for t in drop_unentitled_tools(
-            all_general, SimpleNamespace(id=uuid.uuid4())
-        )
+        for t in drop_unentitled_tools(all_general, SimpleNamespace(id=uuid.uuid4()))
     }
     assert entitled_names.isdisjoint(kept_names)
     assert {"list_evidence_imports", "list_skills"} <= kept_names
@@ -146,9 +152,7 @@ def test_outside_attempt_tools_follow_feature_flag(monkeypatch, settings, enable
     all_general = load_tools_for_mode("general")
     kept_names = {
         t.name
-        for t in drop_unentitled_tools(
-            all_general, SimpleNamespace(id=uuid.uuid4())
-        )
+        for t in drop_unentitled_tools(all_general, SimpleNamespace(id=uuid.uuid4()))
     }
     for name in _OUTSIDE_ATTEMPT_TOOLS:
         if registry.get(name) is not None:
@@ -165,6 +169,7 @@ def test_outside_attempt_tools_follow_feature_flag(monkeypatch, settings, enable
     ],
 )
 def test_support_session_refuses_mutating_epoch_and_skill_tools(tool_name):
+    load_tools_for_mode("general")
     tool = registry.get(tool_name)
     assert tool is not None
     ctx = ToolContext(
