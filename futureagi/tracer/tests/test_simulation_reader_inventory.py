@@ -3591,6 +3591,20 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     "tracer.services.users_list_manager": {
         "_users_attr_enrichment_query": _SESSION_OR_USER,
     },
+    "tracer.services.why.collectors.model": {
+        "speech_observed": filed(
+            NO_SPAN_TABLE,
+            PROJECT_SET,
+            why=(
+                "looks up whether the observed attribute catalog lists a speech "
+                "model key for the one project of a change explanation, which the "
+                "view took from project_queryset_for_request; the saved-explanation "
+                "workflow reads for the project of a WhyExplanation row, which only "
+                "the create view makes, from that same queryset"
+            ),
+            table="observed_attribute_keys",
+        ),
+    },
     "tracer.services.why.deployment_sample": {
         "_eval_query": _EVAL_ROWS_OF_A_CONFIG,
     },
