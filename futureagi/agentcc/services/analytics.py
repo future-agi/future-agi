@@ -1085,6 +1085,10 @@ def get_model_comparison(queryset, period_start, period_end, models_list=None):
             error_count=Count("id", filter=_ANALYTICS_ERROR_Q),
             cache_hit_count=Count("id", filter=Q(cache_hit=True)),
             guardrail_trigger_count=Count("id", filter=Q(guardrail_triggered=True)),
+            # In the database: models times latencies are too many pairs to load.
+            p50_latency_ms=OrderedPercentile("PERCENTILE_DISC", 0.50, "latency_ms"),
+            p95_latency_ms=OrderedPercentile("PERCENTILE_DISC", 0.95, "latency_ms"),
+            p99_latency_ms=OrderedPercentile("PERCENTILE_DISC", 0.99, "latency_ms"),
         )
         .order_by("-request_count")
     )
@@ -1101,22 +1105,12 @@ def get_model_comparison(queryset, period_start, period_end, models_list=None):
         if pc["model"] not in dominant_provider:
             dominant_provider[pc["model"]] = pc["provider"]
 
-    # Pre-fetch the requests per latency value for all models in a single query
-    model_latencies = defaultdict(list)
-    for model_name, latency_ms, requests in (
-        filtered_qs.values_list("model", "latency_ms")
-        .annotate(requests=Count("id"))
-        .order_by("model", "latency_ms")
-    ):
-        model_latencies[model_name].append((latency_ms, requests))
-
     models = []
     for row in model_rows:
         model_name = row["model"]
         request_count = row["request_count"]
 
         provider = dominant_provider.get(model_name, "unknown")
-        pcts = _percentiles_of_counts(model_latencies[model_name], (0.50, 0.95, 0.99))
 
         # Derived fields
         priced_count = row["priced_request_count"]
@@ -1162,9 +1156,9 @@ def get_model_comparison(queryset, period_start, period_end, models_list=None):
                 "total_cost": str(model_cost) if model_cost is not None else None,
                 "avg_cost_per_request": avg_cost,
                 "avg_latency_ms": round(row["avg_latency_ms"], 2),
-                "p50_latency_ms": pcts[0.50],
-                "p95_latency_ms": pcts[0.95],
-                "p99_latency_ms": pcts[0.99],
+                "p50_latency_ms": row["p50_latency_ms"],
+                "p95_latency_ms": row["p95_latency_ms"],
+                "p99_latency_ms": row["p99_latency_ms"],
                 "error_count": row["error_count"],
                 "error_rate": round(error_rate, 2),
                 "cache_hit_rate": round(cache_hit_rate, 2),
