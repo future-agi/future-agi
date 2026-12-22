@@ -154,6 +154,7 @@ from agentcc.services.config_push import (
     measure_org_payload,
     provider_write_error,
     push_all_org_configs_activity,
+    push_only_secret_paths,
     push_org_config,
     resolve_org_log_storage_mode,
     validate_org_config,
@@ -1323,6 +1324,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 "audit",
                 "model_database",
                 "model_map",
+                "managed_models",
             }
             invalid = set(config_patch.keys()) - allowed_fields
             if invalid:
@@ -1412,6 +1414,11 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         reason = guardrail_secret_reference_error(value)
                         if reason:
                             raise SettingsRefused(reason)
+                    if field == "managed_models":
+                        if paths := push_only_secret_paths(managed_models=value):
+                            raise SettingsRefused(
+                                f"{', '.join(paths)} cannot be set in org config"
+                            )
                     submitted = value
                     # The merged section holds everything the request sends,
                     # and is checked whole, as a stored value: an entry it
@@ -3718,6 +3725,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     audit=active_config.audit,
                     model_database=active_config.model_database,
                     model_map=active_config.model_map,
+                    managed_models=active_config.managed_models,
+                    tools=active_config.tools,
+                    identity=active_config.identity,
                     is_active=True,
                     created_by=user,
                     change_description=desc or f"Config update v{next_version}",
