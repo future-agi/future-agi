@@ -595,4 +595,94 @@ describe("AudioCellPlayer", () => {
     expect(container.querySelector("[data-mini-waveform] rect")).not.toBeNull();
     expect(container.querySelector('[data-audio-wave="peaks"]')).not.toBeNull();
   });
+
+  it("renders as a voice-note pill", () => {
+    const { container } = render(
+      <AudioCellPlayer
+        mediaRef={{
+          kind: "audio",
+          url: "https://x.test/a.mp3",
+          duration_ms: 5000,
+        }}
+      />,
+    );
+    const pill = container.querySelector("[data-audio-cell]");
+    expect(window.getComputedStyle(pill).width).toBe("fit-content");
+    expect(window.getComputedStyle(pill).borderRadius).not.toBe("0px");
+  });
+
+  // Grids skip their row click (drawer) for anything inside
+  // .audio-control-btn, so the whole pill must carry it.
+  it("marks the pill so grids don't open the row drawer on click", () => {
+    const { container } = render(
+      <AudioCellPlayer
+        mediaRef={{
+          kind: "audio",
+          url: "https://x.test/a.mp3",
+          duration_ms: 5000,
+        }}
+      />,
+    );
+    const wave = container.querySelector("[data-audio-wave]");
+    expect(wave.closest(".audio-control-btn")).not.toBeNull();
+  });
+
+  it("jumps to the clicked point on the waveform", async () => {
+    const { container } = render(
+      <AudioCellPlayer
+        mediaRef={{
+          kind: "audio",
+          url: "https://x.test/a.mp3",
+          duration_ms: 10000,
+        }}
+      />,
+    );
+    const wave = container.querySelector("[data-audio-wave]");
+    wave.getBoundingClientRect = () => ({
+      left: 100,
+      width: 80,
+      top: 0,
+      height: 20,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Play audio" }));
+    const audio = FakeAudio.instances.at(-1);
+    audio.duration = 10;
+    await act(async () => {
+      audio.emit("loadedmetadata");
+    });
+
+    const onRowClick = vi.fn();
+    container.parentElement.addEventListener("click", onRowClick);
+    fireEvent.click(wave, { clientX: 140 });
+    expect(audio.currentTime).toBe(5);
+    expect(onRowClick).not.toHaveBeenCalled();
+  });
+
+  it("starts from the clicked point when paused and not loaded yet", async () => {
+    const { container } = render(
+      <AudioCellPlayer
+        mediaRef={{
+          kind: "audio",
+          url: "https://x.test/a.mp3",
+          duration_ms: 10000,
+        }}
+      />,
+    );
+    const wave = container.querySelector("[data-audio-wave]");
+    wave.getBoundingClientRect = () => ({
+      left: 0,
+      width: 80,
+      top: 0,
+      height: 20,
+    });
+    fireEvent.click(wave, { clientX: 20 });
+    const audio = FakeAudio.instances.at(-1);
+    audio.duration = 8;
+    await act(async () => {
+      audio.emit("loadedmetadata");
+    });
+    expect(audio.currentTime).toBe(2);
+    expect(audio.playCalls).toBeGreaterThan(0);
+  });
 });
