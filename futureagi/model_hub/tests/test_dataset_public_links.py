@@ -692,6 +692,28 @@ def test_archived_rows_and_their_feedback_are_never_published(
     assert "Private note" not in stored
 
 
+def test_an_archived_row_of_an_item_list_version_is_not_published(
+    auth_client, api_client, dataset, workspace, user
+):
+    """A promoted preview copies its rows without their status."""
+    from model_hub.services.dataset_preview_promote import (
+        _resolve_or_snapshot_dataset_version,
+    )
+
+    _, _, rows = add_table(dataset, "First", "Customer data")
+    Row.objects.filter(pk=rows[1].pk).update(metadata={"status": "archived"})
+    version, items = _resolve_or_snapshot_dataset_version(dataset, user=user)
+    assert len(items) == 2
+    allow_public_links(workspace)
+    link = create_link(auth_client, dataset).json()["result"]
+    assert link["version_id"] == str(version.pk)
+    response = api_client.get(f"/tracer/shared/{link['token']}/")
+    data = response.json()["data"]
+    assert [row["values"]["question"] for row in data["rows"]["items"]] == ["First"]
+    assert data["rows"]["total"] == 1
+    assert b"Customer data" not in response.content
+
+
 def test_an_unreadable_saved_table_publishes_nothing_from_its_rows(
     auth_client, api_client, dataset, workspace, user
 ):
@@ -706,11 +728,13 @@ def test_an_unreadable_saved_table_publishes_nothing_from_its_rows(
         dataset_version=version, input={"values": {"x": "Hidden"}}, metadata={}
     )
     DatasetVersionItem.no_workspace_objects.create(
-        dataset_version=version, input="Hidden", metadata=["not", "an", "object"]
+        dataset_version=version, input="Hidden", metadata={"metadata": "broken"}
     )
     allow_public_links(workspace)
     link = create_link(auth_client, dataset).json()["result"]
     response = api_client.get(f"/tracer/shared/{link['token']}/")
     assert response.status_code == 200, response.content
-    assert response.json()["data"]["columns"] == []
+    data = response.json()["data"]
+    assert data["columns"] == []
+    assert [row["values"] for row in data["rows"]["items"]] == [{}]
     assert b"Hidden" not in response.content

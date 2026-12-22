@@ -20,6 +20,7 @@ from rest_framework.response import Response
 from accounts.models.audit_log import AuditAction
 from model_hub.models.dataset_share import DatasetPublicLink
 from model_hub.models.dataset_versions import DatasetVersion, DatasetVersionItem
+from model_hub.models.develop_dataset import Row
 from model_hub.serializers.dataset_share import (
     DatasetPublicLinkInputSerializer,
     DatasetPublicLinkSerializer,
@@ -226,10 +227,8 @@ def _saved_table(definitions, items):
     ]
     kept = []
     for item in items:
-        # A row without readable metadata has an unknown status: not published.
-        if not isinstance(item.metadata, dict):
-            continue
         state = item.metadata.get("metadata") or {}
+        # A row whose status cannot be read is not published either.
         if not isinstance(state, dict) or state.get("status") == "archived":
             continue
         kept.append(item)
@@ -242,8 +241,20 @@ def _saved_table(definitions, items):
     return columns, kept, table
 
 
-def _plain_table(items):
-    """Columns and row values of a version made from an explicit list of items."""
+def _plain_table(dataset, items):
+    """Columns, items and row values of a version made from a list of items.
+
+    These items do not record a row's status, so a row that is archived in the
+    dataset now is left out.
+    """
+    archived = set(
+        Row.all_objects.filter(
+            dataset=dataset,
+            pk__in=[item.legacy_row_id for item in items if item.legacy_row_id],
+            metadata__status="archived",
+        ).values_list("pk", flat=True)
+    )
+    items = [item for item in items if item.legacy_row_id not in archived]
     keys: list[str] = []
     table = []
     for item in items:
@@ -264,7 +275,7 @@ def _snapshot(dataset, version, include):
     if meta.get("snapshot_format") == SAVED_TABLE_FORMAT:
         columns, items, table = _saved_table(meta.get("columns"), items)
     else:
-        columns, items, table = _plain_table(items)
+        columns, items, table = _plain_table(dataset, items)
     rows = [
         {"row_id": str(item.example_id), "n": n, "values": values}
         for n, (item, values) in enumerate(zip(items, table, strict=True), 1)
