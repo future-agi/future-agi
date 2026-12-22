@@ -237,7 +237,12 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
     (row) => {
       if (!hasChecksArray || !row) return false;
       return saved.checks.some((entry) => {
-        if (!policyOwnerOf(entry) || !entry?.name) return false;
+        if (!entry?._policy || !entry?.name) return false;
+        const policyName =
+          typeof entry._policy_name === "string"
+            ? entry._policy_name.trim()
+            : "";
+        if (policyName.startsWith("__")) return false;
         const catalogName = RULE_TO_CATALOG[entry.name] || entry.name;
         return (
           catalogName === row.id ||

@@ -38,6 +38,13 @@ const mockGuardrails = {
       _policy: "pol-ui",
       _policy_name: "__ui_guardrails__",
     },
+    {
+      name: "toxicity",
+      enabled: true,
+      action: "warn",
+      confidence_threshold: 0.7,
+      _policy: "pol-ui-unnamed",
+    },
   ],
 };
 
@@ -109,6 +116,9 @@ describe("RulesView policy-owned guardrails", () => {
     expect(
       screen.getByRole("checkbox", { name: "Prompt injection on" }),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("checkbox", { name: "Toxicity on" }),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByText("PII detection"));
     const notice = screen.getByTestId("policy-owned-guardrail-notice");
@@ -126,7 +136,10 @@ describe("RulesView policy-owned guardrails", () => {
     expect(
       screen.queryByRole("button", { name: "Remove" }),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Cancel" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("Close").closest("button")).toBeInTheDocument();
   });
 
   it("omits the policy edit link for unauthorized users", () => {

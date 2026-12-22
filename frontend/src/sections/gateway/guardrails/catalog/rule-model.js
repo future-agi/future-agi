@@ -242,7 +242,13 @@ export function policyOwnerOf(check) {
   if (typeof id !== "string" || !id.trim()) return null;
   const rawName =
     typeof check?._policy_name === "string" ? check._policy_name.trim() : "";
-  if (rawName === UI_GUARDRAILS_POLICY_NAME) return null;
+  if (
+    !rawName ||
+    rawName === UI_GUARDRAILS_POLICY_NAME ||
+    rawName.startsWith("__")
+  ) {
+    return null;
+  }
   return { id: id.trim(), name: rawName };
 }
 
