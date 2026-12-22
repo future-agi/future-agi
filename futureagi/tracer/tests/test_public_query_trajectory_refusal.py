@@ -15,7 +15,7 @@ from tracer.services.simulation_recordings import (
     TRAJECTORY_ATTRIBUTES_EXTRA_KEYS,
     assert_recording_attributes_not_promoted,
 )
-from tracer.views.public_query import PublicTracesView
+from tracer.views.public_query import PublicTraceListView
 
 
 @pytest.mark.unit
@@ -38,7 +38,7 @@ def test_content_map_raises_permanent_trajectory_refusal_in_compacted_scope():
 
 @pytest.mark.unit
 def test_public_query_error_maps_permanent_and_retryable_trajectory_refusals():
-    view = PublicTracesView()
+    view = PublicTraceListView()
 
     perm_resp = view._error(
         TrajectoryHydrationUnavailable("logical_public_content_unsupported")

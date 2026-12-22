@@ -1372,6 +1372,8 @@ def assert_recording_attributes_not_promoted(promoted_keys: Iterable[str]) -> No
         )
 
         raise TrajectoryHydrationUnavailable("logical_recording_attributes_unsupported")
+
+
 # The containers decoded, by the alias suffix of their columns.
 _CONTAINERS = (
     ("eval", _EVAL_ATTRIBUTES_KEY, "ev_c_s_eval"),
