@@ -43,14 +43,7 @@ def test_completed_verify_with_zero_conclusive_trials_is_retried_on_same_cases()
             "_unread_selection",
             return_value=(chosen, ["scn-1", "scn-2"]),
         ),
-        patch.object(
-            harness_verify,
-            "HostedHarnessJob",
-            SimpleNamespace(
-                State=HostedHarnessJob.State,
-                no_workspace_objects=fake_mgr,
-            ),
-        ),
+        patch.object(harness_verify.HostedHarnessJob, "no_workspace_objects", fake_mgr),
         patch.object(harness_verify, "version_verify", return_value=empty_completed),
         patch.object(
             harness_verify, "_all_verify_executions_sealed", return_value=True

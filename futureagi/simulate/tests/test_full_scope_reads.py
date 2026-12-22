@@ -129,7 +129,12 @@ def test_every_set_is_committed_before_the_handler_even_if_it_raises(
         raise RuntimeError("tool stopped")
 
     token, _ = generate_oauth_token(
-        user.pk, user.organization_id, workspace.pk, "test", sorted(FULL)
+        user.pk,
+        user.organization_id,
+        workspace.pk,
+        "test",
+        sorted(FULL),
+        session_hash=user.get_session_auth_hash(),
     )
     request.addfinalizer(_clear_context)
     context = _authenticate_via_oauth(token)
@@ -977,7 +982,12 @@ def test_dedicated_mcp_key_accounts_for_org_scoped_sdk_reads(
 def test_mcp_oauth_bearer_is_not_an_api_session(api_client, user, workspace, path):
     job = _seeded(workspace)
     token, _ = generate_oauth_token(
-        user.pk, user.organization_id, workspace.pk, "test", sorted(FULL)
+        user.pk,
+        user.organization_id,
+        workspace.pk,
+        "test",
+        sorted(FULL),
+        session_hash=user.get_session_auth_hash(),
     )
     assert api_client.get(path, HTTP_AUTHORIZATION=f"Bearer {token}").status_code == 401
     assert _stamp(job) is None
