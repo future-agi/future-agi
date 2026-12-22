@@ -1242,22 +1242,24 @@ class EvaluationRunner:
             # workspaces also retain the exact vector workspace predicate.
             if dataset.workspace_id and not dataset.workspace.is_default:
                 workspace_id = dataset.workspace_id
-        embedding_manager = EmbeddingManager()
-        if feedback_ids is not None:
-            from model_hub.utils.optimization_feedback import DatasetFeedbackVectorDB
-
-            # Searches return only vectors of this dataset's eligible feedback.
-            embedding_manager.db_client.close()
-            embedding_manager.db_client = DatasetFeedbackVectorDB(feedback_ids)
-
         all_examples = FewShotExamples()
+        if not organization_id:
+            logger.warning(
+                "No organization_id available for filtering in get_few_shot_examples - returning empty examples"
+            )
+            return all_examples
+
+        embedding_manager = None
         try:
-            if not organization_id:
-                logger.warning(
-                    "No organization_id available for filtering in get_few_shot_examples - returning empty examples"
+            embedding_manager = EmbeddingManager()
+            if feedback_ids is not None:
+                from model_hub.utils.optimization_feedback import (
+                    DatasetFeedbackVectorDB,
                 )
-                # print(f"[FEEDBACK RAG] Skipped — no organization_id", flush=True)
-                return all_examples
+
+                # Searches return only vectors of this dataset's eligible feedback.
+                embedding_manager.db_client.close()
+                embedding_manager.db_client = DatasetFeedbackVectorDB(feedback_ids)
 
             start_time = datetime.now()
             examples = embedding_manager.retrieve_avg_rag_based_examples(
@@ -1303,8 +1305,14 @@ class EvaluationRunner:
         except Exception as e:
             logger.info(f"Error processing dataset {str(e)}")
 
-        # get_fewshots.close()
-        embedding_manager.close()
+        finally:
+            if embedding_manager is not None:
+                # Retrieval owns the vector client, not the caller's Django
+                # connections (which may be inside a request transaction).
+                try:
+                    embedding_manager.db_client.close()
+                except Exception:
+                    logger.exception("Error closing feedback vector client")
         return all_examples
 
     def _initialize_eval_metric(self, *, update_status=True):
@@ -1933,6 +1941,8 @@ class EvaluationRunner:
                 base_column_ids, dataset_id=row.dataset_id
             )
             api_call_log_row = self._handle_api_call(row, mappings, config)
+            if getattr(self, "_native_preview", False):
+                self._native_log = api_call_log_row
             (
                 eval_result,
                 required_field_error,
@@ -2011,7 +2021,9 @@ class EvaluationRunner:
             should_run_error_localizer = self._error_localizer_enabled(
                 selected_row=selected_row
             )
-            if should_run_error_localizer:
+            if should_run_error_localizer and getattr(self, "_native_preview", False):
+                self._preview_diagnostics(api_call_log_row, value, response, mappings)
+            elif should_run_error_localizer:
                 from model_hub.tasks.user_evaluation import (
                     trigger_error_localization_for_column,
                 )

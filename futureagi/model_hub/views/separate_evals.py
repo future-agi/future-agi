@@ -9191,6 +9191,11 @@ class EvalPlayGroundAPIView(APIView):
         reject_unknown_fields=True,
     )
     def post(self, request, *args, **kwargs):
+        if "experiment_preview" in request.validated_data:
+            from model_hub.services.experiment_eval_preview import preview_evaluation
+
+            return preview_evaluation(request)
+
         from tfc.ee_gates import ee_model_gate_for_template
 
         validated_data = request.validated_data
