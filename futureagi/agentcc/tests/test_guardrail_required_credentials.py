@@ -282,7 +282,37 @@ def test_activate_rejects_version_with_missing_credentials(
 
 
 def test_enable_disabled_org_check_preserves_saved_encrypted_sentinel() -> None:
-    previous = {
+    policy_previous = {
+        "checks": {
+            "azure-content-safety": {
+                "enabled": False,
+                "_policy": {"id": "pol-1"},
+                "config": {
+                    "endpoint": "https://guard.example.com/v1",
+                    "api_key": ENCRYPTED_SENTINEL,
+                },
+            }
+        }
+    }
+    policy_current = {
+        "checks": {
+            "azure-content-safety": {
+                "enabled": True,
+                "_policy": {"id": "pol-1"},
+                "config": {
+                    "endpoint": "https://guard.example.com/v1",
+                    "api_key": ENCRYPTED_SENTINEL,
+                },
+            }
+        }
+    }
+    # Enabling a disabled policy-backed check whose prior row holds the
+    # encrypted sentinel must succeed.
+    validate_guardrail_credentials(policy_previous, policy_current)
+
+    # Without _policy, the placeholder has no vaulted credential behind it and
+    # must be refused even when the disabled prior row held the placeholder.
+    unbacked_previous = {
         "checks": {
             "azure-content-safety": {
                 "enabled": False,
@@ -293,7 +323,7 @@ def test_enable_disabled_org_check_preserves_saved_encrypted_sentinel() -> None:
             }
         }
     }
-    current = {
+    unbacked_current = {
         "checks": {
             "azure-content-safety": {
                 "enabled": True,
@@ -304,11 +334,10 @@ def test_enable_disabled_org_check_preserves_saved_encrypted_sentinel() -> None:
             }
         }
     }
-    # Enabling a disabled org-config check whose prior row already holds the
-    # encrypted sentinel must succeed.
-    validate_guardrail_credentials(previous, current)
+    with pytest.raises(MissingGuardrailCredentials):
+        validate_guardrail_credentials(unbacked_previous, unbacked_current)
 
     # A new/spoofed sentinel without a prior stored encrypted credential stays
     # rejected.
     with pytest.raises(MissingGuardrailCredentials):
-        validate_guardrail_credentials({"checks": {}}, current)
+        validate_guardrail_credentials({"checks": {}}, unbacked_current)

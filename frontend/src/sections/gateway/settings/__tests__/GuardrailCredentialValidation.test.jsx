@@ -224,6 +224,11 @@ describe("AI-powered guardrail credential validation", () => {
       }),
     ).toEqual({});
 
+    render(<GuardrailConfigTab guardrails={guardrails} onChange={vi.fn()} />);
+    expect(
+      screen.queryByTestId("partner-needs-setup-futureagi-eval"),
+    ).not.toBeInTheDocument();
+
     const onSave = vi.fn();
     const onClose = vi.fn();
     render(

@@ -121,6 +121,9 @@ export function partnerConfigured(meta, check) {
   if (!meta || !check) return false;
   const config = check.config || {};
   const value = (key) => check[key] ?? config[key];
+  if (isFutureAgiInheritedLocalPlatform(meta, value)) {
+    return !needsSetup(meta, check);
+  }
   const credentials = (meta.fields || []).filter(isCredentialField);
   if (credentials.length === 0) return false;
   return (
@@ -141,9 +144,12 @@ export function needsSetup(meta, check) {
   if (!meta) return false;
   const config = check?.config || {};
   const value = (key) => check?.[key] ?? config[key];
+  const skipFutureAgiKeys = isFutureAgiInheritedLocalPlatform(meta, value);
   const missing = (meta.fields || []).some(
     (field) =>
-      (field.required && !hasValue(storedFieldValue(field, check))) ||
+      (field.required &&
+        !(skipFutureAgiKeys && FUTUREAGI_KEY_FIELDS.has(field.key)) &&
+        !hasValue(storedFieldValue(field, check))) ||
       invalidSelectValue(field, storedFieldValue(field, check)),
   );
   if (missing) return true;

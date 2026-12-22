@@ -1877,7 +1877,9 @@ def test_save_routes_look_up_in_their_own_organizations_slots(
             organization=user.organization,
             version=2,
             is_active=False,
-            guardrails=guardrails,
+            guardrails=AgentccOrgConfig.no_workspace_objects.get(
+                organization=user.organization, is_active=True
+            ).guardrails,
             alerting=alerting,
         )
         activated = auth_client.post(f"/agentcc/org-configs/{older.id}/activate/")

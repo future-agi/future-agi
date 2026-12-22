@@ -505,6 +505,7 @@ def _validate_provider_check_map(
         old = previous_map.get(name)
         if (
             old is not None
+            and old.policy_backed
             and old.provider == check.provider
             and all(
                 (
