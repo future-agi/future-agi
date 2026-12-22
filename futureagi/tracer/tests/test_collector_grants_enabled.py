@@ -1,6 +1,7 @@
 """Tests for collector_grants_enabled() resolution and backend enforcement."""
 
 import uuid
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -424,12 +425,16 @@ def test_observability_provider_viewset_update_refuses_reenable_but_allows_disab
 ):
     view = ObservabilityProviderViewSet()
     monkeypatch.setattr(
+        "tracer.views.observability_provider.transaction.atomic",
+        nullcontext,
+    )
+    monkeypatch.setattr(
         "tracer.views.observability_provider._environment_managed_refusal",
         lambda _inst: None,
     )
     monkeypatch.setattr(
-        "tracer.views.observability_provider.AgentDefinition.no_workspace_objects.filter",
-        lambda **_kwargs: SimpleNamespace(first=lambda: None),
+        "tracer.views.observability_provider._linked_agent",
+        lambda *_args, **_kwargs: None,
     )
 
     # Turning ON (False -> True) is refused when collector grants are disabled.

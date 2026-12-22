@@ -1,4 +1,5 @@
 import {
+  Alert,
   Box,
   Skeleton,
   Stack,
@@ -51,6 +52,9 @@ import { SortIcon } from "src/components/custom-components/FilterChip";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import logger from "src/utils/logger";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
+import { huggingFaceImportDisabled } from "src/sections/develop/importOptions";
+import { CAPABILITY, useCapabilities } from "src/hooks/useCapabilities";
+import HuggingFaceUnavailable from "./HuggingFaceUnavailable";
 
 const getDefaultValue = () => {
   return {
@@ -1191,4 +1195,32 @@ const HuggingFaceView = () => {
   );
 };
 
-export default HuggingFaceView;
+const HuggingFaceEntry = () => {
+  const { data, isLoading, isError, refetch } = useCapabilities();
+  const capability = data?.features?.[CAPABILITY.HUGGING_FACE_IMPORT];
+
+  if (isLoading) {
+    return (
+      <Stack sx={{ p: 2 }} role="status">
+        <Typography>Checking Hugging Face import availability.</Typography>
+      </Stack>
+    );
+  }
+  if (isError || typeof capability?.allowed !== "boolean") {
+    return (
+      <Stack spacing={2} sx={{ p: 2 }}>
+        <Alert severity="info">
+          Could not check Hugging Face import availability.
+        </Alert>
+        <Button onClick={() => refetch()}>Try again</Button>
+      </Stack>
+    );
+  }
+  return huggingFaceImportDisabled(capability) ? (
+    <HuggingFaceUnavailable />
+  ) : (
+    <HuggingFaceView />
+  );
+};
+
+export default HuggingFaceEntry;

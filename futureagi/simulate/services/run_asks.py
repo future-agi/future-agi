@@ -259,7 +259,9 @@ def list_run_evaluations(
     # The rows the run grades with: a row with no mapping is a column the
     # harness's own ingestion made, not an evaluation the person applied.
     configs = (
-        harness_evals.runnable_eval_configs(execution.run_test_id)
+        harness_evals.runnable_eval_configs(
+            execution.run_test_id, exclude_no_recordings=False
+        )
         .order_by("created_at", "id")
         .values_list("id", "eval_template_id")
     )

@@ -75,6 +75,13 @@ ROLLBACKABLE = ("succeeded",) + RESUMABLE_STATUSES + (STAGED,)
 # The receipt of a run that finished: any other status records a run that stopped (or was recovered).
 FINISHED_STATUSES = ("succeeded", STAGED, "rolled_back")
 JOURNAL_NOTE = "an interrupted bin/update run will be recovered by the next apply or rollback"
+# What a target release without `seal_org_api_keys --status --check` answers: its
+# mutation-free startup guard refuses the unknown command (every release so far),
+# or Django finds no such command.
+SEAL_CHECK_MISSING = (
+    "seal_org_api_keys is disabled during mutation-free startup",
+    "Unknown command: 'seal_org_api_keys'",
+)
 BACKUP_SETTING = "FUTURE_AGI_UPDATE_BACKUP_COMMAND"
 BACKUP_ATTEMPT = "FUTURE_AGI_UPDATE_BACKUP_ATTEMPT_ID"
 BACKUP_ATTESTATION = "FUTURE_AGI_UPDATE_BACKUP_ATTESTATION_FILE"
@@ -1077,10 +1084,14 @@ class Updater:
 
     def _verify_org_api_key_sealing(
         self,
-        record: Mapping[str, Any],
+        record: Dict[str, Any],
         services: Sequence[Mapping[str, Any]],
     ) -> None:
-        """Fail closed after a forward rollout if OrgApiKey sealing/hashing is incomplete."""
+        """Fail closed after a forward rollout on incomplete OrgApiKey sealing/hashing.
+
+        A target release without the command skips the check and records that
+        in the receipt's note.
+        """
 
         if record.get("kind") != "apply":
             return
@@ -1094,8 +1105,7 @@ class Updater:
         if self.installation.mode == "standalone":
             if "app" not in names:
                 return
-            self.say("Verifying API key sealing status")
-            self.installation.compose_run(
+            command: Sequence[str] = (
                 "exec",
                 "-T",
                 "-w",
@@ -1107,20 +1117,33 @@ class Updater:
                 'export INTEGRATION_ENCRYPTION_KEY="$(cat /data/.integration-encryption-key)"; fi; '
                 "exec python manage.py seal_org_api_keys --status --check",
             )
-            return
-        if "backend" not in names:
+        elif "backend" in names:
+            command = (
+                "exec",
+                "-T",
+                "backend",
+                "python",
+                "manage.py",
+                "seal_org_api_keys",
+                "--status",
+                "--check",
+            )
+        else:
             return
         self.say("Verifying API key sealing status")
-        self.installation.compose_run(
-            "exec",
-            "-T",
-            "backend",
-            "python",
-            "manage.py",
-            "seal_org_api_keys",
-            "--status",
-            "--check",
-        )
+        result = self.installation.compose_run(*command, check=False)
+        if result.returncode == 0:
+            return
+        # A release from before the command has no sealing gate to run: the
+        # check is skipped and the receipt says so. Any other failure stops
+        # the run.
+        if any(marker in result.stderr for marker in SEAL_CHECK_MISSING):
+            note = (f"Skipped the API key sealing check: {record['target_version']} "
+                    "has no `manage.py seal_org_api_keys --status --check`")
+            record["note"] = note
+            self.say(note)
+            return
+        raise UpdateError(self.installation.explain_failure(result))
 
     def _dependencies_unchanged(self) -> None:
         """Automatic runs only: after the restart every dependency container still runs the image id the guard certified.

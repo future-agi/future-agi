@@ -33,6 +33,9 @@ const GatewayOAuthConsent = lazyWithRetry(
   () => import("src/pages/mcp/GatewayOAuthConsent"),
 );
 const SharedView = lazyWithRetry(() => import("src/pages/shared/SharedView"));
+const SharedRunReport = lazyWithRetry(
+  () => import("src/pages/shared/SharedRunReport"),
+);
 import { SHOW_UNRELEASED_PARTS } from "src/launch/launchSwitch";
 import { madeRealSurfaceIds } from "src/launch/madeReal";
 
@@ -188,6 +191,16 @@ export default function Router() {
 
       // Dashboard routes
       ...dashboardRoutesArray,
+
+      // Shared simulation run report (public — no dashboard layout, no auth guard)
+      {
+        path: "/shared/runs/:token",
+        element: (
+          <Suspense fallback={<SplashScreen />}>
+            <SharedRunReport />
+          </Suspense>
+        ),
+      },
 
       // Shared resource viewer (public — no dashboard layout, no auth guard)
       {

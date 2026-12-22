@@ -54,6 +54,7 @@ import {
   ruleAsCheck,
 } from "../guardrails/catalog/rule-model";
 import { storedThreshold } from "../guardrails/catalog/form-model";
+import { fieldRowSx } from "../components/frame/fieldRow";
 
 // The settings a built-in check cannot run without, as the Guardrails page
 // asks for them (topics for Topic Restriction, scripts for Language
@@ -836,7 +837,8 @@ export const MODEL_GUARDRAIL_CHECKS = [
 
 function getProviderSummary(check, meta) {
   if (!check || !meta) return null;
-  const cfg = check.config && typeof check.config === "object" ? check.config : {};
+  const cfg =
+    check.config && typeof check.config === "object" ? check.config : {};
   const provider = cfg.provider || check.provider || meta.provider;
   const categories = cfg.categories ?? check.categories;
   const endpoint = cfg.endpoint ?? check.endpoint;
@@ -1122,7 +1124,7 @@ const GuardrailConfigTab = ({
             <Iconify
               icon={icon}
               width={18}
-              sx={{ color: on ? "primary.main" : "text.disabled" }}
+              sx={{ color: on ? "text.secondary" : "text.disabled" }}
             />
             <Stack>
               <Typography variant="subtitle2">{label}</Typography>
@@ -1153,6 +1155,7 @@ const GuardrailConfigTab = ({
             {on && (
               <AdminButton
                 size="small"
+                variant="outlined"
                 color="inherit"
                 aria-label={`Turn off ${label}`}
                 onClick={() => setPendingOff({ name, label })}
@@ -1162,6 +1165,7 @@ const GuardrailConfigTab = ({
             )}
             <AdminButton
               size="small"
+              variant="outlined"
               color="inherit"
               aria-label={`Remove ${label}`}
               onClick={() =>
@@ -1242,7 +1246,7 @@ const GuardrailConfigTab = ({
               <Iconify
                 icon={icon}
                 width={18}
-                sx={{ color: enabled ? "primary.main" : "text.disabled" }}
+                sx={{ color: enabled ? "text.secondary" : "text.disabled" }}
               />
             )}
             <Stack>
@@ -1287,7 +1291,8 @@ const GuardrailConfigTab = ({
               <Iconify icon="solar:pen-linear" width={18} />
             </IconButton>
             {isCustom && (
-              <Button variant="outlined"
+              <Button
+                variant="outlined"
                 size="small"
                 color="inherit"
                 onClick={() =>
@@ -1327,8 +1332,7 @@ const GuardrailConfigTab = ({
 
   const partnerCards = MODEL_GUARDRAIL_CHECKS.filter(
     (item) =>
-      !NOT_OFFERED_CHECKS.has(item.name) &&
-      !STORED_ONLY_CHECKS.has(item.name),
+      !NOT_OFFERED_CHECKS.has(item.name) && !STORED_ONLY_CHECKS.has(item.name),
   );
 
   return (
@@ -1344,6 +1348,7 @@ const GuardrailConfigTab = ({
             : ""
         }
         confirmLabel="Turn off check"
+        confirmColor="error"
         onClose={() => setPendingOff(null)}
         onConfirm={() => {
           if (pendingOff) handleTurnOff(pendingOff.name);
@@ -1362,6 +1367,7 @@ const GuardrailConfigTab = ({
           useFlexGap
           gap={2}
           data-testid="guardrail-pipeline-settings"
+          sx={fieldRowSx}
         >
           <TextField
             select
@@ -1435,11 +1441,7 @@ const GuardrailConfigTab = ({
           (partnerConfigured). */}
       {partnerCards.length > 0 && (
         <>
-          <Typography
-            variant="subtitle1"
-            component="h3"
-            sx={{ fontSize: 13, fontWeight: 600 }}
-          >
+          <Typography typography="m3" component="h3">
             AI-powered checks
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mt: -1 }}>
@@ -1459,11 +1461,7 @@ const GuardrailConfigTab = ({
           read-only, kept and pushed as stored. */}
       {storedOnlyChecks.some((meta) => meta.name !== "tool-permissions") && (
         <>
-          <Typography
-            variant="subtitle1"
-            component="h3"
-            sx={{ fontSize: 13, fontWeight: 600 }}
-          >
+          <Typography typography="m3" component="h3">
             {STORED_ONLY_PARTNER_TITLE}
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mt: -1 }}>
@@ -1478,11 +1476,7 @@ const GuardrailConfigTab = ({
       )}
 
       {/* Rule-based checks */}
-      <Typography
-        variant="subtitle1"
-        component="h3"
-        sx={{ fontSize: 13, fontWeight: 600 }}
-      >
+      <Typography typography="m3" component="h3">
         Rule-based checks
       </Typography>
       {GUARDRAIL_CHECKS.map((item) => renderCheckCard(item, item))}
