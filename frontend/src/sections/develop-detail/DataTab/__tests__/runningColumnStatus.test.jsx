@@ -348,4 +348,22 @@ describe("DataTabStatusBar live running status", () => {
     expect(cachedCols.map((c) => c.id)).toEqual(["c1", "e1", "e2"]);
     expect(cachedCols[2].status).toBe("Queued");
   });
+
+  it("does not throw and still reports refresh needed when page-0 cache is empty", () => {
+    const queryClient = new QueryClient();
+    const key = getDatasetQueryKey("ds-empty", 0, [], [], "");
+    expect(queryClient.getQueryState(key)).toBeUndefined();
+
+    const stillRefreshing = syncAndCheckRefresh(queryClient, key, undefined, [
+      {
+        id: "e1",
+        name: "Faithfulness",
+        origin_type: "evaluation",
+        status: "Running",
+      },
+    ]);
+
+    expect(stillRefreshing).toBe(true);
+    expect(queryClient.getQueryState(key)).toBeUndefined();
+  });
 });

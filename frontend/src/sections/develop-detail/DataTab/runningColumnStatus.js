@@ -104,8 +104,11 @@ export function syncAndCheckRefresh(
     columns.some(
       (c) => isSyncedJobColumn(c) && c?.id != null && !headerIds.has(c.id),
     );
-  if (!headers.some(isTrackedJobColumn) && !hasNewJobColumn) {
-    return columns.some(needsColumnRefresh);
+  if (
+    !current?.data?.data?.result?.column_config ||
+    (!headers.some(isTrackedJobColumn) && !hasNewJobColumn)
+  ) {
+    return Array.isArray(columns) && columns.some(needsColumnRefresh);
   }
 
   if (cached || current.dataUpdateCount !== before?.dataUpdateCount) {
