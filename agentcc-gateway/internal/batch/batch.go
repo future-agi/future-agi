@@ -422,7 +422,7 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 				result.Status = "error"
 				// Kept with the batch and served until it expires: no
 				// credential the upstream quoted back.
-				result.Error = models.RedactForContext(itemCtx, err.Error())
+				result.Error = models.RedactForContext(itemCtx, itemErrorMessage(ctx, err))
 				b.failed.Add(1)
 			} else {
 				result.Status = "success"
