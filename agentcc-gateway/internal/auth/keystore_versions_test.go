@@ -162,12 +162,14 @@ func TestSyncFromList_VersionedRowChangesTheExpiryCreateSet(t *testing.T) {
 		t.Fatalf("listed with the expiry removed: ExpiresAt %v, want none", key.ExpiresAt)
 	}
 
-	soon := time.Now().Add(150 * time.Millisecond)
-	sync(4, &soon)
 	if ks.Authenticate(raw) == nil {
-		t.Fatal("the key did not authenticate before its expiry")
+		t.Fatal("the key does not work with no expiry")
 	}
-	time.Sleep(time.Until(soon) + 20*time.Millisecond)
+
+	// IsExpired reads the real clock, so an expiry already past stands for
+	// one that has run out.
+	past := time.Now().Add(-time.Second)
+	sync(4, &past)
 	if ks.Authenticate(raw) != nil {
 		t.Fatal("the key still works after its expiry")
 	}

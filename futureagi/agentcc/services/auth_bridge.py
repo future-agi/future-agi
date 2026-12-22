@@ -507,7 +507,8 @@ def provision_key(
                     "is_platform_key": bool(is_platform_key),
                     "encrypted_raw_key": encrypted_raw,
                     "deleted": False,
-                    **({"expires_at": expires_at} if expires_at is not None else {}),
+                    # Key metadata can set an expiry too: store the gateway's.
+                    "expires_at": expires_at or _gateway_expires_at(result),
                 },
             )
         # A workspace delete revokes its keys, deactivates the workspace, then
@@ -545,7 +546,8 @@ def update_key(api_key, **kwargs):
     metadata_enforcement, expires_at.
 
     The gateway's update call takes no expiry: every replica reads a changed
-    ``expires_at`` from the key list on its next key sync (60 s at most).
+    ``expires_at`` from the key list on its next successful key sync, normally
+    within about a minute.
     """
     if "metadata" in kwargs:
         # The gateway merges metadata into the key, so every update re-sends
@@ -612,7 +614,16 @@ def update_key(api_key, **kwargs):
             setattr(api_key, field, kwargs[field])
             update_fields.append(field)
 
-    api_key.save(update_fields=update_fields)
+    if "expires_at" not in kwargs:
+        api_key.save(update_fields=update_fields)
+        return api_key
+
+    from agentcc.services import deployment_grants
+
+    with transaction.atomic():
+        deployment_grants.lock_grant_of(api_key)
+        api_key.save(update_fields=update_fields)
+        deployment_grants.key_expiry_changed(api_key)
     return api_key
 
 

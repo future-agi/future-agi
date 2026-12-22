@@ -1,5 +1,6 @@
 """Changing a gateway key's expiry, and what the key audit entries record."""
 
+import hashlib
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
@@ -8,10 +9,11 @@ from django.utils import timezone
 from rest_framework import status
 
 from accounts.models.audit_log import AuditAction, AuditLog
-from agentcc.models import AgentccAPIKey
+from agentcc.models import AgentccAPIKey, AgentccDeploymentGrant
 from agentcc.models.mcp_service_provisioning import AgentccEEAgentKey
 from agentcc.services import ee_agent_key_policy
-from agentcc.services.auth_bridge import gateway_key_payload
+from agentcc.services.auth_bridge import gateway_key_payload, provision_key
+from agentcc.services.gateway_client import GatewayClientError
 
 pytestmark = [pytest.mark.integration, pytest.mark.api, pytest.mark.django_db]
 
@@ -91,14 +93,50 @@ def test_an_expiry_saves_together_with_the_other_fields(auth_client, gateway, ma
     gateway.update_key.assert_called_once_with(key.gateway_key_id, name="renamed")
 
 
-def test_an_update_without_an_expiry_keeps_it(auth_client, gateway, make_key):
+@pytest.mark.parametrize("method", ["patch", "put"])
+def test_an_update_without_an_expiry_keeps_it(auth_client, gateway, make_key, method):
     expires_at = timezone.now() + timedelta(days=1)
     key = make_key(expires_at=expires_at)
 
-    assert _patch(auth_client, key, {"name": "renamed"}).status_code == 200
+    resp = getattr(auth_client, method)(
+        f"{API_KEYS_URL}{key.id}/", {"name": "renamed"}, format="json"
+    )
+
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    key.refresh_from_db()
+    assert (key.name, key.expires_at) == ("renamed", expires_at)
+
+
+def test_an_expiry_is_stored_while_the_gateway_is_down(auth_client, gateway, make_key):
+    gateway.update_key.side_effect = GatewayClientError("connection refused")
+    key = make_key()
+    expires_at = timezone.now() + timedelta(days=1)
+
+    resp = _patch(auth_client, key, {"expires_at": expires_at.isoformat()})
+
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    key.refresh_from_db()
+    assert key.expires_at == expires_at
+
+
+def test_an_expiry_from_the_key_metadata_is_stored(gateway, organization, user):
+    """The gateway turns ttl_seconds into an expiry; its key sync takes the
+    stored one, so a row without it would end that expiry."""
+    expires_at = timezone.now() + timedelta(hours=1)
+    gateway.create_key.return_value = {
+        "id": "key_ttl",
+        "key": "sk-agentcc-" + "c" * 48,
+        "key_prefix": "sk-agentcc-c...",
+        "expires_at": expires_at.isoformat(),
+    }
+
+    key, _ = provision_key(
+        "ttl", user=user, organization=organization, metadata={"ttl_seconds": "3600"}
+    )
 
     key.refresh_from_db()
     assert key.expires_at == expires_at
+    assert gateway_key_payload(key)["expires_at"] == expires_at.isoformat()
 
 
 def test_a_past_expiry_is_refused(auth_client, gateway, make_key):
@@ -155,6 +193,101 @@ def test_a_platform_issued_agent_key_expires_no_later(
     assert resp.status_code == status.HTTP_200_OK, resp.content
     key.refresh_from_db()
     assert key.expires_at == earlier
+
+
+@pytest.fixture
+def make_grant(make_key, organization, workspace):
+    """A deployment grant of ``parent``, with a key of its own."""
+
+    def _make(parent, slug, expires_at):
+        return AgentccDeploymentGrant.objects.create(
+            api_key=make_key(
+                gateway_key_id=f"key_{slug}",
+                key_hash=hashlib.sha256(slug.encode()).hexdigest(),
+                expires_at=expires_at,
+            ),
+            parent_key=parent,
+            organization=organization,
+            workspace=workspace,
+            deployment_id=slug,
+            spend_cap_micros=1_000_000,
+            expires_at=expires_at,
+            idempotency_key_sha256=hashlib.sha256(slug.encode()).hexdigest(),
+            request_sha256="b" * 64,
+        )
+
+    return _make
+
+
+def _expiries(grant):
+    grant.refresh_from_db()
+    key = AgentccAPIKey.no_workspace_objects.get(pk=grant.api_key_id)
+    return grant.expires_at, key.expires_at
+
+
+def test_an_earlier_expiry_shortens_the_keys_live_grants(
+    auth_client, gateway, make_key, make_grant
+):
+    now = timezone.now()
+    parent = make_key(expires_at=now + timedelta(days=30))
+    long, short, revoked = (
+        make_grant(parent, slug, now + timedelta(days=days))
+        for slug, days in (("long", 6), ("short", 1), ("revoked", 6))
+    )
+    revoked.revoked_at = now
+    revoked.save(update_fields=["revoked_at"])
+    version = AgentccAPIKey.no_workspace_objects.get(pk=long.api_key_id).sync_version
+
+    ends = now + timedelta(days=2)
+    resp = _patch(auth_client, parent, {"expires_at": ends.isoformat()})
+
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    assert _expiries(long) == (ends, ends)
+    assert _expiries(short) == (now + timedelta(days=1),) * 2
+    assert _expiries(revoked) == (now + timedelta(days=6),) * 2
+    # A higher version is what makes the gateway take the changed row.
+    grant_key = AgentccAPIKey.no_workspace_objects.get(pk=long.api_key_id)
+    assert grant_key.sync_version > version
+
+    # A later expiry on the parent gives a grant no time back.
+    later = (now + timedelta(days=20)).isoformat()
+    assert _patch(auth_client, parent, {"expires_at": later}).status_code == 200
+    assert _expiries(long) == (ends, ends)
+
+
+def test_a_parent_and_its_grants_are_shortened_together_or_not_at_all(
+    auth_client, gateway, make_key, make_grant
+):
+    now = timezone.now()
+    before = now + timedelta(days=6)
+    parent = make_key(expires_at=before)
+    grant = make_grant(parent, "atomic", before)
+
+    with patch.object(AgentccDeploymentGrant, "save", side_effect=RuntimeError("db")):
+        resp = _patch(
+            auth_client, parent, {"expires_at": (now + timedelta(days=2)).isoformat()}
+        )
+
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST
+    parent.refresh_from_db()
+    assert parent.expires_at == before
+    assert _expiries(grant) == (before, before)
+
+
+def test_a_grant_row_follows_its_own_keys_earlier_expiry(
+    auth_client, gateway, make_key, make_grant
+):
+    now = timezone.now()
+    parent = make_key(expires_at=now + timedelta(days=30))
+    grant = make_grant(parent, "own", now + timedelta(days=6))
+    ends = now + timedelta(days=2)
+
+    resp = _patch(auth_client, grant.api_key, {"expires_at": ends.isoformat()})
+
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    assert _expiries(grant) == (ends, ends)
+    parent.refresh_from_db()
+    assert parent.expires_at == now + timedelta(days=30)
 
 
 def test_a_secret_rotation_keeps_the_expiry(auth_client, gateway, make_key):
