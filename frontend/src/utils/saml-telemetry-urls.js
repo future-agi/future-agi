@@ -197,8 +197,7 @@ const isUnredactedTokenPathname = (pathname) => {
   };
   if (check(decodeOnce(pathname))) return true;
   return (
-    /%2f/i.test(pathname) &&
-    check(decodeOnce(pathname.replace(/%2f/gi, "_")))
+    /%2f/i.test(pathname) && check(decodeOnce(pathname.replace(/%2f/gi, "_")))
   );
 };
 
@@ -208,10 +207,7 @@ const redactTokenPathname = (pathname) => {
     ? decodeOnce(pathname.replace(/%2f/gi, "_"))
     : decodeOnce(pathname);
   const redacted = normalized
-    .replace(
-      TOKEN_PATH_TWO_SEG,
-      `$1/${REDACTED_SEGMENT}/${REDACTED_SEGMENT}`,
-    )
+    .replace(TOKEN_PATH_TWO_SEG, `$1/${REDACTED_SEGMENT}/${REDACTED_SEGMENT}`)
     .replace(TOKEN_PATH_SHARED, `$1/${REDACTED_SEGMENT}`);
   return redacted === pathname ? null : redacted;
 };
@@ -258,7 +254,11 @@ function scrubFragmentParams(rawHash, isRemoved) {
   // Hash routes ("#/path?query") are not simple key=value parameter lists.
   if (body.startsWith("/") || body.startsWith("!/")) {
     const fragment = new URL(BASE + "?" + body).searchParams;
-    if (Array.from(fragment.keys()).some((key) => isFragmentSecretKey(key, isRemoved))) {
+    if (
+      Array.from(fragment.keys()).some((key) =>
+        isFragmentSecretKey(key, isRemoved),
+      )
+    ) {
       return { hash: "", changed: true };
     }
     return { hash: rawHash, changed: false };
@@ -379,12 +379,31 @@ function scrubSignInUrl(value) {
 const SSO_CALLBACK_ID = "sso-callback";
 const SSO_CALLBACK_PARAMS =
   PAGE_PARAMS.find(({ id }) => id === SSO_CALLBACK_ID)?.params ?? [];
+const isInviteAcceptApiPath = (pathname) => {
+  if (typeof pathname !== "string") return false;
+  let decoded = pathname;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    decoded = decodeOnce(pathname);
+  }
+  const segments = decoded.toLowerCase().split("/").filter(Boolean);
+  return (
+    segments.length >= 4 &&
+    segments[segments.length - 4] === "accounts" &&
+    segments[segments.length - 3] === "organization" &&
+    segments[segments.length - 2] === "invite" &&
+    segments[segments.length - 1] === "accept"
+  );
+};
+
 const pageKeys = (pathname, callback) =>
   new Set([
     ...pageParamEntries(pathname)
       .filter(({ id }) => id !== SSO_CALLBACK_ID)
       .flatMap(({ params }) => params),
     ...(callback ? SSO_CALLBACK_PARAMS : []),
+    ...(isInviteAcceptApiPath(pathname) ? ["token"] : []),
   ]);
 
 // `url` (a URL or path) without its page's own names (pageKeys) and the
@@ -661,7 +680,7 @@ export function scrubProtocolUrl(value) {
 // Invitation and reset URLs can include a deployment prefix. The public
 // shared-resource viewer also uses a path segment as a bearer credential.
 const TOKEN_PATH =
-  /(?:\/(?:auth\/jwt\/(?:invitation\/(?:accept|set-password)|verify)|accounts\/(?:accept-invitation|password-reset-confirm))\/[^/]+\/[^/]+|^\/shared\/[^/]+)(?:\/|$)/i;
+  /(?:\/(?:auth\/jwt\/(?:invitation\/(?:accept|set-password)|verify)|accounts\/(?:accept-invitation|password-reset-confirm))\/[^/]+\/[^/]+|\/auth\/jwt\/invitation\/accept-existing\/[^/]+|^\/shared\/[^/]+)(?:\/|$)/i;
 
 function isTokenReplayPath(pathname) {
   if (typeof pathname !== "string") return false;

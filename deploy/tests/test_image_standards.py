@@ -2804,11 +2804,23 @@ class NginxAccessLog(unittest.TestCase):
             self.assertIn("$futureagi_log_uri", formats[name])
         mapping = nginx_blocks(text, "map")
         self.assertEqual(len(mapping), 1)
-        for page in ("verify", "invitation/accept", "invitation/set-password"):
+        for page in (
+            "verify",
+            "invitation/accept",
+            "invitation/accept-existing",
+            "invitation/set-password",
+        ):
             self.assertIn(page, mapping[0])
         self.assertIn("/shared/", mapping[0])
-        self.assertEqual(mapping[0].count('"$1:token"'), 2)
+        self.assertEqual(mapping[0].count('"$1:token"'), 3)
         self.assertIn("default $uri;", mapping[0])
+        rules = re.findall(r'"~([^"]+)"\s+"\$1:token";', mapping[0])
+        sample = "/auth/jwt/invitation/accept-existing/secret-invite-token"
+        rewritten = next(
+            (re.sub(pattern, r"\1:token", sample) for pattern in rules if re.search(pattern, sample)),
+            sample,
+        )
+        self.assertEqual(rewritten, "/auth/jwt/invitation/accept-existing/:token")
 
 
 class NginxCaching(unittest.TestCase):
