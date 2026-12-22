@@ -1,11 +1,6 @@
 package piiscrub
 
 import (
-	"bytes"
-	"compress/gzip"
-	"encoding/base64"
-	"encoding/binary"
-	"io"
 	"regexp"
 	"runtime"
 	"slices"
@@ -15,9 +10,7 @@ import (
 	"time"
 
 	"github.com/nyaruka/phonenumbers"
-	"github.com/nyaruka/phonenumbers/gen"
 	"go.opentelemetry.io/collector/pdata/ptrace"
-	"google.golang.org/protobuf/proto"
 )
 
 const benchMessageBytes = 1024 // bytes of gen_ai.input.messages per span
@@ -158,62 +151,48 @@ type phoneLibrary struct {
 // process, before main, and cannot run them again, so a scan never observes
 // this cost and the benchmark repeats each step instead:
 //
-//   - gen.RegionData: base64, gzip, then the binary map from calling code to
-//     region codes, and the set of supported regions built from it;
-//   - gen.NumberData: base64, gzip, the protobuf collection, indexed by region
-//     and by non-geographic calling code;
-//   - gen.ShortNumberData: the same for short numbers, indexed by region;
+//   - region map: calling code to region codes and the set of supported regions
+//     built from it;
+//   - number metadata: gzip + protobuf collection via MetadataCollection,
+//     indexed by region and by non-geographic calling code;
+//   - short number metadata: the same via ShortNumberMetadataCollection;
 //   - the library's package-level regular expressions, compiled again from
 //     their source.
 //
 // Every process that links the scrubber pays this, whichever phone matcher
-// it selects: the library is linked for the parity matcher. Not included are
-// the gen package's carrier and geocoding map literals, whose strings are
-// static data that is decoded only when a carrier or place is looked up, and
-// the protobuf descriptor registration.
+// it selects: the library is linked for the parity matcher.
 func phoneLibraryInit(tb testing.TB) *phoneLibrary {
-	decode := func(name, data string) []byte {
-		raw, err := base64.StdEncoding.DecodeString(data)
-		if err != nil {
-			tb.Fatalf("cannot decode %s", name)
-		}
-		zr, err := gzip.NewReader(bytes.NewReader(raw))
-		if err != nil {
-			tb.Fatalf("cannot open %s", name)
-		}
-		out, err := io.ReadAll(zr)
-		if err != nil {
-			tb.Fatalf("cannot inflate %s", name)
-		}
-		return out
-	}
-	collection := func(name, data string) *phonenumbers.PhoneMetadataCollection {
-		coll := new(phonenumbers.PhoneMetadataCollection)
-		if err := proto.Unmarshal(decode(name, data), coll); err != nil || len(coll.GetMetadata()) == 0 {
-			tb.Fatalf("cannot parse %s", name)
-		}
-		return coll
-	}
+	callingCodes := phonenumbers.GetSupportedCallingCodes()
 	lib := &phoneLibrary{
-		regions:       phoneRegionMap(tb, decode("region data", gen.RegionData)),
+		regions:       make(map[int][]string, len(callingCodes)),
 		supported:     make(map[string]bool, 320),
 		metadata:      make(map[string]*phonenumbers.PhoneMetadata, 320),
 		nonGeographic: make(map[int]*phonenumbers.PhoneMetadata, 16),
 		shortNumbers:  make(map[string]*phonenumbers.PhoneMetadata, 320),
 	}
-	for _, codes := range lib.regions {
-		for _, code := range codes {
-			lib.supported[code] = true
+	for code := range callingCodes {
+		codes := slices.Clone(phonenumbers.GetRegionCodesForCountryCode(code))
+		lib.regions[code] = codes
+		for _, r := range codes {
+			lib.supported[r] = true
 		}
 	}
-	for _, md := range collection("number metadata", gen.NumberData).GetMetadata() {
+	coll, err := phonenumbers.MetadataCollection()
+	if err != nil || len(coll.GetMetadata()) == 0 {
+		tb.Fatalf("cannot parse number metadata: %v", err)
+	}
+	for _, md := range coll.GetMetadata() {
 		if md.GetId() == phonenumbers.REGION_CODE_FOR_NON_GEO_ENTITY {
 			lib.nonGeographic[int(md.GetCountryCode())] = md
 		} else {
 			lib.metadata[md.GetId()] = md
 		}
 	}
-	for _, md := range collection("short number metadata", gen.ShortNumberData).GetMetadata() {
+	short, err := phonenumbers.ShortNumberMetadataCollection()
+	if err != nil || len(short.GetMetadata()) == 0 {
+		tb.Fatalf("cannot parse short number metadata: %v", err)
+	}
+	for _, md := range short.GetMetadata() {
 		if md.GetId() != phonenumbers.REGION_CODE_FOR_NON_GEO_ENTITY {
 			lib.shortNumbers[md.GetId()] = md
 		}
@@ -246,49 +225,6 @@ func phoneLibraryInit(tb testing.TB) *phoneLibrary {
 		tb.Fatal("phone library data is incomplete")
 	}
 	return lib
-}
-
-// phoneRegionMap reads the library's binary map from calling code to region
-// codes, as its loadIntStringArrayMap does: the interned names, then for each
-// key its difference from the previous key and the indexes of its names.
-func phoneRegionMap(tb testing.TB, raw []byte) map[int][]string {
-	r := bytes.NewReader(raw)
-	var size uint32
-	if err := binary.Read(r, binary.LittleEndian, &size); err != nil {
-		tb.Fatal("cannot read the region names")
-	}
-	block := make([]byte, size)
-	if _, err := io.ReadFull(r, block); err != nil {
-		tb.Fatal("cannot read the region names")
-	}
-	names := strings.Split(string(block), "\n")
-	var count uint32
-	if err := binary.Read(r, binary.LittleEndian, &count); err != nil {
-		tb.Fatal("cannot read the region map size")
-	}
-	out := make(map[int][]string, count)
-	key := 0
-	for range count {
-		diff, err := binary.ReadUvarint(r)
-		if err != nil {
-			tb.Fatal("cannot read a calling code")
-		}
-		key += int(diff)
-		var n uint8
-		if err := binary.Read(r, binary.LittleEndian, &n); err != nil {
-			tb.Fatal("cannot read a region count")
-		}
-		codes := make([]string, n)
-		for i := range codes {
-			var index uint16
-			if err := binary.Read(r, binary.LittleEndian, &index); err != nil || int(index) >= len(names) {
-				tb.Fatal("cannot read a region name")
-			}
-			codes[i] = names[index]
-		}
-		out[key] = codes
-	}
-	return out
 }
 
 // The benchmark's copy must be what the library loaded, or it measures

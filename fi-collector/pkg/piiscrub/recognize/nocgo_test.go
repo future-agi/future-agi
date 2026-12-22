@@ -57,7 +57,7 @@ func TestPhoneDependenciesHaveNoCgo(t *testing.T) {
 	}
 	walk(module + "/recognize")
 	// Guard against a walk that silently stopped before the library.
-	for _, path := range []string{"github.com/nyaruka/phonenumbers", "github.com/nyaruka/phonenumbers/gen"} {
+	for _, path := range []string{"github.com/nyaruka/phonenumbers"} {
 		if !seen[path] {
 			t.Errorf("%s is not among the scrubber's dependencies", path)
 		}

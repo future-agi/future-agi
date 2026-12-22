@@ -1191,8 +1191,14 @@ func TestPIIUnknownActionRedacts(t *testing.T) {
 // counter is a superset phone shape, while the parity matcher needs numbers
 // that are valid in a default region.
 func TestPIIFullSizeBenignBatch(t *testing.T) {
-	t.Run("superset", func(t *testing.T) { checkPIIFullSizeBenignBatch(t, piiscrub.PhoneSuperset) })
-	t.Run("parity", func(t *testing.T) { checkPIIFullSizeBenignBatch(t, piiscrub.PhoneParity) })
+	t.Run("superset", func(t *testing.T) {
+		t.Parallel()
+		checkPIIFullSizeBenignBatch(t, piiscrub.PhoneSuperset)
+	})
+	t.Run("parity", func(t *testing.T) {
+		t.Parallel()
+		checkPIIFullSizeBenignBatch(t, piiscrub.PhoneParity)
+	})
 }
 
 func checkPIIFullSizeBenignBatch(t *testing.T, phone piiscrub.PhoneMatcher) {
@@ -1529,6 +1535,7 @@ func piiCheckSmallProjectFirstWith(t *testing.T, cfg PIIScrubConfig, large, smal
 			name = "large first"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s := piiHTTPServer(t, &piiTestResolver{}, cfg)
 			w := &piiCountingWalk{}
 			s.pii.walk = w.walk
@@ -1591,11 +1598,13 @@ func TestPIIScanOrderCountsScannedNumbers(t *testing.T) {
 	// It costs one phone candidate and no other, so the large project needs
 	// 75,000 candidates in 825,000 scanned bytes, against 17 for the contact.
 	t.Run("superset", func(t *testing.T) {
+		t.Parallel()
 		checkPIIScanOrderCountsScannedNumbers(t, piiEnforce, 20_000_000_000)
 	})
 	// For the parity matcher each leaf is 1 and a North American number
 	// (212-555-0100 to 212-562-5099), which the reference redacts.
 	t.Run("parity", func(t *testing.T) {
+		t.Parallel()
 		cfg := PIIScrubConfig{Mode: PIIScrubEnforce, PhoneMatcher: piiscrub.PhoneParity}
 		checkPIIScanOrderCountsScannedNumbers(t, cfg, 12_125_550_100)
 	})
