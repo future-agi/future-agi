@@ -5948,6 +5948,7 @@ def provision_job_scenarios(
         )
 
         bound_id = payload.get("agent_definition_id")
+        bound_definition = None
         owner = agent_definition_owner(job)
         if owner in ("environment", CONNECTED_OWNER):
             # Passed on, never put in the guest's request: it stays unbound there.
@@ -5959,6 +5960,7 @@ def provision_job_scenarios(
                 bound_id = str(definition.id) if definition is not None else None
                 if definition is not None:
                     _connected_agent_type(job, definition, modality)
+                    bound_definition = definition
             if guest_id and str(guest_id) != str(bound_id):
                 logger.info(
                     "harness_agent_not_bound",
@@ -5979,6 +5981,7 @@ def provision_job_scenarios(
             name=run_name,
             personas=personas,
             agent_definition_id=bound_id,
+            agent_definition=bound_definition,
             agent_name=incoming_agent_name,
             description=payload.get("description", ""),
             modality=modality,
@@ -6132,18 +6135,43 @@ def _authored_modality(job: HostedHarnessJob) -> str | None:
     return None
 
 
+_EXPLICIT_CONNECTOR_MODALITIES: dict[str, str] = {
+    "vapi": "voice",
+    "retell": "voice",
+    "phone": "voice",
+    "livekit": "voice",
+    "retell_chat": "text",
+    "http": "text",
+    "chat_endpoint": "text",
+    "cua_endpoint": "text",
+    "mcp_client": "text",
+}
+
+
 def _connected_agent_type(
     job: HostedHarnessJob, definition: Any, modality: str
 ) -> None:
-    """A connected agent runs only calls of its own type. A repository agent whose type
-    is not fixed takes the type its code was authored as; otherwise a run of another
-    type is refused here, saying why."""
+    """A connected agent runs only calls of its own type. A connected code agent
+    whose run selects an explicit connector may provision for that connector's
+    modality without mutating its stored ``agent_type``; a repository agent
+    whose type is not fixed takes the type its code was authored as; otherwise
+    a run of another type is refused here, saying why."""
     from simulate.models import AgentDefinition
     from simulate.services.harness_agent_versions import align_repo_agent_type
 
     Types = AgentDefinition.AgentTypeChoices
     wanted = Types.VOICE if modality == "voice" else Types.TEXT
     if definition.agent_type == wanted:
+        return
+    connector = (
+        str(((job.payload or {}).get("agent") or {}).get("connector") or "")
+        .strip()
+        .lower()
+    )
+    if (
+        not getattr(definition, "provider", None)
+        and _EXPLICIT_CONNECTOR_MODALITIES.get(connector) == modality
+    ):
         return
     if _authored_modality(job) == modality and align_repo_agent_type(
         definition.id, modality

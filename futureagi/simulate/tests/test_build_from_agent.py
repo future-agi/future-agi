@@ -2065,6 +2065,114 @@ def test_a_run_of_the_connected_agents_type_binds_to_it(
     assert _agent_state(agent.id) == before
 
 
+@pytest.mark.parametrize(
+    ("agent_type", "connector", "modality"),
+    [
+        (AgentDefinition.AgentTypeChoices.TEXT, "vapi", "voice"),
+        (AgentDefinition.AgentTypeChoices.TEXT, "retell", "voice"),
+        (AgentDefinition.AgentTypeChoices.TEXT, "livekit", "voice"),
+        (AgentDefinition.AgentTypeChoices.VOICE, "mcp_client", "text"),
+        (AgentDefinition.AgentTypeChoices.VOICE, "http", "text"),
+        (AgentDefinition.AgentTypeChoices.VOICE, "retell_chat", "text"),
+    ],
+)
+def test_a_connected_code_agent_with_explicit_connector_provisions_matching_modality(
+    client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+    agent_type,
+    connector,
+    modality,
+):
+    AgentDefinition.objects.filter(id=agent.id).update(agent_type=agent_type)
+    environment = _job(_post(client, workspace, _creation(agent)))
+    payload = dict(environment.payload)
+    payload["agent"] = {**(payload.get("agent") or {}), "connector": connector}
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        payload=payload
+    )
+    environment.refresh_from_db()
+    before = _agent_state(agent.id)
+
+    _provision(environment, modality=modality)
+
+    environment.refresh_from_db()
+    run_test = RunTest.no_workspace_objects.get(id=environment.run_test_id)
+    assert run_test.agent_definition_id == agent.id
+    assert _agent_state(agent.id) == before
+
+
+@pytest.mark.parametrize(
+    ("agent_type", "connector", "modality"),
+    [
+        (AgentDefinition.AgentTypeChoices.TEXT, "http", "voice"),
+        (AgentDefinition.AgentTypeChoices.TEXT, "mcp_client", "voice"),
+        (AgentDefinition.AgentTypeChoices.VOICE, "vapi", "text"),
+        (AgentDefinition.AgentTypeChoices.VOICE, "retell", "text"),
+    ],
+)
+def test_a_connected_code_agent_refuses_contradictory_explicit_connector_and_modality(
+    client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+    agent_type,
+    connector,
+    modality,
+):
+    AgentDefinition.objects.filter(id=agent.id).update(agent_type=agent_type)
+    environment = _job(_post(client, workspace, _creation(agent)))
+    payload = dict(environment.payload)
+    payload["agent"] = {**(payload.get("agent") or {}), "connector": connector}
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        payload=payload
+    )
+    environment.refresh_from_db()
+    before = _agent_state(agent.id)
+
+    with pytest.raises(HostedHarnessError) as refused:
+        _provision(environment, modality=modality)
+
+    assert refused.value.code == "scenario_provision_failed"
+    assert "can't run" in refused.value.message
+    environment.refresh_from_db()
+    assert environment.run_test_id is None
+    assert _agent_state(agent.id) == before
+
+
+def test_a_connected_provider_agent_refuses_other_modality_with_explicit_connector(
+    client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+):
+    environment = _job(_post(client, workspace, _creation(agent)))
+    AgentDefinition.objects.filter(id=agent.id).update(
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        provider="vapi",
+    )
+    payload = dict(environment.payload)
+    payload["agent"] = {**(payload.get("agent") or {}), "connector": "http"}
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        payload=payload
+    )
+    environment.refresh_from_db()
+    before = _agent_state(agent.id)
+
+    with pytest.raises(HostedHarnessError) as refused:
+        _provision(environment, modality="text")
+
+    assert refused.value.code == "scenario_provision_failed"
+    assert "can't run" in refused.value.message
+    environment.refresh_from_db()
+    assert environment.run_test_id is None
+    assert _agent_state(agent.id) == before
+
+
 def test_a_livekit_agent_with_no_workspace_builds_from_the_dialogs_request(
     auth_client, client, user, workspace, gates, settings
 ):
