@@ -11,10 +11,17 @@ vi.mock("src/components/svg-color", () => ({ default: () => null }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 
 import CustomExperimentColumnHeader from "../ExperimentData/CustomExperimentColumnHeader";
+// The live Data tab falls back to the classic grid, which has its own copy.
+import ClassicColumnHeader from "src/sections/experiment-detail-classic/ExperimentData/CustomExperimentColumnHeader";
 
-const renderHeader = (props) =>
+const HEADERS = [
+  ["experiment-detail", CustomExperimentColumnHeader],
+  ["experiment-detail-classic", ClassicColumnHeader],
+];
+
+const renderHeader = (Header, props) =>
   render(
-    <CustomExperimentColumnHeader
+    <Header
       displayName="neuphonic-tts"
       col={{ id: "c1", name: "neuphonic-tts" }}
       hideMenu
@@ -23,9 +30,9 @@ const renderHeader = (props) =>
     />,
   );
 
-describe("experiment column letter", () => {
+describe.each(HEADERS)("experiment column letter (%s)", (_, Header) => {
   it("is an 18px tinted square with the letter in the column colour", () => {
-    renderHeader({ head: "C", index: 3 });
+    renderHeader(Header, { head: "C", index: 3 });
     const badge = screen.getByTestId("experiment-column-letter");
     const solid = getUniqueColorPalette(2).tagBackground;
     expect(badge).toHaveTextContent("C");
@@ -38,7 +45,7 @@ describe("experiment column letter", () => {
   });
 
   it("renders nothing when the column has no letter", () => {
-    renderHeader({ head: "", index: 1 });
+    renderHeader(Header, { head: "", index: 1 });
     expect(screen.queryByTestId("experiment-column-letter")).toBeNull();
   });
 });
