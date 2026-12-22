@@ -1235,6 +1235,131 @@ class TestMaskedPortsAcrossRoutes:
         _assert_masked_names_absent(response, case, other_org)
 
     @pytest.mark.parametrize("case", MASKED_CASES)
+    def test_possible_edge_mappings_orders_ports_by_id(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        user,
+        node_template,
+        other_org,
+        case,
+    ):
+        node, ports = _masked_node(case, graph_version, other_org, user, node_template)
+        existing_out = ports[PortDirection.OUTPUT]
+        ref_port = existing_out.ref_port
+        Port.no_workspace_objects.filter(pk=existing_out.pk).update(deleted=True)
+
+        first_id, second_id = sorted((uuid.uuid4(), uuid.uuid4()))
+        for port_id, name in ((first_id, "zzz_masked"), (second_id, "aaa_masked")):
+            port = Port(
+                id=port_id,
+                node=node,
+                key="custom",
+                display_name=name,
+                direction=PortDirection.OUTPUT,
+                data_schema={"type": "string"},
+                ref_port=ref_port,
+            )
+            port.save(skip_validation=True)
+
+        target = Node.no_workspace_objects.create(
+            graph_version=graph_version,
+            node_template=node_template,
+            type=NodeType.ATOMIC,
+            name="Target Node",
+            config={},
+        )
+        NodeConnection.no_workspace_objects.create(
+            graph_version=graph_version, source_node=node, target_node=target
+        )
+        url = reverse(
+            "node-possible-edge-mappings",
+            kwargs={
+                "pk": graph.id,
+                "version_id": graph_version.id,
+                "node_id": target.id,
+            },
+        )
+
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        [entry] = response.data["result"]
+        returned_ids = [p["id"] for p in entry["output_ports"]]
+        assert returned_ids == [str(first_id), str(second_id)]
+        assert [p["display_name"] for p in entry["output_ports"]] == ["", ""]
+
+    def test_possible_edge_mappings_orders_mixed_ports_by_id(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        user,
+        node_template,
+        other_org,
+    ):
+        node, ports = _masked_node(
+            "stale", graph_version, other_org, user, node_template
+        )
+        existing_out = ports[PortDirection.OUTPUT]
+        ref_port = existing_out.ref_port
+        Port.no_workspace_objects.filter(pk=existing_out.pk).update(deleted=True)
+
+        first_id, second_id, third_id = sorted(
+            (uuid.uuid4(), uuid.uuid4(), uuid.uuid4())
+        )
+        for port_id, name, linked in (
+            (first_id, "zzz_masked", ref_port),
+            (second_id, "mmm_visible", None),
+            (third_id, "aaa_masked", ref_port),
+        ):
+            port = Port(
+                id=port_id,
+                node=node,
+                key="custom",
+                display_name=name,
+                direction=PortDirection.OUTPUT,
+                data_schema={"type": "string"},
+                ref_port=linked,
+            )
+            port.save(skip_validation=True)
+
+        target = Node.no_workspace_objects.create(
+            graph_version=graph_version,
+            node_template=node_template,
+            type=NodeType.ATOMIC,
+            name="Target Node",
+            config={},
+        )
+        NodeConnection.no_workspace_objects.create(
+            graph_version=graph_version, source_node=node, target_node=target
+        )
+        url = reverse(
+            "node-possible-edge-mappings",
+            kwargs={
+                "pk": graph.id,
+                "version_id": graph_version.id,
+                "node_id": target.id,
+            },
+        )
+
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        [entry] = response.data["result"]
+        assert [p["id"] for p in entry["output_ports"]] == [
+            str(first_id),
+            str(second_id),
+            str(third_id),
+        ]
+        assert [p["display_name"] for p in entry["output_ports"]] == [
+            "",
+            "mmm_visible",
+            "",
+        ]
+
+    @pytest.mark.parametrize("case", MASKED_CASES)
     def test_version_detail(
         self,
         authenticated_client,

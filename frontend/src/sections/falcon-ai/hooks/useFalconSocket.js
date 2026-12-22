@@ -588,7 +588,22 @@ export const useFalconSocket = ({
     }
   }, []);
 
-  return { sendChat, sendStop, sendFeedback, sendActivateSkill };
+  const sendReconnect = useCallback((conversationId) => {
+    if (!conversationId) return false;
+    if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
+      socketRef.current.send(
+        JSON.stringify({
+          type: "reconnect",
+          conversation_id: conversationId,
+          last_seq: lastSeqByConversationRef.current[conversationId] || 0,
+        }),
+      );
+      return true;
+    }
+    return false;
+  }, []);
+
+  return { sendChat, sendStop, sendFeedback, sendActivateSkill, sendReconnect };
 };
 
 export default useFalconSocket;

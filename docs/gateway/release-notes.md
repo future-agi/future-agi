@@ -865,7 +865,7 @@ in `config.extraEnv`.
 **Omega EE upgrade compatibility. Upgrade Omega EE with this release or before it.** An Omega EE
 deployment attaches to this gateway through the `omega-ee-attach/v1` scoped agent-key contract,
 whose fixtures and spec carry the set digest
-`sha256:317a7cae83d55fe710ae3dacbd0d6f80ef644706668f5ffd835a8f77ae9fd9a8`.
+`sha256:a7faa03e78bcc0f7ec1125905994c85126afc88c8d8597edb08ca8f0c254b687`.
 Deploy the Omega EE build that speaks it together with this release, or
 first.
 
