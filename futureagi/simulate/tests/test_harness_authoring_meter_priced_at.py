@@ -171,8 +171,8 @@ def audited(
 def test_an_attempt_across_the_cutover_reporting_its_tokens_is_not_a_discrepancy(
     bound, monkeypatch, django_capture_on_commit_callbacks, caplog
 ):
-    # Started in 2026, served in 2027: the gateway's request is priced at the
-    # 2027 rate, so the ledger's same tokens must be allowed that rate too.
+    # Started in 2026, served in 2027: both sides are priced at the 2026 rate
+    # in force at the start, so the ledger's same tokens give the same credits.
     lines = audited(
         bound,
         monkeypatch,
