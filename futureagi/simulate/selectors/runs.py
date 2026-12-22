@@ -78,7 +78,14 @@ def user_runs(path: str = "") -> Q:
             }
         )
         & ordinary_simulation_jobs(path)
-        & (no_payload | (~validation_jobs(path) & ~benchmark_worker_jobs(path)))
+        & (
+            no_payload
+            | (
+                ~validation_jobs(path)
+                & ~benchmark_worker_jobs(path)
+                & Q(**{f"{path}payload__metadata__env_hub_job__isnull": True})
+            )
+        )
     )
 
 

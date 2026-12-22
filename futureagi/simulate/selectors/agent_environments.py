@@ -38,13 +38,17 @@ AUTO_FAILED = UNSTARTED_AUTO & (
 )
 # JSON path lookup: adaptation__isnull tests the nested value, not a key named isnull.
 LISTED = (
-    Q(payload__metadata__adaptation__isnull=True)
-    | (
-        Q(payload__metadata__adaptation__mode="review")
-        & ~Q(state=HostedHarnessJob.State.COMPLETED)
+    (
+        Q(payload__metadata__adaptation__isnull=True)
+        | (
+            Q(payload__metadata__adaptation__mode="review")
+            & ~Q(state=HostedHarnessJob.State.COMPLETED)
+        )
+        | UNSTARTED_AUTO
     )
-    | UNSTARTED_AUTO
-) & Q(payload__metadata__benchmark_job__isnull=True)
+    & Q(payload__metadata__benchmark_job__isnull=True)
+    & Q(payload__metadata__env_hub_job__isnull=True)
+)
 
 # A build holds its agent through the version it was made from until its scenarios are submitted
 # and it is linked to a test; from then on, through the test. An environment of a deleted test is

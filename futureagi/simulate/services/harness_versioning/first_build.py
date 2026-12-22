@@ -58,7 +58,11 @@ def never_built_failed(job: HostedHarnessJob | None) -> bool:
     ):
         return False
     metadata = (job.payload or {}).get("metadata") or {}
-    if metadata.get("benchmark_job") or metadata.get("design"):
+    if (
+        metadata.get("benchmark_job")
+        or metadata.get("env_hub_job")
+        or metadata.get("design")
+    ):
         return False
     return retryable(job) and not parked_build_attempt_stopping(job)
 
