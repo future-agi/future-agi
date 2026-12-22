@@ -3013,6 +3013,10 @@ export const endpoints = {
       apiPath("/tracer/feed/issues/{cluster_id}/deep-analysis/", {
         cluster_id: clusterId,
       }),
+    rcaTrace: (clusterId) =>
+      apiPath("/tracer/feed/issues/{cluster_id}/rca-trace/", {
+        cluster_id: clusterId,
+      }),
     createLinearIssue: (clusterId) =>
       apiPath("/tracer/feed/issues/{cluster_id}/create-linear-issue/", {
         cluster_id: clusterId,

@@ -633,6 +633,44 @@ class StartupComposeContractTests(unittest.TestCase):
                             name,
                         )
 
+    def test_production_upgrade_steps_apply_both_check_only_schema_jobs(self):
+        # The overlay only inspects the native and CDC jobs, and this release
+        # brings upgrades for both, so the documented upgrade must apply each
+        # once (native first) and then re-run the overlay's own check.
+        services = render("production", overrides=OPERATOR_OVERRIDES)
+        readme = (ROOT / "deploy" / "README.md").read_text(encoding="utf-8")
+        heading = "### Upgrading an existing install: the trajectory store columns\n"
+        section = readme.split(heading, 1)[1].split("\n### ", 1)[0]
+        block = section.split("```bash\n", 1)[1].split("```", 1)[0]
+        commands = [
+            shlex.split(line, comments=True)
+            for line in block.replace("\\\n", " ").splitlines()
+        ]
+        runs = [
+            command[3:]
+            for command in commands
+            if command[:3] == ["$COMPOSE", "run", "--rm"]
+        ]
+        applied = []
+        for phase in ("native", "cdc"):
+            with self.subTest(phase=phase):
+                name = self.phase_job(services, phase)
+                check = argv({"command": services[name]["command"]})
+                self.assertNotIn("--apply", check)
+                applies = [
+                    index
+                    for index, (service, *args) in enumerate(runs)
+                    if service == name and "--apply" in args
+                ]
+                self.assertEqual(len(applies), 1, f"{name} apply step: {runs}")
+                (apply,) = applies
+                self.assertEqual(
+                    [arg for arg in runs[apply][1:] if arg != "--apply"], check
+                )
+                self.assertIn([name, *check], runs[apply + 1 :], name)
+                applied.append(apply)
+        self.assertEqual(applied, sorted(applied), "native must apply before CDC")
+
     def test_production_jobs_and_all_workers_inherit_required_auth_values(self):
         required = (
             "SECRET_KEY",

@@ -411,10 +411,8 @@ describe("launch discovery OFF", () => {
     });
     await screen.findByText("gpt-4o");
     expect(screen.queryByText("untrusted-legacy-id")).toBeNull();
-    await userEvent.type(
-      screen.getByLabelText(/API Key/i),
-      "test-dummy-key-value",
-    );
+    await userEvent.click(screen.getByRole("button", { name: "Update key" }));
+    await userEvent.type(screen.getByLabelText(/API Key/i), "test-dummy-key-value");
     await pastDebounce();
     expect(discover).not.toHaveBeenCalled();
     expect(hydrate).toHaveBeenCalledWith(
@@ -498,59 +496,37 @@ describe("launch discovery OFF", () => {
 });
 
 describe("connected presets", () => {
-  it.each(["config", "orgConfig"])(
-    "opens the saved %s connection for explicit editing from the Providers page",
-    async (source) => {
-      inventory[source] = {
-        providers: {
-          groq: {
-            base_url: "https://saved.example.test/v1",
-            api_format: "openai",
-            api_path_prefix: "/saved",
-            default_timeout: 42,
-            max_concurrent: 7,
-            models: ["untrusted-legacy-id"],
-          },
-        },
-      };
-      render(withClient(<ProviderManagementSection />));
-      await userEvent.click(
-        screen.getByRole("button", { name: "Add provider key" }),
-      );
-      await pickPreset(/Groq.*Already connected/);
-      expect(screen.getByText("Edit existing provider")).toBeInTheDocument();
-      expect(
-        screen.getByText(/Nothing changes until you save/),
-      ).toBeInTheDocument();
-      expect(advancedToggle()).toHaveAttribute("aria-expanded", "false");
-      await openAdvanced();
-      expect(screen.getByLabelText(/^Base URL/)).toHaveValue(
-        "https://saved.example.test/v1",
-      );
-      expect(screen.getByLabelText("API path prefix")).toHaveValue("/saved");
-      expect(screen.getByLabelText("Timeout")).toHaveValue("42");
-      expect(screen.getByLabelText("Max concurrent")).toHaveValue(7);
-      expect(screen.getByLabelText(/^API key/)).toHaveValue("");
-      await screen.findByText("gpt-4o");
-      expect(screen.queryByText("untrusted-legacy-id")).toBeNull();
-      expect(save).not.toHaveBeenCalled();
-      await userEvent.click(
-        screen.getByRole("button", { name: "Save changes" }),
-      );
-      expect(save).toHaveBeenCalledOnce();
-      expect(save.mock.calls[0][0]).toMatchObject({
-        name: "groq",
-        config: {
-          base_url: "https://saved.example.test/v1",
-          default_timeout: 42,
-          max_concurrent: 7,
-          models: ["gpt-4o"],
-        },
-      });
-      expect(save.mock.calls[0][0].config).not.toHaveProperty("api_key");
-      expect(discover).not.toHaveBeenCalled();
-    },
-  );
+  it.each(["config", "orgConfig"])("opens the saved %s connection for explicit editing from the Providers page", async (source) => {
+    inventory[source] = { providers: { groq: {
+      base_url: "https://saved.example.test/v1", api_format: "openai",
+      api_path_prefix: "/saved", default_timeout: 42, max_concurrent: 7,
+      models: ["untrusted-legacy-id"],
+    } } };
+    render(withClient(<ProviderManagementSection />));
+    await userEvent.click(screen.getByRole("button", { name: "Add provider key" }));
+    await pickPreset(/Groq.*Already connected/);
+    expect(screen.getByText("Edit existing provider")).toBeInTheDocument();
+    expect(screen.getByText(/Nothing changes until you save/)).toBeInTheDocument();
+    expect(advancedToggle()).toHaveAttribute("aria-expanded", "false");
+    await openAdvanced();
+    expect(screen.getByLabelText(/^Base URL/)).toHaveValue("https://saved.example.test/v1");
+    expect(screen.getByLabelText("API path prefix")).toHaveValue("/saved");
+    expect(screen.getByLabelText("Timeout")).toHaveValue("42");
+    expect(screen.getByLabelText("Max concurrent")).toHaveValue(7);
+    expect(screen.getByLabelText(/^API key/)).toHaveAttribute("readonly");
+    expect(screen.getByLabelText(/^API key/)).toHaveValue("••••••••");
+    await screen.findByText("gpt-4o");
+    expect(screen.queryByText("untrusted-legacy-id")).toBeNull();
+    expect(save).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(save).toHaveBeenCalledOnce();
+    expect(save.mock.calls[0][0]).toMatchObject({ name: "groq", config: {
+      base_url: "https://saved.example.test/v1", default_timeout: 42,
+      max_concurrent: 7, models: ["gpt-4o"],
+    } });
+    expect(save.mock.calls[0][0].config).not.toHaveProperty("api_key");
+    expect(discover).not.toHaveBeenCalled();
+  });
 
   it("treats a picked connected OpenAI preset as an edit, never a blank replacement", async () => {
     show(undefined, {

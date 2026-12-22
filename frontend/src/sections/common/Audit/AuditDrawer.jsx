@@ -27,6 +27,10 @@ import {
 import AccessUnavailableAlert from "src/sections/common/Access/AccessUnavailableState";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { toCsv } from "src/sections/common/export/writers";
+import {
+  formatAuditFieldLabel,
+  formatOrgAuditAction,
+} from "src/api/accounts/organizationAuditLogs";
 import { fToNow } from "src/utils/format-time";
 import {
   actionChoices,
@@ -110,6 +114,20 @@ Filter.propTypes = {
 function EntryRow({ entry }) {
   const [open, setOpen] = useState(false);
   const rows = diffRows(entry);
+  const displaySentence = entry.action_label
+    ? sentenceOf(entry)
+    : `${entry.actor?.name ?? "Someone"} ${formatOrgAuditAction(entry.action).toLowerCase()}`;
+  const normalizedLabel = String(
+    entry.action_label || entry.action || "",
+  )
+    .trim()
+    .toLowerCase();
+  const normalizedSummary = String(entry.summary || "")
+    .trim()
+    .toLowerCase();
+  const showSummary =
+    Boolean(normalizedSummary) && normalizedSummary !== normalizedLabel;
+
   return (
     <Box
       sx={{ borderBottom: 1, borderColor: "divider" }}
@@ -119,17 +137,22 @@ function EntryRow({ entry }) {
         role="button"
         tabIndex={0}
         aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        onKeyDown={(e) =>
-          (e.key === "Enter" || e.key === " ") && setOpen((v) => !v)
-        }
+        onClick={() => rows.length > 0 && setOpen((v) => !v)}
+        onKeyDown={(e) => {
+          if ((e.key === "Enter" || e.key === " ") && rows.length > 0) {
+            e.preventDefault();
+            setOpen((v) => !v);
+          }
+        }}
         sx={{
           py: 1,
-          px: 0.5,
+          px: 0.75,
+          borderRadius: 0.75,
           cursor: rows.length ? "pointer" : "default",
           display: "flex",
           gap: 1,
           alignItems: "baseline",
+          "&:hover": rows.length ? { bgcolor: "action.hover" } : undefined,
         }}
       >
         <Iconify
@@ -138,8 +161,8 @@ function EntryRow({ entry }) {
           sx={{ opacity: rows.length ? 0.7 : 0 }}
         />
         <Typography variant="s2" sx={{ flex: 1 }}>
-          <b>{sentenceOf(entry)}</b>
-          {entry.summary ? ` · ${entry.summary}` : ""}
+          <b>{displaySentence}</b>
+          {showSummary ? ` · ${entry.summary}` : ""}
           {entry.scope?.kind === "experiment" && entry.scope?.name
             ? ` · ${entry.scope.name}`
             : ""}
@@ -172,7 +195,7 @@ function EntryRow({ entry }) {
             {rows.map((r) => (
               <React.Fragment key={r.field}>
                 <Typography variant="s3" color="text.secondary">
-                  {r.field}
+                  {formatAuditFieldLabel(r.field)}
                 </Typography>
                 <Typography variant="s2" sx={{ wordBreak: "break-word" }}>
                   {r.before}

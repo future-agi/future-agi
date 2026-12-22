@@ -659,9 +659,11 @@ const FallbacksSection = () => {
     isPending: providersPending,
     isLoading: providersLoading,
     isFetching: providersFetching,
-    error: providerError,
+    error: providerReadError,
+    failureReason: providerFailureReason,
     refetch: refetchProviders,
   } = useProviderHealth(gatewayId);
+  const providerError = providerReadError ?? providerFailureReason ?? null;
   const discoveryPending =
     providersPending || providersLoading || (!providerHealth && !providerError);
 

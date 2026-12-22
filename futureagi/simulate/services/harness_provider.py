@@ -31,9 +31,11 @@ from django.core.exceptions import (
 from django.db import DatabaseError, transaction
 from django.db.models import F, Q
 from django.utils import timezone
+from minio.error import MinioException
 from rest_framework import status
 from rest_framework.response import Response
 from temporalio.exceptions import TemporalError
+from urllib3.exceptions import HTTPError as StorageTransportError
 
 from simulate.credential_validation import (
     filter_user_environment_names,
@@ -68,6 +70,7 @@ from simulate.services.prebuild_gate import (
     PREBUILD_SKIP_DIRS,
 )
 from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.private_storage import PrivateStorageConfigurationError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
@@ -2319,8 +2322,9 @@ def _connector_credential_readiness(
     verifiable = (VALIDATED_API_KEYS | MODEL_PROVIDER_API_KEYS) - family_aliases
     # Static code reads stay bounded to verifiable provider keys (avoiding noise from
     # heuristic regexes). How the code reads a verifiable key decides whether it is
-    # required, over `scan_required_envs`, except a model key the scan requires;
-    # other scan names are always required.
+    # required, over `scan_required_envs`, except a model key the scan requires (unless
+    # another model key is already strictly required and the scan listed multiple
+    # nullable selector alternatives); other scan names are always required.
     # Runner-reserved names are stripped so preflight never asks for platform keys.
     recognized_source_keys = verifiable | (
         _KNOWN_AGENT_SERVICE_API_KEYS - family_aliases
@@ -2423,14 +2427,15 @@ def _connector_credential_readiness(
             llm_options = candidates
             required_api_keys -= set(llm_options)
     elif not remote:
-        # When at least one model provider key is unconditionally required
-        # elsewhere in the repo (e.g. OPENAI_API_KEY in voice/embedding helpers),
-        # other model-provider keys that appeared only via nullable alternatives
-        # (e.g. a multi-provider selector file) remain optional rather than required.
-        required_api_keys -= (
-            (safe_nullable_keys & MODEL_PROVIDER_API_KEYS)
-            - strict_model_keys
-            - safe_scan_required
+        # A model key the code requires unconditionally (e.g. OPENAI_API_KEY in
+        # voice/embedding helpers) already covers the agent's LLM. Keep a single
+        # scan-named nullable model key required (e.g. a JS/TS plain process.env read
+        # for a second required LLM), while treating multiple scan-listed nullable
+        # alternatives as a multi-provider selector rather than simultaneous requirements.
+        nullable_model = safe_nullable_keys & MODEL_PROVIDER_API_KEYS
+        scan_named = nullable_model & safe_scan_required
+        required_api_keys -= nullable_model - (
+            scan_named if len(scan_named) == 1 else set()
         )
     other_choice_names = {name for grp in other_choice_groups for name in grp}
     optional_extra = (
@@ -8710,7 +8715,32 @@ class HostedHarnessProvider:
             )
 
         def store(files, paths, name):
-            stored = store_source_archive(organization, files, paths, name)
+            # Storage outages and misconfiguration answer 503 JSON, not Django's HTML 500.
+            # Log only type and S3 code: storage errors carry URLs and bucket names.
+            try:
+                stored = store_source_archive(organization, files, paths, name)
+            except PrivateStorageConfigurationError as exc:
+                logger.error(
+                    "source_upload_storage_misconfigured error_type=%s",
+                    type(exc).__name__,
+                )
+                raise HostedHarnessError(
+                    "storage_configuration_error",
+                    "File storage isn't configured correctly. Contact your administrator.",
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                ) from exc
+            except (MinioException, StorageTransportError) as exc:
+                logger.error(
+                    "source_upload_storage_unavailable error_type=%s code=%s",
+                    type(exc).__name__,
+                    getattr(exc, "code", None),
+                )
+                raise HostedHarnessError(
+                    "storage_unavailable",
+                    "Couldn't save the uploaded source because file storage is unavailable. Try again.",
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    retryable=True,
+                ) from exc
             # Not for the client.
             stored.pop("source_fingerprint")
             return stored

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import tarfile
+import zipfile
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -13,8 +15,10 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import DatabaseError
 from django.test import override_settings
 from django.utils import timezone
+from minio.error import S3Error
 from rest_framework.response import Response
 from rest_framework.test import APIClient
+from urllib3.exceptions import MaxRetryError
 
 from simulate.models import (
     AgentScan,
@@ -54,6 +58,7 @@ from simulate.services.hosted_harness_ingestion import (
     ingest_result_receipt,
 )
 from tfc.settings.hosted_lifetimes import resolve_hosted_lifetimes
+from tfc.utils.private_storage import PrivateStorageConfigurationError
 
 _LIVEKIT_REFS = {
     "LIVEKIT_URL": {
@@ -3659,6 +3664,126 @@ def test_check_creation_credentials_enforces_nullable_choice_and_hard_reads(sett
         assert missing_hard.value.message == "Missing credentials: ANTHROPIC_API_KEY"
 
 
+def test_preflight_is_ready_for_a_selector_repo_when_the_agent_scan_lists_every_provider(
+    settings,
+):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    all_providers = [
+        "ANTHROPIC_API_KEY",
+        "AZURE_OPENAI_API_KEY",
+        "GROQ_API_KEY",
+        "OPENAI_API_KEY",
+    ]
+    selector_alternatives = [
+        "ANTHROPIC_API_KEY",
+        "AZURE_OPENAI_API_KEY",
+        "GROQ_API_KEY",
+    ]
+    with patch(
+        "simulate.services.harness_provider._scan_required_env_spec",
+        return_value=(all_providers, []),
+    ):
+        response, by_id = _preflight_with_api_keys(
+            {"OPENAI_API_KEY": agent_version_secret_ref("OPENAI_API_KEY")},
+            all_providers,
+            nullable_api_keys=selector_alternatives,
+        )
+
+    assert response.data["ready_to_submit"] is True
+    assert by_id["credentials_present"]["status"] == "passed"
+    assert by_id["credentials_present"]["missing"] == []
+    assert response.data["missing_env_prompt"]["required"] == []
+
+
+def test_creation_accepts_one_hard_model_key_beside_scan_listed_alternatives(settings):
+    from simulate.services.harness_agent_versions import check_creation_credentials
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    all_providers = [
+        "ANTHROPIC_API_KEY",
+        "AZURE_OPENAI_API_KEY",
+        "GROQ_API_KEY",
+        "OPENAI_API_KEY",
+    ]
+    selector_alternatives = [
+        "ANTHROPIC_API_KEY",
+        "AZURE_OPENAI_API_KEY",
+        "GROQ_API_KEY",
+    ]
+    toolkit_scan = ([], [], 4, all_providers, [], selector_alternatives)
+
+    with (
+        patch(
+            "simulate.services.harness_provider._preflight_credential_probe",
+            return_value=[],
+        ),
+        patch(
+            "simulate.services.harness_provider._scan_required_env_spec",
+            return_value=(all_providers, []),
+        ),
+    ):
+        ok = check_creation_credentials(
+            None,
+            _creation_payload(
+                {"OPENAI_API_KEY": agent_version_secret_ref("OPENAI_API_KEY")}
+            ),
+            _submitted({"OPENAI_API_KEY": "sk-test"}),
+            toolkit_scan,
+        )
+        with pytest.raises(HostedHarnessError) as refused:
+            check_creation_credentials(
+                None,
+                _creation_payload({}),
+                _submitted({}),
+                toolkit_scan,
+            )
+
+    assert ok.required_variable_names == ["OPENAI_API_KEY"]
+    assert refused.value.code == "agent_preflight_failed"
+    assert refused.value.status_code == 422
+    assert refused.value.message == "Missing credentials: OPENAI_API_KEY"
+
+
+def test_scan_listed_alternatives_never_relax_hard_or_service_keys(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    source_keys = [
+        "ANTHROPIC_API_KEY",
+        "GROQ_API_KEY",
+        "OPENAI_API_KEY",
+        "TAVILY_API_KEY",
+    ]
+    nullable_keys = ["ANTHROPIC_API_KEY", "GROQ_API_KEY"]
+    scan_required = [
+        "ANTHROPIC_API_KEY",
+        "DATABASE_URL",
+        "GROQ_API_KEY",
+        "OPENAI_API_KEY",
+        "TAVILY_API_KEY",
+    ]
+    with patch(
+        "simulate.services.harness_provider._scan_required_env_spec",
+        return_value=(scan_required, []),
+    ):
+        response, by_id = _preflight_with_api_keys(
+            {"OPENAI_API_KEY": agent_version_secret_ref("OPENAI_API_KEY")},
+            source_keys,
+            nullable_api_keys=nullable_keys,
+        )
+
+    assert response.data["ready_to_submit"] is False
+    assert by_id["credentials_present"]["missing"] == [
+        "DATABASE_URL",
+        "TAVILY_API_KEY",
+    ]
+
+
 _FALLBACK_MODEL_KEYS = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
 _MODEL_PROVIDER_CHOICE = {
     "id": "model_provider",
@@ -4040,6 +4165,92 @@ def test_source_upload_over_the_part_limits_is_a_json_error(
     assert body["code"] == "source_file_limit_exceeded"
     assert "at most 1000 files" in body["detail"]
     put.assert_not_called()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("error", "expected_code", "expected_retryable"),
+    [
+        (
+            PrivateStorageConfigurationError("https://storage.example.test/bucket/key"),
+            "storage_configuration_error",
+            False,
+        ),
+        (
+            S3Error(
+                None,
+                "AccessDenied",
+                "denied at https://storage.example.test/bucket/key",
+                "resource",
+                "request",
+                "host",
+            ),
+            "storage_unavailable",
+            True,
+        ),
+        (
+            MaxRetryError(None, "https://storage.example.test/bucket/key"),
+            "storage_unavailable",
+            True,
+        ),
+    ],
+    ids=["misconfigured", "s3-error", "transport-retry-exhausted"],
+)
+@pytest.mark.parametrize("shape", ["folder", "zip"])
+def test_source_upload_storage_failure_is_a_json_503(
+    user, caplog, error, expected_code, expected_retryable, shape
+):
+    """Storage outages and private-bucket misconfiguration return a 503 JSON error, not HTML 500."""
+    client = APIClient()
+    client.force_authenticate(user=user)
+    if shape == "folder":
+        payload = {
+            "files": [SimpleUploadedFile("hello.py", b"print('hi')\n")],
+            "paths": ["hello.py"],
+            "name": "agent",
+        }
+    else:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("hello.py", "print('hi')\n")
+        payload = {
+            "archive": SimpleUploadedFile(
+                "agent.zip", buf.getvalue(), content_type="application/zip"
+            ),
+        }
+
+    with (
+        override_settings(HARNESS_PROVIDER="hosted"),
+        patch(
+            "simulate.services.hosted_harness_gateway.put_private_object",
+            side_effect=error,
+        ) as put,
+        caplog.at_level(logging.ERROR, logger="simulate.services.harness_provider"),
+    ):
+        response = client.post(
+            "/simulate/api/harness-jobs/sources/",
+            payload,
+            format="multipart",
+        )
+
+    assert response.status_code == 503
+    assert response["Content-Type"].startswith("application/json")
+    body = response.json()
+    assert body["error"] == expected_code
+    assert body["retryable"] is expected_retryable
+    assert body["message"]
+    assert b"storage.example.test" not in response.content
+    put.assert_called_once()
+    error_records = [
+        r
+        for r in caplog.records
+        if r.name == "simulate.services.harness_provider" and r.levelno == logging.ERROR
+    ]
+    assert len(error_records) == 1
+    assert type(error).__name__ in error_records[0].getMessage()
+    assert "storage.example.test" not in error_records[0].getMessage()
+    if isinstance(error, S3Error):
+        assert "code=AccessDenied" in error_records[0].getMessage()
 
 
 @pytest.mark.django_db
