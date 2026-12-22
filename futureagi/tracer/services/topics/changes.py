@@ -571,6 +571,7 @@ def _effective_compare(compare: str, window) -> str:
 
 
 @pg_memory.parallel_fallback()
+@measures.one_votes_measure
 def cards(
     project,
     lens: str,
@@ -741,7 +742,6 @@ def _warm_releases(project, lens: str, window) -> None:
     warm_bases(project, lens, window=window)
 
 
-@measures.one_votes_measure
 def _cards_body(
     project,
     lens: str,

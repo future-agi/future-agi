@@ -925,11 +925,18 @@ def vote(world):
         row.save(update_fields=["attrs"])
 
 
-def moved_values(world):
-    rows = moved.gather_rows(
-        world["project"], None, "want", WINDOW, None, "thumbs_down_rate"
+def moved_view(world):
+    return moved.compute(
+        world["project"],
+        lens="want",
+        window=WINDOW,
+        compare="prev7",
+        measure_id="thumbs_down_rate",
+        unit_ids=None,
+        topic_id=None,
+        params={},
+        source="live",
     )
-    return {row["name"]: row["v"] for row in rows}
 
 
 def test_a_page_looks_for_a_rare_vote_once(world, looked):
@@ -944,20 +951,42 @@ def test_a_page_looks_for_a_rare_vote_once(world, looked):
     assert result["totals"]["measure"]["value"] == pytest.approx(2 / 3)
     assert looked == [1]
 
-    # Every other page of the window reads the one found, until a session is
-    # read; then each looks once too.
+    # Every other page of the window reads the one found.
     page = detail(world, measure_id="thumbs_down_rate")
     assert cell(page, "measure")["value"] == 0.5
     assert cell(page, "measure")["previous"] == 1.0
     assert [sub["measure"]["value"] for sub in page["subtopics"]] == [0.0]
-    assert moved_values(world)["Refunds"] == 0.5
+    # Refunds 6 at 50%, Billing 5 at 100%; the week before, Refunds at 100%.
+    steps = moved_view(world)["extra"]
+    assert (steps["start"]["value"], steps["end"]["value"]) == (1.0, 0.727)
     assert looked == [1]
 
 
-@pytest.mark.parametrize("page", ["cards", "topic", "moved"])
-def test_each_page_looks_for_a_rare_vote_once(world, looked, page):
+@pytest.mark.parametrize("page", ["list", "cards", "topic", "moved"])
+def test_each_page_looks_for_a_rare_vote_once(world, looked, page, monkeypatch):
+    """Its why links too, which draw the rate over days of their own."""
+    linked: list = []
+
+    def why_refs(project, lens, rows, window, measure_id):
+        ids = [str(world["refunds"].id)]
+        days = (at(days=21), NOW)
+        linked.append(
+            analytics.daily(
+                project,
+                lens,
+                ids,
+                window=days,
+                measure_id="thumbs_down_rate",
+                unit_ids=None,
+            )
+        )
+        return {}
+
+    monkeypatch.setattr(analytics, "why_refs", why_refs)
     vote(world)
-    if page == "cards":
+    if page == "list":
+        overview(world, measure="thumbs_down_rate", with_why=True)
+    elif page == "cards":
         changes.cards(
             world["project"],
             "want",
@@ -970,7 +999,8 @@ def test_each_page_looks_for_a_rare_vote_once(world, looked, page):
     elif page == "topic":
         detail(world, measure_id="thumbs_down_rate")
     else:
-        assert moved_values(world)["Billing"] == 1.0
+        moved_view(world)
+    assert linked or page == "cards"
     assert looked == [1]
 
 
@@ -996,9 +1026,7 @@ def test_a_week_with_no_vote_still_draws_the_votes_before_it(world, looked, page
 
 
 def test_no_vote_at_all_is_found_once_too(world, looked):
-    values = moved_values(world)
-    assert set(values.values()) == {None}
-    assert len(values) > 1
+    assert moved_view(world)["state"] == "weak"
     assert overview(world, measure="thumbs_down_rate")["totals"]["measure"] == {
         "value": None,
         "previous": None,
@@ -1009,5 +1037,6 @@ def test_no_vote_at_all_is_found_once_too(world, looked):
     row = fact(world["project"], world["new"], at(minutes=20))
     row.attrs, row.read_at = {"annotation.thumbs": True}, at(minutes=-1)
     row.save(update_fields=["attrs", "read_at"])
-    assert moved_values(world)["New thing"] == 1.0
+    rows = by_name(overview(world, measure="thumbs_down_rate"))
+    assert rows["New thing"]["measure"]["value"] == 1.0
     assert looked == [1]

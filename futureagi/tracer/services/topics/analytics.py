@@ -1816,6 +1816,7 @@ def window_totals(
 
 
 @pg_memory.parallel_fallback()
+@measures.one_votes_measure
 def overview(
     project,
     lens: str,
@@ -1904,7 +1905,6 @@ def overview(
     return result
 
 
-@measures.one_votes_measure
 def _overview_body(
     project,
     lens: str,

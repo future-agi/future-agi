@@ -38,6 +38,7 @@ from django.db.models import Count
 from tracer.models.topics import Topic, TopicConfig
 from tracer.serializers.topics import BUILTIN_LENSES
 from tracer.services.topics import analytics, measures, scope, store
+from tracer.services.topics.measures import one_votes_measure
 
 logger = structlog.get_logger(__name__)
 
@@ -259,8 +260,7 @@ def load_topic(project, topic_id: str):
 def project_value(project, config, window, unit_ids, measure_id) -> float | None:
     unit = getattr(config, "unit", None) or "sessions"
     facts = store.facts(project, unit=unit, window=window, unit_ids=unit_ids)
-    resolved = analytics.resolved_measure(project, measure_id, window)
-    value = None if resolved is None else measures.value(resolved, facts)
+    value = measures.value(measure_id, facts)
     return None if value is None else float(value)
 
 
@@ -348,19 +348,14 @@ def gather_rows(
         group["raw"].append(raw)
         group["n"] += n
     facts = store.facts(project, unit=unit, window=window)
-    # The thumbs-down rate reads the one attribute found for the window, not
-    # one looked for in each topic's units; None: no unit holds a vote.
-    resolved = analytics.resolved_measure(project, measure_id, window)
     rows = []
     for key, group in groups.items():
         if key is None:
             members = asg.filter(**{f"{field}__isnull": True})
         else:
             members = asg.filter(**{f"{field}__in": group["raw"]})
-        value = (
-            measures.value(resolved, facts.filter(id__in=members.values("fact_id")))
-            if resolved is not None
-            else None
+        value = measures.value(
+            measure_id, facts.filter(id__in=members.values("fact_id"))
         )
         rows.append(
             _row(
@@ -921,6 +916,7 @@ def compute(
     )
 
 
+@one_votes_measure
 def _compute(
     project, *, lens, window, compare, measure_id, unit_ids, topic_id, params, source
 ) -> dict:
