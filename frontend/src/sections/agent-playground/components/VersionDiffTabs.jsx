@@ -75,7 +75,7 @@ export default function VersionDiffTabs({
         onChange={(_event, value) => setActiveTab(value)}
         textColor="primary"
         data-testid="save-agent-diff-tabs"
-        sx={{ minHeight: 36, borderBottom: 1, borderColor: "divider" }}
+        sx={{ borderBottom: 1, borderColor: "divider" }}
       >
         <Tab
           value="changelog"
@@ -83,7 +83,6 @@ export default function VersionDiffTabs({
           icon={<Iconify icon="solar:document-text-linear" width={16} />}
           iconPosition="start"
           data-testid="save-agent-tab-changelog"
-          sx={{ minHeight: 36, textTransform: "none" }}
         />
         <Tab
           value="code"
@@ -91,7 +90,6 @@ export default function VersionDiffTabs({
           icon={<Iconify icon="solar:code-linear" width={16} />}
           iconPosition="start"
           data-testid="save-agent-tab-code"
-          sx={{ minHeight: 36, textTransform: "none" }}
         />
       </Tabs>
       <Box sx={{ minHeight: 220 }}>{body}</Box>
