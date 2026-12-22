@@ -52,6 +52,7 @@ from agentcc.mcp_settings import (
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.models.request_log import AgentccRequestLog
+from agentcc.models.request_metric_bucket import AgentccRequestMetricBucket
 from agentcc.org_config_defaults import (
     default_cost_tracking_config,
     normalize_cost_tracking_config,
@@ -159,6 +160,7 @@ from agentcc.services.config_push import (
     push_all_org_configs_activity,
     push_only_secret_paths,
     push_org_config,
+    refuse_new_routing_secrets,
     resolve_org_log_storage_mode,
     validate_org_config,
 )
@@ -753,6 +755,50 @@ def _request_logs_in_scope(request, org, since):
     return queryset
 
 
+def _metric_buckets_in_scope(request, org, since):
+    """24h unstored-request metric buckets ``request`` may read."""
+    queryset = AgentccRequestMetricBucket.no_workspace_objects.filter(
+        organization=org,
+        deleted=False,
+        bucket_start__gte=since,
+    )
+    if reads_no_workspace_rows(request):
+        return queryset.none()
+    workspace = getattr(request, "workspace", None)
+    if workspace is not None:
+        if getattr(workspace, "organization_id", None) not in (None, org.id):
+            return queryset.none()
+        return queryset.filter(
+            workspace_q(workspace, "workspace", AgentccRequestMetricBucket)
+        )
+    return queryset
+
+
+def _provider_bucket_stats_rows(request, org, since) -> list[dict[str, Any]]:
+    """Aggregate 24h unstored metric buckets into provider summary rows."""
+    # Alias names must not shadow AgentccRequestMetricBucket fields.
+    rows = (
+        _metric_buckets_in_scope(request, org, since)
+        .values("provider", "workspace_id")
+        .annotate(
+            bucket_request_count=Sum("request_count"),
+            bucket_latency_sum=Sum("latency_ms_sum"),
+            bucket_error_count=Sum("error_count"),
+        )
+    )
+    return [
+        {
+            "provider": row["provider"],
+            "workspace_id": row["workspace_id"],
+            "request_count": row["bucket_request_count"] or 0,
+            "latency_sum": row["bucket_latency_sum"] or 0,
+            "latency_count": row["bucket_request_count"] or 0,
+            "error_count": row["bucket_error_count"] or 0,
+        }
+        for row in rows
+    ]
+
+
 def _default_workspace_ids_for_org(org) -> set[Any]:
     from accounts.models.workspace import Workspace
 
@@ -801,6 +847,13 @@ def _summarize_provider_stats(
         "avg_latency_ms": avg_latency_ms,
         "error_rate": error_rate,
     }
+
+
+def _without_nulls(section):
+    """A patch section without its nulls, which delete what is stored."""
+    if not isinstance(section, dict):
+        return section
+    return {k: _without_nulls(v) for k, v in section.items() if v is not None}
 
 
 class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
@@ -1358,8 +1411,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     f"Unknown config fields: {', '.join(sorted(invalid))}"
                 )
             if secret_paths := push_only_secret_paths(
-                managed_models=config_patch.get("managed_models"),
-                routing=config_patch.get("routing"),
+                managed_models=_without_nulls(config_patch.get("managed_models")),
+                routing=_without_nulls(config_patch.get("routing")),
             ):
                 raise SecretInConfig(secret_paths)
             # Checked as sent, before stored credentials are put back in.
@@ -3149,6 +3202,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 )
                 for row in stats_qs:
                     stats_by_provider.setdefault(row["provider"], []).append(row)
+                for row in _provider_bucket_stats_rows(request, org, since):
+                    stats_by_provider.setdefault(row["provider"], []).append(row)
 
             merged = []
             for pid, creds in db_credentials.items():
@@ -3760,7 +3815,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     created_by=user,
                     change_description=desc or f"Config update v{next_version}",
                 )
+            # A copy, so an updater that edits routing in place still compares.
+            stored_routing = copy.deepcopy(new_config.routing)
             updater_fn(new_config)
+            refuse_new_routing_secrets(new_config.routing, stored_routing)
             if ui_policy_created and ui_policy is not None:
                 ui_policy.refresh_from_db(fields=["checks", "encrypted_check_configs"])
                 if not ui_policy.checks and not ui_policy.encrypted_check_configs:

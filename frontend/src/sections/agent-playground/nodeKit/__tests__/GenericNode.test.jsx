@@ -136,9 +136,14 @@ describe("GenericNode", () => {
   it("renders a single output handle without port rename for derived ports", () => {
     renderNode({
       type: "web_fetch",
-      data: { label: "fetch", ports: [outputPort("body")] },
+      data: { label: "fetch", ports: [outputPort("body"), outputPort("raw")] },
     });
     expect(screen.getByTestId("handle-source-output")).toBeInTheDocument();
+    // Derived outputs are listed read-only, without their own handles.
+    const rows = screen.getByTestId("generic-node-outputs");
+    expect(rows).toHaveTextContent("body");
+    expect(rows).toHaveTextContent("raw");
+    expect(screen.queryByTestId("handle-source-port:body")).toBeNull();
     expect(screen.queryByTestId("editable-label")).toBeNull();
     expect(
       screen.getByRole("button", { name: "Delete canvas node: fetch" }),

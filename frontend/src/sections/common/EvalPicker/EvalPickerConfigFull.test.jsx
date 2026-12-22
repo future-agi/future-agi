@@ -25,7 +25,10 @@ vi.mock("src/sections/evals/components/TracingTestMode", () => {
 });
 
 vi.mock("src/sections/evals/components/DatasetTestMode", () => {
-  const M = React.forwardRef(() => <div />);
+  const M = React.forwardRef((props, _ref) => {
+    capturedProps.dataset = props;
+    return <div />;
+  });
   M.displayName = "DatasetTestModeMock";
   return { default: M, JsonValueTree: () => <div /> };
 });
@@ -250,6 +253,16 @@ it("supplies the simulation's configured fields to the variable mapper", async (
   renderConfigFull({ source: "simulation", sourceColumns });
   await waitFor(() =>
     expect(capturedProps.simulation?.sourceColumns).toEqual(sourceColumns),
+  );
+});
+
+it("maps an agent step's eval to the upstream values it is given", async () => {
+  const sourceColumns = [
+    { field: "Answer.response", headerName: "Answer.response" },
+  ];
+  renderConfigFull({ source: "agent-playground", sourceColumns });
+  await waitFor(() =>
+    expect(capturedProps.dataset?.sourceColumns).toEqual(sourceColumns),
   );
 });
 

@@ -1299,10 +1299,14 @@ class EvalOrchestrator:
         tool_name: str,
         expected_target: tuple[str, str] | tuple[str, str, Any],
     ) -> None:
-        """Recheck connector settings and caller access before an outbound
-        MCP request; raises ``AttemptRefused`` when unavailable."""
+        """Recheck connector settings, caller access and the caller's role before
+        an outbound MCP request; raises ``AttemptRefused`` when unavailable."""
         from ee.falcon_ai.mcp_proxy import AttemptRefused
-        from ee.falcon_ai.mcp_tools import check_connector_tool_attempt
+        from ee.falcon_ai.mcp_tools import (
+            _caller_may_run_tool,
+            check_connector_tool_attempt,
+        )
+        from ee.falcon_ai.models import MCPConnector
 
         error = check_connector_tool_attempt(
             connector_id=connector_id,
@@ -1314,6 +1318,15 @@ class EvalOrchestrator:
         )
         if error:
             raise AttemptRefused(error)
+        live = (
+            MCPConnector.no_workspace_objects.filter(pk=connector_id)
+            .select_related("organization")
+            .first()
+        )
+        if live is None or not _caller_may_run_tool(
+            live, tool_name, self.eval_config.user, self.eval_config.workspace
+        ):
+            raise AttemptRefused(f"Tool '{tool_name}' is no longer available")
 
     def _tool_call_mcp(self, tool_name: str, params: dict) -> dict:
         """Invoke an external MCP tool via Falcon AI connectors."""
@@ -1342,6 +1355,7 @@ class EvalOrchestrator:
             from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
             from ee.falcon_ai.mcp_tools import (
                 _caller_has_connector_access,
+                _caller_may_run_tool,
                 _enabled_tool_schemas,
             )
             from ee.falcon_ai.models import MCPConnector
@@ -1378,7 +1392,9 @@ class EvalOrchestrator:
                 )
                 if not has_tool:
                     continue
-                if _caller_has_connector_access(candidate, caller, workspace):
+                if _caller_has_connector_access(
+                    candidate, caller, workspace
+                ) and _caller_may_run_tool(candidate, tool_name, caller, workspace):
                     connector = candidate
                     break
 
@@ -1426,7 +1442,7 @@ class EvalOrchestrator:
         """Invoke an external MCP tool using the ambient tool context when
         ``eval_config`` does not carry an explicit caller."""
         from ee.falcon_ai.mcp_proxy import AttemptRefused, MCPConnectorProxy
-        from ee.falcon_ai.mcp_tools import _enabled_tool_schemas
+        from ee.falcon_ai.mcp_tools import _caller_may_run_tool, _enabled_tool_schemas
         from ee.falcon_ai.tool_scope import (
             accessible_connectors,
             connector_for_execution,
@@ -1456,7 +1472,9 @@ class EvalOrchestrator:
             return {"error": "Connector is not available in this workspace."}
 
         connector = connector_for_execution(connector.pk, tool_name, tool_ctx)
-        if connector is None:
+        if connector is None or not _caller_may_run_tool(
+            connector, tool_name, tool_ctx.user, tool_ctx.workspace
+        ):
             return {"error": "Connector is not available in this workspace."}
 
         connector_pk = connector.pk
@@ -1474,6 +1492,9 @@ class EvalOrchestrator:
                 or live.organization_id != connector_org_id
                 or live.workspace_id != connector_workspace_id
                 or (live.server_url, live.transport) != expected_target
+                or not _caller_may_run_tool(
+                    live, tool_name, tool_ctx.user, tool_ctx.workspace
+                )
             ):
                 if not sent:
                     refused_before_send = True

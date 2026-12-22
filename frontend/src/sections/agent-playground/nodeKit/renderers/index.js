@@ -3,6 +3,7 @@
 //   summary: "<summary renderer>" | null }
 // Unknown port renderer → json; unknown summary renderer → nothing.
 import { CollapsedRenderer, JsonRenderer, TextRenderer } from "./builtins";
+import EvalResultRenderer from "./EvalResultRenderer";
 
 export const DEFAULT_RENDERER = "json";
 
@@ -10,6 +11,8 @@ const portRenderers = new Map([
   ["json", JsonRenderer],
   ["text", TextRenderer],
   ["collapsed", CollapsedRenderer],
+  // Node renderers; a node PR adds one line here.
+  ["eval-result", EvalResultRenderer],
 ]);
 const summaryRenderers = new Map();
 
@@ -26,7 +29,8 @@ export function registerSummaryRenderer(name, component) {
 }
 
 export function unregisterRenderer(name) {
-  if (!["json", "text", "collapsed"].includes(name)) portRenderers.delete(name);
+  if (!["json", "text", "collapsed", "eval-result"].includes(name))
+    portRenderers.delete(name);
   summaryRenderers.delete(name);
 }
 

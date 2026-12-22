@@ -68308,15 +68308,45 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/PromptTemplate"
+                            "$ref": "#/definitions/PromptCreateDraftRequest"
                         }
                     }
                 ],
                 "responses": {
-                    "201": {
+                    "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/PromptTemplate"
+                            "$ref": "#/definitions/PromptCreateDraftResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
                         }
                     },
                     "default": {
@@ -68328,7 +68358,9 @@
                 },
                 "tags": [
                     "model-hub"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": []
         },
@@ -257377,6 +257409,210 @@
                     "format": "uuid",
                     "readOnly": true,
                     "x-nullable": true
+                }
+            }
+        },
+        "PromptCreateDraftRequest": {
+            "required": [
+                "prompt_config"
+            ],
+            "type": "object",
+            "properties": {
+                "prompt_config": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "default": "",
+                    "x-nullable": true
+                },
+                "is_draft": {
+                    "title": "Is draft",
+                    "type": "boolean",
+                    "default": true
+                },
+                "variable_names": {
+                    "title": "Variable names",
+                    "type": "object",
+                    "default": {},
+                    "x-nullable": true
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "default": "",
+                    "x-nullable": true
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "default": {},
+                    "x-nullable": true
+                },
+                "prompt_base_template": {
+                    "title": "Prompt base template",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "prompt_folder": {
+                    "title": "Prompt folder",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                }
+            }
+        },
+        "PromptCreateDraftResult": {
+            "required": [
+                "template_version",
+                "created_version",
+                "name",
+                "description",
+                "root_template"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "template_version": {
+                    "title": "Template version",
+                    "type": "string",
+                    "maxLength": 50,
+                    "minLength": 1
+                },
+                "output": {
+                    "title": "Output",
+                    "type": "object",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "prompt_config_snapshot": {
+                    "title": "Prompt config snapshot",
+                    "description": "\nGet prompt_config_snapshot with backward compatibility for modelDetail.\nIf modelDetail is missing from configuration, generate it from the model name.\n",
+                    "type": "object",
+                    "readOnly": true
+                },
+                "template_name": {
+                    "title": "Template name",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "original_template": {
+                    "title": "Original template",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "variable_names": {
+                    "title": "Variable names",
+                    "type": "object",
+                    "readOnly": true
+                },
+                "evaluation_results": {
+                    "title": "Evaluation results",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "evaluation_configs": {
+                    "title": "Evaluation configs",
+                    "type": "object",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "is_default": {
+                    "title": "Is default",
+                    "type": "boolean"
+                },
+                "commit_message": {
+                    "title": "Commit message",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "is_draft": {
+                    "title": "Is draft",
+                    "type": "boolean"
+                },
+                "labels": {
+                    "title": "Labels",
+                    "type": "object",
+                    "readOnly": true
+                },
+                "placeholders": {
+                    "title": "Placeholders",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "prompt_base_template": {
+                    "title": "Prompt base template",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "created_version": {
+                    "title": "Created version",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "root_template": {
+                    "title": "Root template",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "PromptCreateDraftResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/PromptCreateDraftResult"
                 }
             }
         },

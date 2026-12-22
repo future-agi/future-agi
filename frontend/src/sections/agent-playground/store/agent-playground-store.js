@@ -19,7 +19,10 @@ import { useWorkflowRunStore } from "./workflow-run-store";
 import { isGenericNodeType, usesServerPorts } from "../nodeKit/overrides/names";
 import { keepEdgesWithLivePorts } from "../nodeKit/ports";
 import { portNameFromHandle } from "../nodeKit/constants";
-import { portsFromNodeResponse } from "../nodeKit/payloads";
+import {
+  configFromNodeResponse,
+  portsFromNodeResponse,
+} from "../nodeKit/payloads";
 
 // `${source}->${target}` plus the source port for per-port connections.
 const connectionKey = (source, target, portName) =>
@@ -875,7 +878,7 @@ export const useAgentPlaygroundStore = create(
       },
 
       /**
-       * Hydrate server-derived ports (generic and conditional nodes) from a
+       * Hydrate server-derived ports and config (generic and conditional nodes) from a
        * create-version response (node ids are the ones the snapshot sent).
        */
       syncGenericPortsFromResponse: (apiNodes) => {
@@ -885,6 +888,8 @@ export const useAgentPlaygroundStore = create(
           if (!node || !usesServerPorts(node.type)) return;
           const ports = portsFromNodeResponse(apiNode);
           if (ports) get().replaceNodePorts(node.id, ports);
+          const config = configFromNodeResponse(apiNode);
+          if (config) get().updateNodeData(node.id, { config });
         });
       },
 
