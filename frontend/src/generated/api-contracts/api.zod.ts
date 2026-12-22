@@ -9798,7 +9798,9 @@ export const AgentccGuardrailConfigsValidateCelResponse = zod.object({
 });
 
 /**
- * Feedback on guardrail decisions, scoped to the request log's workspace.
+ * An Owner or Admin answers about, and reads, the feedback of every request
+log the Logs view shows them (``reads_organization_request_logs``).
+ * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const AgentccGuardrailFeedbackListQueryParams = zod.object({
   page: zod
@@ -9841,7 +9843,9 @@ export const AgentccGuardrailFeedbackListResponse = zod.object({
 });
 
 /**
- * Feedback on guardrail decisions, scoped to the request log's workspace.
+ * An Owner or Admin answers about, and reads, the feedback of every request
+log the Logs view shows them (``reads_organization_request_logs``).
+ * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackCreateBodyCheckNameMax = 255;
 
@@ -9899,7 +9903,9 @@ export const AgentccGuardrailFeedbackSummaryResponse = zod.object({
 });
 
 /**
- * Feedback on guardrail decisions, scoped to the request log's workspace.
+ * An Owner or Admin answers about, and reads, the feedback of every request
+log the Logs view shows them (``reads_organization_request_logs``).
+ * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const AgentccGuardrailFeedbackReadParams = zod.object({
   id: zod
@@ -9925,7 +9931,9 @@ export const AgentccGuardrailFeedbackReadResponse = zod.object({
 });
 
 /**
- * Feedback on guardrail decisions, scoped to the request log's workspace.
+ * An Owner or Admin answers about, and reads, the feedback of every request
+log the Logs view shows them (``reads_organization_request_logs``).
+ * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const AgentccGuardrailFeedbackUpdateParams = zod.object({
   id: zod
@@ -9963,7 +9971,9 @@ export const AgentccGuardrailFeedbackUpdateResponse = zod.object({
 });
 
 /**
- * Feedback on guardrail decisions, scoped to the request log's workspace.
+ * An Owner or Admin answers about, and reads, the feedback of every request
+log the Logs view shows them (``reads_organization_request_logs``).
+ * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const AgentccGuardrailFeedbackPartialUpdateParams = zod.object({
   id: zod
@@ -10001,7 +10011,9 @@ export const AgentccGuardrailFeedbackPartialUpdateResponse = zod.object({
 });
 
 /**
- * Feedback on guardrail decisions, scoped to the request log's workspace.
+ * An Owner or Admin answers about, and reads, the feedback of every request
+log the Logs view shows them (``reads_organization_request_logs``).
+ * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const AgentccGuardrailFeedbackDeleteParams = zod.object({
   id: zod

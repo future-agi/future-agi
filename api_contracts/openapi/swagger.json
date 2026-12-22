@@ -16062,7 +16062,8 @@
         "/agentcc/guardrail-feedback/": {
             "get": {
                 "operationId": "agentcc_guardrail-feedback_list",
-                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [
                     {
                         "name": "page",
@@ -16124,7 +16125,8 @@
             },
             "post": {
                 "operationId": "agentcc_guardrail-feedback_create",
-                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [
                     {
                         "name": "data",
@@ -16223,7 +16225,8 @@
         "/agentcc/guardrail-feedback/{id}/": {
             "get": {
                 "operationId": "agentcc_guardrail-feedback_read",
-                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -16245,7 +16248,8 @@
             },
             "put": {
                 "operationId": "agentcc_guardrail-feedback_update",
-                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [
                     {
                         "name": "data",
@@ -16276,7 +16280,8 @@
             },
             "patch": {
                 "operationId": "agentcc_guardrail-feedback_partial_update",
-                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [
                     {
                         "name": "data",
@@ -16307,7 +16312,8 @@
             },
             "delete": {
                 "operationId": "agentcc_guardrail-feedback_delete",
-                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [],
                 "responses": {
                     "204": {
