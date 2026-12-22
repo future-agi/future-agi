@@ -268,7 +268,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Refuse background:true upfront when the routed provider does not support
-	// asynchronous background Responses execution (e.g., OpenRouter), rather
+	// asynchronous background Responses execution (OpenRouter, Groq), rather
 	// than silently executing synchronously and dropping the flag.
 	if req.Background != nil && *req.Background && responsesBackgroundUnsupported(rc.Provider, provider) {
 		models.WriteError(w, models.ErrBadRequest(
@@ -285,13 +285,16 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// responsesBackgroundUnsupported reports whether a provider is known to answer
+// a background request synchronously: OpenRouter and Groq echo background
+// false after they have run, and charged for, the whole request.
 func responsesBackgroundUnsupported(providerID string, provider providers.Provider) bool {
 	if strings.EqualFold(providerID, "openrouter") {
 		return true
 	}
 	if hoster, ok := provider.(interface{ BaseURLHost() string }); ok {
 		host := strings.ToLower(hoster.BaseURLHost())
-		if host == "openrouter.ai" || strings.HasSuffix(host, ".openrouter.ai") {
+		if host == "openrouter.ai" || strings.HasSuffix(host, ".openrouter.ai") || host == "api.groq.com" {
 			return true
 		}
 	}
@@ -472,7 +475,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		if fo := h.responsesFailover(callRC, orgCfg, allowFailover); fo != nil {
 			res, err := h.executeProviderFailover(callCtx, callRC, fo, orgCfg, func(foCtx context.Context, providerID string, p providers.Provider, modelOverride string) error {
 				targetRP, ok := p.(providers.ResponsesProvider)
-				if !ok {
+				if !ok || (background && responsesBackgroundUnsupported(providerID, p)) {
 					return routing.SkipHop(nil, models.ReasonPolicy)
 				}
 				return dispatchSingle(foCtx, callRC, targetRP, providerID, modelOverride)
@@ -662,7 +665,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		if fo := h.responsesFailover(callRC, orgCfg, allowFailover); fo != nil {
 			res, err := h.executeProviderFailover(callCtx, callRC, fo, orgCfg, func(foCtx context.Context, providerID string, p providers.Provider, modelOverride string) error {
 				targetRP, ok := p.(providers.ResponsesProvider)
-				if !ok {
+				if !ok || (background && responsesBackgroundUnsupported(providerID, p)) {
 					return routing.SkipHop(nil, models.ReasonPolicy)
 				}
 				return openSingle(foCtx, callRC, targetRP, providerID, modelOverride)

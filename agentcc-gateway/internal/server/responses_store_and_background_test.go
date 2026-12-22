@@ -46,6 +46,7 @@ func (p *stubResponsesProvider) CreateResponse(_ context.Context, _ []byte) ([]b
 	return p.respBody, http.StatusOK, nil
 }
 func (p *stubResponsesProvider) StreamResponse(context.Context, []byte) (io.ReadCloser, int, error) {
+	p.calls++
 	return nil, http.StatusNotImplemented, nil
 }
 func (p *stubResponsesProvider) GetResponse(context.Context, string) ([]byte, int, error) {
@@ -175,6 +176,23 @@ func TestResponses_BackgroundTrueRefusedWhenUnsupported(t *testing.T) {
 			t.Errorf("body = %s, want code background_not_supported", rec.Body.String())
 		}
 	})
+
+	for _, stream := range []string{"", `,"stream":true`} {
+		t.Run("groq refuses background=true before calling upstream"+stream, func(t *testing.T) {
+			upstream := &stubResponsesProvider{id: "fast", host: "api.groq.com"}
+			h, orgAKey, _ := newResponsesTestHandlers(t, upstream, "openai/gpt-oss-20b")
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewBufferString(`{"model":"openai/gpt-oss-20b","input":"hi","background":true`+stream+`}`))
+			req.Header.Set("Authorization", "Bearer "+orgAKey)
+			rec := httptest.NewRecorder()
+			h.serve(h.h.CreateResponse, rec, req)
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "background_not_supported") {
+				t.Errorf("answer = %d %s, want 400 background_not_supported", rec.Code, rec.Body.String())
+			}
+			if upstream.calls != 0 {
+				t.Errorf("upstream calls = %d, want 0", upstream.calls)
+			}
+		})
+	}
 
 	t.Run("generic proxy that echoes background=false is refused", func(t *testing.T) {
 		upstream := &stubResponsesProvider{
