@@ -197,7 +197,8 @@ def test_readiness_deadline_does_not_queue_or_reuse_late_success():
             assert time.monotonic() - started < 0.5
             assert checks.call_count == 1
             release.set()
-            probe._pending.result(timeout=1)  # type: ignore[union-attr]
+            assert probe._probe_state.pending is not None
+            probe._probe_state.pending.result(timeout=1)
         with patch.object(probe, "_check_dependencies", return_value="shared_state"):
             # A late success from the old probe must not make this one green.
             assert readiness(RequestFactory().get("/readyz/")).status_code == 503
