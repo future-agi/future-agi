@@ -30,8 +30,18 @@ Kubernetes transition: storage, controllers and recovery procedures differ.
 ### External GCS installs: `objectStorage.privateBucket` is now required
 
 Google Cloud Storage cannot apply per-prefix anonymous Deny policies on a
-public upload bucket. Before upgrading an install with
-`objectStorage.mode=external` and `objectStorage.backend=gcs`:
+public upload bucket. Installs with `objectStorage.mode=external` and
+`objectStorage.backend=gcs` now fail closed unless `objectStorage.privateBucket`
+is set. If you must upgrade immediately before provisioning the private bucket,
+you can set `config.extraEnv.ALLOW_INSECURE_GCS_SINGLE_BUCKET: "true"` as a
+temporary break-glass override (note that `compare/`,
+`harness-build-checkpoints/`, and `harness-customizations/` are newly placed
+under private storage in this release alongside `agent-fix/`, `harness-sources/`,
+and `knowledge-base/`, and sharing a public upload bucket leaves all of them
+readable without a signature).
+
+Before upgrading an install with `objectStorage.mode=external` and
+`objectStorage.backend=gcs`:
 
 1. Provision a dedicated private GCS bucket with uniform bucket-level access
    and public access prevention enforced, and grant the existing HMAC
@@ -39,7 +49,7 @@ public upload bucket. Before upgrading an install with
 2. Set `objectStorage.privateBucket` to that bucket name (must differ from
    `objectStorage.bucket`). Existing objects continue to be served via
    dual-read fallback (`PRIVATE_STORAGE_LEGACY_FALLBACK=true`) until backfilled.
-3. Only as a temporary break-glass override, you may set
+3. Only as a temporary break-glass override while migrating, set
    `config.extraEnv.ALLOW_INSECURE_GCS_SINGLE_BUCKET: "true"`.
 
 External S3 and external MinIO installs without `objectStorage.privateBucket`
@@ -364,6 +374,11 @@ the old key configured until `python manage.py integrations_reencrypt` reports
 0 remaining and 0 undecryptable and lists the `agentcc_org_config` columns among
 the columns it checked. Releases without `agentcc_encrypt_org_config_secrets`
 do not list or move them: with such a release, do not remove the old key.
+
+`integrations_reencrypt` changes nothing until you pass
+`--external-readers-updated`, which confirms that every reader outside the app,
+such as a span collector deployment, already has the newest key. `--dry-run`
+only counts and does not need it.
 
 When upgrading from `v1.67.0` or earlier (`v1.68.0`+ reads `enc:v1:`), use
 `--wait`: `--wait` (and Argo CD / Flux health gating before `PostSync`) starts

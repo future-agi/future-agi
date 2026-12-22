@@ -269,16 +269,12 @@ replace_published_gateway_tokens() { # distributed (0|1)
   done
 }
 
+# What bin/install generates comes from deploy/secrets-manifest.toml, through
+# the generated bin/lib/secrets-manifest.sh (scripts/secrets_manifest.py).
 # FI_API_SECRET_PEPPER is handled separately below (generated fresh on new
 # installs; rotated with the previous value retired on upgrades).
-INSTALL_SECRETS=(
-  SECRET_KEY
-  PG_PASSWORD
-  MINIO_ROOT_PASSWORD
-  AGENTCC_INTERNAL_API_KEY
-  AGENTCC_ADMIN_TOKEN
-  CH_PASSWORD
-)
+. "${BASH_SOURCE[0]%/*}/secrets-manifest.sh"
+INSTALL_SECRETS=("${MANIFEST_FRESH_SECRETS[@]}")
 
 # Sets _CLICKHOUSE_RUNNING_PASSWORD to the container's value, or empty on
 # installs whose release ignored CH_PASSWORD. Fails if it cannot inspect one.
@@ -339,7 +335,10 @@ write_secrets() { # fresh (0|1), distributed (0|1), project
         fi
       fi
     fi
-    # After the loop above: it already filled empty and CHANGEME- values.
+    # Fill unset or placeholder gateway tokens on fresh installs, then replace
+    # any published default (which the LLM gateway refuses on any install).
+    fill_secret AGENTCC_INTERNAL_API_KEY gen_secret
+    fill_secret AGENTCC_ADMIN_TOKEN gen_secret
     replace_published_gateway_tokens "$distributed"
   else
     # Before the warning below, which then names only what is left.

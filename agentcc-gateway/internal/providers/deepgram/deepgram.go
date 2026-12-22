@@ -342,7 +342,7 @@ func parseError(status int, body []byte, secrets ...string) *models.APIError {
 			Status:  mapStatus(status),
 			Type:    mapErrorType(status),
 			Code:    fmt.Sprintf("provider_%d", status),
-			Message: models.RedactCredentials(errResp.ErrMsg),
+			Message: common.RedactProviderText(errResp.ErrMsg, secrets...),
 		}
 	}
 

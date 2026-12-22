@@ -188,8 +188,8 @@ function Set-PublishedGatewayTokens {
   }
 }
 
-# FI_API_SECRET_PEPPER is handled separately in Write-Secrets.
-$installSecrets = @('SECRET_KEY', 'PG_PASSWORD', 'MINIO_ROOT_PASSWORD', 'AGENTCC_INTERNAL_API_KEY', 'AGENTCC_ADMIN_TOKEN', 'CH_PASSWORD')
+# FI_API_SECRET_PEPPER and the gateway tokens are handled separately in Write-Secrets.
+$installSecrets = @('SECRET_KEY', 'PG_PASSWORD', 'MINIO_ROOT_PASSWORD', 'CH_PASSWORD')
 
 # The password this project's clickhouse container runs with: empty when its
 # environment has none, as on installs whose release ignored CH_PASSWORD.
@@ -258,7 +258,16 @@ function Write-Secrets {
         }
       }
     }
-    # After the loop above: it already filled empty and CHANGEME- values.
+    # Fill unset or placeholder gateway tokens on fresh installs, then replace
+    # any published default (which the LLM gateway refuses on any install).
+    if (Test-SecretUnset 'AGENTCC_INTERNAL_API_KEY') {
+      Set-EnvValue 'AGENTCC_INTERNAL_API_KEY' (New-HexSecret 32)
+      Ok 'Generated AGENTCC_INTERNAL_API_KEY'
+    }
+    if (Test-SecretUnset 'AGENTCC_ADMIN_TOKEN') {
+      Set-EnvValue 'AGENTCC_ADMIN_TOKEN' (New-HexSecret 32)
+      Ok 'Generated AGENTCC_ADMIN_TOKEN'
+    }
     Set-PublishedGatewayTokens $Distributed
   } else {
     # Before the warning below, which then names only what is left.

@@ -26,6 +26,9 @@ import {
   Tab,
   Tabs,
   TextField,
+  ToggleButton,
+  ToggleButtonGroup,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import PropTypes from "prop-types";
@@ -5641,6 +5644,12 @@ const TraceFilterPanel = ({
   catalogCategoryCountsExact: externalCatalogCategoryCountsExact = false,
   // Optional `{ label, fromSearch }`; see PropertyPicker. Off unless passed.
   customProperty,
+  filterCombinator = "and",
+  onFilterCombinatorChange,
+  supportsOrCombinator = false,
+  orDisabledReason = "OR matching is not supported on this list yet",
+  alwaysAndFields = [],
+  alwaysAndReason = "Some active filters always apply with AND",
 }) => {
   const { observeId: routeObserveId } = useParams();
   const skillTracesFlag = useSkillTracesEnabled();
@@ -6631,9 +6640,10 @@ const TraceFilterPanel = ({
   const handleClear = useCallback(() => {
     setRows([{ ...effectiveDefaultRow }]);
     lastAppliedRef.current = serializeFilterSet(null);
+    onFilterCombinatorChange?.("and");
     onApply(null);
     onClose();
-  }, [onApply, onClose, effectiveDefaultRow]);
+  }, [onApply, onClose, effectiveDefaultRow, onFilterCombinatorChange]);
 
   const handleAiFilter = useCallback(async () => {
     if (!aiQuery.trim()) return;
@@ -6894,6 +6904,76 @@ const TraceFilterPanel = ({
         {/* Basic tab */}
         {(activeTab === "basic" || !showQueryTab) && (
           <Box sx={{ px: 0.5, pt: 0.25 }}>
+            {rows.length >= 2 && (() => {
+              const alwaysAndSet = new Set(alwaysAndFields || []);
+              const hasAlwaysAndFilter =
+                alwaysAndSet.size > 0 &&
+                rows.some((r) => r.field && alwaysAndSet.has(r.field));
+              const combinatorDisabled =
+                !supportsOrCombinator || hasAlwaysAndFilter;
+              const effectiveCombinator = combinatorDisabled
+                ? "and"
+                : filterCombinator === "or"
+                  ? "or"
+                  : "and";
+              const disabledMessage = !supportsOrCombinator
+                ? orDisabledReason
+                : hasAlwaysAndFilter
+                  ? alwaysAndReason
+                  : "";
+              return (
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  spacing={1}
+                  sx={{ mb: 1.25, flexWrap: "wrap" }}
+                  data-testid="filter-combinator-bar"
+                >
+                  <Typography variant="caption" color="text.secondary">
+                    Match
+                  </Typography>
+                  <Tooltip title={disabledMessage}>
+                    <span>
+                      <ToggleButtonGroup
+                        size="small"
+                        exclusive
+                        value={effectiveCombinator}
+                        disabled={combinatorDisabled}
+                        onChange={(_, next) => {
+                          if (next && !combinatorDisabled) {
+                            onFilterCombinatorChange?.(next);
+                          }
+                        }}
+                        aria-label="Filter combinator"
+                        data-testid="filter-combinator-toggle"
+                      >
+                        <ToggleButton
+                          value="and"
+                          aria-label="Match all filters (AND)"
+                        >
+                          AND
+                        </ToggleButton>
+                        <ToggleButton
+                          value="or"
+                          aria-label="Match any filter (OR)"
+                        >
+                          OR
+                        </ToggleButton>
+                      </ToggleButtonGroup>
+                    </span>
+                  </Tooltip>
+                  {combinatorDisabled && disabledMessage && (
+                    <Typography
+                      variant="caption"
+                      color="text.secondary"
+                      data-testid="filter-combinator-reason"
+                    >
+                      {disabledMessage}
+                    </Typography>
+                  )}
+                </Stack>
+              );
+            })()}
             <Stack spacing={1}>
               {propsLoading && (
                 <Box
@@ -7216,6 +7296,12 @@ TraceFilterPanel.propTypes = {
     label: PropTypes.string.isRequired,
     fromSearch: PropTypes.func.isRequired,
   }),
+  filterCombinator: PropTypes.oneOf(["and", "or"]),
+  onFilterCombinatorChange: PropTypes.func,
+  supportsOrCombinator: PropTypes.bool,
+  orDisabledReason: PropTypes.string,
+  alwaysAndFields: PropTypes.arrayOf(PropTypes.string),
+  alwaysAndReason: PropTypes.string,
 };
 
 export default React.memo(TraceFilterPanel);

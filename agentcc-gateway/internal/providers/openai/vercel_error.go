@@ -38,7 +38,9 @@ func (p *Provider) isManagedVercel() bool {
 // managed_billing_unavailable with Retry-After, never managed_credits_exhausted.
 // ProviderRejected stays true so any credit hold is voided once, while
 // ProviderStatus stays 0 so the server preserves the gateway refusal code.
-func (p *Provider) parseError(status int, retryAfter string, body []byte) *models.APIError {
+// The provider's configured key, and secrets (the credential the request sent,
+// when it differs), are removed exactly from the upstream's error text.
+func (p *Provider) parseError(status int, retryAfter string, body []byte, secrets ...string) *models.APIError {
 	if p != nil && len(body) > 500 && models.ContainsSecretValue(body, p.apiKey) {
 		e := models.ErrUpstreamProvider(status, "The provider returned an error whose details are not shown.")
 		e.ProviderStatus = status
@@ -47,7 +49,7 @@ func (p *Provider) parseError(status int, retryAfter string, body []byte) *model
 	if p.isManagedVercel() && (status == http.StatusUnauthorized || status == http.StatusPaymentRequired || status == http.StatusForbidden) {
 		return managedVercelBillingUnavailable(status, retryAfter)
 	}
-	e := parseProviderError(status, body, p.apiKey)
+	e := parseProviderError(status, body, append([]string{p.apiKey}, secrets...)...)
 	if e != nil && (status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable) {
 		if trimmed := strings.TrimSpace(retryAfter); trimmed != "" {
 			e.RetryAfter = trimmed

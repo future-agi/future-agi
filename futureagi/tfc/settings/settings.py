@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 # Structured logging configuration
 from tfc.logging import configure_structlog, get_logging_config, init_sentry
+from tfc.settings.bundled_object_storage import apply_bundled_store_keys
 from tfc.settings.hosted_lifetimes import resolve_hosted_lifetimes
 from tfc.settings.runtime_setting_specs import (
     RUNTIME_NUMERIC_SETTING_SPECS as _runtime_numeric_setting_specs,
@@ -106,6 +107,18 @@ AGENT_EVAL_CONTEXT_DIGEST_PLAYGROUND = (
 AGENT_EVAL_CONTEXT_DIGEST_TASKS = (
     os.getenv("AGENT_EVAL_CONTEXT_DIGEST_TASKS", "false").strip().lower() in _TRUTHY_ENV
 )
+
+# Default-OFF switch for naming the model an agent evaluation ran on. OFF, the
+# eval task Usage view and the SDK eval result answer as before. ON, each run
+# there gains ran_on_label: the product name of the model the run ran on when
+# it is not the chosen one (evaluations/ran_on.py), else null. An agent run
+# shows the model its evaluator was given as the chosen one: on the Usage view
+# when the run records it, in the SDK result when no requested model is
+# recorded. Read per request by the API only: set it on the API and restart.
+# Charging is unchanged.
+EVAL_RAN_ON_LABEL_ENABLED = os.getenv(
+    "EVAL_RAN_ON_LABEL_ENABLED", "false"
+).strip().lower() in ("true", "1", "yes", "on")
 
 
 def _split_env(name: str, default: str = "") -> list[str]:
@@ -1066,6 +1079,25 @@ CODE_EXECUTOR_LOCAL_FALLBACK = os.getenv(
 AGENT_PLAYGROUND_CODE_NODE_ENABLED = os.getenv(
     "AGENT_PLAYGROUND_CODE_NODE_ENABLED", "false"
 ).lower() in ("true", "1", "yes")
+# Organizations that may use code nodes while the flag above is on:
+# comma-separated organization IDs, or "*" for every organization.
+# Empty: no organization.
+AGENT_PLAYGROUND_CODE_NODE_ORG_IDS = frozenset(
+    org_id.strip()
+    for org_id in os.getenv("AGENT_PLAYGROUND_CODE_NODE_ORG_IDS", "").split(",")
+    if org_id.strip()
+)
+# Code node test runs: request budgets (DRF-style rates) and how many may run
+# at once per organization.
+CODE_NODE_TEST_RUN_ORG_THROTTLE_RATE = os.getenv(
+    "CODE_NODE_TEST_RUN_ORG_THROTTLE_RATE", "60/min"
+)
+CODE_NODE_TEST_RUN_USER_THROTTLE_RATE = os.getenv(
+    "CODE_NODE_TEST_RUN_USER_THROTTLE_RATE", "20/min"
+)
+CODE_NODE_TEST_RUN_ORG_CONCURRENCY = max(
+    1, int(os.getenv("CODE_NODE_TEST_RUN_ORG_CONCURRENCY", "3") or "3")
+)
 
 # How Jev evaluators reach TypeSafe, always on the org's own key. "gateway"
 # (default) sends them to the AgentCC gateway's /v1/systemone on
@@ -2466,6 +2498,12 @@ ANNOTATION_EXPORT_BUCKET_NAME = os.getenv("ANNOTATION_EXPORT_BUCKET_NAME", "")
 # Storage backend: "s3" (default/US), "gcs" (EU via S3-interop HMAC keys),
 # or "minio" (self-hosted OSS local stack)
 STORAGE_BACKEND = os.getenv("STORAGE_BACKEND", "s3")
+# Standalone: processes deploy/standalone/bin/start did not launch (`docker
+# compose exec app python manage.py shell`) sign with the keys it gave the
+# bundled object storage, not the compose defaults or .env.example's CHANGEME-
+# placeholder. Every object-storage client reads S3_ACCESS_KEY and S3_SECRET_KEY
+# when it is made, after this.
+apply_bundled_store_keys()
 GCS_HMAC_ACCESS_KEY = os.getenv("GCS_HMAC_ACCESS_KEY", "")
 GCS_HMAC_SECRET_KEY = os.getenv("GCS_HMAC_SECRET_KEY", "")
 

@@ -65,8 +65,9 @@ logger = structlog.get_logger(__name__)
 #     re-seed it instead of keeping the empty mapping.
 # 52: WER/CER/MER/WIL/WIP support optional normalize and tokenize (auto/word/char)
 #     params for punctuation/full-width normalization and CJK-aware tokenization.
-SYSTEM_EVALS_VERSION = 52
-
+# 53: add five simulation-level CustomCodeEval templates (290-293, 295).
+# 54: detect_hallucination marks input optional for outbound calls.
+SYSTEM_EVALS_VERSION = 54
 # Postgres advisory-lock key. Serialises concurrent seed_evals() calls
 # across pods so the bulk_create path can't race on new eval_ids. Any
 # stable 64-bit constant works; this one is arbitrary.

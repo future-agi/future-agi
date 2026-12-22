@@ -18,9 +18,25 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
-vi.mock("src/utils/format-number", () => ({
-  fCurrency: (val) => `$${Number(val || 0).toFixed(2)}`,
-  fUsage: (val, unit) => `${Number(val || 0).toLocaleString()} ${unit}`,
+vi.mock("src/utils/format-number", async () => {
+  const actual = await vi.importActual("src/utils/format-number");
+  return {
+    ...actual,
+    fCurrency: (val) => `$${Number(val || 0).toFixed(2)}`,
+  };
+});
+
+vi.mock("src/api/simulate-environments/runPolicy", () => ({
+  runPolicyKey: ["simulation-run-policy"],
+  useSimulationRunPolicy: () => ({
+    isLoading: false,
+    isError: false,
+    data: { billing_active: true, can_edit: true, max_run_credits: null },
+  }),
+  useUpdateSimulationRunPolicy: () => ({
+    isPending: false,
+    mutate: vi.fn(),
+  }),
 }));
 
 vi.mock("react-apexcharts", () => ({
@@ -208,7 +224,9 @@ describe("UsageSummaryV2", () => {
 
     renderWithQuery(<UsageSummaryV2 />);
 
-    expect(await screen.findByText("0.1 GB")).toBeInTheDocument();
+    expect(await screen.findByText("0.1")).toBeInTheDocument();
+    expect(screen.getByText(/of 50 GB free/)).toBeInTheDocument();
+    expect(screen.queryByText(/0\.1 GB of 50 GB free/)).not.toBeInTheDocument();
     expect(screen.queryByText(/91\.6M GB/)).not.toBeInTheDocument();
   });
 
@@ -447,6 +465,222 @@ describe("UsageSummaryV2", () => {
     expect(
       screen.getByText("Usage by workspace — Simulation (Voice)"),
     ).toBeInTheDocument();
+  });
+  it("renders human-readable non-duplicated units and consistent Daily usage total", async () => {
+    const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+    mockUsageOverview({
+      ...BASE_OVERVIEW,
+      dimensions: [
+        {
+          key: "sandbox_vcpu_hours",
+          display_name: "Sandbox Compute",
+          display_unit: "vCPU-hours",
+          current_usage: 0,
+          projected_usage: 0,
+          free_allowance: 10,
+          estimated_cost: 0,
+          tier_breakdown: [],
+        },
+        {
+          key: "observe_ingest_gb",
+          display_name: "Observe Trace Ingest",
+          display_unit: "GB",
+          current_usage: 0,
+          projected_usage: 0,
+          free_allowance: 1,
+          estimated_cost: 0,
+          tier_breakdown: [],
+        },
+        {
+          key: "mcp_tool_calls",
+          display_name: "MCP Tool Calls",
+          display_unit: "calls",
+          current_usage: 1,
+          projected_usage: 1,
+          free_allowance: 0,
+          estimated_cost: 0,
+          tier_breakdown: [],
+        },
+      ],
+    });
+
+    renderWithQuery(<UsageSummaryV2 />);
+
+    expect(await screen.findByText(/of 10 vCPU-hr free/)).toBeInTheDocument();
+    expect(screen.getByText(/of 1 GB free/)).toBeInTheDocument();
+    expect(screen.getByText("1 call")).toBeInTheDocument();
+    expect(screen.getByText("0 vCPU-hr total")).toBeInTheDocument();
+    expect(screen.queryByText(/vCPU-hours/)).not.toBeInTheDocument();
+  });
+
+  it("assigns fitting icons to current dimensions and uses primary contrast tokens for selected chips", async () => {
+    const { default: UsageSummaryV2, DIMENSION_CONFIG } = await import(
+      "../UsageSummaryV2"
+    );
+    mockUsageOverview({
+      ...BASE_OVERVIEW,
+      dimensions: [
+        {
+          key: "sandbox_vcpu_hours",
+          display_name: "Sandbox vCPU",
+          display_unit: "vCPU-hours",
+          current_usage: 2,
+          projected_usage: 2,
+          free_allowance: 10,
+          estimated_cost: 0,
+          tier_breakdown: [],
+        },
+        {
+          key: "eval_runs",
+          display_name: "Eval Runs",
+          display_unit: "runs",
+          current_usage: 5,
+          projected_usage: 5,
+          free_allowance: 100,
+          estimated_cost: 0,
+          tier_breakdown: [],
+        },
+        {
+          key: "mcp_tool_calls",
+          display_name: "MCP Tool Calls",
+          display_unit: "calls",
+          current_usage: 3,
+          projected_usage: 3,
+          free_allowance: 100,
+          estimated_cost: 0,
+          tier_breakdown: [],
+        },
+      ],
+    });
+
+    renderWithQuery(<UsageSummaryV2 />);
+
+    const sandboxChip = await screen.findByTestId(
+      "dimension-chip-sandbox_vcpu_hours",
+    );
+    const evalChip = screen.getByTestId("dimension-chip-eval_runs");
+    const mcpChip = screen.getByTestId("dimension-chip-mcp_tool_calls");
+
+    expect(sandboxChip).toHaveAttribute("data-icon", "solar:cpu-linear");
+    expect(evalChip).toHaveAttribute("data-icon", "solar:check-circle-linear");
+    expect(mcpChip).toHaveAttribute("data-icon", "solar:plug-circle-linear");
+    expect(DIMENSION_CONFIG.protect_ai_checks.icon).toBe(
+      "solar:shield-check-linear",
+    );
+    expect(DIMENSION_CONFIG.observe_ingest_gb.icon).toBe(
+      "solar:chart-2-linear",
+    );
+
+    // Selected chip uses filled variant and switches cleanly when another product is clicked.
+    expect(sandboxChip.className).toContain("MuiChip-filled");
+    await userEvent.click(evalChip);
+    expect(evalChip.className).toContain("MuiChip-filled");
+    expect(sandboxChip.className).toContain("MuiChip-outlined");
+  });
+
+  it("formats billing period naturally, labels current range This month, preserves unsaved input during range switch, and shows Refresh feedback", async () => {
+    const { default: UsageSummaryV2, formatBillingPeriodRange } = await import(
+      "../UsageSummaryV2"
+    );
+
+    expect(formatBillingPeriodRange("2026-12-01", "2026-12-31")).toBe(
+      "1 – 31 Dec 2026",
+    );
+    expect(formatBillingPeriodRange("2026-10-01", "2026-12-31")).toBe(
+      "1 Oct – 31 Dec 2026",
+    );
+    expect(formatBillingPeriodRange("2025-12-01", "2026-01-31")).toBe(
+      "1 Dec 2025 – 31 Jan 2026",
+    );
+
+    let resolveRangeSwitch;
+    let shouldFailRefresh = false;
+
+    mockGet.mockImplementation((url, config) => {
+      if (url === "/usage/v2/usage-overview/") {
+        if (shouldFailRefresh) {
+          return Promise.reject(new Error("Network unavailable"));
+        }
+        if (config?.params?.period_end) {
+          return new Promise((resolve) => {
+            resolveRangeSwitch = () =>
+              resolve({
+                data: {
+                  result: {
+                    ...BASE_OVERVIEW,
+                    billing_period_start: "2026-10-01",
+                    billing_period_end: "2026-12-31",
+                    total_estimated_cost: 42,
+                    total_with_platform: 42,
+                  },
+                },
+              });
+          });
+        }
+        return Promise.resolve({
+          data: {
+            result: {
+              ...BASE_OVERVIEW,
+              billing_period_start: "2026-12-01",
+              billing_period_end: "2026-12-31",
+            },
+          },
+        });
+      }
+      if (url === "/usage/v2/notifications/") {
+        return Promise.resolve({ data: { result: { banners: [] } } });
+      }
+      return Promise.resolve({ data: { result: {} } });
+    });
+
+    renderWithQuery(<UsageSummaryV2 />);
+
+    expect(await screen.findByText("1 – 31 Dec 2026")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "This month" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "MTD" })).not.toBeInTheDocument();
+
+    // Type an unsaved value in SimulationRunLimitCard before switching ranges.
+    const creditInput = await screen.findByTestId(
+      "run-policy-max-credits-input",
+    );
+    await userEvent.type(creditInput, "250");
+    expect(creditInput).toHaveValue("250");
+
+    // Switch to 3M while the request is still in flight: page must NOT blank or lose input.
+    await userEvent.click(screen.getByRole("button", { name: "3M" }));
+    expect(screen.getByText("Usage & Billing")).toBeInTheDocument();
+    expect(screen.getByTestId("usage-data-loading")).toBeInTheDocument();
+    expect(screen.getByTestId("run-policy-max-credits-input")).toHaveValue(
+      "250",
+    );
+
+    // Resolve 3M fetch and verify updated dates + preserved input.
+    resolveRangeSwitch();
+    expect(await screen.findByText("1 Oct – 31 Dec 2026")).toBeInTheDocument();
+    expect(screen.getByTestId("run-policy-max-credits-input")).toHaveValue(
+      "250",
+    );
+
+    // Switch back to This month and test Refresh success -> "Updated just now".
+    await userEvent.click(screen.getByRole("button", { name: "This month" }));
+    expect(await screen.findByText("1 – 31 Dec 2026")).toBeInTheDocument();
+
+    const refreshBtn = screen.getByRole("button", {
+      name: "Refresh usage data",
+    });
+    await userEvent.click(refreshBtn);
+    expect(await screen.findByTestId("usage-refresh-status")).toHaveTextContent(
+      "Updated just now",
+    );
+
+    // Test Refresh failure -> inline error alert.
+    shouldFailRefresh = true;
+    await userEvent.click(refreshBtn);
+    expect(await screen.findByTestId("usage-refresh-error")).toHaveTextContent(
+      "Network unavailable",
+    );
   });
 });
 
