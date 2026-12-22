@@ -7,8 +7,12 @@ from unittest import mock
 
 import pytest
 
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.workspace import WorkspaceMembership
 from agent_playground.models.node_template import NodeTemplate
 from agent_playground.templates.code_execution import CODE_EXECUTION_TEMPLATE
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 
 PY_CODE = "def main(**inputs):\n    return inputs\n"
 VALID_CONFIG = {"language": "python", "code": PY_CODE}
@@ -19,9 +23,34 @@ def code_on(settings):
     """Code nodes on, on a self-hosted install that opted into the local
     fallback: code nodes must still never use it."""
     settings.AGENT_PLAYGROUND_CODE_NODE_ENABLED = True
+    settings.AGENT_PLAYGROUND_CODE_NODE_ORG_IDS = frozenset({"*"})
     settings.CLOUD_DEPLOYMENT = ""
     settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
     return settings
+
+
+@pytest.fixture
+def code_writer(user, workspace):
+    """The test user as a workspace member who may run code."""
+    org_membership = OrganizationMembership.no_workspace_objects.get(
+        user=user, organization=workspace.organization
+    )
+    org_membership.role = OrganizationRoles.MEMBER
+    org_membership.level = Level.MEMBER
+    org_membership.save(update_fields=["role", "level"])
+    WorkspaceMembership.no_workspace_objects.update_or_create(
+        user=user,
+        workspace=workspace,
+        defaults={
+            "role": OrganizationRoles.WORKSPACE_MEMBER,
+            "level": Level.WORKSPACE_MEMBER,
+            "is_active": True,
+            "organization_membership": org_membership,
+        },
+    )
+    user.organization_role = OrganizationRoles.MEMBER
+    user.save(update_fields=["organization_role"])
+    return user
 
 
 @pytest.fixture
@@ -40,7 +69,8 @@ def urlopen(monkeypatch):
 
 @pytest.fixture
 def code_template(db):
-    return NodeTemplate.no_workspace_objects.create(**CODE_EXECUTION_TEMPLATE)
+    stored = {k: v for k, v in CODE_EXECUTION_TEMPLATE.items() if k != "ui"}
+    return NodeTemplate.no_workspace_objects.create(**stored)
 
 
 def respond(urlopen: mock.MagicMock, result: dict[str, Any]) -> None:
