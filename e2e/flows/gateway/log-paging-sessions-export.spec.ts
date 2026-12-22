@@ -77,11 +77,11 @@ async function resultsOf<T>(response: Response): Promise<T[]> {
 }
 
 test(
-  "GW-E2E-058: sorted log pages hold every request once, idle sessions read closed and a capped export streams its first rows",
+  "GW-E2E-061: sorted log pages hold every request once, idle sessions read closed and a capped export streams its first rows",
   {
     tag: ["@flow"],
     annotation: flowAnnotation({
-      id: "GW-E2E-058",
+      id: "GW-E2E-061",
       area: "gateway",
       userGoal:
         "An engineer pages through gateway Logs sorted by status without a request repeating or going missing, sees which gateway sessions have gone idle and when each last saw a request, and exports the first rows of a large match",
