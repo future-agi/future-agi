@@ -1263,7 +1263,7 @@ describe("AgentDefinitionTab", () => {
   });
 
   it("explains what the Tools section represents in one line", async () => {
-    install(
+    serve(
       CODE_AGENT_DETAIL,
       { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
       { [CODE_VERSION_DETAIL.id]: STORED_AGENT },
