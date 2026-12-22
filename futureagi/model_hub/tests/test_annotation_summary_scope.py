@@ -226,7 +226,8 @@ class TestSplitScope:
         self, auth_client, ds_rows, text_label, user
     ):
         ds, rows = ds_rows
-        for row, text in zip(rows, ["alpha beta", "gamma", "delta epsilon zeta"]):
+        texts = ["alpha beta", "gamma", "delta epsilon zeta"]
+        for row, text in zip(rows[: len(texts)], texts, strict=True):
             _score(user, row, text_label, {"text": text})
         split = _split(ds, "test", rows[:1])
 
@@ -240,9 +241,7 @@ class TestSplitScope:
             "build_annotation_corpus",
             side_effect=fake_corpus,
         ):
-            scoped = _result(
-                auth_client.get(_url(ds.id), {"split_ids": str(split.id)})
-            )
+            scoped = _result(auth_client.get(_url(ds.id), {"split_ids": str(split.id)}))
             text_label.refresh_from_db()
             assert str(ds.id) not in (text_label.metadata or {})
             assert _label(scoped, text_label)["vocab_size"] == 2
