@@ -35,6 +35,7 @@ def _enabled_case(**overrides):
         "agent": {
             "name": "Ride Booking",
             "model": "gpt-x",
+            "secret_ref_set": "ride-booking-test",
             "source": {
                 "repository": "https://github.com/future-agi/ride-voice-agent",
                 "commit_sha": SHA,
@@ -49,13 +50,6 @@ def _enabled_case(**overrides):
                 "config_ref": "futureagi/simulate/certification/fixtures/ride.yaml",
                 "config_sha256": "0" * 64,
                 "seed": 11,
-                "secret_ref_set": [
-                    {
-                        "manager": "platform-vault",
-                        "key": "RIDE_TARGET_CRED",
-                        "purpose": "target_provider",
-                    }
-                ],
             },
             {
                 "interaction": 2,
@@ -63,7 +57,6 @@ def _enabled_case(**overrides):
                 "config_ref": "futureagi/simulate/certification/fixtures/ride.yaml",
                 "config_sha256": "0" * 64,
                 "seed": 22,
-                "secret_ref_set": [],
             },
         ],
         "authorization": {
@@ -99,10 +92,24 @@ def test_production_suite_validates_and_is_all_placeholders():
     normalized = validate_manifest(doc)
     summary = pending_summary(normalized)
     assert summary["enabled"] == []
-    assert len(summary["disabled"]) == 23
+    assert len(summary["disabled"]) == 25
     for case in normalized["cases"]:
         assert case["enabled"] is False
-        assert case["pending"], f"{case['case_key']} missing pending reasons"
+        assert case.get("pending"), (
+            f"{case['case_key']} missing pending or exclusion reason"
+        )
+
+    by_key = {case["case_key"]: case for case in normalized["cases"]}
+    assert by_key["front_desk__load_20"]["scenario_count"] == 20
+    assert by_key["ava_portfolio__load_50"]["scenario_count"] == 50
+    assert [
+        case["case_key"] for case in normalized["cases"] if "quick" in case["tiers"]
+    ] == [
+        "ride_booking__primary",
+        "front_desk__primary",
+        "packaged_python_chat__primary",
+        "unpackaged_python_chat__primary",
+    ]
 
 
 def test_quick_tier_materializes_an_outbound_voice_case():
@@ -112,22 +119,20 @@ def test_quick_tier_materializes_an_outbound_voice_case():
     )
     case["enabled"] = True
     case.pop("pending")
-    case["agent"]["model"] = "gpt-x"
-    case["agent"]["source"]["commit_sha"] = SHA
-    case["target"]["ref"] = "local-ride-agent"
-    case["target"]["kind"] = "local_test"
-    case["run_test_id"] = "l1_chat_top_voice"
-    case["authorization"] = _enabled_case()["authorization"]
-    for seed, interaction in enumerate(case["interactions"], start=1):
-        interaction.update(
-            scenario_ref="scenarios:samples/agents.yaml",
-            seed=seed,
-            secret_ref_set=[],
-        )
+    case["authorization"].update(
+        automated_production_calls="approved",
+        approved_by="qa-oncall",
+        approved_at="2026-12-03",
+    )
 
     normalized = validate_manifest(_doc([case]), repo_root=REPO_ROOT)
+    require_admission_ready(normalized)
     [spec] = expand_enabled_cases(normalized, tier="quick")
     assert spec["interactions"][0]["agent_config"]["call_direction"] == "outbound"
+    assert spec["agent"]["secret_ref_set"] == "ride-booking-production-test"
+    assert spec["agent"]["source"]["commit_sha"] == (
+        "5613f39f5bb7c2491ea667f3f546df5411a55ec2"
+    )
 
 
 def test_production_suite_is_not_admission_ready():
@@ -208,24 +213,33 @@ def test_rejects_raw_secret_in_free_text():
     assert "sk-abc" not in err.message
 
 
-def test_rejects_api_key_in_secret_ref_key():
+def test_secret_material_error_never_echoes_the_match():
     case = _enabled_case()
-    case["interactions"][0]["secret_ref_set"] = [
-        {
-            "manager": "platform-vault",
-            "key": "api_key=abc123",
-            "purpose": "target_provider",
-        }
-    ]
-    _err(lambda: validate_manifest(_doc([case])), "raw_secret_material")
+    case["target"]["ref"] = "api_key: sk-live-ABCDEFGHIJ0123"
+    err = _err(lambda: validate_manifest(_doc([case])), "raw_secret_material")
+    assert "sk-live" not in err.message
+    assert "ABCDEFGH" not in err.message
+    assert "sk-live" not in str(err.as_dict())
+    assert "ABCDEFGH" not in str(err.as_dict())
 
 
-def test_rejects_non_vault_secret_manager():
+@pytest.mark.parametrize(
+    "value",
+    [None, "", "api_key=abc123", ["ride"], "Ride_Set", "-ride", "a" * 129],
+)
+def test_enabled_case_requires_a_named_credential_set(value):
     case = _enabled_case()
-    case["interactions"][0]["secret_ref_set"] = [
-        {"manager": "env", "key": "X", "purpose": "target_provider"}
-    ]
-    _err(lambda: validate_manifest(_doc([case])), "secret_manager_unsupported")
+    if value is None:
+        del case["agent"]["secret_ref_set"]
+    else:
+        case["agent"]["secret_ref_set"] = value
+    _err(lambda: validate_manifest(_doc([case])), "invalid_secret_refs")
+
+
+def test_credential_set_name_is_the_only_credential_material_kept():
+    [case] = validate_manifest(_doc([_enabled_case()]))["cases"]
+    assert case["agent"]["secret_ref_set"] == "ride-booking-test"
+    assert all("secret_ref_set" not in item for item in case["interactions"])
 
 
 def test_rejects_duplicate_case_key_after_canonicalization():
@@ -254,6 +268,12 @@ def test_rejects_enabled_with_pending_markers():
 
 def test_rejects_invalid_tier():
     case = _enabled_case(tiers=["smoke"])
+    _err(lambda: validate_manifest(_doc([case])), "invalid_schema")
+
+
+def test_rejects_invalid_stable_assertion_names():
+    case = _enabled_case()
+    case["interactions"][0]["stable_assertions"] = [""]
     _err(lambda: validate_manifest(_doc([case])), "invalid_schema")
 
 
@@ -304,17 +324,66 @@ def test_external_target_requires_live_expiry(tmp_path: Path):
     )
 
 
-def test_partial_suite_is_not_admission_ready():
+def test_partial_suite_admits_only_its_enabled_cases(tmp_path: Path):
+    content = b"mode: environment_backed\nconfig: {}\n"
+    (tmp_path / "agent.yaml").write_bytes(content)
+    enabled = _enabled_case()
+    for interaction in enabled["interactions"]:
+        interaction["config_ref"] = "agent.yaml"
+        interaction["config_sha256"] = hashlib.sha256(content).hexdigest()
     disabled = _enabled_case(case_key="second", enabled=False)
     disabled["pending"] = ["source_commit_unverified"]
-    normalized = validate_manifest(_doc([_enabled_case(), disabled]))
-    _err(lambda: require_admission_ready(normalized), "suite_not_admission_ready")
+    normalized = validate_manifest(_doc([enabled, disabled]), repo_root=tmp_path)
+    require_admission_ready(normalized)
+    assert [s["case_key"] for s in expand_enabled_cases(normalized)] == [
+        "ride_booking__veh002_single"
+    ]
+    assert pending_summary(normalized)["disabled"] == {
+        "second": ["source_commit_unverified"]
+    }
+
+
+def test_tier_without_enabled_cases_is_not_admission_ready():
+    disabled = _enabled_case(enabled=False)
+    disabled["pending"] = ["source_commit_unverified"]
+    normalized = validate_manifest(_doc([disabled]))
+    err = _err(lambda: require_admission_ready(normalized), "suite_not_admission_ready")
+    assert "source_commit_unverified" in err.message
 
 
 def test_rejects_single_interaction():
     case = _enabled_case()
     case["interactions"] = case["interactions"][:1]
     _err(lambda: validate_manifest(_doc([case])), "invalid_schema")
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    (
+        ("enabled", "false"),
+        ("tiers", [{}]),
+        ("scenario_count", True),
+    ),
+)
+def test_rejects_malformed_case_policy_fields(field, value):
+    case = _enabled_case()
+    case[field] = value
+    _err(lambda: validate_manifest(_doc([case])), "invalid_schema")
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    (
+        ("compatibility_case_count", "3"),
+        ("compatibility_case_count", -1),
+        ("expected_duration_seconds", {"quick": True}),
+        ("expected_duration_seconds", {"unknown": 60}),
+    ),
+)
+def test_rejects_malformed_operating_defaults(field, value):
+    doc = _doc([_enabled_case()])
+    doc["defaults"][field] = value
+    _err(lambda: validate_manifest(doc), "invalid_schema")
 
 
 def test_rejects_bad_scenario_ref():

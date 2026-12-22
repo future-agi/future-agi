@@ -1,23 +1,26 @@
 # Production agent certification suite — v1.
 #
 # This manifest freezes the audited production-agent set from
-# rl-environment/test-agent-matrix.md. Every entry ships `enabled: false`
-# with explicit `pending` reasons: the matrix records commit SHAs for only
-# the two google/adk-samples agents, and no authorization records for
-# automated production calls exist yet. Campaign admission
-# (require_admission_ready) rejects this suite until entries are
-# materialized — pinned source commit, committed scenario config
-# (config_ref + config_sha256), declared secret_ref_set, and an
-# authorization block with automated_production_calls: approved.
+# rl-environment/test-agent-matrix.md. Entries ship `enabled: false` with
+# explicit `pending` reasons until they are materialized: pinned source
+# commit, committed scenario config (config_ref + config_sha256), a named
+# agent.secret_ref_set, and an authorization block with
+# automated_production_calls: approved. Campaign admission runs the enabled
+# entries of the requested tier and records the rest as pending; a tier with
+# no enabled entry is refused.
 #
-# Note: the plan names this a 25-agent campaign and the matrix lists 26 rows,
-# but this suite records 23 entries. Reconcile the missing rows against the
-# matrix when materializing; do not assume the counts agree.
-
+# agent.secret_ref_set names an organization-scoped certification credential
+# set (CertificationCredentialSet). Create it in the certification
+# organization with `manage.py certification_credential_set`; secret values
+# never appear in this file.
+#
 version: 1
 suite_key: production_agents_v1
 defaults:
   interaction_count: 2
+  compatibility_case_count: 3
+  expected_duration_seconds:
+    quick: 1800
   max_duration_seconds: 1800
   artifacts:
     level: full
@@ -26,14 +29,27 @@ cases:
   - case_key: ride_booking__primary
     enabled: false
     tiers: [quick, full]
-    pending: [source_commit_unverified, authorization_unverified]
+    # Everything but the production-call approval is materialized. To enable:
+    # set enabled: true, drop `pending`, and record approved_by/approved_at.
+    pending: [authorization_unverified]
     agent:
       name: Ride Booking
-      source: { repository: https://github.com/future-agi/ride-voice-agent }
-    target: { kind: hosted_service }
+      model: gemini-2.5-flash-lite
+      connector: livekit
+      secret_ref_set: ride-booking-production-test
+      source:
+        repository: https://github.com/future-agi/ride-voice-agent
+        commit_sha: 5613f39f5bb7c2491ea667f3f546df5411a55ec2
+    target: { kind: hosted_service, ref: github:future-agi/ride-voice-agent }
+    run_test_id: l2_audio_room_speak_l2
     interactions:
-      - { interaction: 1, config_ref: simulate/certification/fixtures/outbound_voice.yaml, config_sha256: 84fb18c1226d1096f3473389d29a622f178bf70bb34f859414be67c7dad7d82c }
-      - { interaction: 2, config_ref: simulate/certification/fixtures/outbound_voice.yaml, config_sha256: 84fb18c1226d1096f3473389d29a622f178bf70bb34f859414be67c7dad7d82c }
+      - { interaction: 1, scenario_ref: "scenarios:authored/ride_booking", config_ref: simulate/certification/fixtures/outbound_voice.yaml, config_sha256: 35204bdbe34c178355e744eefc146b85bf43701b4ced216c615e3d28896740ac, seed: 412784901 }
+      - { interaction: 2, scenario_ref: "scenarios:authored/ride_booking", config_ref: simulate/certification/fixtures/outbound_voice.yaml, config_sha256: 35204bdbe34c178355e744eefc146b85bf43701b4ced216c615e3d28896740ac, seed: 412784902 }
+    authorization:
+      owner: simulations
+      automated_production_calls: pending
+      target_ownership: futureagi
+      target_endpoint_reviewed: true
 
   - case_key: front_desk__primary
     enabled: false
@@ -273,6 +289,29 @@ cases:
     pending: [source_unrecorded, authorization_unverified]
     agent:
       name: Google ADK Multi-Agent
+    target: { kind: local_test }
+    interactions:
+      - { interaction: 1 }
+      - { interaction: 2 }
+
+  - case_key: front_desk__load_20
+    enabled: false
+    pending: [source_commit_unverified, authorization_unverified]
+    scenario_count: 20
+    agent:
+      name: Front Desk 20-scenario load
+      source: { repository: https://github.com/livekit/agents }
+    target: { kind: hosted_service }
+    interactions:
+      - { interaction: 1 }
+      - { interaction: 2 }
+
+  - case_key: ava_portfolio__load_50
+    enabled: false
+    pending: [source_unrecorded, authorization_unverified]
+    scenario_count: 50
+    agent:
+      name: Ava Portfolio 50-scenario load
     target: { kind: local_test }
     interactions:
       - { interaction: 1 }

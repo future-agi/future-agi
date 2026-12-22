@@ -6,8 +6,9 @@ Implements the manifest contract from the production-agent-certification plan:
   carries one entry per certification case. Each entry pins an immutable agent
   source (repository + 40-hex commit SHA), declares its target kind
   (``local_test`` or ``hosted_service``), and lists its interactions with
-  repo-scoped scenario/config refs, fixed seeds, and platform-vault secret
-  references.
+  repo-scoped scenario/config refs and fixed seeds. The agent names its
+  credentials by ``secret_ref_set``: the name of an organization-scoped
+  certification credential set that Platform resolves at launch.
 - The validator rejects raw secret material, mutable source refs (branches,
   tags, missing SHAs), duplicate case/interaction keys, external targets
   without an explicit ``authorization`` record, and disabled entries that are
@@ -15,7 +16,7 @@ Implements the manifest contract from the production-agent-certification plan:
 - ``expand_enabled_cases`` produces the normalized case descriptors a campaign
   turns into HostedHarnessJob payloads. Disabled entries are never expanded:
   they are placeholders that production admission must reject, which is why
-  ``require_admission_ready`` fails when a suite has no enabled cases.
+  ``require_admission_ready`` fails when a tier has no enabled cases.
 
 No Django imports: this module is safe to load from Temporal workflow code.
 """
@@ -46,7 +47,7 @@ AGENT_CONNECTORS = frozenset(
     {"livekit", "vapi", "retell", "retell_chat", "phone", "auto"}
 )
 RUN_TEST_IDS = frozenset({"l2_audio_room_speak_l2", "l1_chat_top_voice"})
-SECRET_REF_MANAGERS = frozenset({"platform-vault"})
+CREDENTIAL_SET_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,126}[a-z0-9])?$")
 APPROVED_CALL_STATES = frozenset({"approved"})
 PENDING_CALL_STATES = frozenset({"pending", "rejected"})
 TARGET_OWNERSHIP = frozenset({"futureagi", "provider_test", "external"})
@@ -201,14 +202,14 @@ def _iter_strings(value: Any, path: str) -> Iterator[tuple[str, str]]:
 
 def _assert_no_secret_material(value: Any, where: str) -> None:
     for path, s in _iter_strings(value, where):
-        # Never echo the match: it would copy part of the credential into
-        # logs and API error bodies.
         if _SECRET_MATERIAL_RE.search(s):
+            # Never echo the match: it would copy part of the credential into
+            # logs and API error bodies.
             _fail(
                 "raw_secret_material",
                 path,
                 "string contains credential-like material; "
-                "use platform-vault secret_ref_set entries",
+                "name a certification credential set in agent.secret_ref_set",
             )
 
 
@@ -233,38 +234,15 @@ def _req(mapping: Mapping, field: str, where: str) -> Any:
     return v
 
 
-def _validate_secret_ref_set(value: Any, where: str) -> list:
-    if value is None:
-        return []
-    if not isinstance(value, list):
-        _fail("invalid_secret_refs", where, "secret_ref_set must be a list")
-    refs = []
-    for i, ref in enumerate(value):
-        w = f"{where}[{i}]"
-        if not isinstance(ref, Mapping):
-            _fail("invalid_secret_refs", w, "secret ref must be a mapping")
-        manager = ref.get("manager")
-        if manager not in SECRET_REF_MANAGERS:
-            _fail(
-                "secret_manager_unsupported",
-                w,
-                f"manager {manager!r} not allowed; only 'platform-vault' refs "
-                "may be materialized for production certification",
-            )
-        key = ref.get("key")
-        if not isinstance(key, str) or not key.strip():
-            _fail("invalid_secret_refs", w, "secret ref requires a non-empty 'key'")
-        purpose = ref.get("purpose", "target_provider")
-        if purpose != "target_provider":
-            _fail(
-                "invalid_secret_refs",
-                w,
-                f"purpose {purpose!r} unsupported; certification only grants "
-                "target_provider secrets",
-            )
-        _assert_no_secret_material(key, f"{w}.key")
-        refs.append({"manager": manager, "key": key.strip(), "purpose": purpose})
-    return refs
+def _validate_credential_set_name(value: Any, where: str) -> str:
+    if not isinstance(value, str) or not CREDENTIAL_SET_RE.match(value):
+        _fail(
+            "invalid_secret_refs",
+            where,
+            "secret_ref_set must name a certification credential set "
+            "(lowercase letters, digits and hyphens)",
+        )
+    return value
 
 
 def _validate_authorization(value: Any, where: str, target_kind: str) -> dict:
@@ -539,13 +517,23 @@ def _validate_interaction(
         out["seed"] = _req(raw, "seed", w)
         if not isinstance(out["seed"], int):
             _fail("invalid_schema", w, "seed must be an integer")
-        out["secret_ref_set"] = _validate_secret_ref_set(
-            _req(raw, "secret_ref_set", w), f"{w}.secret_ref_set"
-        )
         for field in ("expected_tools", "expected_state", "trace_reference"):
             if field in raw and raw[field] is not None:
                 _assert_no_secret_material(raw[field], f"{w}.{field}")
                 out[field] = raw[field]
+        stable_assertions = raw.get("stable_assertions")
+        if stable_assertions is not None:
+            if not isinstance(stable_assertions, list) or not all(
+                isinstance(name, str) and name.strip() for name in stable_assertions
+            ):
+                _fail(
+                    "invalid_schema",
+                    w,
+                    "stable_assertions must be a list of non-empty evaluation names",
+                )
+            out["stable_assertions"] = list(
+                dict.fromkeys(name.strip() for name in stable_assertions)
+            )
     else:
         # Placeholder interactions keep only their declared count; scenario and
         # config material is filled in when the case is materialized.
@@ -591,6 +579,11 @@ def _validate_case(raw: Any, index: int, where: str, repo_root: Path | None) -> 
             f"agent.connector must be one of {sorted(AGENT_CONNECTORS)}",
         )
     source = _validate_source(agent.get("source"), f"{w}.agent", enabled)
+    secret_ref_set = agent.get("secret_ref_set")
+    if enabled or secret_ref_set is not None:
+        secret_ref_set = _validate_credential_set_name(
+            secret_ref_set, f"{w}.agent.secret_ref_set"
+        )
 
     target = raw.get("target")
     if not isinstance(target, Mapping):
@@ -630,6 +623,17 @@ def _validate_case(raw: Any, index: int, where: str, repo_root: Path | None) -> 
         _validate_interaction(item, i, f"{w}.interactions", enabled, repo_root)
         for i, item in enumerate(raw_interactions)
     ]
+    scenario_count = raw.get("scenario_count", len(interactions))
+    if (
+        type(scenario_count) is not int
+        or scenario_count < len(interactions)
+        or scenario_count > 200
+    ):
+        _fail(
+            "invalid_schema",
+            w,
+            "scenario_count must be between the interaction count and 200",
+        )
     seen_i = set()
     for item in interactions:
         if item["interaction"] in seen_i:
@@ -677,9 +681,7 @@ def _validate_case(raw: Any, index: int, where: str, repo_root: Path | None) -> 
         if isinstance(raw.get("authorization"), Mapping):
             authorization = raw["authorization"]
 
-    _assert_no_secret_material(
-        {k: v for k, v in raw.items() if k != "secret_ref_set"}, w
-    )
+    _assert_no_secret_material(raw, w)
     out = {
         "case_key": case_key,
         "enabled": enabled,
@@ -689,6 +691,7 @@ def _validate_case(raw: Any, index: int, where: str, repo_root: Path | None) -> 
             "connector": connector,
             **({"model": model.strip()} if isinstance(model, str) and model else {}),
             **({"source": source} if source else {}),
+            **({"secret_ref_set": secret_ref_set} if secret_ref_set else {}),
         },
         "target": {
             "kind": kind,
@@ -696,6 +699,7 @@ def _validate_case(raw: Any, index: int, where: str, repo_root: Path | None) -> 
         },
         **({"run_test_id": run_test_id} if run_test_id else {}),
         "interactions": interactions,
+        "scenario_count": scenario_count,
     }
     if authorization is not None:
         out["authorization"] = authorization
@@ -734,13 +738,38 @@ def validate_manifest(doc: Mapping[str, Any], *, repo_root: Path | None = None) 
         )
     for field in ("interaction_count", "max_duration_seconds"):
         if field in defaults and (
-            not isinstance(defaults[field], int) or defaults[field] < 1
+            type(defaults[field]) is not int or defaults[field] < 1
         ):
             _fail(
                 "invalid_schema",
                 f"{where}.defaults",
                 f"{field} must be a positive integer",
             )
+    compatibility_count = defaults.get("compatibility_case_count")
+    if compatibility_count is not None and (
+        type(compatibility_count) is not int
+        or compatibility_count < 0
+        or compatibility_count > 20
+    ):
+        _fail(
+            "invalid_schema",
+            f"{where}.defaults",
+            "compatibility_case_count must be an integer from 0 to 20",
+        )
+    expected_durations = defaults.get("expected_duration_seconds")
+    if expected_durations is not None and (
+        not isinstance(expected_durations, Mapping)
+        or not expected_durations
+        or any(
+            tier not in {"quick", "full"} or type(seconds) is not int or seconds < 1
+            for tier, seconds in expected_durations.items()
+        )
+    ):
+        _fail(
+            "invalid_schema",
+            f"{where}.defaults",
+            "expected_duration_seconds must map tiers to positive integers",
+        )
     _assert_no_secret_material(defaults, f"{where}.defaults")
 
     cases = doc.get("cases")
@@ -794,6 +823,7 @@ def expand_enabled_cases(
                 "run_test_id": case.get("run_test_id")
                 or normalized_suite["defaults"].get("run_test_id"),
                 "authorization": case["authorization"],
+                "scenario_count": case.get("scenario_count", len(case["interactions"])),
                 "interactions": [
                     {
                         "scenario_key": f"{case['case_key']}__interaction_{i['interaction']:02d}",
@@ -820,14 +850,15 @@ def _parse_timestamp(value: str, where: str) -> datetime:
 def require_admission_ready(
     normalized_suite: Mapping[str, Any], *, now: datetime | None = None
 ) -> None:
-    """Production admission gate: a suite must expose enabled cases.
+    """Production admission gate: the selected tier must expose enabled cases.
 
-    Disabled placeholders exist only to record the audited 25-agent set and its
-    pending reasons; they must never be silently certified.
+    Disabled placeholders are never run; the campaign records them with their
+    pending reasons, so a partial suite is admitted but never reported as the
+    full set. A tier with no enabled case is refused.
     """
 
-    enabled = sum(1 for c in normalized_suite["cases"] if c["enabled"])
-    if enabled != len(normalized_suite["cases"]):
+    cases = [c for c in normalized_suite["cases"] if c["enabled"]]
+    if not cases:
         pending: dict[str, list[str]] = {}
         for c in normalized_suite["cases"]:
             for p in c.get("pending", []):
@@ -837,12 +868,11 @@ def require_admission_ready(
         )
         raise CertificationManifestError(
             "suite_not_admission_ready",
-            f"suite {normalized_suite['suite_key']!r} has {enabled}/"
-            f"{len(normalized_suite['cases'])} enabled cases; "
-            f"pending reasons — {reasons}",
+            f"suite {normalized_suite['suite_key']!r} has no enabled cases for "
+            f"the selected tier; pending reasons — {reasons or 'none'}",
         )
     now = (now or datetime.now(UTC)).astimezone(UTC)
-    for case in normalized_suite["cases"]:
+    for case in cases:
         authorization = case["authorization"]
         _parse_timestamp(
             authorization["approved_at"],
