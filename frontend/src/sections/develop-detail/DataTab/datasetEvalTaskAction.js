@@ -8,10 +8,10 @@ export const EVAL_TASK_INTENT = {
 };
 
 /**
- * @param {(intent: "new" | "attach") => void} onPick
+ * @param {{onNew: () => void, onAttach: () => void}} handlers
  * @returns the ActionBar action (priority 2, like Run prompt)
  */
-export const runEvalTaskAction = (onPick) => ({
+export const runEvalTaskAction = ({ onNew, onAttach }) => ({
   id: "run-eval-task",
   label: "Run eval task",
   icon: "solar:play-circle-linear",
@@ -21,12 +21,12 @@ export const runEvalTaskAction = (onPick) => ({
     {
       id: EVAL_TASK_INTENT.NEW,
       label: "New eval task for this dataset",
-      run: () => onPick(EVAL_TASK_INTENT.NEW),
+      run: () => onNew(),
     },
     {
       id: EVAL_TASK_INTENT.ATTACH,
       label: "Attach & run existing task",
-      run: () => onPick(EVAL_TASK_INTENT.ATTACH),
+      run: () => onAttach(),
     },
   ],
 });

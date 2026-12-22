@@ -14,9 +14,7 @@ import {
   TableRow,
   Typography,
 } from "@mui/material";
-import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
-import { getUniqueColorPalette } from "src/utils/utils";
 import AudioCellPlayer from "src/sections/common/Media/AudioCellPlayer";
 import { mediaRefOf } from "src/sections/common/Media/mediaRef";
 import {
@@ -28,6 +26,7 @@ import {
   previewText,
   reasonColumnFor,
 } from "./experimentRowModel";
+import { letterBadgeSx } from "./letterBadgeSx";
 
 const LetterBadge = ({ letter, paletteIndex }) => {
   if (!letter) {
@@ -49,7 +48,6 @@ const LetterBadge = ({ letter, paletteIndex }) => {
       </Box>
     );
   }
-  const color = getUniqueColorPalette(paletteIndex ?? 0);
   return (
     <Box
       data-testid="experiment-row-letter"
@@ -62,10 +60,7 @@ const LetterBadge = ({ letter, paletteIndex }) => {
         alignItems: "center",
         justifyContent: "center",
         flexShrink: 0,
-        bgcolor: color?.tagBackground
-          ? alpha(color.tagBackground, 0.14)
-          : "action.hover",
-        color: color?.tagBackground ?? "text.secondary",
+        ...letterBadgeSx(paletteIndex),
         typography: "s3",
         fontWeight: "fontWeightSemiBold",
         lineHeight: 1,
@@ -181,6 +176,8 @@ export default function ExperimentRowResults({
     whiteSpace: "nowrap",
   };
   const colCount = 2 + evalNames.length;
+  const manyGroups =
+    new Set(setups.filter((s) => !s.isBase).map((s) => s.groupName)).size > 1;
   return (
     <Box sx={{ overflowX: "auto" }}>
       <Table size="small" data-testid="experiment-row-results">
@@ -216,7 +213,6 @@ export default function ExperimentRowResults({
                 <TableRow
                   hover={canExpand}
                   onClick={canExpand ? () => onToggle(col.id) : undefined}
-                  aria-expanded={canExpand ? isOpen : undefined}
                   data-testid="experiment-row-setup"
                   sx={{
                     cursor: canExpand ? "pointer" : "default",
@@ -225,7 +221,31 @@ export default function ExperimentRowResults({
                 >
                   <TableCell sx={{ py: 1 }}>
                     <Box
-                      sx={{ display: "flex", alignItems: "center", gap: 0.75 }}
+                      component={canExpand ? ButtonBase : "div"}
+                      {...(canExpand
+                        ? {
+                            "aria-expanded": isOpen,
+                            "aria-label": `${isOpen ? "Collapse" : "Expand"} ${col.name}`,
+                            "data-testid": "experiment-row-toggle",
+                            onClick: (e) => {
+                              e.stopPropagation();
+                              onToggle(col.id);
+                            },
+                          }
+                        : {})}
+                      sx={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 0.75,
+                        maxWidth: "100%",
+                        borderRadius: 0.5,
+                        textAlign: "left",
+                        "&.Mui-focusVisible": {
+                          outline: "2px solid",
+                          outlineColor: "primary.main",
+                          outlineOffset: 2,
+                        },
+                      }}
                     >
                       <Iconify
                         icon={
@@ -248,8 +268,17 @@ export default function ExperimentRowResults({
                         typography="s2"
                         fontWeight="fontWeightMedium"
                         noWrap
-                        title={col.name}
+                        title={
+                          manyGroups && setup.groupName
+                            ? `${setup.groupName} · ${col.name}`
+                            : col.name
+                        }
                       >
+                        {manyGroups && setup.groupName && (
+                          <Box component="span" sx={{ color: "text.disabled" }}>
+                            {setup.groupName} ·{" "}
+                          </Box>
+                        )}
                         {col.name}
                       </Typography>
                     </Box>

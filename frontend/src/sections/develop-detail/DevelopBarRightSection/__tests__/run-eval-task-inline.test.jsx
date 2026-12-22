@@ -2,9 +2,9 @@
 // in its own row; it used to sit alone in a bar under the toolbar.
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { act, cleanup, render, screen } from "src/utils/test-utils";
+import { QueryClient } from "@tanstack/react-query";
+import { Route, Routes, useLocation } from "react-router-dom";
 import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 
 const { h, Null } = vi.hoisted(() => ({
@@ -79,9 +79,7 @@ vi.mock("src/sections/common/Values/SchemaDrawer", () => ({
   default: Null,
 }));
 vi.mock("../../DataTab/DatasetEvalTaskBridge", () => ({
-  default: ({ intent }) => (
-    <div data-testid="eval-task-bridge" data-intent={intent} />
-  ),
+  default: () => <div data-testid="eval-task-bridge" />,
 }));
 
 import DevelopDataRightSection from "../DevelopDataRightSection";
@@ -91,18 +89,22 @@ const renderToolbar = (props = {}) => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  // test-utils adds the app theme and a BrowserRouter at the current URL.
+  window.history.pushState({}, "", "/develop/ds-1");
   render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={["/develop/ds-1"]}>
-        <Routes>
-          <Route
-            path="/develop/:dataset"
-            element={<DevelopDataRightSection {...props} />}
-          />
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>,
+    <Routes>
+      <Route
+        path="/develop/:dataset"
+        element={<DevelopDataRightSection {...props} />}
+      />
+      <Route path="*" element={<Where />} />
+    </Routes>,
+    { queryClient: client },
   );
+};
+const Where = () => {
+  const loc = useLocation();
+  return <div data-testid="where">{`${loc.pathname}${loc.search}`}</div>;
 };
 const ids = () => (h.actions ?? []).map((a) => a.id);
 const evalTask = () => (h.actions ?? []).find((a) => a.id === "run-eval-task");
@@ -137,7 +139,7 @@ describe("Run eval task in the dataset toolbar", () => {
     ]);
   });
 
-  it("mounts the eval-task bridge only once an option is picked", () => {
+  it("opens the attach dialog only once Attach is picked", () => {
     renderToolbar();
     expect(screen.queryByTestId("eval-task-bridge")).toBeNull();
     act(() =>
@@ -145,9 +147,20 @@ describe("Run eval task in the dataset toolbar", () => {
         .menu.find((m) => m.id === "attach")
         .run(),
     );
-    expect(screen.getByTestId("eval-task-bridge").dataset.intent).toBe(
-      "attach",
+    expect(screen.getByTestId("eval-task-bridge")).toBeInTheDocument();
+  });
+
+  it("goes straight to Eval Task creation for this dataset from New", () => {
+    renderToolbar();
+    act(() =>
+      evalTask()
+        .menu.find((m) => m.id === "new")
+        .run(),
     );
+    const where = screen.getByTestId("where").textContent;
+    expect(where).toMatch(/source=dataset/);
+    expect(where).toMatch(/datasetId=ds-1/);
+    expect(screen.queryByTestId("eval-task-bridge")).toBeNull();
   });
 
   it("still shows when Run prompt is hidden (scenario datasets)", () => {

@@ -1,5 +1,12 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
+import { Drawer, Radio } from "@mui/material";
+import {
+  createTheme,
+  decomposeColor,
+  getContrastRatio,
+  recomposeColor,
+} from "@mui/material/styles";
 import { fireEvent, render, screen, within } from "src/utils/test-utils";
 import {
   buildExperimentRow,
@@ -7,7 +14,9 @@ import {
   previewText,
   cellMetrics,
   formatMetrics,
+  isReasonColumn,
 } from "../experimentRowModel";
+import { letterBadgeSx } from "../letterBadgeSx";
 import ClassicDrawerContent from "../ExperimentDetailDrawerContent";
 import SingleDrawerContent from "src/sections/experiment-detail/ExperimentData/ExperimentDetailDrawerContent";
 
@@ -16,8 +25,9 @@ vi.mock("react-router", async (orig) => ({
   useParams: () => ({ experimentId: "exp-1" }),
 }));
 
-// Three text setups in one experiment group (grid order B-model, A-model,
-// C-model), two dataset inputs and one eval per setup.
+// Three text setups in one experiment group, listed out of name order,
+// two dataset inputs and one eval per setup. The grid letters a group's
+// columns by name: claude A, gpt-4o B, sonic-3 C.
 const group = { id: "g1", origin: "Experiment", name: "p1" };
 const setupCol = (id, name, ds) => ({
   id,
@@ -89,12 +99,12 @@ const row = {
 };
 
 describe("buildExperimentRow", () => {
-  it("splits inputs from setups and letters setups in grid order", () => {
+  it("splits inputs from setups and letters setups as the grid does", () => {
     const { inputs, setups, evalNames } = buildExperimentRow(columnConfig);
     expect(inputs.map((c) => c.name)).toEqual(["question", "age"]);
     expect(setups.map((s) => [s.letter, s.col.name])).toEqual([
-      ["A", "gpt-4o"],
-      ["B", "claude"],
+      ["A", "claude"],
+      ["B", "gpt-4o"],
       ["C", "sonic-3"],
     ]);
     // Same palette as the grid's header letter (A → 0).
@@ -115,8 +125,51 @@ describe("buildExperimentRow", () => {
   });
 
   it("matches each setup to its own eval, not reasons", () => {
-    const [a] = buildExperimentRow(columnConfig).setups;
-    expect(evalColumnFor(columnConfig, a.col, "is_concise").id).toBe("v1");
+    const gpt = buildExperimentRow(columnConfig).setups.find(
+      (s) => s.col.name === "gpt-4o",
+    );
+    expect(evalColumnFor(columnConfig, gpt.col, "is_concise").id).toBe("v1");
+  });
+
+  it("keeps a setup whose model name contains -reason", () => {
+    const cols = [
+      setupCol("o1", "gpt-4o", "d1"),
+      setupCol("o4", "experiment-deepseek-reasoner", "d4"),
+      evalCol("v4", "d4"),
+      {
+        ...evalCol("v4r", "d4"),
+        name: "is_concise-experiment-deepseek-reasoner-reason",
+      },
+    ];
+    const { setups } = buildExperimentRow(cols);
+    expect(setups.map((s) => s.col.name)).toEqual([
+      "experiment-deepseek-reasoner",
+      "gpt-4o",
+    ]);
+    expect(isReasonColumn(cols[1])).toBe(false);
+    expect(isReasonColumn(cols[2])).toBe(false);
+    expect(isReasonColumn(cols[3])).toBe(true);
+    expect(
+      isReasonColumn({ name: "x", origin_type: "evaluation_reason" }),
+    ).toBe(true);
+    expect(evalColumnFor(cols, setups[0].col, "is_concise").id).toBe("v4");
+  });
+
+  it("restarts the letters in each experiment group, like the grid", () => {
+    const g2 = { id: "g2", origin: "Experiment", name: "p2" };
+    const cols = [
+      ...columnConfig,
+      { ...setupCol("p2a", "mistral", "d5"), group: g2 },
+      { ...setupCol("p2b", "llama", "d6"), group: g2 },
+    ];
+    const { setups } = buildExperimentRow(cols);
+    expect(setups.map((s) => [s.groupName, s.letter, s.col.name])).toEqual([
+      ["p1", "A", "claude"],
+      ["p1", "B", "gpt-4o"],
+      ["p1", "C", "sonic-3"],
+      ["p2", "A", "llama"],
+      ["p2", "B", "mistral"],
+    ]);
   });
 
   it("previews diff arrays as their kept text", () => {
@@ -162,8 +215,9 @@ describe.each([
     const rows = within(table).getAllByTestId("experiment-row-setup");
     expect(rows).toHaveLength(3);
     expect(within(rows[0]).getByText("A")).toBeInTheDocument();
-    expect(within(rows[0]).getByText("Answer one")).toBeInTheDocument();
-    expect(within(rows[1]).getByText("Failed")).toBeInTheDocument();
+    expect(within(rows[0]).getByText("Answer two")).toBeInTheDocument();
+    expect(within(rows[0]).getByText("Failed")).toBeInTheDocument();
+    expect(within(rows[1]).getByText("Answer one")).toBeInTheDocument();
     expect(screen.getByText("Row 1")).toBeInTheDocument();
   });
 
@@ -180,6 +234,31 @@ describe.each([
     expect(screen.queryByTestId("experiment-row-detail")).toBeNull();
     fireEvent.click(screen.getAllByTestId("experiment-row-setup")[0]);
     expect(screen.getByTestId("experiment-row-detail")).toBeInTheDocument();
+  });
+
+  it("expands a setup from a focusable button", () => {
+    renderDrawer();
+    const toggle = screen.getByRole("button", { name: "Expand gpt-4o" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle.tabIndex).toBe(0);
+    fireEvent.click(toggle);
+    expect(
+      screen.getByRole("button", { name: "Collapse gpt-4o" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("experiment-row-detail")).toBeInTheDocument();
+  });
+
+  it("opens a long input in place with Show all", () => {
+    const long = "word ".repeat(80).trim();
+    renderDrawer({ row: { ...row, i1: { cell_value: long } } });
+    fireEvent.click(screen.getByTestId("experiment-row-inputs-toggle"));
+    const more = screen.getByTestId("experiment-row-input-more");
+    expect(more).toHaveTextContent("Show all");
+    fireEvent.click(more);
+    expect(more).toHaveTextContent("Show less");
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    // Short inputs have no toggle.
+    expect(screen.getAllByTestId("experiment-row-input-more")).toHaveLength(1);
   });
 
   it("opens an eval's details from its score, without expanding", () => {
@@ -199,6 +278,60 @@ describe.each([
     fireEvent.keyDown(window, { key: "k" });
     expect(next).toHaveBeenCalledTimes(1);
     expect(prev).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves J and arrows to a drawer opened over it, and arrows to radios", () => {
+    const next = vi.fn();
+    const { rerender } = render(
+      <Drawer open anchor="right">
+        <ExperimentDetailDrawerContent
+          onClose={vi.fn()}
+          row={row}
+          columnConfig={columnConfig}
+          showDiff={false}
+          setShowDiff={vi.fn()}
+          handleToggleDiff={vi.fn()}
+          handleFetchNextRow={next}
+          handleFetchPrevRow={vi.fn()}
+          isPending={false}
+        />
+      </Drawer>,
+    );
+    // Its own drawer doesn't count as an overlay.
+    fireEvent.keyDown(window, { key: "j" });
+    expect(next).toHaveBeenCalledTimes(1);
+    // ↓ on a radio moves the radio, not the row.
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    document.body.appendChild(radio);
+    fireEvent.keyDown(radio, { key: "ArrowDown" });
+    expect(next).toHaveBeenCalledTimes(1);
+    radio.remove();
+
+    // An Add feedback drawer opened on top owns the keys.
+    rerender(
+      <>
+        <Drawer open anchor="right">
+          <ExperimentDetailDrawerContent
+            onClose={vi.fn()}
+            row={row}
+            columnConfig={columnConfig}
+            showDiff={false}
+            setShowDiff={vi.fn()}
+            handleToggleDiff={vi.fn()}
+            handleFetchNextRow={next}
+            handleFetchPrevRow={vi.fn()}
+            isPending={false}
+          />
+        </Drawer>
+        <Drawer open anchor="right">
+          <Radio inputProps={{ "aria-label": "Good" }} />
+        </Drawer>
+      </>,
+    );
+    fireEvent.keyDown(window, { key: "j" });
+    fireEvent.keyDown(screen.getByLabelText("Good"), { key: "ArrowDown" });
+    expect(next).toHaveBeenCalledTimes(1);
   });
 
   it("doesn't page past the last row", () => {
@@ -264,14 +397,16 @@ describe("row metrics", () => {
       "1.5 s · 190 tok · $0.0022",
     );
     expect(formatMetrics(cellMetrics(row.v1))).toBe(
-      "2m 23s · 15,218 tok · $0.006",
+      "143 s · 15,218 tok · $0.005992",
     );
+    // Tiny costs print as dollars, never in exponent form.
+    expect(formatMetrics({ cost: 0.0000005 })).not.toMatch(/e-/);
     expect(formatMetrics({ ms: 850, tokens: null, cost: 1.234 })).toBe(
-      "850 ms · $1.23",
+      "850 ms · $1.234",
     );
   });
 
-  it("reads the nested cell_metadata when the top level is missing", () => {
+  it("reads the nested cell_metadata, and leaves out what is 0", () => {
     const m = cellMetrics({
       metadata: {
         cell_metadata: {
@@ -281,11 +416,23 @@ describe("row metrics", () => {
         },
       },
     });
-    expect(formatMetrics(m)).toBe("300 ms · 12 tok · $0");
+    expect(formatMetrics(m)).toBe("300 ms · 12 tok");
   });
 
   it("is empty when nothing was recorded", () => {
     expect(formatMetrics(cellMetrics({ cell_value: "x" }))).toBe("");
+    // The rows API sends 0 for a cell with no metrics.
+    expect(
+      formatMetrics(
+        cellMetrics({
+          metadata: {
+            response_time_ms: 0,
+            token_count: 0,
+            cost: { total_cost: 0 },
+          },
+        }),
+      ),
+    ).toBe("");
   });
 
   it("shows under the output that has them, and in the eval's details", () => {
@@ -308,7 +455,31 @@ describe("row metrics", () => {
       screen.getByRole("button", { name: "is_concise details for gpt-4o" }),
     );
     expect(screen.getByTestId("eval-detail-metrics")).toHaveTextContent(
-      "2m 23s · 15,218 tok · $0.006",
+      "143 s · 15,218 tok · $0.005992",
     );
+  });
+});
+
+// The letter on its 14% tint must reach 4.5:1 in light mode (10-11px text).
+describe("setup letter contrast", () => {
+  const over = (fg, a, bg) => {
+    const f = decomposeColor(fg).values;
+    const b = decomposeColor(bg).values;
+    return recomposeColor({
+      type: "rgb",
+      values: f.map((v, i) => Math.round(v * a + b[i] * (1 - a))),
+    });
+  };
+  it.each([0, 1, 2, 3, 4])("palette %i reads at 4.5:1 in light mode", (i) => {
+    const theme = createTheme({ palette: { mode: "light" } });
+    const sx = letterBadgeSx(i);
+    const text = sx.color(theme);
+    const tint = decomposeColor(sx.bgcolor);
+    const base = recomposeColor({
+      type: "rgb",
+      values: tint.values.slice(0, 3),
+    });
+    const bg = over(base, tint.values[3], "#ffffff");
+    expect(getContrastRatio(text, bg)).toBeGreaterThanOrEqual(4.5);
   });
 });

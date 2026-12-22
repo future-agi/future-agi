@@ -12,7 +12,7 @@ import {
   Button,
 } from "@mui/material";
 import PropTypes from "prop-types";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { PanelIconButton } from "src/sections/common/RowPanel/RowPanelShell";
@@ -44,6 +44,33 @@ import AddEvaluationFeeback from "src/sections/develop-detail/DataTab/AddEvaluat
 
 // The drawer is a side panel over the grid, like the dataset row panel.
 const PANEL_WIDTH = "min(880px, 100vw)";
+
+// Inputs longer than this fold to three lines with a "Show all" toggle.
+const LONG_INPUT_CHARS = 240;
+
+/** Whether an open MUI modal sits above (was opened after) `el`'s own. */
+const overlayAbove = (el) => {
+  const own = el?.closest?.(".MuiModal-root") ?? null;
+  return [
+    ...document.querySelectorAll(".MuiModal-root:not(.MuiModal-hidden)"),
+  ].some(
+    (m) =>
+      m !== own &&
+      !m.contains(el) &&
+      (!own ||
+        Boolean(
+          own.compareDocumentPosition(m) & Node.DOCUMENT_POSITION_FOLLOWING,
+        )),
+  );
+};
+
+/** Elements that use ↑ / ↓ themselves. */
+const ownsArrows = (el) =>
+  Boolean(
+    el?.closest?.(
+      'input[type="radio"], [role="radio"], [role="radiogroup"], [role="listbox"], [role="menu"], [role="option"], select',
+    ),
+  );
 
 // Skeleton loader for loading states
 const SkeletonLoader = () => (
@@ -186,6 +213,8 @@ export default function ExperimentDetailDrawerContent({
   };
   // Setups whose full output is open; kept while paging rows.
   const [expanded, setExpanded] = useState([]);
+  const [openInputs, setOpenInputs] = useState([]);
+  const rootRef = useRef(null);
   const [inputsOpen, setInputsOpen] = useState(false);
   const { inputs, setups, evalNames } = useMemo(
     () => buildExperimentRow(columnConfig),
@@ -241,8 +270,8 @@ export default function ExperimentDetailDrawerContent({
           rest.sort((a, b) => {
             const nameA = a?.name || "";
             const nameB = b?.name || "";
-            const baseA = nameA.replace(/-reason.*/, "");
-            const baseB = nameB.replace(/-reason.*/, "");
+            const baseA = nameA.replace(/-reason$/, "");
+            const baseB = nameB.replace(/-reason$/, "");
             if (baseA !== baseB) return baseA.localeCompare(baseB);
             if (nameA.endsWith("-reason") && !nameB.endsWith("-reason"))
               return 1;
@@ -303,14 +332,14 @@ export default function ExperimentDetailDrawerContent({
   useEffect(() => {
     const onKey = (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey || isTextInput(e.target)) return;
-      // An open dialog over the drawer (eval details, feedback) owns keys.
-      if (
-        document.querySelector(
-          ".MuiModal-root:not(.MuiDrawer-root):not(.MuiModal-hidden)",
-        )
-      )
-        return;
+      // A dialog or drawer opened over this one (eval details, Add feedback)
+      // owns the keys. MUI portals each modal to the end of <body>, so one
+      // opened later sits after this drawer's own modal.
+      if (overlayAbove(rootRef.current)) return;
       const k = e.key.toLowerCase();
+      // ↑ / ↓ stay with radios, lists and menus.
+      if ((k === "arrowdown" || k === "arrowup") && ownsArrows(e.target))
+        return;
       if ((k === "j" || k === "arrowdown") && !nextRowId && !isPending) {
         e.preventDefault();
         handleFetchNextRow?.();
@@ -322,6 +351,11 @@ export default function ExperimentDetailDrawerContent({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [nextRowId, prevRowId, isPending, handleFetchNextRow, handleFetchPrevRow]);
+
+  const toggleInput = (id) =>
+    setOpenInputs((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
 
   const toggleSetup = (id) =>
     setExpanded((prev) =>
@@ -527,6 +561,7 @@ export default function ExperimentDetailDrawerContent({
   return (
     <>
       <Box
+        ref={rootRef}
         data-testid="experiment-row-drawer"
         sx={{
           width: PANEL_WIDTH,
@@ -676,6 +711,8 @@ export default function ExperimentDetailDrawerContent({
                 >
                   {inputs.map((col) => {
                     const text = previewText(row?.[col.id]);
+                    const isLong = text.length > LONG_INPUT_CHARS;
+                    const inputOpen = openInputs.includes(col.id);
                     return (
                       <React.Fragment key={col.id}>
                         <Typography
@@ -691,20 +728,37 @@ export default function ExperimentDetailDrawerContent({
                         ) ? (
                           <Box>{renderDatapoint(col, row)}</Box>
                         ) : (
-                          <Typography
-                            typography="s2"
-                            color={text ? "text.primary" : "text.disabled"}
-                            title={text}
-                            sx={{
-                              display: "-webkit-box",
-                              WebkitLineClamp: 3,
-                              WebkitBoxOrient: "vertical",
-                              overflow: "hidden",
-                              wordBreak: "break-word",
-                            }}
-                          >
-                            {text || "—"}
-                          </Typography>
+                          <Box sx={{ minWidth: 0 }}>
+                            <Typography
+                              typography="s2"
+                              color={text ? "text.primary" : "text.disabled"}
+                              title={isLong && !inputOpen ? text : undefined}
+                              sx={{
+                                display: "-webkit-box",
+                                WebkitLineClamp: inputOpen ? "unset" : 3,
+                                WebkitBoxOrient: "vertical",
+                                overflow: "hidden",
+                                wordBreak: "break-word",
+                              }}
+                            >
+                              {text || "—"}
+                            </Typography>
+                            {isLong && (
+                              <ButtonBase
+                                onClick={() => toggleInput(col.id)}
+                                aria-expanded={inputOpen}
+                                data-testid="experiment-row-input-more"
+                                sx={{
+                                  mt: 0.25,
+                                  typography: "s3",
+                                  color: "primary.main",
+                                  borderRadius: 0.5,
+                                }}
+                              >
+                                {inputOpen ? "Show less" : "Show all"}
+                              </ButtonBase>
+                            )}
+                          </Box>
                         )}
                       </React.Fragment>
                     );

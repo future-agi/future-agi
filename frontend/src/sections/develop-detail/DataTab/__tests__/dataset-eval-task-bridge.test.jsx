@@ -1,9 +1,14 @@
-// The eval-task bridge the toolbar's `Run eval task ▾` mounts: "new" goes to
-// Eval Task creation for this dataset, "attach" lists existing tasks.
+// `Run eval task ▾ › Attach & run existing task`: the dialog that lists the
+// existing eval tasks. "New eval task" navigates from the toolbar itself.
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "src/utils/test-utils";
 
 const { get } = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock("src/utils/axios", () => ({
@@ -13,36 +18,22 @@ vi.mock("src/utils/axios", () => ({
 vi.mock("src/components/snackbar", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("src/sections/tasks/datasetSourceApi", () => ({
   EVAL_TASK_DATASET_SOURCE_URL: "/attach/",
-  buildDatasetTaskCreateUrl: ({ datasetId }) =>
-    `/dashboard/tasks/create?dataset=${datasetId}`,
 }));
 
 import DatasetEvalTaskBridge from "../DatasetEvalTaskBridge";
 
-const Where = () => {
-  const loc = useLocation();
-  return <div data-testid="where">{`${loc.pathname}${loc.search}`}</div>;
-};
-
-const renderBridge = (intent, onClose = vi.fn()) => {
+// test-utils adds the app theme, a router and a fresh query client.
+const renderBridge = () => {
+  const onClose = vi.fn();
+  const onCreateNew = vi.fn();
   render(
-    <MemoryRouter initialEntries={["/develop/ds-1"]}>
-      <Routes>
-        <Route
-          path="/develop/:dataset"
-          element={
-            <DatasetEvalTaskBridge
-              datasetId="ds-1"
-              intent={intent}
-              onClose={onClose}
-            />
-          }
-        />
-        <Route path="*" element={<Where />} />
-      </Routes>
-    </MemoryRouter>,
+    <DatasetEvalTaskBridge
+      datasetId="ds-1"
+      onClose={onClose}
+      onCreateNew={onCreateNew}
+    />,
   );
-  return onClose;
+  return { onClose, onCreateNew };
 };
 
 afterEach(() => {
@@ -51,33 +42,45 @@ afterEach(() => {
 });
 
 describe("DatasetEvalTaskBridge", () => {
-  it('"new" opens Eval Task creation for this dataset', async () => {
-    const onClose = renderBridge("new");
-    await waitFor(() =>
-      expect(screen.getByTestId("where").textContent).toBe(
-        "/dashboard/tasks/create?dataset=ds-1",
-      ),
-    );
-    expect(onClose).toHaveBeenCalled();
-    expect(get).not.toHaveBeenCalled();
-  });
-
-  it('"attach" lists the existing eval tasks', async () => {
+  it("lists the existing eval tasks", async () => {
     get.mockResolvedValue({
       data: { result: { table: [{ id: "t1", name: "Tone check" }] } },
     });
-    renderBridge("attach");
+    renderBridge();
     expect(
       screen.getByText("Attach & run existing Eval Task"),
     ).toBeInTheDocument();
     expect(await screen.findByText("Tone check")).toBeInTheDocument();
+    expect(get).toHaveBeenCalledTimes(1);
   });
 
-  it('"attach" says so when there are no tasks yet', async () => {
-    get.mockRejectedValue(new Error("down"));
-    renderBridge("attach");
+  it("says so when there are no tasks yet", async () => {
+    get.mockResolvedValue({ data: { result: { table: [] } } });
+    renderBridge();
     expect(
       await screen.findByText(/No eval tasks found yet/),
     ).toBeInTheDocument();
+  });
+
+  it("shows an error with Retry when the list fails to load", async () => {
+    get.mockRejectedValue(new Error("down"));
+    renderBridge();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Couldn't load eval tasks.",
+    );
+    expect(screen.queryByText(/No eval tasks found yet/)).toBeNull();
+    get.mockResolvedValue({
+      data: { result: { table: [{ id: "t1", name: "Tone check" }] } },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Tone check")).toBeInTheDocument();
+  });
+
+  it("hands New Eval Task to the toolbar", async () => {
+    get.mockResolvedValue({ data: { result: { table: [] } } });
+    const { onClose, onCreateNew } = renderBridge();
+    fireEvent.click(screen.getByRole("button", { name: "New Eval Task" }));
+    await waitFor(() => expect(onCreateNew).toHaveBeenCalledTimes(1));
+    expect(onClose).toHaveBeenCalled();
   });
 });

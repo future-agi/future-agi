@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -13,82 +13,30 @@ import {
   Typography,
 } from "@mui/material";
 import ClosableDialog from "src/components/custom-dialog/closable-dialog";
-import { useLocation, useNavigate } from "react-router-dom";
-import axios, { endpoints } from "src/utils/axios";
+import { useNavigate } from "react-router-dom";
+import axios from "src/utils/axios";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
-import {
-  EVAL_TASK_DATASET_SOURCE_URL,
-  buildDatasetTaskCreateUrl,
-} from "src/sections/tasks/datasetSourceApi";
-import { EVAL_TASK_INTENT } from "./datasetEvalTaskAction";
+import { EVAL_TASK_DATASET_SOURCE_URL } from "src/sections/tasks/datasetSourceApi";
+import { useEvalTaskList } from "src/api/develop/eval-task-list";
 
 /**
- * 1-click Dataset -> Eval Task bridge. The toolbar's `Run eval task ▾`
- * (see datasetEvalTaskAction.js) mounts this with the picked `intent`:
- *   "new"    opens Eval Task creation pre-bound to this dataset (and rows);
- *   "attach" lists existing Eval Tasks to attach & run on this dataset.
- * Mounted only once picked, so the toolbar needs no router until then.
+ * `Run eval task ▾ › Attach & run existing task`: lists the existing Eval
+ * Tasks and attaches this dataset to the picked one, then runs it.
+ * `onCreateNew` is the menu's other option, offered here too.
  */
 const DatasetEvalTaskBridge = ({
   datasetId,
-  intent,
   onClose,
+  onCreateNew,
   datasetName = "",
   datasetVersionId = "",
   selectedRowIds = null,
 }) => {
   const navigate = useNavigate();
-  const location = useLocation();
-
-  const [tasksLoading, setTasksLoading] = useState(
-    intent === EVAL_TASK_INTENT.ATTACH,
-  );
   const [attachingTaskId, setAttachingTaskId] = useState(null);
-  const [existingTasks, setExistingTasks] = useState([]);
-
-  const handleCreateNewTask = () => {
-    const url = buildDatasetTaskCreateUrl({
-      datasetId,
-      datasetName,
-      datasetVersionId,
-      rowIds: selectedRowIds,
-      returnTo: `${location.pathname}${location.search}`,
-    });
-    onClose();
-    navigate(url);
-  };
-
-  useEffect(() => {
-    if (!datasetId) return undefined;
-    if (intent === EVAL_TASK_INTENT.NEW) {
-      handleCreateNewTask();
-      return undefined;
-    }
-    let live = true;
-    const listUrl =
-      endpoints?.project?.getEvalTaskList?.() ||
-      "/tracer/eval-task/list_eval_tasks/";
-    axios
-      .get(listUrl, { params: { page_number: 0, page_size: 25 } })
-      .then(
-        (resp) => {
-          const rows = resp?.data?.result?.table || resp?.data?.results || [];
-          if (live) setExistingTasks(Array.isArray(rows) ? rows : []);
-        },
-        () => {
-          if (live) setExistingTasks([]);
-        },
-      )
-      .finally(() => {
-        if (live) setTasksLoading(false);
-      });
-    return () => {
-      live = false;
-    };
-    // Runs once per pick: the toolbar remounts this for each one.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const tasks = useEvalTaskList({ enabled: Boolean(datasetId) });
+  const existingTasks = tasks.data ?? [];
 
   const handleAttachExistingTask = async (task) => {
     if (!task?.id || attachingTaskId) return;
@@ -121,7 +69,50 @@ const DatasetEvalTaskBridge = ({
     }
   };
 
-  if (!datasetId || intent !== EVAL_TASK_INTENT.ATTACH) return null;
+  if (!datasetId) return null;
+
+  let body;
+  if (tasks.isLoading) {
+    body = (
+      <Box sx={{ display: "flex", justifyContent: "center", py: 3 }}>
+        <CircularProgress size={22} />
+      </Box>
+    );
+  } else if (tasks.isError) {
+    body = (
+      <Box role="alert" sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+        <Typography variant="body2" color="error.main" sx={{ flex: 1 }}>
+          Couldn&apos;t load eval tasks.
+        </Typography>
+        <Button size="small" onClick={() => tasks.refetch()}>
+          Retry
+        </Button>
+      </Box>
+    );
+  } else if (existingTasks.length === 0) {
+    body = (
+      <Typography variant="body2" color="text.secondary">
+        No eval tasks found yet. Create a new dataset eval task instead.
+      </Typography>
+    );
+  } else {
+    body = (
+      <List dense disablePadding>
+        {existingTasks.map((task) => (
+          <ListItemButton
+            key={task.id}
+            disabled={Boolean(attachingTaskId)}
+            onClick={() => handleAttachExistingTask(task)}
+          >
+            <ListItemText
+              primary={task.name || task.id}
+              secondary={task.status ? `Status: ${task.status}` : null}
+            />
+          </ListItemButton>
+        ))}
+      </List>
+    );
+  }
 
   return (
     <ClosableDialog
@@ -134,37 +125,18 @@ const DatasetEvalTaskBridge = ({
       <DialogTitle id="attach-dataset-eval-task-title">
         Attach &amp; run existing Eval Task
       </DialogTitle>
-      <DialogContent dividers>
-        {tasksLoading ? (
-          <Box sx={{ display: "flex", justifyContent: "center", py: 3 }}>
-            <CircularProgress size={22} />
-          </Box>
-        ) : existingTasks.length === 0 ? (
-          <Typography variant="body2" color="text.secondary">
-            No eval tasks found yet. Create a new dataset eval task instead.
-          </Typography>
-        ) : (
-          <List dense disablePadding>
-            {existingTasks.map((task) => (
-              <ListItemButton
-                key={task.id}
-                disabled={Boolean(attachingTaskId)}
-                onClick={() => handleAttachExistingTask(task)}
-              >
-                <ListItemText
-                  primary={task.name || task.id}
-                  secondary={task.status ? `Status: ${task.status}` : null}
-                />
-              </ListItemButton>
-            ))}
-          </List>
-        )}
-      </DialogContent>
+      <DialogContent dividers>{body}</DialogContent>
       <DialogActions>
         <Button onClick={onClose} disabled={Boolean(attachingTaskId)}>
           Cancel
         </Button>
-        <Button variant="contained" onClick={handleCreateNewTask}>
+        <Button
+          variant="contained"
+          onClick={() => {
+            onClose();
+            onCreateNew();
+          }}
+        >
           New Eval Task
         </Button>
       </DialogActions>
@@ -174,8 +146,8 @@ const DatasetEvalTaskBridge = ({
 
 DatasetEvalTaskBridge.propTypes = {
   datasetId: PropTypes.string,
-  intent: PropTypes.oneOf(Object.values(EVAL_TASK_INTENT)).isRequired,
   onClose: PropTypes.func.isRequired,
+  onCreateNew: PropTypes.func.isRequired,
   datasetName: PropTypes.string,
   datasetVersionId: PropTypes.string,
   selectedRowIds: PropTypes.arrayOf(PropTypes.string),

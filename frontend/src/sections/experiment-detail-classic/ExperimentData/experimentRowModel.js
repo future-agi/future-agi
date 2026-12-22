@@ -1,13 +1,26 @@
 // The experiment row drawer's model: which columns are the row's inputs,
 // which are the setups being compared (with the grid's letters), and which
 // eval scores belong to each setup. Pure, so the drawer and tests share it.
+import { fmtCost, fmtMs, fmtTokens } from "src/sections/common/format/fmt";
 import { toExcelLetters } from "./Common";
 
-const isEvaluation = (col) =>
-  (col?.origin_type ?? col?.originType) === "evaluation";
-const isReason = (col) =>
-  String(col?.name ?? "").includes("-reason") ||
-  (col?.origin_type ?? col?.originType) === "evaluation_reason";
+const originType = (col) =>
+  String(col?.origin_type ?? col?.originType ?? "").toLowerCase();
+const isEvaluation = (col) => originType(col) === "evaluation";
+
+/**
+ * Whether a column is an eval's reason column. The backend names them
+ * `<eval>-reason`, so only an eval column ending in `-reason` counts: a setup
+ * whose model is `deepseek-reasoner` is not a reason.
+ */
+export const isReasonColumn = (col) => {
+  if (originType(col) === "evaluation_reason") return true;
+  const evalTyped =
+    isEvaluation(col) ||
+    String(col?.group?.origin ?? "").toLowerCase() === "evaluation";
+  return evalTyped && String(col?.name ?? "").endsWith("-reason");
+};
+const isReason = isReasonColumn;
 const groupOrigin = (col) => col?.group?.origin ?? "";
 const isExperimentOrigin = (col) => {
   const o = String(col?.origin_type || groupOrigin(col)).toLowerCase();
@@ -34,8 +47,12 @@ export function buildExperimentRow(columnConfig = []) {
 
   const inputs = [];
   const setups = [];
-  let letterIndex = 0;
-  for (const members of groups.values()) {
+  for (const unsorted of groups.values()) {
+    // The grid lists a group's columns by name and letters them from A.
+    const members = [...unsorted].sort((a, b) =>
+      String(a?.name ?? "").localeCompare(String(b?.name ?? "")),
+    );
+    let letterIndex = 0;
     const first = members[0];
     const isBase = members.length === 1 && Boolean(first?.is_base_column);
     if (members.length === 1 && !isBase && !isExperimentOrigin(first)) {
@@ -60,6 +77,7 @@ export function buildExperimentRow(columnConfig = []) {
           col,
           letter: toExcelLetters(letterIndex),
           paletteIndex: letterIndex,
+          groupName: first?.group?.name ?? "",
           isBase: false,
         });
         letterIndex += 1;
@@ -126,35 +144,23 @@ export function reasonColumnFor(columnConfig = [], setupCol, evalName) {
 export const previewIsComplete = (col) =>
   col?.data_type === "audio" && !(col?.is_agent || col?.isAgent);
 
-const finite = (n) =>
-  n !== null && n !== undefined && n !== "" && Number.isFinite(Number(n))
-    ? Number(n)
-    : null;
+// The rows API sends 0 when nothing was recorded, so only a positive value
+// is a measurement.
+const recorded = (n) =>
+  n !== null && n !== undefined && n !== "" && Number(n) > 0 ? Number(n) : null;
 
 /** Latency (ms), tokens and cost the backend recorded for one cell. */
 export function cellMetrics(cell) {
   const meta = cell?.metadata ?? {};
   const inner = meta.cell_metadata ?? {};
   return {
-    ms: finite(meta.response_time_ms ?? inner.response_time),
-    tokens: finite(meta.token_count ?? inner.usage?.total_tokens),
-    promptTokens: finite(inner.usage?.prompt_tokens),
-    completionTokens: finite(inner.usage?.completion_tokens),
-    cost: finite(meta.cost?.total_cost ?? inner.cost?.total_cost),
+    ms: recorded(meta.response_time_ms ?? inner.response_time),
+    tokens: recorded(meta.token_count ?? inner.usage?.total_tokens),
+    promptTokens: recorded(inner.usage?.prompt_tokens),
+    completionTokens: recorded(inner.usage?.completion_tokens),
+    cost: recorded(meta.cost?.total_cost ?? inner.cost?.total_cost),
   };
 }
-
-// 850 ms · 1.5 s · 23 s · 3m 51s
-const formatMs = (ms) => {
-  if (ms < 1000) return `${Math.round(ms)} ms`;
-  if (ms < 10000) return `${(ms / 1000).toFixed(1)} s`;
-  const secs = Math.round(ms / 1000);
-  if (secs < 60) return `${secs} s`;
-  return `${Math.floor(secs / 60)}m ${secs % 60}s`;
-};
-
-const formatCost = (cost) =>
-  cost >= 0.01 ? `$${cost.toFixed(2)}` : `$${Number(cost.toPrecision(2))}`;
 
 const count = (n) => n.toLocaleString("en-US");
 
@@ -162,9 +168,9 @@ const count = (n) => n.toLocaleString("en-US");
 export function formatMetrics(metrics) {
   const { ms = null, tokens = null, cost = null } = metrics ?? {};
   return [
-    ms !== null ? formatMs(ms) : null,
-    tokens !== null ? `${count(tokens)} tok` : null,
-    cost !== null ? formatCost(cost) : null,
+    ms !== null ? fmtMs(ms) : null,
+    tokens !== null ? fmtTokens(tokens) : null,
+    cost !== null ? fmtCost(cost) : null,
   ]
     .filter(Boolean)
     .join(" · ");

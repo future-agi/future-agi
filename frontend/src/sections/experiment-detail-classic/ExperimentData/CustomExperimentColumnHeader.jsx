@@ -1,12 +1,11 @@
 import { Box, Button, IconButton, Typography } from "@mui/material";
-import { alpha } from "@mui/material/styles";
+import { letterBadgeSx } from "src/sections/experiment-detail-classic/ExperimentData/letterBadgeSx";
 import PropTypes from "prop-types";
 import React, { useRef } from "react";
 import Iconify from "src/components/iconify";
 import { ShowComponent } from "src/components/show/ShowComponent";
 import SvgColor from "src/components/svg-color";
 import { EvalColumnStatusIcon } from "src/sections/common/EvalColumnStatusIcon";
-import { getUniqueColorPalette } from "src/utils/utils";
 import { useRerunColumnInExperimentStoreShallow } from "./states";
 import { EXPERIMENT_COLUMN_STATUS } from "./constants";
 import { ScoredBeforeEditChip } from "./ScoredBeforeEdit";
@@ -30,7 +29,6 @@ export const CustomExperimentColumnHeader = (props) => {
   );
   const renderIcon = () => {
     if (props?.isGrouped) {
-      const color = getUniqueColorPalette(index ? index - 1 : 0);
       if (!head) return null;
       // The column's letter: an 18px tinted square with the letter in the
       // column colour (was a ~28px solid block with white text, louder
@@ -48,10 +46,7 @@ export const CustomExperimentColumnHeader = (props) => {
             px: head.length > 1 ? 0.5 : 0,
             borderRadius: 0.5,
             mr: 1,
-            bgcolor: color?.tagBackground
-              ? alpha(color.tagBackground, 0.14)
-              : "action.hover",
-            color: color?.tagBackground ?? "text.secondary",
+            ...letterBadgeSx(index ? index - 1 : 0),
             typography: "s3",
             fontWeight: "fontWeightSemiBold",
             lineHeight: 1,
