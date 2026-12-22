@@ -215,7 +215,7 @@ class TestSigninUnlockService:
             patch("accounts.views.user.get_auth_peer", return_value=other_ip),
         ):
             blocked_resp = client.post(
-                "/accounts/login/",
+                "/accounts/token/",
                 {"email": user.email, "password": password},
                 format="json",
             )
@@ -236,7 +236,7 @@ class TestSigninUnlockService:
             patch("accounts.views.user.get_auth_peer", return_value=other_ip),
         ):
             still_blocked = client.post(
-                "/accounts/login/",
+                "/accounts/token/",
                 {"email": user.email, "password": password},
                 format="json",
             )
@@ -249,7 +249,7 @@ class TestSigninUnlockService:
             patch("accounts.views.user.get_auth_peer", return_value=owner_ip),
         ):
             owner_resp = client.post(
-                "/accounts/login/",
+                "/accounts/token/",
                 {"email": user.email, "password": password},
                 format="json",
             )
@@ -290,7 +290,7 @@ class TestSigninUnlockService:
             patch("accounts.views.user.get_auth_peer", return_value=owner_ip),
         ):
             bad_cap = client.post(
-                "/accounts/login/",
+                "/accounts/token/",
                 {"email": user.email, "password": password},
                 format="json",
             )
@@ -303,7 +303,7 @@ class TestSigninUnlockService:
             patch("accounts.views.user.get_auth_peer", return_value=owner_ip),
         ):
             ok_resp = client.post(
-                "/accounts/login/",
+                "/accounts/token/",
                 {"email": user.email, "password": password},
                 format="json",
             )
@@ -332,7 +332,7 @@ class TestSigninUnlockService:
             patch("accounts.views.user.get_auth_peer", return_value=owner_ip),
         ):
             resp = client.post(
-                "/accounts/login/",
+                "/accounts/token/",
                 {"email": user.email, "password": password},
                 format="json",
             )
