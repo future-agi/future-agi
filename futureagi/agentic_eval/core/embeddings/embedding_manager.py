@@ -1454,7 +1454,10 @@ class EmbeddingManager:
 
         Knowledge-base file removal must never hard delete. A missing table is
         a logged no-op. Errors propagate so the caller can mark the removal
-        failed instead of reporting a removal that did not happen.
+        failed instead of reporting a removal that did not happen. The mutation
+        runs with ``mutations_sync=2`` on the shared ``syn`` table; if a large
+        mutation outlives the client receive timeout, retrying is idempotent
+        because the predicate filters ``deleted = 0``.
 
         Args:
             file_id (str): The file identifier of the chunks to tombstone
