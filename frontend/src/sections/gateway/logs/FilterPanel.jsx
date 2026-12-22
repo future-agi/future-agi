@@ -316,7 +316,17 @@ const FilterPanel = ({
   const incompleteDate = Boolean(
     incompleteDates.startedAfter || incompleteDates.startedBefore,
   );
-  const cannotApply = reversedRange || incompleteDate;
+  const latencyError = (raw) => {
+    const trimmed = String(raw ?? "").trim();
+    if (!trimmed) return "";
+    return /^\d+$/.test(trimmed)
+      ? ""
+      : "Enter a whole number of milliseconds (0 or more)";
+  };
+  const minLatencyError = latencyError(local.minLatency);
+  const maxLatencyError = latencyError(local.maxLatency);
+  const invalidLatency = Boolean(minLatencyError || maxLatencyError);
+  const cannotApply = reversedRange || incompleteDate || invalidLatency;
 
   // --- Apply ----------------------------------------------------------------
   const handleApply = useCallback(() => {
@@ -341,8 +351,10 @@ const FilterPanel = ({
       out.errorCategory = local.errorCategory.join(",");
     if (local.statusCodeMin) out.statusCodeMin = local.statusCodeMin;
     if (local.statusCodeMax) out.statusCodeMax = local.statusCodeMax;
-    if (local.minLatency) out.minLatency = local.minLatency;
-    if (local.maxLatency) out.maxLatency = local.maxLatency;
+    const minLatency = String(local.minLatency ?? "").trim();
+    const maxLatency = String(local.maxLatency ?? "").trim();
+    if (minLatency) out.minLatency = minLatency;
+    if (maxLatency) out.maxLatency = maxLatency;
     if (local.minCost) out.minCost = local.minCost;
     if (local.maxCost) out.maxCost = local.maxCost;
     if (local.userId) out.userId = local.userId;
@@ -557,6 +569,9 @@ const FilterPanel = ({
                 fullWidth
                 value={local.minLatency}
                 onChange={handleText("minLatency")}
+                error={Boolean(minLatencyError)}
+                helperText={minLatencyError || undefined}
+                inputProps={{ min: 0, step: 1 }}
                 InputProps={{
                   endAdornment: (
                     <InputAdornment position="end">ms</InputAdornment>
@@ -570,6 +585,9 @@ const FilterPanel = ({
                 fullWidth
                 value={local.maxLatency}
                 onChange={handleText("maxLatency")}
+                error={Boolean(maxLatencyError)}
+                helperText={maxLatencyError || undefined}
+                inputProps={{ min: 0, step: 1 }}
                 InputProps={{
                   endAdornment: (
                     <InputAdornment position="end">ms</InputAdornment>

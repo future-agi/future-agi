@@ -1107,6 +1107,7 @@ export default function KeyManagementSection() {
           setRevokeWarning(null);
         }}
         gatewayId={gatewayId}
+        requestBaseUrl={requestEndpoint.url}
         revokeWarning={
           revokeWarning?.keyId === openId ? revokeWarning.message : null
         }
