@@ -21,6 +21,7 @@ from tracer.services.clickhouse.attribute_reads import (
     V2AttributeQueryExecutor,
     validate_value_attribute_key,
 )
+from tracer.services.clickhouse.read_budget import ReadDeadline
 from tracer.services.clickhouse.value_recording_gate import (
     decide_url_values,
     value_holds_a_url,
@@ -327,13 +328,18 @@ def _gate_detail_top_values(
     top_values: list[dict[str, Any]],
     organization: Any,
     trace_execute: EvidenceExecute | None,
-) -> tuple[list[dict[str, Any]], bool]:
-    """Gate URL-bearing top values by their source traces' recording verdict."""
+) -> list[dict[str, Any]]:
+    """Gate URL-bearing top values by their source traces' recording verdict.
+
+    Only URL-bearing values with a keeping source trace are served. Values
+    that are withheld or cannot be verified (no source trace, a failed or
+    timed-out lookup, a read-only lane) are dropped; the detail itself stays
+    complete so its counts, types, and non-URL values are still published.
+    """
     string_candidates: list[str] = []
     extra_candidates: list[str] = []
     extra_decoded: dict[str, Any] = {}
     url_flags: list[bool] = []
-    complete = True
 
     for row, entry in zip(ranked_rows, top_values, strict=True):
         raw_json = row.get("value_json")
@@ -348,21 +354,18 @@ def _gate_detail_top_values(
         if entry_type == "string":
             if isinstance(decoded, str):
                 string_candidates.append(decoded)
-            else:
-                complete = False
         elif entry_type in {"array", "map", "json"}:
             if isinstance(raw_json, str) and raw_json:
                 extra_candidates.append(raw_json)
                 extra_decoded[raw_json] = decoded
-            else:
-                complete = False
-        else:
-            complete = False
 
     if not any(url_flags):
-        return top_values, True
+        return top_values
 
     memo: dict[Any, Any] = {}
+    # The detail runs only in the exact-aggregation worker; give the gate the
+    # same wall as the detail statement instead of the 5 s foreground default.
+    deadline = ReadDeadline.start(EXACT_ATTRIBUTE_DETAIL_QUERY_TIMEOUT_MS)
     served_strings: frozenset[str] = frozenset()
     if string_candidates:
         string_verdicts = decide_url_values(
@@ -374,12 +377,11 @@ def _gate_detail_top_values(
             window_start=window_start,
             window_end=window_end,
             organization=organization,
+            deadline=deadline,
             trace_execute=trace_execute,
             memo=memo,
         )
         served_strings = string_verdicts.served
-        if not string_verdicts.complete:
-            complete = False
 
     served_extra: frozenset[str] = frozenset()
     if extra_candidates:
@@ -395,13 +397,12 @@ def _gate_detail_top_values(
             window_start=window_start,
             window_end=window_end,
             organization=organization,
+            deadline=deadline,
             trace_execute=trace_execute,
             memo=memo,
             value_to_attribute=extra_decoded,
         )
         served_extra = extra_verdicts.served
-        if not extra_verdicts.complete:
-            complete = False
 
     gated: list[dict[str, Any]] = []
     for row, entry, holds_url in zip(ranked_rows, top_values, url_flags, strict=True):
@@ -417,7 +418,7 @@ def _gate_detail_top_values(
             if isinstance(raw_json, str) and raw_json in served_extra:
                 gated.append(entry)
 
-    return gated, complete
+    return gated
 
 
 def read_exact_attribute_detail(
@@ -526,7 +527,7 @@ def read_exact_attribute_detail(
         }
         for row in ranked_rows
     ]
-    top_values, recording_complete = _gate_detail_top_values(
+    top_values = _gate_detail_top_values(
         project_id=str(project_id),
         attribute_key=key,
         window_start=start,
@@ -544,10 +545,6 @@ def read_exact_attribute_detail(
         "unique_values": unique_values,
         "top_values": top_values,
     }
-    if not recording_complete:
-        payload["query_complete"] = False
-        payload["query_status"] = "degraded"
-        payload["query_error_code"] = "query_failed"
     if "number" in by_type:
         numeric = by_type["number"][0]
         stats = {
