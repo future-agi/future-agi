@@ -296,6 +296,13 @@ def _content_map(
 ) -> dict[tuple[str, str, int], dict]:
     if not {"inputs", "outputs", "attributes"} & set(fields) or not rows:
         return {}
+    from tracer.services.clickhouse.v2 import trajectory_sql
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+    )
+
+    if trajectory_sql.require_logical_reads_for(builder.project_id):
+        raise TrajectoryHydrationUnavailable("logical_public_content_unsupported")
     query, params = builder.build_public_content(
         [(row["trace_id"], row["id"]) for row in rows]
     )

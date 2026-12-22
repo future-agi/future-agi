@@ -29,6 +29,7 @@ import {
 } from "src/api/contracts/openapi-contract-lazy";
 import { findReadQueryPostTemplate } from "src/api/contracts/read-query-routes";
 import { resetPostHogUser } from "./PostHog/posthog";
+import { API_ERROR_STARTED_AT, trackApiError } from "./apiErrorEvent";
 import logger from "./logger";
 import { RESPONSE_CODES } from "./constants";
 import { retryAfterSeconds } from "./retryAfter";
@@ -81,17 +82,15 @@ export const readQuery = (url, { params = {}, ...config } = {}) => {
       throw new Error("Duplicate read query parameter.");
     data[key] = value;
   }
-  return axiosInstance.post(path, data, config).catch((error) => {
-    // Older backends expose these picker reads through GET only.
-    if (
-      error.statusCode !== 405 ||
-      ![
-        "/tracer/dashboard/metrics/",
-        "/tracer/dashboard/filter_values/",
-      ].includes(template)
-    ) {
-      throw error;
-    }
+  // Older backends expose these picker reads through GET only.
+  const supportsLegacyGet = [
+    "/tracer/dashboard/metrics/",
+    "/tracer/dashboard/filter_values/",
+  ].includes(template);
+  if (!supportsLegacyGet) {
+    return axiosInstance.post(path, data, config);
+  }
+  const getOn405 = (postError) => {
     // Keep the legacy picker's wire URL and its length check in sync. Axios
     // 1.5 left brackets literal (including the [] on repeated parameters).
     const getConfig = {
@@ -112,11 +111,16 @@ export const readQuery = (url, { params = {}, ...config } = {}) => {
       axiosInstance.getUri({ ...getConfig, url: path }).length >
       MAX_PICKER_GET_URL_LENGTH
     ) {
+      reportApiError(postError);
       throw new Error(
         "This picker request is too large for legacy GET compatibility. Upgrade the backend or reduce the selected projects and filters.",
       );
     }
     return axiosInstance.get(path, getConfig);
+  };
+  return axiosInstance.post(path, data, {
+    ...config,
+    _readQueryGetOn405: getOn405,
   });
 };
 
@@ -227,7 +231,23 @@ export const usesCookieTokenTransport = (config) => {
   );
 };
 
+// Reports a request's final failure to analytics (src/utils/apiErrorEvent.js).
+// Called once per request, where the interceptor gives up on it; a retry
+// reports its own outcome. Analytics never replaces the caller's error.
+const reportApiError = (error) => {
+  try {
+    trackApiError(error);
+  } catch {
+    // Ignored: the request's own error is what the caller receives.
+  }
+};
+
 axiosInstance.interceptors.request.use((config) => {
+  // Start time for the error event's duration. A retried request keeps the
+  // first attempt's start, so the duration includes a token refresh.
+  if (!Number.isFinite(config[API_ERROR_STARTED_AT])) {
+    config[API_ERROR_STARTED_AT] = performance.now();
+  }
   if (usesCookieTokenTransport(config)) {
     config.headers = AxiosHeaders.from(config.headers).set(
       TOKEN_TRANSPORT_HEADER,
@@ -415,6 +435,7 @@ axiosInstance.interceptors.response.use(
 
       // 🚫 No refresh token or remember me: force logout
       if (!rememberMe || !canRefresh) {
+        reportApiError(error);
         setSession(null);
         resetPostHogUser();
         clearTokens();
@@ -428,10 +449,17 @@ axiosInstance.interceptors.response.use(
       if (getIsRefreshing()) {
         return new Promise((resolve, reject) => {
           addToQueue({ resolve, reject });
-        }).then((token) => {
-          originalRequest.headers.Authorization = `Bearer ${token}`;
-          return axiosInstance(originalRequest);
-        });
+        }).then(
+          (token) => {
+            originalRequest.headers.Authorization = `Bearer ${token}`;
+            return axiosInstance(originalRequest);
+          },
+          (refreshError) => {
+            // The refresh this request waited for failed: its 401 is final.
+            reportApiError(error);
+            return Promise.reject(refreshError);
+          },
+        );
       }
 
       // ✅ Set refreshing flag immediately to block duplicates
@@ -476,6 +504,8 @@ axiosInstance.interceptors.response.use(
         originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
         return axiosInstance(originalRequest);
       } catch (err) {
+        // No retry follows: the original 401 is this request's final error.
+        reportApiError(error);
         if (err?.message === "session replaced") {
           return Promise.reject(err);
         }
@@ -552,6 +582,13 @@ axiosInstance.interceptors.response.use(
       window.location.href = "/auth/jwt/login";
     }
 
+    if (
+      status === 405 &&
+      typeof originalRequest?._readQueryGetOn405 === "function"
+    ) {
+      return originalRequest._readQueryGetOn405(error);
+    }
+
     const errData = (error.response && error.response.data) || {
       // Request interceptors (including the development OpenAPI guard) fail
       // before Axios has a response. Preserve their actual explanation rather
@@ -608,6 +645,7 @@ axiosInstance.interceptors.response.use(
       }
     }
 
+    reportApiError(error);
     return Promise.reject(customError);
   },
 );
@@ -3281,6 +3319,14 @@ export const endpoints = {
     analyticsErrors: apiPath("/agentcc/analytics/error-breakdown/"),
     analyticsModels: apiPath("/agentcc/analytics/model-comparison/"),
     managedCredits: apiPath("/agentcc/managed-credits/"),
+    managedCreditEntries: apiPath("/agentcc/managed-credits/entries/"),
+    managedCreditStatement: apiPath("/agentcc/managed-credits/statement/"),
+    managedCreditCheckout: apiPath("/agentcc/managed-credits/checkout/"),
+    managedCreditCheckoutStatus: (sessionId) =>
+      apiPath("/agentcc/managed-credits/checkout/{session_id}/", {
+        session_id: sessionId,
+      }),
+    managedCreditSettings: apiPath("/agentcc/managed-credits/settings/"),
     providerCredentialTest: (id) =>
       apiPath("/agentcc/provider-credentials/{id}/test/", { id: id }),
     providerCredentialRotate: (id) =>

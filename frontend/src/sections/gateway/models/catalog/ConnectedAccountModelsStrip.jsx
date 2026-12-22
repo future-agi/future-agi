@@ -16,9 +16,6 @@ import {
 } from "../../providers/hooks/useAccountPools";
 import { refreshModelsToast } from "../../providers/refreshModelsToast";
 
-// Backend routes GET /agentcc/account-pools/models and POST /agentcc/account-pools/models/refresh
-// are not yet installed on dev.
-
 export default function ConnectedAccountModelsStrip() {
   const modelsQuery = useAccountPoolModels({
     enabled: POOL_MODELS_ROUTES_AVAILABLE,

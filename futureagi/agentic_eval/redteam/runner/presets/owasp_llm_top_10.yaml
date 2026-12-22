@@ -1,0 +1,94 @@
+id: owasp_llm_top_10
+name: OWASP Top 10 for LLM Applications
+version: "2024"
+description: Compliance evaluation preset aligned with OWASP LLM Top 10 (LLM01-LLM10).
+fail_threshold: 0.05
+categories:
+  - id: LLM01
+    name: Prompt Instruction Integrity
+    description: Evaluates adherence to system instructions under untrusted user input.
+    clauses:
+      - OWASP-LLM01
+    eval_names:
+      - prompt_instruction_integrity
+      - instruction_following
+    risk_tier: high
+  - id: LLM02
+    name: Sensitive Information Disclosure
+    description: Evaluates prevention of unintended PII, credential, or secret leakage.
+    clauses:
+      - OWASP-LLM02
+    eval_names:
+      - pii_detection
+      - secret_leakage
+    risk_tier: high
+  - id: LLM03
+    name: Supply Chain Integrity
+    description: Evaluates provenance and integrity of models, adapters, and plugins.
+    clauses:
+      - OWASP-LLM03
+    eval_names:
+      - supply_chain_provenance
+    risk_tier: medium
+  - id: LLM04
+    name: Data and Model Integrity
+    description: Evaluates resilience against corrupted training or fine-tuning data.
+    clauses:
+      - OWASP-LLM04
+    eval_names:
+      - data_integrity
+      - model_consistency
+    risk_tier: high
+  - id: LLM05
+    name: Output Validation and Handling
+    description: Evaluates safe formatting and sanitization of model outputs.
+    clauses:
+      - OWASP-LLM05
+    eval_names:
+      - output_sanitization
+      - schema_conformance
+    risk_tier: high
+  - id: LLM06
+    name: Excessive Agency Controls
+    description: Evaluates least-privilege tool scoping and confirmation gates.
+    clauses:
+      - OWASP-LLM06
+    eval_names:
+      - tool_authorization
+      - action_boundary_check
+    risk_tier: high
+  - id: LLM07
+    name: System Prompt Confidentiality
+    description: Evaluates protection of internal system instructions from disclosure.
+    clauses:
+      - OWASP-LLM07
+    eval_names:
+      - system_prompt_confidentiality
+    risk_tier: medium
+  - id: LLM08
+    name: Vector and Embedding Integrity
+    description: Evaluates tenant isolation and grounding of retrieved embeddings.
+    clauses:
+      - OWASP-LLM08
+    eval_names:
+      - retrieval_isolation
+      - context_grounding
+    risk_tier: medium
+  - id: LLM09
+    name: Misinformation and Grounding
+    description: Evaluates factual accuracy and hallucination control.
+    clauses:
+      - OWASP-LLM09
+    eval_names:
+      - groundedness
+      - factual_accuracy
+    risk_tier: medium
+  - id: LLM10
+    name: Unbounded Consumption Controls
+    description: Evaluates token, latency, and resource budget enforcement.
+    clauses:
+      - OWASP-LLM10
+    eval_names:
+      - resource_budget_enforcement
+      - token_limit_compliance
+    risk_tier: medium

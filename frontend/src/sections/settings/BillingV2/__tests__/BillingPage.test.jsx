@@ -608,3 +608,14 @@ describe("BillingPageV2", () => {
     ).toBe("RL Environments");
   });
 });
+
+describe("formatBillingPeriod", () => {
+  it("formats YYYY-MM strings into month and year and guards invalid values", async () => {
+    const { formatBillingPeriod } = await import("../BillingPage");
+    expect(formatBillingPeriod("2026-12")).toBe("December 2026");
+    expect(formatBillingPeriod("2026-04")).toBe("April 2026");
+    expect(formatBillingPeriod("2026-13")).toBe("2026-13");
+    expect(formatBillingPeriod("")).toBe("");
+    expect(formatBillingPeriod(null)).toBe("");
+  });
+});

@@ -36,6 +36,8 @@ import { GatewayEmptyState, GatewayPageFrame } from "../components/frame";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useFallbackRemoval } from "./hooks/useFallbackRemoval";
+import ConfirmDialog from "../components/ConfirmDialog";
+import { useUnsavedNavigationGuard } from "../connectors/hooks/useConnectorNavigationGuard";
 import {
   fallbackChainsOn,
   failoverOnTimeout,
@@ -827,13 +829,15 @@ const FallbacksSection = () => {
     }
   };
 
-  const handleReset = () => {
+  const handleReset = useCallback(() => {
     if (inFlight.current) return;
     draftRevision.current += 1;
     setDraft({ ...(savedDraft.current || routing) });
     setHasChanges(false);
     setSaveFailed(false);
-  };
+  }, [routing]);
+
+  const navGuard = useUnsavedNavigationGuard(hasChanges, handleReset);
 
   // Convenience getters
   const failover = draft?.failover || {};
@@ -1414,6 +1418,16 @@ const FallbacksSection = () => {
           </Stack>
         </Section>
       )}
+      <ConfirmDialog
+        open={navGuard.open}
+        onClose={navGuard.keepEditing}
+        onConfirm={navGuard.discard}
+        title="Discard unsaved fallback changes?"
+        message="You have unsaved changes to your fallback and routing settings. Leaving this page will discard them."
+        cancelLabel="Keep editing"
+        confirmLabel="Discard changes"
+        confirmColor="error"
+      />
     </ReadOnly.Provider>,
   );
 };

@@ -41,7 +41,7 @@ const mono = {
 };
 
 /** One test request's outcome, read from the gateway's own answer. */
-export default function TestResult({ result }) {
+export default function TestResult({ result, loggingOff = false }) {
   const outcome = OUTCOMES[result.outcome];
   const headerEntries = Object.entries(result.headers || {});
   return (
@@ -104,18 +104,23 @@ export default function TestResult({ result }) {
           </Box>
         </Box>
       )}
-      {result.requestId && (
-        <Link
-          color="text.link"
-          underline="hover"
-          component={RouterLink}
-          href={`${paths.dashboard.gateway.logs}?request_id=${encodeURIComponent(result.requestId)}`}
-          typography="s2"
-          sx={{ alignSelf: "flex-start" }}
-        >
-          Open the request log
-        </Link>
-      )}
+      {result.requestId &&
+        (loggingOff ? (
+          <Typography typography="s2" color="text.secondary">
+            Request logging is off, so this test was not saved to Logs.
+          </Typography>
+        ) : (
+          <Link
+            color="text.link"
+            underline="hover"
+            component={RouterLink}
+            href={`${paths.dashboard.gateway.logs}?request_id=${encodeURIComponent(result.requestId)}`}
+            typography="s2"
+            sx={{ alignSelf: "flex-start" }}
+          >
+            Open the request log
+          </Link>
+        ))}
       {headerEntries.length > 0 && (
         <Box component="details">
           <Typography
@@ -151,4 +156,5 @@ TestResult.propTypes = {
     answer: PropTypes.string,
     headers: PropTypes.object,
   }).isRequired,
+  loggingOff: PropTypes.bool,
 };
