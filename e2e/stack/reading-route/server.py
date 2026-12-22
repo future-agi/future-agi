@@ -166,12 +166,17 @@ class _Handler(BaseHTTPRequestHandler):
             if not sandbox_id:
                 self._send(400, {"error": "sandboxId is required"})
                 return
-            init_payload = {
+            init_payload: dict[str, Any] = {
                 "secrets": body.get("secrets") or {},
                 "command": str(body.get("command") or ""),
                 "platformUrl": str(body.get("platformUrl") or PLATFORM_URL),
                 "swapDeadDirectGateway": bool(body.get("swapDeadDirectGateway")),
+                "swapStalledDirectGateway": bool(body.get("swapStalledDirectGateway")),
             }
+            if body.get("connectTimeoutSeconds") is not None:
+                init_payload["connectTimeoutSeconds"] = body.get(
+                    "connectTimeoutSeconds"
+                )
             try:
                 session = _Session(sandbox_id, init_payload)
             except Exception as exc:  # noqa: BLE001

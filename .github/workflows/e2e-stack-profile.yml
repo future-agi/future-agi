@@ -608,6 +608,7 @@ jobs:
           if [[ $BUILD_BACKEND == true ]]; then built+=("futureagi/future-agi:$IMAGE_TAG" "futureagi/fi-collector:$IMAGE_TAG"); fi
           if [[ $BUILD_FRONTEND == true ]]; then built+=("futureagi/frontend:$IMAGE_TAG"); fi
           if [[ $BUILD_GATEWAY == true ]]; then built+=("futureagi/agentcc-gateway:$IMAGE_TAG"); fi
+          if [[ $E2E_STACK == distributed ]]; then built+=("futureagi/reading-route:$IMAGE_TAG"); fi
           if [[ $E2E_STACK == standalone ]]; then built+=("futureagi/standalone:$IMAGE_TAG"); fi
           built_json=$(printf '%s\n' "${built[@]}" | jq -Rsc 'split("\n") | map(select(length > 0))')
           bin/e2e compose ps --all --quiet | xargs -r docker inspect --format '{{.Config.Image}}' | sort -u |

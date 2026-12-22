@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import http.client
+import inspect
 import json
 import os
 import re
@@ -71,11 +72,79 @@ def swap_origin(url: str, replacement_base: str) -> str:
 
 
 def allocate_closed_loopback_url() -> str:
-    """Return an HTTP URL on 127.0.0.1 with an ephemeral port nothing listens on."""
+    """Return an HTTP URL on 127.0.0.2 with an ephemeral port nothing listens on."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
+        sock.bind(("127.0.0.2", 0))
         port = sock.getsockname()[1]
-    return f"http://127.0.0.1:{port}"
+    return f"http://127.0.0.2:{port}"
+
+
+class _StalledLoopbackListener:
+    """TCP listener on 127.0.0.2 that accepts connections and never sends bytes."""
+
+    def __init__(self) -> None:
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._sock.bind(("127.0.0.2", 0))
+        self._sock.listen(16)
+        self._sock.settimeout(0.2)
+        self._port = int(self._sock.getsockname()[1])
+        self._stop = threading.Event()
+        self._clients_lock = threading.Lock()
+        self._clients: list[socket.socket] = []
+        self._thread = threading.Thread(
+            target=self._accept_loop,
+            name="reading-route-stall",
+            daemon=True,
+        )
+        self._thread.start()
+
+    @property
+    def url(self) -> str:
+        return f"https://127.0.0.2:{self._port}"
+
+    def _accept_loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                conn, _addr = self._sock.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+            with self._clients_lock:
+                if self._stop.is_set():
+                    try:
+                        conn.close()
+                    except OSError:
+                        pass
+                    break
+                self._clients.append(conn)
+
+    def close(self) -> None:
+        self._stop.set()
+        try:
+            self._sock.close()
+        except OSError:
+            pass
+        with self._clients_lock:
+            clients = list(self._clients)
+            self._clients.clear()
+        for conn in clients:
+            try:
+                conn.close()
+            except OSError:
+                pass
+        self._thread.join(timeout=2.0)
+
+
+def _serialize_json_body(body: dict[str, Any], pad_bytes: int = 0) -> bytes:
+    """Serialize a JSON object, optionally padding with RFC 8259 whitespace to ``pad_bytes``."""
+    encoded = json.dumps(body, separators=(",", ":")).encode("utf-8")
+    if pad_bytes <= 0 or len(encoded) >= pad_bytes:
+        return encoded
+    if not encoded.endswith(b"}"):
+        raise ValueError("JSON body must serialize to a JSON object")
+    needed = pad_bytes - len(encoded)
+    return encoded[:-1] + (b" " * needed) + b"}"
 
 
 def _resolve_endpoints(url: str) -> set[tuple[str, int]]:
@@ -111,10 +180,11 @@ def _post_json(
     *,
     timeout: float,
     secrets: tuple[str, ...],
+    pad_bytes: int = 0,
 ) -> dict[str, Any]:
     parsed = urlsplit(base_url.rstrip("/"))
     full_path = f"{parsed.path.rstrip('/')}/{path.lstrip('/')}"
-    payload = json.dumps(body, separators=(",", ":")).encode("utf-8")
+    payload = _serialize_json_body(body, pad_bytes)
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
@@ -141,6 +211,7 @@ def _post_json(
             "hasGatewayRequestId": bool(resp.getheader("x-agentcc-request-id")),
             "body": _scrub(raw[:4096], secrets),
             "elapsedMs": elapsed_ms,
+            "requestBytes": len(payload),
             "error": None,
         }
     except Exception as exc:  # noqa: BLE001 - report error cleanly without secrets
@@ -151,6 +222,7 @@ def _post_json(
             "hasGatewayRequestId": False,
             "body": "",
             "elapsedMs": elapsed_ms,
+            "requestBytes": len(payload),
             "error": _scrub(f"{type(exc).__name__}: {exc}", secrets),
         }
     finally:
@@ -175,6 +247,17 @@ def main() -> int:
     command = str(init.get("command") or "")
     platform_url = str(init.get("platformUrl") or os.environ.get("PLATFORM_URL") or "")
     swap_dead = bool(init.get("swapDeadDirectGateway"))
+    swap_stalled = bool(init.get("swapStalledDirectGateway"))
+    if swap_dead and swap_stalled:
+        raise ValueError(
+            "swapDeadDirectGateway and swapStalledDirectGateway are mutually exclusive"
+        )
+    connect_timeout_raw = init.get("connectTimeoutSeconds")
+    connect_timeout_seconds: float | None = None
+    if connect_timeout_raw is not None:
+        connect_timeout_seconds = float(connect_timeout_raw)
+        if connect_timeout_seconds <= 0:
+            raise ValueError("connectTimeoutSeconds must be positive")
 
     command_env = parse_command_exports(command)
     command_has_four_names = all(
@@ -201,9 +284,41 @@ def main() -> int:
                 swapped_command_env[key], platform_url
             )
 
-    # Swap 2: when requested, point direct gateway at a closed loopback port.
-    if swap_dead and swapped_secrets.get(DIRECT_URL_ENV):
+    # Swap 2: when requested, point direct gateway at a closed or stalled loopback endpoint.
+    stalled_listener: _StalledLoopbackListener | None = None
+    if swap_stalled and swapped_secrets.get(DIRECT_URL_ENV):
+        stalled_listener = _StalledLoopbackListener()
+        swapped_secrets[DIRECT_URL_ENV] = stalled_listener.url
+    elif swap_dead and swapped_secrets.get(DIRECT_URL_ENV):
         swapped_secrets[DIRECT_URL_ENV] = allocate_closed_loopback_url()
+
+    try:
+        return _run_worker(
+            raw_secrets=raw_secrets,
+            swapped_secrets=swapped_secrets,
+            swapped_command_env=swapped_command_env,
+            command_has_four_names=command_has_four_names,
+            command_has_direct_names=command_has_direct_names,
+            swap_dead=swap_dead,
+            swap_stalled=swap_stalled,
+            connect_timeout_seconds=connect_timeout_seconds,
+        )
+    finally:
+        if stalled_listener is not None:
+            stalled_listener.close()
+
+
+def _run_worker(
+    *,
+    raw_secrets: dict[str, Any],
+    swapped_secrets: dict[str, str],
+    swapped_command_env: dict[str, str],
+    command_has_four_names: bool,
+    command_has_direct_names: bool,
+    swap_dead: bool,
+    swap_stalled: bool,
+    connect_timeout_seconds: float | None,
+) -> int:
 
     # Populate os.environ from the recorded reading command (never direct names).
     for key in (
@@ -280,7 +395,34 @@ def main() -> int:
         entrypoint._SIMULATOR_SECRETS_PATH = sim_secrets_path
 
         _all_values, gateway_values = entrypoint.configure_authoring_credentials()
-        route = entrypoint.start_model_route(gateway_values)
+        if connect_timeout_seconds is not None:
+            import fi.alk.harness.model_route as model_route_mod
+
+            orig_init = model_route_mod.ModelRoute.__init__
+            sig_default = (
+                inspect.signature(orig_init).parameters["connect_timeout"].default
+            )
+            kit_default = max(
+                float(model_route_mod.CONNECT_TIMEOUT_SECONDS),
+                float(sig_default),
+            )
+
+            def _init_with_connect_timeout(
+                route_self: Any, *args: Any, **kwargs: Any
+            ) -> None:
+                # Honor the shorter test timeout only while the kit default stays <= 10 s,
+                # so raising the kit default still fails the stalled-connect check.
+                if "connect_timeout" not in kwargs and kit_default <= 10.0:
+                    kwargs["connect_timeout"] = connect_timeout_seconds
+                orig_init(route_self, *args, **kwargs)
+
+            model_route_mod.ModelRoute.__init__ = _init_with_connect_timeout  # type: ignore[method-assign]
+            try:
+                route = entrypoint.start_model_route(gateway_values)
+            finally:
+                model_route_mod.ModelRoute.__init__ = orig_init  # type: ignore[method-assign]
+        else:
+            route = entrypoint.start_model_route(gateway_values)
         if route is not None:
             secret_values.append(route.local_token)
 
@@ -311,6 +453,7 @@ def main() -> int:
                 "commandHasFourNames": command_has_four_names,
                 "commandHasDirectNames": command_has_direct_names,
                 "swapDeadDirectGateway": swap_dead,
+                "swapStalledDirectGateway": swap_stalled,
             }
         )
 
@@ -345,6 +488,7 @@ def main() -> int:
                     requests_spec = msg.get("requests") or []
                     concurrent_mode = bool(msg.get("concurrent"))
                     timeout = float(msg.get("timeoutSeconds") or 30.0)
+                    top_pad_bytes = int(msg.get("padBytes") or 0)
                     route_url = os.environ.get("ALK_CLAUDE_GATEWAY_URL", "")
                     route_key = os.environ.get("ALK_CLAUDE_GATEWAY_API_KEY", "")
 
@@ -355,6 +499,7 @@ def main() -> int:
                         cur_route_url: str = route_url,
                         cur_route_key: str = route_key,
                         cur_timeout: float = timeout,
+                        cur_top_pad: int = top_pad_bytes,
                     ) -> dict[str, Any]:
                         target = str(item.get("target") or "route")
                         if target == "backend":
@@ -364,7 +509,8 @@ def main() -> int:
                         else:
                             url, key = cur_route_url, cur_route_key
                         path = str(item.get("path") or "/v1/messages")
-                        body = item.get("body") or {}
+                        item_pad = int(item.get("padBytes") or cur_top_pad or 0)
+                        body = dict(item.get("body") or {})
                         if barrier is not None:
                             try:
                                 barrier.wait(timeout=10.0)
@@ -377,6 +523,7 @@ def main() -> int:
                             body,
                             timeout=cur_timeout,
                             secrets=secrets_tuple,
+                            pad_bytes=item_pad,
                         )
 
                     with connect_lock:

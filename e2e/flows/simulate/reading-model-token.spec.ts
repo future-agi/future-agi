@@ -217,6 +217,7 @@ interface RouteCallResult {
   hasGatewayRequestId: boolean;
   body: string;
   elapsedMs: number;
+  requestBytes?: number;
   gatewayConnectsDelta?: number;
   backendConnectsDelta?: number;
   error: string | null;
@@ -229,6 +230,15 @@ interface RouteCallsResponse {
   directEnvAbsent: boolean;
   gatewayConnectsDelta: number;
   backendConnectsDelta: number;
+  connectCounts: { gateway: number; backend: number };
+}
+
+interface RouteStatusResponse {
+  sandboxId: string;
+  routeActive: boolean;
+  usingBackend: boolean;
+  directEnvAbsent: boolean;
+  connectCounts: { gateway: number; backend: number };
 }
 
 interface GatewayKeyEntry {
@@ -322,6 +332,13 @@ test(
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
     const sharedKeyHash = sha256(E2E.gatewayInternalKey);
     const platformActor = await setupPlatformOrg(request, `reading-d-${suffix}`);
+    await testInfo.attach('reading-d-orgs', {
+      contentType: 'application/json',
+      body: JSON.stringify({
+        customerOrgId: actor.organizationId,
+        platformOrgId: platformActor.organizationId,
+      }),
+    });
 
     try {
       let directScanId = '';
@@ -338,6 +355,10 @@ test(
         });
         expect(started.status(), await started.text()).toBe(202);
         directScanId = (await started.json()).id;
+        await testInfo.attach('seeded-direct-scan', {
+          contentType: 'application/json',
+          body: JSON.stringify({ scanId: directScanId, sourceId: source.source_id }),
+        });
         await expect.poll(async () => {
           const response = await request.get(`${E2E.apiUrl}${SCAN_PATH}${directScanId}/`, { headers });
           return response.ok() ? (await response.json()).status : `http ${response.status()}`;
@@ -420,6 +441,10 @@ test(
         });
         expect(started.status(), await started.text()).toBe(202);
         const noKeyScanId = (await started.json()).id as string;
+        await testInfo.attach('seeded-nokey-scan', {
+          contentType: 'application/json',
+          body: JSON.stringify({ scanId: noKeyScanId, sourceId: source.source_id }),
+        });
         await expect.poll(async () => {
           const response = await request.get(`${E2E.apiUrl}${SCAN_PATH}${noKeyScanId}/`, { headers });
           return response.ok() ? (await response.json()).status : `http ${response.status()}`;
@@ -436,6 +461,10 @@ test(
           .filter((one) => one.labels['futureagi.agent_scan'] === noKeyScanId);
         expect(matches).toHaveLength(1);
         const noKeyInspection = matches[0];
+        await testInfo.attach('nokey-inspection', {
+          contentType: 'application/json',
+          body: JSON.stringify({ scanId: noKeyScanId, sandboxId: noKeyInspection.sandboxId }),
+        });
         expect(noKeyInspection.secretsKeys).not.toContain(DIRECT_URL_ENV);
         expect(noKeyInspection.secretsKeys).not.toContain(DIRECT_KEY_ENV);
         expect(noKeyInspection.commandContainsDirectNames).toBe(false);
@@ -485,24 +514,24 @@ test(
       steps: [
         'provision isolated platform organizations on the gateway (normal pricing and high per-token pricing to reach the key grant cap deterministically)',
         'case 1 (good key): verify calls reach the gateway directly and none reaches the backend model route',
-        'case 2 (key revoked partway): revoke the temporary key mid-reading, verify 401 invalid_api_key, verify the next call moves to the backend, and verify later calls never reach the gateway again',
-        'case 3 (closed gateway address): swap the direct gateway address in reading-route to an unbound local port without touching the shared gateway, verify the call moves to the backend within the connection limit and later calls stay there',
+        'case 2 (key revoked partway): revoke the temporary key mid-reading, verify 401 invalid_api_key, verify a multi-MB next call moves to the backend cleanly, and verify later calls never reach the gateway again',
+        'case 3 (unreachable gateway address): swap the direct gateway address in reading-route to a closed port and to a stalled handshake listener without touching the shared gateway, verify both move to the backend within their connect bounds and later calls stay there',
         'case 4 (disallowed model): send a model outside the key allowlist, verify gateway model_not_permitted and backend reading_model_not_allowed, and verify later allowed calls still go directly to the gateway',
         'case 5 (cap reached): exhaust the real grant cap on the high-priced platform org, verify the cap message comes back without moving to the backend',
-        'case 6 (concurrent move): revoke the key and send five concurrent calls, verify all succeed and exactly one backend route log line says used the backend route beside a direct launch log',
+        'case 6 (concurrent move): revoke the key and send five concurrent calls, verify the burst hits the gateway first, all succeed, a follow-up call skips the gateway, and exactly one backend route log line says used the backend route beside a direct launch log',
       ],
       backendChecks: [
         'case 1 records two 200 rows in PG agentcc_request_log for the temporary key and zero backend model calls',
-        'case 2 moves on 401 invalid_api_key, serves later calls from backend with zero gateway socket connects, and logs used the backend route once',
-        'case 3 fails over to backend within 10 s while the shared gateway remains healthy and answering 200 on the real key',
+        'case 2 moves on 401 invalid_api_key with a 3.5 MiB body, serves later calls from backend with zero gateway socket connects, and logs used the backend route once',
+        'case 3 fails over to backend on both immediate connection refusal and bounded stalled connect timeout while the shared gateway remains healthy and answering 200 on the real key',
         'case 4 returns 403 model_not_permitted from gateway and 403 reading_model_not_allowed from backend while keeping later gpt-4o calls direct to gateway with zero used-the-backend-route logs',
         'case 5 returns 402 agent_key_budget_exhausted without cannot be read and records zero backend model calls',
-        'case 6 records launch route=direct, five 200 backend calls, and exactly one reading_model_used_backend_route log line worded used the backend route',
+        'case 6 records launch route=direct, at least one gateway connect during the burst, zero gateway connects on the post-burst call, six 200 backend calls, and exactly one reading_model_used_backend_route log line worded used the backend route',
       ],
     }),
   },
   async ({ request, actor, probe }, testInfo) => {
-    test.setTimeout(POLL.ASYNC_JOB.timeout * 6 + 180_000);
+    test.setTimeout(POLL.ASYNC_JOB.timeout * 7 + 180_000);
     const headers = knowledgeHeaders(actor);
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
     const platformActor = await setupPlatformOrg(request, `reading-c-norm-${suffix}`);
@@ -510,6 +539,14 @@ test(
     // one call costs $7.00 and exhausts the real $5.00 reading grant cap cleanly.
     const capPlatformActor = await setupPlatformOrg(request, `reading-c-cap-${suffix}`, {
       [READING_MODEL]: { input_per_mtok: 500_000, output_per_mtok: 500_000 },
+    });
+    await testInfo.attach('reading-route-orgs', {
+      contentType: 'application/json',
+      body: JSON.stringify({
+        customerOrgId: actor.organizationId,
+        platformOrgId: platformActor.organizationId,
+        capPlatformOrgId: capPlatformActor.organizationId,
+      }),
     });
 
     const waitForGatewayKeyId = async (runId: string): Promise<string> => {
@@ -527,13 +564,25 @@ test(
       return foundId;
     };
 
+    const routeStatus = async (sandboxId: string): Promise<RouteStatusResponse> => {
+      const res = await request.get(`${E2E.readingRouteUrl}/sessions/${encodeURIComponent(sandboxId)}`);
+      expect(res.status(), await res.text()).toBe(200);
+      return (await res.json()) as RouteStatusResponse;
+    };
+
     const routeCalls = async (
       sandboxId: string,
-      requests: Array<{ path?: string; target?: 'route' | 'backend' | 'gateway'; body: Record<string, unknown> }>,
+      requests: Array<{
+        path?: string;
+        target?: 'route' | 'backend' | 'gateway';
+        body: Record<string, unknown>;
+        padBytes?: number;
+      }>,
       concurrent = false,
+      timeoutSeconds?: number,
     ): Promise<RouteCallsResponse> => {
       const res = await request.post(`${E2E.readingRouteUrl}/sessions/${encodeURIComponent(sandboxId)}/calls`, {
-        data: { requests, concurrent },
+        data: { requests, concurrent, ...(timeoutSeconds !== undefined ? { timeoutSeconds } : {}) },
       });
       expect(res.status(), await res.text()).toBe(200);
       return (await res.json()) as RouteCallsResponse;
@@ -541,7 +590,12 @@ test(
 
     const withHeldReading = async (
       caseName: string,
-      opts: { platformOrgId: string; swapDeadDirectGateway?: boolean },
+      opts: {
+        platformOrgId: string;
+        swapDeadDirectGateway?: boolean;
+        swapStalledDirectGateway?: boolean;
+        connectTimeoutSeconds?: number;
+      },
       run: (ctx: { scanId: string; sandboxId: string; keyId: string; runId: string }) => Promise<void>,
     ) => {
       const jobName = `e2e-reading-c-${caseName}-${suffix}`;
@@ -551,7 +605,14 @@ test(
       });
       const source = await uploadAgentSource(request, actor, jobName);
       const armed = await request.post(READING_ROUTE_HOLD, {
-        data: { name: jobName, swapDeadDirectGateway: Boolean(opts.swapDeadDirectGateway) },
+        data: {
+          name: jobName,
+          swapDeadDirectGateway: Boolean(opts.swapDeadDirectGateway),
+          swapStalledDirectGateway: Boolean(opts.swapStalledDirectGateway),
+          ...(opts.connectTimeoutSeconds !== undefined
+            ? { connectTimeoutSeconds: opts.connectTimeoutSeconds }
+            : {}),
+        },
       });
       expect(armed.status(), await armed.text()).toBe(200);
       const started = await request.post(`${E2E.apiUrl}${SCAN_PATH}`, {
@@ -560,15 +621,25 @@ test(
       });
       expect(started.status(), await started.text()).toBe(202);
       const scanId = (await started.json()).id as string;
+      await testInfo.attach(`seeded-scan-${caseName}`, {
+        contentType: 'application/json',
+        body: JSON.stringify({ scanId, sourceId: source.source_id, platformOrgId: opts.platformOrgId }),
+      });
       let inspection: ReadingInspection | undefined;
+      let bodyFailed = false;
       try {
         await expect.poll(async () => {
           const res = await request.get(READING_INSPECTIONS);
-          if (!res.ok()) return false;
+          if (!res.ok()) return 'pending';
           inspection = ((await res.json()).inspections as ReadingInspection[])
             .find((one) => one.labels['futureagi.agent_scan'] === scanId);
-          return Boolean(inspection?.held && inspection.routeSession?.ready);
-        }, POLL.ASYNC_JOB).toBe(true);
+          if (inspection?.routeSession?.error) {
+            return `error: ${inspection.routeSession.error}`;
+          }
+          return inspection?.held && inspection.routeSession?.ready ? 'ready' : 'pending';
+        }, POLL.ASYNC_JOB).not.toBe('pending');
+        expect(inspection?.routeSession?.error, JSON.stringify(inspection?.routeSession)).toBeFalsy();
+        expect(inspection?.held && inspection.routeSession?.ready, JSON.stringify(inspection)).toBe(true);
         const live = inspection!;
         expect(live.routeSession?.routeActive, JSON.stringify(live.routeSession)).toBe(true);
         expect(live.routeSession?.directEnvAbsent).toBe(true);
@@ -588,17 +659,26 @@ test(
           return runId;
         }, POLL.ASYNC_JOB).not.toBe('');
         const keyId = await waitForGatewayKeyId(runId);
+        await testInfo.attach(`seeded-session-${caseName}`, {
+          contentType: 'application/json',
+          body: JSON.stringify({ scanId, sandboxId: live.sandboxId, keyId, runId }),
+        });
         await run({ scanId, sandboxId: live.sandboxId, keyId, runId });
+      } catch (err) {
+        bodyFailed = true;
+        throw err;
       } finally {
         if (inspection?.sandboxId) {
           await request.post(READING_ROUTE_RELEASE, {
             data: { sandboxId: inspection.sandboxId },
           }).catch(() => {});
         }
-        await expect.poll(async () => {
-          const response = await request.get(`${E2E.apiUrl}${SCAN_PATH}${scanId}/`, { headers });
-          return response.ok() ? (await response.json()).status : `http ${response.status()}`;
-        }, POLL.ASYNC_JOB).toBe('found');
+        if (!bodyFailed) {
+          await expect.poll(async () => {
+            const response = await request.get(`${E2E.apiUrl}${SCAN_PATH}${scanId}/`, { headers });
+            return response.ok() ? (await response.json()).status : `http ${response.status()}`;
+          }, POLL.ASYNC_JOB).toBe('found');
+        }
       }
     };
 
@@ -662,9 +742,13 @@ test(
           expect(JSON.parse(directProbe.reply).error?.code).toBe('invalid_api_key');
 
           const p2 = `c2-after-revoke-1-${suffix}`;
-          const second = await routeCalls(sandboxId, [{ body: messagesBody(READING_MODEL, p2) }]);
+          // Send a 5 MiB body so the gateway returns early 401 before draining the body.
+          const second = await routeCalls(sandboxId, [
+            { body: messagesBody(READING_MODEL, p2), padBytes: 5_242_880 },
+          ]);
           expect(second.usingBackend).toBe(true);
-          expect(second.results[0].status).toBe(200);
+          expect(second.results[0].requestBytes).toBeGreaterThanOrEqual(5_242_880);
+          expect(second.results[0].status, second.results[0].error || second.results[0].body).toBe(200);
           expect(second.results[0].hasGatewayRequestId).toBe(false);
           expect(JSON.parse(second.results[0].body).content).toEqual([{ type: 'text', text: `echo: ${p2}` }]);
           expect(second.results[0].gatewayConnectsDelta).toBeGreaterThanOrEqual(1);
@@ -716,6 +800,48 @@ test(
             const sharedProbe = await request.post(MODEL_REPLAY_DIRECT, { data: { sandboxId } });
             expect(sharedProbe.status()).toBe(200);
             expect(((await sharedProbe.json()) as { status: number | null }).status).toBe(200);
+
+            const logs = await actor.api.get<RouteLogsPayload>(READING_ROUTE_LOGS_PATH, {
+              sandbox_id: sandboxId,
+              scan_id: scanId,
+            });
+            expect(logs.backendModelCalls.map((c) => c.status)).toEqual([200, 200]);
+            expect(logs.backendRouteLogs).toHaveLength(1);
+          },
+        );
+
+        await withHeldReading(
+          'stalled-gateway',
+          {
+            platformOrgId: platformActor.organizationId,
+            swapStalledDirectGateway: true,
+            connectTimeoutSeconds: 1.5,
+          },
+          async ({ scanId, sandboxId }) => {
+            const p1 = `c3-stalled-1-${suffix}`;
+            const first = await routeCalls(
+              sandboxId,
+              [{ body: messagesBody(READING_MODEL, p1) }],
+              false,
+              8,
+            );
+            expect(first.usingBackend).toBe(true);
+            expect(first.results[0].status, first.results[0].error || first.results[0].body).toBe(200);
+            expect(first.results[0].hasGatewayRequestId).toBe(false);
+            expect(first.results[0].elapsedMs).toBeGreaterThanOrEqual(1200);
+            expect(first.results[0].elapsedMs).toBeLessThan(5000);
+            expect(JSON.parse(first.results[0].body).content).toEqual([{ type: 'text', text: `echo: ${p1}` }]);
+            expect(first.results[0].gatewayConnectsDelta).toBeGreaterThanOrEqual(1);
+            expect(first.results[0].backendConnectsDelta).toBeGreaterThanOrEqual(1);
+
+            const p2 = `c3-stalled-2-${suffix}`;
+            const second = await routeCalls(sandboxId, [{ body: messagesBody(READING_MODEL, p2) }]);
+            expect(second.usingBackend).toBe(true);
+            expect(second.results[0].status).toBe(200);
+            expect(second.results[0].hasGatewayRequestId).toBe(false);
+            expect(JSON.parse(second.results[0].body).content).toEqual([{ type: 'text', text: `echo: ${p2}` }]);
+            expect(second.results[0].gatewayConnectsDelta).toBe(0);
+            expect(second.results[0].backendConnectsDelta).toBeGreaterThanOrEqual(1);
 
             const logs = await actor.api.get<RouteLogsPayload>(READING_ROUTE_LOGS_PATH, {
               sandbox_id: sandboxId,
@@ -808,6 +934,9 @@ test(
           });
           expect(revoked.status(), await revoked.text()).toBe(200);
 
+          const beforeBurst = await routeStatus(sandboxId);
+          const gatewayConnectsBefore = beforeBurst.connectCounts.gateway;
+
           const prompts = Array.from({ length: 5 }, (_, i) => `c6-concurrent-${i}-${suffix}`);
           const burst = await routeCalls(
             sandboxId,
@@ -815,31 +944,33 @@ test(
             true,
           );
           expect(burst.usingBackend).toBe(true);
+          expect(burst.connectCounts.gateway - gatewayConnectsBefore).toBeGreaterThanOrEqual(1);
+          expect(burst.gatewayConnectsDelta).toBeGreaterThanOrEqual(1);
           expect(burst.results.map((r) => r.status)).toEqual([200, 200, 200, 200, 200]);
           const echoes = burst.results
             .map((r) => JSON.parse(r.body).content?.[0]?.text as string)
             .sort();
           expect(echoes).toEqual(prompts.map((p) => `echo: ${p}`).sort());
 
+          const pAfter = `c6-after-burst-${suffix}`;
+          const afterBurst = await routeCalls(sandboxId, [{ body: messagesBody(READING_MODEL, pAfter) }]);
+          expect(afterBurst.usingBackend).toBe(true);
+          expect(afterBurst.results[0].status).toBe(200);
+          expect(afterBurst.results[0].hasGatewayRequestId).toBe(false);
+          expect(afterBurst.results[0].gatewayConnectsDelta).toBe(0);
+          expect(afterBurst.results[0].backendConnectsDelta).toBeGreaterThanOrEqual(1);
+          expect(JSON.parse(afterBurst.results[0].body).content).toEqual([{ type: 'text', text: `echo: ${pAfter}` }]);
+
           const logs = await actor.api.get<RouteLogsPayload>(READING_ROUTE_LOGS_PATH, {
             sandbox_id: sandboxId,
             scan_id: scanId,
           });
           expect(logs.launchLogs.map((l) => l.route)).toEqual(['direct']);
-          expect(logs.backendModelCalls.map((c) => c.status)).toEqual([200, 200, 200, 200, 200]);
+          expect(logs.backendModelCalls.map((c) => c.status)).toEqual([200, 200, 200, 200, 200, 200]);
           expect(logs.backendRouteLogs).toHaveLength(1);
           expect(logs.backendRouteLogs[0].detail).toBe('used the backend route');
           expect(JSON.stringify(logs.backendRouteLogs[0]).toLowerCase()).not.toContain('moved');
         });
-      });
-
-      await testInfo.attach('reading-route-orgs', {
-        contentType: 'application/json',
-        body: JSON.stringify({
-          customerOrganizationId: actor.organizationId,
-          platformOrganizationId: platformActor.organizationId,
-          capPlatformOrganizationId: capPlatformActor.organizationId,
-        }),
       });
     } finally {
       await actor.api.post(READING_ROUTE_OVERRIDE_PATH, { reset: true }).catch(() => {});

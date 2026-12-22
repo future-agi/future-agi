@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, ClassVar
 
@@ -38,6 +39,9 @@ MAX_RECORDS_PER_KEY = 200
 _override_platform_org: ContextVar[str | None] = ContextVar(
     "_e2e_reading_route_platform_org", default=None
 )
+_current_launch_org: ContextVar[str | None] = ContextVar(
+    "_e2e_reading_route_launch_org", default=None
+)
 _hooks_lock = threading.Lock()
 _hooks_installed = False
 _fallback_store_lock = threading.Lock()
@@ -48,8 +52,8 @@ def _override_cache_key(customer_org_id: str) -> str:
     return f"{OVERRIDE_KEY_PREFIX}{customer_org_id}"
 
 
-def _launch_logs_key(sandbox_id: str) -> str:
-    return f"{LAUNCH_LOGS_KEY_PREFIX}{sandbox_id}"
+def _launch_logs_key(organization_id: str, sandbox_id: str) -> str:
+    return f"{LAUNCH_LOGS_KEY_PREFIX}{organization_id}:{sandbox_id}"
 
 
 def _backend_logs_key(organization_id: str) -> str:
@@ -93,12 +97,15 @@ def _append_record(cache_key: str, item: dict[str, Any]) -> None:
                 "e2e reading_route redis append failed; falling back to cache"
             )
     with _fallback_store_lock:
-        current = cache.get(cache_key)
-        records = list(current) if isinstance(current, list) else []
-        records.append(item)
-        if len(records) > MAX_RECORDS_PER_KEY:
-            records = records[-MAX_RECORDS_PER_KEY:]
-        cache.set(cache_key, records, RECORD_TTL_SECONDS)
+        try:
+            current = cache.get(cache_key)
+            records = list(current) if isinstance(current, list) else []
+            records.append(item)
+            if len(records) > MAX_RECORDS_PER_KEY:
+                records = records[-MAX_RECORDS_PER_KEY:]
+            cache.set(cache_key, records, RECORD_TTL_SECONDS)
+        except Exception:  # noqa: BLE001 - best-effort E2E capture never masks responses
+            _logger.debug("e2e reading_route fallback cache append failed")
 
 
 def _read_records(cache_key: str) -> list[dict[str, Any]]:
@@ -147,15 +154,17 @@ def _capture_launch_log(event: str, kw: dict[str, Any]) -> None:
     if event != "agent_reading_model_route_selected":
         return
     sandbox_id = str(kw.get("sandbox_id") or "").strip()
-    if not sandbox_id:
+    org_id = str(kw.get("organization_id") or _current_launch_org.get() or "").strip()
+    if not sandbox_id or not org_id:
         return
     _append_record(
-        _launch_logs_key(sandbox_id),
+        _launch_logs_key(org_id, sandbox_id),
         {
             "event": event,
             "route": str(kw.get("route") or ""),
             "reason": str(kw.get("reason") or ""),
             "sandbox_id": sandbox_id,
+            "organization_id": org_id,
             "run_id": str(kw.get("run_id") or ""),
             "reading": str(kw.get("reading") or ""),
         },
@@ -229,6 +238,20 @@ def install_e2e_reading_route_hooks() -> None:
         agent_reading_sandbox.issue_platform_sandbox_key = (
             _e2e_issue_platform_sandbox_key
         )
+
+        orig_sandbox = agent_reading_sandbox._sandbox
+
+        @contextmanager
+        def _e2e_sandbox(*args: Any, **kwargs: Any):
+            org = kwargs.get("organization_id")
+            token = _current_launch_org.set(str(org).strip() if org else None)
+            try:
+                with orig_sandbox(*args, **kwargs) as ready:
+                    yield ready
+            finally:
+                _current_launch_org.reset(token)
+
+        agent_reading_sandbox._sandbox = _e2e_sandbox
 
         agent_reading_sandbox.logger = _CapturingLogger(
             agent_reading_sandbox.logger, _capture_launch_log
@@ -308,7 +331,9 @@ class E2EReadingRouteLogsView(APIView):
         org_id = str(organization.id)
         sandbox_id = str(request.query_params.get("sandbox_id") or "").strip()
         scan_id = str(request.query_params.get("scan_id") or "").strip()
-        launch_logs = _read_records(_launch_logs_key(sandbox_id)) if sandbox_id else []
+        launch_logs = (
+            _read_records(_launch_logs_key(org_id, sandbox_id)) if sandbox_id else []
+        )
         backend_logs = _read_records(_backend_logs_key(org_id))
         backend_calls = _read_records(_backend_calls_key(org_id))
         if scan_id:

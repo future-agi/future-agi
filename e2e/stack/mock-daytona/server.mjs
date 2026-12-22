@@ -223,12 +223,22 @@ async function callDirectModel(grant) {
   return result;
 }
 
-async function startReadingRouteSession(sandboxId, secrets, command, swapDeadDirectGateway) {
+async function startReadingRouteSession(sandboxId, secrets, command, hold) {
   try {
+    const payload = {
+      sandboxId,
+      secrets,
+      command,
+      swapDeadDirectGateway: Boolean(hold?.swapDeadDirectGateway),
+      swapStalledDirectGateway: Boolean(hold?.swapStalledDirectGateway),
+      ...(hold?.connectTimeoutSeconds !== undefined
+        ? { connectTimeoutSeconds: hold.connectTimeoutSeconds }
+        : {}),
+    };
     const response = await fetch(`${READING_ROUTE_URL.replace(/\/$/, '')}/sessions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ sandboxId, secrets, command, swapDeadDirectGateway }),
+      body: JSON.stringify(payload),
       signal: AbortSignal.timeout(30_000),
     });
     const text = await response.text();
@@ -522,8 +532,25 @@ const server = http.createServer(async (req, res) => {
     const name = String(body.name || '').trim();
     if (!name) return reply(res, 400, { message: 'name is required' });
     const swapDeadDirectGateway = Boolean(body.swapDeadDirectGateway);
-    readingRouteHolds.set(name, { swapDeadDirectGateway });
-    return reply(res, 200, { armed: true, name, swapDeadDirectGateway });
+    const swapStalledDirectGateway = Boolean(body.swapStalledDirectGateway);
+    const rawTimeout = body.connectTimeoutSeconds;
+    const connectTimeoutSeconds = (
+      typeof rawTimeout === 'number' && Number.isFinite(rawTimeout) && rawTimeout > 0
+        ? rawTimeout
+        : undefined
+    );
+    readingRouteHolds.set(name, {
+      swapDeadDirectGateway,
+      swapStalledDirectGateway,
+      connectTimeoutSeconds,
+    });
+    return reply(res, 200, {
+      armed: true,
+      name,
+      swapDeadDirectGateway,
+      swapStalledDirectGateway,
+      ...(connectTimeoutSeconds !== undefined ? { connectTimeoutSeconds } : {}),
+    });
   }
   if (path === '/reading-route/release' && req.method === 'POST') {
     const { sandboxId } = JSON.parse((await readBody(req)).toString() || '{}');
@@ -615,7 +642,7 @@ const server = http.createServer(async (req, res) => {
             holdActive = true;
             inspection.held = true;
             inspection.routeSession = await startReadingRouteSession(
-              sandboxId, secrets, rawCmd, hold.swapDeadDirectGateway,
+              sandboxId, secrets, rawCmd, hold,
             );
             const timer = setTimeout(() => { releaseHeldSandbox(sandboxId); }, HOLD_TIMEOUT_MS);
             timer.unref?.();

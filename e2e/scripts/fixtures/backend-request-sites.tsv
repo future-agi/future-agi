@@ -226,6 +226,7 @@ flows/simulate/reading-model-token.spec.ts	send request.get READING_INSPECTIONS	
 flows/simulate/reading-model-token.spec.ts	send request.post MODEL_REPLAY_DIRECT	3	mock-daytona loopback only
 flows/simulate/reading-model-token.spec.ts	send request.post READING_ROUTE_HOLD	1	mock-daytona loopback only
 flows/simulate/reading-model-token.spec.ts	send request.post READING_ROUTE_RELEASE	1	mock-daytona loopback only
+flows/simulate/reading-model-token.spec.ts	send request.get `${E2E.readingRouteUrl}/sessions/${encodeURIComponent(sandboxId	1	reading-route loopback only
 flows/simulate/reading-model-token.spec.ts	send request.post `${E2E.readingRouteUrl}/sessions/${encodeURIComponent(sandboxId	1	reading-route loopback only
 flows/simulate/reading-model-token.spec.ts	send request.get `${E2E.gatewayUrl}/-/keys`	1	gateway admin loopback only
 flows/simulate/reading-model-token.spec.ts	send request.delete `${E2E.gatewayUrl}/-/keys/${encodeURIComponent(keyId	2	gateway admin loopback only

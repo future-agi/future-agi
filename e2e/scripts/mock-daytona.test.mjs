@@ -510,4 +510,32 @@ test('mock-daytona records redacted reading inspections, replays direct keys, an
   assert.deepEqual(routeDeletes, [box2.id]);
   const doneStatus = await (await fetch(`${base}/toolbox/${box2.id}/process/session/agent-reading/command/${exec2.cmdId}`)).json();
   assert.equal(doneStatus.exitCode, 0);
+
+  // 3. Held reading with stalled-connect timeout options forwarded to reading-route.
+  await post('/reading-route/hold', {
+    name: 'held-scan-stalled',
+    swapStalledDirectGateway: true,
+    connectTimeoutSeconds: 1.5,
+  });
+  const box3 = await post('/api/sandbox', { labels: { 'futureagi.agent_scan': 'scan-c-2' } });
+  const form3 = new FormData();
+  form3.append('files[0].path', '/run/futureagi/simulator-secrets.json');
+  form3.append('files[0].file', new Blob([JSON.stringify({
+    AGENTCC_BASE_URL: 'https://platform.e2e.invalid/simulate/api/agent-reading-model',
+    AGENTCC_API_KEY: runToken,
+    ALK_READING_DIRECT_GATEWAY_URL: 'http://agentcc-gateway:8080',
+    ALK_READING_DIRECT_GATEWAY_API_KEY: directKey,
+  })]), 'simulator-secrets.json');
+  form3.append('files[1].path', '/work/job.json');
+  form3.append('files[1].file', new Blob([JSON.stringify({ metadata: { name: 'held-scan-stalled' } })]), 'job.json');
+  await fetch(`${base}/toolbox/${box3.id}/files/bulk-upload`, { method: 'POST', body: form3 });
+  await post(`/toolbox/${box3.id}/process/session`, { sessionId: 'agent-reading' });
+  await post(`/toolbox/${box3.id}/process/session/agent-reading/exec`, { command: daytonaCmd });
+  assert.equal(routeSessions.length, 2);
+  assert.equal(routeSessions[1].sandboxId, box3.id);
+  assert.equal(routeSessions[1].swapDeadDirectGateway, false);
+  assert.equal(routeSessions[1].swapStalledDirectGateway, true);
+  assert.equal(routeSessions[1].connectTimeoutSeconds, 1.5);
+  await post('/reading-route/release', { sandboxId: box3.id });
+  assert.deepEqual(routeDeletes, [box2.id, box3.id]);
 });

@@ -164,6 +164,8 @@ class AgentReadingModelView(AsyncAPIView):
         payload, model = await sync_to_async(
             credentials.checked_body, thread_sensitive=False
         )(grant, request.body)
+        # Logs once per marked reading reaching the backend (including spend-refused,
+        # one-off unreadable-budget, or older-kit calls), hence "used the backend route".
         if await sync_to_async(
             credentials.claim_direct_route_backend_log, thread_sensitive=False
         )(grant):

@@ -476,9 +476,11 @@ services:
       - "127.0.0.1:28084:8080"
     restart: "no"
   reading-route:
+    image: futureagi/reading-route:${FUTURE_AGI_VERSION:-latest}
     build:
       context: ./e2e/stack/reading-route
       dockerfile: Dockerfile
+    profiles: ["reading-route"]
     environment:
       PLATFORM_URL: http://backend
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
