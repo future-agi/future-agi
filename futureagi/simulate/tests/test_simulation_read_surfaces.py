@@ -332,7 +332,10 @@ def test_private_livekit_state_is_not_call_response_data(auth_client, simulation
         snapshot.provider_call_data == stored
     )  # even the cached instance is unchanged
     item = SimpleNamespace(
-        source_type=QueueItemSourceType.CALL_EXECUTION.value, call_execution=call
+        id="item-1",
+        organization_id=call.test_execution.run_test.organization_id,
+        source_type=QueueItemSourceType.CALL_EXECUTION.value,
+        call_execution=call,
     )
     assert resolve_source_content(item)["provider_call_data"] == expected
     assert call.provider_call_data == stored

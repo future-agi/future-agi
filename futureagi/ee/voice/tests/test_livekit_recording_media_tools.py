@@ -135,8 +135,8 @@ def _extract(
             "simulate.models.test_execution.CallExecution.objects.filter"
         ) as filtered,
         patch(
-            "simulate.models.test_execution.CallExecution.objects.aget",
-            new=AsyncMock(return_value=call),
+            "simulate.models.test_execution.CallExecution.objects.select_related",
+            return_value=MagicMock(aget=AsyncMock(return_value=call)),
         ),
         patch.object(service, "_create_api", return_value=api),
         patch.object(
@@ -576,6 +576,8 @@ def test_feeder_retry_preserves_completed_preupgrade_call(
             }
         },
     )
+    call.test_execution.run_test.organization_id = "test-org"
+    call.test_execution.run_test.workspace_id = None
     service = _livekit_service()
     serializer = CallExecutionDetailSerializer()
     before = serializer.get_recordings(call)
@@ -595,6 +597,11 @@ def test_feeder_retry_preserves_completed_preupgrade_call(
     unavailable.egress.list_egress.return_value = MagicMock(items=[])
     with (
         patch.object(CallExecution.objects, "aget", new=AsyncMock(return_value=call)),
+        patch.object(
+            CallExecution.objects,
+            "select_related",
+            return_value=MagicMock(aget=AsyncMock(return_value=call)),
+        ),
         patch.object(CallExecution.objects, "filter") as writes,
         patch.object(CallTranscript.objects, "filter") as transcripts,
         patch("ee.voice.services.livekit.recording.stream_egress_to_s3") as stream,
