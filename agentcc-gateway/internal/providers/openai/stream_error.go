@@ -15,7 +15,7 @@ func streamErrorEnvelope(data []byte, secrets ...string) (*models.APIError, mode
 	var envelope struct {
 		Error *struct {
 			Message string          `json:"message"`
-			Type    string          `json:"type"`
+			Type    json.RawMessage `json:"type"`
 			Code    json.RawMessage `json:"code"`
 		} `json:"error"`
 		Usage    *models.Usage `json:"usage"`

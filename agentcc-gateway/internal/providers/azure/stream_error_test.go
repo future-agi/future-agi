@@ -58,6 +58,11 @@ func TestStreamErrorEnvelope_BadRequestStays400(t *testing.T) {
 		{`{"error":{"message":"m","code":400}}`, "provider_400", 400, 400},
 		{`{"error":{"message":"m","type":"invalid_request_error","code":"invalid_api_key"}}`, "provider_502", 502, 502},
 		{`{"error":{"message":"m","type":"invalid_request_error","code":429}}`, "provider_429", 502, 429},
+		{`{"error":{"message":"m","type":"invalid_request_error","code":"400"}}`, "provider_400", 400, 400},
+		{`{"error":{"message":"m","type":"invalid_request_error","code":"429"}}`, "provider_502", 502, 502},
+		{`{"error":{"message":"Incorrect API key provided: x","type":"invalid_request_error","code":null}}`, "provider_502", 502, 502},
+		{`{"error":{"message":"API key not valid.","code":400}}`, "provider_400", 502, 400},
+		{`{"error":{"message":"m","type":500,"code":"internal"}}`, "provider_502", 502, 502},
 		{`{"error":{"message":"m","type":"server_error"}}`, "provider_502", 502, 502},
 	} {
 		e, _ := streamErrorEnvelope([]byte(tc.data))

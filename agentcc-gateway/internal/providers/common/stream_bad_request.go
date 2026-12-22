@@ -3,6 +3,8 @@ package common
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -10,17 +12,23 @@ import (
 // StreamBadRequest is the error for an OpenAI-format error object, sent in
 // place of a stream chunk, that says the request itself is invalid; nil for any
 // other. It is a 400, as the same refusal is before a stream starts, so the
-// caller and the routing do not take it for a provider outage. OpenAI gives a
-// refused key the same type, so that one is left to the caller. message must
-// already be redacted.
-func StreamBadRequest(message, errType string, code json.RawMessage, secrets ...string) *models.APIError {
+// caller and the routing do not take it for a provider outage. A refused key can
+// have the same type or status, with or without its own code, so an error about
+// the API key is left to the caller. message must already be redacted.
+func StreamBadRequest(message string, rawType, code json.RawMessage, secrets ...string) *models.APIError {
 	var status int
-	var name string
-	if json.Unmarshal(code, &status) != nil {
-		_ = json.Unmarshal(code, &name)
+	var name, errType string
+	_ = json.Unmarshal(rawType, &errType)
+	if json.Unmarshal(code, &status) != nil && json.Unmarshal(code, &name) == nil {
+		if n, err := strconv.Atoi(name); err == nil {
+			status, name = n, ""
+		}
 	}
-	named := status == 0 && errType == models.ErrTypeInvalidRequest && name != "invalid_api_key"
+	named := status == 0 && errType == models.ErrTypeInvalidRequest
 	if status != http.StatusBadRequest && !named {
+		return nil
+	}
+	if name == "invalid_api_key" || strings.Contains(strings.ToLower(message), "api key") {
 		return nil
 	}
 	e := models.ErrBadRequest("provider_400", message)
