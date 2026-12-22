@@ -47,7 +47,7 @@ export const parsePrototypeTraceListResponse = (payload) => {
       label: "trace_id",
       value: (row) => row.trace_id,
     }),
-    aggregates: payload?.result?.aggregates ?? null,
+    aggregates: response.result.aggregates ?? null,
   };
 };
 

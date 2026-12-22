@@ -109282,6 +109282,7 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
         status: zod.string().min(1),
         started_at: zod.iso.datetime({ offset: true }),
         completed_at: zod.iso.datetime({ offset: true }),
+        evals_updated_at: zod.iso.datetime({ offset: true }).optional(),
         ordinal: zod.number(),
         agent_version: zod.string().min(1),
         environment_version: zod
@@ -152486,6 +152487,7 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
     status: zod.string().min(1),
     started_at: zod.iso.datetime({ offset: true }),
     completed_at: zod.iso.datetime({ offset: true }),
+    evals_updated_at: zod.iso.datetime({ offset: true }).optional(),
     ordinal: zod.number(),
     agent_version: zod.string().min(1),
     environment_version: zod
@@ -190147,6 +190149,7 @@ export const TracerProjectReadResponse = zod.object({
       })
       .optional(),
     has_traces: zod.boolean().optional(),
+    has_voice_calls: zod.boolean().optional(),
   }),
 });
 
@@ -202126,6 +202129,15 @@ export const TracerTraceListTracesResponse = zod.object({
       query_exact: zod.boolean().optional(),
       ordering_exact: zod.boolean().optional(),
     }),
+    aggregates: zod
+      .object({
+        total_traces: zod.number(),
+        total_cost: zod.number(),
+        avg_cost: zod.number(),
+        avg_tokens: zod.number(),
+        avg_latency: zod.number(),
+      })
+      .optional(),
     table: zod.array(
       zod.record(
         zod.string(),

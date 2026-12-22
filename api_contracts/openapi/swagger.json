@@ -317539,6 +317539,12 @@
                     "format": "date-time",
                     "x-nullable": true
                 },
+                "evals_updated_at": {
+                    "title": "Evals updated at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
                 "ordinal": {
                     "title": "Ordinal",
                     "type": "integer",
@@ -381804,6 +381810,11 @@
                     "title": "Has traces",
                     "type": "boolean",
                     "x-nullable": true
+                },
+                "has_voice_calls": {
+                    "title": "Has voice calls",
+                    "type": "boolean",
+                    "x-nullable": true
                 }
             }
         },
@@ -400301,6 +400312,39 @@
                 }
             }
         },
+        "TraceListAggregates": {
+            "required": [
+                "total_traces",
+                "total_cost",
+                "avg_cost",
+                "avg_tokens",
+                "avg_latency"
+            ],
+            "type": "object",
+            "properties": {
+                "total_traces": {
+                    "title": "Total traces",
+                    "type": "integer"
+                },
+                "total_cost": {
+                    "title": "Total cost",
+                    "type": "number"
+                },
+                "avg_cost": {
+                    "title": "Avg cost",
+                    "type": "number"
+                },
+                "avg_tokens": {
+                    "title": "Avg tokens",
+                    "type": "number"
+                },
+                "avg_latency": {
+                    "title": "Avg latency",
+                    "type": "number"
+                }
+            },
+            "x-nullable": true
+        },
         "TracePrototypeListResult": {
             "required": [
                 "column_config",
@@ -400317,6 +400361,9 @@
                 },
                 "metadata": {
                     "$ref": "#/definitions/TraceObserveListMetadata"
+                },
+                "aggregates": {
+                    "$ref": "#/definitions/TraceListAggregates"
                 },
                 "table": {
                     "type": "array",

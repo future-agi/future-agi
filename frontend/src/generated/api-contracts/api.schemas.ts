@@ -53509,6 +53509,7 @@ export interface RunExecutionApi {
   status: string;
   started_at: string;
   completed_at: string;
+  evals_updated_at?: string;
   ordinal: number;
   /** @minLength 1 */
   agent_version: string;
@@ -81086,6 +81087,7 @@ export interface ProjectDetailResultApi {
   sampling_rate: number;
   linked_agent?: LinkedAgentRefApi;
   has_traces?: boolean;
+  has_voice_calls?: boolean;
 }
 
 export interface ProjectDetailResponseApi {
@@ -88463,6 +88465,14 @@ export interface TraceObserveListMetadataApi {
   ordering_exact?: boolean;
 }
 
+export interface TraceListAggregatesApi {
+  total_traces: number;
+  total_cost: number;
+  avg_cost: number;
+  avg_tokens: number;
+  avg_latency: number;
+}
+
 export type TracePrototypeListResultApiTableItem = {
   [key: string]: JsonValueApi;
 };
@@ -88470,6 +88480,7 @@ export type TracePrototypeListResultApiTableItem = {
 export interface TracePrototypeListResultApi {
   column_config: TraceObserveColumnConfigApi[];
   metadata: TraceObserveListMetadataApi;
+  aggregates?: TraceListAggregatesApi;
   table: TracePrototypeListResultApiTableItem[];
 }
 

@@ -36,8 +36,9 @@ class TestTraceListBuildAggregateQuery:
         assert "maxIf(" in query
         assert "latency_ms" in query
         assert "sum(latency_ms)" not in query
-        assert "HAVING countIf((parent_span_id IS NULL OR parent_span_id = '')) > 0" in (
-            query
+        assert (
+            "HAVING countIf((parent_span_id IS NULL OR parent_span_id = '')) > 0"
+            in query
         )
         assert "if(count() = 0, 0.0, avg(trace_cost)) AS avg_cost" in query
         assert "if(count() = 0, 0.0, avg(trace_tokens)) AS avg_tokens" in query
