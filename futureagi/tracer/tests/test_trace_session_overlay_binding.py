@@ -829,3 +829,29 @@ def test_ch_session_detail_read_keeps_its_gate_after_the_scoped_read(overlay_env
         resolved = _resolve_ch_session_fields(_workspace_a_request(env), session_id)
 
     assert resolved is None
+
+
+@pytest.mark.django_db
+def test_ch_session_detail_resolves_when_the_workspace_has_too_many_projects_to_bind(
+    overlay_env,
+):
+    env = overlay_env
+    session_id = str(uuid.uuid4())
+    first_seen = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
+
+    def resolve(project):
+        client = _fake_ch_reader_client(
+            [(session_id, session_id, "ext-live", first_seen, str(project.id))]
+        )
+        reader = "tracer.services.clickhouse.v2.trace_session_dict_reader"
+        with (
+            mock.patch(f"{reader}._get_client", return_value=client),
+            mock.patch(f"{reader}._MAX_BOUND_PROJECT_IDS", 1),
+        ):
+            fields = _resolve_ch_session_fields(_workspace_a_request(env), session_id)
+        # Workspace A has two projects, more than the limit set here.
+        assert "pids" not in client.query.call_args.kwargs["parameters"]
+        return fields
+
+    assert resolve(env["project_a"])["project_id"] == str(env["project_a"].id)
+    assert resolve(env["other_org_project"]) is None

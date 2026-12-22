@@ -233,6 +233,102 @@ def test_membership_statements_bound_expanded_aliases():
     assert sorted(seen) == sorted([*aliases, *plain])
 
 
+def _recording_reader(groups, rows=()):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+
+    reader = CHSpanReader.__new__(CHSpanReader)
+    reader._client = Mock()
+    reader._client.query.return_value = SimpleNamespace(result_rows=list(rows))
+    reader.remap_groups = Mock(return_value=groups)
+    return reader
+
+
+def _assert_reads_only_session_rows(call):
+    sql = call.args[0]
+    key = (
+        "(project_id, observation_type, service_name, "
+        "toStartOfHour(start_time), trace_id, id)"
+    )
+    # FINAL is narrowed to the rows that ever named the session, by their whole
+    # sorting key; the remap table is not read inside the statement.
+    assert f"{key} IN (SELECT {key[1:-1]} FROM spans WHERE" in sql
+    assert "project_id = %(pid)s AND trace_session_id IN %(aliases)s)" in sql
+    assert "trace_session_id_remap" not in sql
+    # Membership may change between versions: it is judged after the merge.
+    assert call.kwargs["settings"]["use_skip_indexes_if_final"] == 0
+    assert call.kwargs["settings"]["optimize_move_to_prewhere_if_final"] == 0
+
+
+def test_session_metrics_read_only_the_sessions_rows():
+    old, new, project = _ids(3)
+    groups = {old: old, new: old}
+
+    reader = _recording_reader(groups, [(old, 3, 2, 17, 0.5, START, START)])
+    metrics = reader.aggregate_by_session_ids([new], project_id=project)
+    assert metrics[new]["span_count"] == 3
+    assert metrics[new]["traces_count"] == 2
+    [call] = reader._client.query.call_args_list
+    _assert_reads_only_session_rows(call)
+    assert set(call.kwargs["parameters"]["aliases"]) == {old, new}
+
+    reader = _recording_reader(groups, [(4,)])
+    count = reader.count_with_filters(
+        project_id=project, session_id=new, observation_type="tool"
+    )
+    assert count == 4
+    [call] = reader._client.query.call_args_list
+    _assert_reads_only_session_rows(call)
+    assert set(call.kwargs["parameters"]["aliases"]) == {old, new}
+
+
+def test_session_metrics_never_split_a_session_between_batches(monkeypatch):
+    import tracer.services.clickhouse.v2.span_reader as span_reader
+
+    monkeypatch.setattr(span_reader, "_SESSION_TRACE_IDS_BATCH_SIZE", 3)
+    first, first_new, second, second_new, plain, project = _ids(6)
+    groups = {first: first, first_new: first, second: second, second_new: second}
+
+    reader = _recording_reader(groups)
+    assert (
+        reader.aggregate_by_session_ids([first, second, plain], project_id=project)
+        == {}
+    )
+    batches = [
+        set(call.kwargs["parameters"]["aliases"])
+        for call in reader._client.query.call_args_list
+    ]
+    # Two ids fill most of a batch, and a session's distinct traces can only be
+    # counted in one statement.
+    assert batches == [{first, first_new}, {second, second_new, plain}]
+
+
+@pytest.mark.integration
+def test_session_metrics_judge_membership_on_the_latest_version(world):
+    from tracer.services.clickhouse.v2 import get_reader
+
+    asked = [world["plain"], world["moved_to"], *world["group"]]
+    with get_reader() as reader:
+        metrics = reader.aggregate_by_session_ids(asked, project_id=world["project"])
+        counts = {
+            session_id: reader.count_with_filters(
+                project_id=world["project"], session_id=session_id
+            )
+            for session_id in asked
+        }
+    # Spans that later moved away, lost their session or were deleted are not in
+    # "plain"; the moved one is in its new session.
+    for session_id in (world["plain"], world["moved_to"]):
+        assert metrics[session_id]["traces_count"] == 2
+        assert counts[session_id] == 2
+    # Any id of a consolidated session reads all of it.
+    for session_id in world["group"]:
+        assert metrics[session_id]["traces_count"] == 3
+        assert counts[session_id] == 3
+
+
 @pytest.mark.integration
 def test_shared_session_id_has_project_specific_metrics(world):
     from tracer.services.clickhouse.v2 import get_reader

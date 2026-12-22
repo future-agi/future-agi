@@ -921,3 +921,75 @@ def test_exact_user_compatibility_retains_empty_and_unknown_rows(
     result = builder.format_rows(rows)["table"][0]
     assert result["user_id"] == "unknown"
     assert result["cost_coverage"] == _coverage("unknown", 0, 0, 1)
+
+
+@pytest.mark.integration
+def test_user_detail_metrics_count_a_span_once_at_its_latest_version(
+    users_cost_client,
+):
+    """A later version may move a span within its hour. The detail metrics read
+    one latest version per span and apply the window to that version."""
+
+    client = users_cost_client
+    project, organization, user, session = (uuid4() for _ in range(4))
+    _seed_user(client, project, organization, user)
+
+    def seed(span, minute, version, **fields):
+        start = START + timedelta(minutes=minute)
+        _seed_spans(
+            client,
+            project,
+            user,
+            [
+                {
+                    "id": span,
+                    "start_time": start,
+                    "end_time": start + timedelta(seconds=1),
+                    "trace_session_id": session,
+                    "_version": version,
+                    **fields,
+                }
+            ],
+            trace=span,
+        )
+
+    client.command("SYSTEM STOP MERGES spans")
+    try:
+        seed("single", 5, 1, latency_ms=100)
+        # Moved inside the window: one span, at its later time and latency.
+        seed("moved", 10, 1, latency_ms=900)
+        seed("moved", 20, 2, latency_ms=200)
+        # Moved past the end of the window: its older version must not count.
+        seed("left", 12, 1, latency_ms=900)
+        seed("left", 40, 2, latency_ms=900)
+        # Deleted by a version with another start time.
+        seed("deleted", 14, 1, latency_ms=900)
+        seed("deleted", 16, 2, latency_ms=900, is_deleted=1)
+
+        window_end = START + timedelta(minutes=30)
+        builder = UserListQueryBuilderV2(
+            organization_id=str(organization),
+            project_id=str(project),
+            end_user_id=str(user),
+            filters=[
+                {
+                    **_DATE_FILTER,
+                    "filter_config": {
+                        **_DATE_FILTER["filter_config"],
+                        "filter_value": [START.isoformat(), window_end.isoformat()],
+                    },
+                }
+            ],
+        )
+        sql, params = builder.build()
+        (row,) = client.query(sql, parameters=params).named_results()
+    finally:
+        client.command("SYSTEM START MERGES spans")
+
+    assert row["num_traces"] == 2
+    assert row["num_llm_calls"] == 2
+    assert row["avg_trace_latency"] == 150
+    assert row["num_active_days"] == 1
+    assert row["num_sessions"] == 1
+    # From the first start (minute 5) to the last end (minute 20 and a second).
+    assert row["avg_session_duration"] == 901
