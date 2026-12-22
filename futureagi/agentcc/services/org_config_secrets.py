@@ -2099,3 +2099,101 @@ def decrypt_payload_secrets(payload, *, org_id=None):
                 path=slot.pointer,
             )
     return payload
+
+
+# Rows read, and locked while they are rewritten, per transaction.
+BACKFILL_BATCH_SIZE = 500
+
+
+def _clear_inline_slots(sections):
+    """The secret slots of ``sections`` that hold a value in clear: a
+    non-empty string that is neither stored ciphertext (readable or not) nor
+    a read-back mask. A value that only starts with ``enc::`` is clear."""
+    for slot in iter_secret_slots(sections):
+        value = slot.value
+        if not isinstance(value, str) or not value or is_mask(value):
+            continue
+        if stored_kind(value) == CLEAR:
+            yield slot
+
+
+def encrypt_stored_org_config_secrets(
+    config_model=None,
+    *,
+    using="default",
+    batch_size=BACKFILL_BATCH_SIZE,
+    dry_run=False,
+):
+    """Encrypt the org-config secrets that saved versions still hold in clear.
+
+    The writer stores every secret of the cache, a2a, audit and alerting
+    sections encrypted (``encrypt_config_secrets``), but only for the version
+    it writes. A version saved before the writer encrypted, and every older
+    version behind it, keeps its secrets in clear until it is saved again, and
+    an inactive or soft-deleted version never is. This walks every version of
+    every org and stores each clear secret leaf ``iter_secret_slots`` finds in
+    those sections as ``enc::`` ciphertext, as the writer would.
+
+    - Idempotent: stored ciphertext, readable or not, is left as it is, so a
+      second run writes nothing, and an unreadable token is never wrapped
+      again.
+    - The mcp section is left as it is, as the writer leaves it: its secrets
+      are the vault's, moved by ``agentcc_mcp_migrate_secrets``.
+    - Within one org a clear value is encrypted once and the same ciphertext
+      stored at every leaf and version that holds it, so two versions that
+      held the same secret still hold the same stored value.
+    - Rows are read in primary-key pages of ``batch_size``; each page is
+      locked (``SELECT ... FOR UPDATE``) and rewritten in a transaction of its
+      own, so a failure keeps the pages before it and a re-run finishes the
+      rest. Only the changed section columns are written: no new version is
+      created and nothing is pushed. A push decrypts these leaves
+      (``decrypt_payload_secrets``), so the gateway gets the same values.
+
+    ``dry_run`` counts what would change and writes nothing. Returns counts
+    only, never a value.
+    """
+    from django.db import transaction
+
+    if config_model is None:
+        from agentcc.models.org_config import AgentccOrgConfig as config_model
+
+    page_size = max(1, int(batch_size))
+    # The base manager has no soft-delete or workspace filter: a deleted or
+    # inactive version still holds its secrets.
+    manager = config_model._base_manager.db_manager(using)
+    stats = {"rows_scanned": 0, "rows_encrypted": 0, "values_encrypted": 0}
+    ciphertexts = {}  # (organization id, clear value) -> stored ciphertext
+    last_pk = None
+    while True:
+        with transaction.atomic(using=using):
+            page_qs = manager.order_by("pk")
+            if not dry_run:
+                page_qs = page_qs.select_for_update()
+            if last_pk is not None:
+                page_qs = page_qs.filter(pk__gt=last_pk)
+            page = list(
+                page_qs.only("pk", "organization_id", *INLINE_SECTIONS)[:page_size]
+            )
+            for config in page:
+                stats["rows_scanned"] += 1
+                sections = _inline_sections_of(config)
+                changed = set()
+                for slot in _clear_inline_slots(sections):
+                    stats["values_encrypted"] += 1
+                    changed.add(slot.pointer.split("/")[1])
+                    if dry_run:
+                        continue
+                    key = (config.organization_id, slot.value)
+                    if key not in ciphertexts:
+                        ciphertexts[key] = _encrypt(slot.value)
+                    slot.set(ciphertexts[key])
+                if not changed:
+                    continue
+                stats["rows_encrypted"] += 1
+                if not dry_run:
+                    manager.filter(pk=config.pk).update(
+                        **{name: sections[name] for name in sorted(changed)}
+                    )
+        if len(page) < page_size:
+            return stats
+        last_pk = page[-1].pk

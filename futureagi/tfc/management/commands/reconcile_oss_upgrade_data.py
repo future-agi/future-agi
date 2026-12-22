@@ -12,7 +12,8 @@ Expand-contract phases:
 - post-rollout (safe after new pods are live or when API is stopped): runs
   at-rest secret encryption backfills (such as legacy plaintext
   UserAlertMonitor delivery webhook URLs when EncryptedDeliveryField is
-  active) in atomic lock-safe batches.
+  active, and gateway org-config secrets saved in clear) in atomic
+  lock-safe batches.
 - all (default for Standalone local upgrades where the API is stopped behind
   the bootstrap starting page): runs both expand and post-rollout.
 
@@ -539,6 +540,51 @@ def reconcile_model_hub_credentials(
     }
 
 
+def reconcile_org_config_secrets(using: str = DEFAULT_DB_ALIAS) -> dict[str, Any]:
+    """Idempotently encrypt gateway org-config secrets still stored in clear.
+
+    The config writer encrypts the cache, a2a, audit and alerting secrets of
+    each version it saves; versions saved before it did, inactive and
+    soft-deleted ones included, keep them in clear. Runs in the post-rollout
+    (or standalone ``all``) phase: a pod of an earlier release pushes a stored
+    secret as it is, so it must not find ciphertext. Skipped, with the rows
+    left for a later run, when the integration key is ephemeral or no
+    persistent, valid key is configured. Returns counts only, never a value.
+    """
+    try:
+        from agentcc.services.org_config_secrets import (
+            encrypt_stored_org_config_secrets,
+        )
+    except ImportError:
+        return {"status": "clean", "rows_encrypted": 0, "values_encrypted": 0}
+    from model_hub.utils.credential_encryption import has_persistent_encryption_key
+
+    pending = encrypt_stored_org_config_secrets(using=using, dry_run=True)
+    if pending["values_encrypted"] == 0:
+        return {"status": "clean", "rows_encrypted": 0, "values_encrypted": 0}
+    skipped = {
+        "pending_rows": pending["rows_encrypted"],
+        "pending_values": pending["values_encrypted"],
+        "rows_encrypted": 0,
+        "values_encrypted": 0,
+    }
+    if _is_ephemeral_integration_key():
+        return {"status": "skipped_ephemeral_key", **skipped}
+    if not has_persistent_encryption_key():
+        logger.warning(
+            "org_config_secrets_encrypt_skipped",
+            reason="no_persistent_valid_encryption_key",
+            pending_rows=pending["rows_encrypted"],
+        )
+        return {"status": "skipped_no_encryption_key", **skipped}
+    counts = encrypt_stored_org_config_secrets(using=using)
+    return {
+        "status": "encrypted",
+        "rows_encrypted": counts["rows_encrypted"],
+        "values_encrypted": counts["values_encrypted"],
+    }
+
+
 def reconcile_org_api_keys(*, using: str = DEFAULT_DB_ALIAS) -> dict[str, Any]:
     """Idempotently seal legacy plaintext OrgApiKey secrets once persistent keys exist."""
     from accounts import api_secrets
@@ -788,6 +834,7 @@ def reconcile_all(
     if effective_phase in ("all", "post-rollout"):
         summary["monitors"] = reconcile_monitor_delivery_credentials(using=using)
         summary["model_hub_credentials"] = reconcile_model_hub_credentials(using=using)
+        summary["org_config_secrets"] = reconcile_org_config_secrets(using=using)
         summary["org_api_keys"] = reconcile_org_api_keys(using=using)
         summary["mcp_usage"] = reconcile_mcp_usage(using=using)
 

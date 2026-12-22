@@ -95,6 +95,9 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         # Converts plaintext agent provider keys to ciphertext after a deploy.
         "encrypt_agent_api_keys",
         "encrypt_provider_credentials",
+        # Encrypts gateway org-config secrets stored in clear (dry run without
+        # --apply); the post-rollout reconcile runs the same backfill.
+        "agentcc_encrypt_org_config_secrets",
         "harness_versions_backfill",
         "integrations_reencrypt",
         "migrate",
