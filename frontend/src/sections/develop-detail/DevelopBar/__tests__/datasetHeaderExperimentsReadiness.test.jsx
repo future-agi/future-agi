@@ -30,6 +30,7 @@ const DETAIL_URL = endpoints.develop.getDatasetDetail(DATASET_ID);
 const fixture = vi.hoisted(() => ({
   page: null,
   listItems: [],
+  details: { data: { name: "Synthetic evals" } },
   get: vi.fn(),
 }));
 
@@ -79,7 +80,7 @@ vi.mock("src/sections/develop/hooks/useDatasetsList", () => ({
   useDatasetsList: () => ({ data: { items: fixture.listItems } }),
 }));
 vi.mock("src/sections/develop/organize/useDatasetDetails", () => ({
-  useDatasetDetails: () => ({ data: { name: "Synthetic evals" } }),
+  useDatasetDetails: () => fixture.details,
 }));
 vi.mock("src/api/develop/develop-detail", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -188,6 +189,7 @@ beforeEach(() => {
   fixture.listItems = [
     { id: DATASET_ID, name: "Synthetic evals", numberOfDatapoints: 1 },
   ];
+  fixture.details = { data: { name: "Synthetic evals" } };
   fixture.get.mockReset();
   fixture.get.mockImplementation((url) => {
     if (url === DETAIL_URL) {
@@ -302,5 +304,19 @@ describe("DatasetHeaderBar readiness on the Experiments tab", () => {
     await waitFor(() =>
       expect(useDatasetOriginStore.getState().processingComplete).toBe(true),
     );
+  });
+});
+
+describe("DatasetHeaderBar name when the details read fails", () => {
+  it("falls back to the dataset list's name", () => {
+    fixture.details = { data: undefined, isError: true };
+    fixture.listItems = [
+      { id: DATASET_ID, name: "Customer chats", numberOfDatapoints: 1 },
+    ];
+    mountPage({ tab: "summary", withLeaderboard: false });
+
+    expect(
+      screen.getByLabelText("Dataset Customer chats. Click to copy the name."),
+    ).toHaveTextContent("Customer chats");
   });
 });
