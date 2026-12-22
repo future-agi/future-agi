@@ -59,8 +59,20 @@ class TestDrainConfig(unittest.TestCase):
                     "futureagi",
                 ],
             )
-            if "mock_daytona_active_sandboxes" in required:
-                self.assertEqual(cfg["daytona_url"], "http://mock-daytona:8080")
+            # Internal scale stack hides mock-daytona on an internal network; omit
+            # daytona_url by default so scale_check.py uses docker exec via infra_commands.
+            self.assertNotIn("daytona_url", cfg)
+
+    def test_drain_config_optional_daytona_url_emits_only_when_requested(self) -> None:
+        cfg = drain_config.build_drain_config(
+            "j1",
+            [SAMPLE_ORG_ID],
+            pg_container="scale-pg",
+            backend_container="scale-backend",
+            kafka_container="scale-kafka",
+            emit_daytona_url=True,
+        )
+        self.assertEqual(cfg["daytona_url"], "http://mock-daytona:8080")
 
     def test_rejects_secret_arguments_in_argv(self) -> None:
         bad = {
@@ -115,8 +127,10 @@ class TestDrainConfig(unittest.TestCase):
                         return "10\n"
                     return "0\n"
 
-                def fake_opener(_url: str) -> str:
-                    return json.dumps({"count": 0})
+                def fail_if_host_opener_called(url: str) -> str:
+                    raise AssertionError(
+                        f"scale_check drain must not call host opener for internal mock-daytona: {url}"
+                    )
 
                 rc = scale_check.main(
                     [
@@ -129,7 +143,7 @@ class TestDrainConfig(unittest.TestCase):
                         str(out_path),
                     ],
                     runner=fake_runner,
-                    opener=fake_opener,
+                    opener=fail_if_host_opener_called,
                     clock=lambda: 100.0,
                     sleep=lambda _s: None,
                 )
@@ -277,6 +291,8 @@ class TestResourceSamplerMath(unittest.TestCase):
                 if "psql" in argv:
                     return 0, "33,7\n"
                 if argv[:2] == ["docker", "logs"]:
+                    if argv[-1] == "proj-pgbouncer":
+                        return 0, "query_wait_timeout on pool\n"
                     return 0, "all healthy\n"
                 return 0, ""
 
@@ -284,6 +300,7 @@ class TestResourceSamplerMath(unittest.TestCase):
                 compose_project="proj",
                 pg_container="proj-pg",
                 backend_container="proj-backend",
+                pgbouncer_container="proj-pgbouncer",
                 runner=fake_cmd,
                 proc_root=proc_root,
                 clock=lambda: 10.0,
@@ -293,6 +310,7 @@ class TestResourceSamplerMath(unittest.TestCase):
             scale_inputs.validate_resources(doc)
             self.assertEqual(doc["postgres"]["total_connections_peak"], 33)
             self.assertEqual(doc["postgres"]["active_plus_idle_in_tx_peak"], 7)
+            self.assertEqual(doc["clickhouse"]["pool_wait_timeouts"], 1)
             self.assertEqual(doc["host"]["oom_kill_delta"], 0)
 
 
@@ -321,6 +339,9 @@ class TestSeedAdapterHelpers(unittest.TestCase):
         }
         self.assertEqual(ls["accessToken"], "acc-1")
         self.assertEqual(ls["refreshToken"], "ref-1")
+        email = seed_adapter.synthetic_org_email(0, 42)
+        self.assertTrue(email.startswith("e2e-licensed-"))
+        self.assertTrue(email.endswith(f"@{seed_adapter.SCALE_EMAIL_DOMAIN}"))
 
 
 class _StubSampler:
@@ -583,6 +604,9 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
         self.assertEqual(run_doc["intentional_failures"], 4)
         self.assertTrue((out_dir / "diagnostics" / "compose-logs-tail.txt").is_file())
         self.assertTrue(any("down" in c and "-v" in c for c in calls))
+        # Compose scale-fixture-init owns TLS certs; runner must invoke /srv/scale/preflight.py.
+        self.assertFalse(any("generate_scale_certs.py" in " ".join(c) for c in calls))
+        self.assertTrue(any("/srv/scale/preflight.py" in c for c in calls))
 
     def test_preemption_writes_interrupted_75_skips_drain_and_tears_down(self) -> None:
         rc, calls, out_dir, run_doc = self._run_with_drain_behavior(
@@ -632,6 +656,7 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
             )
             self.assertIn("--cpuset-cpus=6", locust_argv)
             self.assertIn("--cpus=1.0", locust_argv)
+            self.assertIn("--user", locust_argv)
             self.assertIn("proj_default", locust_argv)
 
             probe_argv = run_scale.build_probe_docker_argv(
@@ -646,6 +671,7 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
             )
             self.assertIn("--cpuset-cpus=7", probe_argv)
             self.assertIn("--cpus=1.0", probe_argv)
+            self.assertIn("--user", probe_argv)
             self.assertIn("--memory=2g", probe_argv)
             self.assertIn("--shm-size=512m", probe_argv)
             self.assertIn("proj_default", probe_argv)

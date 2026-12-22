@@ -196,6 +196,12 @@ def build_run_json(
     }
 
 
+def _host_user_flags() -> list[str]:
+    if hasattr(os, "getuid") and hasattr(os, "getgid"):
+        return ["--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp"]
+    return []
+
+
 def build_locust_docker_argv(
     *,
     container_name: str,
@@ -216,6 +222,7 @@ def build_locust_docker_argv(
         "--rm",
         "--name",
         container_name,
+        *_host_user_flags(),
         "--cpuset-cpus=6",
         "--cpus=1.0",
         "--network",
@@ -278,6 +285,7 @@ def build_probe_docker_argv(
         "--rm",
         "--name",
         container_name,
+        *_host_user_flags(),
         "--cpuset-cpus=7",
         "--cpus=1.0",
         "--memory=2g",
@@ -546,7 +554,7 @@ class ScaleRunner:
                     "exec",
                     container,
                     "python3",
-                    "/opt/scale/preflight.py",
+                    "/srv/scale/preflight.py",
                 ],
                 timeout=30.0,
             )
@@ -594,9 +602,9 @@ class ScaleRunner:
                     "--entrypoint",
                     "python3",
                     "-v",
-                    f"{preflight_script.resolve()}:/opt/scale/preflight.py:ro",
+                    f"{preflight_script.resolve()}:/srv/scale/preflight.py:ro",
                     self.config.locust_image,
-                    "/opt/scale/preflight.py",
+                    "/srv/scale/preflight.py",
                 ],
                 timeout=30.0,
             )
@@ -693,25 +701,6 @@ class ScaleRunner:
 
         try:
             self._check_preempted()
-            cert_script = (
-                self.config.repo_root
-                / "e2e"
-                / "stack"
-                / "scale"
-                / "generate_scale_certs.py"
-            )
-            if cert_script.is_file():
-                cert_res = self.exec_fn(
-                    [sys.executable, str(cert_script)],
-                    cwd=self.config.repo_root,
-                    timeout=60.0,
-                )
-                if cert_res.returncode != 0:
-                    raise RunnerRefusedError(
-                        f"generate_scale_certs.py failed: {cert_res.stderr.strip()}"
-                    )
-
-            self._check_preempted()
             stack_started = True
             up_res = self.exec_fn(
                 [*self.compose_base, "up", "-d", "--wait"],
@@ -737,6 +726,12 @@ class ScaleRunner:
                 "postgres",
                 f"{self.compose_project}-postgres-1",
             )
+            pgbouncer_container = _resolve_container_name(
+                self.exec_fn,
+                self.compose_base,
+                "pgbouncer",
+                "",
+            )
             kafka_container = _resolve_container_name(
                 self.exec_fn,
                 self.compose_base,
@@ -758,6 +753,7 @@ class ScaleRunner:
                 pg_user=self.config.pg_user,
                 pg_db=self.config.pg_db,
                 backend_container=backend_container,
+                pgbouncer_container=pgbouncer_container or None,
             )
             sampler.start()
 

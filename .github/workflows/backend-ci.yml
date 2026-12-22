@@ -229,6 +229,11 @@ jobs:
         run: python3 -I -m unittest discover -s futureagi/.ci -p 'test_*.py' -v
       - name: Scale checker gates, baselines and drain adapter on constructed run bundles
         run: python3 -I -m unittest discover -s load/scale_check -p 'test_*.py' -v
+      - name: Scale Locust journeys, runner lifecycle, and browser probe unit tests
+        run: |
+          python3 -I -m unittest discover -s load/locustfiles -p 'test_*.py' -v
+          python3 -I -m unittest discover -s load/scale_runner -p 'test_*.py' -v
+          node --test load/scale_probes/probe.test.mjs
 
   changes:
     needs: queue-pool

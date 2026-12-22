@@ -188,10 +188,13 @@ def _kafka_lag_shell(bootstrap: str, group: str, topic: str) -> str:
         if not _SAFE_KAFKA_IDENT.fullmatch(value):
             raise ValueError(f"invalid kafka {label}: {value!r}")
     # Sums numeric LAG column (column 6) for the target topic, outputting exactly one integer.
-    # If a group has not registered yet on an empty run, prints 0 rather than failing format checks.
+    # Prints 0 only when the group does not exist yet; genuine broker errors still exit 1.
     return (
         "out=$(/opt/kafka/bin/kafka-consumer-groups.sh "
-        f"--bootstrap-server '{bootstrap}' --describe --group '{group}' 2>&1) || exit 1; "
+        f"--bootstrap-server '{bootstrap}' --describe --group '{group}' 2>&1); rc=$?; "
+        'if [ "$rc" -ne 0 ]; then '
+        "printf '%s\\n' \"$out\" | grep -qi 'does not exist' && { echo 0; exit 0; }; "
+        'exit "$rc"; fi; '
         f"printf '%s\\n' \"$out\" | awk -v topic='{topic}' "
         "'$2 == topic && $6 ~ /^[0-9]+$/ { s += $6 } END { print s + 0 }'"
     )
@@ -239,6 +242,7 @@ def build_drain_config(
     observed_attrs_kafka_group: str = "futureagi.observed-attributes.consumer.v1",
     timeout_seconds: int = 300,
     sets: Mapping[str, Any] | None = None,
+    emit_daytona_url: bool = False,
 ) -> dict[str, Any]:
     """Build a complete ``drain-config.json`` object for ``scale_check.py drain``."""
     if journey not in JOURNEYS:
@@ -386,7 +390,14 @@ def build_drain_config(
         "infra_commands": infra_commands,
         "timeout_seconds": int(timeout_seconds),
     }
-    if daytona_url is not None and "mock_daytona_active_sandboxes" in required:
+    # Omit daytona_url by default because mock-daytona has no host-exposed port in
+    # the internal scale stack; scale_check.py uses infra_commands["mock_daytona_active_sandboxes"]
+    # via docker exec inside the compose network unless daytona_url is explicitly enabled.
+    if (
+        emit_daytona_url
+        and daytona_url is not None
+        and "mock_daytona_active_sandboxes" in required
+    ):
         config["daytona_url"] = daytona_url
 
     assert_no_secrets_in_argv(config)

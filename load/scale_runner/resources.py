@@ -382,6 +382,10 @@ def _default_run_cmd(argv: Sequence[str], timeout: float = 10.0) -> tuple[int, s
             timeout=timeout,
             check=False,
         )
+        # docker logs splits container output across stdout and stderr; combine both for log scans.
+        if len(argv) >= 2 and argv[0] == "docker" and argv[1] == "logs":
+            combined = "\n".join(part for part in (proc.stdout, proc.stderr) if part)
+            return proc.returncode, combined
         return proc.returncode, proc.stdout
     except (OSError, subprocess.SubprocessError):
         return 1, ""
@@ -405,6 +409,7 @@ class ResourceSampler:
         pg_user: str = "futureagi",
         pg_db: str = "futureagi",
         backend_container: str | None = None,
+        pgbouncer_container: str | None = None,
         interval_seconds: float = 2.0,
         runner: Callable[[Sequence[str], float], tuple[int, str]] | None = None,
         proc_root: pathlib.Path = pathlib.Path("/proc"),
@@ -415,6 +420,7 @@ class ResourceSampler:
         self.pg_user = pg_user
         self.pg_db = pg_db
         self.backend_container = backend_container
+        self.pgbouncer_container = pgbouncer_container
         self.interval_seconds = max(0.2, float(interval_seconds))
         self._run = runner or _default_run_cmd
         self._proc_root = proc_root
@@ -521,13 +527,22 @@ class ResourceSampler:
                 pg_total, pg_active = parse_pg_stat_activity(pg_out)
 
         pool_waits: int | None = None
-        if self.backend_container:
-            rc, logs_out = self._run(
-                ["docker", "logs", "--tail", "500", self.backend_container],
-                10.0,
-            )
-            if rc == 0:
-                pool_waits = count_pool_wait_timeouts(logs_out)
+        log_targets = [
+            c for c in (self.backend_container, self.pgbouncer_container) if c
+        ]
+        if log_targets:
+            total_waits = 0
+            saw_logs = False
+            for container in log_targets:
+                rc, logs_out = self._run(
+                    ["docker", "logs", "--tail", "500", container],
+                    10.0,
+                )
+                if rc == 0:
+                    saw_logs = True
+                    total_waits += count_pool_wait_timeouts(logs_out)
+            if saw_logs:
+                pool_waits = total_waits
 
         self.tracker.record_sample(
             timestamp=self._clock(),

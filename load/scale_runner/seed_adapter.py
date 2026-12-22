@@ -46,7 +46,8 @@ JOURNEY_DEFAULT_ORGS: dict[str, int] = {
 
 
 def synthetic_org_email(org_index: int, seed: int) -> str:
-    return f"scale-org-{seed}-{org_index:03d}@{SCALE_EMAIL_DOMAIN}"
+    # Prefix matches tfc.settings.e2e licensed-org check so J4 error_feed works without EE_LICENSE_KEY.
+    return f"e2e-licensed-scale-{seed}-{org_index:03d}@{SCALE_EMAIL_DOMAIN}"
 
 
 def source_object_key(
