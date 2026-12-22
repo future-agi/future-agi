@@ -2940,9 +2940,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         organization = request_organization(request)
         if organization is None:
             return self._not_found()
-        check_ee_feature(
-            EEFeature.FIX_MY_AGENT, org_id=str(organization.id)
-        )
+        check_ee_feature(EEFeature.FIX_MY_AGENT, org_id=str(organization.id))
         job = self._job(request, pk)
         identifier = _uuid_or_none(import_id)
         if job is None or identifier is None:
