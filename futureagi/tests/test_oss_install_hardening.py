@@ -722,6 +722,31 @@ if [ "$1" = "compose" ]; then
           printf '%s\n' "$*" > "$state/migration_plan.argv"
           printf '%s\n' "${FAGI_STUB_PENDING_MIGRATIONS:-30}"
           exit 0 ;;
+        *" harness_versions_backfill "*)
+          # The harness versions backfill one-shot: what it ran with, and the
+          # outcome FAGI_STUB_BACKFILL selects. Only the last result line may
+          # reach the installer's output: never the earlier heartbeat, the
+          # detail on stdout or the warning on stderr.
+          printf '%s\n' "$@" > "$state/backfill.argv"
+          printf 'backfill\n' >> "$state/exec_calls.log"
+          printf 'backfill detail: STUB-BACKFILL-DETAIL\n'
+          printf 'backfill warning: STUB-BACKFILL-STDERR\n' >&2
+          case "$FAGI_STUB_BACKFILL" in
+            complete)
+              printf 'Harness versions backfill: state=running total=7 processed=2 succeeded=2 failed=0 skipped=0 busy_organizations=0\n'
+              printf 'Harness versions backfill: state=complete total=7 processed=7 succeeded=7 failed=0 skipped=0 busy_organizations=0\n' ;;
+            off)
+              printf 'Harness versions backfill: state=off total=0 processed=0 succeeded=0 failed=0 skipped=0 busy_organizations=0\n' ;;
+            already_running)
+              printf 'Harness versions backfill: state=already_running total=7 processed=0 succeeded=0 failed=0 skipped=0 busy_organizations=1\n' ;;
+            no_line) ;;
+            fail)
+              printf 'Harness versions backfill: state=failed total=7 processed=7 succeeded=5 failed=2 skipped=0 busy_organizations=0\n'
+              exit 1 ;;
+          esac
+          exit 0 ;;
+        *" create_user "*)
+          printf 'create_user\n' >> "$state/exec_calls.log" ;;
       esac
       printf '%s\n' "$@" > "$state/create_user.argv"
       [ -t 0 ] || cat > "$state/create_user.stdin"
@@ -1314,6 +1339,158 @@ def test_the_admin_password_reaches_create_user_on_stdin_only(
     assert "--password" not in argv
     assert not [arg for arg in argv if ADMIN_PASSWORD in arg]
     assert _read(state / "create_user.stdin") == ADMIN_PASSWORD + "\n"
+
+
+BACKFILL_ARGV = [
+    "exec",
+    "-T",
+    "-e",
+    "SERVICE_TYPE=bootstrap",
+    "-e",
+    "STARTUP_DB_MUTATION_MODE=operator",
+    "app",
+    "python",
+    "manage.py",
+    "harness_versions_backfill",
+    "--auto",
+]
+BACKFILL_RERUN = (
+    "docker compose exec -T -e SERVICE_TYPE=bootstrap"
+    " -e STARTUP_DB_MUTATION_MODE=operator app"
+    " python manage.py harness_versions_backfill --auto"
+)
+# Per stub outcome: the helper that reports it (ok and say print to stdout,
+# warn to stderr) and the words it must print. Only the complete state may
+# say "backfilled"; a failure warns but never fails the install.
+BACKFILL_REPORTS = {
+    "complete": ("ok", ["Harness versions backfilled (7 environments)"]),
+    "off": (
+        "say",
+        ["Harness versioning is off (HARNESS_VERSIONING_ENABLED=false); no backfill"],
+    ),
+    "already_running": (
+        "say",
+        ["A backfill is already running; check versioning status for progress."],
+    ),
+    "no_line": ("warn", ["printed no result", BACKFILL_RERUN]),
+    "fail": (
+        "warn",
+        [
+            "failed (exit 1",
+            "state=failed total=7 processed=7 succeeded=5 failed=2 skipped=0 busy_organizations=0",
+            "one-shot",
+            "docker compose logs app",
+            BACKFILL_RERUN,
+        ],
+    ),
+}
+# The command's other output: an earlier heartbeat, stdout detail, stderr.
+BACKFILL_UNPRINTED = (
+    "STUB-BACKFILL-DETAIL",
+    "STUB-BACKFILL-STDERR",
+    "state=running",
+    "processed=2",
+)
+
+
+@pytest.mark.parametrize("outcome", list(BACKFILL_REPORTS))
+def test_installer_runs_the_harness_versions_backfill_after_readiness_and_before_create_user(
+    tmp_path: Path, outcome: str
+) -> None:
+    script, environment, state = _installer_sandbox(
+        tmp_path,
+        FAGI_STUB_BACKFILL=outcome,
+        CI="1",
+        FAGI_ADMIN_EMAIL="abhijai@futureagi.com",
+        FAGI_ADMIN_NAME="Abhijai",
+        FAGI_ADMIN_PASSWORD=ADMIN_PASSWORD,
+    )
+
+    code, stdout, stderr = _run_installer(script, environment)
+
+    assert code == 0, stderr
+    assert _lines(state / "backfill.argv") == BACKFILL_ARGV
+    assert _lines(state / "exec_calls.log") == ["backfill", "create_user"]
+    assert (
+        stdout.index("Backend healthy at http://localhost:8000")
+        < stdout.index("Backfilling harness versions")
+        < stdout.index("Account created for abhijai@futureagi.com")
+    )
+    helper, words = BACKFILL_REPORTS[outcome]
+    stream = stderr if helper == "warn" else stdout
+    for word in words:
+        assert word in stream
+    output = stdout + stderr
+    if outcome != "complete":
+        assert "Harness versions backfilled" not in output
+    for unprinted in BACKFILL_UNPRINTED:
+        assert unprinted not in output
+
+
+@pytest.mark.parametrize("outcome", list(BACKFILL_REPORTS))
+def test_power_shell_installer_runs_the_harness_versions_backfill_after_readiness_and_before_create_user(
+    tmp_path: Path, outcome: str
+) -> None:
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    installer = _read(INSTALL_PS1)
+    assert (
+        installer.index("# ---- readiness wait ----")
+        < installer.index("# ---- harness versions backfill ----")
+        < installer.index("# ---- create user ----")
+    )
+    stub = tmp_path / "docker"
+    stub.write_text(STUB_DOCKER, encoding="utf-8")
+    stub.chmod(0o755)
+    state = tmp_path / "state"
+    state.mkdir()
+    script = "\n".join(
+        [
+            "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
+            "$DcCmd = 'docker'; $DcArgs = @('compose'); $DcText = 'docker compose'",
+            "$AppService = 'app'",
+            'function Step { param($m) Write-Output "step: $m" }',
+            'function Ok { param($m) Write-Output "ok: $m" }',
+            'function Warn { param($m) Write-Output "warn: $m" }',
+            'function Say { param($m) Write-Output "say: $m" }',
+            'function Die { param($m) Write-Output "die: $m"; exit 1 }',
+            _power_shell_section(installer, "harness versions backfill"),
+            "Write-Output 'after the backfill section'",
+        ]
+    )
+
+    result = subprocess.run(
+        ["pwsh", "-NoProfile", "-Command", script],
+        # The stub reads ./.env for COMPOSE_FILE: none here.
+        cwd=tmp_path,
+        env={
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "HOME": str(tmp_path),
+            "FAGI_STUB_STATE": str(state),
+            "FAGI_STUB_BACKFILL": outcome,
+        },
+        check=False,
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        timeout=120,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "after the backfill section" in result.stdout
+    assert "die: " not in result.stdout
+    assert _lines(state / "backfill.argv") == BACKFILL_ARGV
+    lines = result.stdout.splitlines()
+    helper, words = BACKFILL_REPORTS[outcome]
+    for word in words:
+        assert [
+            line for line in lines if line.startswith(f"{helper}: ") and word in line
+        ]
+    output = result.stdout + result.stderr
+    if outcome != "complete":
+        assert "Harness versions backfilled" not in output
+    for unprinted in BACKFILL_UNPRINTED:
+        assert unprinted not in output
 
 
 def _power_shell_section(text: str, header: str) -> str:

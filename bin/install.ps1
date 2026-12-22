@@ -1483,6 +1483,56 @@ if ($TelemetryRenderState -ne 'on') {
   Show-TelemetryContainersNotice $projectName
 }
 
+# ---- harness versions backfill ----
+# Once, now that the stack is up: give existing environments their harness
+# versions. It runs as the one-shot operator command, like the bootstrap
+# (SERVICE_TYPE=bootstrap, STARTUP_DB_MUTATION_MODE=operator). Only the state
+# and counts of its last result line are printed. A failure warns and the
+# install goes on: the stack stays up, and the command can be run again.
+Step "Backfilling harness versions"
+$backfillRerun = "$DcText exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator $AppService python manage.py harness_versions_backfill --auto"
+$backfillOut = @()
+$backfillRc = 0
+$backfillLine = ''
+$backfillState = ''
+$backfillCounts = ''
+$backfillProcessed = ''
+# As for create_user below: stderr is not an error here. It is not printed;
+# only stdout is read.
+$savedPreference = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+try {
+  $backfillOut = @(& $DcCmd @DcArgs exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator $AppService python manage.py harness_versions_backfill --auto 2>$null)
+  $backfillRc = $LASTEXITCODE
+} finally {
+  $ErrorActionPreference = $savedPreference
+}
+foreach ($backfillEntry in $backfillOut) {
+  if ([string]$backfillEntry -cmatch '^Harness versions backfill: state=') { $backfillLine = [string]$backfillEntry }
+}
+if ($backfillLine -cmatch 'state=([a-z_]+)') { $backfillState = $Matches[1] }
+foreach ($backfillKey in @('total', 'processed', 'succeeded', 'failed', 'skipped', 'busy_organizations')) {
+  if (" $backfillLine " -cmatch "\s$backfillKey=(\d+)\s") {
+    $backfillCounts += " $backfillKey=$($Matches[1])"
+    if ($backfillKey -ceq 'processed') { $backfillProcessed = $Matches[1] }
+  }
+}
+if ($backfillRc -eq 0 -and $backfillState -ceq 'complete') {
+  $backfillDone = if ($backfillProcessed) { $backfillProcessed } else { '0' }
+  Ok "Harness versions backfilled ($backfillDone environments)"
+} elseif ($backfillRc -eq 0 -and $backfillState -ceq 'off') {
+  Say "  Harness versioning is off (HARNESS_VERSIONING_ENABLED=false); no backfill"
+} elseif ($backfillRc -eq 0 -and $backfillState -ceq 'already_running') {
+  Say "  A backfill is already running; check versioning status for progress."
+} elseif ($backfillRc -eq 0 -and -not $backfillState) {
+  Warn "The harness versions backfill printed no result. Run it again with: $backfillRerun"
+} elseif ($backfillRc -eq 0) {
+  Warn "The harness versions backfill ended with state=$backfillState$backfillCounts. Run it again with: $backfillRerun"
+} else {
+  $backfillDetail = if ($backfillState) { ", state=$backfillState$backfillCounts" } else { '' }
+  Warn "Harness versions backfill failed (exit $backfillRc$backfillDetail). The stack is up. It is a one-shot command in the $AppService service; its service log: $DcText logs $AppService. Run it again with: $backfillRerun"
+}
+
 # ---- create user ----
 if ($UserEmail) {
   Step "Creating your account"

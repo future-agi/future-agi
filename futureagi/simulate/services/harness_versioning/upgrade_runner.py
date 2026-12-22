@@ -18,7 +18,8 @@ import structlog
 from django.db import connections, transaction
 from django.utils import timezone
 
-import simulate.models as _simulate_models
+from simulate.models import HarnessVersioningBackfillOutcome as Outcome
+from simulate.models import HarnessVersioningBackfillProgress as Progress
 from simulate.models import HostedHarnessJob
 from simulate.models.harness_versioning_backfill import BackfillState
 from simulate.services.harness_versioning import backfill
@@ -28,9 +29,6 @@ from simulate.services.harness_versioning.upgrade_state import (
     live_attempt,
 )
 from simulate.services.harness_versioning.versions import versioning_enabled
-
-Outcome: Any = getattr(_simulate_models, "HarnessVersioningBackfillOutcome", None)
-Progress: Any = getattr(_simulate_models, "HarnessVersioningBackfillProgress", None)
 
 logger = structlog.get_logger(__name__)
 
