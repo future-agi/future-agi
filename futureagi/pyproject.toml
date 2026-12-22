@@ -283,7 +283,10 @@ ml = [
     "torchvision",
     "torchmetrics",
     "torch-fidelity",
-    "datasets>=5.0.0",
+    # >=5.1.0: the first datasets that accepts the huggingface-hub 2.x
+    # transformers>=5.25.0 needs. 4.2-5.0 cap hub<2, so without this floor the
+    # resolver falls back to 4.1.1, which has no hub cap and predates hub 2.x.
+    "datasets>=5.1.0",
     # >=5.25.0 fixes CVE-2026-145808 (GHSA-p9cj-vqc4-6qf6, serve model-pin
     # bypass).
     "transformers>=5.25.0",

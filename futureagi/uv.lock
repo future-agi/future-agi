@@ -1594,7 +1594,7 @@ requires-dist = [
     { name = "clickhouse-connect" },
     { name = "clickhouse-driver" },
     { name = "cryptography", specifier = ">=50.0.0" },
-    { name = "datasets", marker = "extra == 'ml'", specifier = ">=5.0.0" },
+    { name = "datasets", marker = "extra == 'ml'", specifier = ">=5.1.0" },
     { name = "daytona", marker = "extra == 'sandbox'", specifier = "==0.207.0" },
     { name = "django", specifier = "==5.2.20" },
     { name = "django-anymail" },
