@@ -1266,7 +1266,8 @@ class RendererTests(unittest.TestCase):
             model = {"name": "fixture", "services": {
                 "app": {"image": "futureagi/standalone:" + read_env(Path(interpolated))["FUTURE_AGI_VERSION"],
                         "environment": read_env(Path(directory, ".env")),
-                        "volumes": [{"type": "bind", "source": directory + "/deploy/nginx.conf"}]},
+                        "volumes": [{"type": "bind", "source": os.path.normpath(os.path.join(directory, source))}
+                                    for source in ("deploy/nginx.conf", "../cfg/agentcc.yaml", "..")]},
                 "inactive": {"image": "x"}}}
             return subprocess.CompletedProcess(args, 0, json.dumps(model), "")
         self.inst.runner = compose

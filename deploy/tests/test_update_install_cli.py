@@ -6569,7 +6569,9 @@ class InstallRound4ComposeMatrixTests(unittest.TestCase):
         root = self.checkout("env-commit", override=(
             "services:\n  app:\n    env_file:\n      - path: .env\n        required: false\n"))
         env = root / ".env"
-        env.write_text("FUTURE_AGI_VERSION=v1.0.0\nOPERATOR_KEY=kept\n", encoding="utf-8")
+        # The gateway config is the one bind an operator may move, and only `../` puts it outside the checkout.
+        env.write_text("FUTURE_AGI_VERSION=v1.0.0\nOPERATOR_KEY=kept\nAGENTCC_CONFIG_PATH=../cfg/agentcc.yaml\n",
+                       encoding="utf-8")
         before = env.read_bytes()
         future = envfile_module.render_changes(
             before.decode(), {"FUTURE_AGI_VERSION": "v1.1.0", **extras}).encode()
@@ -6582,6 +6584,8 @@ class InstallRound4ComposeMatrixTests(unittest.TestCase):
                 env.write_bytes(future)
                 committed = inst.fresh()
                 self.assertEqual(predicted, fingerprints(committed)[0])
+                self.assertIn(str(self.base / "cfg/agentcc.yaml"),
+                              [mount.get("source") for mount in committed.config()["services"]["app"]["volumes"]])
                 if version != (2, 24, 7):  # its `config --format json` leaves env_file unresolved
                     self.assertEqual(committed.config()["services"]["app"]["environment"]["AN_ENV_FILE_ONLY_KEY"],
                                      "c" * 64)

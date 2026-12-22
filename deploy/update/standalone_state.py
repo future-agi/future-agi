@@ -64,12 +64,13 @@ def _render(installation, env_path, files):
     resolves env_file and drops it from every `config` output, even with
     --no-env-resolution (v5 keeps it, v2.32 has no such flag), so swapping its
     path in a rendered model leaves values read from the live .env. Render from
-    a private project directory holding only these bytes as .env instead, then
-    put the real directory back into the paths Compose resolved from it.
+    a private copy of the checkout's path that holds these bytes as .env, then
+    cut the private prefix off the paths Compose resolved. The whole path is
+    recreated so that `../x` (AGENTCC_CONFIG_PATH can name one) maps back too.
     """
     with tempfile.TemporaryDirectory(prefix="project-", dir=str(env_path.parent)) as base:
-        project = Path(base) / installation.root.name
-        project.mkdir(mode=0o700)
+        project = Path(base + str(installation.root))
+        project.mkdir(mode=0o700, parents=True)
         _private_env(project, ".env", env_path.read_bytes())
         args = [*installation.compose, "--project-directory", str(project), "--env-file", str(env_path)]
         for path in files:
@@ -90,8 +91,8 @@ def _render(installation, env_path, files):
             return {key: restore(item) for key, item in value.items()}
         if isinstance(value, list):
             return [restore(item) for item in value]
-        if isinstance(value, str) and (value == str(project) or value.startswith(str(project) + os.sep)):
-            return str(installation.root) + value[len(str(project)):]
+        if isinstance(value, str) and (value == base or value.startswith(base + os.sep)):
+            return value[len(base):] or os.sep
         return value
 
     config = restore(config)
