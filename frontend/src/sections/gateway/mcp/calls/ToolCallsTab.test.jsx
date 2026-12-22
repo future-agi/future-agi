@@ -423,7 +423,7 @@ describe("ToolCallsTab", () => {
     routeGets({ callsError: true });
     renderMcp(<ToolCallsTab gatewayId="gw-1" />);
     expect(
-      await screen.findByText("Tool calls could not be loaded"),
+      await screen.findByText(/Tool calls could not be loaded/),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Try again" }),

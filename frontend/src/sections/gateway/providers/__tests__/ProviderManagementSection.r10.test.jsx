@@ -228,7 +228,7 @@ describe("Providers list when a read fails", () => {
       screen.getByText(/Saved provider settings could not be loaded/),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/shows the providers on the gateway/),
+      screen.getByText(/this list shows the gateway's providers/),
     ).toBeInTheDocument();
   });
 

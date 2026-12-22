@@ -149,7 +149,11 @@ def org_membership_post_delete(sender, instance, **kwargs):
     try:
         from accounts.views.workspace_management import clear_user_redis_cache
 
-        clear_user_redis_cache(instance.user_id)
+        clear_user_redis_cache(
+            instance.user_id,
+            organization_id=instance.organization_id,
+            include_unscoped=True,
+        )
     except Exception:
         logger.exception("Error clearing Redis cache in org_membership_post_delete")
 

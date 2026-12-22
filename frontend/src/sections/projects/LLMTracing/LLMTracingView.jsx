@@ -311,7 +311,7 @@ import {
   useCreateSavedView,
   useUpdateWorkspaceSavedView,
   useGetSavedViews,
-  DEFAULT_VIEW_NAME,
+  defaultViewNameFor,
   findOwnDefaultView,
   tabTypeForSelectedTab,
 } from "src/api/project/saved-views";
@@ -382,12 +382,14 @@ const AgentVisualizationProjectScopePrompt = () => (
  * project resolves.
  */
 export const CompareAgentGraph = ({ projectId, filters, onNodeClick }) => {
+  const skillTracesEnabled = useSkillTracesEnabled();
   const hasProjectScope = Boolean(projectId);
+  const skillFilterBlocked = !skillTracesEnabled && hasSkillFilter(filters);
   const { data, isLoading, isError, pollingPaused } = useAgentGraph(
     projectId,
     filters,
     {
-      enabled: hasProjectScope,
+      enabled: hasProjectScope && !skillFilterBlocked,
     },
   );
 
@@ -1762,6 +1764,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   } = useAgentGraph(primaryAgentGraphProjectId, primaryAgentGraphFilters, {
     enabled:
       Boolean(primaryAgentGraphProjectId) &&
+      !(hasSkillFilter(primaryAgentGraphFilters) && !skillTracesEnabled) &&
       (effectiveViewMode === "agentGraph" || effectiveViewMode === "agentPath"),
   });
 
@@ -1774,6 +1777,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   } = useAgentGraph(compareAgentGraphProjectId, compareAgentGraphFilters, {
     enabled:
       Boolean(compareAgentGraphProjectId) &&
+      !(hasSkillFilter(compareAgentGraphFilters) && !skillTracesEnabled) &&
       showCompare &&
       effectiveViewMode === "agentPath",
   });
@@ -3530,7 +3534,18 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
           visibility: "project",
           config: configPayload,
         },
-        onDone,
+        {
+          ...onDone,
+          onSuccess: () => {
+            if (!isUserMode) {
+              navigate(
+                `/dashboard/observe/${observeId}/llm-tracing?tab=view-${existingDefault.id}&selectedTab=${selectedTab}`,
+                { replace: true },
+              );
+            }
+            onDone.onSuccess();
+          },
+        },
       );
       return;
     }
@@ -3538,7 +3553,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     createSavedView(
       {
         project_id: observeId,
-        name: DEFAULT_VIEW_NAME,
+        name: defaultViewNameFor(tabType),
         tab_type: tabType,
         visibility: "project",
         config: configPayload,

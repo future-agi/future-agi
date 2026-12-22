@@ -380,7 +380,7 @@ describe("AddProviderDialog validation", () => {
       },
     );
     expect(warning.closest(".MuiAlert-root")).toHaveClass(
-      "MuiAlert-outlinedWarning",
+      "MuiAlert-standardWarning",
     );
     expect(key).toHaveValue("sk-redirect-test");
     expect(key).toHaveAttribute("aria-invalid", "false");
@@ -411,6 +411,7 @@ describe("AddProviderDialog validation", () => {
     );
     renderEditDialog({ default_timeout: 30, models: ["gpt-4o"] });
     await screen.findByText("(2 available)");
+    fireEvent.click(screen.getByRole("button", { name: "Update key" }));
     const key = screen.getByLabelText(/API Key/i);
     fireEvent.change(key, { target: { value: "sk-redirect-test" } });
 
@@ -422,7 +423,7 @@ describe("AddProviderDialog validation", () => {
       },
     );
     expect(warning.closest(".MuiAlert-root")).toHaveClass(
-      "MuiAlert-outlinedWarning",
+      "MuiAlert-standardWarning",
     );
     expect(key).toHaveValue("sk-redirect-test");
     expect(key).toHaveAttribute("aria-invalid", "false");
@@ -509,19 +510,16 @@ describe("AddProviderDialog validation", () => {
       /Failed to fetch models from provider/,
     );
     expect(warning.closest(".MuiAlert-root")).toHaveClass(
-      "MuiAlert-outlinedWarning",
+      "MuiAlert-standardWarning",
     );
     // Two sentences: what failed, then what Save does.
     expect(warning.closest(".MuiAlert-root")).toHaveTextContent(
       /^Failed to fetch models from provider\. Save keeps this provider's current models\.$/,
     );
     expect(save).toBeEnabled();
-    // The key field is not in an error state: blank keeps the stored key.
+    // The key field is read-only and not in an error state: saved key is kept.
     const key = screen.getByLabelText(/API Key/i);
-    expect(key).toHaveAttribute(
-      "placeholder",
-      "Leave blank to keep current key",
-    );
+    expect(key).toHaveAttribute("readonly");
     expect(key).toHaveAttribute("aria-invalid", "false");
     expect(
       screen.queryByText(/Enter a new API key, or add model IDs manually/i),
@@ -564,6 +562,7 @@ describe("AddProviderDialog validation", () => {
     );
     renderEditDialog({ default_timeout: 30, models: ["gpt-4o"] });
     await screen.findByRole("button", { name: "Save changes" });
+    await userEvent.click(screen.getByRole("button", { name: "Update key" }));
     await userEvent.type(screen.getByLabelText(/API Key/i), "sk-still-bad");
     await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(2));
     expect(
@@ -595,6 +594,7 @@ describe("AddProviderDialog validation", () => {
 
     await screen.findByRole("button", { name: "Save changes" });
 
+    await userEvent.click(screen.getByRole("button", { name: "Update key" }));
     await userEvent.type(screen.getByLabelText(/API Key/i), "sk-good");
 
     // The refetch carries the replacement AND saved-provider context.
@@ -697,6 +697,7 @@ describe("AddProviderDialog validation", () => {
       models: ["gpt-4o"],
     });
 
+    await userEvent.click(screen.getByRole("button", { name: "Update key" }));
     const key = screen.getByLabelText(/API Key/i);
     await userEvent.type(key, "sk-bad");
     // The dialog debounces the fetch by 600 ms; the default 1 s wait left
@@ -766,6 +767,7 @@ describe("AddProviderDialog validation", () => {
       models: ["gpt-4o"],
     });
 
+    await userEvent.click(screen.getByRole("button", { name: "Update key" }));
     const key = screen.getByLabelText(/API Key/i);
     await userEvent.type(key, "sk-slow");
     await waitFor(() => expect(pending.length).toBe(1));
@@ -899,7 +901,7 @@ describe("AddProviderDialog Bedrock region preservation", () => {
         models: ["saved-model"],
         default_timeout: 30,
       });
-      expect(screen.getByLabelText(/^AWS Region/)).toHaveTextContent(region);
+      expect(screen.getByLabelText(/^AWS region/)).toHaveTextContent(region);
       fireEvent.change(connectionField("Timeout"), { target: { value: "45" } });
       await userEvent.type(
         screen.getByPlaceholderText(/model IDs/i),
@@ -925,7 +927,7 @@ describe("AddProviderDialog Bedrock region preservation", () => {
       api_format: "bedrock",
       models: ["saved-model"],
     });
-    expect(screen.getByLabelText(/^AWS Region/)).toHaveTextContent(
+    expect(screen.getByLabelText(/^AWS region/)).toHaveTextContent(
       "ap-southeast-2",
     );
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
@@ -941,14 +943,14 @@ describe("AddProviderDialog Bedrock region preservation", () => {
       api_format: "bedrock",
       models: ["saved-model"],
     });
-    await userEvent.click(screen.getByLabelText(/^AWS Region/));
+    await userEvent.click(screen.getByLabelText(/^AWS region/));
     await userEvent.click(screen.getByRole("option", { name: /eu-west-1/ }));
     expect(updateMutate).not.toHaveBeenCalled();
     // A new region is a new endpoint, so the AWS keys are entered again.
-    fireEvent.change(screen.getByLabelText(/^AWS Access Key ID/), {
+    fireEvent.change(screen.getByLabelText(/^Access key ID/), {
       target: { value: "fixture-access-id" },
     });
-    fireEvent.change(screen.getByLabelText(/^AWS Secret Access Key/), {
+    fireEvent.change(screen.getByLabelText(/^Secret access key/), {
       target: { value: "fixture-secret" },
     });
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
@@ -977,13 +979,13 @@ describe("AddProviderDialog Bedrock region preservation", () => {
         screen.getByRole("button", { name: "Save changes" }),
       ).toBeDisabled();
       expect(updateMutate).not.toHaveBeenCalled();
-      await userEvent.click(screen.getByLabelText(/^AWS Region/));
+      await userEvent.click(screen.getByLabelText(/^AWS region/));
       await userEvent.click(screen.getByRole("option", { name: /us-east-1/ }));
       // The chosen region moves the endpoint, so the AWS keys are re-entered.
-      fireEvent.change(screen.getByLabelText(/^AWS Access Key ID/), {
+      fireEvent.change(screen.getByLabelText(/^Access key ID/), {
         target: { value: "fixture-access-id" },
       });
-      fireEvent.change(screen.getByLabelText(/^AWS Secret Access Key/), {
+      fireEvent.change(screen.getByLabelText(/^Secret access key/), {
         target: { value: "fixture-secret" },
       });
       await userEvent.click(
@@ -1016,13 +1018,13 @@ describe("AddProviderDialog Bedrock region preservation", () => {
     const view = render(
       withClient(<AddProviderDialog {...props} open provider={first} />),
     );
-    fireEvent.change(screen.getByLabelText(/^AWS Access Key ID/), {
+    fireEvent.change(screen.getByLabelText(/^Access key ID/), {
       target: { value: "draft-access" },
     });
-    fireEvent.change(screen.getByLabelText(/^AWS Secret Access Key/), {
+    fireEvent.change(screen.getByLabelText(/^Secret access key/), {
       target: { value: "draft-secret" },
     });
-    fireEvent.change(screen.getByLabelText(/^AWS Session Token/), {
+    fireEvent.change(screen.getByLabelText(/^Session token/), {
       target: { value: "draft-session" },
     });
     fireEvent.change(screen.getByPlaceholderText(/model IDs/i), {
@@ -1031,11 +1033,11 @@ describe("AddProviderDialog Bedrock region preservation", () => {
     view.rerender(
       withClient(<AddProviderDialog {...props} open provider={second} />),
     );
-    expect(screen.getByLabelText(/^AWS Region/)).toHaveTextContent("eu-west-1");
+    expect(screen.getByLabelText(/^AWS region/)).toHaveTextContent("eu-west-1");
     for (const label of [
-      /^AWS Access Key ID/,
-      /^AWS Secret Access Key/,
-      /^AWS Session Token/,
+      /^Access key ID/,
+      /^Secret access key/,
+      /^Session token/,
     ]) {
       expect(screen.getByLabelText(label)).toHaveValue("");
     }
@@ -1048,7 +1050,7 @@ describe("AddProviderDialog Bedrock region preservation", () => {
     view.rerender(withClient(<AddProviderDialog {...props} open />));
     await userEvent.click(screen.getByLabelText(/^Provider/));
     await userEvent.click(screen.getByRole("option", { name: "AWS Bedrock" }));
-    expect(screen.getByLabelText(/^AWS Region/)).toHaveTextContent("us-east-1");
+    expect(screen.getByLabelText(/^AWS region/)).toHaveTextContent("us-east-1");
     expect(screen.queryByText("saved-model")).toBeNull();
   });
 });
@@ -1070,6 +1072,7 @@ describe("AddProviderDialog blank credential payloads", () => {
         api_format: "openai",
         models: ["model-a"],
       });
+      fireEvent.click(screen.getByRole("button", { name: "Update key" }));
       fireEvent.change(screen.getByLabelText(/^API key/), {
         target: { value: blank },
       });
@@ -1105,6 +1108,7 @@ describe("AddProviderDialog blank credential payloads", () => {
           base_url: "https://saved.example.com",
           models: ["model-a"],
         });
+        fireEvent.click(screen.getByRole("button", { name: "Update key" }));
         fireEvent.change(screen.getByLabelText(/^API key/), {
           target: { value: typed },
         });
@@ -1130,9 +1134,9 @@ describe("AddProviderDialog blank credential payloads", () => {
         models: ["model-a"],
       });
       for (const label of [
-        /^AWS Access Key ID/,
-        /^AWS Secret Access Key/,
-        /^AWS Session Token/,
+        /^Access key ID/,
+        /^Secret access key/,
+        /^Session token/,
       ]) {
         fireEvent.change(screen.getByLabelText(label), {
           target: { value: blank },
@@ -1166,13 +1170,13 @@ describe("AddProviderDialog blank credential payloads", () => {
       api_format: "bedrock",
       models: ["model-a"],
     });
-    fireEvent.change(screen.getByLabelText(/^AWS Access Key ID/), {
+    fireEvent.change(screen.getByLabelText(/^Access key ID/), {
       target: { value: "  example-access  " },
     });
-    fireEvent.change(screen.getByLabelText(/^AWS Secret Access Key/), {
+    fireEvent.change(screen.getByLabelText(/^Secret access key/), {
       target: { value: "example-secret" },
     });
-    fireEvent.change(screen.getByLabelText(/^AWS Session Token/), {
+    fireEvent.change(screen.getByLabelText(/^Session token/), {
       target: { value: "example-session" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
@@ -1456,7 +1460,7 @@ describe("AddProviderDialog saved Base URL guidance", () => {
       models: ["model-a"],
     });
     if (name === "bedrock") {
-      fireEvent.mouseDown(screen.getByLabelText(/^AWS Region/));
+      fireEvent.mouseDown(screen.getByLabelText(/^AWS region/));
       fireEvent.click(screen.getByRole("option", { name: /us-west-2/ }));
     } else {
       fireEvent.change(screen.getByLabelText(/^Google Cloud project ID/), {
@@ -1584,7 +1588,9 @@ describe("AddProviderDialog saved Base URL guidance", () => {
     // A new address needs the key typed again; the saved one is not carried.
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     expect(updateMutate).not.toHaveBeenCalled();
-    expect(screen.getAllByText(/Re-enter the API key/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Re-enter the API key/).length).toBeGreaterThan(
+      0,
+    );
     view.unmount();
     fetchMutate.mockClear();
     renderEditDialog({
@@ -2465,16 +2471,14 @@ describe("AddProviderDialog provider names", () => {
 
   it("saves Perplexity Sonar from the dropdown preset with an empty API path prefix (OME-1511)", async () => {
     fetchMutate.mockImplementation(
-      deferred((_vars, opts) =>
-        opts?.onSuccess?.({ models: ["sonar"] }),
-      ),
+      deferred((_vars, opts) => opts?.onSuccess?.({ models: ["sonar"] })),
     );
     renderWithNames([]);
     await userEvent.click(screen.getByLabelText(/^Provider/));
-    await userEvent.click(
-      screen.getByRole("option", { name: "Perplexity" }),
+    await userEvent.click(screen.getByRole("option", { name: "Perplexity" }));
+    expect(connectionField(/Base URL/)).toHaveValue(
+      "https://api.perplexity.ai",
     );
-    expect(connectionField(/Base URL/)).toHaveValue("https://api.perplexity.ai");
     expect(connectionField("API path prefix")).toHaveValue("");
     await userEvent.type(screen.getByLabelText(/API Key/i), "pplx-test");
 

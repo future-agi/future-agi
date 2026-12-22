@@ -479,11 +479,12 @@ def test_claimed_provider_call_gets_one_evidence_row_in_the_stored_span_shape(
 
     rows, reader = _rows(claim, [_span()])
 
-    # The read stops at the attempt's cutoff: a call log rewritten after the
-    # claim is not this attempt's evidence.
+    # The read stops at the attempt's cutoff and includes heavy columns so
+    # attributes_extra (where collector ingest stores raw_log) is loaded.
     reader.roots_by_trace_ids.assert_called_once_with(
         [str(claim["trace_id"])],
         project_id=str(claim["project_id"]),
+        include_heavy=True,
         cutoff=TraceInvestigationAttempt.no_workspace_objects.get(
             id=claim["attempt_id"]
         ).read_cutoff,
@@ -577,3 +578,25 @@ def test_endpoint_serves_rows_to_the_worker_and_reports_a_dead_claim(
     assert served.status_code == 200
     assert [row["id"] for row in served.json()["rows"]] == ["span-1"]
     assert refused.status_code == 409
+
+
+@pytest.mark.parametrize(
+    "raw_log_value",
+    [json.dumps(RAW_LOG), RAW_LOG],
+    ids=["json-string-in-attributes-extra", "object-in-attributes-extra"],
+)
+def test_dossier_reads_raw_log_stored_only_in_attributes_extra(
+    observe_project, raw_log_value
+):
+    span = _span(
+        attrs={"raw_log": ""},
+        attributes_extra=json.dumps({"raw_log": raw_log_value}),
+    )
+    assert "raw_log" not in span.attrs_string
+
+    dossier = conversation_dossier(span)
+
+    assert dossier == conversation_dossier(_span())
+    rows, _reader = _rows(_claim(observe_project), [span])
+    assert len(rows) == 1
+    assert rows[0]["conversation"] == dossier

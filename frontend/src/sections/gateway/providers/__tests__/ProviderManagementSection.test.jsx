@@ -38,7 +38,11 @@ vi.mock("../hooks/useGatewayConfig", () => ({
     error: state.configError,
     refetch: state.refetch,
   }),
-  useProviderHealth: () => ({ data: state.health, isLoading: false, ...state.healthQuery }),
+  useProviderHealth: () => ({
+    data: state.health,
+    isLoading: false,
+    ...state.healthQuery,
+  }),
   useReloadConfig: () => ({
     mutate: (id, opts) => {
       state.reload(id);
@@ -211,38 +215,49 @@ beforeEach(() => {
 });
 
 describe("Providers page", () => {
-  it.each([null, HEALTH])("R3-KEYS-ONBOARDING-07 hides unavailable or stale statistics without hiding saved providers (%j)", async (data) => {
-    const user = userEvent.setup();
-    const refetch = vi.fn();
-    state.health = data;
-    state.healthQuery = { isError: true, refetch };
-    renderPage();
-    expect(screen.getAllByTestId("ag-row")).toHaveLength(2);
-    expect(screen.getByRole("button", { name: "Edit provider openai" })).toBeEnabled();
-    const row = screen.getAllByTestId("ag-row")[0];
-    expect(within(row).getByText("Unknown")).toBeInTheDocument();
-    // Requests, latency, error rate and recent failures: no figure.
-    expect(within(row).getAllByText("—")).toHaveLength(4);
-    expect(within(row).queryByText("391")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Try again" }));
-    expect(refetch).toHaveBeenCalledOnce();
-    expect(state.reload).not.toHaveBeenCalled();
-    await user.click(row);
-    const drawer = within(await screen.findByRole("dialog"));
-    expect(drawer.getByText("Requests").parentElement).toHaveTextContent("Requests—");
-    expect(drawer.getByText("Unknown")).toBeInTheDocument();
-  });
+  it.each([null, HEALTH])(
+    "R3-KEYS-ONBOARDING-07 hides unavailable or stale statistics without hiding saved providers (%j)",
+    async (data) => {
+      const user = userEvent.setup();
+      const refetch = vi.fn();
+      state.health = data;
+      state.healthQuery = { isError: true, refetch };
+      renderPage();
+      expect(screen.getAllByTestId("ag-row")).toHaveLength(2);
+      expect(
+        screen.getByRole("button", { name: "Edit provider openai" }),
+      ).toBeEnabled();
+      const row = screen.getAllByTestId("ag-row")[0];
+      expect(within(row).getByText("Unknown")).toBeInTheDocument();
+      // Requests, latency, error rate and recent failures: no figure.
+      expect(within(row).getAllByText("—")).toHaveLength(4);
+      expect(within(row).queryByText("391")).toBeNull();
+      await user.click(screen.getByRole("button", { name: "Try again" }));
+      expect(refetch).toHaveBeenCalledOnce();
+      expect(state.reload).not.toHaveBeenCalled();
+      await user.click(row);
+      const drawer = within(await screen.findByRole("dialog"));
+      expect(drawer.getByText("Requests").parentElement).toHaveTextContent(
+        "Requests—",
+      );
+      expect(drawer.getByText("Unknown")).toBeInTheDocument();
+    },
+  );
 
   it("R3-KEYS-ONBOARDING-07 distinguishes a pending stats read from a confirmed zero", () => {
     state.health = undefined;
     state.healthQuery = { isPending: true };
     const { unmount } = renderPage();
-    expect(screen.getByText("Loading provider statistics…")).toBeInTheDocument();
+    expect(screen.queryByText("Loading provider statistics…")).toBeNull();
     // Requests, latency, error rate and recent failures: no figure.
-    expect(within(screen.getAllByTestId("ag-row")[0]).getAllByText("—")).toHaveLength(4);
+    expect(
+      within(screen.getAllByTestId("ag-row")[0]).getAllByText("—"),
+    ).toHaveLength(4);
     unmount();
     state.healthQuery = {};
-    state.health = { providers: [{ id: "openai", request_count: 0, status: "healthy" }] };
+    state.health = {
+      providers: [{ id: "openai", request_count: 0, status: "healthy" }],
+    };
     renderPage();
     const row = within(screen.getAllByTestId("ag-row")[0]);
     expect(row.getByText("0")).toBeInTheDocument();
@@ -279,7 +294,11 @@ describe("Providers page", () => {
     { cache: { enabled: false } },
     {
       cache: { enabled: true },
-      gateway: { status: "healthy", cache_enabled: false, org_sections_enforced: [] },
+      gateway: {
+        status: "healthy",
+        cache_enabled: false,
+        org_sections_enforced: [],
+      },
     },
     {
       org_sections_enforced: ["cache"],
@@ -311,7 +330,11 @@ describe("Providers page", () => {
     state.config = {
       ...CONFIG,
       cache: { enabled: false },
-      gateway: { status: "healthy", cache_enabled: true, org_sections_enforced: ["cache"] },
+      gateway: {
+        status: "healthy",
+        cache_enabled: true,
+        org_sections_enforced: ["cache"],
+      },
     };
     renderPage("/dashboard/gateway/providers/cache");
     expect(
@@ -320,8 +343,9 @@ describe("Providers page", () => {
     expect(screen.queryByText(/does not run a response cache/)).toBeNull();
     expect(screen.queryByText(/off on this gateway/)).toBeNull();
     expect(screen.queryByTestId("gateway-cache-setup-notice")).toBeNull();
+    // Org cache off: the one cache button reads Enable cache.
     expect(
-      screen.getByRole("button", { name: "Configure cache" }),
+      screen.getByRole("button", { name: "Enable cache" }),
     ).toBeInTheDocument();
   });
 
@@ -345,10 +369,10 @@ describe("Providers page", () => {
   it("is one FA page: an 18 px semibold title over one provider list", () => {
     renderPage();
     const title = screen.getByRole("heading", { level: 1, name: "Providers" });
-    expect(window.getComputedStyle(title).fontSize).toBe("0.9375rem");
+    expect(window.getComputedStyle(title).fontSize).toBe("14px");
     expect(window.getComputedStyle(title).fontWeight).toBe("600");
     expect(screen.getAllByTestId("ag-row")).toHaveLength(2);
-    expect(screen.getByRole("tab", { name: "Providers" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Keys" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Routing" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Cache" })).toBeInTheDocument();
     // The old health and config tabs were the same list twice.
@@ -373,15 +397,14 @@ describe("Providers page", () => {
     expect(
       within(flaky).getByText("20.4% of 162 requests failed in 24 h"),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(/last 24 h, from your own requests/i),
-    ).toBeInTheDocument();
+    // The column headers say "(24 h)"; no repeated caption line.
+    expect(screen.queryByText(/last 24 h, from your own requests/i)).toBeNull();
   });
 
   it("keeps the old health and config URLs on the one list", () => {
     renderPage("/dashboard/gateway/providers/config");
     expect(screen.getAllByTestId("ag-row")).toHaveLength(2);
-    expect(screen.getByRole("tab", { name: "Providers" })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: "Keys" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -417,10 +440,18 @@ describe("Providers page", () => {
     const user = userEvent.setup();
     const before = Date.now();
     renderPage();
-    await user.click(screen.getAllByTestId("ag-row").find((row) => within(row).queryByText(/Flaky upstream/)));
+    await user.click(
+      screen
+        .getAllByTestId("ag-row")
+        .find((row) => within(row).queryByText(/Flaky upstream/)),
+    );
     const drawer = within(await screen.findByRole("dialog"));
-    const all = new URL(drawer.getByRole("link", { name: "View provider requests" }).href);
-    const errors = new URL(drawer.getByRole("link", { name: "View failed requests" }).href);
+    const all = new URL(
+      drawer.getByRole("link", { name: "View provider requests" }).href,
+    );
+    const errors = new URL(
+      drawer.getByRole("link", { name: "View failed requests" }).href,
+    );
     expect(all.pathname).toBe("/dashboard/gateway/logs");
     expect(all.searchParams.get("provider")).toBe("flaky-upstream");
     expect(all.searchParams.has("is_error")).toBe(false);
@@ -431,9 +462,15 @@ describe("Providers page", () => {
     expect(end - start).toBe(24 * 60 * 60 * 1000);
     expect(end).toBeGreaterThanOrEqual(before);
     expect(end).toBeLessThanOrEqual(Date.now());
-    expect(errors.searchParams.get("started_after")).toBe(all.searchParams.get("started_after"));
-    expect(errors.searchParams.get("started_before")).toBe(all.searchParams.get("started_before"));
-    expect(drawer.getByRole("link", { name: /Open Analytics/ })).toHaveAttribute("href", "/dashboard/gateway/analytics");
+    expect(errors.searchParams.get("started_after")).toBe(
+      all.searchParams.get("started_after"),
+    );
+    expect(errors.searchParams.get("started_before")).toBe(
+      all.searchParams.get("started_before"),
+    );
+    expect(
+      drawer.getByRole("link", { name: /Open Analytics/ }),
+    ).toHaveAttribute("href", "/dashboard/gateway/analytics");
     expect(state.reload).not.toHaveBeenCalled();
     expect(state.remove).not.toHaveBeenCalled();
   });
@@ -519,7 +556,9 @@ describe("Providers page", () => {
   it("reports a reload the gateway took as done", async () => {
     const user = userEvent.setup();
     renderPage();
-    await user.click(screen.getByRole("button", { name: "More provider actions" }));
+    await user.click(
+      screen.getByRole("button", { name: "More provider actions" }),
+    );
     await user.click(screen.getByRole("menuitem", { name: "Reload config" }));
     expect(state.snackbars).toEqual([
       { message: "Configuration reloaded", variant: "success" },
@@ -533,7 +572,9 @@ describe("Providers page", () => {
     state.role = "Member";
     state.orgLevel = 3;
     renderPage();
-    expectAdminOnly(screen.getAllByRole("button", { name: "Add provider key" })[0]);
+    expectAdminOnly(
+      screen.getAllByRole("button", { name: "Add provider key" })[0],
+    );
     expectAdminOnly(
       screen.getByRole("button", { name: "Edit provider openai" }),
     );
@@ -550,7 +591,9 @@ describe("Providers page", () => {
     state.role = "Admin";
     state.orgLevel = 8;
     renderPage();
-    expectEditable(screen.getAllByRole("button", { name: "Add provider key" })[0]);
+    expectEditable(
+      screen.getAllByRole("button", { name: "Add provider key" })[0],
+    );
     expectEditable(
       screen.getByRole("button", { name: "Edit provider openai" }),
     );
@@ -632,11 +675,13 @@ describe("Providers page", () => {
     );
   });
 
-  it("pins the row actions on a desktop and stacks cards at phone width", () => {
+  it("keeps the row actions in the row while the columns fit and stacks cards at phone width", () => {
     const { unmount } = renderPage();
+    // Pinned right only when the columns overflow the table; here they fit,
+    // so the actions sit at the end of the row with no frozen block.
     expect(
       document.querySelector('th[data-col="actions"]').dataset.pinned,
-    ).toBe("right");
+    ).not.toBe("right");
     unmount();
     const matchMedia = window.matchMedia;
     window.matchMedia = (query) => ({
@@ -651,7 +696,9 @@ describe("Providers page", () => {
       renderPage();
       // At phone width the grid gives way to stacked cards (no pinned column).
       expect(document.querySelector('th[data-col="actions"]')).toBeNull();
-      expect(screen.getAllByTestId("stacked-row-card").length).toBeGreaterThan(0);
+      expect(screen.getAllByTestId("stacked-row-card").length).toBeGreaterThan(
+        0,
+      );
     } finally {
       window.matchMedia = matchMedia;
     }
@@ -660,7 +707,7 @@ describe("Providers page", () => {
   it("shows a calm reciprocal link to Connected Accounts (BYOS) for OAuth subscriptions", () => {
     renderPage();
     const link = screen.getByTestId("providers-to-accounts-link");
-    expect(link).toHaveTextContent("Connected Accounts (BYOS) →");
+    expect(link).toHaveTextContent("Connected accounts");
     expect(link).toHaveAttribute("href", "/dashboard/gateway/accounts");
   });
 });
