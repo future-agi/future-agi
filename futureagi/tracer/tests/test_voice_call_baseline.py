@@ -200,6 +200,8 @@ def _is_overflow_key(key: str) -> bool:
     if key == "raw_log" or key.startswith("raw_log."):
         return True
     return any(key.startswith(p) for p in _OVERFLOW_PREFIXES if p != "raw_log")
+
+
 _SPAN_KIND_KEYS = (
     "fi.span.kind",
     "gen_ai.span.kind",

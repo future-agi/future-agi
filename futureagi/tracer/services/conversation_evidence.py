@@ -237,15 +237,13 @@ def _raw_log_from_span(span: CHSpan) -> dict[str, Any]:
     JSON string or object); older collector rows kept it in ``attrs_string``.
     """
     merged: dict[str, Any] = {}
-    if isinstance(span.attributes_extra, str) and span.attributes_extra:
+    if span.attributes_extra:
         try:
             extra = json.loads(span.attributes_extra)
         except (json.JSONDecodeError, TypeError):
             extra = None
         if isinstance(extra, Mapping):
             merged.update(extra)
-    elif isinstance(span.attributes_extra, Mapping):
-        merged.update(span.attributes_extra)
     if span.attrs_string:
         for key, value in span.attrs_string.items():
             merged.setdefault(key, value)
