@@ -106,6 +106,13 @@ from simulate.serializers.env_hub import (
     serialize_submission_status,
     withheld_summary_for_version,
 )
+from simulate.services.env_hub.evidence import (
+    EvidenceError,
+    EvidenceErrorCode,
+    dispatch_evidence_action,
+    rank_eval_cards,
+    serialize_public_replay,
+)
 from simulate.services.env_hub.licenses import LICENSE_TABLE, LicenseClass
 from simulate.services.env_hub.packages import (
     PackageCheckId,
@@ -784,6 +791,7 @@ class EnvHubPublicEnvironmentDetailView(EnvHubPublicAPIView):
                 "forks": [_serialize_public_fork(fork) for fork in public_forks],
             },
             "eval_cards": entry_payload["eval_cards"],
+            "eval_card_rankings": rank_eval_cards(eval_cards),
         }
         return _cached_json_response(request, payload)
 
@@ -879,6 +887,7 @@ class EnvHubPublicEnvironmentReplaysView(EnvHubPublicAPIView):
 
         entry = version.entry
         ref = f"@{entry.publisher.handle}/{entry.name}"
+        now = timezone.now()
         replay_id_param = _optional_query_str(request.query_params, "id")
         if replay_id_param is not None:
             try:
@@ -894,7 +903,7 @@ class EnvHubPublicEnvironmentReplaysView(EnvHubPublicAPIView):
                 "schema": CATALOG_SCHEMA_ID,
                 "ref": ref,
                 "version": version.version,
-                "replay": serialize_replay(replay),
+                "replay": serialize_public_replay(replay, now=now),
             }
             return _cached_json_response(request, payload)
 
@@ -903,7 +912,9 @@ class EnvHubPublicEnvironmentReplaysView(EnvHubPublicAPIView):
             "schema": CATALOG_SCHEMA_ID,
             "ref": ref,
             "version": version.version,
-            "replays": [serialize_replay(replay) for replay in replays],
+            "replays": [
+                serialize_public_replay(replay, now=now) for replay in replays
+            ],
         }
         return _cached_json_response(request, payload)
 
@@ -1947,6 +1958,52 @@ class EnvHubPublisherClaimView(EnvHubPrivateAPIView):
         )
 
 
+class EnvHubEvidenceView(APIView):
+    """POST /simulate/api/hub/evidence/ — publish, preview, and withdraw Hub evidence."""
+
+    versioning_class = None
+    authentication_classes = [HubTokenAuthentication, APIKeyAuthentication]
+    permission_classes = [IsAuthenticated]
+    renderer_classes = [JSONRenderer]
+    http_method_names = ["post", "options"]
+
+    def post(self, request: Request) -> Response:
+        if uses_org_api_key(request):
+            return Response(
+                {
+                    "error": {
+                        "code": EvidenceErrorCode.ORG_API_KEY_FORBIDDEN.value,
+                        "message": "Organization API keys cannot publish or withdraw public Hub evidence.",
+                        "details": {},
+                    }
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        hub_token_publisher_id = (
+            request.auth.publisher_id if is_hub_token(request) else None
+        )
+        try:
+            response_body, status_code = dispatch_evidence_action(
+                user=request.user,
+                payload=request.data,
+                bound_org_id=scoped_org_id(request),
+                hub_token_publisher_id=hub_token_publisher_id,
+            )
+        except EvidenceError as exc:
+            return Response(
+                {
+                    "error": {
+                        "code": exc.code.value,
+                        "message": exc.message,
+                        "details": exc.details,
+                    }
+                },
+                status=exc.status_code,
+            )
+        return Response(response_body, status=status_code)
+
+
 __all__ = [
     "DEFAULT_PAGE_SIZE",
     "MAX_PAGE_SIZE",
@@ -1954,6 +2011,7 @@ __all__ = [
     "EnvHubEnvironmentForkView",
     "EnvHubEnvironmentModerateView",
     "EnvHubEnvironmentPullView",
+    "EnvHubEvidenceView",
     "EnvHubPrivateAPIView",
     "EnvHubPublicAPIView",
     "EnvHubPublicEnvironmentDetailView",

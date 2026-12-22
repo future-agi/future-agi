@@ -1197,8 +1197,23 @@ def test_tasks_endpoint_returns_train_cards_and_withheld_summary_only(
 
 @override_settings(ENV_HUB_PUBLIC_API=True)
 def test_replays_endpoint_lists_and_fetches_single_replay_excluding_withdrawn_and_unknown(
-    anon_client: APIClient, org: Organization
+    anon_client: APIClient, org: Organization, monkeypatch
 ):
+    presigned_calls: list[tuple[str, str, dict[str, Any]]] = []
+
+    def _fake_presign(bucket_name: str, object_key: str, **kwargs: Any) -> str:
+        presigned_calls.append((bucket_name, object_key, dict(kwargs)))
+        expires_sec = int(kwargs["expires"].total_seconds())
+        return (
+            f"https://signed.example/{bucket_name}/{object_key}"
+            f"?X-Amz-Expires={expires_sec}&X-Amz-Signature=testsignature"
+        )
+
+    monkeypatch.setattr(
+        "simulate.services.env_hub.evidence.get_presigned_object_url",
+        _fake_presign,
+    )
+
     publisher = _create_publisher(org, handle="futureagi")
     entry = _create_entry(publisher, name="retail")
     version_1 = _create_version(entry, version="1.0.0", set_latest=False)
@@ -1210,7 +1225,7 @@ def test_replays_endpoint_lists_and_fetches_single_replay_excluding_withdrawn_an
         task_id="train-v2-graded",
         reward=1.0,
         document={"steps": [{"turn": 1, "tool": "refund", "ok": True}]},
-        media_key="harness-releases/env-hub/internal-video-secret.mp4",
+        media_key="harness-releases/env-hub/replays/copied-video.mp4",
     )
     v2_ungraded = _create_replay(
         version_2,
@@ -1218,6 +1233,7 @@ def test_replays_endpoint_lists_and_fetches_single_replay_excluding_withdrawn_an
         outcome=EnvHubReplayOutcome.GRADING_ERROR,
         reward=None,
         document={"steps": [{"turn": 1, "tool": "lookup"}]},
+        media_key="harness-trial-media/org/job/internal-video-secret.mp4",
     )
     withdrawn_replay = _create_replay(version_2, task_id="withdrawn", withdrawn=True)
     draft_replay = _create_replay(version_2, task_id="draft", published=False)
@@ -1237,7 +1253,20 @@ def test_replays_endpoint_lists_and_fetches_single_replay_excluding_withdrawn_an
     assert list_body["version"] == "2.0.0"
     returned_ids = {item["id"] for item in list_body["replays"]}
     assert returned_ids == {str(v2_replay.id), str(v2_ungraded.id)}
+    # Uncopied trial media keys and raw media_key fields must never appear; copied hub media gets a signed URL.
     assert "internal-video-secret.mp4" not in list_resp.content.decode("utf-8")
+    assert "harness-trial-media/" not in list_resp.content.decode("utf-8")
+    replays_by_id = {item["id"]: item for item in list_body["replays"]}
+    assert "media_key" not in replays_by_id[str(v2_replay.id)]
+    assert "X-Amz-Signature=" in replays_by_id[str(v2_replay.id)]["media_url"]
+    assert "X-Amz-Expires=900" in replays_by_id[str(v2_replay.id)]["media_url"]
+    assert "media_key" not in replays_by_id[str(v2_ungraded.id)]
+    assert "media_url" not in replays_by_id[str(v2_ungraded.id)]
+    assert [key for _, key, _ in presigned_calls] == [
+        "harness-releases/env-hub/replays/copied-video.mp4"
+    ]
+    assert presigned_calls[0][2]["expires"] == timedelta(minutes=15)
+    assert presigned_calls[0][2]["request_date"] is not None
 
     # Fetch single graded replay by ?id=
     with assert_no_sql_writes():
@@ -1255,6 +1284,7 @@ def test_replays_endpoint_lists_and_fetches_single_replay_excluding_withdrawn_an
         "steps": [{"turn": 1, "tool": "refund", "ok": True}]
     }
     assert "media_key" not in single_body["replay"]
+    assert "X-Amz-Signature=" in single_body["replay"]["media_url"]
 
     # Fetch single ungraded replay: reward stays None, never 0.0
     with assert_no_sql_writes():
@@ -1443,7 +1473,8 @@ def test_unknown_private_unlisted_inactive_and_unpublished_share_exact_404_body(
 def test_cache_control_etag_and_if_none_match_304_across_all_endpoints(
     anon_client: APIClient, org: Organization, monkeypatch
 ):
-    base_time = timezone.now()
+    now = timezone.now()
+    base_time = now.replace(minute=(now.minute // 5) * 5, second=10, microsecond=0)
     publisher = _create_publisher(org, handle="futureagi")
     entry = _create_entry(publisher, name="retail", title="Initial Title")
     version = _create_version(entry)
@@ -1569,7 +1600,12 @@ def test_adversarial_no_held_out_or_internal_secret_leaks_across_all_endpoints(
     )
     replay = _create_replay(
         version,
-        media_key="harness-releases/env-hub/SECRET_MEDIA_KEY_010.mp4",
+        media_key="harness-trial-media/org/job/SECRET_MEDIA_KEY_010.mp4",
+    )
+    copied_replay = _create_replay(
+        version,
+        task_id="train-002",
+        media_key="harness-releases/env-hub/replays/COPIED_HUB_MEDIA_014.mp4",
     )
     _create_replay(
         version,
@@ -1606,22 +1642,32 @@ def test_adversarial_no_held_out_or_internal_secret_leaks_across_all_endpoints(
         "SECRET_SOLVER_008",
         "SECRET_CERT_REPORT_009",
         "SECRET_MEDIA_KEY_010",
+        "harness-trial-media/",
         "SECRET_WITHDRAWN_REPLAY_011",
         "SECRET_WITHDRAWN_EVAL_012",
         "SECRET_PRIVATE_FORK_013",
     ]
-    for url in (
+    non_replay_urls = (
         BASE_URL,
         f"{BASE_URL}futureagi/retail/",
         f"{BASE_URL}futureagi/retail/tasks/",
+    )
+    replay_urls = (
         f"{BASE_URL}futureagi/retail/replays/",
         f"{BASE_URL}futureagi/retail/replays/?id={replay.id}",
-    ):
+        f"{BASE_URL}futureagi/retail/replays/?id={copied_replay.id}",
+    )
+    for url in (*non_replay_urls, *replay_urls):
         response = anon_client.get(url)
         assert response.status_code == 200
         raw_text = response.content.decode("utf-8")
+        assert '"media_key"' not in raw_text, f"Leaked raw media_key on {url}"
         for secret in secrets:
             assert secret not in raw_text, f"Leaked {secret} on {url}"
+        if url in non_replay_urls:
+            assert "COPIED_HUB_MEDIA_014" not in raw_text, (
+                f"Leaked copied replay media on non-replay endpoint {url}"
+            )
 
 
 # --- 8. Flow B6 (API lane): seeded official catalog behind ENV_HUB_PUBLIC_API ---------------

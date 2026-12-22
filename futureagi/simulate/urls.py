@@ -26,6 +26,7 @@ from simulate.views.env_hub import (
     EnvHubEnvironmentForkView,
     EnvHubEnvironmentModerateView,
     EnvHubEnvironmentPullView,
+    EnvHubEvidenceView,
     EnvHubPublicEnvironmentDetailView,
     EnvHubPublicEnvironmentListView,
     EnvHubPublicEnvironmentReplaysView,
@@ -1430,5 +1431,10 @@ urlpatterns += [
         _ENV_HUB_PUBLIC + "environments/<str:handle>/<str:name>/replays/",
         EnvHubPublicEnvironmentReplaysView.as_view(),
         name="env-hub-public-environment-replays",
+    ),
+    path(
+        "api/hub/evidence/",
+        EnvHubEvidenceView.as_view(),
+        name="env-hub-evidence",
     ),
 ]
