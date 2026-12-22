@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
@@ -111,6 +112,35 @@ func TestStatedZeroIsNotAnUnpricedCall(t *testing.T) {
 			if rc.Metadata["budget_unpriced_warning"] != "" {
 				t.Errorf("failed attempt first %t: call %d is taken for unpriced: %v", failedFirst, call, rc.Metadata)
 			}
+		}
+	}
+}
+
+// The operator is told, once per model, that the node-wide budgets do not
+// count such a cost and how to have them count it, and is told nothing once
+// the model has an operator price.
+func TestNodeBudgetWarnsOnceOfAStatedCost(t *testing.T) {
+	for _, tc := range []struct {
+		prices map[string]config.CustomPricing
+		want   int
+	}{
+		{nil, 1},
+		{map[string]config.CustomPricing{"nobody-lists-this": {InputPerMTok: 1}}, 0},
+	} {
+		log := captureSlog(t)
+		_, call := statedCostGateway(tc.prices)
+		for range 3 {
+			if err := call(t, "org-1", 0.5); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, text := range []string{"only from the provider's response", "not counted against the node-wide budgets", "cost_tracking.custom_pricing", "nobody-lists-this"} {
+			if got := strings.Count(log.String(), text); (got > 0) != (tc.want > 0) {
+				t.Errorf("operator price %t: %q is in the log %d times: %s", tc.prices != nil, text, got, log)
+			}
+		}
+		if got := strings.Count(log.String(), "budget_cost_only_from_response"); got != tc.want {
+			t.Errorf("operator price %t: warned %d times, want %d", tc.prices != nil, got, tc.want)
 		}
 	}
 }

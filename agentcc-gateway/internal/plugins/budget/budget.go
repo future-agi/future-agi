@@ -875,6 +875,10 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		}
 	}
 
+	if p.enabled && p.tracker != nil && p.onlyResponsePrices(rc) {
+		p.warnNotCountedNodeWide(rc)
+	}
+
 	// Global budget tracking.
 	if p.enabled && p.tracker != nil && !p.onlyResponsePrices(rc) {
 		if cost > 0 {
@@ -1241,13 +1245,9 @@ func (p *Plugin) warnUnpriced(rc *models.RequestContext, model string) {
 		rc.Metadata["org_budget_warning"] = "true"
 	}
 	p.unpricedAlertCount.Add(1)
-	if p.unpricedWarnedCount.Load() >= maxUnpricedWarnings {
+	if !p.firstUnpricedWarning(model) {
 		return
 	}
-	if _, seen := p.unpricedWarned.LoadOrStore(model, struct{}{}); seen {
-		return
-	}
-	p.unpricedWarnedCount.Add(1)
 	slog.Warn("budget: no pricing for model; its requests are not counted against any budget",
 		"alert", "budget_cost_source_unpriced",
 		"cost_source", string(models.CostSourceUnpriced),
@@ -1256,6 +1256,39 @@ func (p *Plugin) warnUnpriced(rc *models.RequestContext, model string) {
 		"request_id", rc.RequestID,
 		"hint", "set cost_tracking.custom_pricing.<model> (input_per_mtok / output_per_mtok, USD per million tokens); "+
 			"the request log's cost is priced separately, from model_database.overrides.<model>.pricing (input_per_token / output_per_token, USD per token)",
+	)
+}
+
+// firstUnpricedWarning reports whether key was not warned about yet, and
+// marks it warned about. It is false for every key past maxUnpricedWarnings.
+func (p *Plugin) firstUnpricedWarning(key string) bool {
+	if p.unpricedWarnedCount.Load() >= maxUnpricedWarnings {
+		return false
+	}
+	if _, seen := p.unpricedWarned.LoadOrStore(key, struct{}{}); seen {
+		return false
+	}
+	p.unpricedWarnedCount.Add(1)
+	return true
+}
+
+// warnNotCountedNodeWide logs, once per model, that the node-wide budgets do
+// not count a cost known only from its response (onlyResponsePrices).
+func (p *Plugin) warnNotCountedNodeWide(rc *models.RequestContext) {
+	model := rc.ResolvedModel
+	if model == "" {
+		model = rc.Model
+	}
+	if !p.firstUnpricedWarning("response\x00" + model) { // apart from warnUnpriced's, which says something else
+		return
+	}
+	slog.Warn("budget: a model's cost is known only from the provider's response; its requests are not counted against the node-wide budgets",
+		"alert", "budget_cost_only_from_response",
+		"model", model,
+		"provider", rc.Provider,
+		"request_id", rc.RequestID,
+		"hint", "set cost_tracking.custom_pricing.<model> (input_per_mtok / output_per_mtok, USD per million tokens) to count them; "+
+			"the org's own budgets count the cost the response states",
 	)
 }
 
