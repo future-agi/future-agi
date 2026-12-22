@@ -561,6 +561,10 @@ SOURCE_TYPE_FK_MAP = {
 }
 
 
+# Unlike PostgreSQL source PKs, collector IDs are unique only within a project.
+PROJECT_SCOPED_QUEUE_FKS = ("trace", "observation_span", "trace_session")
+
+
 class QueueItem(BaseModel):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     queue = models.ForeignKey(
@@ -681,14 +685,12 @@ class QueueItem(BaseModel):
         null=True,
         blank=True,
     )
-    # Denormalized from the item's source project so the render/list CH reads can
-    # prune by the ``spans`` PK prefix (project_id) instead of scanning the whole
-    # multi-tenant table. Best-effort: a NULL project falls back to an unscoped
-    # read (correct, just slow). Deliberately NOT a source FK and kept out of
-    # SOURCE_TYPE_FK_MAP, so clean()'s mutual-exclusion never touches it.
+    # Part of a collector source's identity; also scopes its render/list reads.
+    # Retain the soft ID if a project is erased: clearing it would conflate
+    # different projects' IDs with each other and with unresolved legacy rows.
     project = models.ForeignKey(
         "tracer.Project",
-        on_delete=models.SET_NULL,
+        on_delete=models.DO_NOTHING,
         related_name="+",
         null=True,
         blank=True,
@@ -722,16 +724,6 @@ class QueueItem(BaseModel):
                 name="unique_queue_dataset_row",
             ),
             models.UniqueConstraint(
-                fields=["queue", "trace"],
-                condition=Q(deleted=False, trace__isnull=False),
-                name="unique_queue_trace",
-            ),
-            models.UniqueConstraint(
-                fields=["queue", "observation_span"],
-                condition=Q(deleted=False, observation_span__isnull=False),
-                name="unique_queue_observation_span",
-            ),
-            models.UniqueConstraint(
                 fields=["queue", "prototype_run"],
                 condition=Q(deleted=False, prototype_run__isnull=False),
                 name="unique_queue_prototype_run",
@@ -741,11 +733,16 @@ class QueueItem(BaseModel):
                 condition=Q(deleted=False, call_execution__isnull=False),
                 name="unique_queue_call_execution",
             ),
+        ] + [
             models.UniqueConstraint(
-                fields=["queue", "trace_session"],
-                condition=Q(deleted=False, trace_session__isnull=False),
-                name="unique_queue_trace_session",
-            ),
+                fields=["queue", fk] if legacy else ["queue", "project", fk],
+                condition=Q(
+                    deleted=False, project__isnull=legacy, **{f"{fk}__isnull": False}
+                ),
+                name=f"unique_queue_{'legacy' if legacy else 'project'}_{fk}",
+            )
+            for fk in PROJECT_SCOPED_QUEUE_FKS
+            for legacy in (False, True)
         ]
 
     def clean(self):
