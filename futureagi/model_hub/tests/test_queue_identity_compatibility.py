@@ -81,19 +81,196 @@ def test_migration_0152_builds_partial_unique_indexes_concurrently():
         for op in mod.Migration.operations
         if isinstance(op, migrations.SeparateDatabaseAndState)
     ]
-    assert len(sdas_ops) == 9  # 6 new indexes added + 3 old indexes removed
+    assert len(sdas_ops) == 1
+    (db_op,) = sdas_ops[0].database_operations
+    assert isinstance(db_op, migrations.RunPython)
+    assert db_op.atomic is False
+    assert db_op.code is mod.swap_to_project_scoped_indexes
+    assert db_op.reverse_code is mod.swap_to_legacy_indexes
+    assert len(mod.NEW_INDEXES) == 6
+    assert len(mod.OLD_INDEXES) == 3
 
-    for op in sdas_ops[:6]:
-        (db_op,) = op.database_operations
-        assert isinstance(db_op, migrations.RunSQL)
-        assert "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS" in db_op.sql
-        assert "DROP INDEX CONCURRENTLY IF EXISTS" in db_op.reverse_sql
 
-    for op in sdas_ops[6:]:
-        (db_op,) = op.database_operations
-        assert isinstance(db_op, migrations.RunSQL)
-        assert "DROP INDEX CONCURRENTLY IF EXISTS" in db_op.sql
-        assert "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS" in db_op.reverse_sql
+def test_migration_0152_rebuilds_invalid_leftover_index_before_dropping_old():
+    import importlib
+    from types import SimpleNamespace
+
+    mod = importlib.import_module(
+        "model_hub.migrations.0152_queueitem_telemetry_identity"
+    )
+
+    executed: list[str] = []
+    # Simulate an interrupted prior attempt leaving unique_queue_project_trace
+    # INVALID, unique_queue_legacy_trace already valid, and the rest absent.
+    index_states: dict[str, bool | None] = {
+        "unique_queue_project_trace": False,
+        "unique_queue_legacy_trace": True,
+        "unique_queue_project_observation_span": None,
+        "unique_queue_legacy_observation_span": None,
+        "unique_queue_project_trace_session": None,
+        "unique_queue_legacy_trace_session": None,
+    }
+
+    class _FakeCursor:
+        def __init__(self) -> None:
+            self._last_name: str | None = None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, sql: str, params=None) -> None:
+            if "pg_index" in sql and params:
+                self._last_name = params[0]
+
+        def fetchone(self):
+            assert self._last_name is not None
+            state = index_states.get(self._last_name)
+            return None if state is None else (state,)
+
+        def fetchall(self):
+            return []
+
+    def _execute(sql: str) -> None:
+        executed.append(sql)
+        if sql.startswith("DROP INDEX CONCURRENTLY IF EXISTS "):
+            name = sql.split('"')[1]
+            index_states[name] = None
+        elif sql.startswith("CREATE UNIQUE INDEX CONCURRENTLY "):
+            assert "IF NOT EXISTS" not in sql
+            name = sql.split('"')[1]
+            index_states[name] = True
+
+    editor = SimpleNamespace(
+        connection=SimpleNamespace(vendor="postgresql", cursor=lambda: _FakeCursor()),
+        execute=_execute,
+    )
+
+    mod.swap_to_project_scoped_indexes(None, editor)
+
+    # The INVALID leftover was dropped and recreated without IF NOT EXISTS,
+    # while the already-valid index was preserved without rebuild.
+    drop_invalid_idx = executed.index(
+        'DROP INDEX CONCURRENTLY IF EXISTS "unique_queue_project_trace"'
+    )
+    create_rebuilt_idx = next(
+        i
+        for i, stmt in enumerate(executed)
+        if stmt.startswith(
+            'CREATE UNIQUE INDEX CONCURRENTLY "unique_queue_project_trace" '
+        )
+    )
+    drop_old_idx = executed.index(
+        'DROP INDEX CONCURRENTLY IF EXISTS "unique_queue_trace"'
+    )
+    assert drop_invalid_idx < create_rebuilt_idx < drop_old_idx
+    assert not any('"unique_queue_legacy_trace"' in stmt for stmt in executed)
+
+    # If a concurrent build still leaves an index INVALID, old indexes are NOT dropped.
+    executed.clear()
+    index_states["unique_queue_project_trace"] = False
+    failing_editor = SimpleNamespace(
+        connection=SimpleNamespace(vendor="postgresql", cursor=lambda: _FakeCursor()),
+        execute=lambda sql: executed.append(sql),
+    )
+    with pytest.raises(RuntimeError, match="unique_queue_project_trace"):
+        mod.swap_to_project_scoped_indexes(None, failing_editor)
+    assert not any('"unique_queue_trace"' in stmt for stmt in executed)
+    # Reverse uses the same indisvalid guard before dropping new indexes.
+    rev_executed: list[str] = []
+    rev_states: dict[str, bool | None] = {
+        "unique_queue_trace": False,
+        "unique_queue_observation_span": True,
+        "unique_queue_trace_session": None,
+    }
+
+    class _RevCursor(_FakeCursor):
+        def fetchone(self):
+            assert self._last_name is not None
+            state = rev_states.get(self._last_name)
+            return None if state is None else (state,)
+
+    def _rev_execute(sql: str) -> None:
+        rev_executed.append(sql)
+        if sql.startswith("DROP INDEX CONCURRENTLY IF EXISTS "):
+            rev_states[sql.split('"')[1]] = None
+        elif sql.startswith("CREATE UNIQUE INDEX CONCURRENTLY "):
+            assert "IF NOT EXISTS" not in sql
+            rev_states[sql.split('"')[1]] = True
+
+    rev_editor = SimpleNamespace(
+        connection=SimpleNamespace(vendor="postgresql", cursor=lambda: _RevCursor()),
+        execute=_rev_execute,
+    )
+    mod.swap_to_legacy_indexes(None, rev_editor)
+    assert rev_executed.index(
+        'DROP INDEX CONCURRENTLY IF EXISTS "unique_queue_trace"'
+    ) < next(
+        i
+        for i, stmt in enumerate(rev_executed)
+        if stmt.startswith('CREATE UNIQUE INDEX CONCURRENTLY "unique_queue_trace" ')
+    )
+    assert not any('"unique_queue_observation_span"' in stmt for stmt in rev_executed)
+    assert (
+        'DROP INDEX CONCURRENTLY IF EXISTS "unique_queue_project_trace"' in rev_executed
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_migration_0152_live_pg_rebuilds_invalid_index_and_blocks_duplicates(
+    user,
+    replayed_span,  # noqa: F811
+):
+    import importlib
+
+    from django.db import IntegrityError
+
+    if connection.vendor != "postgresql":
+        pytest.skip("PostgreSQL-only concurrent index validity test")
+
+    mod = importlib.import_module(
+        "model_hub.migrations.0152_queueitem_telemetry_identity"
+    )
+    item = _legacy_queue_item(user, replayed_span, "trace")
+    item.project = replayed_span.older
+    item.save(update_fields=["project"])
+
+    # Simulate an interrupted concurrent build leaving unique_queue_project_trace
+    # marked INVALID in pg_index (just like a cancelled CREATE INDEX CONCURRENTLY).
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            UPDATE pg_index SET indisvalid = FALSE
+            WHERE indexrelid = to_regclass('unique_queue_project_trace')
+              AND indrelid = '"model_hub_queueitem"'::regclass
+            """
+        )
+    try:
+        with connection.schema_editor(atomic=False) as editor:
+            assert mod._index_is_valid(editor, "unique_queue_project_trace") is False
+            mod.swap_to_project_scoped_indexes(None, editor)
+            assert mod._index_is_valid(editor, "unique_queue_project_trace") is True
+
+        # With the rebuilt valid index in place, a duplicate active
+        # (queue, project, trace) row must be rejected by PostgreSQL.
+        with pytest.raises(IntegrityError):
+            QueueItem.objects.create(
+                queue=item.queue,
+                organization=user.organization,
+                workspace=item.workspace,
+                source_type="trace",
+                trace_id=item.trace_id,
+                project=item.project,
+                order=item.order + 1,
+            )
+    finally:
+        with connection.schema_editor(atomic=False) as editor:
+            for name, columns, where_clause in mod.NEW_INDEXES:
+                mod._ensure_unique_index_concurrently(
+                    editor, name, columns, where_clause
+                )
 
 
 def test_migration_0152_preflight_duplicate_checks_fail_fast_with_offending_keys():
