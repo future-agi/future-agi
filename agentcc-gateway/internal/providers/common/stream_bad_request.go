@@ -38,7 +38,7 @@ func StreamBadRequest(message string, rawType, code json.RawMessage, secrets ...
 	if name != "" {
 		e.Code = RedactProviderText(name, secrets...)
 	}
-	e.UpstreamStatus, e.ProviderStatus = http.StatusBadRequest, http.StatusBadRequest
+	e.UpstreamStatus = http.StatusBadRequest
 	models.ReserveGatewayCode(e)
 	return e
 }
