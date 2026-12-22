@@ -258,9 +258,11 @@ export class ScopeActors {
     expect(beforeAccept.body.result.organizations.map(org => org.id)).toEqual([this.ownerA.organizationId]);
     // Retrieve the invited active user's signed accept token (E2E stack runs console email)
     // and accept through the real explicit-accept endpoint as the invited user.
+    // Use `target_organization_id` (not `organization_id`) so scope_selection.explicit_scope_id
+    // does not compare it against the caller's X-Organization-Id header for org A.
     const tokenReply = await this.send<{ token: string }>(
       this.member, 'GET', '/accounts/e2e/existing-user-invite-token/', undefined,
-      { organization_id: this.ownerB.organizationId });
+      { target_organization_id: this.ownerB.organizationId });
     expect(tokenReply.status).toBe(200);
     const token = tokenReply.body?.token;
     expect(typeof token === 'string' && token.length > 0).toBe(true);
