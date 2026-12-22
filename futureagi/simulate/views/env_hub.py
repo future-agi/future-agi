@@ -16,18 +16,22 @@ from django.http import HttpResponseNotModified
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.exceptions import NotFound, ValidationError
-from rest_framework.permissions import AllowAny
+from rest_framework.parsers import MultiPartParser
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.renderers import JSONRenderer
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.authentication import viewer_denied
 from omega_hub.models import Publisher
+from omega_hub.permissions import scoped_org_id, uses_org_api_key
 from omega_hub.throttles import HubAnonReadThrottle
 from simulate.models.env_hub import (
     EnvHubCertification,
     EnvHubEntry,
     EnvHubVersion,
+    EnvHubVisibility,
 )
 from simulate.selectors.env_hub import (
     DEFERRED_LIST_FIELDS,
@@ -41,13 +45,23 @@ from simulate.selectors.env_hub import (
 )
 from simulate.serializers.env_hub import (
     CATALOG_SCHEMA_ID,
+    EnvHubSubmissionUploadSerializer,
     serialize_catalog_entry,
     serialize_notice_entry,
     serialize_replay,
+    serialize_submission,
     withheld_summary_for_version,
 )
 from simulate.services.env_hub.licenses import LICENSE_TABLE, LicenseClass
+from simulate.services.env_hub.packages import (
+    PackageCheckId,
+    PackageErrorCode,
+    PackageValidationError,
+    submit_package,
+)
 from simulate.services.env_hub.preview import EnvPreview, validate_preview
+from simulate.services.harness_credentials import request_scope
+from tfc.utils.api_errors import build_error_envelope
 
 PUBLIC_CACHE_CONTROL = "public, max-age=60, s-maxage=300"
 DEFAULT_PAGE_SIZE = 60
@@ -729,6 +743,103 @@ class EnvHubPublicEnvironmentReplaysView(EnvHubPublicAPIView):
         return _cached_json_response(request, payload)
 
 
+def _package_error_response(exc: PackageValidationError) -> Response:
+    extra: dict[str, Any] = {}
+    if exc.check_id is not None:
+        extra["check"] = exc.check_id.value
+    if exc.path is not None:
+        extra["path"] = exc.path
+    return Response(
+        build_error_envelope(
+            exc.message,
+            status_code=exc.status_code,
+            code=exc.code.value,
+            extra=extra or None,
+        ),
+        status=exc.status_code,
+    )
+
+
+class EnvHubSubmissionView(APIView):
+    """POST /simulate/api/hub/submissions/ behind `ENV_HUB_PRIVATE_PUBLISH`."""
+
+    versioning_class = None
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser]
+    renderer_classes = [JSONRenderer]
+    http_method_names = ["post", "options"]
+
+    def initial(self, request: Request, *args: Any, **kwargs: Any) -> None:
+        if not getattr(settings, "ENV_HUB_PRIVATE_PUBLISH", False):
+            raise NotFound(detail=_NOT_FOUND_DETAIL)
+        super().initial(request, *args, **kwargs)
+
+    @viewer_denied("submit an environment package")
+    def post(self, request: Request) -> Response:
+        serializer = EnvHubSubmissionUploadSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(
+                build_error_envelope(
+                    serializer.errors,
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                ),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        validated_data = serializer.validated_data
+        visibility = EnvHubVisibility(validated_data["visibility"])
+        if visibility is EnvHubVisibility.PUBLIC:
+            if not getattr(settings, "ENV_HUB_PUBLIC_PUBLISH", False):
+                raise NotFound(detail=_NOT_FOUND_DETAIL)
+            if uses_org_api_key(request):
+                return _package_error_response(
+                    PackageValidationError(
+                        PackageErrorCode.PUBLISHER_FORBIDDEN,
+                        "Organization API keys may only submit private packages.",
+                        status_code=status.HTTP_403_FORBIDDEN,
+                    )
+                )
+
+        uploaded_file = validated_data["file"]
+        max_bytes = int(settings.HARNESS_BUNDLE_UPLOAD_MAX_BYTES)
+        if int(getattr(uploaded_file, "size", 0) or 0) > max_bytes:
+            return _package_error_response(
+                PackageValidationError(
+                    PackageErrorCode.PACKAGE_TOO_LARGE,
+                    f"Package exceeds the {max_bytes}-byte compressed upload limit.",
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    check_id=PackageCheckId.S1,
+                )
+            )
+
+        organization, workspace = request_scope(request)
+        archive_bytes = uploaded_file.read(max_bytes + 1)
+        try:
+            version, validated = submit_package(
+                archive_bytes=archive_bytes,
+                user=request.user,
+                organization=organization,
+                workspace=workspace,
+                bound_org_id=scoped_org_id(request),
+                visibility=visibility,
+                expected_ref=validated_data.get("ref") or None,
+                expected_package_digest=validated_data.get("package_digest") or None,
+                expected_archive_sha256=validated_data.get("archive_sha256") or None,
+            )
+        except PackageValidationError as exc:
+            return _package_error_response(exc)
+
+        return Response(
+            serialize_submission(
+                version,
+                checks=[check.to_dict() for check in validated.checks],
+                stripped_files=validated.stripped_files,
+                warnings=validated.warnings,
+            ),
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+
 __all__ = [
     "DEFAULT_PAGE_SIZE",
     "MAX_PAGE_SIZE",
@@ -738,6 +849,7 @@ __all__ = [
     "EnvHubPublicEnvironmentListView",
     "EnvHubPublicEnvironmentReplaysView",
     "EnvHubPublicEnvironmentTasksView",
+    "EnvHubSubmissionView",
     "PublicEnvironmentSort",
     "PublicLicenseFilter",
 ]

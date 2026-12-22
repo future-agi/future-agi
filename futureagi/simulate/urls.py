@@ -27,6 +27,7 @@ from simulate.views.env_hub import (
     EnvHubPublicEnvironmentListView,
     EnvHubPublicEnvironmentReplaysView,
     EnvHubPublicEnvironmentTasksView,
+    EnvHubSubmissionView,
 )
 from simulate.views.harness_named_suites import HarnessNamedSuiteViewSet
 from simulate.views.harness_quality_review import (
@@ -1292,6 +1293,15 @@ urlpatterns += [
         _RELEASE_PUBLISHING + "installs/",
         HarnessReleasePublishingViewSet.as_view({"get": "installs"}),
         name="harness-release-installs",
+    ),
+]
+
+_ENV_HUB = "api/hub/"
+urlpatterns += [
+    path(
+        _ENV_HUB + "submissions/",
+        EnvHubSubmissionView.as_view(),
+        name="env-hub-submissions",
     ),
 ]
 

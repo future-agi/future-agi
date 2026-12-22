@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 from django.utils import timezone
 from jsonschema import Draft202012Validator, FormatChecker
+from rest_framework import serializers
 
 from omega_hub.models import Publisher
 from simulate.models.env_hub import (
@@ -25,6 +26,7 @@ from simulate.models.env_hub import (
     EnvHubPackaging,
     EnvHubReplay,
     EnvHubVersion,
+    EnvHubVisibility,
 )
 from simulate.models.harness_release import (
     HarnessEnvironmentRelease,
@@ -968,6 +970,102 @@ def serialize_catalog(
     return document
 
 
+class EnvHubStaticCheckSerializer(serializers.Serializer):
+    id = serializers.CharField()
+    status = serializers.CharField()
+    detail = serializers.CharField()
+
+
+class EnvHubSubmissionUploadSerializer(serializers.Serializer):
+    file = serializers.FileField(help_text="Environment Hub package tar.gz archive.")
+    visibility = serializers.ChoiceField(
+        choices=EnvHubVisibility.values,
+        required=False,
+        default=EnvHubVisibility.PRIVATE.value,
+    )
+    ref = serializers.CharField(required=False, allow_blank=True, max_length=120)
+    package_digest = serializers.CharField(
+        required=False, allow_blank=True, max_length=71
+    )
+    archive_sha256 = serializers.CharField(
+        required=False, allow_blank=True, max_length=71
+    )
+
+
+class EnvHubSubmissionResponseSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    ref = serializers.CharField()
+    handle = serializers.CharField()
+    name = serializers.CharField()
+    version = serializers.CharField()
+    visibility = serializers.ChoiceField(choices=EnvHubVisibility.values)
+    packaging_kind = serializers.ChoiceField(choices=EnvHubPackaging.values)
+    runtime_kind = serializers.CharField()
+    package_digest = serializers.CharField()
+    archive_sha256 = serializers.CharField()
+    certification_status = serializers.ChoiceField(choices=EnvHubCertification.values)
+    parent_version_id = serializers.UUIDField(allow_null=True)
+    checks = EnvHubStaticCheckSerializer(many=True)
+    stripped_files = serializers.ListField(child=serializers.CharField())
+    warnings = serializers.ListField(child=serializers.CharField())
+    created_at = serializers.CharField(allow_null=True)
+
+
+def serialize_submission(
+    version: EnvHubVersion,
+    *,
+    checks: Sequence[Mapping[str, Any]] | None = None,
+    stripped_files: Sequence[str] | None = None,
+    warnings: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """Serialize an admitted EnvHubVersion submission without exposing internal storage keys."""
+    entry = version.entry
+    publisher = entry.publisher
+    report = (
+        version.certification_report
+        if isinstance(version.certification_report, Mapping)
+        else {}
+    )
+    resolved_checks = (
+        [dict(item) for item in checks]
+        if checks is not None
+        else list(report.get("static_checks") or [])
+    )
+    resolved_stripped = (
+        list(stripped_files)
+        if stripped_files is not None
+        else list(report.get("stripped_files") or [])
+    )
+    resolved_warnings = (
+        list(warnings)
+        if warnings is not None
+        else list(report.get("warnings") or [])
+    )
+    payload = {
+        "id": version.id,
+        "ref": f"@{publisher.handle}/{entry.name}",
+        "handle": publisher.handle,
+        "name": entry.name,
+        "version": version.version,
+        "visibility": str(entry.visibility),
+        "packaging_kind": str(version.packaging_kind),
+        "runtime_kind": version.runtime_kind,
+        "package_digest": version.package_digest or "",
+        "archive_sha256": version.archive_sha256 or "",
+        "certification_status": str(version.certification_status),
+        "parent_version_id": version.parent_version_id,
+        "checks": resolved_checks,
+        "stripped_files": resolved_stripped,
+        "warnings": resolved_warnings,
+        "created_at": (
+            _format_datetime(version.created_at)
+            if version.created_at is not None
+            else None
+        ),
+    }
+    return EnvHubSubmissionResponseSerializer(payload).data
+
+
 __all__ = [
     "CATALOG_SCHEMA_ID",
     "CATALOG_SCHEMA_PATH",
@@ -988,6 +1086,9 @@ __all__ = [
     "CatalogValidationError",
     "CatalogWithheld",
     "DEFAULT_APP_BASE_URL",
+    "EnvHubStaticCheckSerializer",
+    "EnvHubSubmissionResponseSerializer",
+    "EnvHubSubmissionUploadSerializer",
     "derive_suite_data_source",
     "load_catalog_schema",
     "manifest_sources_for_releases",
@@ -996,6 +1097,7 @@ __all__ = [
     "serialize_eval_card",
     "serialize_notice_entry",
     "serialize_replay",
+    "serialize_submission",
     "validate_catalog_document",
     "validate_catalog_entry",
     "withheld_summary_for_version",
