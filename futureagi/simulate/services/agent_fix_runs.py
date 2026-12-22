@@ -1616,6 +1616,21 @@ def _candidate_archive_id(candidate: AgentFixCandidate) -> str | None:
     return str(raw) if raw else None
 
 
+def _winner_is_proven_and_graded(candidate: AgentFixCandidate) -> bool:
+    """Whether a WINNER candidate passes require_shippable's active-run,
+    outside-attempt ready, and platform-eval grading checks."""
+    if candidate.outcome != AgentFixCandidate.Outcome.WINNER:
+        return False
+    if candidate.fix_run.state in AgentFixRun.ACTIVE_STATES:
+        return False
+    if (
+        is_outside_attempt(candidate.fix_run)
+        and candidate.fix_run.state != AgentFixRun.State.READY
+    ):
+        return False
+    return eval_review(candidate.fix_run).grading != EvalGrading.PENDING
+
+
 def refuse_outside_the_epoch(
     *,
     organization_id: Any,
@@ -1692,17 +1707,18 @@ def refuse_outside_the_epoch(
     )
     if not candidates:
         return
-    # A winner only exempts the same environment's tree, never another agent's.
+    # A winner only exempts the same environment's tree once its Epoch has
+    # finished proving it and platform eval grading is no longer pending.
     winner_envs = {
         one.fix_run.environment_id
         for one in candidates
-        if one.outcome == AgentFixCandidate.Outcome.WINNER
+        if _winner_is_proven_and_graded(one)
     }
     archive_id_str = str(archive_artifact_id) if archive_artifact_id else None
     blocking: list[AgentFixCandidate] = []
     for one in candidates:
         if (
-            one.outcome == AgentFixCandidate.Outcome.WINNER
+            _winner_is_proven_and_graded(one)
             or one.fix_run.environment_id in winner_envs
         ):
             continue
@@ -1756,6 +1772,19 @@ def _not_outside_the_epoch(
         message = (
             f"{named}, which ended before checking it, so it can't be made the default."
         )
+    elif candidate.outcome == AgentFixCandidate.Outcome.WINNER:
+        if eval_review(candidate.fix_run).grading == EvalGrading.PENDING:
+            code = "fix_grading_pending"
+            message = (
+                f"{named}. Platform evals are still scoring this candidate."
+                " You can make it the default once they finish."
+            )
+        else:
+            code = "fix_candidate_not_proven"
+            message = (
+                f"{named}, which did not finish proven, so it can't be made"
+                " the default."
+            )
     elif candidate.outcome != AgentFixCandidate.Outcome.REJECTED:
         code = "fix_candidate_not_picked"
         passed = f"{named}, whose checks passed, but Epoch {number} picked another"
