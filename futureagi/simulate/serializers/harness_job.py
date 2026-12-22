@@ -1132,6 +1132,8 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             "benchmark_release",
             "benchmark_job",
             "benchmark_job_result",
+            "env_hub_job",
+            "env_hub_job_result",
             "run_manifest",
             "source_review_basis",
             "accepted_source_review",
