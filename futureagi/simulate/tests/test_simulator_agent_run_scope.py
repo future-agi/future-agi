@@ -208,11 +208,6 @@ def execute_path(request, monkeypatch):
         hosted,
         raising=False,
     )
-    monkeypatch.setattr(
-        "simulate.views.run_test.app_settings.TEMPORAL_TEST_EXECUTION_ENABLED",
-        True,
-        raising=False,
-    )
     if hosted:
         monkeypatch.setattr(
             RunTestExecutionView,

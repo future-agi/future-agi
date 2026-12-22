@@ -1667,17 +1667,35 @@ def eval_template_visible_to_organization(
     return str(template_org_id) == str(organization_id)
 
 
-def build_eval_column(eval_config, *, organization_id=None):
+def _eval_template_config_visible(
+    eval_template: Any,
+    organization_id: Any,
+    visible_template_ids: set[str] | None,
+) -> bool:
+    if not eval_template_visible_to_organization(eval_template, organization_id):
+        return False
+    if visible_template_ids is None:
+        return True
+    template_id = getattr(eval_template, "id", None)
+    return template_id is not None and str(template_id) in visible_template_ids
+
+
+def build_eval_column(eval_config, *, organization_id=None, visible_template_ids=None):
     column: dict[str, Any] = {
         "column_name": eval_config.name,
         "id": str(eval_config.id),
         "visible": True,
         "type": "evaluation",
     }
-    if eval_template_visible_to_organization(
-        getattr(eval_config, "eval_template", None), organization_id
+    eval_template = getattr(eval_config, "eval_template", None)
+    if eval_template is not None and _eval_template_config_visible(
+        eval_template, organization_id, visible_template_ids
     ):
-        column["eval_config"] = eval_config.eval_template.config
+        column["eval_config"] = eval_template.config
+    elif visible_template_ids is not None and eval_template_visible_to_organization(
+        eval_template, organization_id
+    ):
+        column["eval_config"] = {}
     return column
 
 
@@ -1688,6 +1706,7 @@ def reconcile_eval_column_order(
     evaluated_eval_ids,
     harness_eval_outputs=None,
     organization_id=None,
+    visible_template_ids=None,
 ):
     """Keep the evaluation columns backed by ``eval_configs`` whose template
     has no organization or matches ``organization_id``, refresh their names +
@@ -1734,8 +1753,17 @@ def reconcile_eval_column_order(
         if col.get("column_name") != ec.name:
             col["column_name"] = ec.name
             changed = True
-        if col.get("eval_config") != ec.eval_template.config:
-            col["eval_config"] = ec.eval_template.config
+        expected_config = (
+            ec.eval_template.config
+            if _eval_template_config_visible(
+                getattr(ec, "eval_template", None),
+                organization_id,
+                visible_template_ids,
+            )
+            else {}
+        )
+        if col.get("eval_config") != expected_config:
+            col["eval_config"] = expected_config
             changed = True
         reconciled.append(col)
     preserved = {
@@ -1748,7 +1776,11 @@ def reconcile_eval_column_order(
         if ec_id in preserved or ec_id not in evaluated_eval_ids:
             continue
         reconciled.append(
-            build_eval_column(eval_config, organization_id=organization_id)
+            build_eval_column(
+                eval_config,
+                organization_id=organization_id,
+                visible_template_ids=visible_template_ids,
+            )
         )
         changed = True
     for eval_id, eval_output in harness_eval_outputs.items():
@@ -1831,6 +1863,7 @@ def repair_execution_column_order(
     evaluated_eval_ids: set[str],
     harness_eval_outputs: dict[str, dict[str, Any]],
     organization_id: Any = None,
+    visible_template_ids: set[str] | None = None,
 ) -> bool:
     """Repair ``test_execution.execution_metadata["column_order"]`` in memory.
 
@@ -1885,7 +1918,11 @@ def repair_execution_column_order(
 
         for eval_config in eval_configs:
             default_columns.append(
-                build_eval_column(eval_config, organization_id=organization_id)
+                build_eval_column(
+                    eval_config,
+                    organization_id=organization_id,
+                    visible_template_ids=visible_template_ids,
+                )
             )
 
         default_column_ids = {
@@ -1949,6 +1986,7 @@ def repair_execution_column_order(
         evaluated_eval_ids=evaluated_eval_ids,
         harness_eval_outputs=harness_eval_outputs,
         organization_id=organization_id,
+        visible_template_ids=visible_template_ids,
     )
     if eval_columns_changed:
         test_execution.execution_metadata["column_order"] = column_order

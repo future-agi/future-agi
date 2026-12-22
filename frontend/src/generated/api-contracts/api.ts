@@ -1109,6 +1109,8 @@ import type {
   HarnessConversationTranscriptAppendApi,
   HarnessConversationTranscriptAppendResponseApi,
   HarnessConversationWorkspaceResponseApi,
+  HarnessCorpusRegisterRequestApi,
+  HarnessCorpusRegisterResponseApi,
   HarnessDefaultMoveApi,
   HarnessDefaultMoveValidatingApi,
   HarnessDesignContinueRequestApi,
@@ -2010,6 +2012,7 @@ import type {
   QuickTestRequestApi,
   QuickTestResponseApi,
   RBACMessageResponseApi,
+  RcaTraceApiResponseApi,
   ReadAttachmentRecordingPreviewParams,
   ReadRecordingManifestParams,
   ReasonApi,
@@ -118914,6 +118917,78 @@ export const simulateApiHarnessBenchmarksImportsParityFix = async (
   );
 };
 
+export type simulateApiHarnessCorporaCreateResponse201 = {
+  data: HarnessCorpusRegisterResponseApi;
+  status: 201;
+};
+
+export type simulateApiHarnessCorporaCreateResponse400 = {
+  data: RlAccessErrorApi;
+  status: 400;
+};
+
+export type simulateApiHarnessCorporaCreateResponse403 = {
+  data: RlAccessErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessCorporaCreateResponse404 = {
+  data: RlAccessErrorApi;
+  status: 404;
+};
+
+export type simulateApiHarnessCorporaCreateResponse409 = {
+  data: RlAccessErrorApi;
+  status: 409;
+};
+
+export type simulateApiHarnessCorporaCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 404 | 409>;
+};
+
+export type simulateApiHarnessCorporaCreateResponseSuccess =
+  simulateApiHarnessCorporaCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessCorporaCreateResponseError = (
+  | simulateApiHarnessCorporaCreateResponse400
+  | simulateApiHarnessCorporaCreateResponse403
+  | simulateApiHarnessCorporaCreateResponse404
+  | simulateApiHarnessCorporaCreateResponse409
+  | simulateApiHarnessCorporaCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessCorporaCreateResponse =
+  | simulateApiHarnessCorporaCreateResponseSuccess
+  | simulateApiHarnessCorporaCreateResponseError;
+
+export const getSimulateApiHarnessCorporaCreateUrl = () => {
+  return `/simulate/api/harness-corpora/`;
+};
+
+/**
+ * Requires a signed-in user (never an API key alone) so license acknowledgements are
+attributable to a person.
+ * @summary Register a customer's BYO corpus release + bucket source (gated on RL_BYO_CORPORA).
+ */
+export const simulateApiHarnessCorporaCreate = async (
+  harnessCorpusRegisterRequestApi: NonReadonly<HarnessCorpusRegisterRequestApi>,
+  options?: RequestInit,
+): Promise<simulateApiHarnessCorporaCreateResponse> => {
+  return apiMutator<simulateApiHarnessCorporaCreateResponse>(
+    getSimulateApiHarnessCorporaCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessCorpusRegisterRequestApi),
+    },
+  );
+};
+
 export type simulateApiHarnessEnvironmentDesignsCreateResponse202 = {
   data: HarnessJobReadApi;
   status: 202;
@@ -148816,6 +148891,74 @@ export const tracerFeedIssuesOverviewList = async (
 ): Promise<tracerFeedIssuesOverviewListResponse> => {
   return apiMutator<tracerFeedIssuesOverviewListResponse>(
     getTracerFeedIssuesOverviewListUrl(clusterId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type tracerFeedIssuesRcaTraceListResponse200 = {
+  data: RcaTraceApiResponseApi;
+  status: 200;
+};
+
+export type tracerFeedIssuesRcaTraceListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerFeedIssuesRcaTraceListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerFeedIssuesRcaTraceListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerFeedIssuesRcaTraceListResponse500 = {
+  data: ApiErrorResponseApi;
+  status: 500;
+};
+
+export type tracerFeedIssuesRcaTraceListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 500>;
+};
+
+export type tracerFeedIssuesRcaTraceListResponseSuccess =
+  tracerFeedIssuesRcaTraceListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerFeedIssuesRcaTraceListResponseError = (
+  | tracerFeedIssuesRcaTraceListResponse400
+  | tracerFeedIssuesRcaTraceListResponse403
+  | tracerFeedIssuesRcaTraceListResponse404
+  | tracerFeedIssuesRcaTraceListResponse500
+  | tracerFeedIssuesRcaTraceListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerFeedIssuesRcaTraceListResponse =
+  | tracerFeedIssuesRcaTraceListResponseSuccess
+  | tracerFeedIssuesRcaTraceListResponseError;
+
+export const getTracerFeedIssuesRcaTraceListUrl = (clusterId: string) => {
+  return `/tracer/feed/issues/${clusterId}/rca-trace/`;
+};
+
+/**
+ * GET /tracer/feed/issues/{cluster_id}/rca-trace/
+ */
+export const tracerFeedIssuesRcaTraceList = async (
+  clusterId: string,
+  options?: RequestInit,
+): Promise<tracerFeedIssuesRcaTraceListResponse> => {
+  return apiMutator<tracerFeedIssuesRcaTraceListResponse>(
+    getTracerFeedIssuesRcaTraceListUrl(clusterId),
     {
       ...options,
       method: "GET",
