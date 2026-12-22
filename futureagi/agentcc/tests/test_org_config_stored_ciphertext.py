@@ -386,9 +386,7 @@ def test_an_encrypted_version_can_be_activated(
 def test_encrypting_a_credential_is_not_shown_as_a_change(
     auth_client, organization, encrypted_config
 ):
-    newer = AgentccOrgConfig.no_workspace_objects.create(
-        organization=organization, version=2, **copy.deepcopy(SECTIONS)
-    )
+    newer = _create(organization, version=2, is_active=False)
 
     response = auth_client.get(
         f"{ORG_CONFIGS}{newer.pk}/diff/?compare_to={encrypted_config.pk}"
