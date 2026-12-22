@@ -56,7 +56,7 @@ def http_reason_world(user, workspace):
     source.columns.add(output_col)
 
     template = EvalTemplate.no_workspace_objects.create(
-        name="HTTP Accuracy",
+        name="http-accuracy",
         organization=org,
         workspace=workspace,
         owner=OwnerChoices.USER.value,
