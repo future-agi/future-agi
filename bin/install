@@ -243,6 +243,8 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$ROOT/bin/lib/sandbox-host.sh"
 # shellcheck source=lib/sandbox-profile.sh
 . "$ROOT/bin/lib/sandbox-profile.sh"
+# shellcheck source=lib/startup.sh
+. "$ROOT/bin/lib/startup.sh"
 LOG_FILE="$ROOT/install-$(date +%Y%m%d-%H%M%S).log"
 exec 3>>"$LOG_FILE"
 printf "# Future AGI install log — %s\n# host: %s, uname: %s\n\n" \
@@ -1419,10 +1421,25 @@ if [[ -n "$app_image" && -n "$VM_ARCH" ]]; then
   fi
 fi
 
+# An integer setting from .env (DEFAULT when unset) within [MIN,MAX]; anything
+# else stops the install, naming the setting. The result is in BOUNDED_ENV_INT.
+bounded_env_int() {
+  local var="$1" default="$2" min="$3" max="$4" value
+  value=$(env_value "$var" "$default")
+  if [[ ! "$value" =~ ^[0-9]+$ ]] || (( value < min || value > max )); then
+    die "$var must be an integer in [$min,$max] (got '$value')"
+  fi
+  BOUNDED_ENV_INT="$value"
+}
+
 # ---------------- bring up ----------------
 step "Starting the stack"
 
 if (( DISTRIBUTED == 1 )); then
+  # How long the schema migrations (postgres-schema-bootstrap) may run: an
+  # upgrade of a large database applies them for longer than any fixed wait.
+  bounded_env_int INSTALL_MIGRATION_TIMEOUT_SECONDS 14400 600 86400
+  migration_timeout="$BOUNDED_ENV_INT"
   # --build forces a rebuild of any service with `build:` set, so a stale
   # image tag from a previous worktree (or an outdated layer) doesn't carry
   # old source into a new install. Docker's layer cache makes this fast
@@ -1442,7 +1459,10 @@ if (( DISTRIBUTED == 1 )); then
   # One attempt, as in bin/e2e: replaying compose up can rerun an exited schema
   # or mirror job after an uncertain write. Inspect retained state before resuming.
   # Preserve services omitted by an upgrade; legacy retirement is an explicit step.
-  if ! $DC up -d "$build_flag" --wait --wait-timeout 1200; then
+  # That one `up` runs in the background while bin/lib/startup.sh reports the
+  # schema migrations' progress: they may run INSTALL_MIGRATION_TIMEOUT_SECONDS,
+  # and the rest of the stack then has 1200 s to report running/healthy.
+  if ! start_distributed_stack "$build_flag" "$migration_timeout" 1200; then
     die "docker compose startup failed or timed out; partial state retained, no automatic retry. Inspect 'docker compose ps -a' and 'docker compose logs' before explicitly resuming."
   fi
 else
@@ -1469,15 +1489,6 @@ if (( DISTRIBUTED == 1 )); then
 else
   step "Waiting for the application to become ready"
 fi
-
-bounded_env_int() {
-  local var="$1" default="$2" min="$3" max="$4" value
-  value=$(env_value "$var" "$default")
-  if [[ ! "$value" =~ ^[0-9]+$ ]] || (( value < min || value > max )); then
-    die "$var must be an integer in [$min,$max] (got '$value')"
-  fi
-  BOUNDED_ENV_INT="$value"
-}
 
 compose_service_snapshot() {
   local service="$1" container_id snapshot

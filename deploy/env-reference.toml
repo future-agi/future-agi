@@ -3421,6 +3421,12 @@ collected them can be indexed later with `fi-observed-catalog-backfill`
     setups = ["S", "D"]
     text = "Hard limit on the wait, extensions included. It matches the `app` healthcheck's `start_period`: on a slow or busy host a first boot's migrations can take over half an hour."
 
+    [[part.section.row]]
+    keys = ["INSTALL_MIGRATION_TIMEOUT_SECONDS"]
+    default = "`14400` (600 to 86400)"
+    setups = ["D"]
+    text = "How long `./bin/install` waits for the schema migrations (`postgres-schema-bootstrap`) before the rest of the stack starts. If it passes, the installer stops waiting and the migrations keep running; raise it for a very large database."
+
   [[part.section]]
   heading = "Fine-grained limits"
   body = '''

@@ -101,6 +101,15 @@ current phase, and the API answers `503` with
 with a summary of the configuration (setup, version, URLs, which integrations
 are on, telemetry) and ends with `Future AGI is ready in ...`.
 
+In Distributed, the schema migrations run in the one-shot
+`postgres-schema-bootstrap` job before the app services start. The installer
+prints a progress line at least once a minute while they run and waits up to
+`INSTALL_MIGRATION_TIMEOUT_SECONDS` (default 14400, 4 hours; 600 to 86400) set
+in `.env`; once they finish, the rest of the stack has 20 minutes to report
+healthy. If the limit passes, the installer stops waiting but the migrations
+keep running: follow them with `docker compose logs -f postgres-schema-bootstrap`
+and run the installer again once that job has exited with code 0.
+
 For production, do not rely on local-only defaults. See [Production hardening](#production-hardening).
 
 Useful flags:
