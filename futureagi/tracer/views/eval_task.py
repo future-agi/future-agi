@@ -2426,7 +2426,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                     filters["project_id"] = project_id
                 data["filters"] = filters
 
-                data["last_run"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+                data["last_run"] = timezone.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
                 serializer = self.get_serializer(data=data)
                 serializer.is_valid(raise_exception=True)
                 reuse_existing = serializer.validated_data.pop("reuse_existing", False)

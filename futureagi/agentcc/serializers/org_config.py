@@ -47,7 +47,11 @@ from agentcc.services.budget_validation import (
     budget_keys_validation_error,
     match_budget_keys,
 )
-from agentcc.services.config_push import field_input_names
+from agentcc.services.config_push import (
+    SecretInConfig,
+    field_input_names,
+    push_only_secret_paths,
+)
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
     mask_guardrail_secrets,
@@ -1052,6 +1056,11 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
     def validate_routing(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("routing must be a JSON object")
+        paths = push_only_secret_paths(routing=value)
+        if paths:
+            raise serializers.ValidationError(
+                str(SecretInConfig(paths)), code=SECRET_IN_CONFIG
+            )
         return value
 
     def validate_cache(self, value):

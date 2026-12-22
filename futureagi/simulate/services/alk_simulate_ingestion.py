@@ -2227,9 +2227,12 @@ def _build_expected_call_executions(
 _CONNECTOR_CALL_TYPES = {
     "vapi": CallExecution.SimulationCallType.VOICE,
     "retell": CallExecution.SimulationCallType.VOICE,
+    "phone": CallExecution.SimulationCallType.VOICE,
+    "livekit": CallExecution.SimulationCallType.VOICE,
     "retell_chat": CallExecution.SimulationCallType.TEXT,
     "http": CallExecution.SimulationCallType.TEXT,
     "chat_endpoint": CallExecution.SimulationCallType.TEXT,
+    "cua_endpoint": CallExecution.SimulationCallType.TEXT,
     "hosted_agent": CallExecution.SimulationCallType.TEXT,
     "mcp_client": CallExecution.SimulationCallType.TEXT,
 }

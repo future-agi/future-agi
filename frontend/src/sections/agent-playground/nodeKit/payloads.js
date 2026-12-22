@@ -58,3 +58,12 @@ export const edgeHandleFromConnection = (nc) => {
 /** Store ports from a node API response (POST, PATCH or version detail). */
 export const portsFromNodeResponse = (apiNode) =>
   Array.isArray(apiNode?.ports) ? apiNode.ports.map(mapApiPort) : null;
+
+/** Stored config from a node API response; the server may fill it in (eval
+ * steps pin a version on save). */
+export const configFromNodeResponse = (apiNode) =>
+  apiNode?.config &&
+  typeof apiNode.config === "object" &&
+  !Array.isArray(apiNode.config)
+    ? apiNode.config
+    : null;

@@ -22,6 +22,7 @@ describe("what the version choice does on each picker host", () => {
       task: "pick",
       simulation: "pick",
       "create-simulate": "pick",
+      "agent-playground": "pick",
       workbench: "default only",
     });
   });
@@ -33,6 +34,7 @@ describe("what the version choice does on each picker host", () => {
     ["simulation", "pick"],
     ["create-simulate", "pick"],
     ["run-optimization", "pick"],
+    ["agent-playground", "pick"],
     ["workbench", "default only"],
     ["composite", null],
     ["custom", null],

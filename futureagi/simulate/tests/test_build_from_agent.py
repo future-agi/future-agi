@@ -72,6 +72,9 @@ from simulate.tests.test_harness_agent_creation import (
 from simulate.tests.test_harness_agent_creation import (
     gates as gates,  # noqa: F401 - fixture
 )
+from simulate.tests.test_harness_agent_creation import (
+    reading_on as reading_on,  # noqa: F401 - fixture
+)
 from simulate.tests.test_harness_agent_provision import _agent_state, _provision
 from simulate.tests.test_harness_agent_versions import _preflight
 from simulate.tests.test_harness_connected_versions import _connect
@@ -2062,6 +2065,409 @@ def test_a_run_of_the_connected_agents_type_binds_to_it(
     environment.refresh_from_db()
     run_test = RunTest.no_workspace_objects.get(id=environment.run_test_id)
     assert run_test.agent_definition_id == agent.id
+    assert _agent_state(agent.id) == before
+
+
+@pytest.mark.parametrize(
+    ("agent_type", "connector", "modality"),
+    [
+        (AgentDefinition.AgentTypeChoices.TEXT, "vapi", "voice"),
+        (AgentDefinition.AgentTypeChoices.TEXT, "retell", "voice"),
+        (AgentDefinition.AgentTypeChoices.TEXT, "livekit", "voice"),
+        (AgentDefinition.AgentTypeChoices.VOICE, "mcp_client", "text"),
+        (AgentDefinition.AgentTypeChoices.VOICE, "http", "text"),
+        (AgentDefinition.AgentTypeChoices.VOICE, "retell_chat", "text"),
+    ],
+)
+def test_a_connected_code_agent_with_explicit_connector_provisions_matching_modality(
+    client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+    agent_type,
+    connector,
+    modality,
+):
+    AgentDefinition.objects.filter(id=agent.id).update(agent_type=agent_type)
+    environment = _job(_post(client, workspace, _creation(agent)))
+    payload = dict(environment.payload)
+    payload["agent"] = {**(payload.get("agent") or {}), "connector": connector}
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        payload=payload
+    )
+    environment.refresh_from_db()
+    before = _agent_state(agent.id)
+
+    _provision(environment, modality=modality)
+
+    environment.refresh_from_db()
+    run_test = RunTest.no_workspace_objects.get(id=environment.run_test_id)
+    assert run_test.agent_definition_id == agent.id
+    assert _agent_state(agent.id) == before
+
+
+@pytest.mark.parametrize(
+    ("agent_type", "connector", "modality"),
+    [
+        (AgentDefinition.AgentTypeChoices.TEXT, "http", "voice"),
+        (AgentDefinition.AgentTypeChoices.TEXT, "mcp_client", "voice"),
+        (AgentDefinition.AgentTypeChoices.VOICE, "vapi", "text"),
+        (AgentDefinition.AgentTypeChoices.VOICE, "retell", "text"),
+    ],
+)
+def test_a_connected_code_agent_refuses_contradictory_explicit_connector_and_modality(
+    client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+    agent_type,
+    connector,
+    modality,
+):
+    AgentDefinition.objects.filter(id=agent.id).update(agent_type=agent_type)
+    environment = _job(_post(client, workspace, _creation(agent)))
+    payload = dict(environment.payload)
+    payload["agent"] = {**(payload.get("agent") or {}), "connector": connector}
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        payload=payload
+    )
+    environment.refresh_from_db()
+    before = _agent_state(agent.id)
+
+    with pytest.raises(HostedHarnessError) as refused:
+        _provision(environment, modality=modality)
+
+    assert refused.value.code == "scenario_provision_failed"
+    assert "can't run" in refused.value.message
+    environment.refresh_from_db()
+    assert environment.run_test_id is None
+    assert _agent_state(agent.id) == before
+
+
+def test_a_connected_provider_agent_refuses_other_modality_with_explicit_connector(
+    client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+):
+    environment = _job(_post(client, workspace, _creation(agent)))
+    AgentDefinition.objects.filter(id=agent.id).update(
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        provider="vapi",
+    )
+    payload = dict(environment.payload)
+    payload["agent"] = {**(payload.get("agent") or {}), "connector": "http"}
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        payload=payload
+    )
+    environment.refresh_from_db()
+    before = _agent_state(agent.id)
+
+    with pytest.raises(HostedHarnessError) as refused:
+        _provision(environment, modality="text")
+
+    assert refused.value.code == "scenario_provision_failed"
+    assert "can't run" in refused.value.message
+    environment.refresh_from_db()
+    assert environment.run_test_id is None
+    assert _agent_state(agent.id) == before
+
+
+@pytest.mark.parametrize(
+    ("agent_type", "connector", "modality"),
+    [
+        (AgentDefinition.AgentTypeChoices.TEXT, "auto", "voice"),
+        (AgentDefinition.AgentTypeChoices.TEXT, "", "voice"),
+        (AgentDefinition.AgentTypeChoices.VOICE, "auto", "text"),
+        (AgentDefinition.AgentTypeChoices.VOICE, "", "text"),
+    ],
+)
+def test_connected_code_agent_refuses_mismatched_modality_with_auto_or_empty_connector(
+    client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+    agent_type,
+    connector,
+    modality,
+):
+    AgentDefinition.objects.filter(id=agent.id).update(agent_type=agent_type)
+    environment = _job(_post(client, workspace, _creation(agent)))
+    payload = dict(environment.payload)
+    payload["agent"] = {**(payload.get("agent") or {}), "connector": connector}
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        payload=payload
+    )
+    environment.refresh_from_db()
+    before = _agent_state(agent.id)
+
+    with pytest.raises(HostedHarnessError) as refused:
+        _provision(environment, modality=modality)
+
+    assert refused.value.code == "scenario_provision_failed"
+    assert "can't run" in refused.value.message
+    environment.refresh_from_db()
+    assert environment.run_test_id is None
+    assert _agent_state(agent.id) == before
+
+
+def _ingest_voice_receipt(environment):
+    from simulate.models import CallExecution, HostedHarnessScenario
+    from simulate.services.canonical_json import canonical_digest
+    from simulate.services.hosted_harness import begin_scenarios
+    from simulate.services.hosted_harness_ingestion import ingest_result_receipt
+
+    environment.refresh_from_db()
+    attempt = environment.attempts.order_by("-attempt_number").first()
+    registrations = list(
+        HostedHarnessScenario.no_workspace_objects.filter(job=environment)
+    )
+    begin_scenarios(
+        attempt,
+        {
+            "run_test_id": str(environment.run_test_id),
+            "scenario_keys": [item.scenario_key for item in registrations],
+        },
+    )
+    registration = (
+        HostedHarnessScenario.no_workspace_objects.select_related("call_execution")
+        .filter(job=environment)
+        .first()
+    )
+    assert registration is not None and registration.call_execution_id is not None
+    call = CallExecution.no_workspace_objects.get(id=registration.call_execution_id)
+    meta = dict(call.call_metadata or {})
+    meta["call_channel"] = "chat"
+    CallExecution.no_workspace_objects.filter(id=call.id).update(call_metadata=meta)
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        stage_outputs=[{"kind": "contract", "data": {"modality": "voice"}}]
+    )
+    attempt.job.refresh_from_db()
+    body = {
+        "schema_version": "futureagi.harness-result.v1",
+        "job_id": str(attempt.job_id),
+        "attempt_id": str(attempt.id),
+        "attempt_number": attempt.attempt_number,
+        "scenario_key": registration.scenario_key,
+        "scenario_id": str(registration.scenario_id),
+        "scenario_attempt": 1,
+        "world_index": None,
+        "status": "completed",
+        "sub_goals": [],
+        "evaluations": [],
+        "artifacts": [],
+        "call": {
+            "started_at": "2026-12-22T06:00:00Z",
+            "ended_at": "2026-12-22T06:00:10Z",
+            "transcript": [
+                {"role": "user", "content": "Hello"},
+                {"role": "assistant", "content": "Hi there"},
+            ],
+        },
+        "failure": None,
+    }
+    body["digest"] = canonical_digest(body)
+    with (
+        patch("simulate.services.harness_usage.replay_harness_usage"),
+        patch("simulate.services.hosted_harness_ingestion.dispatch_worker_read"),
+        patch("simulate.services.alk_simulate_ingestion._dispatch_csat_once"),
+    ):
+        ingest_result_receipt(attempt, body, replay_usage=False)
+    return CallExecution.no_workspace_objects.get(id=call.id)
+
+
+@pytest.mark.parametrize("connector", ["vapi", "livekit"])
+@pytest.mark.parametrize("fixed", [False, True])
+def test_voice_receipt_preserves_connected_text_agent_type_and_repairs_call_channel(
+    client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+    connector,
+    fixed,
+):
+    AgentDefinition.objects.filter(id=agent.id).update(
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT
+    )
+    if fixed:
+        AgentVersionSetup.no_workspace_objects.create(
+            agent_version=production,
+            status=AgentVersionSetup.Status.STORED,
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        )
+    environment = _job(_post(client, workspace, _creation(agent)))
+    payload = dict(environment.payload)
+    payload["agent"] = {**(payload.get("agent") or {}), "connector": connector}
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        payload=payload
+    )
+    environment.refresh_from_db()
+
+    _provision(environment, modality="voice")
+    call = _ingest_voice_receipt(environment)
+
+    refreshed = AgentDefinition.no_workspace_objects.get(id=agent.id)
+    assert refreshed.agent_type == AgentDefinition.AgentTypeChoices.TEXT
+    assert call.call_metadata["call_channel"] == "livekit"
+
+
+def test_voice_receipt_still_promotes_auto_repository_agent_with_late_contract(
+    client,
+    workspace,
+    gates,
+):
+    environment = _job(_post(client, workspace, _repo()))
+    definition_id = environment.agent_version.agent_definition_id
+    assert (
+        AgentDefinition.no_workspace_objects.get(id=definition_id).agent_type
+        == AgentDefinition.AgentTypeChoices.TEXT
+    )
+
+    _provision(environment, modality="text")
+    call = _ingest_voice_receipt(environment)
+
+    refreshed = AgentDefinition.no_workspace_objects.get(id=definition_id)
+    assert refreshed.agent_type == AgentDefinition.AgentTypeChoices.VOICE
+    assert call.call_metadata["call_channel"] == "livekit"
+
+
+def _voice_contract_archive() -> bytes:
+    import io
+    import json
+    import tarfile
+
+    buf = io.BytesIO()
+    raw = json.dumps({"modality": "voice"}).encode("utf-8")
+    with tarfile.open(fileobj=buf, mode="w:gz") as archive:
+        info = tarfile.TarInfo("contract.json")
+        info.size = len(raw)
+        archive.addfile(info, io.BytesIO(raw))
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("freeze_before_provision", [False, True])
+def test_voice_receipt_promotes_connected_auto_repo_agent_frozen_to_livekit(
+    client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+    reading_on,
+    freeze_before_provision,
+):
+    from simulate.services.hosted_harness_gateway import resolve_authored_connector
+
+    AgentDefinition.objects.filter(id=agent.id).update(
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT
+    )
+    environment = _job(_post(client, workspace, _creation(agent)))
+    payload = dict(environment.payload)
+    payload["agent"] = {
+        **(payload.get("agent") or {}),
+        "connector": "auto",
+        "secret_refs": {
+            "LIVEKIT_URL": "s-lk-url",
+            "LIVEKIT_API_KEY": "s-lk-key",
+            "LIVEKIT_API_SECRET": "s-lk-secret",
+        },
+    }
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        payload=payload
+    )
+    environment.refresh_from_db()
+
+    def _freeze_to_livekit():
+        frozen = resolve_authored_connector(
+            dict(environment.payload), _voice_contract_archive()
+        )
+        assert frozen["agent"]["connector"] == "livekit"
+        assert frozen["metadata"]["connector_resolved_from_auto"] is True
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            payload=frozen
+        )
+        environment.refresh_from_db()
+
+    if freeze_before_provision:
+        _freeze_to_livekit()
+    _provision(environment, modality="text")
+    if not freeze_before_provision:
+        _freeze_to_livekit()
+
+    call = _ingest_voice_receipt(environment)
+
+    refreshed = AgentDefinition.no_workspace_objects.get(id=agent.id)
+    assert refreshed.agent_type == AgentDefinition.AgentTypeChoices.VOICE
+    assert call.call_metadata["call_channel"] == "livekit"
+
+
+@pytest.mark.parametrize("resolution_path", ["authored_livekit", "detected_vapi"])
+def test_fixed_text_connected_repo_agent_refuses_voice_when_connector_resolved_from_auto(
+    client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+    reading_on,
+    resolution_path,
+):
+    from simulate.services.hosted_harness_gateway import (
+        resolve_authored_connector,
+        resolve_detected_connector,
+    )
+
+    AgentDefinition.objects.filter(id=agent.id).update(
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT
+    )
+    AgentVersionSetup.no_workspace_objects.create(
+        agent_version=production,
+        status=AgentVersionSetup.Status.STORED,
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+    )
+    environment = _job(_post(client, workspace, _creation(agent)))
+    payload = dict(environment.payload)
+    if resolution_path == "authored_livekit":
+        payload["agent"] = {
+            **(payload.get("agent") or {}),
+            "connector": "auto",
+            "secret_refs": {
+                "LIVEKIT_URL": "s-lk-url",
+                "LIVEKIT_API_KEY": "s-lk-key",
+                "LIVEKIT_API_SECRET": "s-lk-secret",
+            },
+        }
+        resolved = resolve_authored_connector(payload, _voice_contract_archive())
+        assert resolved["agent"]["connector"] == "livekit"
+    else:
+        payload["agent"] = {
+            **(payload.get("agent") or {}),
+            "connector": "auto",
+            "secret_refs": {
+                "VAPI_API_KEY": "s-vapi-key",
+                "VAPI_ASSISTANT_ID": "s-vapi-assistant",
+            },
+        }
+        resolved = resolve_detected_connector(payload, ("vapi",))
+        assert resolved["agent"]["connector"] == "vapi"
+    assert resolved["metadata"]["connector_resolved_from_auto"] is True
+
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        payload=resolved
+    )
+    environment.refresh_from_db()
+    before = _agent_state(agent.id)
+
+    with pytest.raises(HostedHarnessError) as refused:
+        _provision(environment, modality="voice")
+
+    assert refused.value.code == "scenario_provision_failed"
+    assert "can't run" in refused.value.message
+    environment.refresh_from_db()
+    assert environment.run_test_id is None
     assert _agent_state(agent.id) == before
 
 

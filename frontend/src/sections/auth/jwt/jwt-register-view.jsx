@@ -1,4 +1,8 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
+import {
+  clearAWSOnboardingAttempt,
+  prepareAWSOnboarding,
+} from "src/auth/aws-onboarding";
 import {
   clearPendingAuthMethod,
   markAuthMethodPending,
@@ -231,6 +235,21 @@ export default function JwtRegisterView() {
   const queryParams = new URLSearchParams(location.search);
   const onboarding_token = queryParams.get("onboarding_token");
   const onboarding_gcp_token = queryParams.get("onboarding_gcp_token");
+  const awsExchangeFailedCodeRef = useRef(null);
+
+  useEffect(() => {
+    if (!onboarding_token || onboarding_gcp_token) return undefined;
+    let active = true;
+    awsExchangeFailedCodeRef.current = null;
+    prepareAWSOnboarding(onboarding_token).catch(() => {
+      if (active) {
+        awsExchangeFailedCodeRef.current = onboarding_token;
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [onboarding_token, onboarding_gcp_token]);
   const selfHostedSignupClosed =
     isOSS &&
     accountExists &&
@@ -415,6 +434,18 @@ export default function JwtRegisterView() {
       let response;
       const marketplaceToken = onboarding_gcp_token || onboarding_token;
       if (marketplaceToken) {
+        let submittedMarketplaceToken = marketplaceToken;
+        if (onboarding_token && !onboarding_gcp_token) {
+          if (awsExchangeFailedCodeRef.current !== onboarding_token) {
+            try {
+              submittedMarketplaceToken =
+                await prepareAWSOnboarding(onboarding_token);
+            } catch {
+              awsExchangeFailedCodeRef.current = onboarding_token;
+              submittedMarketplaceToken = onboarding_token;
+            }
+          }
+        }
         response = await marketplaceRegister(
           onboarding_gcp_token
             ? endpoints.auth.gcpSignUp
@@ -423,7 +454,7 @@ export default function JwtRegisterView() {
           // three they declare. company_name, recaptcha and allow_email are
           // meaningless here: the onboarding token is the proof of purchase.
           {
-            onboarding_token: marketplaceToken,
+            onboarding_token: submittedMarketplaceToken,
             email: payload.email,
             full_name: payload.full_name,
           },
@@ -432,6 +463,9 @@ export default function JwtRegisterView() {
         response = await register(payload);
       }
       if (response?.result) {
+        if (onboarding_token && !onboarding_gcp_token) {
+          clearAWSOnboardingAttempt(onboarding_token);
+        }
         if (!isOSS) {
           // Cloud: the password is set via an emailed link.
           enqueueSnackbar({

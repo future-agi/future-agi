@@ -71496,6 +71496,139 @@
             },
             "parameters": []
         },
+        "/model-hub/scores/feedback-token/": {
+            "post": {
+                "operationId": "model-hub_scores_feedback_token",
+                "summary": "Mint a write-only, single-use capability for a trace/span feedback key.",
+                "description": "Keys reuse an unambiguous project label by name. New keys get a numeric\nlabel (ratings/thumbs can be numbers); structured values remain JSON.\nNeither the API key nor any trace content is included in the token.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/FeedbackToken"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/FeedbackTokenResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/model-hub/scores/feedback/": {
+            "post": {
+                "operationId": "model-hub_scores_feedback",
+                "description": "Accept only the signed capability; never return source or score data.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/SubmitFeedback"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/FeedbackAcceptedResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/model-hub/scores/for-source/": {
             "get": {
                 "operationId": "model-hub_scores_for_source",
@@ -147307,7 +147440,8 @@
                             "human",
                             "api",
                             "auto",
-                            "imported"
+                            "imported",
+                            "end_user"
                         ]
                     },
                     {
@@ -149272,7 +149406,8 @@
                             "human",
                             "api",
                             "auto",
-                            "imported"
+                            "imported",
+                            "end_user"
                         ]
                     },
                     {
@@ -216954,7 +217089,8 @@
                         "human",
                         "api",
                         "auto",
-                        "imported"
+                        "imported",
+                        "end_user"
                     ],
                     "default": "human"
                 },
@@ -260575,7 +260711,8 @@
                         "human",
                         "api",
                         "auto",
-                        "imported"
+                        "imported",
+                        "end_user"
                     ],
                     "default": "human"
                 },
@@ -260631,7 +260768,8 @@
                         "human",
                         "api",
                         "auto",
-                        "imported"
+                        "imported",
+                        "end_user"
                     ],
                     "default": "human"
                 }
@@ -260736,6 +260874,139 @@
                 }
             }
         },
+        "FeedbackToken": {
+            "required": [
+                "source_type",
+                "source_id",
+                "key"
+            ],
+            "type": "object",
+            "properties": {
+                "source_type": {
+                    "title": "Source type",
+                    "type": "string",
+                    "enum": [
+                        "trace",
+                        "span"
+                    ]
+                },
+                "source_id": {
+                    "title": "Source id",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "expires_in": {
+                    "title": "Expires in",
+                    "type": "integer",
+                    "default": 86400,
+                    "maximum": 604800,
+                    "minimum": 1
+                }
+            }
+        },
+        "FeedbackTokenResult": {
+            "required": [
+                "token",
+                "url_path",
+                "expires_at"
+            ],
+            "type": "object",
+            "properties": {
+                "token": {
+                    "title": "Token",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "url_path": {
+                    "title": "Url path",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "FeedbackTokenResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/FeedbackTokenResult"
+                }
+            }
+        },
+        "SubmitFeedback": {
+            "required": [
+                "token"
+            ],
+            "type": "object",
+            "properties": {
+                "token": {
+                    "title": "Token",
+                    "type": "string",
+                    "maxLength": 8192,
+                    "minLength": 1
+                },
+                "score": {
+                    "title": "Score",
+                    "type": "number"
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "object"
+                },
+                "comment": {
+                    "title": "Comment",
+                    "type": "string",
+                    "maxLength": 10000
+                }
+            }
+        },
+        "FeedbackAcceptedResult": {
+            "required": [
+                "accepted"
+            ],
+            "type": "object",
+            "properties": {
+                "accepted": {
+                    "title": "Accepted",
+                    "type": "boolean"
+                }
+            }
+        },
+        "FeedbackAcceptedResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/FeedbackAcceptedResult"
+                }
+            }
+        },
         "ScoreForSourceResponse": {
             "required": [
                 "result"
@@ -260780,7 +261051,8 @@
                         "human",
                         "api",
                         "auto",
-                        "imported"
+                        "imported",
+                        "end_user"
                     ]
                 }
             }
@@ -383283,7 +383555,8 @@
                         "human",
                         "api",
                         "auto",
-                        "imported"
+                        "imported",
+                        "end_user"
                     ]
                 },
                 "trace_id": {
