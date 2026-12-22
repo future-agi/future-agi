@@ -37,6 +37,9 @@ from rest_framework.response import Response
 from temporalio.exceptions import TemporalError
 from urllib3.exceptions import HTTPError as StorageTransportError
 
+from model_hub.utils.workspace_scope import (
+    request_organization as _workspace_request_organization,
+)
 from simulate.credential_validation import (
     filter_user_environment_names,
     user_env_choices,
@@ -987,8 +990,7 @@ def call_usage_response(
 
 
 def request_organization(request):
-    user = getattr(request, "user", None)
-    return getattr(request, "organization", None) or getattr(user, "organization", None)
+    return _workspace_request_organization(request)
 
 
 def request_workspace(request):

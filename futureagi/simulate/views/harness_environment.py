@@ -1349,9 +1349,12 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
         validated = dict(request.validated_data)
         project_selection = extract_project_selection(validated, request.data)
-        request_org = (
-            getattr(request, "organization", None) or request.user.organization
-        )
+        request_org = request_organization(request)
+        if request_org is None:
+            return Response(
+                {"detail": "an organization is required"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         try:
             with force_primary(), transaction.atomic():
                 if (
@@ -2934,8 +2937,11 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
         version_reads.require_versioning()
         # Run Epoch is the Epoch feature, gated by plan as its own routes gate it.
+        organization = request_organization(request)
+        if organization is None:
+            return self._not_found()
         check_ee_feature(
-            EEFeature.FIX_MY_AGENT, org_id=str(request_organization(request).id)
+            EEFeature.FIX_MY_AGENT, org_id=str(organization.id)
         )
         job = self._job(request, pk)
         identifier = _uuid_or_none(import_id)
