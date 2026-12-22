@@ -33,7 +33,11 @@ from simulate.services.harness_evals import (
     is_harness_run_test,
     regrade_mapping,
 )
-from simulate.utils.owned_relations import owned_run_for_serialization
+from simulate.utils.owned_relations import (
+    owned_run_for_serialization,
+    workspace_admits,
+    workspace_rule_q,
+)
 from simulate.utils.snapshot_projection import scrub_snapshot_secrets
 from tfc.permissions.utils import cached_is_read_only_user
 from tracer.services.observability_switch import snapshot_as_shown
@@ -330,7 +334,11 @@ class RunTestSerializer(serializers.ModelSerializer):
             # This keeps page/detail serialization query-free, including mixed FKs.
             if (
                 instance._prompt_version_organization_id != organization_id
-                or instance._prompt_version_workspace_id != workspace_id
+                or not self._workspace_admits(
+                    organization_id,
+                    workspace_id,
+                    instance._prompt_version_workspace_id,
+                )
             ):
                 return None
             version = instance.prompt_version
@@ -339,9 +347,13 @@ class RunTestSerializer(serializers.ModelSerializer):
 
             # Never traverse an uncached FK before proving its parent tenant.
             version = PromptVersion.objects.filter(
+                workspace_rule_q(
+                    "original_template__workspace_id",
+                    workspace_id,
+                    organization_id=organization_id,
+                ),
                 id=instance.prompt_version_id,
                 original_template__organization_id=organization_id,
-                original_template__workspace_id=workspace_id,
                 deleted=False,
             ).first()
         if version is None:
@@ -370,6 +382,15 @@ class RunTestSerializer(serializers.ModelSerializer):
             workspace.pk if workspace is not None else instance.workspace_id,
         )
 
+    def _workspace_admits(self, organization_id, workspace_id, target_workspace_id):
+        """The managers' workspace rule, reading each default workspace once."""
+        return workspace_admits(
+            workspace_id,
+            target_workspace_id,
+            organization_id=organization_id,
+            cache=self.__dict__.setdefault("_default_workspace_cache", {}),
+        )
+
     def _scope_agent_versions(self, instance):
         """Expose only versions inside the caller's tenant to every version reader.
 
@@ -390,9 +411,11 @@ class RunTestSerializer(serializers.ModelSerializer):
         if versions is None:
             versions = (
                 AgentVersion.no_workspace_objects.filter(
+                    workspace_rule_q(
+                        "workspace_id", workspace_id, organization_id=organization_id
+                    ),
                     agent_definition_id=agent.pk,
                     organization_id=organization_id,
-                    workspace_id=workspace_id,
                     deleted=False,
                 )
                 .select_related("credentials")
@@ -402,7 +425,9 @@ class RunTestSerializer(serializers.ModelSerializer):
             version
             for version in versions
             if version.organization_id == organization_id
-            and version.workspace_id == workspace_id
+            and self._workspace_admits(
+                organization_id, workspace_id, version.workspace_id
+            )
             and not version.deleted
         ]
 

@@ -8,7 +8,7 @@ from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound, PermissionDenied
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -2711,8 +2711,30 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         stop_batches(evidence_import)
         return self._review(request, job, identifier, status.HTTP_202_ACCEPTED)
 
+    @staticmethod
+    def _parse_non_negative_int(raw: str | None, name: str) -> int | None:
+        if raw is None or raw == "":
+            return None
+        try:
+            value = int(raw)
+        except (TypeError, ValueError) as exc:
+            raise ValidationError(
+                {name: f"{name} must be a non-negative integer"}
+            ) from exc
+        if value < 0:
+            raise ValidationError({name: f"{name} must be a non-negative integer"})
+        return value
+
     def _review(
-        self, request, job, identifier, code=status.HTTP_200_OK, *, traces=None
+        self,
+        request,
+        job,
+        identifier,
+        code=status.HTTP_200_OK,
+        *,
+        traces=None,
+        cases_offset: int = 0,
+        cases_limit: int | None = None,
     ) -> Response:
         """An import's review as its caller reads it: a coding agent's leaves out the
         cases its environment holds back from it, and keeps the ones it reads shown
@@ -2732,6 +2754,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                     epoch_blocker=epoch_blocker,
                     readable=readable,
                     traces=traces,
+                    cases_offset=cases_offset,
+                    cases_limit=cases_limit,
                 )
             ).data,
             status=code,
@@ -2753,7 +2777,19 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         identifier = _uuid_or_none(import_id)
         if job is None or identifier is None:
             return self._not_found()
-        return self._review(request, job, identifier)
+        cases_offset = self._parse_non_negative_int(
+            request.query_params.get("cases_offset"), "cases_offset"
+        )
+        cases_limit = self._parse_non_negative_int(
+            request.query_params.get("cases_limit"), "cases_limit"
+        )
+        return self._review(
+            request,
+            job,
+            identifier,
+            cases_offset=0 if cases_offset is None else cases_offset,
+            cases_limit=cases_limit,
+        )
 
     @validated_request(
         responses={200: EvidenceImportCaseDetailSerializer},
