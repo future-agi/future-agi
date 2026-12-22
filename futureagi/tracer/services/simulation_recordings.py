@@ -2964,6 +2964,48 @@ def withhold_trace_headers(
         gate.payload(row, row_attributes, key)
 
 
+def trace_header_is_withheld(
+    organization,
+    header: Mapping[str, Any],
+    execute: EvidenceExecute,
+    memo: dict | None = None,
+    *,
+    deadline: ReadDeadline,
+) -> bool:
+    """Return True when a single trace row ``header`` is withheld under the
+    same evidence and metadata rules as ``withhold_trace_headers``."""
+    row = dict(header)
+    key = (
+        (_key_text(row["project"]), _key_text(row["id"]))
+        if row.get("project") and row.get("id")
+        else None
+    )
+    metadata = [row.get("metadata")]
+    attributes: list[dict] = [{}]
+    trace_keys = [key] if key is not None else []
+    evidence: TraceEvidence | None = None
+    if trace_keys and (
+        spans_may_link_a_call(
+            organization, list(zip(attributes, metadata, strict=True)), memo
+        )
+        or read_resource_marked_traces(trace_keys, execute=execute, deadline=deadline)
+    ):
+        evidence = read_trace_evidence(
+            trace_keys, execute=execute, deadline=deadline, missing="strict"
+        )
+    gate = TracePageRecordingGate(
+        organization,
+        attributes,
+        [key],
+        span_metadata=metadata,
+        evidence=evidence,
+        memo=memo,
+    )
+    if gate.withholds_trace(key):
+        return True
+    return gate._gate.withholds(attributes[0], metadata=metadata[0])
+
+
 def trace_row_metadata(trace_id, project_id) -> Any:
     """The metadata of a trace's Postgres trace row, for the call link it may
     hold, as the trace detail reads it with its header.
