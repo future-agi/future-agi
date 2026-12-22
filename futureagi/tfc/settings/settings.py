@@ -107,6 +107,18 @@ AGENT_EVAL_CONTEXT_DIGEST_TASKS = (
     os.getenv("AGENT_EVAL_CONTEXT_DIGEST_TASKS", "false").strip().lower() in _TRUTHY_ENV
 )
 
+# Default-OFF switch for naming the model an agent evaluation ran on. OFF, the
+# eval task Usage view and the SDK eval result answer as before. ON, each run
+# there gains ran_on_label: the product name of the model the run ran on when
+# it is not the chosen one (evaluations/ran_on.py), else null. An agent run
+# shows the model its evaluator was given as the chosen one: on the Usage view
+# when the run records it, in the SDK result when no requested model is
+# recorded. Read per request by the API only: set it on the API and restart.
+# Charging is unchanged.
+EVAL_RAN_ON_LABEL_ENABLED = os.getenv(
+    "EVAL_RAN_ON_LABEL_ENABLED", "false"
+).strip().lower() in ("true", "1", "yes", "on")
+
 
 def _split_env(name: str, default: str = "") -> list[str]:
     """Parse a comma-separated env var into a list."""

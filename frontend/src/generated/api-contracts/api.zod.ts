@@ -172168,6 +172168,7 @@ export const TracerEvalTaskGetUsageResponse = zod.object({
               input_variables: zod
                 .looseObject({})
                 .describe("Any valid JSON value."),
+              ran_on_label: zod.string().optional(),
             }),
           }),
         ),
