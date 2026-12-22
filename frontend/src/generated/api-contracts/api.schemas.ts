@@ -30022,21 +30022,70 @@ export interface PromptTemplateApi {
   readonly created_by?: string;
 }
 
-/**
- * Any valid JSON value.
- */
-export type PromptCreateDraftRequestApiPromptConfigItem = {
-  [key: string]: unknown;
-};
-
 export type PromptCreateDraftRequestApiVariableNames = {
   [key: string]: unknown;
 };
 
 export type PromptCreateDraftRequestApiMetadata = { [key: string]: unknown };
 
+/**
+ * Any valid JSON value.
+ */
+export type PromptRunModelConfigurationApiToolsItem = {
+  [key: string]: unknown;
+};
+
+/**
+ * Any valid JSON value.
+ */
+export type PromptRunModelConfigurationApiModelDetail = {
+  [key: string]: unknown;
+};
+
+/**
+ * String or JSON object.
+ */
+export type PromptRunModelConfigurationApiResponseFormat =
+  | string
+  | { [key: string]: unknown }
+  | null;
+
+/**
+ * String or JSON object.
+ */
+export type PromptRunModelConfigurationApiModel =
+  | string
+  | { [key: string]: unknown };
+
+export interface PromptRunModelConfigurationApi {
+  tool_choice?: string;
+  template_format?: string;
+  tools?: PromptRunModelConfigurationApiToolsItem[];
+  output_format?: string;
+  model_type?: string;
+  /** Any valid JSON value. */
+  model_detail?: PromptRunModelConfigurationApiModelDetail;
+  voice_id?: string;
+  temperature?: number;
+  max_tokens?: number;
+  top_p?: number;
+  frequency_penalty?: number;
+  presence_penalty?: number;
+  /** String or JSON object. */
+  response_format?: PromptRunModelConfigurationApiResponseFormat;
+  /** String or JSON object. */
+  model?: PromptRunModelConfigurationApiModel;
+  [key: string]: unknown;
+}
+
+export interface PromptDraftConfigEntryApi {
+  messages?: MessageItemApi[];
+  configuration?: PromptRunModelConfigurationApi;
+  [key: string]: unknown;
+}
+
 export interface PromptCreateDraftRequestApi {
-  prompt_config: PromptCreateDraftRequestApiPromptConfigItem[];
+  prompt_config: PromptDraftConfigEntryApi[];
   name?: string;
   is_draft?: boolean;
   variable_names?: PromptCreateDraftRequestApiVariableNames;
@@ -30191,56 +30240,6 @@ export type PromptRunRequestApiEvaluationConfigsItem = {
  * Any valid JSON value.
  */
 export type PromptRunRequestApiIsRun = { [key: string]: unknown };
-
-/**
- * Any valid JSON value.
- */
-export type PromptRunModelConfigurationApiToolsItem = {
-  [key: string]: unknown;
-};
-
-/**
- * Any valid JSON value.
- */
-export type PromptRunModelConfigurationApiModelDetail = {
-  [key: string]: unknown;
-};
-
-/**
- * String or JSON object.
- */
-export type PromptRunModelConfigurationApiResponseFormat =
-  | string
-  | { [key: string]: unknown }
-  | null;
-
-/**
- * String or JSON object.
- */
-export type PromptRunModelConfigurationApiModel =
-  | string
-  | { [key: string]: unknown };
-
-export interface PromptRunModelConfigurationApi {
-  tool_choice?: string;
-  template_format?: string;
-  tools?: PromptRunModelConfigurationApiToolsItem[];
-  output_format?: string;
-  model_type?: string;
-  /** Any valid JSON value. */
-  model_detail?: PromptRunModelConfigurationApiModelDetail;
-  voice_id?: string;
-  temperature?: number;
-  max_tokens?: number;
-  top_p?: number;
-  frequency_penalty?: number;
-  presence_penalty?: number;
-  /** String or JSON object. */
-  response_format?: PromptRunModelConfigurationApiResponseFormat;
-  /** String or JSON object. */
-  model?: PromptRunModelConfigurationApiModel;
-  [key: string]: unknown;
-}
 
 export interface PromptRunConfigurationApi {
   messages?: MessageItemApi[];

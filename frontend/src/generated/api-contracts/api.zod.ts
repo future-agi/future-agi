@@ -55895,6 +55895,7 @@ export const ModelHubPromptTemplatesBulkDeleteBody = zod.object({
 /**
  * Create a draft version of the PromptTemplate and return its details.
  */
+
 export const modelHubPromptTemplatesCreateDraftBodyNameDefault = ``;
 export const modelHubPromptTemplatesCreateDraftBodyIsDraftDefault = true;
 export const modelHubPromptTemplatesCreateDraftBodyVariableNamesDefault = {};
@@ -55903,7 +55904,58 @@ export const modelHubPromptTemplatesCreateDraftBodyMetadataDefault = {};
 
 export const ModelHubPromptTemplatesCreateDraftBody = zod.object({
   prompt_config: zod.array(
-    zod.looseObject({}).describe("Any valid JSON value."),
+    zod.object({
+      messages: zod
+        .array(
+          zod
+            .object({
+              role: zod.string().min(1),
+              content: zod
+                .union([zod.string(), zod.array(zod.unknown())])
+                .describe(
+                  "Plain text string or array of content-part objects.",
+                ),
+              name: zod.string().min(1).optional(),
+              tool_calls: zod
+                .looseObject({})
+                .optional()
+                .describe("Any valid JSON value."),
+              tool_call_id: zod.string().min(1).optional(),
+              id: zod.string().min(1).optional(),
+            })
+            .passthrough(),
+        )
+        .optional(),
+      configuration: zod
+        .object({
+          tool_choice: zod.string().optional(),
+          template_format: zod.string().optional(),
+          tools: zod
+            .array(zod.looseObject({}).describe("Any valid JSON value."))
+            .optional(),
+          output_format: zod.string().optional(),
+          model_type: zod.string().optional(),
+          model_detail: zod
+            .looseObject({})
+            .optional()
+            .describe("Any valid JSON value."),
+          voice_id: zod.string().optional(),
+          temperature: zod.number().optional(),
+          max_tokens: zod.number().optional(),
+          top_p: zod.number().optional(),
+          frequency_penalty: zod.number().optional(),
+          presence_penalty: zod.number().optional(),
+          response_format: zod
+            .union([zod.string(), zod.looseObject({})])
+            .nullish()
+            .describe("String or JSON object."),
+          model: zod
+            .union([zod.string(), zod.looseObject({})])
+            .optional()
+            .describe("String or JSON object."),
+        })
+        .optional(),
+    }),
   ),
   name: zod.string().default(modelHubPromptTemplatesCreateDraftBodyNameDefault),
   is_draft: zod

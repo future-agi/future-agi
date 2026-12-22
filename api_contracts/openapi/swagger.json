@@ -24979,6 +24979,12 @@
                             "$ref": "#/definitions/AgentccErrorResponse"
                         }
                     },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -25016,6 +25022,12 @@
                         }
                     },
                     "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "500": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/AgentccErrorResponse"
@@ -258917,6 +258929,107 @@
                 }
             }
         },
+        "PromptRunModelConfiguration": {
+            "type": "object",
+            "properties": {
+                "tool_choice": {
+                    "title": "Tool choice",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "template_format": {
+                    "title": "Template format",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "tools": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
+                },
+                "output_format": {
+                    "title": "Output format",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "model_type": {
+                    "title": "Model type",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "model_detail": {
+                    "title": "Model detail",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                },
+                "voice_id": {
+                    "title": "Voice id",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "temperature": {
+                    "title": "Temperature",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "max_tokens": {
+                    "title": "Max tokens",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "top_p": {
+                    "title": "Top p",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "frequency_penalty": {
+                    "title": "Frequency penalty",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "presence_penalty": {
+                    "title": "Presence penalty",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "response_format": {
+                    "title": "Response format",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-string-or-object": true,
+                    "description": "String or JSON object."
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "object",
+                    "x-string-or-object": true,
+                    "description": "String or JSON object."
+                }
+            },
+            "x-nullable": true,
+            "additionalProperties": true
+        },
+        "PromptDraftConfigEntry": {
+            "type": "object",
+            "properties": {
+                "messages": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/MessageItem"
+                    }
+                },
+                "configuration": {
+                    "$ref": "#/definitions/PromptRunModelConfiguration"
+                }
+            },
+            "additionalProperties": true
+        },
         "PromptCreateDraftRequest": {
             "required": [
                 "prompt_config"
@@ -258926,9 +259039,7 @@
                 "prompt_config": {
                     "type": "array",
                     "items": {
-                        "type": "object",
-                        "x-json-value": true,
-                        "description": "Any valid JSON value."
+                        "$ref": "#/definitions/PromptDraftConfigEntry"
                     }
                 },
                 "name": {
@@ -259263,91 +259374,6 @@
                     "$ref": "#/definitions/PromptRunStatusResult"
                 }
             }
-        },
-        "PromptRunModelConfiguration": {
-            "type": "object",
-            "properties": {
-                "tool_choice": {
-                    "title": "Tool choice",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "template_format": {
-                    "title": "Template format",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "tools": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "x-json-value": true,
-                        "description": "Any valid JSON value."
-                    },
-                    "x-nullable": true
-                },
-                "output_format": {
-                    "title": "Output format",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "model_type": {
-                    "title": "Model type",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "model_detail": {
-                    "title": "Model detail",
-                    "type": "object",
-                    "x-nullable": true,
-                    "x-json-value": true,
-                    "description": "Any valid JSON value."
-                },
-                "voice_id": {
-                    "title": "Voice id",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "temperature": {
-                    "title": "Temperature",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "max_tokens": {
-                    "title": "Max tokens",
-                    "type": "integer",
-                    "x-nullable": true
-                },
-                "top_p": {
-                    "title": "Top p",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "frequency_penalty": {
-                    "title": "Frequency penalty",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "presence_penalty": {
-                    "title": "Presence penalty",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "response_format": {
-                    "title": "Response format",
-                    "type": "object",
-                    "x-nullable": true,
-                    "x-string-or-object": true,
-                    "description": "String or JSON object."
-                },
-                "model": {
-                    "title": "Model",
-                    "type": "object",
-                    "x-string-or-object": true,
-                    "description": "String or JSON object."
-                }
-            },
-            "additionalProperties": true
         },
         "PromptRunConfiguration": {
             "type": "object",

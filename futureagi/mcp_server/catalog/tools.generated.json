@@ -2059,139 +2059,158 @@
             }
           },
           "PromptRunModelConfiguration": {
-            "type": "object",
-            "properties": {
-              "tool_choice": {
-                "anyOf": [
-                  {
-                    "title": "Tool choice",
-                    "type": "string"
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "tool_choice": {
+                    "anyOf": [
+                      {
+                        "title": "Tool choice",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "template_format": {
-                "anyOf": [
-                  {
-                    "title": "Template format",
-                    "type": "string"
+                  "template_format": {
+                    "anyOf": [
+                      {
+                        "title": "Template format",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "tools": {
-                "anyOf": [
-                  {
-                    "type": "array",
-                    "items": {
-                      "description": "Any valid JSON value."
-                    }
+                  "tools": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "description": "Any valid JSON value."
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "output_format": {
-                "anyOf": [
-                  {
-                    "title": "Output format",
-                    "type": "string"
+                  "output_format": {
+                    "anyOf": [
+                      {
+                        "title": "Output format",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "model_type": {
-                "anyOf": [
-                  {
-                    "title": "Model type",
-                    "type": "string"
+                  "model_type": {
+                    "anyOf": [
+                      {
+                        "title": "Model type",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "model_detail": {
-                "title": "Model detail",
-                "description": "Any valid JSON value."
-              },
-              "voice_id": {
-                "anyOf": [
-                  {
-                    "title": "Voice id",
-                    "type": "string"
+                  "model_detail": {
+                    "title": "Model detail",
+                    "description": "Any valid JSON value."
                   },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "temperature": {
-                "anyOf": [
-                  {
-                    "title": "Temperature",
-                    "type": "number"
+                  "voice_id": {
+                    "anyOf": [
+                      {
+                        "title": "Voice id",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "max_tokens": {
-                "anyOf": [
-                  {
-                    "title": "Max tokens",
-                    "type": "integer"
+                  "temperature": {
+                    "anyOf": [
+                      {
+                        "title": "Temperature",
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "top_p": {
-                "anyOf": [
-                  {
-                    "title": "Top p",
-                    "type": "number"
+                  "max_tokens": {
+                    "anyOf": [
+                      {
+                        "title": "Max tokens",
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "frequency_penalty": {
-                "anyOf": [
-                  {
-                    "title": "Frequency penalty",
-                    "type": "number"
+                  "top_p": {
+                    "anyOf": [
+                      {
+                        "title": "Top p",
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "presence_penalty": {
-                "anyOf": [
-                  {
-                    "title": "Presence penalty",
-                    "type": "number"
+                  "frequency_penalty": {
+                    "anyOf": [
+                      {
+                        "title": "Frequency penalty",
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "response_format": {
-                "anyOf": [
-                  {
-                    "title": "Response format",
+                  "presence_penalty": {
+                    "anyOf": [
+                      {
+                        "title": "Presence penalty",
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "response_format": {
+                    "anyOf": [
+                      {
+                        "title": "Response format",
+                        "description": "String or JSON object.",
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "model": {
+                    "title": "Model",
                     "description": "String or JSON object.",
                     "anyOf": [
                       {
@@ -2201,26 +2220,14 @@
                         "type": "object"
                       }
                     ]
-                  },
-                  {
-                    "type": "null"
                   }
-                ]
+                },
+                "additionalProperties": true
               },
-              "model": {
-                "title": "Model",
-                "description": "String or JSON object.",
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "object"
-                  }
-                ]
+              {
+                "type": "null"
               }
-            },
-            "additionalProperties": true
+            ]
           }
         }
       },
