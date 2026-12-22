@@ -1977,8 +1977,6 @@ class MemberRemoveAPIView(APIView):
                     legacy_target_level = Level.ORG_STRING_TO_LEVEL.get(
                         target_account.organization_role or "", Level.VIEWER
                     )
-                    from accounts.services.organization_access import can_manage_member
-
                     if not can_manage_member(
                         request.user,
                         target_account,

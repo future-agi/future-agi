@@ -2125,11 +2125,11 @@ class ResendInviteAPIView(APIView):
 
 
 def _effective_org_rank_level(user, organization) -> int:
-    """Resolve a user's organization level across active, inactive, and pending
-    invite state using the shared organization access helper."""
+    """Resolve a user's stored organization membership level (excluding
+    unaccepted pending invites) using the shared organization access helper."""
     from accounts.services.organization_access import target_membership_level
 
-    return target_membership_level(user, organization, include_pending_invites=True)
+    return target_membership_level(user, organization)
 
 
 def _actor_outranks_target_for_org_action(actor, target, organization) -> bool:

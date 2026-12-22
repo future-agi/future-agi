@@ -201,3 +201,28 @@ def test_admin_can_deactivate_lower_rank_member():
     assert resp.status_code == status.HTTP_200_OK, resp.content
     om = OrganizationMembership.no_workspace_objects.get(user=member, organization=org)
     assert om.is_active is False
+
+
+def test_owner_cannot_remove_member_with_pending_admin_invite_from_only_workspace():
+    org, ws, owner, _admin = _setup_org_and_actors()
+    member = _make_target(org, ws, mode="active_member", inviter=owner)
+    OrganizationInvite.objects.create(
+        organization=org,
+        target_email=member.email,
+        level=Level.ADMIN,
+        workspace_access=[
+            {"workspace_id": str(ws.id), "level": Level.WORKSPACE_ADMIN}
+        ],
+        invited_by=owner,
+        status=InviteStatus.PENDING,
+    )
+    owner_client = _client_for(owner, org, ws)
+
+    resp = owner_client.post(
+        "/accounts/user/delete/", {"user_id": str(member.id)}, format="json"
+    )
+
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
+    assert WorkspaceMembership.no_workspace_objects.filter(
+        user=member, workspace=ws, is_active=True, deleted=False
+    ).exists()
