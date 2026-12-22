@@ -344,7 +344,8 @@ def _child_turn_fallback(
             empty_trace_ids,
             project_id=project_id,
             include_heavy=False,
-            limit=len(empty_trace_ids) * _CHILD_SPAN_CAP_PER_TRACE,
+            child_types=sorted(_CHILD_SPAN_TYPES),
+            limit_per_trace=_CHILD_SPAN_CAP_PER_TRACE,
         )
     except Exception:
         logger.exception(
