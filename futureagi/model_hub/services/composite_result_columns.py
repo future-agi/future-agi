@@ -15,7 +15,7 @@ from model_hub.models.choices import CellStatus, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset
 
 
-def _locked(dataset_id, source, source_id, data_type):
+def _locked(dataset_id, source, source_id, data_type) -> Column | None:
     """The binding's existing result column, row-locked.
 
     Normally there is exactly one. If several already exist for the same
@@ -62,7 +62,7 @@ def _retype(column, data_type, kept_row_ids=(), row_ids=None):
 
 def get_or_create_result_column(
     column_config, experiment_dataset=None, upstream_column=None, row_ids=None
-):
+) -> Column:
     """Return the binding's result column, retyped for this run, creating it once.
 
     The retype resets only the rows the run evaluates: row_ids for a

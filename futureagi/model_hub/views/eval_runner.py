@@ -1585,12 +1585,15 @@ class EvaluationRunner:
                         resolve_http_reason_twins,
                     )
 
+                    metric_name = (
+                        self.user_eval_metric.name
+                        if self.user_eval_metric is not None
+                        else ""
+                    )
                     reason = resolve_http_reason_twins(
                         column_config,
                         canonical_name=column_config["name"],
-                        historical_name=(
-                            f"{self.user_eval_metric.name}-{column_config['name']}"
-                        ),
+                        historical_name=f"{metric_name}-{column_config['name']}",
                     )
                     if reason is not None:
                         self.experiment_dataset.columns.add(reason)

@@ -9839,7 +9839,7 @@ class EditAndRunUserEvalView(APIView):
                             eval_metric, experiment
                         )
                         for col in per_edt_cols:
-                            reason_config = {
+                            reason_config: dict[str, Any] = {
                                 "name": f"{eval_metric.name}-{col.name}-reason",
                                 "data_type": DataTypeChoices.TEXT.value,
                                 "source": SourceChoices.EVALUATION_REASON.value,
@@ -9857,7 +9857,9 @@ class EditAndRunUserEvalView(APIView):
                                 if (
                                     experiment is not None
                                     and any(
-                                        col.source_id.startswith(f"{source_id}-")
+                                        (col.source_id or "").startswith(
+                                            f"{source_id}-"
+                                        )
                                         for source_id in http_source_ids(experiment)
                                     )
                                     and resolve_http_reason_twins(
