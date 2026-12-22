@@ -85,7 +85,7 @@ test('DASH-E2E-020: a dashboard owner shares a public link from the Share dialog
       "the signed-out page's own resolve, GET /tracer/shared/<token>/ sent with no Authorization header, returns 200 and exactly {resource_type, resource_id, access_type, data}; data is exactly {name, description, widget_count, widgets}; each widget is exactly {id, name, description, width, height, chart_config, query_config}; chart_config is exactly {chart_type}; query_config is exactly {metrics, time_range}; time_range is exactly {preset}; each metric is exactly {display_name, aggregation}; and the body equals the value built from the PG tracer_dashboard and tracer_dashboardwidget rows, with widgets in position order",
       "that body names no author, workspace, organization, project or link: the set of UUID-shaped strings in its raw text is exactly the dashboard id (resource_id) and the two widget ids, although PG holds the owner's user id and workspace on the dashboard and a project id in widget 0's query_config",
       'the signed-out page sends no request to the signed-in dashboard API (/tracer/dashboard/), where widget queries run',
-      'the page shows the minted title and description, 2 widgets and View only, the widget names exactly [w0, w1] in order, the metric labels exactly [count m0, count m1, count trace_count] in order, and no Share dashboard, Dashboard options or Refresh control',
+      'the page shows the minted title and description, 2 widgets and View only, the widget names exactly [w0, w1] in order, the metric labels exactly [count m0, count m1, count trace_count] in order, no dashboard id, and no Share dashboard, Dashboard options, Refresh or Copy ID control',
       'reopening Share sends no second POST and shows the same link as Anyone with the link; choosing Restricted sends exactly one PATCH {access_type: restricted} and gets 200; the same PG tracer_sharedlink row (same id and token) reads access_type restricted and is still the only row for the dashboard',
       'reloading the link signed out, the resolve returns 401 and its body is exactly {status: false, type: authentication_error, code: not_authenticated, detail, message, error, result}, the last four all the fixed message, so it carries no dashboard data; the page shows Sign in required, its fixed copy and a Sign in to continue link back to this URL, stays on /shared/<token>, shows no toast, and has zero elements containing the minted prefix',
     ],
@@ -328,8 +328,10 @@ test('DASH-E2E-020: a dashboard owner shares a public link from the Share dialog
       await uiExpect(viewerPage.getByText(new RegExp(`^${prefix}-w\\d$`))).toHaveText([w0, w1]);
       await uiExpect(viewerPage.getByText(d0, { exact: true })).toBeVisible();
       await uiExpect(viewerPage.getByText(/^count /)).toHaveText([`count ${m0}`, `count ${m1}`, 'count trace_count']);
-      // Q1: what ships. The header prints the first 12 characters of resource_id (the dashboard id).
-      await uiExpect(viewerPage.getByText(`${dashboardId.slice(0, 12)}...`, { exact: true })).toBeVisible();
+      // Q1: what ships. resource_id (the dashboard id) is in the response but not on the page: the header
+      // prints an id, with Copy ID, for every other shared resource and leaves it out for a dashboard.
+      await expect(viewerPage.getByText(dashboardId.slice(0, 8)), 'no dashboard id on the page').toHaveCount(0);
+      await expect(viewerPage.getByRole('button', { name: 'Copy ID' }), 'no Copy ID control').toHaveCount(0);
       // The in-app controls: DashboardDetailView.jsx Refresh, Share dashboard and Dashboard options.
       for (const name of ['Share dashboard', 'Dashboard options', 'Refresh']) {
         await expect(viewerPage.getByRole('button', { name }), `no ${name} control`).toHaveCount(0);

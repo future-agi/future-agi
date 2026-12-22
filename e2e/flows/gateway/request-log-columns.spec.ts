@@ -548,9 +548,12 @@ test(
         await expect.poll(displayedHeaders, { timeout: UI_READY }).toEqual(savedBuiltins);
         await columnsButton.click();
         await expect(
-          dialog.getByText(
-            "Loading custom properties… 1 saved custom column unavailable.",
-          ),
+          dialog
+            .getByRole("status", {
+              name: "Loading custom properties",
+              exact: true,
+            })
+            .getByText("1 saved custom column unavailable.", { exact: true }),
         ).toBeVisible({ timeout: UI_READY });
         expect(await customNameOnPage()).toEqual({ text: 0, column: 0 });
         expect(await readRecord()).toBe(savedRecord);
