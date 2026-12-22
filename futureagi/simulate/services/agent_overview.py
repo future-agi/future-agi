@@ -45,6 +45,7 @@ from simulate.selectors.agent_environments import (
     listed_under_any,
     listed_under_outer_agent,
     pending_adaptation_parent,
+    unversioned_under_outer_agent,
     with_metadata_agent,
 )
 from simulate.selectors.runs import user_executions
@@ -116,7 +117,7 @@ def _in_environment_exists(workspace: Any) -> Q:
                 run_test__isnull=True, agent_version__agent_definition_id=OuterRef("pk")
             )
         )
-        | Exists(listed_under_outer_agent(listed_ws).filter(UNVERSIONED_BUILD))
+        | Exists(unversioned_under_outer_agent(listed_ws))
     )
 
 

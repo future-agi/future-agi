@@ -172,19 +172,24 @@ def listed_under_any(queryset: _Jobs, agent_ids: Iterable[Any]) -> _Jobs:
     )
 
 
+def _unversioned_under_outer_agent() -> Q:
+    return UNVERSIONED_BUILD & Q(
+        list_metadata_agent=OuterRef("pk"),
+        organization_id=OuterRef("organization_id"),
+        list_workspace_scope=workspace_scope(OuterRef("workspace_id")),
+    )
+
+
 def listed_under_outer_agent(queryset: _Jobs) -> _Jobs:
     """``listed_under_any`` for the agent row an outer query correlates on."""
     return with_metadata_agent(queryset).filter(
-        owned_by(OuterRef("pk"))
-        | (
-            UNVERSIONED_BUILD
-            & Q(
-                list_metadata_agent=OuterRef("pk"),
-                organization_id=OuterRef("organization_id"),
-                list_workspace_scope=workspace_scope(OuterRef("workspace_id")),
-            )
-        )
+        owned_by(OuterRef("pk")) | _unversioned_under_outer_agent()
     )
+
+
+def unversioned_under_outer_agent(queryset: _Jobs) -> _Jobs:
+    """The builds with no test and no version ``listed_under_outer_agent`` lists."""
+    return with_metadata_agent(queryset).filter(_unversioned_under_outer_agent())
 
 
 def environment_jobs() -> QuerySet[HostedHarnessJob]:

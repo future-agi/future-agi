@@ -346,8 +346,7 @@ describe("isTestedByEnvironment", () => {
     ).toBe(true);
   });
 
-  it("falls back to the count when the row carries no flag", () => {
-    expect(isTestedByEnvironment({ environmentCount: 2 })).toBe(true);
-    expect(isTestedByEnvironment({ environmentCount: 0 })).toBe(false);
+  it("reads only the server's flag, never the count", () => {
+    expect(isTestedByEnvironment({ environmentCount: 2 })).toBe(false);
   });
 });

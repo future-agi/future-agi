@@ -2357,7 +2357,7 @@ def _tab_ids(auth_client, workspace, agent):
 
 
 @pytest.mark.django_db
-def test_metadata_build_in_another_workspace_or_org_is_not_on_the_agents_page(
+def test_agents_page_counts_only_the_same_tenant_build_with_no_version(
     auth_client, organization, workspace
 ):
     agent = _agent(organization, workspace, "Northwind")
@@ -2365,14 +2365,15 @@ def test_metadata_build_in_another_workspace_or_org_is_not_on_the_agents_page(
     sibling = Workspace.objects.create(organization=organization, name="Sibling")
     _metadata_only_build(agent, 1, organization=other_org, workspace=None)
     _metadata_only_build(agent, 2, workspace=sibling)
+    own = _metadata_only_build(agent, 3)
 
     row = _rows(auth_client)["Northwind"]
 
-    assert row["environment_count"] == 0
-    assert row["environments"] == []
-    assert _tab_ids(auth_client, workspace, agent) == set()
-    assert "Northwind" in _names(auth_client, environments="without")
-    assert "Northwind" not in _names(auth_client, environments="with")
+    assert row["environment_count"] == 1
+    assert {env["id"] for env in row["environments"]} == {str(own.id)}
+    assert _tab_ids(auth_client, workspace, agent) == {str(own.id)}
+    assert "Northwind" in _names(auth_client, environments="with")
+    assert "Northwind" not in _names(auth_client, environments="without")
 
 
 @pytest.mark.django_db
