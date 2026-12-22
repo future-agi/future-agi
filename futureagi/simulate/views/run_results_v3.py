@@ -10,7 +10,7 @@ import time
 import uuid
 from collections.abc import Iterator, Mapping
 from dataclasses import asdict
-from datetime import datetime
+from datetime import UTC, datetime
 from itertools import islice
 from typing import Any, get_args
 
@@ -20,6 +20,7 @@ from django.db.models import Count, Max, Q, QuerySet
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.utils.http import parse_etags
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
@@ -1267,14 +1268,27 @@ def _live_evals_updated_at(live_evals: LiveEvals) -> datetime | None:
     return max(candidates) if candidates else None
 
 
+def _execution_evals_updated_at(execution: TestExecution) -> datetime | None:
+    meta = getattr(execution, "execution_metadata", None)
+    if not isinstance(meta, dict):
+        return None
+    raw = meta.get("evals_updated_at")
+    if not isinstance(raw, str) or not raw:
+        return None
+    parsed = parse_datetime(raw)
+    if parsed is None:
+        return None
+    if timezone.is_naive(parsed):
+        return timezone.make_aware(parsed, UTC)
+    return parsed
+
+
 def _evals_updated_at(
     execution: TestExecution,
     *,
     live_evals: LiveEvals | None = None,
 ) -> datetime | None:
     """Latest timestamp when an eval attached to this run or a verdict changed."""
-    from simulate.models.eval_result_store import SimulateEvalResult
-
     candidates: list[datetime] = []
     if live_evals is not None:
         live_ts = _live_evals_updated_at(live_evals)
@@ -1292,13 +1306,9 @@ def _evals_updated_at(
             ts = config_agg.get(key)
             if ts is not None:
                 candidates.append(ts)
-    replaced_agg = SimulateEvalResult.objects.filter(
-        call_execution__test_execution_id=execution.id,
-        origin=SimulateEvalResult.Origin.REPLACED_OWN_SCORE,
-    ).aggregate(last_replaced=Max("replaced_at"))
-    last_replaced = replaced_agg.get("last_replaced")
-    if last_replaced is not None:
-        candidates.append(last_replaced)
+    exec_ts = _execution_evals_updated_at(execution)
+    if exec_ts is not None:
+        candidates.append(exec_ts)
     return max(candidates) if candidates else None
 
 
@@ -1307,28 +1317,15 @@ def _evals_updated_at_by_execution(
     *,
     live_evals: LiveEvals,
 ) -> dict[Any, datetime | None]:
-    """Batched ``_evals_updated_at`` for runs sharing ``live_evals``."""
-    from simulate.models.eval_result_store import SimulateEvalResult
-
+    """Zero-query ``_evals_updated_at`` for runs sharing ``live_evals``."""
     base_ts = _live_evals_updated_at(live_evals)
-    if not executions:
-        return {}
-    replaced_by_exec = {
-        row["call_execution__test_execution_id"]: row["last_replaced"]
-        for row in SimulateEvalResult.objects.filter(
-            call_execution__test_execution_id__in=[e.id for e in executions],
-            origin=SimulateEvalResult.Origin.REPLACED_OWN_SCORE,
-        )
-        .values("call_execution__test_execution_id")
-        .annotate(last_replaced=Max("replaced_at"))
-    }
     result: dict[Any, datetime | None] = {}
     for execution in executions:
-        replaced_ts = replaced_by_exec.get(execution.id)
-        if base_ts is not None and replaced_ts is not None:
-            result[execution.id] = max(base_ts, replaced_ts)
+        exec_ts = _execution_evals_updated_at(execution)
+        if base_ts is not None and exec_ts is not None:
+            result[execution.id] = max(base_ts, exec_ts)
         else:
-            result[execution.id] = replaced_ts or base_ts
+            result[execution.id] = exec_ts or base_ts
     return result
 
 

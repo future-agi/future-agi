@@ -9,7 +9,6 @@ from rest_framework import status
 
 from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import Scenarios, SimulateEvalConfig
-from simulate.models.eval_result_store import SimulateEvalResult
 from simulate.models.run_test import RunTest
 from simulate.models.test_execution import CallExecution, TestExecution
 from simulate.views.run_results_v3 import _evals_updated_at
@@ -132,7 +131,7 @@ def test_force_rerun_preserves_completed_report_while_rearming_and_meters_usage(
 def test_evals_updated_at_tracks_eval_and_verdict_changes_not_execution_saves(
     organization, workspace
 ):
-    execution, call = _completed_execution(organization, workspace, "evals-ts")
+    execution, _ = _completed_execution(organization, workspace, "evals-ts")
     assert _evals_updated_at(execution) is None
 
     # Saving the execution row itself must not move evals_updated_at.
@@ -153,18 +152,10 @@ def test_evals_updated_at_tracks_eval_and_verdict_changes_not_execution_saves(
     assert first_ts is not None
     assert first_ts >= cfg.updated_at
 
-    # A replaced verdict on a call advances evals_updated_at beyond config edit.
+    # A re-grade stamp in execution_metadata advances evals_updated_at.
     later = first_ts + timedelta(minutes=5)
-    SimulateEvalResult.objects.create(
-        organization=organization,
-        workspace=workspace,
-        origin=SimulateEvalResult.Origin.REPLACED_OWN_SCORE,
-        call_execution=call,
-        question_key=str(cfg.id),
-        state=SimulateEvalResult.State.ANSWERED,
-        replacement_id=cfg.id,
-        replaced_at=later,
-    )
+    execution.execution_metadata = {"evals_updated_at": later.isoformat()}
+    execution.save(update_fields=["execution_metadata"])
     assert _evals_updated_at(execution) == later
 
 

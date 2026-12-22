@@ -1062,9 +1062,10 @@ def queue_evals_for_finished_calls(
             exec_meta = (
                 dict(locked_exec.execution_metadata)
                 if isinstance(locked_exec.execution_metadata, dict)
-                else None
+                else {}
             )
-            if exec_meta is not None and GRADING_SNAPSHOT_KEY in exec_meta:
+            exec_meta["evals_updated_at"] = now.isoformat()
+            if GRADING_SNAPSHOT_KEY in exec_meta:
                 queued_configs = [
                     cfg
                     for cfg, cid in zip(eval_configs, config_ids, strict=True)
@@ -1075,8 +1076,8 @@ def queue_evals_for_finished_calls(
                     exec_meta[GRADING_SNAPSHOT_KEY] = merge_grading_snapshot(
                         previous_grading_snapshot, queued_configs
                     )
-                    locked_exec.execution_metadata = exec_meta
-                    locked_exec.save(update_fields=["execution_metadata"])
+            locked_exec.execution_metadata = exec_meta
+            locked_exec.save(update_fields=["execution_metadata"])
 
         # Scheduled here, while the stamp is still inside this transaction,
         # but not RUN here: `transaction.on_commit` defers this until the
