@@ -43,6 +43,14 @@ export const SPLIT_LABELS = {
   test: "Test",
 };
 
+export const CATALOGUE_SOURCE_KIND = Object.freeze({
+  FUTUREAGI: "futureagi",
+  PUBLIC_BENCHMARK: "public_benchmark",
+  OPEN_ENVIRONMENTS: "open_environments",
+  ORGANIZATION: "organization",
+  COMMUNITY: "community",
+});
+
 export const FALLBACK_LABELS = {
   agent_type: {
     voice: "Voice",
@@ -58,9 +66,11 @@ export const FALLBACK_LABELS = {
   },
   split: SPLIT_LABELS,
   source: {
-    futureagi: "Future AGI",
-    public_benchmark: "Public benchmark",
-    open_environments: "Open environments",
+    [CATALOGUE_SOURCE_KIND.FUTUREAGI]: "Future AGI",
+    [CATALOGUE_SOURCE_KIND.PUBLIC_BENCHMARK]: "Public benchmark",
+    [CATALOGUE_SOURCE_KIND.OPEN_ENVIRONMENTS]: "Open environments",
+    [CATALOGUE_SOURCE_KIND.ORGANIZATION]: "Organization",
+    [CATALOGUE_SOURCE_KIND.COMMUNITY]: "Community",
   },
   release: {
     locked: "Locked release",

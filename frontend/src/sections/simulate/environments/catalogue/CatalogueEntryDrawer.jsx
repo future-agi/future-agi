@@ -16,6 +16,7 @@ import { readyEnvironmentFrom } from "../buildDrawer/readyEnvironments";
 import ReadyEnvironmentPanel from "../buildDrawer/starts/ReadyEnvironmentPanel";
 import { StartCard } from "../buildDrawer/starts/startBits";
 import { worldItem } from "../buildDrawer/starts/startItems";
+import ForkAction from "../hub/ForkAction";
 import InterestAction from "./InterestAction";
 import ReleasePublishingPanel from "./ReleasePublishingPanel";
 import SupportTag from "./SupportTag";
@@ -202,6 +203,9 @@ export default function CatalogueEntryDrawer({
   requestingKey = null,
   canEdit = true,
   canPublish = false,
+  privateRegistryEnabled = false,
+  onForked = null,
+  onViewOrganizationCatalogue = null,
 }) {
   const [busy, setBusy] = useState(false);
   const [installChoice, setInstallChoice] = useState({
@@ -353,6 +357,27 @@ export default function CatalogueEntryDrawer({
                 />
               </Box>
             )}
+            {privateRegistryEnabled &&
+              entry.can_fork &&
+              entry.hub_handle &&
+              entry.hub_name && (
+                <Box
+                  sx={{
+                    mb: 2,
+                    pb: 2,
+                    borderBottom: "1px solid",
+                    borderColor: "divider",
+                  }}
+                >
+                  <ForkAction
+                    entry={entry}
+                    privateRegistryEnabled={privateRegistryEnabled}
+                    canEdit={canEdit}
+                    onForked={onForked}
+                    onViewOrganizationCatalogue={onViewOrganizationCatalogue}
+                  />
+                </Box>
+              )}
             {world ? (
               <ReadyEnvironmentPanel
                 key={`${entry.entry_key}:${world.id}:${panelTab}`}
@@ -515,4 +540,7 @@ CatalogueEntryDrawer.propTypes = {
   requestingKey: PropTypes.string,
   canEdit: PropTypes.bool,
   canPublish: PropTypes.bool,
+  privateRegistryEnabled: PropTypes.bool,
+  onForked: PropTypes.func,
+  onViewOrganizationCatalogue: PropTypes.func,
 };
