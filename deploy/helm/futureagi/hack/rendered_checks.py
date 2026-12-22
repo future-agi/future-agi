@@ -1215,8 +1215,12 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
                     found_optional = bool(ref.get("optional"))
             if not found_key or not all(found_key):
                 failed.append(f"{name}: gateway is missing GATEWAY_POOL_MASTER_KEY")
-            elif found_optional:
-                failed.append(f"{name}: GATEWAY_POOL_MASTER_KEY must not be optional")
+            elif found_optional and str(ev.get("CLOUD_DEPLOYMENT") or "").strip():
+                # Only self-hosted existingSecret installs may start without it.
+                failed.append(
+                    f"{name}: GATEWAY_POOL_MASTER_KEY must not be optional "
+                    "with CLOUD_DEPLOYMENT"
+                )
             else:
                 pool_keys.append(found_key)
     pool_holders = {ref for ref in secret_keys if ref[1] == "GATEWAY_POOL_MASTER_KEY"}
@@ -1903,6 +1907,7 @@ def check_gitops(docs: list[dict]) -> list[str]:
                 if (
                     entry["name"]
                     in (
+                        "GATEWAY_POOL_MASTER_KEY",
                         "FI_API_SECRET_PEPPER",
                         "FI_API_SECRET_PEPPERS_RETIRED",
                     )
@@ -1911,11 +1916,6 @@ def check_gitops(docs: list[dict]) -> list[str]:
                     failed.append(
                         f"gitops: {doc['kind']} {doc['metadata']['name']} must mark "
                         f"{entry['name']} optional: true when using secrets.existingSecret"
-                    )
-                if entry["name"] == "GATEWAY_POOL_MASTER_KEY" and ref.get("optional"):
-                    failed.append(
-                        f"gitops: {doc['kind']} {doc['metadata']['name']} must not mark "
-                        "GATEWAY_POOL_MASTER_KEY optional when using secrets.existingSecret"
                     )
     for secret in (d for d in docs if d["kind"] == "Secret"):
         for key in (

@@ -207,7 +207,6 @@ describe("useIntegrationOAuthWindow", () => {
 
     expect(result.current.status).toBe("closed");
     expect(refetchSpy).toHaveBeenCalledWith({ queryKey: ["integrations"] });
-    expect(window.localStorage.getItem(OAUTH_INSTALL_PENDING)).toBeNull();
 
     const retryPopup = makeFakePopup();
     openSpy.mockReturnValue(retryPopup);
@@ -216,6 +215,84 @@ describe("useIntegrationOAuthWindow", () => {
     });
     expect(openSpy).toHaveBeenCalledTimes(2);
     expect(result.current.status).toBe("waiting");
+  });
+
+  it("still takes the window's outcome after closed reads true while it is open", async () => {
+    // Cross-Origin-Opener-Policy on the provider or callback response moves the
+    // window into a new browsing context group, so the opener's handle reads
+    // closed although the window goes on to load the outcome page.
+    const popup = makeFakePopup();
+    openSpy.mockReturnValue(popup);
+    mockStartSlackInstall.mockImplementation((_payload, { onSuccess }) =>
+      onSuccess({
+        data: { result: { authorization_url: "https://slack.com/oauth/v2" } },
+      }),
+    );
+    const { result } = renderHook(() => useIntegrationOAuthWindow(), {
+      wrapper,
+    });
+
+    act(() => {
+      result.current.open("slack");
+    });
+    const popupToken = popup.sessionStorage.getItem(OAUTH_INSTALL_WINDOW);
+
+    popup.closed = true;
+    await act(async () => {
+      vi.advanceTimersByTime(800);
+      await Promise.resolve();
+    });
+    expect(result.current.status).toBe("closed");
+    expect(
+      JSON.parse(window.localStorage.getItem(OAUTH_INSTALL_PENDING)).token,
+    ).toBe(popupToken);
+
+    window.sessionStorage.setItem(OAUTH_INSTALL_WINDOW, popupToken);
+    let handled = false;
+    act(() => {
+      handled = reportOAuthInstallOutcome({
+        platform: "slack",
+        outcome: "error",
+        message: "Could not connect Slack. Please try again.",
+      });
+    });
+
+    expect(handled).toBe(true);
+    expect(closeSpy).toHaveBeenCalled();
+    expect(result.current.status).toBe("error");
+    expect(result.current.error).toBe(
+      "Could not connect Slack. Please try again.",
+    );
+    expect(window.localStorage.getItem(OAUTH_INSTALL_PENDING)).toBeNull();
+  });
+
+  it("clears the pending window when the closed state is dismissed", async () => {
+    const popup = makeFakePopup();
+    openSpy.mockReturnValue(popup);
+    mockStartSlackInstall.mockImplementation((_payload, { onSuccess }) =>
+      onSuccess({
+        data: { result: { authorization_url: "https://slack.com/oauth/v2" } },
+      }),
+    );
+    const { result } = renderHook(() => useIntegrationOAuthWindow(), {
+      wrapper,
+    });
+
+    act(() => {
+      result.current.open("slack");
+    });
+    popup.closed = true;
+    await act(async () => {
+      vi.advanceTimersByTime(800);
+      await Promise.resolve();
+    });
+    expect(result.current.status).toBe("closed");
+
+    act(() => {
+      result.current.dismiss();
+    });
+    expect(result.current.status).toBe("idle");
+    expect(window.localStorage.getItem(OAUTH_INSTALL_PENDING)).toBeNull();
   });
 
   it("surfaces a blocked state when pop-ups are blocked and supports error retry", async () => {
