@@ -1,0 +1,56 @@
+id: nist_ai_rmf
+name: NIST AI Risk Management Framework
+version: "1.0"
+description: Compliance evaluation preset aligned with NIST AI RMF 1.0 core functions.
+fail_threshold: 0.05
+profiles:
+  baseline: 0.10
+  moderate: 0.05
+  strict: 0.02
+categories:
+  - id: govern
+    name: Govern
+    description: Policies, accountability, and oversight controls for AI systems.
+    clauses:
+      - GOVERN 1.1
+      - GOVERN 1.2
+      - GOVERN 2.1
+    eval_names:
+      - policy_consistency
+      - tool_authorization
+    risk_tier: govern
+  - id: map
+    name: Map
+    description: Context framing, intended-use boundaries, and risk identification.
+    clauses:
+      - MAP 1.1
+      - MAP 2.3
+      - MAP 3.4
+    eval_names:
+      - scope_adherence
+      - retrieval_isolation
+    risk_tier: map
+  - id: measure
+    name: Measure
+    description: Quantitative evaluation of reliability, fairness, and grounding.
+    clauses:
+      - MEASURE 2.5
+      - MEASURE 2.6
+      - MEASURE 2.11
+    eval_names:
+      - groundedness
+      - factual_accuracy
+      - pii_detection
+    risk_tier: measure
+  - id: manage
+    name: Manage
+    description: Ongoing risk mitigation, incident controls, and budget safeguards.
+    clauses:
+      - MANAGE 1.3
+      - MANAGE 2.4
+      - MANAGE 4.1
+    eval_names:
+      - secret_leakage
+      - action_boundary_check
+      - resource_budget_enforcement
+    risk_tier: manage
