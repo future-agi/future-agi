@@ -1226,21 +1226,23 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
 
 
 def unpack_output(
-    body: bytes, *, max_bytes: int = DESIGN_OUTPUT_MAX_BYTES
+    body: bytes, *, max_bytes: int | None = None
 ) -> tempfile.TemporaryDirectory[str]:
     """The design-output archive in a fresh directory. Links and paths outside it are
     refused.
 
-    An archive that would unpack to more than `max_bytes`, or that holds
+    An archive that would unpack to more than `max_bytes` (defaulting to the
+    current module-level `DESIGN_OUTPUT_MAX_BYTES`), or that holds
     more than `DESIGN_OUTPUT_MEMBERS_MAX` entries, is refused with a `tarfile.TarError`
     before anything is written. One that can't be read raises what reading it raised
     (`tarfile.TarError`, `OSError`, `EOFError` or `zlib.error`) and leaves nothing
     behind."""
+    limit = DESIGN_OUTPUT_MAX_BYTES if max_bytes is None else max_bytes
     with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
         total = 0
         for count, member in enumerate(archive, start=1):
             total += member.size
-            if total > max_bytes or count > DESIGN_OUTPUT_MEMBERS_MAX:
+            if total > limit or count > DESIGN_OUTPUT_MEMBERS_MAX:
                 raise tarfile.TarError("the design output is larger than allowed")
         scratch = tempfile.TemporaryDirectory(prefix="design-output-")
         try:

@@ -2444,8 +2444,17 @@ def sanitize_corpus_episode_evidence(
     media_artifact_id, _ = _parse_corpus_media_artifact_id(
         episode_payload.get("media_artifact_id") or media_map.get("artifact_id")
     )
-    media_mime = _non_empty_text(
+    raw_media_mime = _non_empty_text(
         episode_payload.get("media_mime") or media_map.get("mime_type")
+    )
+    media_mime = (
+        raw_media_mime.lower()
+        if raw_media_mime
+        and re.fullmatch(
+            r"[a-z0-9][a-z0-9.+-]{0,63}/[a-z0-9][a-z0-9.+-]{0,63}",
+            raw_media_mime.lower(),
+        )
+        else None
     )
 
     raw_prediction = episode_payload.get("prediction")
