@@ -9464,9 +9464,6 @@ export const AgentccGatewaysUpdateConfigBody = zod.object({
   model_map: zod
     .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
     .optional(),
-  managed_models: zod
-    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
-    .optional(),
   change_description: zod
     .string()
     .max(agentccGatewaysUpdateConfigBodyChangeDescriptionMax)
@@ -21668,7 +21665,6 @@ export const McpConfigListResponse = zod.object({
     id: zod.guid().optional(),
     connection_mode: zod.enum(["remote", "stdio"]).optional(),
     is_active: zod.boolean().optional(),
-    reconnect_required: zod.boolean().optional(),
     client_name: zod
       .string()
       .max(mcpConfigListResponseResultClientNameMax)
@@ -21709,7 +21705,6 @@ export const McpConfigUpdateResponse = zod.object({
     id: zod.guid().optional(),
     connection_mode: zod.enum(["remote", "stdio"]).optional(),
     is_active: zod.boolean().optional(),
-    reconnect_required: zod.boolean().optional(),
     client_name: zod
       .string()
       .max(mcpConfigUpdateResponseResultClientNameMax)
@@ -189287,7 +189282,6 @@ export const TracerProjectReadResponse = zod.object({
       })
       .optional(),
     has_traces: zod.boolean().optional(),
-    has_voice_calls: zod.boolean().optional(),
   }),
 });
 

@@ -188477,16 +188477,6 @@
                         "description": "Any valid JSON value."
                     }
                 },
-                "managed_models": {
-                    "title": "Managed models",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "object",
-                        "x-nullable": true,
-                        "x-json-value": true,
-                        "description": "Any valid JSON value."
-                    }
-                },
                 "change_description": {
                     "title": "Change description",
                     "type": "string",
@@ -211315,11 +211305,6 @@
                 "is_active": {
                     "title": "Is active",
                     "type": "boolean"
-                },
-                "reconnect_required": {
-                    "title": "Reconnect required",
-                    "type": "boolean",
-                    "readOnly": true
                 },
                 "client_name": {
                     "title": "Client name",
@@ -379948,11 +379933,6 @@
                 },
                 "has_traces": {
                     "title": "Has traces",
-                    "type": "boolean",
-                    "x-nullable": true
-                },
-                "has_voice_calls": {
-                    "title": "Has voice calls",
                     "type": "boolean",
                     "x-nullable": true
                 }

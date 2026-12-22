@@ -5574,10 +5574,6 @@ export type GatewayConfigPatchRequestApiModelMap = {
   [key: string]: { [key: string]: unknown };
 };
 
-export type GatewayConfigPatchRequestApiManagedModels = {
-  [key: string]: { [key: string]: unknown };
-};
-
 export interface GatewayConfigPatchRequestApi {
   guardrails?: GatewayConfigPatchRequestApiGuardrails;
   routing?: GatewayConfigPatchRequestApiRouting;
@@ -5594,7 +5590,6 @@ export interface GatewayConfigPatchRequestApi {
   audit?: GatewayConfigPatchRequestApiAudit;
   model_database?: GatewayConfigPatchRequestApiModelDatabase;
   model_map?: GatewayConfigPatchRequestApiModelMap;
-  managed_models?: GatewayConfigPatchRequestApiManagedModels;
   /** @maxLength 500 */
   change_description?: string;
 }
@@ -12322,7 +12317,6 @@ export interface MCPConnectionResultApi {
   readonly id?: string;
   connection_mode?: MCPConnectionResultApiConnectionMode;
   is_active?: boolean;
-  readonly reconnect_required?: boolean;
   /** @maxLength 100 */
   client_name?: string;
   /** @maxLength 50 */
@@ -80510,7 +80504,6 @@ export interface ProjectDetailResultApi {
   sampling_rate: number;
   linked_agent?: LinkedAgentRefApi;
   has_traces?: boolean;
-  has_voice_calls?: boolean;
 }
 
 export interface ProjectDetailResponseApi {

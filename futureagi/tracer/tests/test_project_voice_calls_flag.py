@@ -11,7 +11,7 @@ from rest_framework import status
 from model_hub.models.ai_model import AIModel
 from tracer.models.project import Project, ProjectSourceChoices
 from tracer.serializers.project import ProjectDetailResponseSerializer
-from tracer.utils.read_deadline import ReadDeadline
+from tracer.services.clickhouse.read_budget import ReadDeadline
 from tracer.views.trace import _has_recent_voice_only_roots
 
 pytestmark = pytest.mark.django_db
