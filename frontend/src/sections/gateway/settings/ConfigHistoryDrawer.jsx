@@ -32,7 +32,10 @@ import EmptyState from "src/components/empty-state";
 import StatusBadge from "src/components/status-badge";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
-import { smallFieldSx } from "../components/frame/fieldRow";
+import {
+  smallFieldSx,
+  transparentBackdropModalProps,
+} from "../components/frame/fieldRow";
 import { CopyButton, Glyph } from "./ui";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { maskSecrets } from "./maskSecrets";
@@ -186,10 +189,7 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated }) => {
         onClose={onClose}
         anchor="right"
         sx={coveredDrawerSx(covered)}
-        // Transparent backdrop, as on the environment screens: the page behind stays readable.
-        ModalProps={{
-          BackdropProps: { style: { backgroundColor: "transparent" } },
-        }}
+        ModalProps={transparentBackdropModalProps}
         PaperProps={{
           role: "dialog",
           "aria-labelledby": titleId,

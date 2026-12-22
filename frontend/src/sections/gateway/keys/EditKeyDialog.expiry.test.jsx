@@ -131,7 +131,7 @@ describe("R3-KEYS-ONBOARDING-08 expiry editing", () => {
     expect(state.mutate.mock.calls[0][0]).not.toHaveProperty("expires_at");
   });
 
-  it("keeps every field at the 28px small-field height", () => {
+  it("keeps every field at the 28px field height", () => {
     show();
     expect(
       document.querySelector(
@@ -147,7 +147,17 @@ describe("R3-KEYS-ONBOARDING-08 expiry editing", () => {
     expect(css).toMatch(
       /\.MuiAutocomplete-root \.MuiAutocomplete-inputRoot\.MuiInputBase-sizeSmall\{padding-top:2px;padding-bottom:2px;\}/,
     );
-    // The expiry is the gateway date field, now 28px like the rest.
-    expect(css).toMatch(/\.MuiInputBase-root\{height:28px;/);
+    // The expiry is the gateway date field, now 28px like the rest. Check the
+    // rule on the expiry field's own class, not any 28px input on the page.
+    const expiryRoot = screen
+      .getByLabelText("Expiry")
+      .closest(".MuiFormControl-root");
+    const ownClass = [...expiryRoot.classList].find((c) =>
+      c.startsWith("css-"),
+    );
+    expect(ownClass).toBeDefined();
+    expect(css).toMatch(
+      new RegExp(`\\.${ownClass} \\.MuiInputBase-root\\{height:28px;`),
+    );
   });
 });

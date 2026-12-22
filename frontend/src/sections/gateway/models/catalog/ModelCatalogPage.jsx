@@ -23,7 +23,11 @@ import {
   GatewayPageFrame,
   GatewayStatusChip,
 } from "../../components/frame";
-import { smallFieldSx, fieldRowSx } from "../../components/frame/fieldRow";
+import {
+  smallFieldSx,
+  fieldRowSx,
+  transparentBackdropModalProps,
+} from "../../components/frame/fieldRow";
 import StackedRowCards from "../../components/StackedRowCards";
 import StackedCardsSkeleton from "../../components/StackedCardsSkeleton";
 import useCardLayout from "../../components/useCardLayout";
@@ -298,10 +302,7 @@ export default function ModelCatalogPage() {
               anchor="left"
               open={facetsOpen}
               onClose={() => setFacetsOpen(false)}
-              // Transparent backdrop, as on the environment screens: the page behind stays readable.
-              ModalProps={{
-                BackdropProps: { style: { backgroundColor: "transparent" } },
-              }}
+              ModalProps={transparentBackdropModalProps}
               PaperProps={{
                 role: "dialog",
                 "aria-modal": true,

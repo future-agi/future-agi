@@ -30,8 +30,8 @@ import { GATEWAY_MONO } from "../utils/fonts";
 import { keyDisplayName, keyPrefixLabel } from "./key-format";
 import { smallFieldSx } from "../components/frame/fieldRow";
 
-// Every field in the dialog stands 32 px high (A4), the same as the expiry's
-// date and time field: single-line inputs at 32, the access lists at least 32
+// Every field in the dialog stands 28 px high, the same as the expiry's date
+// and time field: single-line inputs at 28, the access lists at least 28
 // (their chips wrap onto more lines).
 const EditKeyDialog = ({ open, onClose, keyData, gatewayId }) => {
   const [name, setName] = useState("");

@@ -140,7 +140,7 @@ describe("an applied category's chip", () => {
     ).toBe("transparent");
   });
 
-  it("keeps the multi-value pickers at the 28px small-field height", () => {
+  it("keeps the multi-value pickers at the 28px field height", () => {
     renderWithRouter(<LogsFilters />, { route: LOGS });
     expect(
       document.querySelector(

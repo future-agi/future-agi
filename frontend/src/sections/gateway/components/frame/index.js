@@ -22,6 +22,7 @@ export {
   fieldRowSx,
   atFieldSx,
   smallFieldSx,
+  transparentBackdropModalProps,
   FIELD_ROW_KEEP,
   FIELD_LABEL_OFFSET,
   FIELD_HEIGHT,

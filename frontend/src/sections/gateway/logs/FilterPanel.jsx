@@ -32,7 +32,10 @@ import {
 import { MANAGED_PROVIDER_LABEL } from "../utils/providerLabel";
 import { ERROR_CATEGORIES, categoryLabel } from "./enforcement";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
-import { smallFieldSx } from "../components/frame/fieldRow";
+import {
+  smallFieldSx,
+  transparentBackdropModalProps,
+} from "../components/frame/fieldRow";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -373,10 +376,7 @@ const FilterPanel = ({
       anchor="right"
       open={open}
       onClose={onClose}
-      // Transparent backdrop, as on the environment screens: the page behind stays readable.
-      ModalProps={{
-        BackdropProps: { style: { backgroundColor: "transparent" } },
-      }}
+      ModalProps={transparentBackdropModalProps}
       sx={{
         ...coveredDrawerSx(covered),
         "& .MuiDrawer-paper": {
