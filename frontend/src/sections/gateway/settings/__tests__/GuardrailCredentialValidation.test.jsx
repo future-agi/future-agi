@@ -204,4 +204,54 @@ describe("AI-powered guardrail credential validation", () => {
       "Missing required credentials — configure or disable before saving",
     );
   });
+
+  it("allows enabled Future AGI Eval with only eval_ids when base_url is empty (inherits platform key)", () => {
+    const guardrails = {
+      checks: {
+        "futureagi-eval": {
+          enabled: true,
+          config: { eval_ids: ["76"] },
+        },
+      },
+    };
+
+    expect(
+      enabledChecksMissingCredentials(guardrails, MODEL_GUARDRAIL_CHECKS),
+    ).toEqual([]);
+    expect(
+      missingRequiredFieldErrors(metaFor("futureagi-eval"), {
+        eval_ids: ["76"],
+      }),
+    ).toEqual({});
+
+    const onSave = vi.fn();
+    const onClose = vi.fn();
+    render(
+      <GuardrailCheckDialog
+        open
+        onClose={onClose}
+        checkName="futureagi-eval"
+        providerMeta={metaFor("futureagi-eval")}
+        initialData={{
+          enabled: true,
+          action: "block",
+          config: { eval_ids: ["76"] },
+        }}
+        onSave={onSave}
+      />,
+    );
+
+    const saveButton = screen.getByRole("button", { name: "Save" });
+    expect(saveButton).not.toBeDisabled();
+    fireEvent.click(saveButton);
+
+    expect(onSave).toHaveBeenCalledWith(
+      "futureagi-eval",
+      expect.objectContaining({
+        enabled: true,
+        config: expect.objectContaining({ eval_ids: ["76"] }),
+      }),
+    );
+    expect(onClose).toHaveBeenCalled();
+  });
 });

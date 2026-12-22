@@ -1900,7 +1900,10 @@ def test_save_routes_look_up_in_their_own_organizations_slots(
         f"{gateway}/update-guardrail/",
         {
             "name": "azure-content-safety",
-            "config": {"enabled": True, "config": {"endpoint": CUSTOM_ENDPOINT}},
+            "config": {
+                "enabled": True,
+                "config": {"endpoint": CUSTOM_ENDPOINT, "api_key": "__encrypted__"},
+            },
         },
         format="json",
     )
@@ -1930,24 +1933,40 @@ def test_save_routes_look_up_in_their_own_organizations_slots(
 @patch("agentcc.views.gateway.push_org_config", return_value=True)
 def test_update_guardrail_looks_each_host_up_once(push, auth_client, user, looked_up):
     # The payload and the merged entry it is saved as share one set of lookups.
-    AgentccOrgConfig.no_workspace_objects.create(
-        organization=user.organization,
-        version=1,
-        is_active=True,
-        guardrails={
-            "checks": {
-                "pii-detection": _check({"config": {"entities": ["email"]}}),
-                "azure-content-safety": _check(
-                    {"enabled": False, "config": {"api_key": "test-key"}}
-                ),
-            }
-        },
-    )
+    with patch(
+        "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway",
+        return_value=True,
+    ):
+        created = auth_client.post(
+            "/agentcc/org-configs/",
+            {
+                "guardrails": {
+                    "checks": {
+                        "pii-detection": _check({"config": {"entities": ["email"]}}),
+                        "azure-content-safety": _check(
+                            {
+                                "enabled": False,
+                                "config": {
+                                    "endpoint": CUSTOM_ENDPOINT,
+                                    "api_key": "test-key",
+                                },
+                            }
+                        ),
+                    }
+                }
+            },
+            format="json",
+        )
+        assert created.status_code == 200, created.json()
+    looked_up.clear()
     response = auth_client.post(
         "/agentcc/gateways/default/update-guardrail/",
         {
             "name": "azure-content-safety",
-            "config": {"enabled": True, "config": {"endpoint": CUSTOM_ENDPOINT}},
+            "config": {
+                "enabled": True,
+                "config": {"endpoint": CUSTOM_ENDPOINT, "api_key": "__encrypted__"},
+            },
         },
         format="json",
     )

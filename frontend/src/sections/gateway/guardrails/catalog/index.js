@@ -168,15 +168,28 @@ function hasFieldValue(value) {
   return value !== undefined && value !== null && value !== "";
 }
 
+const FUTUREAGI_KEY_FIELDS = new Set(["api_key", "secret_key"]);
+
+function isFutureAgiInheritedLocalPlatform(meta, getValue) {
+  if (meta?.provider !== "futureagi") return false;
+  if (hasFieldValue(getValue("base_url"))) return false;
+  return !hasFieldValue(getValue("api_key")) && !hasFieldValue(getValue("secret_key"));
+}
+
 /**
  * Returns inline validation errors keyed by field name for required fields
  * missing on an enabled AI-powered guardrail check.
  */
 export function missingRequiredFieldErrors(meta, cfg = {}) {
   if (!meta?.provider || !Array.isArray(meta.fields)) return {};
+  const skipFutureAgiKeys = isFutureAgiInheritedLocalPlatform(
+    meta,
+    (key) => cfg[key],
+  );
   const errors = {};
   meta.fields.forEach((field) => {
     if (!field.required) return;
+    if (skipFutureAgiKeys && FUTUREAGI_KEY_FIELDS.has(field.key)) return;
     if (!hasFieldValue(cfg[field.key])) {
       errors[field.key] = `${field.label} is required to enable this check.`;
     }
@@ -233,8 +246,14 @@ export function enabledChecksMissingCredentials(guardrails, modelChecks = []) {
       metaByName.get(name) || (provider ? metaByProvider.get(provider) : null);
     if (!meta?.provider || !Array.isArray(meta.fields)) return;
 
+    const skipFutureAgiKeys = isFutureAgiInheritedLocalPlatform(
+      meta,
+      (key) => check[key] ?? cfg[key],
+    );
+
     const missingLabels = meta.fields
       .filter((field) => field.required && isCredentialField(field))
+      .filter((field) => !(skipFutureAgiKeys && FUTUREAGI_KEY_FIELDS.has(field.key)))
       .filter((field) => !hasFieldValue(check[field.key] ?? cfg[field.key]))
       .map((field) => field.label);
 
