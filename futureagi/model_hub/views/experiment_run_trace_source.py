@@ -118,10 +118,18 @@ class TraceRunCreateView(APIView):
             )
         except trace_run_source.TooManySpans as exc:
             return _gm.bad_request(str(exc))
-        except TraceDetailReadUnavailable:
+        except TraceDetailReadUnavailable as exc:
+            # A read over its time or memory limit meets the same limit again
+            # unless it reads less, so a bare "retry" would not help.
+            message = (
+                "These traces could not be read within the time and memory limits. "
+                "Choose a shorter time window or add a filter, then try again."
+                if exc.code == "read_budget_exceeded"
+                else "Traces are temporarily unavailable. Please retry."
+            )
             return _gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
-                "Traces are temporarily unavailable. Please retry.",
+                message,
                 code="service_unavailable",
             )
         payload = match.counts()

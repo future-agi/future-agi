@@ -1112,6 +1112,49 @@ def read_session_filter_value_cursor_page(
     )
 
 
+def _no_voice_row_between(
+    analytics: QueryExecutor,
+    *,
+    project_scope: tuple[str, ...],
+    window_start: datetime,
+    window_end: datetime,
+    deadline: ReadDeadline,
+) -> bool:
+    """Whether these projects have no conversation row at all in the window.
+
+    The walk's floor is the oldest part of the whole table, which holds every
+    project's rows. This ends the walk at the requested projects' own oldest call
+    instead. Every stored version counts, deleted ones included, so ``True`` never
+    hides a value. The two leading sorting-key columns bound the read and it stops
+    at the first row. A read that could not finish proves nothing: ``False``.
+    """
+
+    try:
+        result = analytics.execute_ch_query(
+            """
+            SELECT 1 AS found
+            FROM spans
+            PREWHERE project_id IN %(project_ids)s
+              AND observation_type = 'conversation'
+              AND start_time >= %(window_start)s
+              AND start_time < %(window_end)s
+            LIMIT 1
+            """,
+            {
+                "project_ids": project_scope,
+                "window_start": window_start,
+                "window_end": window_end,
+            },
+            timeout_ms=deadline.remaining_ms(FILTER_VALUE_READ_TIMEOUT_MS),
+            settings={**FILTER_VALUE_READ_SETTINGS, "max_result_rows": 1},
+        )
+    except Exception as exc:
+        if not is_read_budget_error(exc):
+            raise
+        return False
+    return not result.data
+
+
 def read_span_system_filter_value_cursor_page(
     analytics: QueryExecutor,
     *,
@@ -1212,6 +1255,7 @@ def read_span_system_filter_value_cursor_page(
     slice_dropped: frozenset[str] = frozenset()
     memo: dict[Any, Any] = {}
     query_count = 0
+    last_slice_empty = False
 
     while current_end > start and len(emitted) < int(page_size):
         current_start = (
@@ -1282,6 +1326,7 @@ def read_span_system_filter_value_cursor_page(
         except Exception as exc:
             if not is_read_budget_error(exc):
                 raise
+            last_slice_empty = False
             narrowed_width = max(
                 FILTER_VALUE_CURSOR_MIN_SEGMENT,
                 (current_end - current_start) / 2,
@@ -1353,10 +1398,26 @@ def read_span_system_filter_value_cursor_page(
         after = None
         last_safe_after = None
         slice_dropped = frozenset()
+        last_slice_empty = not rows
         if not rows or len(emitted) == emitted_before_query:
             width = min(width * 2, FILTER_VALUE_CURSOR_MAX_SEGMENT)
         if query_count >= FILTER_VALUE_CURSOR_MAX_QUERIES:
             break
+
+    if (
+        voice_expression is not None
+        and last_slice_empty
+        and active_start is None
+        and current_end > start
+        and _no_voice_row_between(
+            analytics,
+            project_scope=project_scope,
+            window_start=start,
+            window_end=current_end,
+            deadline=deadline,
+        )
+    ):
+        current_end = start
 
     if after is not None and after in slice_dropped:
         after = last_safe_after

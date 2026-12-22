@@ -118,6 +118,15 @@ class TraceToGraphView(APIView):
                 trace_id=trace_id,
                 error_code=exc.code,
             )
+            if exc.code == "project_scope_too_large":
+                # The scope limit is fixed, so a retry never clears it: say how
+                # to narrow the search instead.
+                return self._gm.custom_error_response(
+                    status.HTTP_400_BAD_REQUEST,
+                    "Too many readable projects to search for this trace. "
+                    "Pass project_id to look it up.",
+                    code="project_scope_too_large",
+                )
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
                 "Trace details are temporarily unavailable. Please retry.",
