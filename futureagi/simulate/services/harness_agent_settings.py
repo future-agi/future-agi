@@ -143,9 +143,7 @@ def _create_config_agent_version(
     )
 
 
-def _merge_allowed_egress_domains(
-    payload: Any, domains: list[str]
-) -> dict[str, Any]:
+def _merge_allowed_egress_domains(payload: Any, domains: list[str]) -> dict[str, Any]:
     copied = copy.deepcopy(payload) if isinstance(payload, dict) else {}
     raw_security = copied.get("security")
     security = dict(raw_security) if isinstance(raw_security, dict) else {}

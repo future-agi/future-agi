@@ -88,9 +88,7 @@ def test_patch_rejects_invalid_or_private_egress_domains_without_mutating(
     assert rejected.status_code == 400
 
     environment.refresh_from_db()
-    assert environment.payload["security"]["allowed_egress_domains"] == [
-        "api.acme.com"
-    ]
+    assert environment.payload["security"]["allowed_egress_domains"] == ["api.acme.com"]
 
 
 def test_patch_rejects_egress_domain_list_over_limit(
