@@ -911,7 +911,13 @@ def ingest_event_batch(
                     .filter(id=attempt.job_id)
                     .values_list("id", flat=True)
                 )
-        attempt = lock_current_attempt(attempt, defer_job_payload=True)
+        attempt = (
+            HostedHarnessAttempt.no_workspace_objects.select_for_update()
+            .select_related("job")
+            .defer("job__payload")
+            .get(id=attempt.id)
+        )
+        _assert_current_attempt(attempt)
         from simulate.selectors.live_run import (
             clear_live_run_turn_overlay,
             invalidate_live_run_snapshot,
@@ -1454,7 +1460,13 @@ def ingest_artifact(
             .defer("payload")
             .get(id=attempt.job_id)
         )
-        attempt = lock_current_attempt(attempt, defer_job_payload=True)
+        attempt = (
+            HostedHarnessAttempt.no_workspace_objects.select_for_update()
+            .select_related("job")
+            .defer("job__payload")
+            .get(id=attempt.id)
+        )
+        _assert_current_attempt(attempt)
         if kind not in _ALLOWED_ARTIFACTS[job.artifact_level]:
             raise HostedHarnessError(
                 "artifact_level_forbidden",
@@ -1571,7 +1583,13 @@ def ingest_artifact(
                 .defer("payload")
                 .get(id=attempt.job_id)
             )
-            locked = lock_current_attempt(attempt, defer_job_payload=True)
+            locked = (
+                HostedHarnessAttempt.no_workspace_objects.select_for_update()
+                .select_related("job")
+                .defer("job__payload")
+                .get(id=attempt.id)
+            )
+            _assert_current_attempt(locked)
             try:
                 with transaction.atomic():
                     artifact = HostedHarnessArtifact.no_workspace_objects.create(
@@ -1676,7 +1694,13 @@ def ingest_manifest(
         )
     _assert_body_binding(attempt, body)
     with _bounded_ingestion_transaction(kind="manifest", attempt_id=attempt.id):
-        attempt = lock_current_attempt(attempt, defer_job_payload=True)
+        attempt = (
+            HostedHarnessAttempt.no_workspace_objects.select_for_update()
+            .select_related("job")
+            .defer("job__payload")
+            .get(id=attempt.id)
+        )
+        _assert_current_attempt(attempt)
         if not attempt.terminal_event_received:
             raise HostedHarnessError(
                 "terminal_event_required",
@@ -3195,18 +3219,13 @@ def _assert_body_binding(attempt: HostedHarnessAttempt, body: dict[str, Any]) ->
         )
 
 
-def lock_current_attempt(
-    attempt: HostedHarnessAttempt, *, defer_job_payload: bool = False
-) -> HostedHarnessAttempt:
+def lock_current_attempt(attempt: HostedHarnessAttempt) -> HostedHarnessAttempt:
     """Read the writable attempt and its job inside the caller's transaction."""
-    query = (
-        HostedHarnessAttempt.no_workspace_objects.select_for_update().select_related(
-            "job"
-        )
+    current: HostedHarnessAttempt = (
+        HostedHarnessAttempt.no_workspace_objects.select_for_update()
+        .select_related("job")
+        .get(id=attempt.id)
     )
-    if defer_job_payload:
-        query = query.defer("job__payload")
-    current: HostedHarnessAttempt = query.get(id=attempt.id)
     _assert_current_attempt(current)
     return current
 
