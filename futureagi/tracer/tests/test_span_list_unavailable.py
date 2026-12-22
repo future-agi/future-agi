@@ -220,7 +220,15 @@ def test_strict_total(request_list, route):
             code=spans.EXACT_TOTAL_UNAVAILABLE_CODE,
         )
     else:
-        assert_unavailable(outcome, route, "strict_total_refused", "response")
+        assert_unavailable(
+            outcome,
+            route,
+            "strict_total_refused",
+            "response",
+            message=spans.EXACT_TOTAL_REFUSED_NO_CURSOR_MESSAGE,
+        )
+    # A retry cannot change the outcome, so the answer must not ask for one.
+    assert "retry" not in outcome[0].data["result"].lower()
     response, logs = request_list(route)
     assert response.status_code == 200
     assert not any(e["event"] == "span_list_unavailable" for e in logs)
@@ -405,12 +413,20 @@ def test_a_timeout_has_one_reason_on_both_query_paths(
 
 
 @pytest.mark.parametrize("route", ["observe", "prototype"])
-def test_incomplete_filtered_page(request_list, page_read, route):
+@pytest.mark.parametrize("error_code", ["scan_budget_exceeded", "deadline_exceeded"])
+def test_incomplete_filtered_page(request_list, page_read, route, error_code):
     page_read.return_value = replace(
-        page_read.return_value, complete=False, error_code="scan_budget_exceeded"
+        page_read.return_value, complete=False, error_code=error_code
+    )
+    # Only the Observe numbered page names the deterministic scan limit; a
+    # deadline may clear on retry, and the prototype list is unchanged.
+    message = (
+        spans.SCAN_BUDGET_EXCEEDED_MESSAGE
+        if route == "observe" and error_code == "scan_budget_exceeded"
+        else FILTERED
     )
     assert_unavailable(
-        request_list(route), route, "bounded_read_incomplete", "page", message=FILTERED
+        request_list(route), route, "bounded_read_incomplete", "page", message=message
     )
 
 

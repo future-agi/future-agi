@@ -20,7 +20,7 @@ test(
       ],
       backendChecks: [
         "unauthenticated request returns 401 or 403",
-        "authenticated request for a nonexistent cluster returns 403 (unlicensed) or 404 (not found), never 200 or 500",
+        "authenticated request for a nonexistent cluster returns 402 (unlicensed) or 404 (not found), never 200 or 500",
       ],
     }),
   },
@@ -39,9 +39,10 @@ test(
           "X-Workspace-Id": actor.workspaceId,
         },
       });
-      // Isolated E2E stacks without an Enterprise license fail closed with 403;
-      // licensed stacks fail closed with 404 for an unknown cluster.
-      expect([403, 404]).toContain(auth.status());
+      // Isolated E2E stacks without an Enterprise license fail closed with the
+      // license gate's 402 (tfc/ee_gating.py FeatureUnavailable); licensed
+      // stacks fail closed with 404 for an unknown cluster.
+      expect([402, 404]).toContain(auth.status());
     } finally {
       await req.dispose();
     }

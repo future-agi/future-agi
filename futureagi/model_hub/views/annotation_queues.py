@@ -53,6 +53,7 @@ from model_hub.models.annotation_queues import (
     annotation_queue_effective_roles,
     annotation_queue_role_q,
     annotation_queue_scope_users,
+    is_current_queue_scope_member,
     user_has_annotation_queue_admin_access,
 )
 from model_hub.models.choices import (
@@ -3173,6 +3174,32 @@ def _can_configure_queue(queue, request):
     return _is_queue_manager(queue, user)
 
 
+def _can_pick_default_queue_labels(queue, request):
+    """Workspace writers on a default queue may add or remove its labels.
+
+    The inline "Add label" drawer edits the default queue of a project,
+    dataset or agent. Joining an existing default queue only grants the
+    annotator role, so without this a writer who did not create the queue
+    could not pick its labels. This grants nothing else: archive, restore,
+    delete, settings, rules and the required flag stay with queue managers.
+    """
+    if not getattr(queue, "is_default", False):
+        return False
+    user = request.user
+    workspace = getattr(request, "workspace", None)
+    if workspace is None or not user.can_write_to_workspace(workspace):
+        return False
+    if (
+        queue.workspace_id
+        and queue.workspace_id != workspace.pk
+        and not user.can_write_to_workspace(queue.workspace)
+    ):
+        return False
+    if not is_current_queue_scope_member(queue, user):
+        return False
+    return bool(annotation_queue_effective_roles(queue, user))
+
+
 def _has_queue_role(queue_id, user, *roles):
     normalized_roles = set(roles)
     if not normalized_roles:
@@ -5317,11 +5344,15 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         Queue items are created lazily when someone actually annotates.
         """
         queue = self.get_object()
-        if not _can_configure_queue(queue, request):
-            return self._gm.forbidden_response("Only queue managers can change labels.")
         data = request.validated_data
         label_id = data.get("label_id")
         required = _is_truthy(data.get("required", False))
+        can_configure = _can_configure_queue(queue, request)
+        # Writers may pick default-queue labels; only managers set "required".
+        if not can_configure and (
+            required or not _can_pick_default_queue_labels(queue, request)
+        ):
+            return self._gm.forbidden_response("Only queue managers can change labels.")
 
         # Only marking a label *required* is the gated feature; a plain add
         # (required omitted/false) must never trip the entitlement gate.
@@ -5349,7 +5380,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             deleted=False,
             defaults={"order": max_order + 1, "required": required},
         )
-        if not label_created and ql.required != required:
+        if can_configure and not label_created and ql.required != required:
             ql.required = required
             ql.save(update_fields=["required", "updated_at"])
 
@@ -5389,13 +5420,18 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
     def remove_label(self, request, pk=None):
         """Remove a label from an annotation queue."""
         queue = self.get_object()
-        if not _can_configure_queue(queue, request):
-            return self._gm.forbidden_response("Only queue managers can change labels.")
         label_id = request.validated_data.get("label_id")
-
-        deleted_count = AnnotationQueueLabel.objects.filter(
+        bindings = AnnotationQueueLabel.objects.filter(
             queue=queue, label_id=label_id, deleted=False
-        ).update(deleted=True, deleted_at=timezone.now())
+        )
+        # Writers may unpick default-queue labels, but not a required one.
+        if not _can_configure_queue(queue, request) and (
+            not _can_pick_default_queue_labels(queue, request)
+            or bindings.filter(required=True).exists()
+        ):
+            return self._gm.forbidden_response("Only queue managers can change labels.")
+
+        deleted_count = bindings.update(deleted=True, deleted_at=timezone.now())
 
         if deleted_count == 0:
             return self._gm.not_found("Label not found in this queue.")
