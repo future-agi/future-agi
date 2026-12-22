@@ -1,8 +1,9 @@
 import PropTypes from "prop-types";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Alert,
   Box,
+  Button,
   IconButton,
   Link,
   Stack,
@@ -10,6 +11,7 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { ENV_HUB_ENTRY_STATUS } from "src/api/env-hub/moderation";
 import SideDrawer from "../components/SideDrawer";
 import { T12, T13, T14 } from "../buildDrawer/drawerStyles";
 import { readyEnvironmentFrom } from "../buildDrawer/readyEnvironments";
@@ -17,6 +19,8 @@ import ReadyEnvironmentPanel from "../buildDrawer/starts/ReadyEnvironmentPanel";
 import { StartCard } from "../buildDrawer/starts/startBits";
 import { worldItem } from "../buildDrawer/starts/startItems";
 import ForkAction from "../hub/ForkAction";
+import ModerateDialog from "../hub/ModerateDialog";
+import ReportDialog from "../hub/ReportDialog";
 import InterestAction from "./InterestAction";
 import ReleasePublishingPanel from "./ReleasePublishingPanel";
 import SupportTag from "./SupportTag";
@@ -204,14 +208,24 @@ export default function CatalogueEntryDrawer({
   canEdit = true,
   canPublish = false,
   privateRegistryEnabled = false,
+  communityHubEnabled = false,
   onForked = null,
+  onModerated = null,
   onViewOrganizationCatalogue = null,
 }) {
   const [busy, setBusy] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [moderateOpen, setModerateOpen] = useState(false);
   const [installChoice, setInstallChoice] = useState({
     entryKey: null,
     install: null,
   });
+
+  const entryKey = entry?.entry_key || "";
+  useEffect(() => {
+    setReportOpen(false);
+    setModerateOpen(false);
+  }, [entryKey]);
 
   const selectedInstall =
     installChoice.entryKey === entry?.entry_key ? installChoice.install : null;
@@ -255,6 +269,13 @@ export default function CatalogueEntryDrawer({
   const licenseSpdx = trimmedText(entry?.license_spdx);
   const licenseNotice = trimmedText(entry?.license_notice);
   const headerMetadataItems = buildHeaderMetadataItems(entry);
+  const hasHubRef = Boolean(entry?.hub_handle && entry?.hub_name);
+  const canReportEntry = Boolean(
+    communityHubEnabled && entry?.can_report && hasHubRef,
+  );
+  const canModerateEntry = Boolean(
+    communityHubEnabled && entry?.can_moderate && hasHubRef,
+  );
 
   return (
     <SideDrawer
@@ -378,6 +399,52 @@ export default function CatalogueEntryDrawer({
                   />
                 </Box>
               )}
+            {(canReportEntry || canModerateEntry) && (
+              <Stack
+                data-testid="entry-drawer-community-actions"
+                direction="row"
+                spacing={1}
+                alignItems="center"
+                justifyContent="flex-end"
+                flexWrap="wrap"
+                useFlexGap
+                sx={{
+                  mb: 2,
+                  pb: 2,
+                  borderBottom: "1px solid",
+                  borderColor: "divider",
+                }}
+              >
+                {canReportEntry && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="inherit"
+                    data-testid="report-open-button"
+                    startIcon={<Iconify icon="solar:flag-linear" width={14} />}
+                    onClick={() => setReportOpen(true)}
+                    sx={{ borderColor: "divider" }}
+                  >
+                    Report environment
+                  </Button>
+                )}
+                {canModerateEntry && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="inherit"
+                    data-testid="moderate-open-button"
+                    startIcon={
+                      <Iconify icon="solar:shield-warning-linear" width={14} />
+                    }
+                    onClick={() => setModerateOpen(true)}
+                    sx={{ borderColor: "divider" }}
+                  >
+                    Moderate
+                  </Button>
+                )}
+              </Stack>
+            )}
             {world ? (
               <ReadyEnvironmentPanel
                 key={`${entry.entry_key}:${world.id}:${panelTab}`}
@@ -528,6 +595,29 @@ export default function CatalogueEntryDrawer({
           </Box>
         </Box>
       )}
+      {canReportEntry && (
+        <ReportDialog
+          open={reportOpen}
+          onClose={() => setReportOpen(false)}
+          handle={entry.hub_handle}
+          name={entry.hub_name}
+          entryRef={entry.hub_ref || `@${entry.hub_handle}/${entry.hub_name}`}
+          title={entry.name}
+        />
+      )}
+
+      {canModerateEntry && (
+        <ModerateDialog
+          open={moderateOpen}
+          onClose={() => setModerateOpen(false)}
+          handle={entry.hub_handle}
+          name={entry.hub_name}
+          entryRef={entry.hub_ref || `@${entry.hub_handle}/${entry.hub_name}`}
+          title={entry.name}
+          entryStatus={entry.entry_status || ENV_HUB_ENTRY_STATUS.LISTED}
+          onModerated={onModerated}
+        />
+      )}
     </SideDrawer>
   );
 }
@@ -541,6 +631,8 @@ CatalogueEntryDrawer.propTypes = {
   canEdit: PropTypes.bool,
   canPublish: PropTypes.bool,
   privateRegistryEnabled: PropTypes.bool,
+  communityHubEnabled: PropTypes.bool,
   onForked: PropTypes.func,
+  onModerated: PropTypes.func,
   onViewOrganizationCatalogue: PropTypes.func,
 };

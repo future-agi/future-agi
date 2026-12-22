@@ -24,6 +24,7 @@ import {
   useHarnessCatalogue,
   useRecordCatalogueInterest,
 } from "src/api/harness/releases";
+import { ENV_HUB_COMMUNITY_MODERATION_ACTION } from "src/api/env-hub/moderation";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import ViewerLock from "../components/ViewerLock";
 import useSimulationAccess from "../hooks/useSimulationAccess";
@@ -91,6 +92,7 @@ export default function EnvironmentCatalogueView({
   const [highlightedHubRef, setHighlightedHubRef] = useState(null);
   const [addedBanner, setAddedBanner] = useState(null);
   const [forkedBanner, setForkedBanner] = useState(null);
+  const [moderatedBanner, setModeratedBanner] = useState(null);
   const cardRefs = useRef(new Map());
   const scrolledHighlightRef = useRef(null);
 
@@ -100,6 +102,7 @@ export default function EnvironmentCatalogueView({
   );
   const facets = useMemo(() => data?.facets || {}, [data]);
   const privateRegistryEnabled = Boolean(data?.features?.private_registry);
+  const communityHubEnabled = Boolean(data?.features?.community_hub);
   const total = typeof data?.total === "number" ? data.total : results.length;
   const filteredTotal =
     typeof data?.filtered_total === "number"
@@ -118,6 +121,7 @@ export default function EnvironmentCatalogueView({
       setHighlightedHubRef(null);
       setAddedBanner(null);
       setForkedBanner(null);
+      setModeratedBanner(null);
       setSearchParams((current) => writeCatalogueParams(current, patch), {
         replace: true,
       });
@@ -159,6 +163,7 @@ export default function EnvironmentCatalogueView({
     setHighlightedHubRef(null);
     setAddedBanner(null);
     setForkedBanner(null);
+    setModeratedBanner(null);
     setSearchParams((current) => clearCatalogueFilters(current), {
       replace: true,
     });
@@ -211,6 +216,7 @@ export default function EnvironmentCatalogueView({
       setHighlightedHubRef(null);
       setAddedBanner({ entry, created });
       setForkedBanner(null);
+      setModeratedBanner(null);
       handleOpenEntry(entry, "world");
     },
     [setSearchParams, handleOpenEntry],
@@ -222,6 +228,21 @@ export default function EnvironmentCatalogueView({
     setHighlightedHubRef(forkResult.ref || null);
     setAddedBanner(null);
     setForkedBanner(forkResult);
+    setModeratedBanner(null);
+  }, []);
+
+  const handleEntryModerated = useCallback((moderationResult) => {
+    if (!moderationResult) return;
+    setAddedBanner(null);
+    setForkedBanner(null);
+    setModeratedBanner(moderationResult);
+    if (
+      moderationResult.action ===
+        ENV_HUB_COMMUNITY_MODERATION_ACTION.QUARANTINE ||
+      moderationResult.action === ENV_HUB_COMMUNITY_MODERATION_ACTION.REMOVE
+    ) {
+      setDrawerState(null);
+    }
   }, []);
 
   const handleViewOrganizationCatalogue = useCallback(
@@ -239,6 +260,7 @@ export default function EnvironmentCatalogueView({
       setHighlightedHubRef(forkResult?.ref || null);
       setAddedBanner(null);
       setForkedBanner(forkResult || null);
+      setModeratedBanner(null);
     },
     [setSearchParams],
   );
@@ -611,6 +633,24 @@ export default function EnvironmentCatalogueView({
             </Alert>
           )}
 
+          {moderatedBanner && (
+            <Alert
+              severity="info"
+              closeText="Dismiss"
+              data-testid="catalogue-moderated-banner"
+              onClose={() => setModeratedBanner(null)}
+              sx={{ ...T12 }}
+            >
+              {moderatedBanner.action ===
+              ENV_HUB_COMMUNITY_MODERATION_ACTION.QUARANTINE
+                ? `${moderatedBanner.ref} was quarantined${moderatedBanner.category ? ` (${moderatedBanner.category})` : ""}.`
+                : moderatedBanner.action ===
+                    ENV_HUB_COMMUNITY_MODERATION_ACTION.REMOVE
+                  ? `${moderatedBanner.ref} was removed${moderatedBanner.category ? ` (${moderatedBanner.category})` : ""}.`
+                  : `${moderatedBanner.ref} was restored to the catalogue.`}
+            </Alert>
+          )}
+
           {isLoading ? (
             <ContentSkeleton variant="panel" label="Loading catalogue" />
           ) : error && !data ? (
@@ -691,7 +731,9 @@ export default function EnvironmentCatalogueView({
         canEdit={canEdit}
         canPublish={canPublish}
         privateRegistryEnabled={privateRegistryEnabled}
+        communityHubEnabled={communityHubEnabled}
         onForked={handleEntryForked}
+        onModerated={handleEntryModerated}
         onViewOrganizationCatalogue={handleViewOrganizationCatalogue}
       />
 

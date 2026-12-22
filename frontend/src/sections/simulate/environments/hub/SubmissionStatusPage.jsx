@@ -1,4 +1,5 @@
 import PropTypes from "prop-types";
+import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   Alert,
@@ -6,6 +7,7 @@ import {
   Button,
   CircularProgress,
   IconButton,
+  Link,
   Stack,
   Typography,
 } from "@mui/material";
@@ -17,6 +19,11 @@ import MetricStrip from "src/components/metric-strip";
 import PageHeader from "src/components/page-header";
 import Section from "src/components/section";
 import StatusBadge from "src/components/status-badge";
+import {
+  ENV_HUB_ANSWER_EXPOSURE,
+  ENV_HUB_COMMUNITY_MODERATION_ACTION,
+  ENV_HUB_ENTRY_STATUS,
+} from "src/api/env-hub/moderation";
 import {
   ENV_HUB_CERTIFICATION_STATUS,
   ENV_HUB_CHECK_STATUS,
@@ -30,6 +37,8 @@ import {
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { paths } from "src/routes/paths";
 import CheckList from "./CheckList";
+import ModerateDialog from "./ModerateDialog";
+import ReviewPanel from "./ReviewPanel";
 
 const CERTIFICATION_STATUS_META = Object.freeze({
   [ENV_HUB_CERTIFICATION_STATUS.NONE]: Object.freeze({
@@ -69,6 +78,88 @@ const DIGEST_FIELDS = Object.freeze([
   { key: "suite_digest", label: "Suite digest" },
   { key: "public_suite_digest", label: "Public suite digest" },
 ]);
+
+const ANSWER_EXPOSURE_LABEL = Object.freeze({
+  [ENV_HUB_ANSWER_EXPOSURE.WITHHELD]:
+    "Held-out answers are only on the platform",
+  [ENV_HUB_ANSWER_EXPOSURE.PUBLIC_UPSTREAM]: "Answers are public upstream",
+});
+
+const ENTRY_STATUS_META = Object.freeze({
+  [ENV_HUB_ENTRY_STATUS.LISTED]: Object.freeze({
+    label: "Listed",
+    badgeStatus: "live",
+    role: "success",
+  }),
+  [ENV_HUB_ENTRY_STATUS.UNLISTED]: Object.freeze({
+    label: "Unlisted",
+    badgeStatus: "inactive",
+    role: "neutral",
+  }),
+  [ENV_HUB_ENTRY_STATUS.QUARANTINED]: Object.freeze({
+    label: "Quarantined",
+    badgeStatus: "held",
+    role: "warning",
+  }),
+  [ENV_HUB_ENTRY_STATUS.REMOVED]: Object.freeze({
+    label: "Removed",
+    badgeStatus: "blocked",
+    role: "danger",
+  }),
+});
+
+const DEFAULT_ENTRY_STATUS_META =
+  ENTRY_STATUS_META[ENV_HUB_ENTRY_STATUS.LISTED];
+
+function safeHttpsUrl(rawUrl) {
+  if (typeof rawUrl !== "string") return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" || !parsed.hostname) return null;
+    if (parsed.username || parsed.password) return null;
+    return trimmed;
+  } catch {
+    return null;
+  }
+}
+
+function MetadataRow({ label, children, testId = undefined }) {
+  return (
+    <Stack
+      direction={{ xs: "column", sm: "row" }}
+      spacing={{ xs: 0.25, sm: 2 }}
+      sx={{
+        py: 1,
+        borderTop: "1px solid",
+        borderColor: "divider",
+        "&:first-of-type": { borderTop: "none", pt: 0 },
+        "&:last-of-type": { pb: 0 },
+      }}
+    >
+      <Typography
+        sx={{
+          typography: "s3",
+          color: "text.secondary",
+          width: { sm: 160 },
+          flexShrink: 0,
+        }}
+      >
+        {label}
+      </Typography>
+      <Box data-testid={testId} sx={{ minWidth: 0, flex: 1 }}>
+        {children}
+      </Box>
+    </Stack>
+  );
+}
+
+MetadataRow.propTypes = {
+  label: PropTypes.string.isRequired,
+  children: PropTypes.node,
+  testId: PropTypes.string,
+};
 
 function summarizeCheckProgress(checks) {
   if (!checks.length) return UNMEASURED_SAMPLE_LABEL;
@@ -143,6 +234,7 @@ export default function SubmissionStatusPage({
     submissionId,
     { pollIntervalMs },
   );
+  const [moderateDialogAction, setModerateDialogAction] = useState(null);
 
   const navigateToCatalogue = () =>
     navigate(paths.dashboard.simulate.environments.templates);
@@ -256,6 +348,31 @@ export default function SubmissionStatusPage({
     ? data.stripped_files
     : [];
   const digests = data.digests || {};
+  const dataLicenses = Array.isArray(data.data_licenses)
+    ? data.data_licenses
+    : [];
+  const communityHubEnabled = data.features?.community_hub === true;
+  const canReview = communityHubEnabled && data.can_review === true;
+  const canModerate = communityHubEnabled && data.can_moderate === true;
+  const entryStatus = data.entry_status || ENV_HUB_ENTRY_STATUS.LISTED;
+  const entryStatusMeta =
+    ENTRY_STATUS_META[entryStatus] || DEFAULT_ENTRY_STATUS_META;
+  const isQuarantined = entryStatus === ENV_HUB_ENTRY_STATUS.QUARANTINED;
+  const isRemoved = entryStatus === ENV_HUB_ENTRY_STATUS.REMOVED;
+  const canQuarantine =
+    entryStatus === ENV_HUB_ENTRY_STATUS.LISTED ||
+    entryStatus === ENV_HUB_ENTRY_STATUS.UNLISTED;
+  const canRestore =
+    entryStatus === ENV_HUB_ENTRY_STATUS.QUARANTINED ||
+    entryStatus === ENV_HUB_ENTRY_STATUS.UNLISTED;
+  const canRemove =
+    entryStatus === ENV_HUB_ENTRY_STATUS.LISTED ||
+    entryStatus === ENV_HUB_ENTRY_STATUS.UNLISTED ||
+    entryStatus === ENV_HUB_ENTRY_STATUS.QUARANTINED;
+  const answerExposureText =
+    ANSWER_EXPOSURE_LABEL[data.answer_exposure] ||
+    data.answer_exposure ||
+    "Not declared";
 
   return (
     <Box
@@ -334,6 +451,34 @@ export default function SubmissionStatusPage({
           </Typography>
         )}
 
+        {(isQuarantined || isRemoved) && (
+          <Alert
+            severity={isRemoved ? "error" : "warning"}
+            data-testid="submission-moderation-notice"
+          >
+            <Stack spacing={0.5}>
+              <Typography sx={{ typography: "s1", fontWeight: 600 }}>
+                {isRemoved
+                  ? "This environment has been removed"
+                  : "This environment is quarantined"}
+              </Typography>
+              {data.moderation_category && (
+                <Typography
+                  data-testid="submission-moderation-category"
+                  sx={{ typography: "s3", overflowWrap: "anywhere" }}
+                >
+                  {`Category: ${data.moderation_category}`}
+                </Typography>
+              )}
+              <Typography sx={{ typography: "s3" }}>
+                {isRemoved
+                  ? "This entry is permanently removed from the Hub and its version digests are blocklisted."
+                  : "This entry is temporarily hidden from public listings and returns a 410 notice until restored."}
+              </Typography>
+            </Stack>
+          </Alert>
+        )}
+
         {hasFailure && (
           <Alert severity="error" data-testid="submission-failure-banner">
             <Stack spacing={0.5}>
@@ -401,6 +546,267 @@ export default function SubmissionStatusPage({
 
         <Section
           variant="panel"
+          title="Licences & attribution"
+          description="Declared package licence, upstream data licences, and held-out answer exposure."
+          data-testid="submission-licences-section"
+        >
+          <MetadataRow
+            label="Package licence"
+            testId="submission-license-spdx"
+          >
+            <Typography
+              sx={{
+                typography: data.license_spdx ? "s1" : "s3",
+                color: data.license_spdx ? "text.primary" : "text.tertiary",
+                overflowWrap: "anywhere",
+              }}
+            >
+              {data.license_spdx || "Not declared"}
+            </Typography>
+          </MetadataRow>
+
+          <MetadataRow
+            label="Licence notice"
+            testId="submission-license-notice"
+          >
+            <Typography
+              sx={{
+                typography: data.license_notice ? "s1" : "s3",
+                color: data.license_notice ? "text.primary" : "text.tertiary",
+                overflowWrap: "anywhere",
+              }}
+            >
+              {data.license_notice || "None declared"}
+            </Typography>
+          </MetadataRow>
+
+          <MetadataRow
+            label="Answer exposure"
+            testId="submission-answer-exposure"
+          >
+            <Typography
+              sx={{
+                typography: "s1",
+                color: "text.primary",
+                overflowWrap: "anywhere",
+              }}
+            >
+              {answerExposureText}
+            </Typography>
+          </MetadataRow>
+
+          <MetadataRow label="Data licences" testId="submission-data-licenses">
+            {dataLicenses.length === 0 ? (
+              <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+                None declared
+              </Typography>
+            ) : (
+              <Stack
+                component="ul"
+                spacing={1}
+                sx={{ listStyle: "none", m: 0, p: 0 }}
+              >
+                {dataLicenses.map((item, index) => {
+                  if (typeof item === "string") {
+                    return (
+                      <Box component="li" key={`data-licence-${index}`}>
+                        <Typography
+                          sx={{
+                            typography: "s1",
+                            color: "text.primary",
+                            overflowWrap: "anywhere",
+                          }}
+                        >
+                          {item}
+                        </Typography>
+                      </Box>
+                    );
+                  }
+                  const spdx =
+                    typeof item?.spdx === "string" ? item.spdx.trim() : "";
+                  const holder =
+                    typeof item?.holder === "string" ? item.holder.trim() : "";
+                  const attribution =
+                    typeof item?.attribution === "string"
+                      ? item.attribution.trim()
+                      : "";
+                  const rawSourceUrl =
+                    typeof item?.source_url === "string"
+                      ? item.source_url.trim()
+                      : "";
+                  const validSourceUrl = safeHttpsUrl(rawSourceUrl);
+                  const headline = [holder, spdx].filter(Boolean).join(" · ");
+
+                  return (
+                    <Box component="li" key={`data-licence-${index}`}>
+                      <Stack spacing={0.25}>
+                        {headline && (
+                          <Typography
+                            sx={{
+                              typography: "s1",
+                              fontWeight: 500,
+                              color: "text.primary",
+                              overflowWrap: "anywhere",
+                            }}
+                          >
+                            {headline}
+                          </Typography>
+                        )}
+                        {validSourceUrl ? (
+                          <Link
+                            href={validSourceUrl}
+                            target="_blank"
+                            rel="nofollow ugc noopener"
+                            underline="always"
+                            sx={{
+                              typography: "s3",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 0.5,
+                              width: "fit-content",
+                              maxWidth: "100%",
+                              overflowWrap: "anywhere",
+                            }}
+                          >
+                            {validSourceUrl}
+                            <Iconify
+                              icon="solar:arrow-right-up-linear"
+                              width={12}
+                            />
+                          </Link>
+                        ) : (
+                          rawSourceUrl && (
+                            <Typography
+                              sx={{
+                                typography: "s3",
+                                color: "text.secondary",
+                                overflowWrap: "anywhere",
+                              }}
+                            >
+                              {rawSourceUrl}
+                            </Typography>
+                          )
+                        )}
+                        {attribution && (
+                          <Typography
+                            sx={{
+                              typography: "s3",
+                              color: "text.secondary",
+                              overflowWrap: "anywhere",
+                            }}
+                          >
+                            {attribution}
+                          </Typography>
+                        )}
+                      </Stack>
+                    </Box>
+                  );
+                })}
+              </Stack>
+            )}
+          </MetadataRow>
+        </Section>
+
+        {canReview && (
+          <ReviewPanel
+            submission={data}
+            communityHubEnabled={communityHubEnabled}
+            canReview={canReview}
+          />
+        )}
+
+        {canModerate && (
+          <Section
+            variant="panel"
+            title="Entry moderation"
+            description="Quarantine, restore, or permanently remove this public environment. The category is shown publicly; the note never is."
+            data-testid="submission-moderation-section"
+            actions={
+              <StatusBadge
+                status={entryStatusMeta.badgeStatus}
+                role={entryStatusMeta.role}
+                label={entryStatusMeta.label}
+                variant="badge"
+                data-testid="submission-entry-status-badge"
+              />
+            }
+          >
+            {isRemoved ? (
+              <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+                This entry has been permanently removed and cannot be restored.
+              </Typography>
+            ) : (
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="center"
+                flexWrap="wrap"
+                useFlexGap
+              >
+                {canRestore && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="inherit"
+                    data-testid="submission-restore-button"
+                    startIcon={
+                      <Iconify icon="solar:restart-linear" width={15} />
+                    }
+                    onClick={() =>
+                      setModerateDialogAction(
+                        ENV_HUB_COMMUNITY_MODERATION_ACTION.RESTORE,
+                      )
+                    }
+                    sx={{ borderColor: "divider" }}
+                  >
+                    Restore
+                  </Button>
+                )}
+                {canQuarantine && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="inherit"
+                    data-testid="submission-quarantine-button"
+                    startIcon={
+                      <Iconify icon="solar:shield-warning-linear" width={15} />
+                    }
+                    onClick={() =>
+                      setModerateDialogAction(
+                        ENV_HUB_COMMUNITY_MODERATION_ACTION.QUARANTINE,
+                      )
+                    }
+                    sx={{ borderColor: "divider" }}
+                  >
+                    Quarantine
+                  </Button>
+                )}
+                {canRemove && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="inherit"
+                    data-testid="submission-remove-button"
+                    startIcon={
+                      <Iconify icon="solar:trash-bin-trash-linear" width={15} />
+                    }
+                    onClick={() =>
+                      setModerateDialogAction(
+                        ENV_HUB_COMMUNITY_MODERATION_ACTION.REMOVE,
+                      )
+                    }
+                    sx={{ borderColor: "divider" }}
+                  >
+                    Remove
+                  </Button>
+                )}
+              </Stack>
+            )}
+          </Section>
+        )}
+
+        <Section
+          variant="panel"
           title="Package digests"
           description="Content digests recorded for this submission and its sealed releases."
         >
@@ -413,6 +819,19 @@ export default function SubmissionStatusPage({
           ))}
         </Section>
       </Stack>
+
+      {canModerate && (
+        <ModerateDialog
+          open={Boolean(moderateDialogAction)}
+          onClose={() => setModerateDialogAction(null)}
+          handle={data.handle}
+          name={data.name}
+          entryRef={data.ref}
+          title={data.title}
+          entryStatus={entryStatus}
+          initialAction={moderateDialogAction || ""}
+        />
+      )}
     </Box>
   );
 }
