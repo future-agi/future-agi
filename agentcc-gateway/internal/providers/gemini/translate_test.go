@@ -1100,8 +1100,11 @@ func TestGeminiPart_MarshalRejectsEmptyPart(t *testing.T) {
 }
 
 func holdsFunctionResponse(parts []json.RawMessage) bool {
-	return slices.ContainsFunc(parts, func(part json.RawMessage) bool {
-		return strings.Contains(string(part), `"functionResponse"`)
+	return slices.ContainsFunc(parts, func(raw json.RawMessage) bool {
+		var part struct {
+			FunctionResponse json.RawMessage `json:"functionResponse"`
+		}
+		return json.Unmarshal(raw, &part) == nil && part.FunctionResponse != nil
 	})
 }
 
@@ -1433,6 +1436,11 @@ func TestTranslateRequest_FunctionResponseTurnTakesNoText(t *testing.T) {
 			name:     "user message after a tool result",
 			messages: []models.Message{ask, call("a"), result("a"), text("user", "next")},
 			want:     []string{"user: ask", "model: Looking it up. fc:a", "user: fr:a", "user: next"},
+		},
+		{
+			name:     "user message that is the name of the part kind",
+			messages: []models.Message{ask, call("a"), result("a"), text("user", "functionResponse")},
+			want:     []string{"user: ask", "model: Looking it up. fc:a", "user: fr:a", "user: functionResponse"},
 		},
 		{
 			name:     "user message after parallel tool results",
