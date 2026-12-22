@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import importlib.abc
+import importlib.machinery
 import sys
 import uuid
 from pathlib import Path
@@ -278,6 +280,57 @@ class TestTheHelper:
         assert [e["event"] for e in logs] == ["usage_check_skipped_no_ee"]
         assert logs[0]["organization_id"] == "org-1"
 
+    @pytest.mark.parametrize(
+        "module", ["ee.usage.schemas.event_types", "ee.usage.services.metering"]
+    )
+    def test_an_enterprise_module_that_is_not_there_has_no_limit_to_check(
+        self, monkeypatch, module
+    ):
+        monkeypatch.setitem(sys.modules, module, None)
+
+        decision = usage_precheck.check_synthetic_data_usage("a", "org-1")
+
+        assert decision.allowed
+
+    def test_a_broken_import_inside_the_enterprise_code_does_not_read_as_no_ee(
+        self, monkeypatch
+    ):
+        """The enterprise module is there, but a dependency of it cannot be found."""
+
+        class BrokenLoader(importlib.abc.Loader):
+            def create_module(self, spec):
+                return None
+
+            def exec_module(self, module):
+                raise ModuleNotFoundError(
+                    "No module named 'a_dependency'", name="a_dependency"
+                )
+
+        class Finder(importlib.abc.MetaPathFinder):
+            def find_spec(self, name, path, target=None):
+                if name == "ee.usage.services.metering":
+                    return importlib.machinery.ModuleSpec(name, BrokenLoader())
+                return None
+
+        for parent in ("ee", "ee.usage", "ee.usage.services"):
+            package = ModuleType(parent)
+            package.__path__ = []
+            monkeypatch.setitem(sys.modules, parent, package)
+        monkeypatch.delitem(sys.modules, "ee.usage.services.metering", raising=False)
+        monkeypatch.setitem(
+            sys.modules,
+            "ee.usage.schemas.event_types",
+            SimpleNamespace(
+                BillingEventType=SimpleNamespace(SYNTHETIC_DATA_GENERATION="x")
+            ),
+        )
+        monkeypatch.setattr(sys, "meta_path", [Finder(), *sys.meta_path])
+
+        with pytest.raises(ModuleNotFoundError) as raised:
+            usage_precheck.check_synthetic_data_usage("a", "org-1")
+
+        assert raised.value.name == "a_dependency"
+
     def test_the_organization_is_logged_as_a_string(self, monkeypatch):
         seen = []
         _install_usage_modules(
@@ -289,7 +342,7 @@ class TestTheHelper:
 
         assert seen == [str(org)]
 
-    def test_new_sites_observe_until_the_setting_is_turned_on(self, settings):
+    def test_the_enforce_setting_is_off_by_default_and_turns_on(self, settings):
         settings.SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES = False
         assert usage_precheck.observe_new_sites() is True
         settings.SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES = True
@@ -460,7 +513,7 @@ class TestTheAsyncActivities:
             )
         ) == {StatusType.FAILED.value}
 
-    def test_observing_leaves_the_new_columns_and_cells_to_the_task(
+    def test_a_logged_refusal_leaves_the_new_columns_and_cells_to_the_task(
         self, monkeypatch, settings, half_made_columns
     ):
         settings.SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES = False
@@ -570,7 +623,7 @@ class TestTheAsyncActivities:
         assert seen == [str(organization.id)]
         task.assert_not_called()
 
-    def test_adding_columns_over_the_limit_only_logs_while_observing(
+    def test_adding_columns_over_the_limit_is_logged_when_the_setting_is_off(
         self, monkeypatch, settings, organization, add_columns_input
     ):
         settings.SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES = False
@@ -761,6 +814,37 @@ class TestTheAsyncActivities:
                 activities.prepare_scenario_activity,
                 PrepareScenarioInput(scenario_id=str(scenario.id), validated_data={}),
             )
+
+    def test_an_outage_after_setup_comes_back_failed_and_is_not_retried(
+        self, monkeypatch, scenario
+    ):
+        """Setup has generated the graph by then, so a retry would generate it again."""
+        _install_usage_modules(monkeypatch, lambda *_: _allow())
+        setups = []
+
+        def setup(scenario_id, validated_data):
+            setups.append(scenario_id)
+            return {"status": "COMPLETED", "graph_id": "graph-1"}
+
+        def intents(*args, **kwargs):
+            raise UsageCheckUnavailable("redis is down")
+
+        monkeypatch.setattr(activities, "_setup_graph_scenario_sync", setup)
+        monkeypatch.setattr(activities, "_extract_intents_sync", intents)
+        monkeypatch.setattr(
+            activities,
+            "_get_branches_sync",
+            lambda *a, **k: {"status": "COMPLETED", "branches": []},
+        )
+
+        result = _run_activity(
+            activities.prepare_scenario_activity,
+            PrepareScenarioInput(scenario_id=str(scenario.id), validated_data={}),
+        )
+
+        assert result.status == "FAILED"
+        assert "redis is down" in result.error
+        assert setups == [str(scenario.id)]
 
     def test_preparing_a_scenario_over_the_limit_still_comes_back_failed(
         self, monkeypatch, scenario
@@ -965,7 +1049,7 @@ class TestTheActivitiesFile:
             caught[frozenset(names)] = handler
 
         assert set(caught) == {
-            frozenset({"ImportError"}),
+            frozenset({"ModuleNotFoundError"}),
             frozenset({"_STORE_OUTAGES"}),
         }
         outage_handler = caught[frozenset({"_STORE_OUTAGES"})]
@@ -999,7 +1083,6 @@ class TestTheActivitiesFile:
             "generate_cases_for_intent_activity",
             "prepare_scenario_activity",
             "_generate_cases_for_intent_sync",
-            "_prepare_scenario_sync",
         ],
     )
     def test_the_sites_that_are_retried_let_an_unavailable_check_leave(self, name):
