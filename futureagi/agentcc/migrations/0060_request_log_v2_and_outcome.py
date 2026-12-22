@@ -22,7 +22,7 @@ UPDATE_SCOPE = ("postgres:agentcc_request_log",)
 class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0052_service_grants_and_orgapikey_scope"),
-        ("prism", "0057_agentccapikey_version_guard"),
+        ("prism", "0058_agentccwebhook_budget_event_keys"),
     ]
 
     operations = [
