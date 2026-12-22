@@ -64,9 +64,9 @@ func (p *Pricer) TokenCost(
 
 // OpenRouterTokenCost is TokenCost for a span that came through OpenRouter,
 // whose model is an OpenRouter slug ("anthropic/claude-haiku-4.5"). After the
-// org's own price and the exact table key miss, OpenRouter's rate for the
-// slug (the table's "openrouter/<slug>" entry) is tried before direct-provider
-// fallbacks.
+// org's own price misses, OpenRouter's rate for the slug (the table's
+// "openrouter/<slug>" entry) is tried before direct table keys and
+// direct-provider fallbacks.
 func (p *Pricer) OpenRouterTokenCost(
 	ctx context.Context, orgID, model string, promptTokens, completionTokens int32, projectID string,
 ) (float64, bool) {
