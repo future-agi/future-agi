@@ -41,26 +41,20 @@ const BillingCreditsPanel = isGatewayControlHidden("managedCredits")
 // listable, switchable and deletable.
 const EmailAlertsCard = lazy(() => import("./EmailAlertsCard"));
 
+// The live check's answer only: the provider count and the check time
+// already show in the Providers and Last health check rows.
 function HealthLine({ health }) {
   if (!health) return null;
-  const when = <EventTime value={health.at} />;
   if (health.ok) {
-    const count = health.result?.provider_count;
     return (
       <Typography typography="s2" color="text.secondary">
         {`Gateway answered: ${health.result?.status || "healthy"}`}
-        {Number.isFinite(count)
-          ? ` · ${count} provider${count === 1 ? "" : "s"} configured`
-          : ""}
-        {" · checked at "}
-        {when}
       </Typography>
     );
   }
   return (
     <Typography typography="s2" color="error.main">
-      {`${health.denied ? "Health check not authorized" : "Gateway did not answer"} · ${health.denied ? "attempted" : "checked"} at `}
-      {when}
+      {health.denied ? "Health check not authorized" : "Gateway did not answer"}
     </Typography>
   );
 }

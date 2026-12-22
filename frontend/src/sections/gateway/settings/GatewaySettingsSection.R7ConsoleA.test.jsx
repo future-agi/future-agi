@@ -201,9 +201,7 @@ describe("Settings tells the truth (NG-30)", () => {
     expect(
       screen.queryByText("This gateway did not report its batch settings."),
     ).not.toBeInTheDocument();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Try batch settings again" }),
-    );
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(mockRefetchConfig).toHaveBeenCalledTimes(1);
   });
 

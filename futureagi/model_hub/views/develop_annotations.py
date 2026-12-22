@@ -1298,7 +1298,13 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                     dataset=annotation.dataset, row_id=row_id, column_id=column_id
                 )
                 cell.value = value
-                cell.save()
+                if not created and column.source == SourceChoices.RUN_PROMPT.value:
+                    # A run-prompt cell is priced at the rates in force at its
+                    # updated_at, the time of its last run: an edit of its
+                    # text is not a run, so it keeps that time.
+                    cell.save(update_fields=["value"])
+                else:
+                    cell.save()
 
             return self._gm.success_response({"message": "Cells updated successfully"})
 

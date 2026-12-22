@@ -26,7 +26,7 @@ export default function CopyReferenceButton({
   return (
     <Button
       size="small"
-      variant="text"
+      variant="outlined"
       onClick={copy}
       aria-label={label}
       {...rest}

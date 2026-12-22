@@ -1,14 +1,9 @@
 /* eslint-disable react/prop-types */
 import Section from "src/components/section";
 import React from "react";
-import {
-  Stack,
-  Typography,
-  Button,
-  Chip,
-  Alert,
-  Link,
-} from "@mui/material";
+import { Box, Stack, Typography, Button, Chip, Alert } from "@mui/material";
+import { visuallyHidden } from "@mui/utils";
+import ContentSkeleton from "src/components/content-skeleton";
 import EmptyState from "src/components/empty-state";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import Iconify from "src/components/iconify";
@@ -63,11 +58,7 @@ const ProviderConfigTab = ({
         useFlexGap
         gap={1}
       >
-        <Typography
-          variant="subtitle1"
-          component="h3"
-          sx={{ fontSize: 13, fontWeight: 600 }}
-        >
+        <Typography typography="m3" component="h3">
           Providers
         </Typography>
         <Button
@@ -81,20 +72,12 @@ const ProviderConfigTab = ({
         </Button>
       </Stack>
 
-      <Alert severity="info" variant="outlined" sx={{ py: 0.5 }}>
-        This list is read-only. To change a provider&apos;s key, base URL or
-        models, open{" "}
-        <Link component={RouterLink} href={paths.dashboard.gateway.providers}>
-          Providers
-        </Link>{" "}
-        and use the provider&apos;s Edit button.
-      </Alert>
-
       {readFailed && (
         <Alert
           severity="warning"
           action={
-            <Button variant="outlined"
+            <Button
+              variant="outlined"
               size="small"
               onClick={() => refetch()}
               disabled={isFetching || !gatewayId}
@@ -109,9 +92,12 @@ const ProviderConfigTab = ({
         </Alert>
       )}
       {(loading || isFetching) && (
-        <Typography role="status" variant="body2" color="text.secondary">
-          {hasData ? "Refreshing providers…" : "Loading providers…"}
-        </Typography>
+        <Box role="status">
+          <Box component="span" sx={visuallyHidden}>
+            {hasData ? "Refreshing providers…" : "Loading providers…"}
+          </Box>
+          {!hasData && <ContentSkeleton rows={3} role="presentation" />}
+        </Box>
       )}
 
       {configuredProviders.length === 0 &&
@@ -125,8 +111,7 @@ const ProviderConfigTab = ({
             description="Add a provider on the Providers page."
             action={
               <Button
-                variant="contained"
-                color="primary"
+                variant="outlined"
                 size="small"
                 component={RouterLink}
                 href={paths.dashboard.gateway.providers}
@@ -138,69 +123,94 @@ const ProviderConfigTab = ({
           />
         </Section>
       ) : (
-        configuredProviders.map((p) => {
-          const name = p.name || p.provider_id || p.providerId || "unknown";
-          const models = Array.isArray(p.models) ? p.models : [];
-          // The org's own health, read as the Providers page reads it
-          // (provider-rows.js): a provider the config push leaves out reads
-          // Not pushed, and one with fewer than 5 requests in 24 h reads Too
-          // few requests, never Healthy.
-          const statusInfo =
-            PROVIDER_STATUS[providerStatusKey(p)] || PROVIDER_STATUS.unknown;
-          const status = statusInfo.label;
-          const statusRole = STATUS_ROLE[statusInfo.tone] || "neutral";
+        configuredProviders.length > 0 && (
+          <Box
+            sx={{
+              border: 1,
+              borderColor: "divider",
+              borderRadius: 1,
+              overflow: "hidden",
+            }}
+          >
+            {configuredProviders.map((p) => {
+              const name = p.name || p.provider_id || p.providerId || "unknown";
+              const models = Array.isArray(p.models) ? p.models : [];
+              // The org's own health, read as the Providers page reads it
+              // (provider-rows.js): a provider the config push leaves out reads
+              // Not pushed, and one with fewer than 5 requests in 24 h reads Too
+              // few requests, never Healthy.
+              const statusInfo =
+                PROVIDER_STATUS[providerStatusKey(p)] ||
+                PROVIDER_STATUS.unknown;
+              const status = statusInfo.label;
+              const statusRole = STATUS_ROLE[statusInfo.tone] || "neutral";
 
-          return (
-            <Section key={name} variant="panel" className="MuiCard-root">
-              <Stack
-                direction="row"
-                justifyContent="space-between"
-                alignItems="center"
-              >
-                <Stack direction="row" alignItems="center" spacing={1}>
-                  <Iconify
-                    icon="solar:server-bold-duotone"
-                    width={18}
-                    sx={{ color: "primary.main" }}
-                  />
-                  <Typography variant="subtitle2">{name}</Typography>
-                  <StatusBadge
-                    status={providerStatusKey(p)}
-                    label={status}
-                    role={statusRole}
-                    size="sm"
-                  />
-                </Stack>
-              </Stack>
-              {p.status_reason && (
-                <Typography
-                  variant="caption"
-                  color="text.secondary"
-                  component="div"
-                  sx={{ mt: 0.5, pl: 3.5 }}
+              return (
+                <Box
+                  key={name}
+                  data-testid="provider-row"
+                  sx={{
+                    px: 1.5,
+                    py: 1,
+                    "&:not(:last-of-type)": {
+                      borderBottom: 1,
+                      borderColor: "divider",
+                    },
+                  }}
                 >
-                  {p.status_reason}
-                </Typography>
-              )}
-              {models.length > 0 && (
-                <Stack
-                  direction="row"
-                  spacing={0.5}
-                  sx={{ mt: 1, pl: 3.5, flexWrap: "wrap", gap: 0.5 }}
-                >
-                  {models.map((m) => (
-                    <Chip
-                      key={m}
-                      label={m}
-                      size="small"
-                      variant="outlined"
-                    />
-                  ))}
-                </Stack>
-              )}
-            </Section>
-          );
-        })
+                  <Stack
+                    direction="row"
+                    justifyContent="space-between"
+                    alignItems="center"
+                  >
+                    <Stack direction="row" alignItems="center" spacing={1}>
+                      <Iconify
+                        icon="solar:server-bold-duotone"
+                        width={18}
+                        sx={{ color: "text.secondary" }}
+                      />
+                      <Typography typography="s1" fontWeight={500}>
+                        {name}
+                      </Typography>
+                      <StatusBadge
+                        status={providerStatusKey(p)}
+                        label={status}
+                        role={statusRole}
+                        size="sm"
+                      />
+                    </Stack>
+                  </Stack>
+                  {p.status_reason && (
+                    <Typography
+                      typography="s3"
+                      color="text.secondary"
+                      component="div"
+                      sx={{ mt: 0.5, pl: 3.5 }}
+                    >
+                      {p.status_reason}
+                    </Typography>
+                  )}
+                  {models.length > 0 && (
+                    <Stack
+                      direction="row"
+                      spacing={0.5}
+                      sx={{ mt: 1, pl: 3.5, flexWrap: "wrap", gap: 0.5 }}
+                    >
+                      {models.map((m) => (
+                        <Chip
+                          key={m}
+                          label={m}
+                          size="small"
+                          variant="outlined"
+                        />
+                      ))}
+                    </Stack>
+                  )}
+                </Box>
+              );
+            })}
+          </Box>
+        )
       )}
     </Stack>
   );

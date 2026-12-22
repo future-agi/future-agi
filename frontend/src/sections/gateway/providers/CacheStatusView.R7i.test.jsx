@@ -64,9 +64,7 @@ describe("Providers > Cache card (NG-15)", () => {
     );
     expect(valueOf("Semantic cache")).toBe("Off");
     expect(
-      screen.getByText(
-        /Enabled, default TTL, and semantic cache settings apply only where this gateway runs its cache\./,
-      ),
+      screen.getByText("No response was served from cache in the last 7 days."),
     ).toBeInTheDocument();
   });
 
