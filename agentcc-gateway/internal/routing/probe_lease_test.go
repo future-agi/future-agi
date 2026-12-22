@@ -357,6 +357,19 @@ func TestProbeLateFailureAfterReadmission(t *testing.T) {
 	}
 }
 
+// A skipped hop was never sent: the 503 it carries came from the provider
+// before it.
+func TestProbeSkippedHopIsNotTheProvidersFailure(t *testing.T) {
+	cb := NewCircuitBreaker("p", probeLeaseConfig(1), nil)
+	tripProbeCircuit(t, cb)
+	before := models.ErrServiceUnavailable("another provider's error")
+	mustAcquireProbe(t, cb).Complete(context.Background(), SkipHop(before, models.ReasonSkippedBudget))
+	if cb.State() != StateHalfOpen {
+		t.Fatal("a hop that was not sent changed the provider's health")
+	}
+	mustAcquireProbe(t, cb) // the slot was given back
+}
+
 func TestProbeDispatchRejectionIsNotAnUpstream503(t *testing.T) {
 	api := models.ErrServiceUnavailable("synthetic local inspection refusal")
 	rejected := RejectDispatch(api)

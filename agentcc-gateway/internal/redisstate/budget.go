@@ -486,6 +486,16 @@ end
 ` + budgetHoldSweepLua + `
 local spent = tonumber(redis.call('HGET', key, 'total') or '0')
 local held_total = tonumber(redis.call('HGET', held_key, 'total') or '0')
+-- What the id holds already is replaced: it does not count against its own
+-- request, and it stays as it is when the new amount is refused.
+local own = redis.call('HGET', holds_key, hold_id)
+local own_amt, own_field = 0, ''
+if own then
+    local sep = string.find(own, '|', 1, true)
+    own_amt = tonumber(sep and string.sub(own, 1, sep - 1) or own) or 0
+    own_field = sep and string.sub(own, sep + 1) or ''
+end
+held_total = math.max(held_total - own_amt, 0)
 -- admit_lone: with nothing else held, a call passes while the limit is not
 -- spent, even when its amount is more than what is left.
 local function refused(cap, used, held)
@@ -500,8 +510,18 @@ end
 if model_field ~= '' and model_limit > 0 then
     local model_spent = tonumber(redis.call('HGET', key, model_field) or '0')
     local model_held = tonumber(redis.call('HGET', held_key, model_field) or '0')
+    if own_field == model_field then
+        model_held = math.max(model_held - own_amt, 0)
+    end
     if refused(model_limit, model_spent, model_held) then
         return -2
+    end
+end
+if own_amt > 0 then
+    redis.call('HSET', held_key, 'total', held_total)
+    if own_field ~= '' then
+        local own_held = tonumber(redis.call('HGET', held_key, own_field) or '0')
+        redis.call('HSET', held_key, own_field, math.max(own_held - own_amt, 0))
     end
 end
 redis.call('HSET', holds_key, hold_id, tostring(amount) .. '|' .. model_field)
@@ -557,7 +577,8 @@ func (s *BudgetStore) holdKeys(org, level, key, period string) (budgetKey, holds
 // ReserveHold atomically checks recorded spend + active cross-replica holds +
 // amount against limit and modelLimit, and records a bounded-TTL hold in Redis.
 // admitLone lets a call through while nothing else is held and the limit is
-// not spent, though amount is more than what is left.
+// not spent, though amount is more than what is left. A hold already placed
+// under holdID is replaced, and kept when the new one is refused.
 func (s *BudgetStore) ReserveHold(org, level, key, period, model, holdID string, amount, limit, modelLimit float64, ttl time.Duration, admitLone bool) (float64, bool, bool) {
 	if s.client == nil || !s.client.Available() || holdID == "" || amount <= 0 || math.IsNaN(amount) || math.IsInf(amount, 0) || limit < 0 || modelLimit < 0 || math.IsNaN(limit) || math.IsNaN(modelLimit) {
 		return -1, false, false

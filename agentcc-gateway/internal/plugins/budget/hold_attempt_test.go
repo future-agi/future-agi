@@ -1,0 +1,308 @@
+package budget
+
+import (
+	"context"
+	"math"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
+)
+
+// priceList estimates a call at its model's price; a model not listed has none.
+func priceList(prices map[string]float64) Estimator {
+	return func(_ context.Context, rc *models.RequestContext, a Attempt) CallEstimate {
+		model := a.Model
+		if model == "" {
+			model = rc.Model
+		}
+		usd, ok := prices[model]
+		if !ok {
+			return CallEstimate{State: Unpriced, Model: model}
+		}
+		return CallEstimate{State: Estimated, USD: usd, Model: model}
+	}
+}
+
+// onEachLedger runs a test on a replica that keeps its holds in memory and on
+// one that shares them in Redis.
+func onEachLedger(t *testing.T, run func(t *testing.T, build func(*tenant.BudgetsConfig, Estimator) *Plugin)) {
+	build := func(cfg *tenant.BudgetsConfig, estimate Estimator) *Plugin {
+		p := New(nil, testPricing(), false, testTenantStore(holdRulesOrg, cfg))
+		p.SetAdmissionEstimator(estimate)
+		return p
+	}
+	t.Run("memory", func(t *testing.T) { run(t, build) })
+	t.Run("redis", func(t *testing.T) {
+		client := crossReplicaRedisClient(t)
+		run(t, func(cfg *tenant.BudgetsConfig, estimate Estimator) *Plugin {
+			p := build(cfg, estimate)
+			p.SetRedisBudget(redisstate.NewBudgetStore(client, crossReplicaPrefix(t, client)))
+			return p
+		})
+	})
+}
+
+// moveTo sends rc's next attempt to model on another provider, booked under
+// that model as a fallback hop is.
+func moveTo(p *Plugin, rc *models.RequestContext, model string) *models.APIError {
+	rc.RoutedModel = model
+	return p.HoldAttempt(context.Background(), rc, models.AttemptModelFallback, "other", model)
+}
+
+func wantHeld(t *testing.T, p *Plugin, total float64, perModel map[string]float64) {
+	t.Helper()
+	held, byModel := p.getOrgHierarchy(holdRulesOrg).getOrCreateCounter("key", holdRulesKey).currentHeld("daily", p.clock())
+	if math.Abs(held-total) > 1e-9 {
+		t.Errorf("held $%v, want $%v", held, total)
+	}
+	for model, want := range perModel {
+		if math.Abs(byModel[model]-want) > 1e-9 {
+			t.Errorf("held $%v for %s, want $%v", byModel[model], model, want)
+		}
+	}
+}
+
+// A fallback to a dearer model waits for room as a new call does, and a call
+// refused there keeps what it held.
+func TestHoldAttemptRaisesTheHoldForADearerModel(t *testing.T) {
+	onEachLedger(t, func(t *testing.T, build func(*tenant.BudgetsConfig, Estimator) *Plugin) {
+		p := build(keyBudget(&tenant.BudgetLevelConfig{Limit: 1}), priceList(map[string]float64{"cheap": 0.1, "dear": 0.6}))
+		first, second := admit(t, p, holdRulesRC("cheap")), admit(t, p, holdRulesRC("cheap"))
+		if err := moveTo(p, first, "dear"); err != nil {
+			t.Fatalf("the first move was refused: %s", err.Message)
+		}
+		wantHeld(t, p, 0.7, nil)
+		err := moveTo(p, second, "dear")
+		if err == nil {
+			t.Fatal("0.6 + 0.6 fitted a $1 limit")
+		}
+		wantRetry(t, err)
+		wantHeld(t, p, 0.7, nil)
+
+		settle(p, first, "0.2")
+		if err := moveTo(p, second, "dear"); err != nil {
+			t.Fatalf("refused with the first call ended: %s", err.Message)
+		}
+		wantHeld(t, p, 0.6, nil)
+		second.RunFinalizers()
+		wantHeld(t, p, 0, nil)
+		// Nothing is left behind in the shared ledger either: $0.2 spent.
+		admit(t, p, holdRulesRC("dear")).RunFinalizers()
+		for range 8 {
+			admit(t, p, holdRulesRC("cheap"))
+		}
+		wantRetry(t, refuse(t, p, holdRulesRC("cheap")))
+	})
+}
+
+// A lone call is let past what is left, as at admission.
+func TestHoldAttemptLetsALoneCallPass(t *testing.T) {
+	onEachLedger(t, func(t *testing.T, build func(*tenant.BudgetsConfig, Estimator) *Plugin) {
+		p := build(keyBudget(&tenant.BudgetLevelConfig{Limit: 1}), priceList(map[string]float64{"cheap": 0.1, "dear": 5}))
+		rc := admit(t, p, holdRulesRC("cheap"))
+		if err := moveTo(p, rc, "dear"); err != nil {
+			t.Fatalf("refused with nothing else held: %s", err.Message)
+		}
+	})
+}
+
+func TestHoldAttemptOfARetryOrACheaperModelChangesNothing(t *testing.T) {
+	onEachLedger(t, func(t *testing.T, build func(*tenant.BudgetsConfig, Estimator) *Plugin) {
+		var estimates atomic.Int64
+		prices := priceList(map[string]float64{"cheap": 0.1, "dear": 0.6})
+		p := build(keyBudget(&tenant.BudgetLevelConfig{Limit: 1}), func(ctx context.Context, rc *models.RequestContext, a Attempt) CallEstimate {
+			estimates.Add(1)
+			return prices(ctx, rc, a)
+		})
+		rc := admit(t, p, holdRulesRC("dear"))
+		for _, kind := range []models.AttemptKind{models.AttemptPrimary, models.AttemptRetry, models.AttemptRetry} {
+			if err := p.HoldAttempt(context.Background(), rc, kind, rc.Provider, "dear"); err != nil {
+				t.Fatalf("%s refused: %s", kind, err.Message)
+			}
+		}
+		if n := estimates.Load(); n != 1 {
+			t.Errorf("the request was read %d times for one target, want once", n)
+		}
+		wantHeld(t, p, 0.6, nil)
+		if err := moveTo(p, rc, "cheap"); err != nil {
+			t.Fatalf("a cheaper model was refused: %s", err.Message)
+		}
+		wantHeld(t, p, 0.6, nil)
+	})
+}
+
+// The hold counts for the model the spend is booked under, at a level with a
+// limit for each and at one that limits only the model fallen back to.
+func TestHoldAttemptMovesThePerModelHold(t *testing.T) {
+	onEachLedger(t, func(t *testing.T, build func(*tenant.BudgetsConfig, Estimator) *Plugin) {
+		prices := priceList(map[string]float64{"a": 0.6, "b": 0.6})
+		t.Run("a limit on each", func(t *testing.T) {
+			p := build(keyBudget(&tenant.BudgetLevelConfig{PerModel: map[string]float64{"a": 1, "b": 1}}), prices)
+			rc := admit(t, p, holdRulesRC("a"))
+			wantHeld(t, p, 0.6, map[string]float64{"a": 0.6, "b": 0})
+			if err := moveTo(p, rc, "b"); err != nil {
+				t.Fatalf("refused: %s", err.Message)
+			}
+			wantHeld(t, p, 0.6, map[string]float64{"a": 0, "b": 0.6})
+			admit(t, p, holdRulesRC("a")) // a has room again
+			wantRetry(t, refuse(t, p, holdRulesRC("b")))
+		})
+		t.Run("a limit on the fallback only", func(t *testing.T) {
+			p := build(keyBudget(&tenant.BudgetLevelConfig{PerModel: map[string]float64{"b": 1}}), prices)
+			first, second := admit(t, p, holdRulesRC("a")), admit(t, p, holdRulesRC("a"))
+			if err := moveTo(p, first, "b"); err != nil {
+				t.Fatalf("refused: %s", err.Message)
+			}
+			if err := moveTo(p, second, "b"); err == nil {
+				t.Error("0.6 + 0.6 fitted a $1 limit on b")
+			}
+			wantHeld(t, p, 0.6, map[string]float64{"b": 0.6})
+		})
+	})
+}
+
+// The same model on a dearer provider is judged at the model's own limit
+// without what the call holds there already.
+func TestHoldAttemptOfTheSameModelOnADearerProvider(t *testing.T) {
+	onEachLedger(t, func(t *testing.T, build func(*tenant.BudgetsConfig, Estimator) *Plugin) {
+		p := build(keyBudget(&tenant.BudgetLevelConfig{PerModel: map[string]float64{"m": 1}}), func(_ context.Context, rc *models.RequestContext, a Attempt) CallEstimate {
+			return CallEstimate{State: Estimated, Model: "m", USD: map[string]float64{"acme": 0.3, "dear": 0.7}[a.Provider]}
+		})
+		first, second := admit(t, p, holdRulesRC("m")), admit(t, p, holdRulesRC("m"))
+		move := func(rc *models.RequestContext) *models.APIError {
+			return p.HoldAttempt(context.Background(), rc, models.AttemptFailover, "dear", "m")
+		}
+		if err := move(first); err != nil { // 0.3 + 0.7
+			t.Fatalf("refused with $0.70 left beside the other call: %s", err.Message)
+		}
+		wantHeld(t, p, 1, map[string]float64{"m": 1})
+		if err := move(second); err == nil {
+			t.Error("0.7 + 0.7 fitted a $1 limit on the model")
+		}
+	})
+}
+
+// Calls to a model with no price hold nothing, so all are admitted; those that
+// fall back to a model with one are held at it, at once.
+func TestHoldAttemptOfCallsAdmittedWithNoPrice(t *testing.T) {
+	onEachLedger(t, func(t *testing.T, build func(*tenant.BudgetsConfig, Estimator) *Plugin) {
+		p := build(keyBudget(&tenant.BudgetLevelConfig{Limit: 1}), priceList(map[string]float64{"priced": 0.25}))
+		calls := make([]*models.RequestContext, 50)
+		var wg sync.WaitGroup
+		for i := range calls {
+			calls[i] = holdRulesRC("in-house")
+			wg.Go(func() {
+				if res := p.ProcessRequest(context.Background(), calls[i]); res.Error != nil {
+					t.Errorf("call %d refused: %s", i, res.Error.Message)
+				}
+			})
+		}
+		wg.Wait()
+		wantHeld(t, p, 0, nil)
+
+		var moved atomic.Int64
+		for _, rc := range calls {
+			wg.Go(func() {
+				if moveTo(p, rc, "priced") == nil {
+					moved.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+		if n := moved.Load(); n != 4 {
+			t.Errorf("%d calls of $0.25 were sent to the fallback on a $1 limit, want 4", n)
+		}
+		for _, rc := range calls {
+			rc.RunFinalizers()
+		}
+		wantHeld(t, p, 0, nil)
+	})
+}
+
+// Replicas that share a ledger share the room for their fallbacks.
+func TestHoldAttemptAcrossReplicas(t *testing.T) {
+	replicas := sharedReplicas(t, 3, &tenant.BudgetLevelConfig{Limit: 1}, priceList(map[string]float64{"cheap": 0.01, "dear": 0.25}))
+	calls := sharedBurst(t, replicas, 30, "cheap")
+	if len(calls) != 30 {
+		t.Fatalf("admitted %d of 30 cheap calls", len(calls))
+	}
+	var moved atomic.Int64
+	var wg sync.WaitGroup
+	for i, rc := range calls {
+		// A call is held by the replica that admitted it.
+		for _, p := range replicas {
+			if _, ok := p.orgHolds.Load(rc); ok {
+				wg.Go(func() {
+					if moveTo(p, calls[i], "dear") == nil {
+						moved.Add(1)
+					}
+				})
+			}
+		}
+	}
+	wg.Wait()
+	// n moved and 30-n still at $0.01: n*0.25 + (30-n)*0.01 <= 1.
+	if n := moved.Load(); n != 2 {
+		t.Errorf("%d calls moved to the dearer model, want 2", n)
+	}
+}
+
+// When a later level has no room, the levels already raised go back.
+func TestHoldAttemptRefusedAtOneLevelChangesNone(t *testing.T) {
+	onEachLedger(t, func(t *testing.T, build func(*tenant.BudgetsConfig, Estimator) *Plugin) {
+		cfg := keyBudget(&tenant.BudgetLevelConfig{Limit: 1})
+		cfg.OrgLimit, cfg.HardLimit = 10, true
+		p := build(cfg, priceList(map[string]float64{"cheap": 0.3, "dear": 0.8}))
+		first, second := admit(t, p, holdRulesRC("cheap")), admit(t, p, holdRulesRC("cheap"))
+		if err := moveTo(p, first, "dear"); err == nil {
+			t.Fatal("0.8 + 0.3 fitted the key's $1 limit")
+		}
+		wantHeld(t, p, 0.6, nil)
+		org := p.getOrgHierarchy(holdRulesOrg).getOrCreateCounter("org", "")
+		if held, _ := org.currentHeld("daily", p.clock()); math.Abs(held-0.6) > 1e-9 {
+			t.Errorf("the org level holds $%v, want $0.6", held)
+		}
+		second.RunFinalizers()
+		if err := moveTo(p, first, "dear"); err != nil {
+			t.Errorf("refused with room at each level: %s", err.Message)
+		}
+	})
+}
+
+// Under strict admission a move is held to what it may cost in full, and one
+// whose cost is not known is refused.
+func TestHoldAttemptUnderStrictAdmission(t *testing.T) {
+	onEachLedger(t, func(t *testing.T, build func(*tenant.BudgetsConfig, Estimator) *Plugin) {
+		cfg := keyBudget(&tenant.BudgetLevelConfig{Limit: 1})
+		cfg.AdmissionEstimate = true
+		p := build(cfg, priceList(map[string]float64{"cheap": 0.1, "dear": 5}))
+		rc := admit(t, p, holdRulesRC("cheap"))
+		if err := moveTo(p, rc, "dear"); err == nil {
+			t.Error("a $5 call was sent on a $1 limit")
+		}
+		if err := moveTo(p, rc, "in-house"); err == nil || err.Code != "budget_unenforceable" {
+			t.Errorf("a model with no price: %+v, want budget_unenforceable", err)
+		}
+		wantHeld(t, p, 0.1, nil)
+	})
+}
+
+// A call that ends while an attempt starts leaves no hold behind.
+func TestHoldAttemptAfterTheCallEnded(t *testing.T) {
+	onEachLedger(t, func(t *testing.T, build func(*tenant.BudgetsConfig, Estimator) *Plugin) {
+		p := build(keyBudget(&tenant.BudgetLevelConfig{Limit: 1}), priceList(map[string]float64{"cheap": 0.1, "dear": 0.6}))
+		for range 20 {
+			rc := admit(t, p, holdRulesRC("cheap"))
+			var wg sync.WaitGroup
+			wg.Go(func() { moveTo(p, rc, "dear") })
+			wg.Go(func() { p.releaseOrgHolds(rc) })
+			wg.Wait()
+			wantHeld(t, p, 0, nil)
+		}
+		admit(t, p, holdRulesRC("dear"))
+	})
+}

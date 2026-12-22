@@ -186,6 +186,7 @@ func (h *Handlers) attemptLimitError(w http.ResponseWriter, rc *models.RequestCo
 		w.Header().Set(headerDeadlineExceeded, "true")
 	}
 
+	err = budgetHopError(rc, err)
 	reason, prev, skipped := routing.SkippedHop(err)
 	switch {
 	case !skipped:

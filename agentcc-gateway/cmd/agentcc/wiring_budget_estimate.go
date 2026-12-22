@@ -36,7 +36,6 @@ func orgAdmissionEstimator(
 		// 0 sets no default for credit holds; here it would hold no output.
 		reserveDefaultOutput = config.DefaultReserveOutputTokens
 	}
-	unknown := budgetplugin.CallEstimate{State: budgetplugin.Unestimated}
 	return func(ctx context.Context, rc *models.RequestContext, a budgetplugin.Attempt) budgetplugin.CallEstimate {
 		if !charged(rc.EndpointType) {
 			return budgetplugin.CallEstimate{State: budgetplugin.Estimated}
@@ -46,22 +45,26 @@ func orgAdmissionEstimator(
 		if model == "" {
 			model = sentModel(rc, req)
 		}
+		// What each return says of the call's price and size, for model.
+		estimate := func(state budgetplugin.EstimateState, usd float64) budgetplugin.CallEstimate {
+			return budgetplugin.CallEstimate{State: state, USD: usd, Model: model}
+		}
 		managed := rc.Metadata["billing_mode"] == models.BillingModeManaged
 		lookup, bps := prices, markup
 		if !managed {
 			price := byokPrice(rc, a.Kind, a.Provider, model)
 			switch price.Basis {
 			case costplugin.NoPrice:
-				return budgetplugin.CallEstimate{State: budgetplugin.Unpriced}
+				return estimate(budgetplugin.Unpriced, 0)
 			case costplugin.WholeCall:
-				return budgetplugin.CallEstimate{State: budgetplugin.Estimated, USD: price.USD}
+				return estimate(budgetplugin.Estimated, price.USD)
 			case costplugin.AfterTheCall:
-				return unknown
+				return estimate(budgetplugin.Unestimated, 0)
 			}
 			lookup, bps = func(string, string, string) (models.PriceCard, bool) { return price.Card, true }, 0
 		}
 		if req == nil {
-			return unknown
+			return estimate(budgetplugin.Unestimated, 0)
 		}
 		maxIn, maxOut := 0, 0
 		if limits != nil {
@@ -84,11 +87,11 @@ func orgAdmissionEstimator(
 		e := admission.WorstCaseOf(rc, &sized, a.Provider, model, lookup, bps, output)
 		switch {
 		case e.Priced:
-			return budgetplugin.CallEstimate{State: budgetplugin.Estimated, USD: billing.MicrosToUSD(e.Micros)}
+			return estimate(budgetplugin.Estimated, billing.MicrosToUSD(e.Micros))
 		case managed && e.Unpriced:
-			return budgetplugin.CallEstimate{State: budgetplugin.Unpriced}
+			return estimate(budgetplugin.Unpriced, 0)
 		}
-		return unknown
+		return estimate(budgetplugin.Unestimated, 0)
 	}
 }
 

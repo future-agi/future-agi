@@ -525,14 +525,14 @@ func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, budgets *tenan
 
 	lowestRemaining := -1.0
 	var throttled []levelThrottle
-	var pendingHolds []orgPendingHold
+	var holds []*orgHold
 
 	hc.reserveMu.Lock()
 	defer hc.reserveMu.Unlock()
 
 	// Check org-level budget (backward compat: use OrgLimit if set).
 	if budgets.OrgLimit > 0 {
-		if err := p.checkLevel(hc, rc, &lowestRemaining, &throttled, &pendingHolds, now, orgLevelCheck{
+		if err := p.checkLevel(hc, rc, &lowestRemaining, &throttled, &holds, now, orgLevelCheck{
 			orgID: orgID, level: "org", period: orgBudgetPeriod(budgets), limit: budgets.OrgLimit,
 			action: budgets.OrgBudgetAction(), rpm: budgets.OrgThrottleRPM(), warn: warnThreshold,
 			admit: budgets.AdmissionEstimate, estimate: estimate,
@@ -549,7 +549,7 @@ func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, budgets *tenan
 		if period == "" {
 			period = defaultPeriod
 		}
-		return p.checkLevel(hc, rc, &lowestRemaining, &throttled, &pendingHolds, now, orgLevelCheck{
+		return p.checkLevel(hc, rc, &lowestRemaining, &throttled, &holds, now, orgLevelCheck{
 			orgID: orgID, level: name, key: key, period: period, limit: lc.Limit,
 			action: lc.LevelAction(), rpm: lc.LevelThrottleRPM(),
 			warn: lc.LevelWarnFraction(warnThreshold), perModel: lc.PerModel,
@@ -600,8 +600,12 @@ func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, budgets *tenan
 
 	// Atomically place in-flight holds on all blocking levels before releasing
 	// reserveMu so concurrent bursts cannot overshoot a hard budget.
-	if err := p.placeOrgHolds(ctx, rc, pendingHolds, now); err != nil {
-		return err
+	if len(holds) > 0 {
+		e := estimate()
+		first := Attempt{Provider: rc.Provider, Model: e.Model, FullOutput: budgets.AdmissionEstimate}
+		if err := p.placeOrgHolds(ctx, rc, holds, first, p.holdAmount(rc.Provider, e), now); err != nil {
+			return err
+		}
 	}
 
 	if lowestRemaining >= 0 {
@@ -611,10 +615,20 @@ func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, budgets *tenan
 	return nil
 }
 
+// bookedModel is the model a level with the limits perModel books rc's spend
+// under: the fallback model when fallback serves the request, otherwise the
+// routed model or the requested one (BookingModel).
+func bookedModel(rc *models.RequestContext, perModel map[string]float64) string {
+	if rc.FallbackModel != "" {
+		return budgetpkg.CanonicalModel(rc.FallbackModel)
+	}
+	return budgetpkg.BookingModel(perModel, rc.Model, rc.RoutedModel)
+}
+
 // checkLevel checks one budget level, including its per-model sub-budgets:
 // past the limit a block level refuses now, a throttle level is listed for a
 // throttle slot, a warn level only warns.
-func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext, lowestRemaining *float64, throttled *[]levelThrottle, pendingHolds *[]orgPendingHold, now time.Time, c orgLevelCheck) *models.APIError {
+func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext, lowestRemaining *float64, throttled *[]levelThrottle, holds *[]*orgHold, now time.Time, c orgLevelCheck) *models.APIError {
 	// The seed reads no per-model spend for these levels.
 	if c.limit > 0 {
 		if err := p.unseededBudget(c); err != nil {
@@ -628,21 +642,13 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 	}
 	held, modelHeld := bc.currentHeld(c.period, now)
 
-	// The booked model's own limit is what a level with no total limit holds.
-	bookedModel, bookedLimit := "", 0.0
-	if rc.Model != "" && c.perModel != nil {
-		bookedModel = budgetpkg.BookingModel(c.perModel, rc.Model, rc.RoutedModel)
-		if limit, ok := perModelLimit(c.perModel, bookedModel); ok && limit > 0 {
-			bookedLimit = limit
-		}
-	}
 	blocks := c.action == tenant.BudgetActionBlock
 	strict := false
 	holdAmt := 0.0
 	if blocks {
 		e := c.estimate()
 		strict = c.admit && e.State == Estimated
-		holdAmt = p.holdAmount(rc, e)
+		holdAmt = p.holdAmount(rc.Provider, e)
 	}
 	refusalLevel := budgetpkg.RefusalLevel(c.level, c.key)
 	period := budgetpkg.RefusalPeriod(c.period)
@@ -744,20 +750,11 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 		}
 	}
 
-	// A level with no total limit and none for this model limits nothing here.
-	if blocks && holdAmt > 0 && (c.limit > 0 || bookedLimit > 0) {
-		*pendingHolds = append(*pendingHolds, orgPendingHold{
-			counter:    bc,
-			orgID:      c.orgID,
-			level:      c.level,
-			key:        c.key,
-			period:     c.period,
-			model:      bookedModel,
-			amount:     holdAmt,
-			limit:      max(c.limit, 0),
-			modelLimit: bookedLimit,
-			admitLone:  !strict,
-		})
+	if blocks {
+		h := &orgHold{counter: bc, orgID: c.orgID, level: c.level, key: c.key, period: c.period,
+			limit: max(c.limit, 0), perModel: c.perModel}
+		h.model = h.bookedModel(rc)
+		*holds = append(*holds, h)
 	}
 
 	return nil
@@ -980,14 +977,7 @@ func (p *Plugin) recordOrgHierarchicalSpend(budgets *tenant.BudgetsConfig, orgID
 		if period == "" {
 			period = defaultPeriod
 		}
-		// Booked under the fallback model when fallback served the request,
-		// otherwise under the routed model or requested model (BookingModel).
-		var model string
-		if rc.FallbackModel != "" {
-			model = budgetpkg.CanonicalModel(rc.FallbackModel)
-		} else {
-			model = budgetpkg.BookingModel(lc.PerModel, rc.Model, rc.RoutedModel)
-		}
+		model := bookedModel(rc, lc.PerModel)
 		p.recordToCounterWithRedis(hc.getOrCreateCounter(level, key), orgID, level, key, model, cost, period, now)
 	}
 

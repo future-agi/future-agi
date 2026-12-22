@@ -26,6 +26,9 @@ const (
 type CallEstimate struct {
 	State EstimateState
 	USD   float64
+	// Model is the one the estimate is for: Attempt.Model, or the one the
+	// request names.
+	Model string
 }
 
 // Attempt is the call to estimate. Provider and Model are what it is sent to;
@@ -74,7 +77,7 @@ func (p *Plugin) callEstimate(ctx context.Context, rc *models.RequestContext, a 
 	}
 	if e.State == Estimated {
 		if !(e.USD >= 0) || math.IsInf(e.USD, 1) {
-			return CallEstimate{State: Unestimated}
+			return CallEstimate{State: Unestimated, Model: e.Model}
 		}
 		return e
 	}
