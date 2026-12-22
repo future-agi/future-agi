@@ -240,6 +240,29 @@ def test_scoped_read_sql_is_unchanged(method, settings):
     assert sent_settings == expected_settings
 
 
+def test_optional_bounds_only_narrow_the_scoped_read(settings):
+    """``get(trace_id=)`` reads one trace's copy of a span id, and
+    ``list_by_trace(limit=)`` the earliest spans of a trace. Both keep the
+    tenant scope of the read without them."""
+    settings.FI_TRAJECTORY_STORE_READ_ENABLED = False
+    client = _RecordingClient()
+    reader = _reader(client)
+
+    reader.get("span-1", project_id=OWN, trace_id=TRACE)
+    sql, params, _ = client.calls[-1]
+    # Filtered with the ids every version of a row shares, before the dedup.
+    assert "id = %(span_id)s AND project_id = %(pid)s AND trace_id = %(trace_id)s" in (
+        sql.split("LIMIT 1 BY", 1)[0]
+    )
+    assert params == {"span_id": "span-1", "pid": OWN, "trace_id": TRACE}
+
+    reader.list_by_trace(TRACE, project_id=OWN, limit=5)
+    sql, params, sent_settings = client.calls[-1]
+    assert sql.endswith("ORDER BY start_time, id LIMIT %(limit)s")
+    assert params == {"trace_id": TRACE, "pid": OWN, "limit": 5}
+    assert sent_settings == _FINAL_SKIP_INDEX_SETTINGS
+
+
 def _items_v1_row(project_id, *, span_id, input_hash, content):
     """A full positional spans row (flag on) for an ``items_v1`` span whose
     input is one message held in ``trajectory_items``."""

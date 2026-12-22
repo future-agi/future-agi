@@ -621,6 +621,8 @@ describe("SharedView error states", () => {
     [403, "Access denied"],
     [404, "Link not found"],
     [410, "Link expired"],
+    [413, "Trace too large"],
+    [503, "Something went wrong"],
   ])(
     "shows the %s screen from the interceptor's status",
     (statusCode, title) => {

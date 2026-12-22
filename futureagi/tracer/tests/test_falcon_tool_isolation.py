@@ -188,7 +188,8 @@ def test_foreground_trace_tools_require_dev_pg_trace(
     reader.__enter__ = Mock(return_value=reader)
     reader.__exit__ = Mock(return_value=False)
     reader.root_ids_by_trace_ids.return_value = {}
-    reader.list_by_trace.side_effect = AssertionError(
+    reader.newest_trace_project.return_value = None
+    reader.list_by_trace.side_effect = reader.get.side_effect = AssertionError(
         "Read spans for a trace not in the caller's workspace"
     )
     monkeypatch.setattr(
@@ -204,6 +205,7 @@ def test_foreground_trace_tools_require_dev_pg_trace(
     assert TraceErrorAnalysis.objects.filter(pk=foreign.pk).values().get() == before
     assert not TraceErrorDetail.objects.filter(analysis=foreign).exists()
     reader.list_by_trace.assert_not_called()
+    reader.get.assert_not_called()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -268,9 +270,10 @@ def test_foreground_span_uses_dev_trace_lookup(
         reader_inst.__enter__ = Mock(return_value=reader_inst)
         reader_inst.__exit__ = Mock(return_value=False)
         reader_inst.root_ids_by_trace_ids.return_value = {}
-        reader_inst.list_by_trace.side_effect = AssertionError(
-            "Read spans for a missing trace"
-        )
+        reader_inst.newest_trace_project.return_value = None
+        missing = AssertionError("Read spans for a missing trace")
+        reader_inst.list_by_trace.side_effect = missing
+        reader_inst.get.side_effect = missing
         reader = Mock(return_value=reader_inst)
     else:
         reader = Mock(side_effect=AssertionError("Reader used for a missing trace"))
@@ -283,6 +286,7 @@ def test_foreground_span_uses_dev_trace_lookup(
     lookup.assert_called_once_with(project_scope_q(ctx), id=tid)
     if missing_scope in ("workspace", "foreign_project"):
         reader_inst.list_by_trace.assert_not_called()
+        reader_inst.get.assert_not_called()
     else:
         reader.assert_not_called()
 

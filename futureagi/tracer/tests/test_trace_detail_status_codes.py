@@ -157,6 +157,35 @@ def test_trace_detail_span_limit_keeps_503_and_says_retry_cannot_help(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("code", ["span_limit_exceeded", "read_budget_exceeded"])
+def test_span_and_voice_detail_name_the_span_limit(
+    auth_client, observe_project, monkeypatch, code
+):
+    """The span and voice details of a trace over the fixed limit say so; any
+    other bounded read that fails still asks for a retry."""
+    refused = _raise(TraceDetailReadUnavailable(code))
+    monkeypatch.setattr(ObservationSpanView, "_retrieve_clickhouse", refused)
+    monkeypatch.setattr("tracer.views.observation_span.V2AnalyticsQueryService", object)
+    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", object)
+    monkeypatch.setattr("tracer.views.trace.read_trace_detail", refused)
+
+    responses = [
+        auth_client.get(f"/tracer/observation-span/{uuid.uuid4()}/"),
+        auth_client.get(
+            "/tracer/trace/voice_call_detail/", {"trace_id": str(uuid.uuid4())}
+        ),
+    ]
+
+    for response in responses:
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        body = response.json()
+        assert body["code"] == "service_unavailable"
+        over_limit = code == "span_limit_exceeded"
+        assert ("1,000 spans" in body["detail"]) is over_limit
+        assert ("retry" in body["detail"].lower()) is not over_limit
+
+
+@pytest.mark.django_db
 def test_span_detail_missing_span_returns_404(auth_client, monkeypatch):
     span_id = str(uuid.uuid4())
     expected_message = get_error_message("OBSERVATION_SPAN_NOT_FOUND")

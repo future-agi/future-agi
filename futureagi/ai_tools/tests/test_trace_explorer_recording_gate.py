@@ -47,10 +47,16 @@ def _reader_for(spans):
     by_id = {s.id: s for s in spans}
 
     class Reader(_trace_reader(spans, spans, [])):
-        def list_by_trace(
-            self, trace_id, *, include_heavy=True, project_id=None, project_ids=None
-        ):
-            return [s for s in spans if s.trace_id == trace_id]
+        def newest_trace_project(self, trace_id, project_ids):
+            held = [s.project_id for s in spans if s.trace_id == trace_id]
+            return next((pid for pid in held if pid in project_ids), None)
+
+        def list_by_trace(self, trace_id, *, project_id, limit):
+            return [
+                s
+                for s in spans
+                if s.trace_id == trace_id and s.project_id == project_id
+            ][:limit]
 
         def get(self, span_id, project_ids=None):
             return by_id.get(span_id)
