@@ -559,11 +559,14 @@ def _unowned_named_version_refusal(
     on the Agents page and not made by environments: the bind never builds one, so
     the creation refuses it before it is held, and the preflight reports it. A
     version that can't be read as one of that agent's is refused as unreadable."""
-    from simulate.models import AgentVersion
+    from simulate.models import AgentVersion, HarnessAgentVersionRuntime
     from simulate.services.harness_agent_versions import (
+        VERSION_UNCHECKED,
         VERSION_UNOWNED,
         connected_agent,
         environment_owned,
+        recorded_at_build,
+        version_build_refusal,
     )
     from simulate.services.harness_versioning.versions import versioning_enabled
     from simulate.services.hosted_harness import HostedHarnessError
@@ -599,6 +602,14 @@ def _unowned_named_version_refusal(
         id=version_id, agent_definition_id=definition_id, deleted=False
     ).exists():
         return _named_version_unreadable(metadata)
+    runtime = HarnessAgentVersionRuntime._base_manager.filter(
+        agent_version_id=version_id
+    ).first()
+    reason = (
+        version_build_refusal(definition_id, runtime) or VERSION_UNCHECKED
+        if recorded_at_build(runtime)
+        else VERSION_UNOWNED
+    )
     return HostedHarnessError(
         "version_not_buildable",
         "This agent version can't be built from here: its agent is not"
@@ -606,7 +617,7 @@ def _unowned_named_version_refusal(
         " that can be built",
         status_code=409,
         details={
-            "reason": VERSION_UNOWNED,
+            "reason": reason,
             "agent_version_id": str(metadata.get("agent_version_id")),
         },
     )

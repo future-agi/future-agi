@@ -1030,19 +1030,16 @@ def chat_endpoint_adaptation_key(
 ) -> str:
     """Stored API key for adapting a chat-endpoint version, reading through
     ``version_values_for`` so a build-recorded row yields nothing."""
-    stored = (
-        version_values_for(
-            values_row(organization_id, agent_version.id), agent_version.id, job=None
-        )
-        or {}
-    )
+    stored = _version_values(organization_id, agent_version.id)
+    if stored is None:
+        stored = version_values_for(None, agent_version.id, job=None)
     api_key = str(
         stored.get(target_api_key_env)
         or stored.get("API_KEY")
         or stored.get("api_key")
         or ""
     ).strip()
-    if not api_key:
+    if not api_key and stored.get("VAPI_API_KEY"):
         snapshot = getattr(agent_version, "configuration_snapshot", None) or {}
         row = (
             ProviderCredentials.objects.filter(agent_version_id=agent_version.id)
@@ -1930,15 +1927,19 @@ def _match(
         today = None
     if not force_new and today is not None and _runtime_hash(today) == runtime.hash:
         return today
-    made_from = (
-        getattr(today, "id", None)
-        if parent is None or getattr(today, "agent_version_id", None) == parent.id
-        else HarnessAgentVersionRuntime.no_workspace_objects.filter(
-            agent_version=parent
+    if parent is None or getattr(today, "agent_version_id", None) == parent.id:
+        made_from = getattr(today, "id", None)
+    else:
+        parent_row = (
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(agent_version=parent)
+            .defer("credential_blob")
+            .first()
         )
-        .values_list("id", flat=True)
-        .first()
-    )
+        made_from = (
+            None
+            if parent_row is None or recorded_at_build(parent_row)
+            else parent_row.id
+        )
     every = (
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
             agent_definition_id=runtime.agent_definition_id
@@ -6781,8 +6782,10 @@ def bind_version(
             status_code=422,
             details={"names": names},
         )
-    # An environment bound to the agent is use of it.
-    _touch_agent(definition.id)
+    # An environment bound to the agent is use of it; recording an older version
+    # at build time leaves the agent itself untouched.
+    if not recorded_at_build(runtime):
+        _touch_agent(definition.id)
     return BoundVersion(definition, version, runtime)
 
 

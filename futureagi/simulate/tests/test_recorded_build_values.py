@@ -751,11 +751,19 @@ def test_the_reused_lookup_answers_as_before_and_refuses_only_a_recorded_rows_ke
 def _github_environment_of(client, workspace, version):
     """An environment a GitHub build made naming ``version``, accepted before any
     build recorded it, then built and versioned: pinned to the version with no row."""
-    environment = _job(
-        _post(
-            client, workspace, _body(source=dict(GITHUB), metadata=_metadata(version))
-        )
+    environment = _job(_post(client, workspace, _body(source=dict(GITHUB))))
+    payload = copy.deepcopy(environment.payload)
+    metadata = dict(payload.get("metadata") or {})
+    metadata.pop("agent_definition_owner", None)
+    metadata["agent_definition_id"] = str(version.agent_definition_id)
+    metadata["agent_version_id"] = str(version.id)
+    metadata["build_agent_version_id"] = str(version.id)
+    payload["metadata"] = metadata
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        agent_version_id=version.id,
+        payload=payload,
     )
+    environment.refresh_from_db()
     # A voice agent's build: provisioning leaves its type as it is.
     _provision(environment, modality="voice")
     _complete(environment)

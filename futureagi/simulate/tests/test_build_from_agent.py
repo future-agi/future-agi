@@ -2021,10 +2021,10 @@ FAILED_CHECKS = (
     {"missing": [], "report": {}},
     [{"provider": "vapi", "ok": False, "aliases": ["VAPI_API_KEY"]}],
     None,
-    ([], [], 0, []),
+    ([], [], 0, [], [], []),
 )
 UNCHECKED_MESSAGE = (
-    "v1 can't be built from here: it was made before agent versions were checked."
+    "v1 can't be built from here: it has no checked settings to build from"
 )
 UNOWNED_MESSAGE = (
     "v1 can't be built from here: its agent is not connected on the Agents page."

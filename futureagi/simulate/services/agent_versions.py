@@ -1012,7 +1012,7 @@ def credentials_version(
     )
     values_made_by_environment(secret_values, generated_value_names(parent.id))
     _refuse_rejected_values(parent, secret_values, remove_names)
-    runtime = _runtime(parent)
+    runtime = _change_parent_runtime(parent)
     payload = dict(runtime.agent_payload or {}) if runtime else {}
     livekit_url = secret_values.get("LIVEKIT_URL")
     agent_payload = (
@@ -1045,7 +1045,7 @@ def endpoint_version(
     ):
         return None
     parent = _parent(definition)
-    runtime = _runtime(parent)
+    runtime = _change_parent_runtime(parent)
     payload = dict(runtime.agent_payload or {}) if runtime else {}
     if payload.get("connector") not in HTTP_CHAT_CONNECTORS:
         return None
