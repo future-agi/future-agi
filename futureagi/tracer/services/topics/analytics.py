@@ -78,9 +78,12 @@ DEGRADED_CACHE_S = 30
 # caller's own among them.
 PREFETCH_WORKERS = 5
 # At most this many reader threads (each with its own connection) for one
-# request, however deep its reads at once nest. The process's readers
-# together stay within ``reader_limit()`` too.
+# request, however deep its reads at once nest, and never the last of the
+# process's (``request_limit()``). The process's readers together stay within
+# ``reader_limit()`` too.
 PREFETCH_BUDGET = 16
+# One in this many of the process's readers is not one request's to take.
+READERS_KEPT_FREE = 3
 # How long a read at once waits for its readers once it has nothing left to
 # read itself. A reader still running then is left to finish (it still
 # holds its place in both limits), and the caller reads what it has not got.
@@ -325,23 +328,46 @@ def prefetch(calls, *, workers: int | None = None) -> None:
     Two limits bound those extra connections, and taking one never waits:
 
     - one request's readers, however deep its reads at once nest
-      (PREFETCH_BUDGET);
+      (``request_limit()``);
     - the whole process's, across every request (``reader_limit()``).
 
     A read that finds neither left reads its parts here, one after another,
     as it does inside a transaction (a test, a write), where another
     connection could not see its rows. The caller waits for its readers at
     most PREFETCH_WAIT_S. A read that fails is only logged: the caller reads
-    it again by itself."""
+    it again by itself. Inside a read ahead (``beside``) whose body is over,
+    the calls not started are left out and it raises ReadNotNeeded, so the
+    caller does not read those again either."""
     from django.db import connection
 
     calls = list(calls)
     if connection.in_atomic_block or len(calls) < 2:
         for call in calls:
             _guarded(call)
-        return
-    with _request_budget() as budget:
-        _read_at_once(calls, budget, workers or PREFETCH_WORKERS)
+    else:
+        with _request_budget() as budget:
+            _read_at_once(calls, budget, workers or PREFETCH_WORKERS)
+    still_needed()
+
+
+class ReadNotNeeded(BaseException):
+    """What a read ahead (``beside``) ends with once its body is over: the
+    page was answered, or its filter refused, and has no use for the rest. No
+    error of a read's own, so not an Exception: a part's ``except Exception``
+    is not to keep, or log, an answer without it. Only ``_guarded`` catches
+    it, in the reader the call runs in."""
+
+
+def still_needed() -> None:
+    """Raises ReadNotNeeded in a reader of ``beside``'s whose body is over:
+    called before a read that ``prefetch`` does not start."""
+    if _is_over():
+        raise ReadNotNeeded
+
+
+def _is_over() -> bool:
+    over = _body_over.get()
+    return over is not None and over.is_set()
 
 
 @contextmanager
@@ -402,13 +428,13 @@ class _Beside:
 
 @contextmanager
 def _request_budget():
-    """The request's reader threads still free to start (PREFETCH_BUDGET),
+    """The request's reader threads still free to start (``request_limit``),
     the same ones for every read at once inside."""
     budget = _prefetch_slots.get()
     if budget is not None:
         yield budget
         return
-    budget = _Slots(PREFETCH_BUDGET)
+    budget = _Slots(request_limit())
     token = _prefetch_slots.set(budget)
     try:
         yield budget
@@ -417,12 +443,13 @@ def _request_budget():
 
 
 def _guarded(call) -> None:
-    over = _body_over.get()
-    if over is not None and over.is_set():
+    if _is_over():
         # Read ahead for a page that has answered (``beside``).
         return
     try:
         call()
+    except ReadNotNeeded:
+        return
     except Exception:  # noqa: BLE001 - the caller reads it again
         logger.warning("topics_prefetch_failed", exc_info=True)
 
@@ -550,6 +577,17 @@ def reader_limit() -> int:
         return max(0, int(settings.TOPICS_READER_CONNECTIONS))
     except (AttributeError, TypeError, ValueError):
         return DEFAULT_READERS
+
+
+def request_limit() -> int:
+    """How many readers one request may have: PREFETCH_BUDGET at most, and a
+    third of the process's left for the pages other requests ask it for. One
+    cold filtered page would else hold all twelve of a process that shares
+    them with seven others. Of two asked for half a second apart, the second
+    took 12 to 13.5 s then, and either one about 10 s now; alone, All projects
+    takes about a second longer."""
+    limit = reader_limit()
+    return min(PREFETCH_BUDGET, limit - limit // READERS_KEPT_FREE)
 
 
 _READERS_LOCK = threading.Lock()

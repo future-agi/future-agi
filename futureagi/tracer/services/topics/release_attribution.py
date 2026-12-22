@@ -343,9 +343,11 @@ def _at_once(calls: dict) -> dict:
     """``{name: fn()}`` for independent reads, at once (``analytics.prefetch``:
     each in its own thread and connection, one after another inside a
     transaction). A read whose thread failed is read again here, so its
-    error is raised as before."""
+    error is raised as before. Read ahead for a page that is over, those not
+    started are left out, not read here (``analytics.ReadNotNeeded``)."""
     from tracer.services.topics import analytics
 
+    analytics.still_needed()
     out: dict = {}
     if len(calls) > 1:
 
