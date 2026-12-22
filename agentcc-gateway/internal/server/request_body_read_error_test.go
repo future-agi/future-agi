@@ -47,14 +47,14 @@ func TestStalledRequestBodyAnswerHasNoNetworkAddress(t *testing.T) {
 
 	const form = "multipart/form-data; boundary=b"
 	const formBody = "--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\r\nhalf"
-	for _, tc := range []struct{ addr, token, path, contentType, half string }{
-		{public, routeTestKey, "/v1/batches", "text/plain", `{"requests":[`},
-		{public, routeTestKey, "/v1/scheduled", "text/plain", `{"request":{`},
-		{public, routeTestKey, "/v1/files", form, formBody},
-		{public, routeTestKey, "/v1/audio/transcriptions", form, formBody},
-		{public, routeTestKey, "/v1/audio/translations", form, formBody},
-		{public, routeTestKey, "/v1/chat/completions", "application/json", `{"model":`},
-		{admin, adminToken, "/-/keys/sync", "application/json", `{"keys":[`},
+	for _, tc := range []struct{ addr, token, path, contentType, half, want string }{
+		{public, routeTestKey, "/v1/batches", "text/plain", `{"requests":[`, "408"},
+		{public, routeTestKey, "/v1/scheduled", "text/plain", `{"request":{`, "408"},
+		{public, routeTestKey, "/v1/files", form, formBody, "408"},
+		{public, routeTestKey, "/v1/audio/transcriptions", form, formBody, "408"},
+		{public, routeTestKey, "/v1/audio/translations", form, formBody, "408"},
+		{public, routeTestKey, "/v1/chat/completions", "application/json", `{"model":`, "408"},
+		{admin, adminToken, "/-/keys/sync", "application/json", `{"keys":[`, "400"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			t.Parallel()
@@ -67,8 +67,8 @@ func TestStalledRequestBodyAnswerHasNoNetworkAddress(t *testing.T) {
 			fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: gateway\r\nAuthorization: Bearer %s\r\nContent-Type: %s\r\nContent-Length: 4096\r\n\r\n%s", tc.path, tc.token, tc.contentType, tc.half)
 			answer, _ := io.ReadAll(conn)
 			status, body, _ := strings.Cut(string(answer), "\r\n")
-			if !strings.HasPrefix(status, "HTTP/1.1 400 ") {
-				t.Fatalf("want a 400 answer, got %q", answer)
+			if !strings.HasPrefix(status, "HTTP/1.1 "+tc.want+" ") {
+				t.Fatalf("want a %s answer, got %q", tc.want, answer)
 			}
 			for _, leak := range []string{"read tcp", tc.addr, conn.LocalAddr().String()} {
 				if strings.Contains(body, leak) {
