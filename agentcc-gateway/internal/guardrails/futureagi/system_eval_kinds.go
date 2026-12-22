@@ -181,6 +181,7 @@ var systemEvalKinds = map[string]systemEval{
 	"217": {"knowledge_gap_handling", guardrails.JudgesSays},
 	"218": {"conversational_naturalness", guardrails.JudgesSays},
 	"219": {"audio_signal_metrics", guardrails.JudgesSays},
+	"220": {"tool_call_loop_repetition", guardrails.JudgesSays},
 	"226": {"citation_quality", guardrails.JudgesSays},
 	"229": {"secret_key_detection", guardrails.JudgesSays},
 	"230": {"prompt_injection_detection", guardrails.JudgesSays},
