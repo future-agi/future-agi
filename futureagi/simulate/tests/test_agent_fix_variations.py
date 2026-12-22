@@ -1542,6 +1542,7 @@ class TestWhatAFixLeavesBehind:
             conversation=conversation,
             sequence=1,
             kind="turn_started",
+            emitted_at=timezone.now(),
             payload={"command_message_id": str(earlier_command.id)},
         )
 
