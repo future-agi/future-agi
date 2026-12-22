@@ -18,10 +18,7 @@ from agent_playground.services.node_crud import (
     lock_owner_for_granular_write,
 )
 from agent_playground.utils.graph import get_graph_and_version, require_draft
-from agent_playground.utils.reference_locks import (
-    node_reference_unusable,
-    port_reference_unusable,
-)
+from agent_playground.utils.reference_locks import port_reference_unusable
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
@@ -73,9 +70,6 @@ class PortCrudViewSet(ModelViewSet):
             if _get_node_handler(port.node).derives_ports:
                 return self._gm.bad_request(DERIVED_PORTS_MESSAGE)
 
-            if node_reference_unusable(port.node) or port_reference_unusable(port):
-                return self._gm.bad_request(get_error_message("FAILED_TO_UPDATE_PORT"))
-
             serializer = UpdatePortSerializer(data=request.data)
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
@@ -99,17 +93,25 @@ class PortCrudViewSet(ModelViewSet):
                     )
                     .get(id=port_id, node__graph_version=locked_version)
                 )
-                if node_reference_unusable(port.node) or port_reference_unusable(port):
-                    return self._gm.bad_request(
-                        get_error_message("FAILED_TO_UPDATE_PORT")
-                    )
+                masked = port_reference_unusable(port)
                 port.display_name = serializer.validated_data["display_name"]
-                port.save()
+                saved = True
+                if masked:
+                    try:
+                        with transaction.atomic():
+                            port.save()
+                    except IntegrityError:
+                        # Keep masked-port responses uniform so a colliding rename
+                        # does not reveal port names from an unavailable linked graph.
+                        saved = False
+                else:
+                    port.save()
 
-            try:
-                sync_dataset_columns(graph, version)
-            except Exception:
-                logger.warning("Column sync failed after port update", exc_info=True)
+            if saved:
+                try:
+                    sync_dataset_columns(graph, version)
+                except Exception:
+                    logger.warning("Column sync failed after port update", exc_info=True)
 
             port = (
                 self.get_queryset().using("default").filter(id=port.id).first() or port
