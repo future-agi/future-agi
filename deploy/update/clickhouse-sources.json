@@ -490,7 +490,7 @@
     {
       "pattern": "futureagi/tfc/utils/error_codes.py",
       "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry and the added CANNOT_INVITE_ADDRESS, INVITE_MEMBERSHIP_REMOVED, INVITE_PENDING_EXPIRED, OMEGA_HUB_CHECKER_NOT_CONFIGURED, MISSING_NAME, ONLY_OWNER_CAN_DELETE_WORKSPACES and WEBHOOK_* messages and UsageLimitDeclined exception do not execute SQL. The added managed (one key) refusal tables and their classifiers, the Omega Hub, rollout, observe and agent error messages and KEY_LIMIT_NOT_ENFORCED are display text and dict lookups that do not execute SQL. Re-pinned after the added NO_COLUMNS_SELECTED and DATASET_AND_FILES_PROVIDED knowledge-base messages, which are display text. Re-pinned again for the main release merge, which adds the WAITLISTED, WAITLIST_RELEASE_PENDING and WAITLIST_POST_NOT_ALLOWED launch-waitlist messages; they are display text and do not execute SQL. No removed ClickHouse operation.",
-      "sha256": "28f67c193c507021f93768d77d48f5650608f20f5dc690942d1fa1c07983d4f1"
+      "sha256": "43cac72a91d8dd5017eac80a26f2e0c41f281633be03698eec067304b7fb4df8"
     },
     {
       "pattern": "fi-collector/pkg/ingestbench/bench_test.go",
@@ -504,13 +504,18 @@
     },
     {
       "pattern": "futureagi/tracer/services/instant_eval_answers.py",
-      "reason": "Inspected dev-added blob: forget_answers executes DELETE FROM ... USING via django.db.connection.cursor on the default alias; tfc.settings.settings._pg_config fixes its ENGINE to django.db.backends.postgresql. All cursors and analyze use that PostgreSQL backend, not the separate ClickHouse client. No prior blob or removed operation. Re-pinned after _lock_retained_run re-reads the task with an ORM exists() query, which adds no statement.",
-      "sha256": "043da8d09743ad2a44be4c1538c2ada5423cd9d1f307f0fd8e6ea983050906a7"
+      "reason": "Inspected dev-added blob: forget_answers executes DELETE FROM ... USING via django.db.connection.cursor on the default alias; tfc.settings.settings._pg_config fixes its ENGINE to django.db.backends.postgresql. All cursors and analyze use that PostgreSQL backend, not the separate ClickHouse client. No prior blob or removed operation. Re-pinned after _lock_retained_run re-reads the task with an ORM exists() query, which adds no statement. Re-pinned after forget_answers locks the retained InstantEvalRun in transaction.atomic() before DELETE FROM, which adds no ClickHouse statement.",
+      "sha256": "2179550c5f3161fb4bcf75a27c95414916baf8fc6f3e07be11a054c894c4620f"
     },
     {
       "pattern": "e2e/lib/harness_environment_seed.py",
       "reason": "Inspected E2E seed (re-pinned after pending_check, chat_calls, and opt-in scenarios/batches/runs seed fixtures, which write only Django ORM rows and add no ClickHouse statement; after chat_eval, which writes a live eval config, a user-owned eval template and each chat call's eval result through the ORM, builds the input-missing row with the product's own builder and adds no statement; after an empty chat_calls list is refused, which adds no statement; and after the opt-in suggested_evals option, which only writes a name list into the environment job's payload metadata and adds no statement; and after the pinned, workspace-stored source and the opt-in launch-refused source, which only build the job's source payload and add no ClickHouse statement; and after the opt-in harness_managed_eval option and unconditional runTestId output, which create a user-owned eval template and bind it through _get_or_create_harness_eval_config via Django ORM and add no ClickHouse statement): the literal is the SQLite schema file packed into a fixture world archive, never run against a platform database.",
       "sha256": "24592673f7387ffebacdee43aaf814912514d48ef718ee330bf34d55d02a9a72"
+    },
+    {
+      "pattern": "e2e/flows/live-view/live_view_seed.py",
+      "reason": "Inspected live-view E2E seed (re-pinned after adding human scenario titles for e2e-06 and e2e-16): the CREATE TABLE literal is a synthetic SQLite schema.sql fixture packed into a test world archive; the module writes only Django ORM fixtures and executes no ClickHouse or raw SQL statements.",
+      "sha256": "fbfd8683b89bbdee24e0224dc3943700b2bd7e426917b641244aaa813fe16843"
     },
     {
       "pattern": "e2e/fixtures/skills-r3/support-application/src/ctxhub_support/business.py",

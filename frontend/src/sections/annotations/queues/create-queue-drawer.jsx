@@ -302,7 +302,8 @@ export default function CreateQueueDrawer({
       PaperProps={{
         sx: {
           width: { xs: "100%", sm: "45vw" },
-          minWidth: 640,
+          minWidth: { xs: "100%", sm: 640 },
+          maxWidth: "100%",
           borderRadius: "0 !important",
         },
       }}
@@ -325,8 +326,9 @@ export default function CreateQueueDrawer({
             direction="row"
             alignItems="flex-start"
             justifyContent="space-between"
+            spacing={1.5}
           >
-            <Box>
+            <Box sx={{ minWidth: 0, flex: 1 }}>
               <Typography variant="h6">
                 {isEdit ? "Edit annotation queue" : "Create annotation queue"}
               </Typography>
@@ -335,7 +337,12 @@ export default function CreateQueueDrawer({
                 labeling.
               </Typography>
             </Box>
-            <IconButton onClick={onClose} size="small" sx={{ mt: 0.5 }}>
+            <IconButton
+              aria-label="Close"
+              onClick={onClose}
+              size="small"
+              sx={{ mt: 0.5, flexShrink: 0 }}
+            >
               <Iconify icon="solar:close-linear" />
             </IconButton>
           </Stack>
@@ -653,13 +660,13 @@ export default function CreateQueueDrawer({
                       ? "solar:alt-arrow-down-linear"
                       : "solar:alt-arrow-right-linear"
                   }
-                  width={20}
+                  width={18}
                   sx={{ color: "text.secondary" }}
                 />
                 <Typography
                   variant="subtitle2"
                   color="text.secondary"
-                  sx={{ fontSize: 12 }}
+                  sx={{ fontSize: 11 }}
                 >
                   Advanced settings
                 </Typography>
@@ -689,7 +696,7 @@ export default function CreateQueueDrawer({
                     <FormControl>
                       <FormLabel
                         sx={{
-                          fontSize: 12,
+                          fontSize: 11,
                           mb: 0.5,
                           color: "text.secondary",
                           fontWeight: "fontWeightMedium",

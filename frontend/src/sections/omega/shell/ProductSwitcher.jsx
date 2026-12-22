@@ -64,8 +64,8 @@ function ProductName({ productId }) {
     <Typography
       component="span"
       sx={{
-        fontSize: 16,
-        lineHeight: "24px",
+        fontSize: 14,
+        lineHeight: "22px",
         fontWeight: 600,
         color: "text.primary",
         whiteSpace: "nowrap",
@@ -258,6 +258,8 @@ export default function ProductSwitcher({
         alignItems: "center",
         gap: "4px",
         minWidth: 0,
+        // Fills the brand row up to the collapse toggle.
+        flex: 1,
         ml: "8px",
         height: 32,
         px: "4px",
@@ -309,6 +311,8 @@ export default function ProductSwitcher({
         sx={{
           color: "text.primary",
           flexShrink: 0,
+          // The chevron sits at the pill's right edge, like the workspace row.
+          ml: "auto",
           transition: "transform 150ms ease",
           transform: open ? "rotate(180deg)" : "none",
           "@media (prefers-reduced-motion: reduce)": { transition: "none" },
@@ -385,7 +389,7 @@ export default function ProductSwitcher({
             px: 2,
             pt: 0.75,
             pb: 0.5,
-            fontSize: "12px",
+            fontSize: "11px",
             fontWeight: 500,
             // text.secondary, not text.disabled: 11 px text needs 4.5:1 in
             // both themes (axe color-contrast, CP A11Y1). Sentence case, as
@@ -428,8 +432,8 @@ export default function ProductSwitcher({
               <ProductTile productId={product.id} />
               <Box sx={{ flex: 1, minWidth: 0 }}>
                 <Typography
-                  fontSize={14}
-                  lineHeight="20px"
+                  fontSize={13}
+                  lineHeight="18px"
                   fontWeight={500}
                   color="text.primary"
                   noWrap
@@ -437,8 +441,8 @@ export default function ProductSwitcher({
                   {product.label}
                 </Typography>
                 <Typography
-                  fontSize={12}
-                  lineHeight="16px"
+                  fontSize={11}
+                  lineHeight="14px"
                   color="text.secondary"
                   data-testid={`omega-product-detail-${product.id}`}
                   sx={{

@@ -9,6 +9,7 @@ import axiosInstance, {
   endpoints,
   usesCookieTokenTransport,
 } from "src/utils/axios";
+import { getRecaptchaToken } from "src/utils/recaptchaService";
 
 import {
   adoptRefreshCookie,
@@ -24,6 +25,7 @@ import { TOKEN_TRANSPORT_HEADER } from "../refresh-credential";
 describe("refresh token transport", () => {
   beforeEach(() => {
     localStorage.clear();
+    getRecaptchaToken.mockClear();
   });
 
   afterEach(() => {
@@ -41,7 +43,7 @@ describe("refresh token transport", () => {
 
     expect(post).toHaveBeenCalledWith(
       endpoints.auth.refreshToken,
-      { recaptcha_response: "synthetic-captcha" },
+      {},
       expect.objectContaining({
         withCredentials: true,
         headers: expect.objectContaining({
@@ -49,6 +51,7 @@ describe("refresh token transport", () => {
         }),
       }),
     );
+    expect(getRecaptchaToken).not.toHaveBeenCalled();
     expect(localStorage.getItem("refreshToken")).toBeNull();
     expect(hasRefreshCredential()).toBe(true);
   });
@@ -63,8 +66,8 @@ describe("refresh token transport", () => {
 
     expect(post.mock.calls[0][1]).toEqual({
       refresh: "synthetic-legacy-refresh",
-      recaptcha_response: "synthetic-captcha",
     });
+    expect(getRecaptchaToken).not.toHaveBeenCalled();
     expect(localStorage.getItem("refreshToken")).toBeNull();
     expect(hasRefreshCredential()).toBe(true);
   });

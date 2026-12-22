@@ -94,6 +94,13 @@ BINDING_PROOF_SCHEMA = "futureagi.binding-proof.v1"
 RUN_MANIFEST_SCHEMA = "futureagi.run-manifest.v1"
 ADAPTATION_RESULT_SCHEMA = "futureagi.adaptation-result.v1"
 RUNTIME_ENGINE = "postgres"
+BENCHMARK_PROOF_ENGINES: frozenset[str] = frozenset(
+    {
+        "benchmark_grader",
+        "benchmark_grader_parity",
+        "bench_oracle_nop_contrast",
+    }
+)
 # A release's world snapshot, and the table its configurable policy lives in (contract §2.1).
 WORLD = "world"
 POLICY_TABLE = "environment_policy"
@@ -151,8 +158,12 @@ BINDING_PROOF_PATH = "/work/binding-proof.json"
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 
-def _error(code: str, message: str, status_code: int = 400) -> HostedHarnessError:
-    return HostedHarnessError(code, message, status_code=status_code)
+def _error(
+    code: str, message: str, status_code: int = 400, *, retryable: bool = False
+) -> HostedHarnessError:
+    return HostedHarnessError(
+        code, message, status_code=status_code, retryable=retryable
+    )
 
 
 def _hex(digest: str) -> str:
@@ -438,6 +449,27 @@ def scenario_origin(entry: dict[str, Any]) -> str:
 def _suite_summary(
     suite: HarnessSuiteRelease, lock: dict[str, Any] | None = None
 ) -> dict[str, Any]:
+    from simulate.models.harness_versioning import TaskSplit
+    from simulate.services import rl_corpora
+
+    if rl_corpora.is_corpus_suite(suite):
+        roster = rl_corpora.roster_for_suite(suite)
+        counts = roster.counts()
+        train_count = counts.get(TaskSplit.TRAIN, 0)
+        test_count = counts.get(TaskSplit.TEST, 0)
+        return {
+            "id": str(suite.id),
+            "digest": suite.digest,
+            "name": suite.name,
+            "scenario_count": train_count + test_count,
+            "train_count": train_count,
+            "test_count": test_count,
+            "origins": {"base": 0, "specialized": 0, "custom": 0},
+            "source": rl_corpora.CORPUS_SOURCE,
+            "evaluation_only": roster.evaluation_only,
+            "policy_profile": suite.manifest.get("policy_profile") or {},
+            "lock": lock,
+        }
     scenarios = suite.manifest.get("scenarios") or []
     origins = {"base": 0, "specialized": 0, "custom": 0}
     for entry in scenarios:
@@ -707,10 +739,66 @@ def _check_entries(suite: dict[str, Any]) -> None:
             )
 
 
+def _has_bench_world_runtime(
+    suite: Mapping[str, Any], environment_manifest: Mapping[str, Any] | None = None
+) -> bool:
+    for manifest in (suite, environment_manifest):
+        if isinstance(manifest, Mapping):
+            runtime = manifest.get("world_runtime")
+            if isinstance(runtime, str) and runtime.strip():
+                return True
+    return False
+
+
+def _extract_bench_splits(
+    suite_dir: Path, suite: Mapping[str, Any]
+) -> dict[str, str] | None:
+    """Read and validate sealed train/test splits for a bench suite release.
+
+    Prefers ``splits.json`` in the sealed suite directory (supporting ALK's
+    ``{"rule": ..., "splits": {...}}`` envelope, ready-splits documents, and flat
+    ``{task_key: "train" | "test"}`` objects) and falls back to ``suite["splits"]``
+    when present on the manifest.
+    """
+    from simulate.models.harness_versioning import TaskSplit
+
+    raw_splits: Any = None
+    splits_path = suite_dir / "splits.json"
+    if splits_path.is_file():
+        doc = _read_object(suite_dir, "splits.json")
+        raw_splits = doc.get("splits") if "splits" in doc else doc
+    elif "splits" in suite and suite.get("splits") is not None:
+        raw_splits = suite.get("splits")
+    else:
+        return None
+
+    if not isinstance(raw_splits, Mapping) or not raw_splits:
+        raise _error(
+            "release_invalid",
+            "bench suite splits must be a non-empty mapping of task keys to train or test",
+        )
+    valid_splits = (TaskSplit.TRAIN, TaskSplit.TEST)
+    normalized: dict[str, str] = {}
+    for key, val in raw_splits.items():
+        if not isinstance(key, str) or not key.strip() or val not in valid_splits:
+            raise _error(
+                "release_invalid",
+                "bench suite splits must map non-empty task keys to train or test",
+            )
+        normalized[key] = str(val)
+    return normalized
+
+
 def _checked_suite(
-    suite_dir: Path, environment_digest: str
+    suite_dir: Path,
+    environment_digest: str,
+    *,
+    environment_manifest: Mapping[str, Any] | None = None,
+    organization: Any = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """A suite's manifest and personas after the §7.2 checks against its environment."""
+    from simulate.services import rl_corpora
+
     suite = _verified(suite_dir, "suite.json")
     if suite.get("schema_version") != SUITE_RELEASE_SCHEMA:
         raise _error("release_invalid", "suite.json is not a suite release")
@@ -718,16 +806,50 @@ def _checked_suite(
         raise _error(
             "release_invalid", "the suite was proved against another environment"
         )
+
+    if rl_corpora.is_corpus_manifest(suite):
+        corpus_doc = _read_object(suite_dir, "corpus.json")
+        blind_raw = _read(suite_dir, "blind.json")
+        proofs_doc = _read_object(suite_dir, "proofs.json")
+        rl_corpora.validate_corpus_documents(
+            suite_manifest=suite,
+            corpus_doc=corpus_doc,
+            blind_raw=blind_raw,
+            proofs_doc=proofs_doc,
+            environment_digest=environment_digest,
+            is_system_release=(organization is None),
+        )
+        provision_path = suite_dir / "provision.json"
+        if provision_path.is_file():
+            personas = _read_object(suite_dir, "provision.json").get("personas") or []
+            if personas:
+                raise _error(
+                    "release_invalid",
+                    "corpus provision.json must declare an empty personas list",
+                )
+        return suite, []
+
     _check_entries(suite)
     proofs_doc = _read_object(suite_dir, "proofs.json")
-    if suite.get("source") == "public_benchmark":
+    is_bench = _has_bench_world_runtime(suite, environment_manifest)
+    is_public_benchmark = suite.get("source") == "public_benchmark"
+    if is_bench or is_public_benchmark:
         parity_proof = proofs_doc.get("parity_proof") or {}
+        engine = parity_proof.get("engine")
         fixture_digest = str(parity_proof.get("fixture_digest") or "")
+        allowed_engines = (
+            BENCHMARK_PROOF_ENGINES if is_bench else frozenset({"benchmark_grader"})
+        )
+        digest_ok = (
+            bool(_DIGEST.fullmatch(fixture_digest))
+            if (fixture_digest or is_public_benchmark)
+            else True
+        )
         if not (
-            parity_proof.get("engine") == "benchmark_grader"
+            engine in allowed_engines
             and parity_proof.get("parity_matched") is True
             and parity_proof.get("known_failure_matched") is True
-            and _DIGEST.fullmatch(fixture_digest)
+            and digest_ok
         ):
             raise _error(
                 "suite_runtime_unproved",
@@ -743,6 +865,11 @@ def _checked_suite(
             raise _error(
                 "suite_runtime_unproved", f"{suite['name']} has no PostgreSQL proof"
             )
+    if is_bench:
+        _extract_bench_splits(suite_dir, suite)
+    provision_path = suite_dir / "provision.json"
+    if is_bench and not suite["scenarios"] and not provision_path.is_file():
+        return suite, []
     personas = _read_object(suite_dir, "provision.json").get("personas") or []
     if [persona.get("scenario_key") for persona in personas] != [
         entry["key"] for entry in suite["scenarios"]
@@ -762,6 +889,8 @@ def _store_suite(
     workspace=None,
 ) -> HarnessSuiteRelease:
     """Insert the suite row unless it exists; the caller holds `owned_by_organization(organization)`."""
+    from simulate.services import rl_corpora
+
     existing = HarnessSuiteRelease.no_workspace_objects.filter(
         organization=organization, digest=suite["digest"]
     ).first()
@@ -772,6 +901,12 @@ def _store_suite(
         parent = _visible(HarnessSuiteRelease, organization, suite["parent"]["digest"])
         if parent is None:
             raise _error("release_parent_missing", "register the parent suite first")
+    splits_payload: dict[str, Any] | None = None
+    if rl_corpora.is_corpus_manifest(suite):
+        blind_handles = rl_corpora.parse_blind_document(_read(suite_dir, "blind.json"))
+        splits_payload = {"blind": blind_handles}
+    elif _has_bench_world_runtime(suite, environment.manifest):
+        splits_payload = _extract_bench_splits(suite_dir, suite)
     object_key = _key(organization, "suite", suite["digest"])
     _upload(object_key, _archive(suite_dir))
     return HarnessSuiteRelease.no_workspace_objects.create(
@@ -784,6 +919,7 @@ def _store_suite(
         object_key=object_key,
         manifest=suite,
         personas=personas,
+        splits=splits_payload,
     )
 
 
@@ -907,7 +1043,20 @@ def register_release(
     """
     environment_dir, suite_dir = Path(environment_dir), Path(suite_dir)
     release = _checked_environment(environment_dir)
-    suite, personas = _checked_suite(suite_dir, release["digest"])
+    import inspect
+
+    checked_suite_params = inspect.signature(_checked_suite).parameters
+    if "environment_manifest" in checked_suite_params or any(
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in checked_suite_params.values()
+    ):
+        suite, personas = _checked_suite(
+            suite_dir,
+            release["digest"],
+            environment_manifest=release,
+            organization=organization,
+        )
+    else:
+        suite, personas = _checked_suite(suite_dir, release["digest"])
     if expected_design is not None:
         if (release["digest"], suite["digest"]) != expected_design["digests"]:
             raise _error(
@@ -1072,7 +1221,9 @@ def _checked_binding(
 
 
 def _check_modality(agent_version: AgentVersion, connector: str) -> None:
-    """The runs record calls under the agent's definition, which must be of the same modality."""
+    """Validate agent definition modality against the selected connector."""
+    if connector == MCP_CLIENT:
+        return
     if agent_version.agent_definition.agent_type != MODALITY[connector]:
         raise _error(
             "agent_modality_mismatch",
@@ -1125,6 +1276,17 @@ def _composition_width(payload: dict[str, Any]) -> tuple[int, WidthLimit | None]
     return max(1, admitted), held
 
 
+def _refuse_corpus_composition(suite: HarnessSuiteRelease) -> None:
+    from simulate.services.rl_corpora import is_corpus_suite
+
+    if is_corpus_suite(suite):
+        raise _error(
+            "corpus_not_composable",
+            "Corpus releases cannot be composed or customized; train or evaluate directly via the RL front door.",
+            422,
+        )
+
+
 # One transaction: a retried call must never find the idempotent job without its scenarios.
 @transaction.atomic
 def create_composition(
@@ -1171,6 +1333,7 @@ def create_composition(
 
     if suite.organization_id not in (None, organization.id):
         raise _error("release_not_found", "suite release not found", 404)
+    _refuse_corpus_composition(suite)
     if (
         agent_version.organization_id != organization.id
         or agent_version.agent_definition.deleted
@@ -1645,6 +1808,7 @@ def create_hosted_agent_composition(
         return existing
     if suite.organization_id not in (None, organization.id):
         raise _error("release_not_found", "suite release not found", 404)
+    _refuse_corpus_composition(suite)
     definition = AgentDefinition.objects.create(
         agent_name=name,
         agent_type=MODALITY[HOSTED_AGENT],
@@ -2366,6 +2530,7 @@ def adaptation_payload(
 
     if suite.organization_id not in (None, organization.id):
         raise _error("release_not_found", "suite release not found", 404)
+    _refuse_corpus_composition(suite)
     if agent_version.organization_id != organization.id:
         raise _error("agent_version_not_found", "agent version not found", 404)
     if target is not None:
@@ -3394,6 +3559,7 @@ def customization_payload(
 
     if suite.organization_id not in (None, organization.id):
         raise _error("release_not_found", "suite release not found", 404)
+    _refuse_corpus_composition(suite)
     change = change.strip()
     if not change and not source_selection:
         raise _error("customization_invalid", "say what should change in the copy")
@@ -3684,6 +3850,16 @@ def recoverable_customization(job: HostedHarnessJob, conversation: Any = None) -
     return bool(conversation and conversation.latest_workspace_object_key)
 
 
+def continuable_customization(job: HostedHarnessJob, conversation: Any = None) -> bool:
+    """Whether a customization copy can be continued: paused on an unanswered question
+    (PARKED with a stored checkpoint) or timed out after saving its approved workspace."""
+    if customization_of(job) is None or job.deleted or job.cancel_requested_at:
+        return False
+    if job.state == HostedHarnessJob.State.PARKED:
+        return parked_checkpoint(job) is not None
+    return recoverable_customization(job, conversation)
+
+
 def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, bool]:
     """Resume a paused or checkpointed timed-out copy; an already queued copy is idempotent."""
     stale_parked_key: str | None = None
@@ -3705,6 +3881,7 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
                 "customization_still_stopping",
                 "This copy is still stopping. Try again in a moment.",
                 409,
+                retryable=True,
             )
         payload = dict(locked.payload)
         metadata = dict(payload.get("metadata") or {})

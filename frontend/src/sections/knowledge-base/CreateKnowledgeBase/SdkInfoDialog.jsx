@@ -84,7 +84,7 @@ export default function SdkInfoDialog({ open, onClose, onSubmit }) {
           <Typography
             variant="s2"
             fontWeight={"fontWeightMedium"}
-            fontSize={"12px"}
+            fontSize={"11px"}
           >
             Cancel
           </Typography>
@@ -101,7 +101,7 @@ export default function SdkInfoDialog({ open, onClose, onSubmit }) {
           <Typography
             variant="s2"
             fontWeight={"fontWeightSemiBold"}
-            fontSize={"12px"}
+            fontSize={"11px"}
           >
             Ok,got it
           </Typography>

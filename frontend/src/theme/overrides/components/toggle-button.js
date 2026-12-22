@@ -41,15 +41,15 @@ export function toggleButton(theme) {
     MuiToggleButton: {
       styleOverrides: {
         root: {
-          height: 24,
-          padding: "0 10px",
+          height: 22,
+          padding: "0 8px",
           // Options never wrap.
           whiteSpace: "nowrap",
           border: 0,
           borderRadius: 4,
           textTransform: "none",
-          fontSize: 11,
-          lineHeight: "24px",
+          fontSize: 10,
+          lineHeight: "22px",
           fontWeight: 500,
           color: theme.palette.text.secondary,
           "&:hover": {

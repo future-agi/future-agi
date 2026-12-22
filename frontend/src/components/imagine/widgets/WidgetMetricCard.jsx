@@ -34,14 +34,14 @@ export default function WidgetMetricCard({ config }) {
       {icon && (
         <Iconify
           icon={icon}
-          width={28}
+          width={25}
           sx={{ color: "text.secondary", mb: 0.5 }}
         />
       )}
 
       <Typography
         sx={{
-          fontSize: 32,
+          fontSize: 29,
           fontWeight: 600,
           lineHeight: 1.1,
           color: "text.primary",
@@ -54,7 +54,7 @@ export default function WidgetMetricCard({ config }) {
       {subtitle && (
         <Typography
           variant="body2"
-          sx={{ fontSize: 12, color: "text.secondary", textAlign: "center" }}
+          sx={{ fontSize: 11, color: "text.secondary", textAlign: "center" }}
         >
           {subtitle}
         </Typography>
@@ -62,8 +62,8 @@ export default function WidgetMetricCard({ config }) {
 
       {trend && (
         <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mt: 0.25 }}>
-          <Iconify icon={trendIcon} width={16} sx={{ color: trendColor }} />
-          <Typography sx={{ fontSize: 12, fontWeight: 600, color: trendColor }}>
+          <Iconify icon={trendIcon} width={14} sx={{ color: trendColor }} />
+          <Typography sx={{ fontSize: 11, fontWeight: 600, color: trendColor }}>
             {trend}
           </Typography>
         </Box>

@@ -19,11 +19,11 @@ const componentFilter = {
     componentKey: "key",
   },
   createFirstDataset: {
-    bottomAction: false,
+    bottomAction: true,
     componentKey: "dataset",
   },
   createFirstEvaluation: {
-    bottomAction: false,
+    bottomAction: true,
     componentKey: "evals",
   },
   RunFirstExperiment: {
@@ -41,7 +41,12 @@ const componentFilter = {
   complete: { bottomAction: false, componentKey: "complete" },
 };
 
-const InitialSetupOptions = ({ currentLabel, setCurrentLabel, data }) => {
+const InitialSetupOptions = ({
+  currentLabel,
+  setCurrentLabel,
+  data,
+  refetchChecks,
+}) => {
   const { bottomAction, componentKey } = useMemo(() => {
     if (Object.prototype.hasOwnProperty.call(componentFilter, currentLabel)) {
       return componentFilter[currentLabel];
@@ -88,7 +93,7 @@ const InitialSetupOptions = ({ currentLabel, setCurrentLabel, data }) => {
           >
             <SvgColor
               aria-hidden
-              width={16}
+              width={14}
               src="/assets/icons/navbar/ic_evaluate.svg"
             />
             <Typography
@@ -113,7 +118,11 @@ const InitialSetupOptions = ({ currentLabel, setCurrentLabel, data }) => {
           <RunFirstExperiment setCurrentLabel={setCurrentLabel} />
         </ShowComponent>
         <ShowComponent condition={componentKey === "observe"}>
-          <SetupObsabilityInApplication setCurrentLabel={setCurrentLabel} />
+          <SetupObsabilityInApplication
+            setCurrentLabel={setCurrentLabel}
+            observeCompleted={Boolean(data?.observe)}
+            refetchChecks={refetchChecks}
+          />
         </ShowComponent>
         <ShowComponent condition={componentKey === "invite"}>
           <InviteTeamMembers />
@@ -136,6 +145,7 @@ InitialSetupOptions.propTypes = {
   currentLabel: PropTypes.string,
   setCurrentLabel: PropTypes.func,
   data: PropTypes.object,
+  refetchChecks: PropTypes.func,
 };
 
 export default InitialSetupOptions;

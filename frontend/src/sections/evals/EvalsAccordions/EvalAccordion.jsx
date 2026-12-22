@@ -174,7 +174,7 @@ const EvalAccordion = ({
                   >
                     <Typography
                       sx={{
-                        fontSize: "12px",
+                        fontSize: "11px",
                         fontWeight: "500",
                         padding: "5px 5px",
                         fontFamily: theme.typography.fontFamily,
@@ -233,7 +233,7 @@ const EvalAccordion = ({
                                   minHeight: "80px",
                                   background: "transparent",
                                   resize: "none",
-                                  fontSize: "12px",
+                                  fontSize: "11px",
                                   color: theme.palette.text.primary,
                                   fontFamily: theme.typography.fontFamily,
                                   verticalAlign: "top",

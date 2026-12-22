@@ -75,16 +75,15 @@ afterEach(() => {
 });
 
 describe("Org config editor chrome", () => {
-  it("titles the dialog at 16px/600, larger than its 14px section headings", () => {
+  it("titles the dialog with the theme's dialog title, no size override", () => {
     setPhone(false);
     renderEditor();
     const dialog = screen.getByRole("dialog", {
       name: "Edit organization config",
     });
     const title = within(dialog).getByText("Edit organization config");
-    const style = window.getComputedStyle(title);
-    expect(style.fontSize).toBe("16px");
-    expect(String(style.fontWeight)).toBe("600");
+    expect(title).toHaveClass("MuiDialogTitle-root");
+    expect(title.getAttribute("style") || "").not.toMatch(/font-size/);
   });
 
   it("has an X that closes the editor", async () => {

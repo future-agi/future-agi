@@ -97,6 +97,7 @@ export const toVersion = (v) => ({
   noCodeChangesFrom: Number.isInteger(v.no_code_changes_from)
     ? v.no_code_changes_from
     : null,
+  canSettleConnector: !!v.can_settle_connector,
   readingEnvironment: v.reading_environment
     ? { id: v.reading_environment.id, name: v.reading_environment.name }
     : null,

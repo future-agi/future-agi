@@ -25,7 +25,7 @@ const DatasetCellRenderer = (props) => {
     >
       <CompareDatasetSummaryIcon index={props.data.datasetIndex} />
       <Typography
-        sx={{ fontSize: "12px", fontWeight: 400, color: "text.primary" }}
+        sx={{ fontSize: "11px", fontWeight: 400, color: "text.primary" }}
       >
         {props.value}
       </Typography>

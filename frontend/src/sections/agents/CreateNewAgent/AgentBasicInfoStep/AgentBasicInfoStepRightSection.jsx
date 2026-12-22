@@ -59,8 +59,8 @@ const AgentBasicInfoStepRightSection = () => {
             >
               <Icon
                 icon="solar:play-linear"
-                width={22}
-                height={22}
+                width={20}
+                height={20}
                 color="white"
                 style={{ pointerEvents: "none" }}
               />
@@ -108,8 +108,8 @@ const AgentBasicInfoStepRightSection = () => {
               <SvgColor
                 src={"/assets/icons/agent/play_button.svg"}
                 sx={{
-                  height: 20,
-                  width: 20,
+                  height: 18,
+                  width: 18,
                 }}
               />
               <Typography

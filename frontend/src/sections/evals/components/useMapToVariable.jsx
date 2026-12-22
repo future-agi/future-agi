@@ -119,7 +119,7 @@ export function useMapToVariable({
               ...sx,
             }}
           >
-            <Iconify icon="solar:arrow-right-linear" width={16} />
+            <Iconify icon="solar:arrow-right-linear" width={14} />
           </IconButton>
         </CustomTooltip>
       );
@@ -174,7 +174,7 @@ export function useMapToVariable({
             <ListItemIcon sx={{ minWidth: 0, mr: 0.25 }}>
               <Iconify
                 icon={isThis ? "solar:check-circle-bold" : "solar:code-linear"}
-                width={16}
+                width={14}
                 sx={{ color: isThis ? "status.success.fg" : "text.secondary" }}
               />
             </ListItemIcon>
@@ -218,7 +218,7 @@ export function useMapToVariable({
         sx={{ py: 0.5 }}
       >
         <ListItemIcon sx={{ minWidth: 0, mr: 0.25 }}>
-          <Iconify icon="solar:copy-linear" width={16} />
+          <Iconify icon="solar:copy-linear" width={14} />
         </ListItemIcon>
         {/* eslint-disable-next-line react/prop-types */}
         <ListItemText

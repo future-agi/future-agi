@@ -115,6 +115,7 @@ export default function EnvironmentFilters({
   onChange,
   statusCounts,
   shown,
+  trailing = null,
 }) {
   const { data: agents } = useConnectedAgents({
     page: 0,
@@ -180,7 +181,7 @@ export default function EnvironmentFilters({
             <InputAdornment position="start">
               <Iconify
                 icon="solar:magnifer-linear"
-                width={16}
+                width={14}
                 sx={{ color: "text.subtitle" }}
               />
             </InputAdornment>
@@ -223,6 +224,12 @@ export default function EnvironmentFilters({
           {clearLabel}
         </Button>
       )}
+      {trailing && (
+        <>
+          <Box sx={{ flex: 1 }} />
+          {trailing}
+        </>
+      )}
     </ListToolbar>
   );
 }
@@ -237,4 +244,5 @@ EnvironmentFilters.propTypes = {
   onChange: PropTypes.func.isRequired,
   statusCounts: PropTypes.oneOfType([PropTypes.object, PropTypes.symbol]),
   shown: PropTypes.number,
+  trailing: PropTypes.node,
 };

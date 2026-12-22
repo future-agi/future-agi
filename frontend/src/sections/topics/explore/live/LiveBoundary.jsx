@@ -40,10 +40,10 @@ function Onboarding({ projectId, config, canWrite, onSettings }) {
       <Stack gap={1} alignItems="center" sx={{ textAlign: "center" }}>
         <Iconify
           icon="solar:widget-4-linear"
-          width={28}
+          width={25}
           sx={{ color: "text.secondary" }}
         />
-        <Typography component="h2" sx={{ fontSize: 20, fontWeight: 600 }}>
+        <Typography component="h2" sx={{ fontSize: 18, fontWeight: 600 }}>
           Discover what users need
         </Typography>
         <Typography variant="body2" color="text.secondary">
@@ -85,7 +85,7 @@ function Onboarding({ projectId, config, canWrite, onSettings }) {
           >
             <Iconify
               icon={icon}
-              width={20}
+              width={18}
               sx={{ mb: 0.5, color: "text.secondary" }}
             />
             <Typography variant="m3" sx={{ fontWeight: 600 }}>

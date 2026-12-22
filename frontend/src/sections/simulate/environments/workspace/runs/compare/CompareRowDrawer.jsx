@@ -272,7 +272,7 @@ export default function CompareRowDrawer({
                   aria-label={COMPARE_COPY.copyCallId}
                   onClick={() => navigator.clipboard?.writeText(callId)}
                 >
-                  <Iconify icon="solar:copy-linear" width={14} />
+                  <Iconify icon="solar:copy-linear" width={13} />
                 </IconButton>
               </CustomTooltip>
             )}
@@ -335,7 +335,7 @@ export default function CompareRowDrawer({
                 icon={
                   voice ? "solar:phone-linear" : "solar:chat-round-line-linear"
                 }
-                width={14}
+                width={13}
               />
               <span>{voice ? COMPARE_COPY.voice : COMPARE_COPY.chat}</span>
             </Stack>
@@ -360,7 +360,7 @@ export default function CompareRowDrawer({
           >
             <Iconify
               icon="solar:documents-linear"
-              width={15}
+              width={14}
               sx={{ color: "text.secondary", flexShrink: 0 }}
             />
             <Typography

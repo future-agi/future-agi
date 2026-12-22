@@ -1,395 +1,101 @@
-import React, { useMemo } from "react";
+import React from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
-import ButtonBase from "@mui/material/ButtonBase";
+import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
 
 import { LogoMark } from "../components/frame";
-import { GatewayIcon } from "../shell/gateway-icons";
 import {
   POPULAR_BYOK_PROVIDERS,
   PROVIDER_BRANDS,
   providerBrandSrc,
 } from "./providerBrands";
 
-function KpiCard({ label, value, detail, icon, children }) {
-  return (
-    <Box
-      sx={{
-        p: 1.75,
-        borderRadius: 1,
-        border: "1px solid",
-        borderColor: "divider",
-        bgcolor: "background.paper",
-        display: "flex",
-        flexDirection: "column",
-        justifyContent: "space-between",
-        gap: 1,
-        minWidth: 0,
-      }}
-    >
-      <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-        <Box
-          aria-hidden
-          sx={{
-            width: 26,
-            height: 26,
-            borderRadius: 1,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            bgcolor: "background.neutral",
-            color: "text.secondary",
-            flexShrink: 0,
-          }}
-        >
-          <GatewayIcon name={icon} size={14} />
-        </Box>
-        <Typography
-          variant="caption"
-          color="text.secondary"
-          sx={{ fontWeight: 600, fontSize: 12, lineHeight: 1.2 }}
-          noWrap
-        >
-          {label}
-        </Typography>
-      </Box>
-
-      {children || (
-        <Box sx={{ display: "flex", flexDirection: "column", gap: 0.25 }}>
-          <Typography
-            variant="h6"
-            color="text.primary"
-            sx={{ fontWeight: 600, lineHeight: 1.2 }}
-            noWrap
-          >
-            {value}
-          </Typography>
-          {detail && (
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              sx={{ fontSize: 11 }}
-              noWrap
-            >
-              {detail}
-            </Typography>
-          )}
-        </Box>
-      )}
-    </Box>
-  );
-}
-
-KpiCard.propTypes = {
-  label: PropTypes.string.isRequired,
-  value: PropTypes.node,
-  detail: PropTypes.string,
-  icon: PropTypes.string.isRequired,
-  children: PropTypes.node,
-};
-
 /**
- * Unified BYOK overview strip: 4 compact KPI cards + 1-click Popular Providers
- * Quick-Connect strip with real offline brand SVGs.
+ * Popular providers, shown under the empty provider list: a flat list with an
+ * outlined Connect per provider. The empty state above owns the primary action.
  */
 export default function ByokOverviewStrip({
   rows,
+  // eslint-disable-next-line no-unused-vars
   existingProviders,
   canEdit,
   onQuickConnect,
 }) {
   const theme = useTheme();
 
-  const connectedKeys = useMemo(() => {
-    const keys = new Set();
-    Object.keys(existingProviders || {}).forEach((k) =>
-      keys.add(String(k).toLowerCase()),
-    );
-    (rows || []).forEach((r) => {
-      if (r?.name) keys.add(String(r.name).toLowerCase());
-      if (r?.id) keys.add(String(r.id).toLowerCase());
-    });
-    return keys;
-  }, [existingProviders, rows]);
+  const connectedCount = Array.isArray(rows) ? rows.length : 0;
 
-  const { connectedCount, totalModels, healthyCount } = useMemo(() => {
-    const list = Array.isArray(rows) ? rows : [];
-    const modelSet = new Set();
-    let healthy = 0;
-    list.forEach((row) => {
-      (row.models || []).forEach((m) => modelSet.add(`${row.name}:${m}`));
-      if (row.status === "healthy" || row.status === "too_few") healthy += 1;
-    });
-    return {
-      connectedCount: list.length,
-      totalModels: modelSet.size,
-      healthyCount: healthy,
-    };
-  }, [rows]);
-
-  const isProviderConnected = (presetId) => {
-    if (presetId === "custom") return false;
-    if (connectedKeys.has(presetId)) return true;
-    for (const k of connectedKeys) {
-      if (
-        k === presetId ||
-        k.startsWith(`${presetId}-`) ||
-        k.startsWith(`${presetId}_`)
-      ) {
-        return true;
-      }
-    }
-    return false;
-  };
+  if (connectedCount > 0) return null;
 
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-      {/* Compact live KPI summary cards */}
+    <Box
+      component="section"
+      aria-label="Popular providers"
+      data-testid="byok-popular-strip"
+      sx={{ display: "flex", flexDirection: "column", gap: 1 }}
+    >
+      <Typography component="h2" typography="m3">
+        Popular providers
+      </Typography>
       <Box
-        data-testid="byok-kpi-strip"
         sx={{
           display: "grid",
           gridTemplateColumns: {
-            xs: "1fr",
+            xs: "minmax(0, 1fr)",
             sm: "repeat(2, minmax(0, 1fr))",
+            md: "repeat(3, minmax(0, 1fr))",
           },
-          gap: 1.5,
+          columnGap: 3,
         }}
       >
-        <KpiCard
-          label="Connected providers"
-          value={connectedCount}
-          detail={
-            connectedCount === 0
-              ? "Add your first BYOK key"
-              : `${healthyCount} active in gateway`
-          }
-          icon="providers"
-        />
-
-        <KpiCard
-          label="Available models"
-          value={totalModels}
-          detail="Routable across all workspaces"
-          icon="catalog"
-        />
-      </Box>
-
-      {/* 1-Click Popular Providers Quick-Connect Strip (empty state only) */}
-      {connectedCount === 0 && (
-        <Box
-          data-testid="byok-popular-strip"
-          sx={{
-            p: { xs: 1.5, sm: 2 },
-            borderRadius: 1,
-            border: "1px solid",
-            borderColor: "divider",
-            bgcolor: "background.neutral",
-            display: "flex",
-            flexDirection: "column",
-            gap: 1.5,
-          }}
-        >
-          <Box
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              flexWrap: "wrap",
-              gap: 1,
-            }}
-          >
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-              <Typography
-                variant="subtitle2"
-                color="text.primary"
-                sx={{ fontWeight: 600, fontSize: 13 }}
-              >
-                Popular providers · 1-click connect
-              </Typography>
-              <Box
-                component="span"
-                sx={{
-                  px: 1,
-                  py: 0.25,
-                  borderRadius: 99,
-                  fontSize: 11,
-                  fontWeight: 600,
-                  color: "text.secondary",
-                  bgcolor: "background.neutral",
-                  border: "1px solid",
-                  borderColor: "divider",
-                }}
-              >
-                BYOK
-              </Box>
-            </Box>
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              sx={{ fontSize: 12 }}
+        {POPULAR_BYOK_PROVIDERS.map((item) => {
+          const brand = PROVIDER_BRANDS[item.id];
+          const src = providerBrandSrc(brand, theme.palette.mode);
+          return (
+            <Box
+              key={item.id}
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                gap: 1,
+                minWidth: 0,
+                py: 0.75,
+                borderBottom: "1px solid",
+                borderColor: "divider",
+              }}
             >
-              Select any provider to add or manage its API key
-            </Typography>
-          </Box>
-
-          <Box
-            sx={{
-              display: "grid",
-              gridTemplateColumns: {
-                xs: "repeat(2, minmax(0, 1fr))",
-                sm: "repeat(3, minmax(0, 1fr))",
-                md: "repeat(4, minmax(0, 1fr))",
-                lg: "repeat(6, minmax(0, 1fr))",
-              },
-              gap: 1.25,
-            }}
-          >
-            {POPULAR_BYOK_PROVIDERS.map((item) => {
-              const brand = PROVIDER_BRANDS[item.id];
-              const src = providerBrandSrc(brand, theme.palette.mode);
-              const connected = isProviderConnected(item.id);
-              return (
-                <ButtonBase
-                  key={item.id}
-                  disabled={!canEdit}
-                  onClick={() => onQuickConnect(item.id)}
-                  data-testid={`quick-connect-${item.id}`}
-                  sx={{
-                    p: 1.25,
-                    minWidth: 0,
-                    borderRadius: 1,
-                    border: "1px solid",
-                    borderColor: connected
-                      ? "status.success.border"
-                      : "divider",
-                    bgcolor: "background.paper",
-                    textAlign: "left",
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "stretch",
-                    gap: 1,
-                    opacity: canEdit ? 1 : 0.65,
-                    transition:
-                      "border-color 140ms ease, background-color 140ms ease",
-                    "&:hover": {
-                      borderColor: connected
-                        ? "status.success.fg"
-                        : "text.secondary",
-                      bgcolor: "action.hover",
-                    },
-                  }}
-                >
-                  <Box
-                    sx={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 1,
-                      minWidth: 0,
-                    }}
-                  >
-                    {src ? (
-                      <LogoMark
-                        name={item.label}
-                        src={src}
-                        size={28}
-                        framed
-                        surface={
-                          !brand?.darkSrc
-                            ? theme.palette.common.white
-                            : undefined
-                        }
-                        initials={brand?.initials}
-                      />
-                    ) : (
-                      <Box
-                        aria-hidden
-                        sx={{
-                          width: 28,
-                          height: 28,
-                          borderRadius: 1,
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          bgcolor: "background.neutral",
-                          color: "text.secondary",
-                          flexShrink: 0,
-                        }}
-                      >
-                        <GatewayIcon name="providers" size={14} />
-                      </Box>
-                    )}
-                    <Typography
-                      variant="body2"
-                      color="text.primary"
-                      sx={{
-                        fontWeight: 600,
-                        fontSize: 12,
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      {item.label}
-                    </Typography>
-                  </Box>
-
-                  <Box sx={{ display: "flex", alignItems: "center" }}>
-                    {connected ? (
-                      <Box
-                        component="span"
-                        sx={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 0.5,
-                          px: 1,
-                          py: 0.25,
-                          borderRadius: 99,
-                          fontSize: 11,
-                          fontWeight: 600,
-                          color: "status.success.fg",
-                          bgcolor: "status.success.bg",
-                        }}
-                      >
-                        <Box
-                          component="span"
-                          sx={{
-                            width: 6,
-                            height: 6,
-                            borderRadius: "50%",
-                            bgcolor: "status.success.solid",
-                          }}
-                        />
-                        Connected
-                      </Box>
-                    ) : (
-                      <Box
-                        component="span"
-                        sx={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 0.5,
-                          px: 1,
-                          py: 0.25,
-                          borderRadius: 99,
-                          fontSize: 11,
-                          fontWeight: 600,
-                          color: "text.primary",
-                          bgcolor: "background.neutral",
-                        }}
-                      >
-                        + Connect
-                      </Box>
-                    )}
-                  </Box>
-                </ButtonBase>
-              );
-            })}
-          </Box>
-        </Box>
-      )}
+              <LogoMark
+                name={item.label}
+                src={src || undefined}
+                size={24}
+                framed
+                surface={
+                  src && !brand?.darkSrc
+                    ? theme.palette.common.white
+                    : undefined
+                }
+                initials={brand?.initials}
+              />
+              <Typography typography="s1" noWrap sx={{ flex: 1, minWidth: 0 }}>
+                {item.label}
+              </Typography>
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                disabled={!canEdit}
+                onClick={() => onQuickConnect(item.id)}
+                data-testid={`quick-connect-${item.id}`}
+                aria-label={`Connect ${item.label}`}
+              >
+                Connect
+              </Button>
+            </Box>
+          );
+        })}
+      </Box>
     </Box>
   );
 }

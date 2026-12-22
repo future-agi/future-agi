@@ -463,7 +463,7 @@ const EvaluationDrawerChild = ({
                 {experimentList ? (
                   <Typography
                     component="h2"
-                    fontSize={16}
+                    fontSize={14}
                     fontWeight={600}
                     id={listTitleId}
                     sx={{ minWidth: 0, m: 0, overflowWrap: "anywhere" }}
@@ -471,7 +471,7 @@ const EvaluationDrawerChild = ({
                     All evaluations
                   </Typography>
                 ) : (
-                  <Typography fontSize={16} fontWeight={600}>
+                  <Typography fontSize={14} fontWeight={600}>
                     All evaluations
                   </Typography>
                 )}
@@ -569,11 +569,11 @@ const EvaluationDrawerChild = ({
                       : { width: "100%", height: "calc(100% - 50px)" }
                   }
                 >
-                  <Typography fontSize={16} fontWeight="600">
+                  <Typography fontSize={14} fontWeight="600">
                     No evaluations added
                   </Typography>
                   <Typography
-                    fontSize={12}
+                    fontSize={11}
                     color={theme.palette.text.disabled}
                     mb={theme.spacing(2)}
                   >
@@ -586,7 +586,7 @@ const EvaluationDrawerChild = ({
                     onClick={() => setVisibleSection("config")}
                     startIcon={
                       <SvgColor
-                        width={16}
+                        width={14}
                         src="/assets/icons/action_buttons/ic_add.svg"
                         sx={{
                           color: "inherit",

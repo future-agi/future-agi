@@ -168,7 +168,7 @@ function KeepAsMustPassBarContent({
     >
       <Iconify
         icon={kept ? "solar:check-circle-linear" : "solar:shield-check-linear"}
-        width={16}
+        width={14}
         sx={{
           color: kept ? "status.success.fg" : "text.secondary",
           flexShrink: 0,

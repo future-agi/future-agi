@@ -240,6 +240,8 @@ class RunPrompt:
         dataset_id=None,
         run_id=None,
         source=None,
+        timeout=None,
+        num_retries=None,
     ):
         self.model = model
         self.messages = messages
@@ -312,6 +314,9 @@ class RunPrompt:
             )
         )
 
+        self.timeout = timeout
+        self.num_retries = num_retries
+
         # Extract reasoning parameters from run_prompt_config
         # Note: Config can have either camelCase (from frontend/DB) or snake_case (from converted requests)
         reasoning_config = self.run_prompt_config.get("reasoning", {})
@@ -358,6 +363,8 @@ class RunPrompt:
             Exception: If all retries are exhausted
         """
         last_exception = None
+        if self.num_retries is not None:
+            max_retries = max(1, int(self.num_retries) + 1)
 
         for attempt in range(max_retries):
             try:

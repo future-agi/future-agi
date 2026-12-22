@@ -7,8 +7,6 @@ import {
   Typography,
   TextField,
   MenuItem,
-  Paper,
-  Alert,
   IconButton,
   Button,
   Divider,
@@ -19,6 +17,7 @@ import {
 } from "@mui/material";
 import { Icon } from "@iconify/react";
 import { useAvailableModels } from "../hooks/useAvailableModels";
+import { FIELD_ROW_KEEP, fieldRowSx } from "../components/frame/fieldRow";
 
 // What each override does on the gateway (modeldb/orgdb, the cost and
 // validation plugins, auto, /v1/models, /v1/capabilities, /v1/count_tokens).
@@ -71,6 +70,8 @@ const ModelDatabaseConfigTab = ({
   const config = modelDatabase || {};
   const overrides = config.overrides || {};
   const [newModelId, setNewModelId] = useState("");
+  // Overrides start collapsed; one just added opens so it can be filled in.
+  const [addedModelId, setAddedModelId] = useState(null);
 
   const updateOverrides = (newOverrides) => {
     onChange({ ...config, overrides: newOverrides });
@@ -80,6 +81,7 @@ const ModelDatabaseConfigTab = ({
     const id = newModelId.trim();
     if (!id || overrides[id]) return;
     updateOverrides({ ...overrides, [id]: {} });
+    setAddedModelId(id);
     setNewModelId("");
   };
 
@@ -131,27 +133,29 @@ const ModelDatabaseConfigTab = ({
   return (
     <Box>
       {confirmation}
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <Icon icon="solar:database-linear" width={24} />
-        <Typography variant="h6">Model database overrides</Typography>
-      </Stack>
+      <Typography variant="m3" component="h3" sx={{ mb: 1 }}>
+        Model database overrides
+      </Typography>
 
-      <Alert severity="info" sx={{ mb: 2 }}>
+      <Typography
+        variant="s1"
+        color="text.secondary"
+        component="p"
+        sx={{ mb: 2 }}
+      >
         Override model metadata (token limits, pricing, capabilities) for this
         organization&apos;s requests. Overrides are merged on top of the
         gateway&apos;s model database: a field you leave blank keeps its value.{" "}
         {managedOffered
           ? "Prices: a Cost Tracking custom price wins over these, and Future AGI models stay on their catalog price."
           : "Prices: a Cost Tracking custom price wins over these."}
-      </Alert>
+      </Typography>
 
       {/* Add model */}
-      <Paper variant="outlined" sx={{ p: 2, mb: 3 }}>
-        <Typography variant="subtitle2" sx={{ mb: 1 }}>
-          Add model override
-        </Typography>
-        <Stack direction="row" spacing={1}>
+      <Box sx={{ mb: 3 }}>
+        <Stack direction="row" spacing={1} alignItems="center" sx={fieldRowSx}>
           <Autocomplete
+            className={FIELD_ROW_KEEP}
             freeSolo
             options={availableModels.filter((m) => !overrides[m])}
             inputValue={newModelId}
@@ -165,6 +169,7 @@ const ModelDatabaseConfigTab = ({
               <TextField
                 {...params}
                 size="small"
+                label="Add model override"
                 placeholder="Model ID (e.g. gpt-5.2, claude-sonnet-4-6)"
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
@@ -185,11 +190,11 @@ const ModelDatabaseConfigTab = ({
             Add override
           </Button>
         </Stack>
-      </Paper>
+      </Box>
 
       {/* Model override cards */}
       {modelIds.length === 0 && (
-        <Typography variant="body2" color="text.secondary">
+        <Typography variant="s1" color="text.secondary">
           No model overrides configured. Add a model above to customize its
           metadata for this organization.
         </Typography>
@@ -201,7 +206,11 @@ const ModelDatabaseConfigTab = ({
         const capabilities = ov.capabilities || {};
 
         return (
-          <Accordion key={modelId} defaultExpanded sx={{ mb: 1 }}>
+          <Accordion
+            key={modelId}
+            defaultExpanded={modelId === addedModelId}
+            sx={{ mb: 1 }}
+          >
             <AccordionSummary
               expandIcon={<Icon icon="solar:alt-arrow-down-linear" />}
             >
@@ -211,13 +220,9 @@ const ModelDatabaseConfigTab = ({
                 spacing={1}
                 sx={{ flex: 1 }}
               >
-                <Icon icon="solar:box-linear" width={18} />
-                <Typography variant="subtitle1" fontWeight="600">
-                  {modelId}
-                </Typography>
+                <Typography variant="m3">{modelId}</Typography>
                 <Box sx={{ flex: 1 }} />
                 <IconButton
-                  sx={{ color: "status.danger.fg" }}
                   size="small"
                   aria-label={`Remove model override ${modelId}`}
                   onClick={(e) => {
@@ -225,17 +230,17 @@ const ModelDatabaseConfigTab = ({
                     removeModel(modelId);
                   }}
                 >
-                  <Icon icon="solar:trash-bin-trash-linear" width={18} />
+                  <Icon icon="solar:trash-bin-trash-linear" width={16} />
                 </IconButton>
               </Stack>
             </AccordionSummary>
             <AccordionDetails>
               <Stack spacing={2}>
                 {/* Token limits */}
-                <Typography variant="body2" fontWeight={500}>
+                <Typography variant="m3" component="h4">
                   Token limits
                 </Typography>
-                <Typography variant="caption" color="text.secondary">
+                <Typography variant="s3" color="text.secondary">
                   {limitsHelp(managedOffered)}
                 </Typography>
                 <Stack direction="row" spacing={2}>
@@ -276,17 +281,17 @@ const ModelDatabaseConfigTab = ({
                 <Divider />
 
                 {/* Pricing */}
-                <Typography variant="body2" fontWeight={500}>
+                <Typography variant="m3" component="h4">
                   Pricing (USD per token)
                 </Typography>
-                <Typography variant="caption" color="text.secondary">
+                <Typography variant="s3" color="text.secondary">
                   {pricingHelp(managedOffered)}
                 </Typography>
                 <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
                   <TextField
                     size="small"
                     type="number"
-                    label="Input per Token"
+                    label="Input per token"
                     value={pricing.input_per_token ?? ""}
                     onChange={(e) =>
                       updatePricing(modelId, "input_per_token", e.target.value)
@@ -297,7 +302,7 @@ const ModelDatabaseConfigTab = ({
                   <TextField
                     size="small"
                     type="number"
-                    label="Output per Token"
+                    label="Output per token"
                     value={pricing.output_per_token ?? ""}
                     onChange={(e) =>
                       updatePricing(modelId, "output_per_token", e.target.value)
@@ -329,10 +334,10 @@ const ModelDatabaseConfigTab = ({
                 <Divider />
 
                 {/* Capabilities */}
-                <Typography variant="body2" fontWeight={500}>
+                <Typography variant="m3" component="h4">
                   Capabilities
                 </Typography>
-                <Typography variant="caption" color="text.secondary">
+                <Typography variant="s3" color="text.secondary">
                   {CAPABILITIES_HELP}
                 </Typography>
                 <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>

@@ -49,14 +49,14 @@ const StepperForExperiment = ({ issues = [] }) => {
           marker = (
             <SvgColor
               src="/assets/icons/ic_check.svg"
-              sx={{ width: 24, height: 24, color: "background.default" }}
+              sx={{ width: 22, height: 22, color: "background.default" }}
             />
           );
         if (isWarn)
           marker = (
             <Iconify
               icon="solar:danger-triangle-bold"
-              width={14}
+              width={13}
               sx={{ color: "warning.dark" }}
             />
           );
@@ -133,8 +133,8 @@ const StepperForExperiment = ({ issues = [] }) => {
               <SvgColor
                 src="/assets/icons/navbar/ic_nav_close_toggle.svg"
                 sx={{
-                  height: 20,
-                  width: 20,
+                  height: 18,
+                  width: 18,
                   opacity: isActive || visited ? 0.8 : 0.3,
                 }}
               />

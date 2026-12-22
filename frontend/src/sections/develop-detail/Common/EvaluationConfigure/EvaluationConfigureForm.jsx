@@ -554,7 +554,7 @@ const EvaluationConfigureFormChild = ({
       />
       <ShowComponent condition={requiredKeys?.length > 0}>
         <Box sx={isPhone ? { ...inputsSx, ...phoneMappingRowsSx } : inputsSx}>
-          <Typography color="text.secondary" fontWeight={600} fontSize="12px">
+          <Typography color="text.secondary" fontWeight={600} fontSize="11px">
             Required Inputs
           </Typography>
           {requiredKeys?.map((field) => {
@@ -605,7 +605,7 @@ const EvaluationConfigureFormChild = ({
       </ShowComponent>
       <ShowComponent condition={optionalKeys?.length > 0}>
         <Box sx={isPhone ? { ...inputsSx, ...phoneMappingRowsSx } : inputsSx}>
-          <Typography color="text.secondary" fontWeight={600} fontSize="12px">
+          <Typography color="text.secondary" fontWeight={600} fontSize="11px">
             Optional Inputs
           </Typography>
           {optionalKeys?.map((field) => {
@@ -1095,7 +1095,7 @@ const EvaluationConfigureForm = ({
             startIcon={
               <Iconify
                 icon="solar:alt-arrow-left-linear"
-                width="24px"
+                width="22px"
                 sx={{ color: "primary.main" }}
               />
             }
@@ -1107,7 +1107,7 @@ const EvaluationConfigureForm = ({
             Close
           </Button>
         </Box>
-        <Typography fontSize="12px" fontWeight={600} color="text.secondary">
+        <Typography fontSize="11px" fontWeight={600} color="text.secondary">
           {selectedEval?.name || evalConfig?.name}
         </Typography>
         {isLoading && <LinearProgress />}

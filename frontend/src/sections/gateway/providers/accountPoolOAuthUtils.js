@@ -1,3 +1,10 @@
+function parseIPv4Octets(host) {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!match) return null;
+  const octets = match.slice(1).map(Number);
+  return octets.every((n) => n >= 0 && n <= 255) ? octets : null;
+}
+
 function isPrivateOrBlockedHost(hostname) {
   const host = String(hostname || "")
     .trim()
@@ -5,14 +12,26 @@ function isPrivateOrBlockedHost(hostname) {
     .replace(/^\[|\]$/g, "")
     .replace(/\.$/, "");
   if (!host) return true;
-  if (host === "metadata.google.internal" || host === "0.0.0.0" || host === "::") {
+  if (
+    host === "metadata.google.internal" ||
+    host === "0.0.0.0" ||
+    host === "::"
+  ) {
     return true;
   }
-  if (/^10\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host)) {
-    return true;
+  const ipv4 = parseIPv4Octets(host);
+  if (ipv4) {
+    const [a, b] = ipv4;
+    if (a === 10) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    // CGNAT 100.64.0.0/10
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    return false;
   }
-  const m172 = /^172\.(\d+)\./.exec(host);
-  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) {
+  // IPv6 ULA (fc00::/7) and link-local (fe80::/10)
+  if (/^f[cd][0-9a-f]{2}:/.test(host) || /^fe[89ab][0-9a-f]:/.test(host)) {
     return true;
   }
   return false;
@@ -24,12 +43,11 @@ export function isLoopbackHostname(hostname) {
     .toLowerCase()
     .replace(/^\[|\]$/g, "")
     .replace(/\.$/, "");
-  return (
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    host === "127.0.0.1" ||
-    host === "::1"
-  );
+  if (host === "localhost" || host.endsWith(".localhost") || host === "::1") {
+    return true;
+  }
+  const ipv4 = parseIPv4Octets(host);
+  return Boolean(ipv4 && ipv4[0] === 127);
 }
 
 /**
@@ -55,8 +73,17 @@ export function isBrowserOAuthCallbackSupported(uri) {
 }
 
 export function normalizeOAuthProviderId(provider) {
-  const raw = String(provider || "").trim().toLowerCase();
+  const raw = String(provider || "")
+    .trim()
+    .toLowerCase();
   switch (raw) {
+    case "anthropic":
+    case "anthropic-oauth":
+    case "claude":
+    case "claude-oauth":
+    case "claude-pro":
+    case "claude-max":
+      return "anthropic-oauth";
     case "openai":
     case "codex":
     case "chatgpt":
@@ -82,6 +109,25 @@ export function normalizeOAuthProviderId(provider) {
     case "openrouter":
     case "openrouter-oauth":
       return "openrouter-oauth";
+    case "qwen":
+    case "qwen-oauth":
+    case "dashscope":
+    case "alibaba":
+      return "qwen-oauth";
+    case "devin":
+    case "cognition":
+    case "devin-oauth":
+      return "devin-oauth";
+    case "meta":
+    case "llama":
+    case "meta-oauth":
+      return "meta-oauth";
+    case "azure":
+    case "azure-entra":
+      return "azure-entra";
+    case "custom":
+    case "custom-oidc":
+      return "custom-oidc";
     default:
       return raw;
   }
@@ -94,7 +140,9 @@ export function hasSavedOAuthClient(configs, provider) {
     if (!cfg || typeof cfg !== "object") return false;
     const cfgProv = normalizeOAuthProviderId(cfg.provider);
     if (cfgProv !== target) return false;
-    return Boolean(String(cfg.client_id || "").trim()) || cfg.configured === true;
+    return (
+      Boolean(String(cfg.client_id || "").trim()) || cfg.configured === true
+    );
   });
 }
 
@@ -117,10 +165,24 @@ export function parseOAuthCallbackInput(rawInput, fallbackState = "") {
       ).trim();
       return { code, state, error: oauthError };
     } catch {
-      // Fall through to bare code parsing.
+      // Fall through to code#state and bare code parsing.
     }
   }
-  return { code: trimmed, state: String(fallbackState || "").trim(), error: "" };
+  const hashIdx = trimmed.indexOf("#");
+  if (hashIdx > 0) {
+    const code = trimmed.slice(0, hashIdx).trim();
+    const pastedState = trimmed.slice(hashIdx + 1).trim();
+    return {
+      code,
+      state: pastedState || String(fallbackState || "").trim(),
+      error: "",
+    };
+  }
+  return {
+    code: trimmed,
+    state: String(fallbackState || "").trim(),
+    error: "",
+  };
 }
 
 export function extractPoolError(
@@ -157,7 +219,7 @@ export function extractPoolError(
     (lowered.includes("redirect_uri") &&
       (lowered.includes("https") || lowered.includes("public host")))
   ) {
-    return "Browser OAuth sign-in requires a public HTTPS HOST_API (or localhost). Open the dashboard over HTTPS, or use OpenAI Codex manual sign-in.";
+    return "Browser OAuth sign-in requires a public HTTPS HOST_API (or localhost). Open the dashboard over HTTPS, or use Claude or OpenAI Codex manual sign-in.";
   }
   if (lowered.startsWith("invalid input:")) {
     const cleaned = raw.slice("invalid input:".length).trim();

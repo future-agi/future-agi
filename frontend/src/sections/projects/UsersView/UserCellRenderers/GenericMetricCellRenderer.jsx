@@ -9,7 +9,7 @@ const iconMap = {
   tokens: (
     <SvgColor
       src="/assets/icons/components/ic_newcoin.svg"
-      sx={{ width: 15, height: 15, color: "text.disabled" }}
+      sx={{ width: 14, height: 14, color: "text.disabled" }}
     />
   ),
   cost: <Typography variant="body2">$</Typography>,
@@ -17,7 +17,7 @@ const iconMap = {
     <Iconify
       icon="solar:clock-circle-linear"
       color="text.disabled"
-      width={16}
+      width={14}
     />
   ),
 };

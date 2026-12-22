@@ -375,7 +375,7 @@ class TestHttpConfigValidatedOnEveryWritePath:
         node.refresh_from_db()
         assert node.config == before
 
-    def test_update_config_ignored_for_other_node_types(
+    def test_update_config_persists_without_http_bounds_for_other_node_types(
         self, db, graph_version, node_template, user, organization, workspace
     ):
         node, _ = create_node(
@@ -390,7 +390,6 @@ class TestHttpConfigValidatedOnEveryWritePath:
             organization,
             workspace,
         )
-        before = dict(node.config)
         update_node(
             node=node,
             data={"config": {"retries": 100000}},
@@ -399,7 +398,7 @@ class TestHttpConfigValidatedOnEveryWritePath:
             workspace=workspace,
         )
         node.refresh_from_db()
-        assert node.config == before
+        assert node.config == {"retries": 100000}
 
     def _snapshot_node(self, http_template, config):
         return {

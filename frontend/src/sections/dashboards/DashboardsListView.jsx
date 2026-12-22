@@ -87,7 +87,7 @@ function CreatorAvatar({ db }) {
               sx={{
                 width: 24,
                 height: 24,
-                fontSize: "12px",
+                fontSize: "11px",
                 fontWeight: 600,
               }}
             >
@@ -161,7 +161,7 @@ function CreatorAvatar({ db }) {
           sx={{
             width: 26,
             height: 26,
-            fontSize: "12px",
+            fontSize: "11px",
             fontWeight: 600,
           }}
         >
@@ -312,9 +312,9 @@ export default function DashboardsListView() {
               size="small"
               variant={creatorFilter.length > 0 ? "contained" : "outlined"}
               onClick={(e) => setCreatorMenuAnchor(e.currentTarget)}
-              startIcon={<Iconify icon="solar:user-linear" width={20} />}
+              startIcon={<Iconify icon="solar:user-linear" width={18} />}
               endIcon={
-                <Iconify icon="solar:alt-arrow-down-linear" width={16} />
+                <Iconify icon="solar:alt-arrow-down-linear" width={14} />
               }
               sx={{
                 borderColor: "divider",
@@ -346,7 +346,7 @@ export default function DashboardsListView() {
                   sx={{ mr: 0.5 }}
                 />
                 <Stack direction="row" alignItems="center" gap={1}>
-                  <Iconify icon="solar:users-group-rounded-linear" width={16} />
+                  <Iconify icon="solar:users-group-rounded-linear" width={14} />
                   <Typography variant="body2">Anyone</Typography>
                 </Stack>
               </MenuItem>
@@ -371,7 +371,7 @@ export default function DashboardsListView() {
                         sx={{
                           width: 22,
                           height: 22,
-                          fontSize: "12px",
+                          fontSize: "11px",
                           fontWeight: 600,
                         }}
                       >
@@ -397,7 +397,7 @@ export default function DashboardsListView() {
             >
               <SvgColor
                 src="/assets/icons/agent/docs.svg"
-                sx={{ height: 16, width: 16, mr: 1 }}
+                sx={{ height: 14, width: 14, mr: 1 }}
               />
               <Typography typography="s2" fontWeight="fontWeightMedium">
                 View Docs
@@ -584,7 +584,7 @@ export default function DashboardsListView() {
                 >
                   <Iconify
                     icon="solar:widget-4-linear"
-                    width={20}
+                    width={18}
                     sx={{ color: "primary.main", mr: 1.5, flexShrink: 0 }}
                   />
 
@@ -661,7 +661,7 @@ export default function DashboardsListView() {
                         flexShrink: 0,
                       }}
                     >
-                      <Iconify icon="solar:trash-bin-trash-linear" width={20} />
+                      <Iconify icon="solar:trash-bin-trash-linear" width={18} />
                     </IconButton>
                   )}
                 </Stack>
