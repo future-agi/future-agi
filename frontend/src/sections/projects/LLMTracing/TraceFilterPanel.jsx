@@ -3537,11 +3537,13 @@ export function PropertyPicker({
       exactAttributeReadState === "error" ||
       exactAttributeReadState === "degraded";
   // Under the unified catalog the retained-key lookup stays idle, so its
-  // own end never comes: the catalog's settled search (no page left, no
-  // read in flight, not deferred to the legacy read) is the end instead.
+  // own end never comes: offer the manual exact-attribute fallback once
+  // the catalog's settled search (no page left, no read in flight, not
+  // deferred to the legacy read) finds no matching properties.
   const unifiedCatalogSearchExhausted = Boolean(
     unifiedCatalogActive &&
       trimmedSearch &&
+      filtered.length === 0 &&
       searchedCatalogOwnsResults &&
       !unifiedCatalogSearchLoading &&
       !searchedCatalog.hasNextPage &&

@@ -352,6 +352,41 @@ describe("PropertyPicker", () => {
       ).toHaveTextContent("Use exact attribute: order.region"),
     );
   });
+
+  it("does not append 'Use exact attribute:' under the catalog when properties match the search", async () => {
+    exactAttributePropertiesMock.mockReturnValue(
+      exactAttributeState({ data: [], browseStatus: undefined }),
+    );
+    renderPicker({
+      unifiedCatalogActive: true,
+      properties: [
+        {
+          id: "eval-1",
+          name: "prefix-eval-a",
+          category: "eval",
+          type: "string",
+        },
+        {
+          id: "eval-2",
+          name: "prefix-eval-b",
+          category: "eval",
+          type: "string",
+        },
+      ],
+    });
+
+    typeSearch("prefix-eval");
+
+    await waitFor(() => {
+      const ids = [
+        ...document.querySelectorAll("[data-filter-property-option]"),
+      ].map((node) => node.getAttribute("data-filter-property-option"));
+      expect(ids).toEqual(["eval-1", "eval-2"]);
+    });
+    expect(
+      document.querySelector("[data-filter-property-manual-exact]"),
+    ).not.toBeInTheDocument();
+  });
 });
 
 describe("an unseen key on a traces picker under the catalog", () => {
