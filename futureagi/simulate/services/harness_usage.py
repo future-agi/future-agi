@@ -47,6 +47,10 @@ from simulate.services.hosted_harness import (
     PLATFORM_FAILURE_DOMAINS,
     HostedHarnessError,
 )
+from simulate.services.hosted_harness_ingestion import (
+    _assert_current_attempt,
+    lock_current_attempt,
+)
 from simulate.services.voice_billing import (
     billable_voice_sim_seconds,
     has_verified_system_engine_costs,
@@ -803,7 +807,13 @@ def check_harness_usage(attempt: HostedHarnessAttempt, action: str) -> dict:
     # HostedHarnessJob row so concurrent eval cost accruals do not stall behind
     # receipt scans. Acquire FOR UPDATE only when metadata or limit_reached_at
     # actually needs to be written.
-    job = HostedHarnessJob.no_workspace_objects.get(id=attempt.job_id)
+    current = (
+        HostedHarnessAttempt.no_workspace_objects.using("default")
+        .select_related("job")
+        .get(id=attempt.id)
+    )
+    _assert_current_attempt(current)
+    job = current.job
     max_credits = job_dollar_cap(job)
     limit_hit = False
     if decision["allowed"] and max_credits is not None and is_cloud_billing_active():
@@ -848,9 +858,7 @@ def check_harness_usage(attempt: HostedHarnessAttempt, action: str) -> dict:
     if not needs_write:
         return decision
     with transaction.atomic():
-        job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=attempt.job_id
-        )
+        job = lock_current_attempt(attempt).job
         metadata = dict(job.payload.get("metadata") or {})
         update_fields: list[str] = []
         if not decision["allowed"]:
@@ -1398,7 +1406,11 @@ def require_harness_source_call_usage(
 
 
 def record_harness_usage(
-    attempt: HostedHarnessAttempt, report: dict, *, emit: bool = True
+    attempt: HostedHarnessAttempt,
+    report: dict,
+    *,
+    emit: bool = True,
+    guest: bool = False,
 ) -> dict:
     normalized = json.loads(json.dumps(report, cls=DjangoJSONEncoder))
     records = normalized["records"]
@@ -1409,8 +1421,12 @@ def record_harness_usage(
         )
 
     with transaction.atomic():
-        current = HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
-            id=attempt.id
+        current = (
+            lock_current_attempt(attempt)
+            if guest
+            else HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
+                id=attempt.id
+            )
         )
         old = current.usage_report
         if old is None:

@@ -33,7 +33,12 @@ from simulate.services.harness_design_review import (
 )
 from simulate.services.harness_held_builds import ended_at_hold
 from simulate.services.harness_reviewed_builds import sourced
-from simulate.services.hosted_harness import HostedHarnessError, next_run_cycle
+from simulate.services.hosted_harness import (
+    HOSTED_JOB_SCHEMA_VERSION,
+    HostedHarnessError,
+    next_run_cycle,
+    revoke_prior_attempt_credentials,
+)
 
 if TYPE_CHECKING:
     from accounts.models.user import User
@@ -74,7 +79,8 @@ def retryable(job: HostedHarnessJob) -> bool:
     design was approved, or that had no design to approve. A build parked for a
     typed question is resumable, not retryable."""
     return (
-        job.environment_id is None
+        job.schema_version == HOSTED_JOB_SCHEMA_VERSION
+        and job.environment_id is None
         and _stopped(job)
         and not _read_for_good(job)
         and not _frozen_source_refused(job)
@@ -279,7 +285,10 @@ def _require_retryable_job(
     for_resume: bool = False,
     start_over: bool = False,
 ) -> None:
-    if job.environment_id is not None:
+    if (
+        job.environment_id is not None
+        or job.schema_version != HOSTED_JOB_SCHEMA_VERSION
+    ):
         if for_resume:
             raise HostedHarnessError(
                 "build_resume_not_a_build",
@@ -440,6 +449,7 @@ def _queue_and_start(
         # by no retry or resume, as no new build of it is. Checked inside the
         # same transaction so 409 rolls back any newly created AgentVersion.
         refuse_unready_pin(locked)
+        revoke_prior_attempt_credentials(locked)
 
         previous = {
             "state": locked.state,
@@ -724,7 +734,10 @@ def resume_parked_build(
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=job.id
         )
-        if locked.environment_id is not None:
+        if (
+            locked.environment_id is not None
+            or locked.schema_version != HOSTED_JOB_SCHEMA_VERSION
+        ):
             raise HostedHarnessError(
                 "build_resume_not_a_build",
                 "Only an environment's build can be resumed.",
@@ -752,6 +765,7 @@ def resume_parked_build(
 
         previous_payload = dict(locked.payload or {})
         previous_stage = locked.current_stage
+        revoke_prior_attempt_credentials(locked)
         point: ResumePoint = resume_point(locked)
         metadata.pop("build_parked", None)
         metadata.update(next_run_cycle(locked))

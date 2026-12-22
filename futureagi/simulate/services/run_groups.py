@@ -304,6 +304,9 @@ def _reset_unscheduled_child_if_needed(child: HostedHarnessJob) -> bool:
             or (locked.failure or {}).get("code") != "scheduler_unavailable"
         ):
             return False
+        from simulate.services.hosted_harness import revoke_prior_attempt_credentials
+
+        revoke_prior_attempt_credentials(locked)
         now = timezone.now()
         locked.state = HostedHarnessJob.State.QUEUED
         locked.current_stage = "queued"
