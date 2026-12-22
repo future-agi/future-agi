@@ -1323,11 +1323,20 @@ def _tools_using(tools: list[dict[str, Any]], table: str) -> dict[str, str]:
     return affected
 
 
+def _mentions_any(text: str, names: list[str]) -> bool:
+    return any(
+        _mentions(text, alias)
+        for name in names
+        for alias in (name, name.replace("_", " "))
+    )
+
+
 def impact(job: HostedHarnessJob, kind: str, item_id: str) -> dict[str, Any]:
     review = review_for(job)
     view = _effective(review.get("proposal") or {}, review.get("edits") or [])
     tools = [tool for tool in view.get("tools") or [] if not tool["removed"]]
     rules = [rule for rule in view.get("rules") or [] if not rule["removed"]]
+    use_cases = [case for case in view.get("use_cases") or [] if not case["removed"]]
     if kind == "tool":
         affected = _tools_needing(tools, item_id)
     elif kind == "table":
@@ -1342,11 +1351,12 @@ def impact(job: HostedHarnessJob, kind: str, item_id: str) -> dict[str, Any]:
         "rules": [
             {"id": rule["id"], "text": rule["text"]}
             for rule in rules
-            if any(
-                _mentions(rule["text"], alias)
-                for name in named
-                for alias in (name, name.replace("_", " "))
-            )
+            if _mentions_any(rule["text"], named)
+        ],
+        "use_cases": [
+            {"id": case["id"], "text": case["text"]}
+            for case in use_cases
+            if _mentions_any(case["text"], named)
         ],
     }
 

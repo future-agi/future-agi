@@ -737,8 +737,7 @@ export default function JwtRegisterView() {
           isOSS
             ? undefined
             : t("auth.emailPasswordHelp", {
-                defaultValue:
-                  "We’ll email you a password to finish signing up.",
+                defaultValue: "We’ll email you a link to set your password.",
               })
         }
         error={
