@@ -32315,7 +32315,7 @@ export const ModelHubDatasetsExtractEntitiesCreateParams = zod.object({
   dataset_id: zod.string(),
 });
 
-export const modelHubDatasetsExtractEntitiesCreateBodyLanguageModelIdDefault = `gpt-4`;
+export const modelHubDatasetsExtractEntitiesCreateBodyLanguageModelIdDefault = `gpt-4o`;
 
 export const modelHubDatasetsExtractEntitiesCreateBodyConcurrencyDefault = 5;
 
