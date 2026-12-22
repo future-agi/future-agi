@@ -115,7 +115,9 @@ async def _connect_temporal_client(
     log,
     retry_seconds=5,
 ):
-    """Connect to Temporal, retrying transient startup connect errors until ready or shutdown."""
+    """Connect to Temporal, retrying transient startup errors until ready or stopped."""
+    from temporalio.client import Client
+
     while not shutdown_event.is_set():
         try:
             return await Client.connect(
@@ -351,7 +353,6 @@ class Command(BaseCommand):
 
         # Lazy imports to avoid loading temporalio at Django startup
         from django.db import close_old_connections
-        from temporalio.client import Client
         from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
         from tfc.logging.temporal import configure_temporal_logging, get_logger
