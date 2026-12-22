@@ -17,6 +17,26 @@ upgrade runs it again. Argo CD runs it once per sync, in PostSync.
 {{- $ctx := dict "root" . "component" "harness-backfill" -}}
 {{- $extraVolumes := $bs.extraVolumes | default $b.extraVolumes -}}
 {{- $extraVolumeMounts := $bs.extraVolumeMounts | default $b.extraVolumeMounts -}}
+{{- /* Keep the command's wall-clock budget strictly below activeDeadlineSeconds
+so a slow backfill stops cleanly, warns and exits 0 instead of letting
+Kubernetes fail the hook Job and roll back a Helm --atomic upgrade. */ -}}
+{{- $deadline := int $bs.activeDeadlineSeconds -}}
+{{- $hardBudget := 1 -}}
+{{- $softBudget := 1 -}}
+{{- $killGrace := 1 -}}
+{{- if gt $deadline 120 -}}
+  {{- $hardBudget = sub $deadline 60 -}}
+  {{- $softBudget = sub $deadline 90 -}}
+  {{- $killGrace = 15 -}}
+{{- else if gt $deadline 10 -}}
+  {{- $hardBudget = sub $deadline 5 -}}
+  {{- $softBudget = sub $deadline 8 -}}
+  {{- $killGrace = 2 -}}
+{{- else if gt $deadline 1 -}}
+  {{- $hardBudget = div $deadline 2 -}}
+  {{- $softBudget = $hardBudget -}}
+  {{- $killGrace = 1 -}}
+{{- end -}}
 {{- /* The operator pair, plus the explicit mode every chart Job carries
 (with "direct" below: PostgreSQL directly, never a pooler or replica). No
 schedule registration, no first admin. config.extraEnvFrom cannot supply the
@@ -70,9 +90,37 @@ spec:
             - sh
             - -c
             - |
-              python manage.py harness_versions_backfill --auto
-              rc=$?
-              if [ "$rc" -ne 0 ]; then
+              BUDGET={{ $hardBudget }}
+              SOFT_BUDGET={{ $softBudget }}
+              KILL_GRACE={{ $killGrace }}
+              if command -v timeout >/dev/null 2>&1; then
+                timeout -k "$KILL_GRACE" "$BUDGET" python manage.py harness_versions_backfill --auto --max-seconds "$SOFT_BUDGET"
+                rc=$?
+              else
+                python manage.py harness_versions_backfill --auto --max-seconds "$SOFT_BUDGET" &
+                pid=$!
+                elapsed=0
+                timed_out=0
+                while kill -0 "$pid" 2>/dev/null; do
+                  if [ "$elapsed" -ge "$BUDGET" ]; then
+                    timed_out=1
+                    kill -TERM "$pid" 2>/dev/null || true
+                    sleep "$KILL_GRACE"
+                    kill -KILL "$pid" 2>/dev/null || true
+                    break
+                  fi
+                  sleep 1
+                  elapsed=$((elapsed + 1))
+                done
+                wait "$pid"
+                rc=$?
+                if [ "$timed_out" -eq 1 ]; then
+                  rc=124
+                fi
+              fi
+              if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ] || [ "$rc" -eq 143 ]; then
+                echo "WARNING: the harness versions backfill reached its ${BUDGET}s time limit (exited $rc); the release goes on. A later run picks up what is left."
+              elif [ "$rc" -ne 0 ]; then
                 echo "WARNING: the harness versions backfill exited $rc; the release goes on. Its output is above; the next upgrade runs it again."
               fi
               exit 0

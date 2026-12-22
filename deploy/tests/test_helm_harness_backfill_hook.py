@@ -28,7 +28,7 @@ RENDER_ONLY_PEPPER = [
 ]
 
 
-def render():
+def render(*extra_args):
     assert shutil.which("helm"), "helm required for the backfill hook render"
     result = subprocess.run(
         [
@@ -41,6 +41,7 @@ def render():
             *RENDER_ONLY_PEPPER,
             "-f",
             str(CHART / "examples/bundled.yaml"),
+            *extra_args,
         ],
         capture_output=True,
         text=True,
@@ -84,7 +85,12 @@ def test_backfill_hook_runs_after_bootstrap_as_the_operator_one_shot_and_never_f
 
     command = container["command"] + container.get("args", [])
     assert command[:2] == ["sh", "-c"]
-    assert "python manage.py harness_versions_backfill --auto" in command[2]
+    assert (
+        "python manage.py harness_versions_backfill --auto --max-seconds" in command[2]
+    )
+    assert backfill["spec"]["activeDeadlineSeconds"] == 1080
+    assert "BUDGET=1020\n" in command[2]
+    assert "SOFT_BUDGET=990\n" in command[2]
 
     # The rendered script under a stand-in python: whatever the backfill
     # prints or returns, the Job exits 0, so it never fails the release.
@@ -105,6 +111,7 @@ def test_backfill_hook_runs_after_bootstrap_as_the_operator_one_shot_and_never_f
         (0, STATE_LINE.format("off", 0, 0)),
         (1, STATE_LINE.format("failed", 2, 1)),
         (1, ""),
+        (124, ""),
         (137, ""),
     ):
         result = subprocess.run(
@@ -125,11 +132,47 @@ def test_backfill_hook_runs_after_bootstrap_as_the_operator_one_shot_and_never_f
         assert result.returncode == 0, where
         assert (
             argv.read_text(encoding="utf-8")
-            == "manage.py harness_versions_backfill --auto\n"
+            == "manage.py harness_versions_backfill --auto --max-seconds 990\n"
         ), where
         if line:
             assert line in result.stdout, where
         if rc:
             assert f"exited {rc}" in result.stdout, where
+            if rc in (124, 137):
+                assert "time limit" in result.stdout, where
         else:
             assert "WARNING" not in result.stdout + result.stderr, where
+
+
+def test_backfill_hook_stops_slow_command_before_deadline_and_exits_zero(tmp_path):
+    jobs = {
+        doc["metadata"]["labels"]["app.kubernetes.io/component"]: doc
+        for doc in render("--set", "bootstrap.activeDeadlineSeconds=2")
+        if doc["kind"] == "Job"
+    }
+    backfill = jobs["harness-backfill"]
+    assert backfill["spec"]["activeDeadlineSeconds"] == 2
+    (container,) = backfill["spec"]["template"]["spec"]["containers"]
+    command = container["command"] + container.get("args", [])
+    assert "BUDGET=1\n" in command[2]
+    assert "SOFT_BUDGET=1\n" in command[2]
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    python = bin_dir / "python"
+    python.write_text(
+        "#!/bin/sh\ntrap '' TERM\nsleep 60\n",
+        encoding="utf-8",
+    )
+    python.chmod(0o755)
+    result = subprocess.run(
+        command,
+        cwd=tmp_path,
+        env={"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "WARNING:" in result.stdout
+    assert "time limit" in result.stdout

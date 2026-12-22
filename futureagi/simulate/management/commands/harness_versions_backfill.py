@@ -74,6 +74,13 @@ class Command(BaseCommand):
             "progress, emit counts only; respect explicit off.",
         )
         parser.add_argument(
+            "--max-seconds",
+            type=float,
+            default=None,
+            help="With --auto, stop cleanly after this wall-clock budget (seconds) "
+            "so a later run picks up what is left.",
+        )
+        parser.add_argument(
             "--check",
             action="store_true",
             help="Read-only dry pass: report what the backfill would do and any errors.",
@@ -104,6 +111,11 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
+        max_seconds = options.get("max_seconds")
+        if max_seconds is not None and not options.get("auto"):
+            raise CommandError("--max-seconds requires --auto")
+        if max_seconds is not None and max_seconds <= 0:
+            raise CommandError("--max-seconds must be positive")
         if options.get("auto"):
             if any(
                 options.get(name)
@@ -120,7 +132,7 @@ class Command(BaseCommand):
                     "--auto cannot be combined with --check, --job, --releases, "
                     "--number-unnumbered, --json or --output"
                 )
-            self._auto()
+            self._auto(max_seconds=max_seconds)
             return
         job_ids = None
         if options["job"]:
@@ -232,7 +244,7 @@ class Command(BaseCommand):
                 "again"
             )
 
-    def _auto(self) -> None:
+    def _auto(self, *, max_seconds: float | None = None) -> None:
         def progress(counts):
             self.stdout.write(
                 "Harness versions backfill: "
@@ -247,13 +259,22 @@ class Command(BaseCommand):
         logging.disable(logging.CRITICAL)
         try:
             try:
-                report = run_managed(automatic=True, on_progress=progress)
+                report = run_managed(
+                    automatic=True,
+                    on_progress=progress,
+                    max_seconds=max_seconds,
+                )
             except Exception:  # noqa: BLE001 - operator command must emit count-only failure without raw traceback
                 raise CommandError(
                     "Automatic backfill could not finish; retry the operator command"
                 ) from None
         finally:
             logging.disable(previous_disable)
+        if report.timed_out:
+            raise CommandError(
+                "Automatic backfill reached its time limit; a later run picks up "
+                "what is left"
+            )
         if report.failed:
             raise CommandError(
                 f"{report.failed} environment(s) need attention; fix and run it again"
