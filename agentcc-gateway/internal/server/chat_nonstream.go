@@ -232,6 +232,8 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	if rc.Flags.AdmissionDryRun != nil {
 		return nil, nil
 	}
+	// Mutating rc.Request in place relies on hedgePlan keeping racing off.
+	settleMessagesThinkingForAttempt(rc, rc.Request)
 	strict := capbudget.RequestAdmission(rc) != nil
 	if strict {
 		// First reject plugin/caller additions; then qualify the exact payload

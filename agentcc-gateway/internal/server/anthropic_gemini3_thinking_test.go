@@ -1,0 +1,1111 @@
+package server
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
+	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
+	validationplugin "github.com/futureagi/agentcc-gateway/internal/plugins/validation"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
+)
+
+type capturedUpstreamReq struct {
+	Path   string
+	Model  string
+	Stream bool
+	Body   map[string]any
+}
+
+type gemini3TestUpstream struct {
+	mu      sync.Mutex
+	reqs    []capturedUpstreamReq
+	failFor func(model string, callIndex int) bool
+	srv     *httptest.Server
+}
+
+func newGemini3TestUpstream(t *testing.T, failFor func(model string, callIndex int) bool) *gemini3TestUpstream {
+	t.Helper()
+	u := &gemini3TestUpstream{failFor: failFor}
+	u.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"models":[]}`))
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
+
+		stream := strings.Contains(r.URL.Path, ":streamGenerateContent")
+		model := extractGeminiPathModel(r.URL.Path)
+
+		u.mu.Lock()
+		idx := len(u.reqs)
+		u.reqs = append(u.reqs, capturedUpstreamReq{
+			Path:   r.URL.Path,
+			Model:  model,
+			Stream: stream,
+			Body:   body,
+		})
+		u.mu.Unlock()
+
+		if u.failFor != nil && u.failFor(model, idx) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":{"code":503,"message":"unavailable","status":"UNAVAILABLE"}}`))
+			return
+		}
+		if stream {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte(
+				"data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}]," +
+					"\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}\n\n",
+			))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5,"totalTokenCount":15}}`))
+	}))
+	t.Cleanup(u.srv.Close)
+	return u
+}
+
+func (u *gemini3TestUpstream) snapshot() []capturedUpstreamReq {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	out := make([]capturedUpstreamReq, len(u.reqs))
+	copy(out, u.reqs)
+	return out
+}
+
+func extractGeminiPathModel(path string) string {
+	trimmed := strings.TrimPrefix(path, "/v1beta/models/")
+	if idx := strings.Index(trimmed, ":"); idx >= 0 {
+		return trimmed[:idx]
+	}
+	return trimmed
+}
+
+type openaiTestUpstream struct {
+	mu      sync.Mutex
+	reqs    []capturedUpstreamReq
+	failFor func(model string, callIndex int) bool
+	srv     *httptest.Server
+}
+
+func newOpenAITestUpstream(t *testing.T, failFor func(model string, callIndex int) bool) *openaiTestUpstream {
+	t.Helper()
+	u := &openaiTestUpstream{failFor: failFor}
+	u.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":[]}`))
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
+		model, _ := body["model"].(string)
+		stream, _ := body["stream"].(bool)
+
+		u.mu.Lock()
+		idx := len(u.reqs)
+		u.reqs = append(u.reqs, capturedUpstreamReq{
+			Path:   r.URL.Path,
+			Model:  model,
+			Stream: stream,
+			Body:   body,
+		})
+		u.mu.Unlock()
+
+		if u.failFor != nil && u.failFor(model, idx) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":{"message":"unavailable","type":"server_error"}}`))
+			return
+		}
+		if stream {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprintf(w, "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15}}\n\n", model)
+			_, _ = w.Write([]byte("data: [DONE]\n\n"))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"id":"chatcmpl-1","object":"chat.completion","model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`, model)
+	}))
+	t.Cleanup(u.srv.Close)
+	return u
+}
+
+func (u *openaiTestUpstream) snapshot() []capturedUpstreamReq {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	out := make([]capturedUpstreamReq, len(u.reqs))
+	copy(out, u.reqs)
+	return out
+}
+
+func geminiThinkingDetails(body map[string]any) (level string, hasLevel bool, includeThoughts bool, hasInclude bool, hasConfig bool) {
+	gc, ok := body["generationConfig"].(map[string]any)
+	if !ok {
+		return "", false, false, false, false
+	}
+	tc, ok := gc["thinkingConfig"].(map[string]any)
+	if !ok {
+		return "", false, false, false, false
+	}
+	hasConfig = true
+	if lvl, ok := tc["thinkingLevel"].(string); ok {
+		level = lvl
+		hasLevel = true
+	}
+	if inc, ok := tc["includeThoughts"].(bool); ok {
+		includeThoughts = inc
+		hasInclude = true
+	}
+	return level, hasLevel, includeThoughts, hasInclude, hasConfig
+}
+
+func newGemini3GatewayServer(t *testing.T, configure func(cfg *config.Config)) *Server {
+	t.Helper()
+	cfg := config.DefaultConfig()
+	configure(cfg)
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("creating registry: %v", err)
+	}
+	srv := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	releaseTestServer(t, srv)
+	srv.ready.Store(true)
+	return srv
+}
+
+func g3PostMessages(srv *Server, body string, headers map[string]string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	srv.httpServer.Handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func g3PostChat(srv *Server, body string, headers map[string]string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	srv.httpServer.Handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestAnthropicMessages_Gemini3EffortMatrix(t *testing.T) {
+	allModels := []string{
+		"gemini-3.8-flash",
+		"vertex_ai/gemini-3.7-flash",
+		"perplexity/google/gemini-3.8-flash",
+		"gemini-3-pro-image",
+		"gemini-3-flash-tts",
+		"gemini-3-flash-transcribe",
+		"gemini-3.8-live",
+		"gemini-2.5-flash",
+		"gemini-4-hydrogen",
+	}
+
+	cases := []struct {
+		name               string
+		model              string
+		extra              string
+		wantLevel          string
+		wantIncludeSummary bool
+		wantThinkingDrop   bool
+	}{
+		{
+			name:               "gemini-3.8-flash effort low sends low without summaries",
+			model:              "gemini-3.8-flash",
+			extra:              `,"output_config":{"effort":"low"}`,
+			wantLevel:          "low",
+			wantIncludeSummary: false,
+		},
+		{
+			name:               "vertex_ai/gemini-3.7-flash effort low sends low without summaries",
+			model:              "vertex_ai/gemini-3.7-flash",
+			extra:              `,"output_config":{"effort":"low"}`,
+			wantLevel:          "low",
+			wantIncludeSummary: false,
+		},
+		{
+			name:               "multi-segment perplexity/google/gemini-3.8-flash effort low sends low without summaries",
+			model:              "perplexity/google/gemini-3.8-flash",
+			extra:              `,"output_config":{"effort":"low"}`,
+			wantLevel:          "low",
+			wantIncludeSummary: false,
+		},
+		{
+			name:             "gemini-3.8-flash effort high sends no level",
+			model:            "gemini-3.8-flash",
+			extra:            `,"output_config":{"effort":"high"}`,
+			wantLevel:        "",
+			wantThinkingDrop: false,
+		},
+		{
+			name:             "vertex_ai/gemini-3.7-flash effort high sends no level",
+			model:            "vertex_ai/gemini-3.7-flash",
+			extra:            `,"output_config":{"effort":"high"}`,
+			wantLevel:        "",
+			wantThinkingDrop: false,
+		},
+		{
+			name:             "gemini-3.8-flash thinking disabled sends no level",
+			model:            "gemini-3.8-flash",
+			extra:            `,"thinking":{"type":"disabled"}`,
+			wantLevel:        "",
+			wantThinkingDrop: true,
+		},
+		{
+			name:             "vertex_ai/gemini-3.7-flash thinking disabled sends no level",
+			model:            "vertex_ai/gemini-3.7-flash",
+			extra:            `,"thinking":{"type":"disabled"}`,
+			wantLevel:        "",
+			wantThinkingDrop: true,
+		},
+		{
+			name:             "gemini-3.8-flash thinking budget sends no level",
+			model:            "gemini-3.8-flash",
+			extra:            `,"thinking":{"type":"enabled","budget_tokens":4096}`,
+			wantLevel:        "",
+			wantThinkingDrop: true,
+		},
+		{
+			name:             "vertex_ai/gemini-3.7-flash thinking budget sends no level",
+			model:            "vertex_ai/gemini-3.7-flash",
+			extra:            `,"thinking":{"type":"enabled","budget_tokens":4096}`,
+			wantLevel:        "",
+			wantThinkingDrop: true,
+		},
+		{
+			name:               "gemini-3.8-flash with thinking and effort low sends low without summaries and keeps drop",
+			model:              "gemini-3.8-flash",
+			extra:              `,"thinking":{"type":"disabled"},"output_config":{"effort":"low"}`,
+			wantLevel:          "low",
+			wantIncludeSummary: false,
+			wantThinkingDrop:   true,
+		},
+		{
+			name:      "gemini-3 image name effort low sends no level",
+			model:     "gemini-3-pro-image",
+			extra:     `,"output_config":{"effort":"low"}`,
+			wantLevel: "",
+		},
+		{
+			name:      "gemini-3 tts name effort low sends no level",
+			model:     "gemini-3-flash-tts",
+			extra:     `,"output_config":{"effort":"low"}`,
+			wantLevel: "",
+		},
+		{
+			name:      "gemini-3 transcribe name effort low sends no level",
+			model:     "gemini-3-flash-transcribe",
+			extra:     `,"output_config":{"effort":"low"}`,
+			wantLevel: "",
+		},
+		{
+			name:      "gemini-3 live name effort low sends no level",
+			model:     "gemini-3.8-live",
+			extra:     `,"output_config":{"effort":"low"}`,
+			wantLevel: "",
+		},
+		{
+			name:      "gemini-2.5 effort low sends no level",
+			model:     "gemini-2.5-flash",
+			extra:     `,"output_config":{"effort":"low"}`,
+			wantLevel: "",
+		},
+		{
+			name:               "gemini-4 effort low unchanged with summaries included",
+			model:              "gemini-4-hydrogen",
+			extra:              `,"output_config":{"effort":"low"}`,
+			wantLevel:          "low",
+			wantIncludeSummary: true,
+		},
+	}
+
+	for _, stream := range []bool{false, true} {
+		for _, tc := range cases {
+			t.Run(fmt.Sprintf("%s/stream=%v", tc.name, stream), func(t *testing.T) {
+				up := newGemini3TestUpstream(t, nil)
+				off := false
+				srv := newGemini3GatewayServer(t, func(cfg *config.Config) {
+					cfg.Providers["vertex"] = config.ProviderConfig{
+						BaseURL:      up.srv.URL,
+						APIKey:       "test-key",
+						APIFormat:    "gemini",
+						Models:       allModels,
+						AutoDiscover: &off,
+					}
+				})
+
+				body := fmt.Sprintf(`{"model":%q,"max_tokens":64,"stream":%v,"messages":[{"role":"user","content":"hi"}]%s}`, tc.model, stream, tc.extra)
+				rec := g3PostMessages(srv, body, nil)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+				}
+				reqs := up.snapshot()
+				if len(reqs) != 1 {
+					t.Fatalf("upstream calls=%d, want 1", len(reqs))
+				}
+				gotLvl, hasLvl, gotInc, hasInc, hasCfg := geminiThinkingDetails(reqs[0].Body)
+				if tc.wantLevel == "" {
+					if hasCfg || hasLvl {
+						t.Fatalf("expected no thinkingConfig, got level=%q includeThoughts=%v body=%v", gotLvl, gotInc, reqs[0].Body)
+					}
+				} else {
+					if !hasLvl || gotLvl != tc.wantLevel {
+						t.Fatalf("thinkingLevel=(%q, %v), want (%q, true)", gotLvl, hasLvl, tc.wantLevel)
+					}
+					if tc.wantIncludeSummary {
+						if !hasInc || !gotInc {
+							t.Fatalf("expected includeThoughts=true, got (%v, present=%v)", gotInc, hasInc)
+						}
+					} else {
+						if hasInc && gotInc {
+							t.Fatalf("expected no thought summaries (includeThoughts omitted/false), got true")
+						}
+					}
+				}
+				dropsHeader := rec.Header().Get("x-agentcc-translation-drops")
+				hasDrop := strings.Contains(dropsHeader, "thinking_unsupported")
+				if hasDrop != tc.wantThinkingDrop {
+					t.Fatalf("x-agentcc-translation-drops=%q (has thinking_unsupported=%v), want %v", dropsHeader, hasDrop, tc.wantThinkingDrop)
+				}
+			})
+		}
+	}
+}
+
+func TestAnthropicMessages_Gemini3ModelFallbacks(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("gemini3_low_to_gemini25/stream=%v", stream), func(t *testing.T) {
+			up := newGemini3TestUpstream(t, func(model string, _ int) bool {
+				return model == "gemini-3.8-flash"
+			})
+			off := false
+			srv := newGemini3GatewayServer(t, func(cfg *config.Config) {
+				cfg.Providers["vertex"] = config.ProviderConfig{
+					BaseURL:      up.srv.URL,
+					APIKey:       "test-key",
+					APIFormat:    "gemini",
+					Models:       []string{"gemini-3.8-flash", "gemini-2.5-flash"},
+					AutoDiscover: &off,
+				}
+				cfg.Routing.DefaultStrategy = "round-robin"
+				cfg.Routing.Failover = config.FailoverConfig{
+					Enabled:       true,
+					MaxAttempts:   2,
+					OnStatusCodes: []int{503},
+				}
+				cfg.Routing.ModelFallbacks = map[string][]string{
+					"gemini-3.8-flash": {"gemini-2.5-flash"},
+				}
+			})
+			body := fmt.Sprintf(`{"model":"gemini-3.8-flash","max_tokens":64,"stream":%v,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"hi"}]}`, stream)
+			rec := g3PostMessages(srv, body, nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			reqs := up.snapshot()
+			if len(reqs) != 2 {
+				t.Fatalf("calls=%d, want 2", len(reqs))
+			}
+			lvl0, has0, inc0, _, _ := geminiThinkingDetails(reqs[0].Body)
+			if !has0 || lvl0 != "low" || inc0 {
+				t.Fatalf("hop 0 (gemini-3.8-flash): level=(%q,%v) includeThoughts=%v, want low without summaries", lvl0, has0, inc0)
+			}
+			if _, has1, _, _, hasCfg1 := geminiThinkingDetails(reqs[1].Body); hasCfg1 || has1 {
+				t.Fatalf("hop 1 (gemini-2.5-flash): expected no thinkingConfig, got %v", reqs[1].Body)
+			}
+		})
+
+		t.Run(fmt.Sprintf("gemini3_low_to_openai/stream=%v", stream), func(t *testing.T) {
+			gemUp := newGemini3TestUpstream(t, func(string, int) bool { return true })
+			oaiUp := newOpenAITestUpstream(t, nil)
+			off := false
+			srv := newGemini3GatewayServer(t, func(cfg *config.Config) {
+				cfg.Providers["vertex"] = config.ProviderConfig{
+					BaseURL:      gemUp.srv.URL,
+					APIKey:       "test-key",
+					APIFormat:    "gemini",
+					Models:       []string{"gemini-3.8-flash"},
+					AutoDiscover: &off,
+				}
+				cfg.Providers["openai"] = config.ProviderConfig{
+					BaseURL:      oaiUp.srv.URL + "/v1",
+					APIKey:       "test-key",
+					APIFormat:    "openai",
+					Models:       []string{"gpt-4o"},
+					AutoDiscover: &off,
+				}
+				cfg.Routing.DefaultStrategy = "round-robin"
+				cfg.Routing.Failover = config.FailoverConfig{
+					Enabled:       true,
+					MaxAttempts:   2,
+					OnStatusCodes: []int{503},
+				}
+				cfg.Routing.ModelFallbacks = map[string][]string{
+					"gemini-3.8-flash": {"gpt-4o"},
+				}
+			})
+			body := fmt.Sprintf(`{"model":"gemini-3.8-flash","max_tokens":64,"stream":%v,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"hi"}]}`, stream)
+			rec := g3PostMessages(srv, body, nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			gemReqs := gemUp.snapshot()
+			if len(gemReqs) != 1 {
+				t.Fatalf("gemini calls=%d, want 1", len(gemReqs))
+			}
+			lvl0, has0, inc0, _, _ := geminiThinkingDetails(gemReqs[0].Body)
+			if !has0 || lvl0 != "low" || inc0 {
+				t.Fatalf("hop 0 (gemini-3.8-flash): level=(%q,%v) inc=%v, want low without summaries", lvl0, has0, inc0)
+			}
+			oaiReqs := oaiUp.snapshot()
+			if len(oaiReqs) != 1 {
+				t.Fatalf("openai calls=%d, want 1", len(oaiReqs))
+			}
+			if eff, ok := oaiReqs[0].Body["reasoning_effort"]; ok {
+				t.Fatalf("openai fallback should receive no reasoning_effort, got %v", eff)
+			}
+		})
+
+		t.Run(fmt.Sprintf("gemini4_disabled_to_gemini3/stream=%v", stream), func(t *testing.T) {
+			up := newGemini3TestUpstream(t, func(model string, _ int) bool {
+				return model == "gemini-4-hydrogen"
+			})
+			off := false
+			srv := newGemini3GatewayServer(t, func(cfg *config.Config) {
+				cfg.Providers["vertex"] = config.ProviderConfig{
+					BaseURL:      up.srv.URL,
+					APIKey:       "test-key",
+					APIFormat:    "gemini",
+					Models:       []string{"gemini-4-hydrogen", "gemini-3.8-flash"},
+					AutoDiscover: &off,
+				}
+				cfg.Routing.DefaultStrategy = "round-robin"
+				cfg.Routing.Failover = config.FailoverConfig{
+					Enabled:       true,
+					MaxAttempts:   2,
+					OnStatusCodes: []int{503},
+				}
+				cfg.Routing.ModelFallbacks = map[string][]string{
+					"gemini-4-hydrogen": {"gemini-3.8-flash"},
+				}
+			})
+			body := fmt.Sprintf(`{"model":"gemini-4-hydrogen","max_tokens":64,"stream":%v,"thinking":{"type":"disabled"},"messages":[{"role":"user","content":"hi"}]}`, stream)
+			rec := g3PostMessages(srv, body, nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			reqs := up.snapshot()
+			if len(reqs) != 2 {
+				t.Fatalf("calls=%d, want 2", len(reqs))
+			}
+			lvl0, has0, inc0, _, _ := geminiThinkingDetails(reqs[0].Body)
+			if !has0 || lvl0 != "minimal" || !inc0 {
+				t.Fatalf("hop 0 (gemini-4): level=(%q,%v) includeThoughts=%v, want minimal with summaries", lvl0, has0, inc0)
+			}
+			if _, has1, _, _, hasCfg1 := geminiThinkingDetails(reqs[1].Body); hasCfg1 || has1 {
+				t.Fatalf("hop 1 (gemini-3): must not receive minimal/level from gemini-4, got %v", reqs[1].Body)
+			}
+			if drops := rec.Header().Get("x-agentcc-translation-drops"); !strings.Contains(drops, "thinking_unsupported") {
+				t.Fatalf("expected thinking_unsupported on gemini-4 -> gemini-3 reply, got %q", drops)
+			}
+		})
+
+		t.Run(fmt.Sprintf("gemini4_high_to_gemini3/stream=%v", stream), func(t *testing.T) {
+			up := newGemini3TestUpstream(t, func(model string, _ int) bool {
+				return model == "gemini-4-hydrogen"
+			})
+			off := false
+			srv := newGemini3GatewayServer(t, func(cfg *config.Config) {
+				cfg.Providers["vertex"] = config.ProviderConfig{
+					BaseURL:      up.srv.URL,
+					APIKey:       "test-key",
+					APIFormat:    "gemini",
+					Models:       []string{"gemini-4-hydrogen", "gemini-3.8-flash"},
+					AutoDiscover: &off,
+				}
+				cfg.Routing.DefaultStrategy = "round-robin"
+				cfg.Routing.Failover = config.FailoverConfig{
+					Enabled:       true,
+					MaxAttempts:   2,
+					OnStatusCodes: []int{503},
+				}
+				cfg.Routing.ModelFallbacks = map[string][]string{
+					"gemini-4-hydrogen": {"gemini-3.8-flash"},
+				}
+			})
+			body := fmt.Sprintf(`{"model":"gemini-4-hydrogen","max_tokens":64,"stream":%v,"output_config":{"effort":"high"},"messages":[{"role":"user","content":"hi"}]}`, stream)
+			rec := g3PostMessages(srv, body, nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			reqs := up.snapshot()
+			if len(reqs) != 2 {
+				t.Fatalf("calls=%d, want 2", len(reqs))
+			}
+			lvl0, has0, _, _, _ := geminiThinkingDetails(reqs[0].Body)
+			if !has0 || lvl0 != "high" {
+				t.Fatalf("hop 0 (gemini-4): level=(%q,%v), want high", lvl0, has0)
+			}
+			if _, has1, _, _, hasCfg1 := geminiThinkingDetails(reqs[1].Body); hasCfg1 || has1 {
+				t.Fatalf("hop 1 (gemini-3): expected no level, got %v", reqs[1].Body)
+			}
+		})
+
+		t.Run(fmt.Sprintf("gemini4_disabled_to_gemini3_to_gemini4_clears_drop/stream=%v", stream), func(t *testing.T) {
+			up := newGemini3TestUpstream(t, func(model string, _ int) bool {
+				return model == "gemini-4-hydrogen" || model == "gemini-3.8-flash"
+			})
+			off := false
+			srv := newGemini3GatewayServer(t, func(cfg *config.Config) {
+				cfg.Providers["vertex"] = config.ProviderConfig{
+					BaseURL:      up.srv.URL,
+					APIKey:       "test-key",
+					APIFormat:    "gemini",
+					Models:       []string{"gemini-4-hydrogen", "gemini-3.8-flash", "gemini-4-argon"},
+					AutoDiscover: &off,
+				}
+				cfg.Routing.DefaultStrategy = "round-robin"
+				cfg.Routing.Failover = config.FailoverConfig{
+					Enabled:       true,
+					MaxAttempts:   2,
+					OnStatusCodes: []int{503},
+				}
+				cfg.Routing.ModelFallbacks = map[string][]string{
+					"gemini-4-hydrogen": {"gemini-3.8-flash", "gemini-4-argon"},
+				}
+			})
+			body := fmt.Sprintf(`{"model":"gemini-4-hydrogen","max_tokens":64,"top_k":40,"stream":%v,"thinking":{"type":"disabled"},"messages":[{"role":"user","content":"hi"}]}`, stream)
+			rec := g3PostMessages(srv, body, nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			reqs := up.snapshot()
+			if len(reqs) != 3 {
+				t.Fatalf("calls=%d, want 3", len(reqs))
+			}
+			if _, has1, _, _, hasCfg1 := geminiThinkingDetails(reqs[1].Body); hasCfg1 || has1 {
+				t.Fatalf("hop 1 (gemini-3): expected no level, got %v", reqs[1].Body)
+			}
+			lvl2, has2, inc2, _, _ := geminiThinkingDetails(reqs[2].Body)
+			if !has2 || lvl2 != "minimal" || !inc2 {
+				t.Fatalf("hop 2 (gemini-4-argon): level=(%q,%v) inc=%v, want minimal with summaries", lvl2, has2, inc2)
+			}
+			drops := rec.Header().Get("x-agentcc-translation-drops")
+			if strings.Contains(drops, "thinking_unsupported") {
+				t.Fatalf("expected thinking_unsupported cleared on gemini-4-argon reply, got %q", drops)
+			}
+			if !strings.Contains(drops, "top_k_unsupported") {
+				t.Fatalf("expected top_k_unsupported preserved on gemini-4-argon reply, got %q", drops)
+			}
+		})
+
+		t.Run(fmt.Sprintf("gemini4_adaptive_to_gemini3_to_gemini4_clears_drop/stream=%v", stream), func(t *testing.T) {
+			up := newGemini3TestUpstream(t, func(model string, _ int) bool {
+				return model == "gemini-4-hydrogen" || model == "gemini-3.8-flash"
+			})
+			off := false
+			srv := newGemini3GatewayServer(t, func(cfg *config.Config) {
+				cfg.Providers["vertex"] = config.ProviderConfig{
+					BaseURL:      up.srv.URL,
+					APIKey:       "test-key",
+					APIFormat:    "gemini",
+					Models:       []string{"gemini-4-hydrogen", "gemini-3.8-flash", "gemini-4-argon"},
+					AutoDiscover: &off,
+				}
+				cfg.Routing.DefaultStrategy = "round-robin"
+				cfg.Routing.Failover = config.FailoverConfig{
+					Enabled:       true,
+					MaxAttempts:   2,
+					OnStatusCodes: []int{503},
+				}
+				cfg.Routing.ModelFallbacks = map[string][]string{
+					"gemini-4-hydrogen": {"gemini-3.8-flash", "gemini-4-argon"},
+				}
+			})
+			body := fmt.Sprintf(`{"model":"gemini-4-hydrogen","max_tokens":64,"stream":%v,"thinking":{"type":"adaptive"},"messages":[{"role":"user","content":"hi"}]}`, stream)
+			rec := g3PostMessages(srv, body, nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			if drops := rec.Header().Get("x-agentcc-translation-drops"); strings.Contains(drops, "thinking_unsupported") {
+				t.Fatalf("expected thinking_unsupported cleared on gemini-4-argon reply after adaptive thinking, got %q", drops)
+			}
+		})
+
+		t.Run(fmt.Sprintf("gemini3_low_to_gemini25_to_gemini3_restores_low/stream=%v", stream), func(t *testing.T) {
+			up := newGemini3TestUpstream(t, func(model string, _ int) bool {
+				return model == "gemini-3.8-flash" || model == "gemini-2.5-flash"
+			})
+			off := false
+			srv := newGemini3GatewayServer(t, func(cfg *config.Config) {
+				cfg.Providers["vertex"] = config.ProviderConfig{
+					BaseURL:      up.srv.URL,
+					APIKey:       "test-key",
+					APIFormat:    "gemini",
+					Models:       []string{"gemini-3.8-flash", "gemini-2.5-flash", "vertex_ai/gemini-3.7-flash"},
+					AutoDiscover: &off,
+				}
+				cfg.Routing.DefaultStrategy = "round-robin"
+				cfg.Routing.Failover = config.FailoverConfig{
+					Enabled:       true,
+					MaxAttempts:   2,
+					OnStatusCodes: []int{503},
+				}
+				cfg.Routing.ModelFallbacks = map[string][]string{
+					"gemini-3.8-flash": {"gemini-2.5-flash", "vertex_ai/gemini-3.7-flash"},
+				}
+			})
+			body := fmt.Sprintf(`{"model":"gemini-3.8-flash","max_tokens":64,"stream":%v,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"hi"}]}`, stream)
+			rec := g3PostMessages(srv, body, nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			reqs := up.snapshot()
+			if len(reqs) != 3 {
+				t.Fatalf("calls=%d, want 3", len(reqs))
+			}
+			lvl0, has0, inc0, _, _ := geminiThinkingDetails(reqs[0].Body)
+			if !has0 || lvl0 != "low" || inc0 {
+				t.Fatalf("hop 0: level=(%q,%v) inc=%v, want low without summaries", lvl0, has0, inc0)
+			}
+			if _, has1, _, _, hasCfg1 := geminiThinkingDetails(reqs[1].Body); hasCfg1 || has1 {
+				t.Fatalf("hop 1 (gemini-2.5): expected no level, got %v", reqs[1].Body)
+			}
+			lvl2, has2, inc2, _, _ := geminiThinkingDetails(reqs[2].Body)
+			if !has2 || lvl2 != "low" || inc2 {
+				t.Fatalf("hop 2 (gemini-3.7): level=(%q,%v) inc=%v, want low without summaries", lvl2, has2, inc2)
+			}
+		})
+
+		t.Run(fmt.Sprintf("non_gemini3_low_to_gemini3_gets_low/stream=%v", stream), func(t *testing.T) {
+			oaiUp := newOpenAITestUpstream(t, func(string, int) bool { return true })
+			gemUp := newGemini3TestUpstream(t, nil)
+			off := false
+			srv := newGemini3GatewayServer(t, func(cfg *config.Config) {
+				cfg.Providers["openai"] = config.ProviderConfig{
+					BaseURL:      oaiUp.srv.URL + "/v1",
+					APIKey:       "test-key",
+					APIFormat:    "openai",
+					Models:       []string{"gpt-4o"},
+					AutoDiscover: &off,
+				}
+				cfg.Providers["vertex"] = config.ProviderConfig{
+					BaseURL:      gemUp.srv.URL,
+					APIKey:       "test-key",
+					APIFormat:    "gemini",
+					Models:       []string{"gemini-3.8-flash"},
+					AutoDiscover: &off,
+				}
+				cfg.Routing.DefaultStrategy = "round-robin"
+				cfg.Routing.Failover = config.FailoverConfig{
+					Enabled:       true,
+					MaxAttempts:   2,
+					OnStatusCodes: []int{503},
+				}
+				cfg.Routing.ModelFallbacks = map[string][]string{
+					"gpt-4o": {"gemini-3.8-flash"},
+				}
+			})
+			body := fmt.Sprintf(`{"model":"gpt-4o","max_tokens":64,"stream":%v,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"hi"}]}`, stream)
+			rec := g3PostMessages(srv, body, nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			oaiReqs := oaiUp.snapshot()
+			if len(oaiReqs) != 1 {
+				t.Fatalf("openai calls=%d, want 1", len(oaiReqs))
+			}
+			if eff, ok := oaiReqs[0].Body["reasoning_effort"]; ok {
+				t.Fatalf("hop 0 (gpt-4o): expected no reasoning_effort, got %v", eff)
+			}
+			gemReqs := gemUp.snapshot()
+			if len(gemReqs) != 1 {
+				t.Fatalf("gemini calls=%d, want 1", len(gemReqs))
+			}
+			lvl, hasLvl, inc, _, _ := geminiThinkingDetails(gemReqs[0].Body)
+			if !hasLvl || lvl != "low" || inc {
+				t.Fatalf("hop 1 (gemini-3.8-flash): level=(%q,%v) inc=%v, want low without summaries", lvl, hasLvl, inc)
+			}
+		})
+
+		t.Run(fmt.Sprintf("gemini4_high_to_openai_unchanged/stream=%v", stream), func(t *testing.T) {
+			gemUp := newGemini3TestUpstream(t, func(string, int) bool { return true })
+			oaiUp := newOpenAITestUpstream(t, nil)
+			off := false
+			srv := newGemini3GatewayServer(t, func(cfg *config.Config) {
+				cfg.Providers["vertex"] = config.ProviderConfig{
+					BaseURL:      gemUp.srv.URL,
+					APIKey:       "test-key",
+					APIFormat:    "gemini",
+					Models:       []string{"gemini-4-hydrogen"},
+					AutoDiscover: &off,
+				}
+				cfg.Providers["openai"] = config.ProviderConfig{
+					BaseURL:      oaiUp.srv.URL + "/v1",
+					APIKey:       "test-key",
+					APIFormat:    "openai",
+					Models:       []string{"gpt-4o"},
+					AutoDiscover: &off,
+				}
+				cfg.Routing.DefaultStrategy = "round-robin"
+				cfg.Routing.Failover = config.FailoverConfig{
+					Enabled:       true,
+					MaxAttempts:   2,
+					OnStatusCodes: []int{503},
+				}
+				cfg.Routing.ModelFallbacks = map[string][]string{
+					"gemini-4-hydrogen": {"gpt-4o"},
+				}
+			})
+			body := fmt.Sprintf(`{"model":"gemini-4-hydrogen","max_tokens":64,"stream":%v,"output_config":{"effort":"high"},"messages":[{"role":"user","content":"hi"}]}`, stream)
+			rec := g3PostMessages(srv, body, nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			oaiReqs := oaiUp.snapshot()
+			if len(oaiReqs) != 1 {
+				t.Fatalf("openai calls=%d, want 1", len(oaiReqs))
+			}
+			if eff, _ := oaiReqs[0].Body["reasoning_effort"].(string); eff != "high" {
+				t.Fatalf("gemini-4 effort=high -> gpt-4o: reasoning_effort=%q, want high", eff)
+			}
+		})
+	}
+}
+
+func TestAnthropicMessages_Gemini3ProviderFailoverModelOverride(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("failover_gemini3_low_to_gemini25/stream=%v", stream), func(t *testing.T) {
+			primaryUp := newGemini3TestUpstream(t, func(string, int) bool { return true })
+			backupUp := newGemini3TestUpstream(t, nil)
+			off := false
+			srv := newGemini3GatewayServer(t, func(cfg *config.Config) {
+				cfg.Providers["vertex-primary"] = config.ProviderConfig{
+					BaseURL:      primaryUp.srv.URL,
+					APIKey:       "test-key",
+					APIFormat:    "gemini",
+					Models:       []string{"gemini-3.8-flash"},
+					AutoDiscover: &off,
+				}
+				cfg.Providers["vertex-backup"] = config.ProviderConfig{
+					BaseURL:      backupUp.srv.URL,
+					APIKey:       "test-key",
+					APIFormat:    "gemini",
+					Models:       []string{"gemini-2.5-flash"},
+					AutoDiscover: &off,
+				}
+				cfg.Routing.Failover = config.FailoverConfig{
+					Enabled:       true,
+					MaxAttempts:   2,
+					OnStatusCodes: []int{503},
+				}
+				cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{
+					"gemini-3.8-flash": {
+						{Provider: "vertex-primary", Priority: 1},
+						{Provider: "vertex-backup", Priority: 2, ModelOverride: "gemini-2.5-flash"},
+					},
+				}
+			})
+
+			body := fmt.Sprintf(`{"model":"gemini-3.8-flash","max_tokens":64,"stream":%v,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"hi"}]}`, stream)
+			rec := g3PostMessages(srv, body, nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			pReqs := primaryUp.snapshot()
+			bReqs := backupUp.snapshot()
+			if len(pReqs) != 1 || len(bReqs) != 1 {
+				t.Fatalf("primary=%d backup=%d, want 1 each", len(pReqs), len(bReqs))
+			}
+			lvl0, has0, inc0, _, _ := geminiThinkingDetails(pReqs[0].Body)
+			if !has0 || lvl0 != "low" || inc0 {
+				t.Fatalf("primary hop: level=(%q,%v) inc=%v, want low without summaries", lvl0, has0, inc0)
+			}
+			if _, has1, _, _, hasCfg1 := geminiThinkingDetails(bReqs[0].Body); hasCfg1 || has1 {
+				t.Fatalf("backup failover hop (gemini-2.5-flash): expected no level, got %v", bReqs[0].Body)
+			}
+		})
+
+		t.Run(fmt.Sprintf("failover_gemini4_disabled_to_gemini3/stream=%v", stream), func(t *testing.T) {
+			primaryUp := newGemini3TestUpstream(t, func(string, int) bool { return true })
+			backupUp := newGemini3TestUpstream(t, nil)
+			off := false
+			srv := newGemini3GatewayServer(t, func(cfg *config.Config) {
+				cfg.Providers["vertex-primary"] = config.ProviderConfig{
+					BaseURL:      primaryUp.srv.URL,
+					APIKey:       "test-key",
+					APIFormat:    "gemini",
+					Models:       []string{"gemini-4-hydrogen"},
+					AutoDiscover: &off,
+				}
+				cfg.Providers["vertex-backup"] = config.ProviderConfig{
+					BaseURL:      backupUp.srv.URL,
+					APIKey:       "test-key",
+					APIFormat:    "gemini",
+					Models:       []string{"gemini-3.8-flash"},
+					AutoDiscover: &off,
+				}
+				cfg.Routing.Failover = config.FailoverConfig{
+					Enabled:       true,
+					MaxAttempts:   2,
+					OnStatusCodes: []int{503},
+				}
+				cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{
+					"gemini-4-hydrogen": {
+						{Provider: "vertex-primary", Priority: 1},
+						{Provider: "vertex-backup", Priority: 2, ModelOverride: "gemini-3.8-flash"},
+					},
+				}
+			})
+
+			body := fmt.Sprintf(`{"model":"gemini-4-hydrogen","max_tokens":64,"stream":%v,"thinking":{"type":"disabled"},"messages":[{"role":"user","content":"hi"}]}`, stream)
+			rec := g3PostMessages(srv, body, nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			bReqs := backupUp.snapshot()
+			if len(bReqs) != 1 {
+				t.Fatalf("backup calls=%d, want 1", len(bReqs))
+			}
+			if _, has1, _, _, hasCfg1 := geminiThinkingDetails(bReqs[0].Body); hasCfg1 || has1 {
+				t.Fatalf("backup failover hop (gemini-3.8-flash): expected no level, got %v", bReqs[0].Body)
+			}
+			if drops := rec.Header().Get("x-agentcc-translation-drops"); !strings.Contains(drops, "thinking_unsupported") {
+				t.Fatalf("expected thinking_unsupported after failover to gemini-3, got %q", drops)
+			}
+		})
+	}
+}
+
+func TestAnthropicMessages_Gemini3FullRouteAndAutoRouting(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("vertex_gemini38_full_route_preserves_messages_mark/stream=%v", stream), func(t *testing.T) {
+			up := newGemini3TestUpstream(t, nil)
+			off := false
+			srv := newGemini3GatewayServer(t, func(cfg *config.Config) {
+				cfg.Providers["vertex"] = config.ProviderConfig{
+					BaseURL:      up.srv.URL,
+					APIKey:       "test-key",
+					APIFormat:    "gemini",
+					Models:       []string{"vertex_ai/gemini-3.8-flash", "gemini-3.8-flash"},
+					AutoDiscover: &off,
+				}
+			})
+
+			msgBody := fmt.Sprintf(`{"model":"vertex_ai/gemini-3.8-flash","max_tokens":64,"stream":%v,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"hi"}]}`, stream)
+			recMsg := g3PostMessages(srv, msgBody, nil)
+			if recMsg.Code != http.StatusOK {
+				t.Fatalf("messages status=%d body=%s", recMsg.Code, recMsg.Body.String())
+			}
+
+			chatBody := fmt.Sprintf(`{"model":"vertex_ai/gemini-3.8-flash","max_tokens":64,"stream":%v,"reasoning_effort":"low","messages":[{"role":"user","content":"hi"}]}`, stream)
+			recChat := g3PostChat(srv, chatBody, nil)
+			if recChat.Code != http.StatusOK {
+				t.Fatalf("chat status=%d body=%s", recChat.Code, recChat.Body.String())
+			}
+
+			reqs := up.snapshot()
+			if len(reqs) != 2 {
+				t.Fatalf("upstream calls=%d, want 2", len(reqs))
+			}
+			if reqs[0].Model != "gemini-3.8-flash" {
+				t.Fatalf("upstream model=%q, want gemini-3.8-flash", reqs[0].Model)
+			}
+			// Messages route sets TranslatedFrom="anthropic", which suppresses includeThoughts at the adapter.
+			lvl0, has0, inc0, hasInc0, _ := geminiThinkingDetails(reqs[0].Body)
+			if !has0 || lvl0 != "low" || (hasInc0 && inc0) {
+				t.Fatalf("messages call: level=(%q,%v) includeThoughts=(%v,%v), want low without summaries", lvl0, has0, inc0, hasInc0)
+			}
+			// Native chat route has empty TranslatedFrom and keeps includeThoughts=true.
+			lvl1, has1, inc1, hasInc1, _ := geminiThinkingDetails(reqs[1].Body)
+			if !has1 || lvl1 != "low" || !hasInc1 || !inc1 {
+				t.Fatalf("chat call: level=(%q,%v) includeThoughts=(%v,%v), want low with summaries", lvl1, has1, inc1, hasInc1)
+			}
+		})
+	}
+
+	t.Run("auto_routing_accepts_vertex_gemini38_with_reasoning_effort_low", func(t *testing.T) {
+		db := testModelDBPtr().Load()
+		info, ok := db.Get("vertex_ai/gemini-3.8-flash")
+		if !ok || info == nil {
+			t.Fatal("modeldb missing vertex_ai/gemini-3.8-flash")
+		}
+		req := &models.ChatCompletionRequest{
+			Model: "auto",
+			Messages: []models.Message{
+				{Role: "user", Content: json.RawMessage(`"inspect codebase"`)},
+			},
+			Extra: map[string]json.RawMessage{
+				"reasoning_effort": json.RawMessage(`"low"`),
+			},
+		}
+		decision, err := routing.ChooseAuto(req, []routing.AutoCandidate{
+			{Model: "vertex_ai/gemini-3.8-flash", ProviderID: "vertex", Info: info},
+		}, routing.AutoPolicy{Preference: routing.AutoPreferCost})
+		if err != nil || decision == nil || decision.Model != "vertex_ai/gemini-3.8-flash" {
+			t.Fatalf("ChooseAuto refused vertex_ai/gemini-3.8-flash with reasoning_effort=low: decision=%+v err=%v", decision, err)
+		}
+	})
+}
+
+func TestAnthropicMessages_Gemini3OrgReasoningDisabled(t *testing.T) {
+	const orgID = "org-g3-no-reasoning"
+	const apiKey = "test-org-key-g3-reasoning"
+
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%v", stream), func(t *testing.T) {
+			up := newGemini3TestUpstream(t, nil)
+			off := false
+			cfg := config.DefaultConfig()
+			cfg.Auth.Enabled = true
+			cfg.Auth.Keys = []config.AuthKeyConfig{{
+				Name:     "org-key",
+				Key:      apiKey,
+				Owner:    orgID,
+				KeyType:  "byok",
+				Metadata: map[string]string{"org_id": orgID},
+			}}
+			cfg.Providers["vertex"] = config.ProviderConfig{
+				BaseURL:      up.srv.URL,
+				APIKey:       "test-key",
+				APIFormat:    "gemini",
+				Models:       []string{"vertex_ai/gemini-3.8-flash"},
+				AutoDiscover: &off,
+			}
+			registry, err := providers.NewRegistry(cfg)
+			if err != nil {
+				t.Fatalf("creating registry: %v", err)
+			}
+			keyStore := auth.NewKeyStore(cfg.Auth)
+			db := testModelDBPtr()
+			tenants := tenant.NewStore()
+			reasoningOff := false
+			tenants.Set(orgID, &tenant.OrgConfig{
+				Providers: map[string]*tenant.ProviderConfig{
+					"vertex": {
+						APIKey:    "org-test-key",
+						APIFormat: "gemini",
+						Models:    []string{"vertex_ai/gemini-3.8-flash"},
+						Enabled:   true,
+					},
+				},
+				ModelDatabase: &tenant.ModelDatabaseOrgConfig{
+					Overrides: map[string]*tenant.ModelOverrideOrgConfig{
+						"vertex_ai/gemini-3.8-flash": {
+							Capabilities: &tenant.CapabilityOverrideOrg{Reasoning: &reasoningOff},
+						},
+					},
+				},
+			})
+			vp := validationplugin.New(true, func() *modeldb.ModelDB { return db.Load() })
+			vp.SetTenantStore(tenants)
+			engine := pipeline.NewEngine(authplugin.New(keyStore, true), vp)
+			srv := New(cfg, "", registry, engine, keyStore, nil, nil, nil, db, tenants, nil)
+			releaseTestServer(t, srv)
+			srv.ready.Store(true)
+
+			hdrs := map[string]string{"Authorization": "Bearer " + apiKey}
+
+			lowBody := fmt.Sprintf(`{"model":"vertex_ai/gemini-3.8-flash","max_tokens":64,"stream":%v,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"hi"}]}`, stream)
+			recLow := g3PostMessages(srv, lowBody, hdrs)
+			if recLow.Code != http.StatusBadRequest {
+				t.Fatalf("effort=low with org reasoning=false: status=%d body=%s, want 400", recLow.Code, recLow.Body.String())
+			}
+			if !strings.Contains(recLow.Body.String(), "reasoning") {
+				t.Fatalf("400 body should name reasoning, got %s", recLow.Body.String())
+			}
+			if len(up.snapshot()) != 0 {
+				t.Fatalf("refused effort=low should not reach upstream, got %d calls", len(up.snapshot()))
+			}
+
+			highBody := fmt.Sprintf(`{"model":"vertex_ai/gemini-3.8-flash","max_tokens":64,"stream":%v,"output_config":{"effort":"high"},"messages":[{"role":"user","content":"hi"}]}`, stream)
+			recHigh := g3PostMessages(srv, highBody, hdrs)
+			if recHigh.Code != http.StatusOK {
+				t.Fatalf("effort=high with org reasoning=false: status=%d body=%s, want 200", recHigh.Code, recHigh.Body.String())
+			}
+			reqs := up.snapshot()
+			if len(reqs) != 1 {
+				t.Fatalf("effort=high should reach upstream once, got %d", len(reqs))
+			}
+			if _, hasLvl, _, _, hasCfg := geminiThinkingDetails(reqs[0].Body); hasCfg || hasLvl {
+				t.Fatalf("effort=high should send no level, got %v", reqs[0].Body)
+			}
+		})
+	}
+}
+
+func TestAnthropicMessages_Gemini3ContextPoolReuseCarriesNothingOver(t *testing.T) {
+	prev := runtime.GOMAXPROCS(1)
+	defer runtime.GOMAXPROCS(prev)
+
+	up := newGemini3TestUpstream(t, nil)
+	off := false
+	srv := newGemini3GatewayServer(t, func(cfg *config.Config) {
+		cfg.Providers["vertex"] = config.ProviderConfig{
+			BaseURL:      up.srv.URL,
+			APIKey:       "test-key",
+			APIFormat:    "gemini",
+			Models:       []string{"gemini-3.8-flash"},
+			AutoDiscover: &off,
+		}
+	})
+
+	rec1 := g3PostMessages(srv, `{"model":"gemini-3.8-flash","max_tokens":64,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"first"}]}`, nil)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("req1 status=%d body=%s", rec1.Code, rec1.Body.String())
+	}
+
+	rec2 := g3PostMessages(srv, `{"model":"gemini-3.8-flash","max_tokens":64,"messages":[{"role":"user","content":"second"}]}`, nil)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("req2 status=%d body=%s", rec2.Code, rec2.Body.String())
+	}
+
+	rec3 := g3PostChat(srv, `{"model":"gemini-3.8-flash","max_tokens":64,"messages":[{"role":"user","content":"third"}]}`, nil)
+	if rec3.Code != http.StatusOK {
+		t.Fatalf("req3 status=%d body=%s", rec3.Code, rec3.Body.String())
+	}
+
+	reqs := up.snapshot()
+	if len(reqs) != 3 {
+		t.Fatalf("calls=%d, want 3", len(reqs))
+	}
+	lvl0, has0, _, _, _ := geminiThinkingDetails(reqs[0].Body)
+	if !has0 || lvl0 != "low" {
+		t.Fatalf("req1 level=(%q,%v), want low", lvl0, has0)
+	}
+	if _, has1, _, _, hasCfg1 := geminiThinkingDetails(reqs[1].Body); hasCfg1 || has1 {
+		t.Fatalf("req2 carried over thinkingConfig from pooled context: %v", reqs[1].Body)
+	}
+	if _, has2, _, _, hasCfg2 := geminiThinkingDetails(reqs[2].Body); hasCfg2 || has2 {
+		t.Fatalf("req3 carried over thinkingConfig from pooled context: %v", reqs[2].Body)
+	}
+}

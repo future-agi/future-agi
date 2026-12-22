@@ -9,8 +9,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/billing"
@@ -263,11 +263,10 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	canonicalReq.TranslatedFrom = "anthropic"
 	canonicalReq.Model = upstreamModel
 	canonicalReq.Stream = isStream
-	drops = anthropictrans.ApplyGemini4Thinking(body, upstreamModel, canonicalReq, drops)
+	drops, intent := anthropictrans.SettleMessagesThinking(body, upstreamModel, canonicalReq, drops)
+	rc.MessagesThinkingIntent = intent
 	rc.TranslationDrops = drops
-	if len(drops) > 0 {
-		joined := strings.Join(drops, ",")
-		rc.Metadata["translation_drops"] = joined
+	if joined := rc.SetRouteDrops(nil); joined != "" {
 		w.Header().Set("x-agentcc-translation-drops", joined)
 	}
 
@@ -1003,6 +1002,68 @@ func applyAnthropicStreamUsage(rc *models.RequestContext, usage *anthropicfmt.St
 }
 
 // ─── Translation-path helpers ─────────────────────────────────────────────────
+
+func settleMessagesThinkingForAttempt(rc *models.RequestContext, req *models.ChatCompletionRequest) {
+	if rc == nil || req == nil || !rc.MessagesThinkingIntent.Active {
+		return
+	}
+	intent := rc.MessagesThinkingIntent
+	var level string
+	var wantThinkingDrop bool
+	if anthropictrans.IsGemini3TextModel(req.Model) {
+		if intent.AskedLow {
+			level = "low"
+		}
+		wantThinkingDrop = intent.SentThinking
+	} else {
+		level = intent.NonGemini3Level
+		wantThinkingDrop = intent.FirstHadThinkingDrop
+	}
+	setReasoningEffort(req, level)
+	setThinkingUnsupportedDrop(rc, wantThinkingDrop)
+}
+
+func setReasoningEffort(req *models.ChatCompletionRequest, level string) {
+	if level == "" {
+		if req.Extra != nil {
+			delete(req.Extra, "reasoning_effort")
+			if len(req.Extra) == 0 {
+				req.Extra = nil
+			}
+		}
+		return
+	}
+	levelJSON, err := json.Marshal(level)
+	if err != nil {
+		return
+	}
+	if req.Extra == nil {
+		req.Extra = make(map[string]json.RawMessage, 1)
+	}
+	req.Extra["reasoning_effort"] = levelJSON
+}
+
+func setThinkingUnsupportedDrop(rc *models.RequestContext, want bool) {
+	has := slices.Contains(rc.TranslationDrops, "thinking_unsupported")
+	if want == has {
+		return
+	}
+	if want {
+		rc.TranslationDrops = append(rc.TranslationDrops, "thinking_unsupported")
+	} else {
+		out := make([]string, 0, len(rc.TranslationDrops))
+		for _, d := range rc.TranslationDrops {
+			if d != "thinking_unsupported" {
+				out = append(out, d)
+			}
+		}
+		if len(out) == 0 {
+			out = nil
+		}
+		rc.TranslationDrops = out
+	}
+	rc.SetRouteDrops(nil)
+}
 
 // handleAnthropicNonStreamViaCanonical routes a non-streaming Anthropic
 // request through the canonical provider interface.

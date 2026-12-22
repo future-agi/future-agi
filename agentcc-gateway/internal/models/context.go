@@ -155,6 +155,11 @@ type RequestContext struct {
 	// notes from this baseline rather than accumulating stale provider drops.
 	TranslationDrops []string
 
+	// MessagesThinkingIntent holds caller thinking/effort intent from a
+	// translated /v1/messages request so each upstream attempt can re-settle
+	// reasoning_effort and the thinking_unsupported drop for its target model.
+	MessagesThinkingIntent MessagesThinkingIntent
+
 	// GuardrailRequest and GuardrailResponse carry the text of a request and
 	// its response, chat-shaped, on the routes that forward the client's own
 	// body: native /v1/messages, /v1/responses and native GenAI. There Request
@@ -365,6 +370,16 @@ type RequestContext struct {
 type ResponseHeader struct {
 	Name  string
 	Value string
+}
+
+// MessagesThinkingIntent captures caller thinking/effort intent from a
+// translated /v1/messages request for per-attempt re-settlement.
+type MessagesThinkingIntent struct {
+	Active               bool
+	AskedLow             bool
+	SentThinking         bool
+	NonGemini3Level      string
+	FirstHadThinkingDrop bool
 }
 
 type RequestFlags struct {
@@ -591,6 +606,7 @@ func (rc *RequestContext) Release() {
 	clear(rc.logSecrets)
 	rc.logSecrets = rc.logSecrets[:0]
 	rc.TranslationDrops = nil
+	rc.MessagesThinkingIntent = MessagesThinkingIntent{}
 	rc.GuardrailRequest = nil
 	rc.GuardrailResponse = nil
 	rc.SelectedGuardrailRequest = nil
@@ -811,6 +827,7 @@ func (rc *RequestContext) CloneRequest() *RequestContext {
 		cp.InternalService = &identity
 	}
 	cp.EndpointType = rc.EndpointType
+	cp.MessagesThinkingIntent = rc.MessagesThinkingIntent
 	if rc.OrgModelMap != nil {
 		cp.OrgModelMap = make(map[string]string, len(rc.OrgModelMap))
 		for k, v := range rc.OrgModelMap {

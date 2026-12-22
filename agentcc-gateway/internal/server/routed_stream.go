@@ -90,6 +90,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		request := *rc.Request
 		request.Extra = maps.Clone(rc.Request.Extra)
 		request.Messages = slices.Clone(rc.Request.Messages)
+		settleMessagesThinkingForAttempt(rc, &request)
 		// This attempt's outcome is recorded once (recordProviderOutcome), on the
 		// request's context: a failed start here, a started stream's end by
 		// the stream's reader with firstChunkLatency.

@@ -116,10 +116,6 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 	}
 
 	// ── thinking config ────────────────────────────────────────────────────────
-	// For gemini-4-* targets, map caller-supplied output_config.effort or
-	// thinking config into Extra["reasoning_effort"] so the Gemini translator
-	// forwards it as thinkingLevel. All other models keep the existing behavior
-	// (Extra is forwarded verbatim to OpenAI-format upstreams).
 	if IsGemini4Model(req.Model) {
 		if level, ok := Gemini4ThinkingLevel(req.Thinking, req.OutputConfig); ok {
 			levelJSON, err := json.Marshal(level)
@@ -128,8 +124,19 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 			}
 			out.Extra["reasoning_effort"] = levelJSON
 		}
-	} else if req.Thinking != nil {
-		drops = append(drops, "thinking_unsupported")
+	} else {
+		if IsGemini3TextModel(req.Model) {
+			if level, ok := Gemini3ThinkingLevel(req.OutputConfig); ok {
+				levelJSON, err := json.Marshal(level)
+				if err != nil {
+					return nil, nil, fmt.Errorf("anthropic: marshal reasoning_effort: %w", err)
+				}
+				out.Extra["reasoning_effort"] = levelJSON
+			}
+		}
+		if req.Thinking != nil {
+			drops = append(drops, "thinking_unsupported")
+		}
 	}
 
 	// ── Build messages slice ───────────────────────────────────────────────────
@@ -724,6 +731,36 @@ func IsGemini4Model(model string) bool {
 	return strings.HasPrefix(strings.ToLower(bare), "gemini-4-")
 }
 
+// IsGemini3TextModel reports whether model (with or without one or more
+// provider prefixes) targets a Gemini 3 text model.
+func IsGemini3TextModel(model string) bool {
+	bare := strings.ToLower(strings.TrimSpace(model))
+	if idx := strings.LastIndex(bare, "/"); idx >= 0 {
+		bare = bare[idx+1:]
+	}
+	if !strings.HasPrefix(bare, "gemini-3-") && !strings.HasPrefix(bare, "gemini-3.") {
+		return false
+	}
+	for _, excluded := range []string{"-image", "-tts", "-transcribe", "-live"} {
+		if strings.Contains(bare, excluded) {
+			return false
+		}
+	}
+	return true
+}
+
+// Gemini3ThinkingLevel maps caller-provided output_config.effort for Gemini 3
+// text models. Only "low" is forwarded so other callers stay unchanged.
+func Gemini3ThinkingLevel(outputConfig *OutputConfig) (string, bool) {
+	if outputConfig == nil {
+		return "", false
+	}
+	if strings.ToLower(strings.TrimSpace(outputConfig.Effort)) == "low" {
+		return "low", true
+	}
+	return "", false
+}
+
 // Gemini4ThinkingLevel maps caller-provided Anthropic thinking or
 // output_config.effort settings to a Gemini 4 thinkingLevel
 // ("minimal" | "low" | "medium" | "high"). Returns ("", false) when the caller
@@ -761,52 +798,83 @@ func Gemini4ThinkingLevel(thinking *ThinkingConfig, outputConfig *OutputConfig) 
 	}
 }
 
-// ApplyGemini4Thinking reconciles Anthropic thinking / output_config.effort
-// against the resolved upstream targetModel after routing/alias resolution.
-// For gemini-4-* targets it forwards caller-supplied settings into
-// req.Extra["reasoning_effort"] and removes "thinking_unsupported" from drops;
-// for non-gemini-4-* targets it ensures no reasoning_effort was added by
-// RequestToCanonical and preserves the "thinking_unsupported" drop.
-func ApplyGemini4Thinking(body []byte, targetModel string, req *models.ChatCompletionRequest, drops []string) []string {
+// SettleMessagesThinking reconciles Anthropic thinking and output_config.effort
+// against targetModel after routing/alias resolution, returning updated drops
+// and the caller intent needed to re-settle on later attempts.
+func SettleMessagesThinking(body []byte, targetModel string, req *models.ChatCompletionRequest, drops []string) ([]string, models.MessagesThinkingIntent) {
 	if req == nil {
-		return drops
+		return drops, models.MessagesThinkingIntent{}
 	}
 	var parsed struct {
 		Thinking     *ThinkingConfig `json:"thinking,omitempty"`
 		OutputConfig *OutputConfig   `json:"output_config,omitempty"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return drops
+		return drops, models.MessagesThinkingIntent{}
 	}
 
-	if IsGemini4Model(targetModel) {
-		level, ok := Gemini4ThinkingLevel(parsed.Thinking, parsed.OutputConfig)
-		if !ok {
-			return drops
+	_, askedLow := Gemini3ThinkingLevel(parsed.OutputConfig)
+	sentThinking := parsed.Thinking != nil
+	var nonGemini3Level string
+
+	switch {
+	case IsGemini4Model(targetModel):
+		if level, ok := Gemini4ThinkingLevel(parsed.Thinking, parsed.OutputConfig); ok {
+			if levelJSON, err := json.Marshal(level); err == nil {
+				if req.Extra == nil {
+					req.Extra = make(map[string]json.RawMessage)
+				}
+				req.Extra["reasoning_effort"] = levelJSON
+				drops = removeDrop(drops, "thinking_unsupported")
+				nonGemini3Level = level
+			}
+		} else {
+			clearReasoningEffort(req)
 		}
-		levelJSON, err := json.Marshal(level)
-		if err != nil {
-			return drops
+	case IsGemini3TextModel(targetModel):
+		if askedLow {
+			if req.Extra == nil {
+				req.Extra = make(map[string]json.RawMessage)
+			}
+			req.Extra["reasoning_effort"] = json.RawMessage(`"low"`)
+		} else {
+			clearReasoningEffort(req)
 		}
-		if req.Extra == nil {
-			req.Extra = make(map[string]json.RawMessage)
+		if sentThinking && !hasDrop(drops, "thinking_unsupported") {
+			drops = append(drops, "thinking_unsupported")
 		}
-		req.Extra["reasoning_effort"] = levelJSON
-		return removeDrop(drops, "thinking_unsupported")
+	default:
+		clearReasoningEffort(req)
+		if sentThinking && !hasDrop(drops, "thinking_unsupported") {
+			drops = append(drops, "thinking_unsupported")
+		}
 	}
 
-	// Non-gemini-4 target: if the inbound model name was gemini-4-* before
-	// routing/aliasing, undo any reasoning_effort set during RequestToCanonical.
-	if req.Extra != nil {
-		delete(req.Extra, "reasoning_effort")
-		if len(req.Extra) == 0 {
-			req.Extra = nil
-		}
+	intent := models.MessagesThinkingIntent{
+		Active:               true,
+		AskedLow:             askedLow,
+		SentThinking:         sentThinking,
+		NonGemini3Level:      nonGemini3Level,
+		FirstHadThinkingDrop: hasDrop(drops, "thinking_unsupported"),
 	}
-	if parsed.Thinking != nil && !hasDrop(drops, "thinking_unsupported") {
-		drops = append(drops, "thinking_unsupported")
-	}
+	return drops, intent
+}
+
+// ApplyGemini4Thinking reconciles Anthropic thinking / output_config.effort
+// against targetModel after routing/alias resolution.
+func ApplyGemini4Thinking(body []byte, targetModel string, req *models.ChatCompletionRequest, drops []string) []string {
+	drops, _ = SettleMessagesThinking(body, targetModel, req, drops)
 	return drops
+}
+
+func clearReasoningEffort(req *models.ChatCompletionRequest) {
+	if req.Extra == nil {
+		return
+	}
+	delete(req.Extra, "reasoning_effort")
+	if len(req.Extra) == 0 {
+		req.Extra = nil
+	}
 }
 
 func hasDrop(drops []string, target string) bool {

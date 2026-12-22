@@ -163,7 +163,7 @@ func TestAnthropicMessages_Gemini4Thinking(t *testing.T) {
 		}
 	})
 
-	t.Run("leaves non-gemini-4 targets unchanged", func(t *testing.T) {
+	t.Run("gemini-3 target forwards effort low without summaries and drops high", func(t *testing.T) {
 		srv, upstream := newGemini4ThinkingServer(t)
 		reqBody := `{"model":"gemini-3.8-flash","max_tokens":64,"thinking":{"type":"enabled","budget_tokens":4096},"output_config":{"effort":"low"},"messages":[{"role":"user","content":"hi"}]}`
 		rec := httptest.NewRecorder()
@@ -173,11 +173,33 @@ func TestAnthropicMessages_Gemini4Thinking(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 		}
-		if got, ok := thinkingLevelFromGeminiBody(upstream.lastBody(t)); ok {
-			t.Fatalf("non-gemini-4 target should not receive thinkingLevel, got %q", got)
+		last := upstream.lastBody(t)
+		got, ok := thinkingLevelFromGeminiBody(last)
+		if !ok || got != "low" {
+			t.Fatalf("gemini-3.8-flash effort=low should receive thinkingLevel low, got (%q, %v)", got, ok)
+		}
+		gc := last["generationConfig"].(map[string]any)
+		tc := gc["thinkingConfig"].(map[string]any)
+		if inc, present := tc["includeThoughts"]; present && inc == true {
+			t.Fatalf("gemini-3.8-flash should not request thought summaries, got %v", tc)
 		}
 		if !strings.Contains(rec.Header().Get("x-agentcc-translation-drops"), "thinking_unsupported") {
-			t.Fatalf("expected thinking_unsupported drop for non-gemini-4 target, got %q", rec.Header().Get("x-agentcc-translation-drops"))
+			t.Fatalf("expected thinking_unsupported drop for gemini-3 target when thinking sent, got %q", rec.Header().Get("x-agentcc-translation-drops"))
+		}
+
+		highBody := `{"model":"gemini-3.8-flash","max_tokens":64,"thinking":{"type":"enabled","budget_tokens":4096},"output_config":{"effort":"high"},"messages":[{"role":"user","content":"hi"}]}`
+		recHigh := httptest.NewRecorder()
+		reqHigh := httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewBufferString(highBody))
+		reqHigh.Header.Set("Content-Type", "application/json")
+		srv.router.ServeHTTP(recHigh, reqHigh)
+		if recHigh.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", recHigh.Code, recHigh.Body.String())
+		}
+		if got, ok := thinkingLevelFromGeminiBody(upstream.lastBody(t)); ok {
+			t.Fatalf("gemini-3.8-flash effort=high should not receive thinkingLevel, got %q", got)
+		}
+		if !strings.Contains(recHigh.Header().Get("x-agentcc-translation-drops"), "thinking_unsupported") {
+			t.Fatalf("expected thinking_unsupported drop for gemini-3 effort=high, got %q", recHigh.Header().Get("x-agentcc-translation-drops"))
 		}
 	})
 }
