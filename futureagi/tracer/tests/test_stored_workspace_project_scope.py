@@ -5,6 +5,7 @@ from unittest.mock import patch
 import pytest
 
 from accounts.models import Organization, Workspace
+from model_hub.models.ai_model import AIModel
 from model_hub.utils.workspace_scope import stored_workspace_filter
 from tracer.models.project import Project
 from tracer.tasks.exact_aggregation import _dashboard_payload
@@ -29,7 +30,12 @@ def test_stored_workspace_project_queryset_reloads_and_excludes_inactive_or_move
     org_a, ws_a = _make_org_and_workspace("Stored Scope Org A")
     org_b, _ws_b = _make_org_and_workspace("Stored Scope Org B")
     proj_a = Project.no_workspace_objects.create(
-        name="Proj A", organization=org_a, workspace=ws_a
+        name="Proj A",
+        organization=org_a,
+        workspace=ws_a,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+        metadata={},
     )
     stale_ws = Workspace.no_workspace_objects.get(pk=ws_a.pk)
 
