@@ -46,6 +46,7 @@ from evaluations.usage_step import (
     usage_event_id_kwargs,
 )
 from model_hub.utils.eval_input_validation import MissingEvalInputError
+from simulate.models.chat_message import ChatMessageModel
 from simulate.models.eval_config import resolve_eval_config_kb_id
 from simulate.models.test_execution import CallExecution, CallTranscript, TestExecution
 from simulate.selectors.call_transcripts import with_speakers
@@ -646,7 +647,9 @@ def _build_transcript_data(call_execution):
         )
 
         if is_text:
-            transcripts = call_execution.chat_messages.all().order_by("created_at")
+            transcripts = call_execution.chat_messages.order_by(
+                *ChatMessageModel.TRANSCRIPT_ORDER
+            )
         else:
             transcripts = with_speakers(call_execution.transcripts.all()).order_by(
                 "start_time_ms"

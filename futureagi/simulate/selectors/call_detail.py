@@ -32,6 +32,14 @@ from simulate.types import (
     StoppedWorker,
     worker_subject_id,
 )
+from simulate.utils.chat_timeline import (
+    chat_start_ms,
+    in_call_ms,
+    project_tool_times,
+    provider_offset_ms,
+    text_timeline_source,
+    wall_window_ms,
+)
 from simulate.utils.stored_transcript_roles import call_actor_label
 
 logger = structlog.get_logger(__name__)
@@ -352,6 +360,65 @@ def call_actors(metadata: object) -> list[dict[str, str]]:
         for one in resolved or []
         if isinstance(one, dict)
     ]
+
+
+def project_alk_detail_times(call: CallExecution, turns: list, events: list) -> None:
+    """Bound the detail copies, not provider evidence. Preserve order across a clamped tie.
+
+    A direct result and a hosted receipt fold chat turns alike, so both get per-part
+    and per-turn times, except a hosted receipt stored before its tool rows were
+    bounded, which is left as stored. A reader places a part by its
+    observed_start_time_ms, then its start_time_ms. An untimed part is placed at the time of the nearest earlier
+    timed part in the same turn's content, as ingestion does for untimed rows; only
+    a leading untimed part falls back to the turn's observed_start_time_ms, then the
+    turn's start_time_ms. Content order breaks ties. An untimed part stays untimed:
+    no time field is written onto it. Each projected turn carries
+    text_parts_projected, so a reader can tell it from a turn left as stored.
+    """
+    source = text_timeline_source(call)
+    if source not in ("alk_result", "hosted_receipt"):
+        return
+    if (
+        source == "hosted_receipt"
+        and not call.chat_messages.filter(receipt_ordinal__isnull=False).exists()
+    ):
+        # Chat rows stored from a receipt always get a receipt ordinal, at the
+        # same time as its tool and world-action rows are bounded. An older
+        # receipt's rows have none and were not bounded: leave its turns
+        # unprojected too, so they keep their order around those rows.
+        return
+    window = wall_window_ms(call.started_at, call.ended_at)
+    if window is None:
+        # As for open-ended chat rows, don't project beyond a representable date.
+        base = call.started_at or datetime.min
+        window = wall_window_ms(base, datetime.max.replace(tzinfo=base.tzinfo))
+    for turn in turns:
+        turn["text_parts_projected"] = True
+        parts = turn.get("content") or []
+        for part in parts:
+            if not isinstance(part, dict):
+                continue
+            at = part.get("observed_start_time_ms", part.get("start_time_ms"))
+            if isinstance(at, int):
+                part["start_time_ms"] = in_call_ms(at, window)
+                if at != part["start_time_ms"]:
+                    part["observed_start_time_ms"] = at
+        observed = chat_start_ms(parts, observed=True)
+        if observed is not None:
+            turn["start_time_ms"] = in_call_ms(observed, window)
+            if observed != turn["start_time_ms"]:
+                turn["observed_start_time_ms"] = observed
+    if source == "hosted_receipt":
+        # This receipt's tool and world-action rows were bounded when it was
+        # stored, observed time kept; projecting them again would drop it.
+        return
+    for event in events:
+        at = provider_offset_ms(event.get("at"), seconds=True)
+        epoch_ms = None
+        if at is not None and at > 0 and call.started_at is not None:
+            epoch_ms = at - round(call.started_at.timestamp() * 1000)
+        event.pop("observed_start_time_ms", None)
+        project_tool_times(event, window, epoch_ms=epoch_ms, keep_observed=True)
 
 
 def tagged_function_calls(calls: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:

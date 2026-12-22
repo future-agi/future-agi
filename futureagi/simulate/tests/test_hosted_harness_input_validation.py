@@ -6,6 +6,7 @@ import io
 import json
 import sys
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -38,6 +39,7 @@ from simulate.services.hosted_harness_conversation import (
 )
 from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 from simulate.services.hosted_harness_ingestion import (
+    WORLD_ACTIONS_KEY,
     _ingest_hosted_transcript,
     ingest_artifact,
     ingest_event_batch,
@@ -470,6 +472,501 @@ def _ingest_text_receipt(job, capability, body, messages=None):
     return CallExecution.objects.get(
         id=job.scenario_registrations.get().call_execution_id
     )
+
+
+def _timed_messages(*seconds_after_start):
+    start = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC).timestamp()
+    roles = ["user", "assistant"] * len(seconds_after_start)
+    return [
+        {"role": role, "content": f"turn {index}", "at": start + offset}
+        for index, (role, offset) in enumerate(
+            zip(roles, seconds_after_start, strict=False)
+        )
+    ]
+
+
+def _stored_chat_times(call):
+    rows = ChatMessageModel.no_workspace_objects.filter(call_execution=call)
+    return list(rows.order_by("created_at").values_list("role", "created_at"))
+
+
+def test_text_receipt_turns_keep_their_delivery_times_inside_the_call(
+    receipt_channel,
+):
+    job, capability, body = receipt_channel
+    call = _ingest_text_receipt(
+        job, capability, body, messages=_timed_messages(1, 3, 6, 9)
+    )
+
+    start = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+    assert (call.started_at, call.ended_at, call.duration_seconds) == (
+        start,
+        start + timedelta(seconds=10),
+        10,
+    )
+    # The turns fall inside the call, so each keeps the time it was delivered.
+    assert _stored_chat_times(call) == [
+        ("user", start + timedelta(seconds=1)),
+        ("assistant", start + timedelta(seconds=3)),
+        ("user", start + timedelta(seconds=6)),
+        ("assistant", start + timedelta(seconds=9)),
+    ]
+
+
+def test_text_receipt_turns_before_the_call_start_stay_inside_the_call(
+    receipt_channel,
+):
+    from simulate.selectors.agent_fix import _reply_latencies
+
+    job, capability, body = receipt_channel
+    body["call"]["duration_ms"] = 7000  # Reported separately from the wall-clock span.
+    # The first turn was delivered 3s before the receipt's call start (the turn
+    # clock and the call clock disagree), and the turns span 12s of a 10s call.
+    call = _ingest_text_receipt(
+        job, capability, body, messages=_timed_messages(-3, 2, 5, 9)
+    )
+
+    start = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+    end = start + timedelta(seconds=10)
+    assert (call.started_at, call.ended_at, call.duration_seconds) == (
+        start,
+        end,
+        7,
+    )
+    stored = _stored_chat_times(call)
+    times = [created_at for _role, created_at in stored]
+    assert [role for role, _created_at in stored] == [
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+    ]
+    # Only the early turn moves. In-window turns retain their delivery times.
+    assert times == [start + timedelta(seconds=s) for s in (0, 2, 5, 9)]
+    assert all(start <= time <= end for time in times)
+    assert times == sorted(set(times))
+    rows = ChatMessageModel.no_workspace_objects.filter(call_execution=call).order_by(
+        "created_at"
+    )
+    assert [row.content[0]["start_time_ms"] for row in rows] == [0, 2000, 5000, 9000]
+    # Delivery gaps are 5s and 4s even though the first displayed gap is 2s.
+    assert _reply_latencies([call])[call.pk] == 4500
+
+
+@pytest.mark.parametrize(
+    ("window_us", "offsets", "expected_us"),
+    [(0, (0.5,), (0,)), (100_000, (0, 0.001, 600), (0, 1000, 100_000))],
+)
+def test_text_receipt_short_window_keeps_turns_in_bounds(
+    receipt_channel, window_us, offsets, expected_us
+):
+    job, capability, body = receipt_channel
+    start = datetime.fromisoformat(body["call"]["started_at"])
+    body["call"]["ended_at"] = (start + timedelta(microseconds=window_us)).isoformat()
+    call = _ingest_text_receipt(
+        job, capability, body, messages=_timed_messages(*offsets)
+    )
+    assert [time for _, time in _stored_chat_times(call)] == [
+        start + timedelta(microseconds=us) for us in expected_us
+    ]
+
+
+def _detail_chat(call):
+    from simulate.serializers.test_execution import CallExecutionDetailSerializer
+
+    return CallExecutionDetailSerializer().get_transcript(call)
+
+
+def test_text_receipt_rounded_tie_only_moves_the_colliding_row(receipt_channel):
+    job, capability, body = receipt_channel
+    call = _ingest_text_receipt(
+        job, capability, body, messages=_timed_messages(-0.00035, 2.00005, 2.00035, 9)
+    )
+    assert [t - call.started_at for _, t in _stored_chat_times(call)] == [
+        timedelta(microseconds=us) for us in (0, 2_000_000, 2_000_001, 9_000_000)
+    ]
+    assert [r["start_time_ms"] for r in _detail_chat(call)] == [0, 2000, 2000, 9000]
+
+
+def test_partially_timed_receipt_keeps_known_anchors(receipt_channel):
+    job, capability, body = receipt_channel
+    messages = _timed_messages(0, 1, 8)
+    del messages[1]["at"]
+    call = _ingest_text_receipt(job, capability, body, messages=messages)
+    rows = call.chat_messages.order_by("receipt_ordinal")
+    assert [row.created_at - call.started_at for row in rows] == [
+        timedelta(0),
+        timedelta(0),
+        timedelta(seconds=8),
+    ]
+    assert [row["start_time_ms"] for row in _detail_chat(call)] == [0, None, 8000]
+
+
+def test_text_receipt_zero_span_detail_uses_receipt_order(receipt_channel):
+    from django.db import connection
+    from django.db.models import F
+    from django.test.utils import CaptureQueriesContext
+
+    from simulate.selectors.agent_fix import _transcripts
+    from simulate.services.branch_deviation_analyzer import BranchDeviationAnalyzer
+    from simulate.services.test_executor import TestExecutor
+    from simulate.tasks.alk_sim import _build_transcript_text
+    from simulate.temporal.activities.xl import _build_transcript_data
+
+    job, capability, body = receipt_channel
+    body["call"]["ended_at"] = body["call"]["started_at"]
+    call = _ingest_text_receipt(
+        job, capability, body, messages=_timed_messages(0, 1, 2)
+    )
+    rows = ChatMessageModel.objects.filter(call_execution=call)
+    ordered = rows.order_by("receipt_ordinal")
+    stored = ordered.values_list("receipt_ordinal", "created_at")
+    assert list(stored) == [(index, call.started_at) for index in range(3)]
+    # A reader cannot rely on insertion/physical order after an UPDATE.
+    rows.filter(receipt_ordinal=0).update(tokens=F("tokens"))
+    detail = _detail_chat(call)
+    assert [row["messages"] for row in detail] == [["turn 0"], ["turn 1"], ["turn 2"]]
+    assert [row["start_time_ms"] for row in detail] == [0, 0, 0]
+    assert all("receipt_ordinal" not in row for row in detail)
+    assert _build_transcript_text(call).splitlines() == [
+        "User: turn 0",
+        "Assistant: turn 1",
+        "User: turn 2",
+    ]
+
+    def read_tied_rows(read):
+        with CaptureQueriesContext(connection) as captured:
+            data = read(call)
+        # Some query plans happen to return the right rows even without a
+        # tie-breaker. Check the actual reader requested it as well.
+        assert any(
+            '"receipt_ordinal"' in sql.partition("ORDER BY")[2]
+            for sql in (query["sql"] for query in captured)
+            if '"simulate_chat_message"' in sql
+        )
+        return data
+
+    expected = ["user: turn 0", "assistant: turn 1", "user: turn 2"]
+    assert _transcripts([call.pk])[call.pk].splitlines() == expected
+    branch = read_tied_rows(BranchDeviationAnalyzer()._get_call_transcripts)
+    assert [f"{row['speaker_role']}: {row['content']}" for row in branch] == expected
+    executor = TestExecutor(initialize_voice_service=False)
+    for read in (executor._get_call_transcript_data, _build_transcript_data):
+        assert read_tied_rows(read)["transcript"].splitlines()[-3:] == expected
+
+
+def test_transcript_order_puts_unnumbered_rows_after_numbered_ties(receipt_channel):
+    job, capability, body = receipt_channel
+    call = _ingest_text_receipt(
+        job, capability, body, messages=_timed_messages(0, 1, 2, 3, 4)
+    )
+    rows = ChatMessageModel.objects.filter(call_execution=call)
+    later, unnumbered, other_unnumbered, high, low = rows.order_by("receipt_ordinal")
+    tied = call.started_at
+    for row, created_at, ordinal in (
+        (later, tied + timedelta(seconds=1), 0),
+        (unnumbered, tied, None),
+        (other_unnumbered, tied, None),
+        (high, tied, 5),
+        (low, tied, 2),
+    ):
+        rows.filter(pk=row.pk).update(created_at=created_at, receipt_ordinal=ordinal)
+    # Older rows have no ordinal: they follow numbered ties, then fall to pk.
+    nulls = sorted((unnumbered, other_unnumbered), key=lambda row: row.pk)
+    ordered = rows.order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
+    assert list(ordered) == [low, high, *nulls, later]
+
+
+def test_receipt_ordinal_must_not_be_negative():
+    from django.core.exceptions import ValidationError
+
+    others = [
+        field.name
+        for field in ChatMessageModel._meta.fields
+        if field.name != "receipt_ordinal"
+    ]
+    ChatMessageModel(receipt_ordinal=0).clean_fields(exclude=others)
+    with pytest.raises(ValidationError) as raised:
+        ChatMessageModel(receipt_ordinal=-1).clean_fields(exclude=others)
+    assert set(raised.value.message_dict) == {"receipt_ordinal"}
+
+
+@pytest.mark.parametrize("duration_ms", [7000, 400, 0])
+def test_text_receipt_bounds_tools_world_actions_and_chat_on_one_clock(
+    receipt_channel, auth_client, duration_ms
+):
+    job, capability, body = receipt_channel
+    start = datetime.fromisoformat(body["call"]["started_at"]).timestamp()
+    body["call"]["duration_ms"] = duration_ms
+    objects = {}
+    messages = _timed_messages(-3, 0, 8)
+    del messages[1]["at"]
+    document = {
+        "messages": messages,
+        "world_actors": {
+            "actions": [
+                {"id": "before", "actor_id": "actor", "at": start - 1},
+                {"id": "after", "actor_id": "actor", "at": start + 11},
+            ]
+        },
+    }
+    digest = _upload(capability, objects, json.dumps(document).encode(), "transcript")
+    body["call"]["transcript_artifact"] = f"sha256:{digest}"
+    trace_rows = (
+        {
+            "id": "early",
+            "at": start - 2,
+            "started_at_seconds": -2,
+            "completed_at_seconds": -1,
+        },
+        {"id": "lookup", "start_time_seconds": "5", "end_time_seconds": 14},
+        {"id": "fractional", "start_time_ms": 12000.5},
+    )
+    trace = "\n".join(json.dumps(row) for row in trace_rows)
+    _upload(capability, objects, trace.encode(), "tool_trace")
+    response = _post_receipt(capability, objects, body, via_api=True)
+    assert response.status_code == 200, response.content
+    call = job.scenario_registrations.get().call_execution
+    call.refresh_from_db()
+    assert call.duration_seconds == round(duration_ms / 1000)
+    # Bounded for display, but a bounded row keeps when it ran: the worker
+    # record's clock and the drawer's order read it.
+    tools = call.provider_call_data["livekit"]["tool_calls"]
+    assert [one.get("observed_start_time_ms") for one in tools[:2]] == [-2000, None]
+    actions = call.call_metadata[WORLD_ACTIONS_KEY]
+    assert [one.get("observed_start_time_ms") for one in actions] == [-1000, 11000]
+    response = auth_client.get(f"/simulate/v3/call-executions/{call.pk}/")
+    assert response.status_code == 200, response.content
+    detail = response.json()
+    detail = detail.get("result", detail)
+    # Same projected detail fixture consumed by the real drawer merger. Replace
+    # generated chat UUIDs with stable labels, but keep every timing alias, the
+    # observed time a bounded row keeps, and what the reader splits turns by.
+    timing_fields = {
+        "start_time_ms",
+        "start_time_seconds",
+        "started_at_seconds",
+        "end_time_ms",
+        "end_time_seconds",
+        "completed_at_seconds",
+        "observed_start_time_ms",
+    }
+    turn_fields = timing_fields | {"text_parts_projected"}
+    projected = {
+        "simulation_call_type": detail["simulation_call_type"],
+        "harness_outcome_status": detail["harness_outcome_status"],
+        "text_timeline_source": detail["text_timeline_source"],
+        "duration": detail["duration"],
+        "duration_seconds": detail["duration_seconds"],
+        "reported_duration_ms": detail["reported_duration_ms"],
+        "transcript": [
+            {
+                "id": r["messages"][0],
+                **{k: r[k] for k in turn_fields & r.keys()},
+                **({"content": r["content"]} if len(r["content"]) > 1 else {}),
+            }
+            for r in detail["transcript"]
+        ],
+        "function_calls": [
+            {k: r[k] for k in (timing_fields | {"id", "kind"}) & r.keys()}
+            for r in detail["function_calls"]
+        ],
+    }
+    fixture_path = Path(__file__).with_name("text_receipt_timeline.json")
+    fixture = json.loads(fixture_path.read_text())
+    duration = next(
+        d for d in fixture["durations"] if d["reported_duration_ms"] == duration_ms
+    )
+    assert projected == {**fixture["timeline"], **duration}
+
+
+def _placed_ms(index, turn):
+    """Where a reader places a turn's part: part observed, then part start; an
+    untimed part is placed at the time of the nearest earlier timed part, and only
+    a leading untimed part at the turn's observed time, then the turn's start.
+
+    Mirrors ``partRows`` in frontend/src/api/simulate-environments/runDetail.js,
+    the shipped reader; change both together. The vitest directAlk test in
+    runDetail.test.jsx checks the shipped reader on the same fixture."""
+    for part in reversed(turn["content"][: index + 1]):
+        for value in (part.get("observed_start_time_ms"), part.get("start_time_ms")):
+            if value is not None:
+                return value
+    return next(
+        (
+            value
+            for value in (
+                turn.get("observed_start_time_ms"),
+                turn.get("start_time_ms"),
+            )
+            if value is not None
+        ),
+        None,
+    )
+
+
+def test_text_receipt_folded_turn_keeps_its_order_around_a_provider_tool(
+    receipt_channel, auth_client
+):
+    job, capability, body = receipt_channel
+    start = datetime.fromisoformat(body["call"]["started_at"]).timestamp()
+    objects = {}
+    messages = [
+        {"role": "user", "content": "Where is order A1?", "at": start + 1},
+        # Untimed, in a turn whose other part is inside the call.
+        {"role": "assistant", "content": "One moment"},
+        {"role": "assistant", "content": "Let me check", "at": start + 2},
+        {"role": "user", "content": "Thanks, go ahead", "at": start + 9},
+        # Said after the 10s call ended: shown at its end, kept as observed.
+        {
+            "role": "assistant",
+            "content": "Looking up A1",
+            "tool_calls": [{"name": "lookup"}],
+            "at": start + 10.2,
+        },
+        {"role": "assistant", "content": "Querying"},
+        {"role": "assistant", "content": "A1 shipped yesterday", "at": start + 11},
+        # Untimed, after a later timed part of the same turn.
+        {"role": "assistant", "content": "Anything else?"},
+    ]
+    digest = _upload(
+        capability, objects, json.dumps({"messages": messages}).encode(), "transcript"
+    )
+    body["call"]["transcript_artifact"] = f"sha256:{digest}"
+    trace = json.dumps({"id": "lookup", "name": "lookup", "at": start + 10.5})
+    _upload(capability, objects, trace.encode(), "tool_trace")
+    response = _post_receipt(capability, objects, body, via_api=True)
+    assert response.status_code == 200, response.content
+    call = job.scenario_registrations.get().call_execution
+    rows = ChatMessageModel.objects.filter(call_execution=call)
+    stored = list(rows.order_by("receipt_ordinal").values_list("content", flat=True))
+
+    response = auth_client.get(f"/simulate/v3/call-executions/{call.pk}/")
+    assert response.status_code == 200, response.content
+    detail = response.json()
+    detail = detail.get("result", detail)
+    assert detail["text_timeline_source"] == "hosted_receipt"
+    transcript = detail["transcript"]
+    first, folded = [turn for turn in transcript if turn["role"] == "assistant"]
+    # Says so even where nothing was clamped, which a stored turn cannot.
+    assert all(turn["text_parts_projected"] is True for turn in transcript)
+    # The folded turn's parts share one display time, so the drawer cannot order
+    # them by it; the turn and each part keep when they were said.
+    assert folded["start_time_ms"] == 10000
+    assert folded["observed_start_time_ms"] == 10200
+    assert [part.get("start_time_ms") for part in folded["content"]] == [
+        10000,
+        None,
+        10000,
+        None,
+    ]
+    assert [part.get("observed_start_time_ms") for part in folded["content"]] == [
+        10200,
+        None,
+        11000,
+        None,
+    ]
+    (tool,) = [row for row in detail["function_calls"] if row.get("id") == "lookup"]
+    assert (tool["start_time_ms"], tool["observed_start_time_ms"]) == (10000, 10500)
+    # No delivery time is invented for an untimed part.
+    untimed = (first["content"][0], folded["content"][1], folded["content"][3])
+    for part in untimed:
+        assert not {"start_time_ms", "observed_start_time_ms"} & part.keys()
+    # Fallback: an untimed part takes the nearest earlier timed part of its turn,
+    # not the turn's earliest time, so a trailing one stays after a later answer.
+    assert _placed_ms(1, folded) == 10200
+    assert _placed_ms(3, folded) == 11000
+    # Only a leading untimed part takes the turn's observed time, else its start.
+    assert "observed_start_time_ms" not in first
+    assert first["start_time_ms"] == 2000
+    assert _placed_ms(0, first) == 2000
+    placed = [
+        (_placed_ms(index, turn), part["content"])
+        for turn in transcript
+        for index, part in enumerate(turn["content"])
+    ]
+    placed.append((tool["observed_start_time_ms"], "lookup tool"))
+    # Sorting is stable, so content order breaks a tie.
+    assert [text for _, text in sorted(placed, key=lambda one: one[0])] == [
+        "Where is order A1?",
+        "One moment",
+        "Let me check",
+        "Thanks, go ahead",
+        "Looking up A1",
+        "Querying",
+        "lookup tool",
+        "A1 shipped yesterday",
+        "Anything else?",
+    ]
+    # Projected on the detail copy only; stored rows and evidence are unchanged.
+    after = list(rows.order_by("receipt_ordinal").values_list("content", flat=True))
+    assert after == stored
+    call.refresh_from_db()
+    traced = call.provider_call_data["livekit"]["tool_calls"]
+    (kept,) = [row for row in traced if row.get("id") == "lookup"]
+    assert (kept["start_time_ms"], kept["observed_start_time_ms"]) == (10000, 10500)
+
+
+def test_older_text_receipt_keeps_its_stored_times_and_order(
+    receipt_channel, auth_client
+):
+    job, capability, body = receipt_channel
+    start = datetime.fromisoformat(body["call"]["started_at"]).timestamp()
+    objects = {}
+    messages = [
+        {"role": "user", "content": "Where is order A1?", "at": start + 9},
+        {"role": "assistant", "content": "A1 shipped yesterday", "at": start + 11},
+    ]
+    digest = _upload(
+        capability, objects, json.dumps({"messages": messages}).encode(), "transcript"
+    )
+    body["call"]["transcript_artifact"] = f"sha256:{digest}"
+    trace = json.dumps({"id": "lookup", "name": "lookup", "at": start + 10.5})
+    _upload(capability, objects, trace.encode(), "tool_trace")
+    response = _post_receipt(capability, objects, body, via_api=True)
+    assert response.status_code == 200, response.content
+    call = job.scenario_registrations.get().call_execution
+    # Stored the way a receipt was before its rows were bounded: no receipt
+    # ordinal, and each part and tool row at its raw offset in a 10 s call.
+    rows = ChatMessageModel.no_workspace_objects.filter(call_execution=call)
+    assert rows.update(receipt_ordinal=None) == 2
+    reply = {
+        "role": "assistant",
+        "content": "A1 shipped yesterday",
+        "start_time_ms": 11000,
+    }
+    assert rows.filter(role="assistant").update(content=[reply]) == 1
+    call.refresh_from_db()
+    provider = copy.deepcopy(call.provider_call_data)
+    traced = provider["livekit"]["tool_calls"]
+    (tool,) = [one for one in traced if one.get("id") == "lookup"]
+    tool.pop("observed_start_time_ms", None)
+    tool["start_time_ms"] = 10500
+    stored = CallExecution.objects.filter(pk=call.pk)
+    assert stored.update(provider_call_data=provider) == 1
+
+    response = auth_client.get(f"/simulate/v3/call-executions/{call.pk}/")
+    assert response.status_code == 200, response.content
+    detail = response.json()
+    detail = detail.get("result", detail)
+    assert detail["text_timeline_source"] == "hosted_receipt"
+    transcript = detail["transcript"]
+    # Turns are left as stored, like the tool rows, so neither is bounded.
+    assert [turn["start_time_ms"] for turn in transcript] == [9000, 11000]
+    assert [turn["content"][0]["start_time_ms"] for turn in transcript] == [
+        9000,
+        11000,
+    ]
+    for turn in transcript:
+        assert "observed_start_time_ms" not in turn
+        assert "observed_start_time_ms" not in turn["content"][0]
+        assert "text_parts_projected" not in turn
+    (tool,) = [row for row in detail["function_calls"] if row.get("id") == "lookup"]
+    assert tool["start_time_ms"] == 10500
+    assert "observed_start_time_ms" not in tool
+    placed = [(turn["start_time_ms"], turn["role"]) for turn in transcript]
+    placed.append((tool["start_time_ms"], "tool"))
+    assert [who for _, who in sorted(placed)] == ["user", "tool", "assistant"]
 
 
 def test_text_receipt_turns_become_the_call_turn_count(receipt_channel):

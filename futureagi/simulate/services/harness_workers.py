@@ -122,12 +122,21 @@ def _clock_start(
 ) -> float | None:
     """Epoch seconds the call's `start_time_ms` offsets count from: a sealed tool call's, else the call's start."""
     for one in sealed:
-        at, offset = one.get("at"), one.get("start_time_ms")
+        # A text call's display offset is bounded to the call; `at` is when it ran.
+        at, offset = one.get("at"), _observed_ms(one)
         if isinstance(at, (int, float)) and isinstance(offset, (int, float)):
             start = float(at) - offset / 1000
             if utc_iso(start) is not None:
                 return start
     return call.started_at.timestamp() if call.started_at else None
+
+
+def _observed_ms(row: Mapping[str, Any]) -> Any:
+    """A row's delivery offset: the one observed before display bounding, if kept."""
+    observed = row.get("observed_start_time_ms")
+    if isinstance(observed, (int, float)) and not isinstance(observed, bool):
+        return observed
+    return row.get("start_time_ms")
 
 
 def _call_start(
@@ -156,16 +165,24 @@ def _call_turns(call: CallExecution, sealed: list[SealedToolCall]) -> list[CallT
     return _timed(start, said)
 
 
+def _timed_row(role: str, item: Mapping[str, Any]) -> dict[str, Any]:
+    """A timed chat item as a transcript row, with when a bounded one was said."""
+    row = {
+        "speaker_role": role,
+        "content": item.get("content"),
+        "start_time_ms": item["start_time_ms"],
+    }
+    if "observed_start_time_ms" in item:
+        row["observed_start_time_ms"] = item["observed_start_time_ms"]
+    return row
+
+
 def _timed_rows(message: ChatMessageModel) -> list[dict[str, Any]]:
     """One chat message's timed items as transcript rows; none unless the caller or the agent said it."""
     if message.role not in _ROLES:
         return []
     return [
-        {
-            "speaker_role": message.role,
-            "content": item.get("content"),
-            "start_time_ms": item["start_time_ms"],
-        }
+        _timed_row(message.role, item)
         for item in (message.content if isinstance(message.content, list) else [])
         if isinstance(item, dict)
         and isinstance(item.get("start_time_ms"), (int, float))
@@ -178,7 +195,7 @@ def timed_messages(call: CallExecution) -> list[dict[str, Any]]:
     return [
         row
         for message in ChatMessageModel.objects.filter(call_execution=call).order_by(
-            "created_at"
+            *ChatMessageModel.TRANSCRIPT_ORDER
         )
         for row in _timed_rows(message)
     ]
@@ -195,7 +212,7 @@ def timed_messages_by_call(
         return by_call
     messages = ChatMessageModel.objects.filter(
         call_execution_id__in=ids, role__in=list(_ROLES)
-    ).order_by("created_at")
+    ).order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
     for message in messages:
         by_call.setdefault(message.call_execution_id, []).extend(_timed_rows(message))
     return by_call
@@ -206,7 +223,7 @@ def _transcript_said(
 ) -> list[tuple[float, Literal["user", "agent"], Any]]:
     """Transcript rows (the call's, or the ones a rerun snapshot kept) as (offset, role, text), caller and agent only."""
     return [
-        (row["start_time_ms"], _ROLES[row["speaker_role"]], row.get("content"))
+        (_observed_ms(row), _ROLES[row["speaker_role"]], row.get("content"))
         for row in rows
         if isinstance(row, Mapping)
         and isinstance(row.get("start_time_ms"), (int, float))
