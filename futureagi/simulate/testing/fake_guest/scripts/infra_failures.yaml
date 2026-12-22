@@ -1,0 +1,159 @@
+name: infra_failures
+description: "Infrastructure failures (agent_not_ready_in_time and world_unavailable) classified outside agent failures."
+modality: text
+source_kind: github
+agent_connector: auto
+scenario_count: 4
+expected_job_state: failed
+expected_cancel_status: null
+expected_counts:
+  total: 4
+  passed: 1
+  failed: 0
+  errored: 2
+  skipped: 1
+
+steps:
+  - action: event
+    stage: connecting_agent
+    type: stage_changed
+    payload:
+      from: queued
+      to: connecting_agent
+
+  - action: event
+    stage: running
+    type: stage_changed
+    delay_before_s: 0.1
+    payload:
+      from: connecting_agent
+      to: running
+
+  - action: event
+    stage: running
+    type: heartbeat
+    payload:
+      active: []
+      queued: 4
+
+  - action: trial
+    trial_ref: 0
+    world_index: 0
+    emit_grading: true
+    upload_transcript: true
+    turns:
+      - role: caller
+        participant: "Customer"
+        start_ms: 0
+        end_ms: 150
+        text: "Check my account balance."
+        delay_s: 0.1
+      - role: agent
+        participant: "Code Agent"
+        start_ms: 240
+        end_ms: 950
+        text: "Your current account balance is $120.00."
+        delay_s: 0.1
+    receipt:
+      status: passed
+      world_index: 0
+      stop_reason: "script_completed"
+      duration_ms: 1100
+      sub_goals:
+        - name: "report_balance"
+          held: true
+          judged: false
+          verdict: pass
+
+  - action: trial
+    trial_ref: 1
+    world_index: 0
+    delay_before_s: 0.1
+    emit_grading: false
+    upload_transcript: false
+    turns: []
+    receipt:
+      status: errored
+      world_index: 0
+      has_call: false
+      sub_goals:
+        - name: "process_refund"
+          held: null
+          judged: false
+          reason: null
+      failure:
+        domain: infrastructure
+        stage: connecting_agent
+        code: "agent_not_ready_in_time"
+        message: "Agent process did not become ready within 60s."
+
+  - action: event
+    stage: running
+    type: world_unhealthy
+    payload:
+      world_index: 1
+      cause: "world_unavailable: database container failed healthcheck"
+
+  - action: event
+    stage: running
+    type: scenario_started
+    trial_ref: 2
+    payload:
+      world_index: 1
+      scenario_attempt: 1
+
+  - action: event
+    stage: running
+    type: scenario_retried
+    trial_ref: 2
+    payload:
+      from_world: 1
+      to_world: 2
+      cause: "world_unavailable"
+
+  - action: receipt
+    trial_ref: 2
+    receipt:
+      status: errored
+      world_index: 2
+      scenario_attempt: 2
+      has_call: false
+      sub_goals:
+        - name: "sync_inventory"
+          held: null
+          judged: false
+          reason: null
+      failure:
+        domain: infrastructure
+        stage: running
+        code: "world_unavailable"
+        message: "No healthy world slot remained available after retry."
+
+  - action: event
+    stage: failed
+    type: terminal
+    payload:
+      stage: failed
+      reason: null
+      failure:
+        domain: infrastructure
+        stage: running
+        code: "world_unavailable"
+        message: "World pool exhausted after repeated world healthcheck failures."
+      scenario_counts:
+        passed: 1
+        failed: 0
+        errored: 2
+        skipped: 1
+
+  - action: receipt
+    trial_ref: 3
+    receipt:
+      status: skipped
+
+  - action: manifest
+    complete: true
+
+  - action: cleanup
+    outcome: verified_absent
+    stop_confirmation: none

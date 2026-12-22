@@ -717,7 +717,7 @@ def test_detail_boundaries_return_not_found(monkeypatch, call_boundary, exc):
     ("call_boundary", "assert_response"),
     [
         (_trace_detail_call, _assert_sanitized_500),
-        (_span_detail_call, _assert_sanitized_400),
+        (_span_detail_call, _assert_sanitized_500),
     ],
     ids=["trace", "span"],
 )

@@ -425,3 +425,131 @@ def test_patch_tags_ops_add_deepest_accepted_tag_once(tag_endpoint) -> None:
         assert resp.status_code == 200, resp.content[:300]
     project.refresh_from_db()
     assert project.tags == ["alpha", "beta", deepest(1)]
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+@pytest.mark.api
+def test_project_update_rejects_tags_on_patch_and_put(tag_endpoint) -> None:
+    client, project, _ = tag_endpoint
+    detail_url = f"/tracer/project/{project.id}/"
+
+    patch_resp = client.patch(
+        detail_url,
+        data=json.dumps({"tags": ["replaced"]}),
+        content_type="application/json",
+    )
+    assert patch_resp.status_code == 400
+    assert f"/tracer/project/{project.id}/tags/" in patch_resp.json()["message"]
+
+    null_resp = client.patch(
+        detail_url,
+        data=json.dumps({"tags": None}),
+        content_type="application/json",
+    )
+    assert null_resp.status_code == 400
+    assert f"/tracer/project/{project.id}/tags/" in null_resp.json()["message"]
+
+    multipart_resp = client.patch(
+        detail_url,
+        data={"tags": '["replaced"]'},
+        format="multipart",
+    )
+    assert multipart_resp.status_code == 400
+    assert f"/tracer/project/{project.id}/tags/" in multipart_resp.json()["message"]
+
+    put_resp = client.put(
+        detail_url,
+        data=json.dumps(
+            {
+                "name": project.name,
+                "model_type": "GenerativeLLM",
+                "trace_type": "observe",
+                "tags": ["replaced"],
+            }
+        ),
+        content_type="application/json",
+    )
+    assert put_resp.status_code == 400
+    assert f"/tracer/project/{project.id}/tags/" in put_resp.json()["message"]
+
+    project.refresh_from_db()
+    assert project.tags == ["alpha", "beta"]
+
+    rename_resp = client.patch(
+        detail_url,
+        data=json.dumps({"name": "Renamed atomic project"}),
+        content_type="application/json",
+    )
+    assert rename_resp.status_code == 200, rename_resp.content[:300]
+    project.refresh_from_db()
+    assert project.name == "Renamed atomic project"
+    assert project.tags == ["alpha", "beta"]
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+@pytest.mark.api
+def test_project_create_still_accepts_tags(tag_endpoint) -> None:
+    client, _, _ = tag_endpoint
+
+    resp = client.post(
+        "/tracer/project/",
+        data=json.dumps(
+            {
+                "name": f"Created with tags {uuid.uuid4().hex[:8]}",
+                "model_type": "GenerativeLLM",
+                "trace_type": "observe",
+                "tags": ["created-tag"],
+            }
+        ),
+        content_type="application/json",
+    )
+    assert resp.status_code == 200, resp.content[:300]
+    created_id = resp.json()["result"]["project_id"]
+    created = Project.no_workspace_objects.get(pk=created_id)
+    assert created.tags == ["created-tag"]
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+@pytest.mark.api
+def test_stale_read_add_ops_both_survive_while_full_replace_loses_one(
+    tag_endpoint,
+) -> None:
+    client, project, tags_url = tag_endpoint
+
+    # Two operation requests built from the same stale read both survive.
+    resp_a = client.patch(
+        tags_url,
+        data=json.dumps({"add": ["from-a"]}),
+        content_type="application/json",
+    )
+    resp_b = client.patch(
+        tags_url,
+        data=json.dumps({"add": ["from-b"]}),
+        content_type="application/json",
+    )
+    assert resp_a.status_code == 200, resp_a.content[:300]
+    assert resp_b.status_code == 200, resp_b.content[:300]
+    assert resp_b.json()["result"]["tags"] == ["alpha", "beta", "from-a", "from-b"]
+    project.refresh_from_db()
+    assert project.tags == ["alpha", "beta", "from-a", "from-b"]
+
+    # Contrast: two full-list replacements built from the same stale read lose one.
+    stale_snapshot = list(project.tags)
+    full_a = client.patch(
+        tags_url,
+        data=json.dumps({"tags": [*stale_snapshot, "lost-tag"]}),
+        content_type="application/json",
+    )
+    full_b = client.patch(
+        tags_url,
+        data=json.dumps({"tags": [*stale_snapshot, "kept-tag"]}),
+        content_type="application/json",
+    )
+    assert full_a.status_code == 200, full_a.content[:300]
+    assert full_b.status_code == 200, full_b.content[:300]
+    project.refresh_from_db()
+    assert "lost-tag" not in project.tags
+    assert "kept-tag" in project.tags

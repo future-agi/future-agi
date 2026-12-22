@@ -147,9 +147,9 @@ what breaks.
 
     [[part.section.row]]
     keys = ["SECRET_KEY"]
-    default = "`local-dev-only-not-for-production-replace-me`"
+    default = "generated on `secrets-data` volume in Distributed (`SECRET_KEY_FILE`), `local-dev-only-not-for-production-replace-me` in Standalone"
     setups = ["S", "D", "H"]
-    text = "Signs logins, tokens and password-reset links. Changing it signs everyone out. With `ENV_TYPE` other than `local`, the app refuses to start on Django's built-in default."
+    text = "Signs logins, tokens and password-reset links. Changing it signs everyone out. In Distributed Compose, when unset, bootstrap generates a persistent 32-byte key on the shared `secrets-data` volume and Django reads it via `SECRET_KEY_FILE`; an explicit `SECRET_KEY` always overrides it. With `ENV_TYPE` other than `local`, the app refuses to start on Django's built-in default."
 
     [[part.section.row]]
     keys = ["PG_PASSWORD"]
@@ -1014,6 +1014,36 @@ keeps its default below, so parallelism stays off until you turn it on.
     default = "`false`"
     setups = ["S", "D", "H"]
     text = "`true` starts a build from the reading stored on its agent version instead of reading the agent again. Turn it on after `HARNESS_AGENT_READING_ENABLED`, once the sandbox template carries an agent-learning-kit release that takes `--seed-contract`; a version with no stored reading is still read in the build."
+
+    [[part.section.row]]
+    keys = ["SIMULATE_LIVE_VIEW_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` enables the Simulation Live View experience (`simulate.liveView` capability), live read/events/trial/cost/resume-plan/share/run-group endpoints, and WebSocket push updates for all organizations. `false` keeps the existing polling run page unchanged."
+
+    [[part.section.row]]
+    keys = ["SIMULATE_LIVE_VIEW_ORG_IDS"]
+    default = "Empty"
+    setups = ["S", "D", "H"]
+    text = "Optional comma-separated list of organization UUIDs enabled for Simulation Live View (`simulate.liveView`) while `SIMULATE_LIVE_VIEW_ENABLED` is `false`."
+
+    [[part.section.row]]
+    keys = ["LIVE_VIEW_WS_BATCH_PUBLISH_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` publishes multi-event Simulation Live View commits as a single internal `live_run.event_batch` Channels group message (unpacked to identical per-event WebSocket wire frames). `false` publishes individual `live_run.event` messages so older ASGI workers without `live_run_event_batch` stay compatible during rolling deploys and rollbacks. Turn it on only after every ASGI pod carries `LiveRunConsumer.live_run_event_batch`."
+
+    [[part.section.row]]
+    keys = ["LIVE_VIEW_VAPI_LISTEN_HOST_SUFFIXES"]
+    default = "`.vapi.ai`"
+    setups = ["S", "D", "H"]
+    text = "Comma-separated host suffixes accepted for Vapi `call_monitor` `listen_url` WebSocket endpoints. Production allows only `wss://` URLs whose hostname matches a configured suffix."
+
+    [[part.section.row]]
+    keys = ["LIVE_VIEW_EVENT_RETENTION_DAYS"]
+    default = "`14`"
+    setups = ["S", "D", "H"]
+    text = "Number of days to retain `heartbeat` and `scenario_turn` rows in `simulate_hosted_harness_event` for terminal hosted harness jobs before scheduled pruning."
 
     [[part.section.row]]
     keys = ["HARNESS_DESIGN_REVIEW_ENABLED"]
