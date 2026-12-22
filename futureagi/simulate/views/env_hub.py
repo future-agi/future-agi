@@ -14,20 +14,27 @@ from django.conf import settings
 from django.db.models import Case, F, IntegerField, Q, QuerySet, Value, When
 from django.http import HttpResponseNotModified
 from django.utils import timezone
+from drf_yasg import openapi
 from rest_framework import status
 from rest_framework.exceptions import NotFound, ValidationError
-from rest_framework.permissions import AllowAny
+from rest_framework.parsers import MultiPartParser
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.renderers import JSONRenderer
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.api_key_constants import LEGACY_ORG_KEY_TYPE
+from accounts.authentication import viewer_denied
+from accounts.services.api_key_user import MINTER_ACTS_KEY_TYPES
 from omega_hub.models import Publisher
+from omega_hub.permissions import scoped_org_id, uses_org_api_key
 from omega_hub.throttles import HubAnonReadThrottle
 from simulate.models.env_hub import (
     EnvHubCertification,
     EnvHubEntry,
     EnvHubVersion,
+    EnvHubVisibility,
 )
 from simulate.selectors.env_hub import (
     DEFERRED_LIST_FIELDS,
@@ -41,13 +48,27 @@ from simulate.selectors.env_hub import (
 )
 from simulate.serializers.env_hub import (
     CATALOG_SCHEMA_ID,
+    EnvHubForbiddenErrorSerializer,
+    EnvHubSubmissionResponseSerializer,
+    EnvHubSubmissionUploadSerializer,
     serialize_catalog_entry,
     serialize_notice_entry,
     serialize_replay,
+    serialize_submission,
     withheld_summary_for_version,
 )
 from simulate.services.env_hub.licenses import LICENSE_TABLE, LicenseClass
+from simulate.services.env_hub.packages import (
+    PackageCheckId,
+    PackageErrorCode,
+    PackageValidationError,
+    submit_package,
+)
 from simulate.services.env_hub.preview import EnvPreview, validate_preview
+from simulate.services.harness_credentials import request_scope
+from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 
 PUBLIC_CACHE_CONTROL = "public, max-age=60, s-maxage=300"
 DEFAULT_PAGE_SIZE = 60
@@ -729,6 +750,173 @@ class EnvHubPublicEnvironmentReplaysView(EnvHubPublicAPIView):
         return _cached_json_response(request, payload)
 
 
+def _is_person_bound_org_api_key(request: Request) -> bool:
+    org_api_key = getattr(request, "org_api_key", None)
+    if org_api_key is None:
+        return False
+    key_type = getattr(org_api_key, "type", None)
+    if key_type == LEGACY_ORG_KEY_TYPE:
+        return False
+    if key_type in MINTER_ACTS_KEY_TYPES:
+        return getattr(org_api_key, "minted_by_id", None) is not None
+    return getattr(org_api_key, "user_id", None) is not None
+
+
+def _package_error_response(exc: PackageValidationError) -> Response:
+    extra: dict[str, Any] = {}
+    if exc.check_id is not None:
+        extra["check"] = exc.check_id.value
+    if exc.path is not None:
+        extra["path"] = exc.path
+    return Response(
+        build_error_envelope(
+            exc.message,
+            status_code=exc.status_code,
+            code=exc.code.value,
+            extra=extra or None,
+        ),
+        status=exc.status_code,
+    )
+
+
+class EnvHubSubmissionView(APIView):
+    """POST /simulate/api/hub/submissions/ behind `ENV_HUB_PRIVATE_PUBLISH`."""
+
+    versioning_class = None
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser]
+    renderer_classes = [JSONRenderer]
+    http_method_names = ["post", "options"]
+
+    def initial(self, request: Request, *args: Any, **kwargs: Any) -> None:
+        if not getattr(settings, "ENV_HUB_PRIVATE_PUBLISH", False):
+            raise NotFound(detail=_NOT_FOUND_DETAIL)
+        super().initial(request, *args, **kwargs)
+
+    @viewer_denied("submit an environment package")
+    @validated_request(
+        manual_parameters=[
+            openapi.Parameter(
+                "file",
+                openapi.IN_FORM,
+                type=openapi.TYPE_FILE,
+                required=True,
+                description="Environment Hub package tar.gz archive.",
+            ),
+            openapi.Parameter(
+                "visibility",
+                openapi.IN_FORM,
+                type=openapi.TYPE_STRING,
+                enum=list(EnvHubVisibility.values),
+                required=False,
+                default=EnvHubVisibility.PRIVATE.value,
+                description="Submission visibility ('private' or 'public').",
+            ),
+            openapi.Parameter(
+                "ref",
+                openapi.IN_FORM,
+                type=openapi.TYPE_STRING,
+                required=False,
+                description="Optional expected package reference (@handle/name@version).",
+            ),
+            openapi.Parameter(
+                "package_digest",
+                openapi.IN_FORM,
+                type=openapi.TYPE_STRING,
+                required=False,
+                description="Optional expected sha256 package digest.",
+            ),
+            openapi.Parameter(
+                "archive_sha256",
+                openapi.IN_FORM,
+                type=openapi.TYPE_STRING,
+                required=False,
+                description="Optional expected sha256 digest of the uploaded archive.",
+            ),
+        ],
+        responses={
+            202: EnvHubSubmissionResponseSerializer,
+            400: ApiTextErrorResponseSerializer,
+            403: EnvHubForbiddenErrorSerializer,
+            404: ApiTextErrorResponseSerializer,
+            409: ApiTextErrorResponseSerializer,
+            413: ApiTextErrorResponseSerializer,
+            422: ApiTextErrorResponseSerializer,
+        },
+    )
+    def post(self, request: Request) -> Response:
+        if uses_org_api_key(request) and not _is_person_bound_org_api_key(request):
+            return _package_error_response(
+                PackageValidationError(
+                    PackageErrorCode.PUBLISHER_FORBIDDEN,
+                    "Organization system API keys cannot submit environment packages; use a user-bound API key or signed-in session.",
+                    status_code=status.HTTP_403_FORBIDDEN,
+                )
+            )
+        serializer = EnvHubSubmissionUploadSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(
+                build_error_envelope(
+                    serializer.errors,
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                ),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        validated_data = serializer.validated_data
+        visibility = EnvHubVisibility(validated_data["visibility"])
+        if visibility is EnvHubVisibility.PUBLIC:
+            if not getattr(settings, "ENV_HUB_PUBLIC_PUBLISH", False):
+                raise NotFound(detail=_NOT_FOUND_DETAIL)
+            if uses_org_api_key(request):
+                return _package_error_response(
+                    PackageValidationError(
+                        PackageErrorCode.PUBLISHER_FORBIDDEN,
+                        "Organization API keys may only submit private packages.",
+                        status_code=status.HTTP_403_FORBIDDEN,
+                    )
+                )
+
+        uploaded_file = validated_data["file"]
+        max_bytes = int(settings.HARNESS_BUNDLE_UPLOAD_MAX_BYTES)
+        if int(getattr(uploaded_file, "size", 0) or 0) > max_bytes:
+            return _package_error_response(
+                PackageValidationError(
+                    PackageErrorCode.PACKAGE_TOO_LARGE,
+                    f"Package exceeds the {max_bytes}-byte compressed upload limit.",
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    check_id=PackageCheckId.S1,
+                )
+            )
+
+        organization, workspace = request_scope(request)
+        archive_bytes = uploaded_file.read(max_bytes + 1)
+        try:
+            version, validated = submit_package(
+                archive_bytes=archive_bytes,
+                user=request.user,
+                organization=organization,
+                workspace=workspace,
+                bound_org_id=scoped_org_id(request),
+                visibility=visibility,
+                expected_ref=validated_data.get("ref") or None,
+                expected_package_digest=validated_data.get("package_digest") or None,
+                expected_archive_sha256=validated_data.get("archive_sha256") or None,
+            )
+        except PackageValidationError as exc:
+            return _package_error_response(exc)
+
+        return Response(
+            serialize_submission(
+                version,
+                checks=[check.to_dict() for check in validated.checks],
+                stripped_files=validated.stripped_files,
+                warnings=validated.warnings,
+            ),
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+
 __all__ = [
     "DEFAULT_PAGE_SIZE",
     "MAX_PAGE_SIZE",
@@ -738,6 +926,7 @@ __all__ = [
     "EnvHubPublicEnvironmentListView",
     "EnvHubPublicEnvironmentReplaysView",
     "EnvHubPublicEnvironmentTasksView",
+    "EnvHubSubmissionView",
     "PublicEnvironmentSort",
     "PublicLicenseFilter",
 ]
