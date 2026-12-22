@@ -6,11 +6,14 @@ import json
 import os
 import re
 import shlex
+import tarfile
+import tempfile
 import urllib.parse
 import uuid
+import zlib
 from collections.abc import Mapping
 from enum import IntEnum, StrEnum
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import structlog
@@ -20,9 +23,27 @@ from django.db.models import Q
 from django.utils import timezone
 
 from omega_hub.models import Publisher
-from simulate.models import EnvHubVersion, HostedHarnessJob
-from simulate.models.env_hub import EnvHubCertification
+from omega_hub.services import blocklist
+from simulate.models import (
+    EnvHubEntry,
+    EnvHubVersion,
+    HostedHarnessAttempt,
+    HostedHarnessJob,
+)
+from simulate.models.env_hub import EnvHubCertification, EnvHubVisibility
+from simulate.services import harness_releases
+from simulate.services.env_hub.preview import (
+    MAX_PREVIEW_BYTES,
+    PreviewValidationError,
+    validate_preview,
+)
+from simulate.services.env_hub.publishing import (
+    EnvHubPublishError,
+    publish_version,
+    require_non_system_organization,
+)
 from simulate.services.harness_releases import (
+    ENV_PACKAGE_SOURCE,
     AdaptationLaunch,
     designer_agent,
     download_release_archive,
@@ -62,6 +83,24 @@ PROCESS_ISOLATION_ENV_NAME = "ALK_PROCESS_ISOLATION"
 PROCESS_ISOLATION_REQUIRED = "required"
 
 CERTIFICATE_FILENAMES: tuple[str, ...] = ("certificate.json", "result.json")
+PREVIEW_FILENAME = "preview.json"
+
+_ENV_DIR_NAMES: tuple[str, ...] = ("environment",)
+_ENV_ARCHIVE_NAMES: tuple[str, ...] = (
+    "environment.tar.gz",
+    "environment_release.tar.gz",
+)
+_SUITE_DIR_NAMES: tuple[str, ...] = ("suite",)
+_SUITE_ARCHIVE_NAMES: tuple[str, ...] = ("suite.tar.gz", "suite_release.tar.gz")
+_PUBLIC_SUITE_DIR_NAMES: tuple[str, ...] = ("public_suite", "public-suite")
+_PUBLIC_SUITE_ARCHIVE_NAMES: tuple[str, ...] = (
+    "public_suite.tar.gz",
+    "public_suite_release.tar.gz",
+    "public-suite.tar.gz",
+)
+_MAX_RELEASE_MEMBERS = 20_000
+_DISALLOWED_CERTIFIED_CHECK_STATUSES = frozenset({"failed", "unmeasured", "error"})
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 _SHA256_RE = re.compile(r"^sha256:[0-9a-f]{64}\Z")
 
@@ -101,6 +140,14 @@ class CertificationErrorCode(StrEnum):
     RESULT_INVALID = "env_hub_result_invalid"
     RESULT_SCHEMA_INVALID = "env_hub_result_schema_invalid"
     RESULT_IDENTITY_MISMATCH = "env_hub_result_identity_mismatch"
+    RESULT_TEMPLATE_MISMATCH = "env_hub_result_template_mismatch"
+    RELEASE_ARTIFACTS_MISSING = "env_hub_release_artifacts_missing"
+    RELEASE_DIGEST_MISMATCH = "env_hub_release_digest_mismatch"
+    RELEASE_SOURCE_INVALID = "env_hub_release_source_invalid"
+    RELEASE_LINEAGE_INVALID = "env_hub_release_lineage_invalid"
+    PREVIEW_INVALID = "env_hub_preview_invalid"
+    ORGANIZATION_REQUIRED = "env_hub_organization_required"
+    RELEASE_BLOCKED = "env_hub_release_blocked"
     EXIT_STATUS_MISMATCH = "env_hub_exit_status_mismatch"
     CERTIFY_UNMEASURED = "env_hub_certify_unmeasured"
     RETRIES_EXHAUSTED = "env_hub_certify_retries_exhausted"
@@ -274,6 +321,16 @@ def env_hub_job_payload(
     }
     if callback_base_url:
         env_hub_metadata["callback_base_url"] = callback_base_url
+    template_reference = str(
+        getattr(settings, "ALK_E2B_TEMPLATE_REFERENCE", "") or ""
+    ).strip()
+    template_build_id = str(
+        getattr(settings, "ALK_E2B_TEMPLATE_BUILD_ID", "") or ""
+    ).strip()
+    if template_reference:
+        env_hub_metadata["template"] = template_reference
+    if template_build_id:
+        env_hub_metadata["template_build_id"] = template_build_id
     payload["metadata"]["env_hub_job"] = env_hub_metadata
     document: dict[str, Any] = json.loads(json.dumps(payload, default=str))
     return document
@@ -769,15 +826,626 @@ def _apply_unmeasured_retry(
     return CertificationOutcome.FAILED, current_retries, False, failure
 
 
+def _extract_tarball_safely(archive_path: Path, target_dir: Path) -> None:
+    """Safely unpack a sealed release tarball into ``target_dir`` without symlinks or traversal."""
+    if archive_path.is_symlink():
+        raise HostedHarnessError(
+            CertificationErrorCode.RESULT_INVALID.value,
+            f"Release archive {archive_path.name!r} cannot be a symlink.",
+            status_code=422,
+        )
+    if archive_path.stat().st_size > ENV_HUB_RESULT_MAX_BYTES:
+        raise HostedHarnessError(
+            CertificationErrorCode.RESULT_INVALID.value,
+            f"Release archive {archive_path.name!r} exceeds size limit.",
+            status_code=422,
+        )
+    target_dir.mkdir(parents=True, exist_ok=True)
+    resolved_target = target_dir.resolve()
+    total_bytes = 0
+    try:
+        with tarfile.open(archive_path, mode="r:gz") as archive:
+            for member_index, member in enumerate(archive.getmembers(), start=1):
+                if member_index > _MAX_RELEASE_MEMBERS:
+                    raise HostedHarnessError(
+                        CertificationErrorCode.RESULT_INVALID.value,
+                        f"Release archive {archive_path.name!r} exceeds member limit.",
+                        status_code=422,
+                    )
+                if member.issym() or member.islnk() or not (
+                    member.isfile() or member.isdir()
+                ):
+                    raise HostedHarnessError(
+                        CertificationErrorCode.RESULT_INVALID.value,
+                        f"Release archive {archive_path.name!r} contains disallowed entry {member.name!r}.",
+                        status_code=422,
+                    )
+                raw_name = member.name
+                if "\\" in raw_name or _CONTROL_CHAR_RE.search(raw_name):
+                    raise HostedHarnessError(
+                        CertificationErrorCode.RESULT_INVALID.value,
+                        f"Release archive {archive_path.name!r} has unsafe path {raw_name!r}.",
+                        status_code=422,
+                    )
+                posix = PurePosixPath(raw_name)
+                if posix.is_absolute() or ".." in posix.parts:
+                    raise HostedHarnessError(
+                        CertificationErrorCode.RESULT_INVALID.value,
+                        f"Release archive {archive_path.name!r} has path traversal {raw_name!r}.",
+                        status_code=422,
+                    )
+                normalized_parts = [part for part in posix.parts if part not in {"", "."}]
+                if not normalized_parts:
+                    if member.isdir():
+                        continue
+                    raise HostedHarnessError(
+                        CertificationErrorCode.RESULT_INVALID.value,
+                        f"Release archive {archive_path.name!r} has empty file path.",
+                        status_code=422,
+                    )
+                destination = target_dir.joinpath(*normalized_parts)
+                if not destination.resolve().is_relative_to(resolved_target):
+                    raise HostedHarnessError(
+                        CertificationErrorCode.RESULT_INVALID.value,
+                        f"Release archive {archive_path.name!r} escapes target directory.",
+                        status_code=422,
+                    )
+                if member.isdir():
+                    destination.mkdir(parents=True, exist_ok=True)
+                    continue
+                if member.size < 0 or total_bytes + int(member.size) > ENV_HUB_RESULT_MAX_BYTES:
+                    raise HostedHarnessError(
+                        CertificationErrorCode.RESULT_INVALID.value,
+                        f"Release archive {archive_path.name!r} exceeds unpacked byte limit.",
+                        status_code=422,
+                    )
+                extracted = archive.extractfile(member)
+                if extracted is None:
+                    raise HostedHarnessError(
+                        CertificationErrorCode.RESULT_INVALID.value,
+                        f"Could not read regular file {raw_name!r} from {archive_path.name!r}.",
+                        status_code=422,
+                    )
+                body = extracted.read(ENV_HUB_RESULT_MAX_BYTES - total_bytes + 1)
+                total_bytes += len(body)
+                if total_bytes > ENV_HUB_RESULT_MAX_BYTES:
+                    raise HostedHarnessError(
+                        CertificationErrorCode.RESULT_INVALID.value,
+                        f"Release archive {archive_path.name!r} exceeds unpacked byte limit.",
+                        status_code=422,
+                    )
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(body)
+    except HostedHarnessError:
+        raise
+    except (tarfile.TarError, OSError, EOFError, zlib.error) as exc:
+        raise HostedHarnessError(
+            CertificationErrorCode.RESULT_INVALID.value,
+            f"Could not unpack release archive {archive_path.name!r}: {exc}",
+            status_code=422,
+        ) from exc
+
+
+def _materialize_release_dir(
+    output_dir: Path,
+    scratch_root: Path,
+    *,
+    label: str,
+    dir_names: tuple[str, ...],
+    archive_names: tuple[str, ...],
+    required: bool,
+) -> tuple[Path | None, dict[str, Any] | None]:
+    resolved_output = output_dir.resolve()
+    matches: list[tuple[str, Path]] = []
+    for candidate_name in dir_names:
+        candidate = output_dir / candidate_name
+        if candidate.is_symlink():
+            return None, _failure_envelope(
+                CertificationErrorCode.RESULT_INVALID.value,
+                f"Release directory {candidate_name!r} cannot be a symlink.",
+                domain="platform_sync",
+            )
+        if candidate.is_dir():
+            matches.append(("dir", candidate))
+    for candidate_name in archive_names:
+        candidate = output_dir / candidate_name
+        if candidate.is_symlink():
+            return None, _failure_envelope(
+                CertificationErrorCode.RESULT_INVALID.value,
+                f"Release archive {candidate_name!r} cannot be a symlink.",
+                domain="platform_sync",
+            )
+        if candidate.is_file():
+            matches.append(("archive", candidate))
+
+    if len(matches) > 1:
+        return None, _failure_envelope(
+            CertificationErrorCode.RESULT_INVALID.value,
+            f"Ambiguous duplicate {label} release artifacts in certification output.",
+            domain="platform_sync",
+        )
+    if not matches:
+        if required:
+            return None, _failure_envelope(
+                CertificationErrorCode.RELEASE_ARTIFACTS_MISSING.value,
+                f"Certification output is missing sealed {label} release bytes.",
+                domain="platform_sync",
+            )
+        return None, None
+
+    kind, path = matches[0]
+    if kind == "dir":
+        if not path.resolve().is_relative_to(resolved_output):
+            return None, _failure_envelope(
+                CertificationErrorCode.RESULT_INVALID.value,
+                f"Release directory {path.name!r} escapes certification output.",
+                domain="platform_sync",
+            )
+        return path, None
+
+    target = scratch_root / label
+    try:
+        _extract_tarball_safely(path, target)
+    except HostedHarnessError as exc:
+        return None, _failure_envelope(exc.code, exc.message, domain="platform_sync")
+    return target, None
+
+
+def _extract_derived_from_digest(manifest: Mapping[str, Any]) -> str:
+    raw = manifest.get("derived_from")
+    if raw is None and isinstance(manifest.get("provenance"), Mapping):
+        raw = manifest["provenance"].get("derived_from")
+    if isinstance(raw, Mapping):
+        raw = raw.get("digest")
+    if not isinstance(raw, str):
+        return ""
+    cleaned = raw.strip()
+    if cleaned.startswith("release:"):
+        return cleaned.removeprefix("release:").strip()
+    return cleaned
+
+
+def _suite_held_out_task_ids(
+    suite_dir: Path, suite_manifest: Mapping[str, Any]
+) -> set[str]:
+    held_out: set[str] = set()
+    splits_path = suite_dir / "splits.json"
+    if splits_path.is_file() and not splits_path.is_symlink():
+        try:
+            splits_doc = json.loads(splits_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError):
+            splits_doc = None
+        if isinstance(splits_doc, Mapping):
+            raw_splits = (
+                splits_doc.get("splits") if "splits" in splits_doc else splits_doc
+            )
+            if isinstance(raw_splits, Mapping):
+                for task_id, split_name in raw_splits.items():
+                    if isinstance(task_id, str) and split_name == "test":
+                        held_out.add(task_id)
+    for scenario in suite_manifest.get("scenarios") or []:
+        if (
+            isinstance(scenario, Mapping)
+            and scenario.get("split") == "test"
+            and isinstance(scenario.get("key"), str)
+        ):
+            held_out.add(scenario["key"])
+    return held_out
+
+
+def _load_and_validate_preview(
+    output_dir: Path,
+    certificate: Mapping[str, Any],
+    held_out_task_ids: set[str],
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    preview_path = output_dir / PREVIEW_FILENAME
+    file_preview: dict[str, Any] | None = None
+    if preview_path.is_symlink():
+        return None, _failure_envelope(
+            CertificationErrorCode.PREVIEW_INVALID.value,
+            "Preview file cannot be a symlink.",
+            domain="platform_sync",
+        )
+    if preview_path.is_file():
+        if preview_path.stat().st_size > MAX_PREVIEW_BYTES * 2:
+            return None, _failure_envelope(
+                CertificationErrorCode.PREVIEW_INVALID.value,
+                "Preview file exceeds maximum allowed size.",
+                domain="platform_sync",
+            )
+        try:
+            parsed = json.loads(preview_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            return None, _failure_envelope(
+                CertificationErrorCode.PREVIEW_INVALID.value,
+                f"Could not parse preview JSON: {exc}",
+                domain="platform_sync",
+            )
+        if not isinstance(parsed, Mapping):
+            return None, _failure_envelope(
+                CertificationErrorCode.PREVIEW_INVALID.value,
+                "Preview document must be a JSON object.",
+                domain="platform_sync",
+            )
+        try:
+            file_preview = dict(validate_preview(parsed))
+        except PreviewValidationError as exc:
+            return None, _failure_envelope(
+                CertificationErrorCode.PREVIEW_INVALID.value,
+                str(exc),
+                domain="platform_sync",
+            )
+
+    inline_preview: dict[str, Any] | None = None
+    if "preview" in certificate and certificate.get("preview") is not None:
+        raw_inline = certificate.get("preview")
+        if not isinstance(raw_inline, Mapping):
+            return None, _failure_envelope(
+                CertificationErrorCode.PREVIEW_INVALID.value,
+                "Certificate preview must be a JSON object.",
+                domain="platform_sync",
+            )
+        try:
+            inline_preview = dict(validate_preview(raw_inline))
+        except PreviewValidationError as exc:
+            return None, _failure_envelope(
+                CertificationErrorCode.PREVIEW_INVALID.value,
+                str(exc),
+                domain="platform_sync",
+            )
+
+    if file_preview is None and inline_preview is None:
+        return None, _failure_envelope(
+            CertificationErrorCode.PREVIEW_INVALID.value,
+            "Certification output is missing a validated preview.",
+            domain="platform_sync",
+        )
+    if (
+        file_preview is not None
+        and inline_preview is not None
+        and file_preview != inline_preview
+    ):
+        return None, _failure_envelope(
+            CertificationErrorCode.PREVIEW_INVALID.value,
+            "Preview file does not match certificate preview.",
+            domain="platform_sync",
+        )
+
+    validated = file_preview if file_preview is not None else inline_preview
+    assert validated is not None
+    try:
+        validate_jsonb_strings(validated, field="env_hub_preview")
+    except Exception as exc:  # noqa: BLE001
+        return None, _failure_envelope(
+            CertificationErrorCode.PREVIEW_INVALID.value,
+            f"Preview contains invalid strings: {exc}",
+            domain="platform_sync",
+        )
+    for task_card in validated["tasks"]:
+        if task_card["id"] in held_out_task_ids:
+            return None, _failure_envelope(
+                CertificationErrorCode.PREVIEW_INVALID.value,
+                "Preview contains a held-out task id.",
+                domain="platform_sync",
+            )
+    return validated, None
+
+
+def _validate_version_identity(
+    meta: Mapping[str, Any],
+    locked_version: EnvHubVersion,
+    certificate: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    if str(meta.get("version_id") or "") != str(locked_version.id):
+        return _failure_envelope(
+            CertificationErrorCode.RESULT_IDENTITY_MISMATCH.value,
+            "Certification job metadata version_id does not match version.",
+            domain="platform_sync",
+        )
+    meta_entry_id = str(meta.get("entry_id") or "").strip()
+    if meta_entry_id and meta_entry_id != str(locked_version.entry_id):
+        return _failure_envelope(
+            CertificationErrorCode.RESULT_IDENTITY_MISMATCH.value,
+            "Certification job metadata entry_id does not match version entry.",
+            domain="platform_sync",
+        )
+    meta_pkg_digest = str(meta.get("package_digest") or "").strip()
+    if (
+        meta_pkg_digest
+        and locked_version.package_digest
+        and meta_pkg_digest != locked_version.package_digest
+    ):
+        return _failure_envelope(
+            CertificationErrorCode.RESULT_IDENTITY_MISMATCH.value,
+            "Certification job metadata package_digest does not match version.",
+            domain="platform_sync",
+        )
+
+    package_section = certificate.get("package")
+    if not isinstance(package_section, Mapping):
+        return _failure_envelope(
+            CertificationErrorCode.RESULT_IDENTITY_MISMATCH.value,
+            "Certification report is missing package identity.",
+            domain="platform_sync",
+        )
+
+    expected_entry_ref = (
+        f"@{locked_version.entry.publisher.handle}/{locked_version.entry.name}"
+    )
+    expected_full_ref = f"{expected_entry_ref}@{locked_version.version}"
+    reported_name = str(package_section.get("name") or "").strip()
+    reported_version = str(package_section.get("version") or "").strip()
+    reported_kind = str(package_section.get("kind") or "").strip()
+    reported_digest = str(package_section.get("digest") or "").strip()
+
+    if reported_name != expected_entry_ref:
+        return _failure_envelope(
+            CertificationErrorCode.RESULT_IDENTITY_MISMATCH.value,
+            "Certification report package name does not match submitted entry.",
+            domain="platform_sync",
+        )
+    if reported_version != locked_version.version:
+        return _failure_envelope(
+            CertificationErrorCode.RESULT_IDENTITY_MISMATCH.value,
+            "Certification report package version does not match submitted version.",
+            domain="platform_sync",
+        )
+    if reported_kind != str(locked_version.packaging_kind):
+        return _failure_envelope(
+            CertificationErrorCode.RESULT_IDENTITY_MISMATCH.value,
+            "Certification report packaging kind does not match submitted version.",
+            domain="platform_sync",
+        )
+    if locked_version.package_digest and reported_digest != locked_version.package_digest:
+        return _failure_envelope(
+            CertificationErrorCode.RESULT_IDENTITY_MISMATCH.value,
+            "Certification report package digest does not match submitted version.",
+            domain="platform_sync",
+        )
+    reported_ref = str(package_section.get("ref") or "").strip()
+    if reported_ref and reported_ref not in {expected_entry_ref, expected_full_ref}:
+        return _failure_envelope(
+            CertificationErrorCode.RESULT_IDENTITY_MISMATCH.value,
+            "Certification report package ref does not match submitted version.",
+            domain="platform_sync",
+        )
+    reported_version_id = str(
+        certificate.get("version_id") or package_section.get("version_id") or ""
+    ).strip()
+    if reported_version_id and reported_version_id != str(locked_version.id):
+        return _failure_envelope(
+            CertificationErrorCode.RESULT_IDENTITY_MISMATCH.value,
+            "Certification report version_id does not match submitted version.",
+            domain="platform_sync",
+        )
+    return None
+
+
+def _validate_template_identity(
+    meta: Mapping[str, Any],
+    latest_attempt: HostedHarnessAttempt | None,
+    certificate: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    meta_template = str(meta.get("template") or "").strip()
+    meta_build_id = str(meta.get("template_build_id") or "").strip()
+    attempt_template = (
+        str(latest_attempt.snapshot_name or "").strip()
+        if latest_attempt is not None
+        else ""
+    )
+    attempt_build_id = (
+        str(latest_attempt.snapshot_digest or "").strip()
+        if latest_attempt is not None
+        else ""
+    )
+    settings_template = str(
+        getattr(settings, "ALK_E2B_TEMPLATE_REFERENCE", "") or ""
+    ).strip()
+    settings_build_id = str(
+        getattr(settings, "ALK_E2B_TEMPLATE_BUILD_ID", "") or ""
+    ).strip()
+
+    if meta_template and attempt_template and meta_template != attempt_template:
+        return _failure_envelope(
+            CertificationErrorCode.RESULT_TEMPLATE_MISMATCH.value,
+            "Launched sandbox template does not match job expected template.",
+            domain="platform_sync",
+        )
+    if meta_build_id and attempt_build_id and meta_build_id != attempt_build_id:
+        return _failure_envelope(
+            CertificationErrorCode.RESULT_TEMPLATE_MISMATCH.value,
+            "Launched sandbox build id does not match job expected build id.",
+            domain="platform_sync",
+        )
+
+    expected_template = attempt_template or meta_template or settings_template
+    expected_build_id = attempt_build_id or meta_build_id or settings_build_id
+    if not expected_build_id and ":" in expected_template:
+        expected_build_id = expected_template.rsplit(":", 1)[1].strip()
+    if not expected_template and not expected_build_id:
+        return _failure_envelope(
+            CertificationErrorCode.RESULT_TEMPLATE_MISMATCH.value,
+            "No expected sandbox template is recorded for this certification job.",
+            domain="platform_sync",
+        )
+
+    alk_section = certificate.get("alk")
+    if not isinstance(alk_section, Mapping):
+        return _failure_envelope(
+            CertificationErrorCode.RESULT_TEMPLATE_MISMATCH.value,
+            "Certification report is missing template metadata in 'alk'.",
+            domain="platform_sync",
+        )
+
+    alk_build_id = str(
+        alk_section.get("build_id") or alk_section.get("template_build_id") or ""
+    ).strip()
+    top_build_id = str(certificate.get("template_build_id") or "").strip()
+    if alk_build_id and top_build_id and alk_build_id != top_build_id:
+        return _failure_envelope(
+            CertificationErrorCode.RESULT_TEMPLATE_MISMATCH.value,
+            "Certification report contains conflicting template build ids.",
+            domain="platform_sync",
+        )
+    reported_build_id = alk_build_id or top_build_id
+
+    alk_template = str(alk_section.get("template") or "").strip()
+    top_template = str(certificate.get("template") or "").strip()
+    if alk_template and top_template and alk_template != top_template:
+        return _failure_envelope(
+            CertificationErrorCode.RESULT_TEMPLATE_MISMATCH.value,
+            "Certification report contains conflicting template identifiers.",
+            domain="platform_sync",
+        )
+    reported_template = alk_template or top_template
+
+    if expected_build_id:
+        if not reported_build_id or reported_build_id != expected_build_id:
+            return _failure_envelope(
+                CertificationErrorCode.RESULT_TEMPLATE_MISMATCH.value,
+                "Certification report template build id does not match expected sandbox template.",
+                domain="platform_sync",
+            )
+    if expected_template:
+        if reported_template:
+            if reported_template != expected_template:
+                return _failure_envelope(
+                    CertificationErrorCode.RESULT_TEMPLATE_MISMATCH.value,
+                    "Certification report template does not match expected sandbox template.",
+                    domain="platform_sync",
+                )
+        elif not expected_build_id:
+            return _failure_envelope(
+                CertificationErrorCode.RESULT_TEMPLATE_MISMATCH.value,
+                "Certification report is missing expected template identifier.",
+                domain="platform_sync",
+            )
+    return None
+
+
+def _resolve_owner_organization(
+    locked_job: HostedHarnessJob,
+    locked_version: EnvHubVersion,
+) -> tuple[Any, Any, dict[str, Any] | None]:
+    entry = locked_version.entry
+    publisher = entry.publisher
+    if (
+        publisher.deleted
+        or publisher.is_suspended
+        or publisher.is_erased
+        or publisher.kind == Publisher.Kind.USER
+    ):
+        return (
+            None,
+            None,
+            _failure_envelope(
+                CertificationErrorCode.PUBLISHER_INACTIVE.value,
+                "Environment Hub certification requires an active organization publisher.",
+                domain="platform_sync",
+            ),
+        )
+    owner_organization = entry.owner_org or publisher.owner_org
+    try:
+        owner_organization = require_non_system_organization(owner_organization)
+    except EnvHubPublishError:
+        return (
+            None,
+            None,
+            _failure_envelope(
+                CertificationErrorCode.ORGANIZATION_REQUIRED.value,
+                "Environment Hub certification refuses registering releases with organization=None.",
+                domain="platform_sync",
+            ),
+        )
+    if (
+        entry.visibility == EnvHubVisibility.PRIVATE.value
+        and publisher.owner_org_id is not None
+        and entry.owner_org_id != publisher.owner_org_id
+    ):
+        return (
+            None,
+            None,
+            _failure_envelope(
+                CertificationErrorCode.PUBLISHER_INACTIVE.value,
+                "Private entry owner organization does not match publisher organization.",
+                domain="platform_sync",
+            ),
+        )
+    if (
+        locked_job.organization_id is not None
+        and locked_job.organization_id != owner_organization.id
+    ):
+        return (
+            None,
+            None,
+            _failure_envelope(
+                CertificationErrorCode.RESULT_IDENTITY_MISMATCH.value,
+                "Certification job organization does not match publisher organization.",
+                domain="platform_sync",
+            ),
+        )
+    return owner_organization, entry.owner_workspace, None
+
+
+def _verify_release_manifest_from_bytes(
+    release_dir: Path,
+    *,
+    manifest_filename: str,
+    expected_schema: str,
+    reported_digest: str,
+    label: str,
+) -> tuple[dict[str, Any] | None, str, dict[str, Any] | None]:
+    try:
+        manifest = harness_releases._verified(release_dir, manifest_filename)
+    except HostedHarnessError as exc:
+        return (
+            None,
+            "",
+            _failure_envelope(
+                CertificationErrorCode.RELEASE_DIGEST_MISMATCH.value,
+                f"Sealed {label} release failed byte verification: {exc.message}",
+                domain="platform_sync",
+            ),
+        )
+    if manifest.get("schema_version") != expected_schema:
+        return (
+            None,
+            "",
+            _failure_envelope(
+                CertificationErrorCode.RESULT_SCHEMA_INVALID.value,
+                f"Sealed {label} release has unexpected schema_version.",
+                domain="platform_sync",
+            ),
+        )
+    recomputed_digest = harness_releases._release_digest(manifest)
+    if reported_digest and recomputed_digest != reported_digest:
+        return (
+            None,
+            "",
+            _failure_envelope(
+                CertificationErrorCode.RELEASE_DIGEST_MISMATCH.value,
+                f"Recomputed {label} digest does not match certification report.",
+                domain="platform_sync",
+            ),
+        )
+    return manifest, recomputed_digest, None
+
+
 def _finalize_certified_version(
     locked_job: HostedHarnessJob,
     locked_version: EnvHubVersion,
+    meta: Mapping[str, Any],
     certificate: Mapping[str, Any],
     output: Path | None,
     now: Any,
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """Validate certificate identity and finalize a certified EnvHubVersion on exit 0."""
-    del output
+    """Re-verify every sandbox artifact from bytes, register releases to the owner, and finalize."""
+    if not private_publish_enabled():
+        return None, _failure_envelope(
+            CertificationErrorCode.PRIVATE_PUBLISH_DISABLED.value,
+            "Environment Hub private publishing is disabled.",
+            domain="platform_sync",
+        )
     if certificate.get("schema_version") != ENV_HUB_CERTIFICATION_SCHEMA:
         return None, _failure_envelope(
             CertificationErrorCode.RESULT_SCHEMA_INVALID.value,
@@ -797,19 +1465,38 @@ def _finalize_certified_version(
             domain="platform_sync",
         )
 
-    package_section = certificate.get("package")
-    if isinstance(package_section, Mapping):
-        reported_digest = str(package_section.get("digest") or "").strip()
-        if (
-            reported_digest
-            and locked_version.package_digest
-            and reported_digest != locked_version.package_digest
-        ):
-            return None, _failure_envelope(
-                CertificationErrorCode.RESULT_IDENTITY_MISMATCH.value,
-                "Certification result package digest does not match submitted version.",
-                domain="platform_sync",
-            )
+    checks = certificate.get("checks")
+    if isinstance(checks, list):
+        for check_entry in checks:
+            if (
+                isinstance(check_entry, Mapping)
+                and str(check_entry.get("status") or "").strip().lower()
+                in _DISALLOWED_CERTIFIED_CHECK_STATUSES
+            ):
+                return None, _failure_envelope(
+                    CertificationErrorCode.EXIT_STATUS_MISMATCH.value,
+                    "Certification report claims certified status despite a failing or unmeasured check.",
+                    domain="platform_sync",
+                )
+
+    identity_failure = _validate_version_identity(meta, locked_version, certificate)
+    if identity_failure is not None:
+        return None, identity_failure
+
+    latest_attempt = (
+        HostedHarnessAttempt.no_workspace_objects.filter(job_id=locked_job.id)
+        .order_by("-attempt_number")
+        .first()
+    )
+    template_failure = _validate_template_identity(meta, latest_attempt, certificate)
+    if template_failure is not None:
+        return None, template_failure
+
+    owner_organization, owner_workspace, owner_failure = _resolve_owner_organization(
+        locked_job, locked_version
+    )
+    if owner_failure is not None:
+        return None, owner_failure
 
     releases = certificate.get("releases")
     if not isinstance(releases, Mapping):
@@ -818,46 +1505,277 @@ def _finalize_certified_version(
             "Certification result is missing release digests.",
             domain="platform_sync",
         )
-    environment_digest = str(releases.get("environment") or "").strip()
-    suite_digest = str(releases.get("suite") or "").strip()
-    if not _SHA256_RE.fullmatch(environment_digest) or not _SHA256_RE.fullmatch(
-        suite_digest
+    reported_env_digest = str(releases.get("environment") or "").strip()
+    reported_suite_digest = str(releases.get("suite") or "").strip()
+    reported_public_suite_digest = str(releases.get("public_suite") or "").strip()
+    if not _SHA256_RE.fullmatch(reported_env_digest) or not _SHA256_RE.fullmatch(
+        reported_suite_digest
     ):
         return None, _failure_envelope(
             CertificationErrorCode.RESULT_INVALID.value,
             "Certification result must include valid sha256 environment and suite digests.",
             domain="platform_sync",
         )
+    if reported_public_suite_digest and not _SHA256_RE.fullmatch(
+        reported_public_suite_digest
+    ):
+        return None, _failure_envelope(
+            CertificationErrorCode.RESULT_INVALID.value,
+            "Certification result public_suite digest is not a valid sha256 digest.",
+            domain="platform_sync",
+        )
 
-    locked_version.certification_status = EnvHubCertification.CERTIFIED.value
-    locked_version.certified_at = now
-    locked_version.environment_digest = environment_digest
-    locked_version.suite_digest = suite_digest
-    locked_version.certification_report = _merged_report(
-        locked_version.certification_report,
-        certificate,
-        outcome=CertificationOutcome.CERTIFIED,
-        exit_code=CertifierExitCode.CERTIFIED.value,
-        job_id=locked_job.id,
-    )
-    locked_version.save(
-        update_fields=[
-            "certification_status",
-            "certified_at",
-            "environment_digest",
-            "suite_digest",
-            "certification_report",
-            "updated_at",
+    if output is None:
+        return None, _failure_envelope(
+            CertificationErrorCode.RELEASE_ARTIFACTS_MISSING.value,
+            "Certification output directory is missing sealed releases.",
+            domain="platform_sync",
+        )
+    output_dir = Path(output)
+    if output_dir.is_symlink():
+        return None, _failure_envelope(
+            CertificationErrorCode.RESULT_INVALID.value,
+            "Certification output directory cannot be a symlink.",
+            domain="platform_sync",
+        )
+
+    with tempfile.TemporaryDirectory(prefix="env-hub-verify-") as scratch:
+        scratch_root = Path(scratch)
+        env_dir, env_loc_failure = _materialize_release_dir(
+            output_dir,
+            scratch_root,
+            label="environment",
+            dir_names=_ENV_DIR_NAMES,
+            archive_names=_ENV_ARCHIVE_NAMES,
+            required=True,
+        )
+        if env_loc_failure is not None or env_dir is None:
+            return None, env_loc_failure
+
+        suite_dir, suite_loc_failure = _materialize_release_dir(
+            output_dir,
+            scratch_root,
+            label="suite",
+            dir_names=_SUITE_DIR_NAMES,
+            archive_names=_SUITE_ARCHIVE_NAMES,
+            required=True,
+        )
+        if suite_loc_failure is not None or suite_dir is None:
+            return None, suite_loc_failure
+
+        public_suite_dir, public_loc_failure = _materialize_release_dir(
+            output_dir,
+            scratch_root,
+            label="public_suite",
+            dir_names=_PUBLIC_SUITE_DIR_NAMES,
+            archive_names=_PUBLIC_SUITE_ARCHIVE_NAMES,
+            required=bool(reported_public_suite_digest),
+        )
+        if public_loc_failure is not None:
+            return None, public_loc_failure
+
+        env_manifest, recomputed_env_digest, env_verify_failure = (
+            _verify_release_manifest_from_bytes(
+                env_dir,
+                manifest_filename="release.json",
+                expected_schema=harness_releases.ENVIRONMENT_RELEASE_SCHEMA,
+                reported_digest=reported_env_digest,
+                label="environment",
+            )
+        )
+        if env_verify_failure is not None or env_manifest is None:
+            return None, env_verify_failure
+
+        suite_manifest, recomputed_suite_digest, suite_verify_failure = (
+            _verify_release_manifest_from_bytes(
+                suite_dir,
+                manifest_filename="suite.json",
+                expected_schema=harness_releases.SUITE_RELEASE_SCHEMA,
+                reported_digest=reported_suite_digest,
+                label="suite",
+            )
+        )
+        if suite_verify_failure is not None or suite_manifest is None:
+            return None, suite_verify_failure
+
+        public_suite_manifest: dict[str, Any] | None = None
+        recomputed_public_suite_digest = ""
+        if public_suite_dir is not None:
+            (
+                public_suite_manifest,
+                recomputed_public_suite_digest,
+                public_verify_failure,
+            ) = _verify_release_manifest_from_bytes(
+                public_suite_dir,
+                manifest_filename="suite.json",
+                expected_schema=harness_releases.SUITE_RELEASE_SCHEMA,
+                reported_digest=reported_public_suite_digest,
+                label="public_suite",
+            )
+            if public_verify_failure is not None or public_suite_manifest is None:
+                return None, public_verify_failure
+            if public_suite_manifest.get("parent") is not None:
+                return None, _failure_envelope(
+                    CertificationErrorCode.RELEASE_LINEAGE_INVALID.value,
+                    "Public suite must not declare parent; use derived_from instead.",
+                    domain="platform_sync",
+                )
+            if (
+                _extract_derived_from_digest(public_suite_manifest)
+                != recomputed_suite_digest
+            ):
+                return None, _failure_envelope(
+                    CertificationErrorCode.RELEASE_LINEAGE_INVALID.value,
+                    "Public suite derived_from must equal the full suite digest.",
+                    domain="platform_sync",
+                )
+
+        manifests_to_check: list[tuple[str, Mapping[str, Any]]] = [
+            ("environment", env_manifest),
+            ("suite", suite_manifest),
         ]
-    )
-    job_result = {
+        if public_suite_manifest is not None:
+            manifests_to_check.append(("public suite", public_suite_manifest))
+        for release_label, release_manifest in manifests_to_check:
+            if release_manifest.get("source") != ENV_PACKAGE_SOURCE:
+                return None, _failure_envelope(
+                    CertificationErrorCode.RELEASE_SOURCE_INVALID.value,
+                    (
+                        f"Environment Hub refuses {release_label} release with source "
+                        f"{release_manifest.get('source')!r}; expected {ENV_PACKAGE_SOURCE!r}."
+                    ),
+                    domain="platform_sync",
+                )
+
+        for candidate_digest in (
+            locked_version.package_digest,
+            recomputed_env_digest,
+            recomputed_suite_digest,
+            recomputed_public_suite_digest,
+        ):
+            if candidate_digest and blocklist.is_blocked(digest=candidate_digest):
+                return None, _failure_envelope(
+                    CertificationErrorCode.RELEASE_BLOCKED.value,
+                    "Sealed release digest is blocked.",
+                    domain="platform_sync",
+                )
+
+        held_out_task_ids = _suite_held_out_task_ids(suite_dir, suite_manifest)
+        validated_preview, preview_failure = _load_and_validate_preview(
+            output_dir, certificate, held_out_task_ids
+        )
+        if preview_failure is not None or validated_preview is None:
+            return None, preview_failure
+
+        # Validate both suites before writing any release row or archive.
+        try:
+            harness_releases._checked_suite(
+                suite_dir,
+                recomputed_env_digest,
+                allow_env_package_proof=True,
+            )
+            if public_suite_dir is not None:
+                harness_releases._checked_suite(
+                    public_suite_dir,
+                    recomputed_env_digest,
+                    allow_env_package_proof=True,
+                )
+        except HostedHarnessError as exc:
+            return None, _failure_envelope(
+                exc.code, exc.message, domain="platform_sync"
+            )
+
+        try:
+            with transaction.atomic():
+                environment_release, suite_release = harness_releases.register_release(
+                    env_dir,
+                    suite_dir,
+                    organization=owner_organization,
+                    workspace=owner_workspace,
+                    allow_env_package_proof=True,
+                )
+                public_suite_release = None
+                if public_suite_dir is not None:
+                    _, public_suite_release = harness_releases.register_release(
+                        env_dir,
+                        public_suite_dir,
+                        organization=owner_organization,
+                        workspace=owner_workspace,
+                        allow_env_package_proof=True,
+                    )
+
+                locked_version.certification_status = (
+                    EnvHubCertification.CERTIFIED.value
+                )
+                locked_version.certified_at = now
+                locked_version.environment_release = environment_release
+                locked_version.suite_release = suite_release
+                locked_version.public_suite_release = public_suite_release
+                locked_version.environment_digest = recomputed_env_digest
+                locked_version.suite_digest = recomputed_suite_digest
+                locked_version.preview = validated_preview
+                locked_version.certification_report = _merged_report(
+                    locked_version.certification_report,
+                    certificate,
+                    outcome=CertificationOutcome.CERTIFIED,
+                    exit_code=CertifierExitCode.CERTIFIED.value,
+                    job_id=locked_job.id,
+                )
+                update_fields = [
+                    "certification_status",
+                    "certified_at",
+                    "environment_release",
+                    "suite_release",
+                    "public_suite_release",
+                    "environment_digest",
+                    "suite_digest",
+                    "preview",
+                    "certification_report",
+                    "updated_at",
+                ]
+                world_runtime = env_manifest.get("world_runtime")
+                if (
+                    isinstance(world_runtime, str)
+                    and 0 < len(world_runtime.strip()) <= 48
+                    and locked_version.runtime_kind != world_runtime.strip()
+                ):
+                    locked_version.runtime_kind = world_runtime.strip()
+                    update_fields.append("runtime_kind")
+                locked_version.save(update_fields=update_fields)
+
+                entry = locked_version.entry
+                publisher = entry.publisher
+                should_auto_publish = (
+                    entry.visibility == EnvHubVisibility.PRIVATE.value
+                    or publisher.tier
+                    in (Publisher.Tier.OFFICIAL, Publisher.Tier.VERIFIED)
+                )
+                if should_auto_publish:
+                    publish_version(locked_version, published_at=now)
+        except HostedHarnessError as exc:
+            locked_version.refresh_from_db()
+            return None, _failure_envelope(
+                exc.code, exc.message, domain="platform_sync"
+            )
+        except EnvHubPublishError as exc:
+            locked_version.refresh_from_db()
+            return None, _failure_envelope(
+                exc.code.value, exc.message, domain="platform_sync"
+            )
+
+    job_result: dict[str, Any] = {
         "schema_version": ENV_HUB_JOB_RESULT_SCHEMA,
         "version_id": str(locked_version.id),
         "exit_code": CertifierExitCode.CERTIFIED.value,
         "outcome": CertificationOutcome.CERTIFIED.value,
-        "environment_digest": environment_digest,
-        "suite_digest": suite_digest,
+        "environment_digest": recomputed_env_digest,
+        "suite_digest": recomputed_suite_digest,
+        "environment_release_id": str(environment_release.id),
+        "suite_release_id": str(suite_release.id),
     }
+    if public_suite_release is not None:
+        job_result["public_suite_digest"] = recomputed_public_suite_digest
+        job_result["public_suite_release_id"] = str(public_suite_release.id)
     return job_result, None
 
 
@@ -889,9 +1807,25 @@ def complete_env_hub_job(
 
         canceled = bool(locked_job.cancel_requested_at or locked_job.deleted)
         version_id = meta.get("version_id")
+        entry_id = meta.get("entry_id")
+        if not entry_id and version_id:
+            entry_id = (
+                EnvHubVersion.no_workspace_objects.filter(id=version_id, deleted=False)
+                .values_list("entry_id", flat=True)
+                .first()
+            )
+        if entry_id:
+            EnvHubEntry.no_workspace_objects.select_for_update(of=("self",)).filter(
+                id=entry_id, deleted=False
+            ).first()
         locked_version = (
             EnvHubVersion.no_workspace_objects.select_for_update(of=("self",))
-            .select_related("entry", "entry__publisher", "entry__owner_org", "entry__owner_workspace")
+            .select_related(
+                "entry",
+                "entry__publisher",
+                "entry__owner_org",
+                "entry__owner_workspace",
+            )
             .filter(id=version_id, deleted=False, entry__deleted=False)
             .first()
             if version_id
@@ -1064,6 +1998,7 @@ def complete_env_hub_job(
                 job_result, failure = _finalize_certified_version(
                     locked_job,
                     locked_version,
+                    meta,
                     parsed_certificate,
                     output,
                     now,
