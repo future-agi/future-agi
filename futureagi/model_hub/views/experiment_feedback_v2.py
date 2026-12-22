@@ -24,6 +24,7 @@ from model_hub.serializers.experiment_contracts import (
     ExperimentFeedbackSubmitResponseSerializer,
     ExperimentFeedbackTemplateResponseSerializer,
 )
+from model_hub.utils.workspace_scope import request_organization
 from model_hub.views.eval_runner import EvaluationRunner
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.error_codes import get_error_message
@@ -108,9 +109,9 @@ class ExperimentFeedbackGetTemplateV2View(APIView):
     )
     def get(self, request, experiment_id):
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             experiment, err = _get_experiment_or_error(
                 experiment_id, organization, self._gm, request=request
             )
@@ -161,9 +162,9 @@ class ExperimentFeedbackCreateV2View(APIView):
     )
     def post(self, request, experiment_id):
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             experiment, err = _get_experiment_or_error(
                 experiment_id, organization, self._gm, request=request
             )
@@ -240,9 +241,9 @@ class ExperimentFeedbackDetailsV2View(APIView):
     )
     def get(self, request, experiment_id):
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             experiment, err = _get_experiment_or_error(
                 experiment_id, organization, self._gm, request=request
             )
@@ -327,9 +328,9 @@ class ExperimentFeedbackSubmitV2View(APIView):
     )
     def post(self, request, experiment_id):
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             experiment, err = _get_experiment_or_error(
                 experiment_id, organization, self._gm, request=request
             )

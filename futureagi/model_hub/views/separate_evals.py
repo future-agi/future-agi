@@ -1218,7 +1218,9 @@ def _eval_metric_workspace(request):
 
 
 def _get_eval_metric_template(request, eval_template_id):
-    organization = getattr(request, "organization", None) or request.user.organization
+    organization = _request_organization(request)
+    if organization is None:
+        return None
     return EvalTemplate.no_workspace_objects.filter(
         Q(owner=OwnerChoices.SYSTEM.value)
         | (
@@ -2056,8 +2058,7 @@ class GetAPICallLogView(APIView):
                     return self._gm.success_response([])
                 log_row = APICallLog.objects.get(
                     log_id=log_id,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=_request_organization(request),
                 )
             except APICallLog.DoesNotExist:
                 return self._gm.bad_request(
@@ -2192,9 +2193,7 @@ class GetAPICallLogView(APIView):
             if not eval_id:
                 return self._gm.bad_request(get_error_message("EVAL_ID_REQUIRED."))
             column_config = validated_data.get("column_config")
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
             try:
                 _get_accessible_eval_template(eval_id, organization, request=request)
             except EvalTemplate.DoesNotExist:
@@ -2232,8 +2231,7 @@ class GetAPICallLogView(APIView):
 
             logs = APICallLog.objects.filter(
                 log_id__in=log_ids,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=_request_organization(request),
                 deleted=False,
             )
             if not logs.exists():
@@ -2314,7 +2312,7 @@ class CellErrorLocalizerView(APIView):
                 _validate_error_localizer_fields,
             )
 
-            org = getattr(request, "organization", None) or request.user.organization
+            org = _request_organization(request)
 
             from model_hub.utils.workspace_scope import request_workspace_filter
 
@@ -2488,7 +2486,7 @@ class CellErrorLocalizerView(APIView):
             from model_hub.models.develop_dataset import Cell
             from model_hub.models.error_localizer_model import ErrorLocalizerTask
 
-            org = getattr(request, "organization", None) or request.user.organization
+            org = _request_organization(request)
             try:
                 cell = Cell.objects.select_related("dataset").get(
                     id=cell_id, deleted=False
@@ -2595,9 +2593,7 @@ class EvalMetricView(APIView):
 
             eval_template_id = str(payload["eval_template_id"])
             window = _resolve_eval_metric_window(payload["filters"])
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
             workspace = _eval_metric_workspace(request)
 
             with _bounded_eval_metric_read(deadline):
@@ -2680,9 +2676,7 @@ class GetEvalTemplateNameView(APIView):
         try:
             from model_hub.utils.eval_list import build_eval_list_queryset
 
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
             workspace = getattr(request, "workspace", None)
             search_text = request.validated_data.get("search_text", "")
             eval_templates = (
@@ -2869,11 +2863,11 @@ class GetEvalTemplates(APIView):
             end_date = timezone.now()
             start_date = end_date - timedelta(days=30)
 
+            organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             used_template_ids = list(
-                APICallLog.objects.filter(
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization
-                )
+                APICallLog.objects.filter(organization=organization)
                 .filter(deleted=False)
                 .exclude(source_id__isnull=True)
                 .exclude(source_id__exact="")
@@ -2902,9 +2896,7 @@ class GetEvalTemplates(APIView):
             rows = get_all_usage_templates(
                 used_template_ids,
                 search_text,
-                (
-                    getattr(request, "organization", None) or request.user.organization
-                ).id,
+                organization.id,
                 sort_order,
                 sort_by,
                 page_size,
@@ -2938,8 +2930,7 @@ class GetEvalTemplates(APIView):
                 logs = []
             else:
                 logs = APICallLog.objects.filter(
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=organization,
                     deleted=False,
                     created_at__gte=start_date,
                     source_id__in=paginated_template_ids,
@@ -3030,9 +3021,7 @@ class EvalTemplateListView(APIView):
         try:
             req = request.validated_data
 
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
             workspace = getattr(request, "workspace", None)
 
             # 2. Build queryset with prefetch to avoid N+1
@@ -3185,9 +3174,7 @@ class EvalTemplateListChartsView(APIView):
     def post(self, request, *args, **kwargs):
         try:
             template_ids = request.validated_data.get("template_ids", [])
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
             workspace = getattr(request, "workspace", None) or get_current_workspace()
             result = read_eval_list_charts(
                 organization,
@@ -3237,9 +3224,7 @@ class EvalTemplateBulkDeleteView(APIView):
 
                 return self._gm.bad_request(format_request_error(e))
 
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
 
             from model_hub.models.develop_dataset import Cell, Column, Dataset
 
@@ -3483,9 +3468,7 @@ class EvalTemplateCreateV2View(APIView):
 
                 return self._gm.bad_request(format_request_error(e))
 
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
             workspace = getattr(request, "workspace", None)
 
             # For drafts: generate a temp name, skip validations
@@ -4081,9 +4064,7 @@ class EvalTemplateImportView(APIView):
         if error:
             return self._gm.bad_request(error)
 
-        organization = getattr(request, "organization", None) or (
-            request.user.organization
-        )
+        organization = _request_organization(request)
         payload = {
             key: value for key, value in document["config"].items() if value is not None
         }
@@ -4379,9 +4360,7 @@ class EvalTemplateUpdateView(APIView):
                     "Cannot set both is_draft and publish on the same update."
                 )
 
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
             request_touches_graded_input = any(
                 key not in _NON_GRADED_UPDATE_KEYS
                 and (value is not None or key in _NULLABLE_GRADED_UPDATE_KEYS)
@@ -5043,9 +5022,7 @@ class EvalTemplateVersionCreateView(APIView):
 
                 return self._gm.bad_request(format_request_error(e))
 
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
 
             try:
                 test_mapping_update = eval_test_mapping.normalize_test_mapping(
@@ -5198,9 +5175,7 @@ class SetDefaultVersionView(APIView):
         from model_hub.models.evals_metric import EvalTemplateVersion
 
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
 
             try:
                 template = EvalTemplate.objects.get(
@@ -5311,9 +5286,7 @@ class RestoreVersionView(APIView):
         from model_hub.models.evals_metric import EvalTemplateVersion
 
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
 
             try:
                 template = EvalTemplate.objects.get(
@@ -5462,7 +5435,7 @@ def _get_accessible_eval_template(
 
 
 def _request_organization(request):
-    return getattr(request, "organization", None) or request.user.organization
+    return request_organization(request)
 
 
 def _drop_inaccessible_tracing_project(test_mapping, request, organization):
@@ -5590,9 +5563,7 @@ class CompositeEvalCreateView(APIView):
 
                 return self._gm.bad_request(format_request_error(e))
 
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
 
             # Validate name
             cleaned_name = req.name.strip()
@@ -5908,9 +5879,7 @@ class CompositeEvalDetailView(APIView):
 
                 return self._gm.bad_request(format_request_error(e))
 
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
 
             # Fetch parent composite — must exist and be a composite
             try:
@@ -6569,7 +6538,7 @@ class CompositeEvalExecuteView(APIView):
 
             _require_full_composite_context(req)
 
-            org = getattr(request, "organization", None) or request.user.organization
+            org = _request_organization(request)
 
             try:
                 parent = _get_accessible_eval_template_for_request(
@@ -6762,7 +6731,7 @@ class CompositeEvalAdhocExecuteView(APIView):
                     f"{', '.join(COMPOSITE_CHILD_AXES)}"
                 )
 
-            org = getattr(request, "organization", None) or request.user.organization
+            org = _request_organization(request)
 
             # Same accessibility rule as CompositeEvalCreateView: system evals
             # are visible to everyone, user evals must belong to the caller's org.
@@ -7608,9 +7577,7 @@ class EvalUsageStatsView(APIView):
                     EvalUsageStatsResponseResultSerializer(instance=empty).data
                 )
 
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
             workspace = getattr(request, "workspace", None)
             is_worker = getattr(request, "_exact_aggregation_worker", False)
             if (
@@ -8274,9 +8241,7 @@ class EvalFeedbackListView(APIView):
         from model_hub.models.evals_metric import Feedback
 
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
 
             try:
                 if APICallLog is None:
@@ -9214,7 +9179,7 @@ class EvalPlayGroundAPIView(APIView):
             return gate
 
         try:
-            org = getattr(request, "organization", None) or request.user.organization
+            org = _request_organization(request)
 
             model = validated_data.get("model", None)
             kb_id = validated_data.get("kb_id", None)
@@ -9873,7 +9838,7 @@ class EvalCodeSnippetAPIView(APIView):
     )
     def get(self, request, *args, **kwargs):
         try:
-            org = getattr(request, "organization", None) or request.user.organization
+            org = _request_organization(request)
             model = request.query_params.get("model", None)
             mapping = request.query_params.get("mapping", "")
             template_id = request.query_params.get("template_id", None)
@@ -9962,10 +9927,14 @@ class EvalPlayGroundFeedbackAPIView(APIView):
             try:
                 if APICallLog is None:
                     return self._gm.success_response([])
+                organization = _request_organization(request)
+                if organization is None:
+                    return self._gm.forbidden_response(
+                        "Organization context is required."
+                    )
                 log = APICallLog.objects.get(
                     log_id=log_id,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=organization,
                 )
                 config = parse_api_log_config(log.config)
                 required_keys = config.get("required_keys", [])
@@ -9990,7 +9959,7 @@ class EvalPlayGroundFeedbackAPIView(APIView):
             # simulation call the run was checked against, as a new run is.
             _refusal = logged_run_recording_refusal(
                 request,
-                getattr(request, "organization", None) or request.user.organization,
+                organization,
                 config,
                 {"value": value, "explanation": explanation},
             )
@@ -10003,9 +9972,7 @@ class EvalPlayGroundFeedbackAPIView(APIView):
                     validate_scoped_knowledge_bases,
                 )
 
-                recalc_org = getattr(request, "organization", None)
-                if recalc_org is None:
-                    recalc_org = request.user.organization
+                recalc_org = organization
                 detect_uuid = bool(config.get("is_futureagi_eval", True))
                 try:
                     validate_scoped_knowledge_bases(
@@ -10025,8 +9992,7 @@ class EvalPlayGroundFeedbackAPIView(APIView):
                 feedback = Feedback.objects.get(
                     source_id=log_id,
                     source=SourceChoices.EVAL_PLAYGROUND.value,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=_request_organization(request),
                 )
                 feedback.value = value
                 if explanation:
@@ -10042,8 +10008,7 @@ class EvalPlayGroundFeedbackAPIView(APIView):
                 try:
                     eval_template = _get_accessible_eval_template(
                         log.source_id,
-                        getattr(request, "organization", None)
-                        or request.user.organization,
+                        organization,
                         request=request,
                     )
                 except Exception:
@@ -10057,8 +10022,7 @@ class EvalPlayGroundFeedbackAPIView(APIView):
                     value=value,
                     explanation=explanation,
                     action_type=action_type,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=organization,
                     workspace=None,
                 )
                 print(
@@ -10072,9 +10036,7 @@ class EvalPlayGroundFeedbackAPIView(APIView):
             # for this Feedback record instead of orphaning it.
             row_dict["feedback_id"] = str(feedback.id)
 
-            org_for_embedding = str(
-                (getattr(request, "organization", None) or request.user.organization).id
-            )
+            org_for_embedding = str(organization.id)
             # print(f"[FEEDBACK] Storing embedding for eval_id={log.source_id} org_id={org_for_embedding} required_keys={required_keys} row_dict_keys={list(row_dict.keys())} feedback_value='{value}' feedback_comment='{explanation}'", flush=True)
             embedding_manager = EmbeddingManager()
             try:
@@ -10112,12 +10074,7 @@ class EvalPlayGroundFeedbackAPIView(APIView):
                 run_eval_func_task.delay(
                     safe_values,
                     str(log.source_id),
-                    str(
-                        (
-                            getattr(request, "organization", None)
-                            or request.user.organization
-                        ).id
-                    ),
+                    str(organization.id),
                     config.get("model", None),
                     config.get("kb_id", None),
                     str(log_id),
@@ -10155,7 +10112,7 @@ class UpdateEvalTemplateView(APIView):
     )
     def post(self, request, *args, **kwargs):
         try:
-            org = getattr(request, "organization", None) or request.user.organization
+            org = _request_organization(request)
 
             validated_data = request.validated_data
             raw_data = request.data
@@ -10383,7 +10340,7 @@ class DeleteEvalTemplateView(APIView):
     )
     def post(self, request, *args, **kwargs):
         try:
-            org = getattr(request, "organization", None) or request.user.organization
+            org = _request_organization(request)
 
             validated_data = request.validated_data
             eval_template_id = validated_data.get("eval_template_id", None)
@@ -10478,7 +10435,7 @@ class DuplicateEvalTemplateView(APIView):
     )
     def post(self, request, *args, **kwargs):
         try:
-            org = getattr(request, "organization", None) or request.user.organization
+            org = _request_organization(request)
 
             validated_data = request.validated_data
             eval_template_id = validated_data.get("eval_template_id", None)
@@ -10604,9 +10561,7 @@ class TestEvaluationTemplateAPIView(APIView):
             input_data_types = validated_data.get("input_data_types", {})
             model = validated_data.get("model", None)
             config = raw_config
-            org = getattr(request, "organization", None) or getattr(
-                request.user, "organization", None
-            )
+            org = _request_organization(request)
             if org is None:
                 return self._gm.bad_request("Organization is required.")
             workspace = getattr(request, "workspace", None)
