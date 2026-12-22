@@ -387,6 +387,11 @@ export default function PaymentMethods({ showBillingProfile = false }) {
         </Section>
       ) : (
         <Stack spacing={1.5}>
+          {!methods.some((pm) => pm.is_default) && (
+            <Alert severity="warning" data-testid="no-default-card-notice">
+              No default card. Choose one to use for payments.
+            </Alert>
+          )}
           {methods.map((pm) => {
             const brandIcon =
               BRAND_ICONS[pm.brand?.toLowerCase()] || "solar:card-linear";
@@ -708,7 +713,11 @@ export default function PaymentMethods({ showBillingProfile = false }) {
         }}
         closeDisabled={deleteMutation.isPending}
         title="Remove Payment Method?"
-        content={`Remove ${brandName(deleteTarget?.brand)} •••• ${deleteTarget?.last4 ?? ""}? This cannot be undone.`}
+        content={
+          deleteTarget?.is_default
+            ? `Remove ${brandName(deleteTarget?.brand)} •••• ${deleteTarget?.last4 ?? ""}? This is your default card. Choose another default, or future payments may fail. This cannot be undone.`
+            : `Remove ${brandName(deleteTarget?.brand)} •••• ${deleteTarget?.last4 ?? ""}? This cannot be undone.`
+        }
         action={
           <LoadingButton
             size="small"

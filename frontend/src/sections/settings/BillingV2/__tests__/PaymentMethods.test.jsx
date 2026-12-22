@@ -126,4 +126,84 @@ describe("PaymentMethods — single-toast on remove (TH-4510)", () => {
       );
     });
   });
+
+  it("warns in the confirm dialog when removing the default card", async () => {
+    const { default: PaymentMethods } = await import("../PaymentMethods");
+    renderWithQuery(<PaymentMethods />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Visa •••• 4242")).toBeInTheDocument();
+    });
+
+    await userEvent.click(screen.getByTitle("Remove card"));
+    expect(
+      screen.getByText(
+        /This is your default card\. Choose another default, or future payments may fail\./,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("omits the default-card warning when removing a non-default card", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: [
+          {
+            id: "pm_default",
+            brand: "Visa",
+            last4: "4242",
+            exp_month: 12,
+            exp_year: 2028,
+            is_default: true,
+          },
+          {
+            id: "pm_other",
+            brand: "Mastercard",
+            last4: "1111",
+            exp_month: 6,
+            exp_year: 2029,
+            is_default: false,
+          },
+        ],
+      },
+    });
+
+    const { default: PaymentMethods } = await import("../PaymentMethods");
+    renderWithQuery(<PaymentMethods />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Mastercard •••• 1111")).toBeInTheDocument();
+    });
+
+    const removeButtons = screen.getAllByTitle("Remove card");
+    await userEvent.click(removeButtons[1]);
+    expect(screen.getByText(/Remove Mastercard •••• 1111\?/)).toBeInTheDocument();
+    expect(
+      screen.queryByText(/This is your default card/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows a notice when cards exist without a default and does not auto-switch", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: [
+          {
+            id: "pm_1",
+            brand: "Visa",
+            last4: "4242",
+            exp_month: 12,
+            exp_year: 2028,
+            is_default: false,
+          },
+        ],
+      },
+    });
+
+    const { default: PaymentMethods } = await import("../PaymentMethods");
+    renderWithQuery(<PaymentMethods />);
+
+    expect(
+      await screen.findByText("No default card. Choose one to use for payments."),
+    ).toBeInTheDocument();
+    expect(mockPost).not.toHaveBeenCalled();
+  });
 });
