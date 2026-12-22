@@ -210,8 +210,12 @@ def reserve_call(
         budget = _money(
             getattr(settings, "ERROR_FEED_GROUPING_PROJECT_BUDGET_USD", "0")
         )
-        daily_budget_raw = getattr(settings, "ERROR_FEED_GROUPING_DAILY_BUDGET_USD", None)
-        daily_budget = _money(daily_budget_raw) if daily_budget_raw not in (None, "") else None
+        daily_budget_raw = getattr(
+            settings, "ERROR_FEED_GROUPING_DAILY_BUDGET_USD", None
+        )
+        daily_budget = (
+            _money(daily_budget_raw) if daily_budget_raw not in (None, "") else None
+        )
         work_budget = _money(
             getattr(settings, "ERROR_FEED_GROUPING_WORK_BUDGET_USD", "0")
         )
