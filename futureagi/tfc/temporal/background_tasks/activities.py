@@ -110,9 +110,13 @@ def process_huggingface_dataset_activity(
     num_rows: int,
     column_order: list,
     rows: dict,
+    revision: str | None = None,
 ):
     """
     Process HuggingFace dataset creation/import asynchronously.
+
+    ``revision`` is the Hub commit the request previewed; when set, every row
+    is read from that commit rather than the branch's latest state.
     """
     from model_hub.views.utils.hugginface import process_huggingface_dataset
 
@@ -125,6 +129,7 @@ def process_huggingface_dataset_activity(
         num_rows,
         column_order,
         rows,
+        **({"revision": revision} if revision else {}),
     )
 
 

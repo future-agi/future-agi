@@ -1,4 +1,5 @@
 import math
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
@@ -264,7 +265,7 @@ def _per_1k_character_costs(
 PRICING_SOURCE_NOT_COLLECTED = "not_collected"
 
 
-def cost_is_unknown(cost: dict | None) -> bool:
+def cost_is_unknown(cost: Mapping[str, Any] | None) -> bool:
     """Whether a cost dict is for a model with no known price: no total and the
     source ``"unknown"``. Billing bills such a cost as 0 (``known_total_cost``)
     and flags the usage event with this."""
@@ -272,7 +273,7 @@ def cost_is_unknown(cost: dict | None) -> bool:
     return cost.get("total_cost") is None and cost.get("pricing_source") == "unknown"
 
 
-def known_total_cost(cost: dict | None, **log_fields: Any) -> float:
+def known_total_cost(cost: Mapping[str, Any] | None, **log_fields: Any) -> float:
     """The ``total_cost`` of a cost dict as a number billing can add to.
 
     A model with no known price reports ``total_cost: None``. Its run is still
@@ -291,7 +292,9 @@ def known_total_cost(cost: dict | None, **log_fields: Any) -> float:
     return total or 0
 
 
-def usage_cost(cost: dict | None, **log_fields: Any) -> tuple[float, dict[str, str]]:
+def usage_cost(
+    cost: Mapping[str, Any] | None, **log_fields: Any
+) -> tuple[float, dict[str, str]]:
     """The dollars a usage event bills for ``cost``, and the event properties
     that flag an unknown price.
 
