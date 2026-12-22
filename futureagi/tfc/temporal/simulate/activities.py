@@ -5525,7 +5525,11 @@ def _prepare_scenario_sync(
         if not first_check_passed:
             # Leave it to the activity, which lets Temporal retry the attempt.
             raise
-        logger.exception(f"Usage check unavailable in _prepare_scenario_sync: {e}")
+        logger.exception(
+            "usage_check_unavailable_after_setup",
+            scenario_id=scenario_id,
+            error=str(e),
+        )
         return {
             "scenario_id": scenario_id,
             "status": "FAILED",

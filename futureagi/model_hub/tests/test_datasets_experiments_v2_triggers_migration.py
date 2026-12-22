@@ -271,6 +271,7 @@ def test_migration_0144_reverse_and_reapply_is_idempotent_and_preserves_audit():
     )
 
     executor = MigrationExecutor(connection)
+    latest = executor.loader.graph.leaf_nodes()
     try:
         executor.migrate([("model_hub", "0143_evaltemplate_multi_choice_blank")])
         assert _installed_triggers() == []
@@ -284,8 +285,12 @@ def test_migration_0144_reverse_and_reapply_is_idempotent_and_preserves_audit():
             == 1
         )
     finally:
-        executor.loader.build_graph()
-        executor.migrate([("model_hub", "0144_datasets_experiments_v2_triggers")])
+        # Back to every app's leaf, not to 0144: migrating to 0143 also unapplied
+        # each later model_hub migration and the other apps' migrations on them.
+        MigrationExecutor(connection).migrate(latest)
 
     reapplied = {(name, table) for name, table, _ in _installed_triggers()}
     assert reapplied == EXPECTED_TRIGGERS
+    # The tests after this one share the schema: every migration is applied again.
+    restored = MigrationExecutor(connection)
+    assert restored.migration_plan(restored.loader.graph.leaf_nodes()) == []
