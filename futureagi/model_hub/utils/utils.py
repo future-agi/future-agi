@@ -18,11 +18,17 @@ from litellm.llms.custom_llm import CustomLLM, ModelResponse
 
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 from model_hub.models.ai_model import AIModel
-from model_hub.models.api_key import ApiKey
 from model_hub.models.choices import DataTypeChoices
 from model_hub.models.conversations import Message, Node
 from model_hub.models.metric import Metric
 from model_hub.services.custom_endpoint import CustomEndpointError, post_custom_endpoint
+from model_hub.services.huggingface_access import (
+    HubAccessTokenNeeded,
+    hub_client_token,
+    hub_headers,
+    needs_access_token,
+    organization_hub_token,
+)
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.custom_model_credentials import (
     BEDROCK_API_KEYS_CONFLICT,
@@ -40,11 +46,6 @@ from model_hub.utils.custom_model_credentials import (
 )
 from model_hub.utils.litellm_client_guard import guarded_litellm_client
 from sockets.targets import relay_delivery
-from tfc.settings.settings import (
-    HUGGINGFACE_API_TOKEN,
-    HUGGINGFACE_API_TOKEN_1,
-    HUGGINGFACE_API_TOKEN_2,
-)
 from tfc.utils.clickhouse import ClickHouseClientSingleton
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.types import ClickhouseDatatypes
@@ -740,22 +741,65 @@ def broadcast_to_uuid(uuid, data, organization_id=None):
             new_loop.close()
 
 
-# Function to load huggingface dataset with token rotation
+# Rows read to infer the schema of a pinned dataset that declares none.
+_SCHEMA_SAMPLE_ROWS = 100
+
+
+def _pinned_schema(snapshot):
+    """The features of a pinned streaming dataset.
+
+    CSV and JSON files often come without a declared schema, and a streaming
+    dataset then has no features; infer them from the first rows at the same
+    commit.
+    """
+    if snapshot.features is not None:
+        return snapshot.features
+    from tfc.utils.lazy_extras import load_extra
+
+    rows = list(snapshot.take(_SCHEMA_SAMPLE_ROWS))
+    if not rows:
+        raise ValueError("The selected split has no rows to read a schema from")
+    return load_extra("datasets", "ml").Dataset.from_list(rows).features
+
+
+# Function to load huggingface dataset with the organization's token, if any
 def load_hf_dataset_with_retries(
-    dataset_name, config_name, split, organization_id, max_reties=3, streaming=True
+    dataset_name,
+    config_name,
+    split,
+    organization_id,
+    max_reties=3,
+    streaming=True,
+    revision=None,
 ):
-    auth_token = ApiKey.objects.filter(
-        organization_id=organization_id, provider="huggingface"
-    ).first()
-    hf_token = (
-        auth_token._actual_key
-        if auth_token and auth_token._actual_key
-        else HUGGINGFACE_API_TOKEN
-    )
+    # The organization's own saved Hugging Face key, or no token. The
+    # platform's token is never used for an organization's import.
+    hf_token = organization_hub_token(organization_id)
     for attempt in range(max_reties):
         try:
+            if revision:
+                # A pinned commit: the dataset viewer only serves the latest
+                # snapshot, so read the schema and rows from the commit itself.
+                from tfc.utils.lazy_extras import load_extra
+
+                snapshot = load_extra("datasets", "ml").load_dataset(
+                    dataset_name,
+                    name=config_name,
+                    split=split,
+                    streaming=True,
+                    token=hub_client_token(hf_token),
+                    revision=revision,
+                )
+                if streaming:
+                    return snapshot
+                return {
+                    "features": [
+                        {"name": name, "type": feature}
+                        for name, feature in _pinned_schema(snapshot).to_dict().items()
+                    ]
+                }
             if not streaming:
-                headers = {"Authorization": f"Bearer {hf_token}"}
+                headers = hub_headers(hf_token)
                 API_URL = f"https://datasets-server.huggingface.co/first-rows?dataset={dataset_name}&config={config_name}&split={split}"
                 response = requests.get(API_URL, headers=headers, timeout=30)
                 response.raise_for_status()
@@ -769,25 +813,25 @@ def load_hf_dataset_with_retries(
                     name=config_name,
                     split=split,
                     streaming=streaming,
-                    token=hf_token,
+                    token=hub_client_token(hf_token),
                 )
                 return hf_dataset
         except (
             HfHubHTTPError,
             requests.exceptions.ConnectionError,
             requests.exceptions.HTTPError,
-        ):
-            if hf_token == HUGGINGFACE_API_TOKEN:
-                hf_token = HUGGINGFACE_API_TOKEN_1
-            elif hf_token == HUGGINGFACE_API_TOKEN_1:
-                hf_token = HUGGINGFACE_API_TOKEN_2
-            else:
-                hf_token = HUGGINGFACE_API_TOKEN
+        ) as e:
+            if needs_access_token(e, hf_token):
+                raise HubAccessTokenNeeded() from e
             logger.error(
-                f"Error in loading huggingface dataset attempt({attempt + 1}). Retrying with another token"
+                "huggingface_dataset_load_attempt_failed",
+                attempt=attempt + 1,
+                error_type=type(e).__name__,
             )
             time.sleep(2**attempt)
         except Exception as e:
+            if needs_access_token(e, hf_token):
+                raise HubAccessTokenNeeded() from e
             logger.exception(f"Error fetching Huggingface Dataset: {e}")
             raise e
     return None

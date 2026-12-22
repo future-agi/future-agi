@@ -79,5 +79,11 @@ services:
       - app
     restart: unless-stopped
 
+  # The code executor built from this checkout (./bin/dev builds it when
+  # missing; ./bin/dev rebuild executor rebuilds it), never a pulled release.
+  code-executor:
+    image: futureagi/code-executor:local
+    pull_policy: never
+
 volumes:
   frontend-node-modules:

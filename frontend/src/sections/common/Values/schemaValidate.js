@@ -1,6 +1,9 @@
 // Per-row schema validation (R2-SPEC P6 §3.4): a small JSON-Schema subset —
 // `type`, `required`, `properties`, `items`, `enum`, `minItems`,
-// `additionalProperties: false`. Messages name the FA path:
+// `additionalProperties: false`. With `{strictKeywords: true}` it also checks
+// `minimum`/`maximum`, `minLength`/`maxLength`, `pattern`, `maxItems`, `const`
+// and `not: {const}` (off by default, so dataset screens are unchanged).
+// Messages name the FA path:
 //   conversation[2].role must be one of system, user, assistant, tool
 //   expected is not valid JSON
 // Pure; never throws.
@@ -32,14 +35,65 @@ const matchesType = (v, t) => {
 
 const pathText = (steps) => formatPath(null, steps);
 
+const describe = (v) => (typeof v === "string" ? v : JSON.stringify(v));
+
+// A server `pattern` that is not a valid regex is skipped, never thrown.
+const matchesPattern = (pattern, text) => {
+  try {
+    return new RegExp(pattern, "u").test(text);
+  } catch {
+    return true;
+  }
+};
+
+// The keywords behind `strictKeywords`; returns the first problem or null.
+const strictIssue = (value, schema, at) => {
+  if ("const" in schema && !isEqual(schema.const, value))
+    return `${at} must be ${describe(schema.const)}`;
+  if (
+    schema.not &&
+    typeof schema.not === "object" &&
+    "const" in schema.not &&
+    isEqual(schema.not.const, value)
+  )
+    return `${at} must not be ${describe(schema.not.const)}`;
+  if (typeof value === "number") {
+    if (typeof schema.minimum === "number" && value < schema.minimum)
+      return `${at} must be at least ${schema.minimum}`;
+    if (typeof schema.maximum === "number" && value > schema.maximum)
+      return `${at} must be at most ${schema.maximum}`;
+  }
+  if (typeof value === "string") {
+    const length = [...value].length;
+    if (typeof schema.minLength === "number" && length < schema.minLength)
+      return `${at} must be at least ${schema.minLength} ${schema.minLength === 1 ? "character" : "characters"}`;
+    if (typeof schema.maxLength === "number" && length > schema.maxLength)
+      return `${at} must be at most ${schema.maxLength} ${schema.maxLength === 1 ? "character" : "characters"}`;
+    if (
+      typeof schema.pattern === "string" &&
+      !matchesPattern(schema.pattern, value)
+    )
+      return `${at} has an invalid format`;
+  }
+  if (
+    Array.isArray(value) &&
+    typeof schema.maxItems === "number" &&
+    value.length > schema.maxItems
+  )
+    return `${at} must have at most ${schema.maxItems} ${schema.maxItems === 1 ? "item" : "items"}`;
+  return null;
+};
+
 /**
  * Validate one value against a schema.
  * @param {*} value
  * @param {object} schema
  * @param {Array} [steps]  FA path steps of `value` (for messages)
+ * @param {{strictKeywords?: boolean}} [options]  also check the bounds,
+ *   length, pattern, maxItems and const keywords
  * @returns {{path: string, message: string}[]}
  */
-export function validateValue(value, schema, steps = []) {
+export function validateValue(value, schema, steps = [], options = {}) {
   const issues = [];
   if (!schema || typeof schema !== "object") return issues;
   const at = pathText(steps) || "value";
@@ -62,6 +116,10 @@ export function validateValue(value, schema, steps = []) {
     push(`${at} must be one of ${schema.enum.join(", ")}`);
     return issues;
   }
+  if (options.strictKeywords) {
+    const problem = strictIssue(value, schema, at);
+    if (problem) push(problem);
+  }
   if (Array.isArray(value)) {
     if (typeof schema.minItems === "number" && value.length < schema.minItems)
       push(
@@ -70,10 +128,12 @@ export function validateValue(value, schema, steps = []) {
     if (schema.items)
       value.forEach((item, i) =>
         issues.push(
-          ...validateValue(item, schema.items, [
-            ...steps,
-            { type: "index", index: i },
-          ]),
+          ...validateValue(
+            item,
+            schema.items,
+            [...steps, { type: "index", index: i }],
+            options,
+          ),
         ),
       );
   } else if (value && typeof value === "object") {
@@ -87,7 +147,7 @@ export function validateValue(value, schema, steps = []) {
     const props = schema.properties ?? {};
     Object.entries(value).forEach(([k, v]) => {
       const ks = [...steps, { type: "key", key: k }];
-      if (props[k]) issues.push(...validateValue(v, props[k], ks));
+      if (props[k]) issues.push(...validateValue(v, props[k], ks, options));
       else if (schema.additionalProperties === false)
         push(`${pathText(ks)} is not allowed`, ks);
     });

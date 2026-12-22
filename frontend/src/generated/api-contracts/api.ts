@@ -171,7 +171,6 @@ import type {
   AgentPlaygroundGraphsVersionsNodesPossibleEdgeMappingsParams,
   AgentPlaygroundGraphsVersionsRead200,
   AgentPlaygroundGraphsVersionsReadParams,
-  AgentPlaygroundNodeTemplatesList200,
   AgentPlaygroundNodeTemplatesListParams,
   AgentPromptOptimiserGraphResponseApi,
   AgentPromptOptimiserRunApi,
@@ -735,6 +734,8 @@ import type {
   DeploymentInfoResponseApi,
   DeploymentRegistrationApi,
   DeploymentRegistrationResponseApi,
+  DerivePortsRequestApi,
+  DerivePortsResponseApi,
   DerivedMetricApi,
   DerivedMetricCommittedResultPageApi,
   DerivedMetricContributorPageApi,
@@ -757,6 +758,7 @@ import type {
   DesignReviewApi,
   DesignSourceRemoveRequestApi,
   DesignSourcesApi,
+  DestinationsResponseApi,
   DevelopAnnotationsUserApi,
   DevelopDatasetMessageResponseApi,
   DiscussionCommentRequestApi,
@@ -976,9 +978,12 @@ import type {
   FeedSidebarApiResponseApi,
   FeedStatsApiResponseApi,
   FeedUpdateBodyApi,
+  FeedbackAcceptedResponseApi,
   FeedbackApi,
   FeedbackDetailsResponseApi,
   FeedbackTemplateResponseApi,
+  FeedbackTokenApi,
+  FeedbackTokenResponseApi,
   FetchAssistantRequestApi,
   FetchAssistantResponseApi,
   FetchGraphResponseApi,
@@ -1330,6 +1335,7 @@ import type {
   IntegrationsConnectionsListParams,
   IntegrationsConnectionsRepositoriesListParams,
   IntegrationsConnectionsSlackChannelsListParams,
+  IntegrationsDestinationsListParams,
   IntegrationsSyncLogsListParams,
   InvestigationControlErrorApi,
   InviteApproveApi,
@@ -1725,6 +1731,7 @@ import type {
   NodeExecutionDetailResponseApi,
   NodeReadApi,
   NodeTemplateDetailApi,
+  NodeTemplateListResponseApi,
   OAuthClientCreateRequestApi,
   OAuthClientListResponseApi,
   OAuthClientResponseApi,
@@ -2696,6 +2703,7 @@ import type {
   StripeWebhookRequestApi,
   StripeWebhookResponseApi,
   SubmitAnnotationsApi,
+  SubmitFeedbackApi,
   SubmitPairwiseApi,
   SubscriptionPlansResponseApi,
   SubscriptionStatusResponseApi,
@@ -14257,7 +14265,7 @@ export const agentPlaygroundGraphsVersionsPortsPartialUpdate = async (
 };
 
 export type agentPlaygroundNodeTemplatesListResponse200 = {
-  data: AgentPlaygroundNodeTemplatesList200;
+  data: NodeTemplateListResponseApi;
   status: 200;
 };
 
@@ -14321,8 +14329,10 @@ export const getAgentPlaygroundNodeTemplatesListUrl = (
 };
 
 /**
- * Returns lightweight representation: id, name, display_name, description, icon, categories.
- * @summary List all node templates.
+ * Each entry carries the builder contract (presentation, form, ports,
+availability) from the code registry, ordered by palette_order, then
+display_name.
+ * @summary List all node templates, disabled ones included.
  */
 export const agentPlaygroundNodeTemplatesList = async (
   params?: AgentPlaygroundNodeTemplatesListParams,
@@ -14397,6 +14407,75 @@ export const agentPlaygroundNodeTemplatesRead = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type agentPlaygroundNodeTemplatesDerivePortsCreateResponse200 = {
+  data: DerivePortsResponseApi;
+  status: 200;
+};
+
+export type agentPlaygroundNodeTemplatesDerivePortsCreateResponse400 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 400;
+};
+
+export type agentPlaygroundNodeTemplatesDerivePortsCreateResponse404 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 404;
+};
+
+export type agentPlaygroundNodeTemplatesDerivePortsCreateResponse500 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 500;
+};
+
+export type agentPlaygroundNodeTemplatesDerivePortsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+};
+
+export type agentPlaygroundNodeTemplatesDerivePortsCreateResponseSuccess =
+  agentPlaygroundNodeTemplatesDerivePortsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentPlaygroundNodeTemplatesDerivePortsCreateResponseError = (
+  | agentPlaygroundNodeTemplatesDerivePortsCreateResponse400
+  | agentPlaygroundNodeTemplatesDerivePortsCreateResponse404
+  | agentPlaygroundNodeTemplatesDerivePortsCreateResponse500
+  | agentPlaygroundNodeTemplatesDerivePortsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentPlaygroundNodeTemplatesDerivePortsCreateResponse =
+  | agentPlaygroundNodeTemplatesDerivePortsCreateResponseSuccess
+  | agentPlaygroundNodeTemplatesDerivePortsCreateResponseError;
+
+export const getAgentPlaygroundNodeTemplatesDerivePortsCreateUrl = (
+  name: string,
+) => {
+  return `/agent-playground/node-templates/${name}/derive-ports/`;
+};
+
+/**
+ * Preview the ports a config would give a node of this template. Stateless:
+takes no node, graph or version ids and writes nothing.
+ * @summary POST /agent-playground/node-templates/{name}/derive-ports/
+ */
+export const agentPlaygroundNodeTemplatesDerivePortsCreate = async (
+  name: string,
+  derivePortsRequestApi: DerivePortsRequestApi,
+  options?: RequestInit,
+): Promise<agentPlaygroundNodeTemplatesDerivePortsCreateResponse> => {
+  return apiMutator<agentPlaygroundNodeTemplatesDerivePortsCreateResponse>(
+    getAgentPlaygroundNodeTemplatesDerivePortsCreateUrl(name),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(derivePortsRequestApi),
     },
   );
 };
@@ -21663,7 +21742,9 @@ export const getAgentccGuardrailFeedbackListUrl = (
 };
 
 /**
- * Feedback on guardrail decisions, scoped to the request log's workspace.
+ * An Owner or Admin answers about, and reads, the feedback of every request
+log the Logs view shows them (``reads_organization_request_logs``).
+ * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackList = async (
   params?: AgentccGuardrailFeedbackListParams,
@@ -21706,7 +21787,9 @@ export const getAgentccGuardrailFeedbackCreateUrl = () => {
 };
 
 /**
- * Feedback on guardrail decisions, scoped to the request log's workspace.
+ * An Owner or Admin answers about, and reads, the feedback of every request
+log the Logs view shows them (``reads_organization_request_logs``).
+ * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackCreate = async (
   agentccGuardrailFeedbackApi: NonReadonly<AgentccGuardrailFeedbackApi>,
@@ -21812,7 +21895,9 @@ export const getAgentccGuardrailFeedbackReadUrl = (id: string) => {
 };
 
 /**
- * Feedback on guardrail decisions, scoped to the request log's workspace.
+ * An Owner or Admin answers about, and reads, the feedback of every request
+log the Logs view shows them (``reads_organization_request_logs``).
+ * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackRead = async (
   id: string,
@@ -21855,7 +21940,9 @@ export const getAgentccGuardrailFeedbackUpdateUrl = (id: string) => {
 };
 
 /**
- * Feedback on guardrail decisions, scoped to the request log's workspace.
+ * An Owner or Admin answers about, and reads, the feedback of every request
+log the Logs view shows them (``reads_organization_request_logs``).
+ * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackUpdate = async (
   id: string,
@@ -21901,7 +21988,9 @@ export const getAgentccGuardrailFeedbackPartialUpdateUrl = (id: string) => {
 };
 
 /**
- * Feedback on guardrail decisions, scoped to the request log's workspace.
+ * An Owner or Admin answers about, and reads, the feedback of every request
+log the Logs view shows them (``reads_organization_request_logs``).
+ * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackPartialUpdate = async (
   id: string,
@@ -21947,7 +22036,9 @@ export const getAgentccGuardrailFeedbackDeleteUrl = (id: string) => {
 };
 
 /**
- * Feedback on guardrail decisions, scoped to the request log's workspace.
+ * An Owner or Admin answers about, and reads, the feedback of every request
+log the Logs view shows them (``reads_organization_request_logs``).
+ * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackDelete = async (
   id: string,
@@ -35574,6 +35665,83 @@ export const integrationsConnectionsSyncNow = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(integrationEmptyRequestApi),
+    },
+  );
+};
+
+export type integrationsDestinationsListResponse200 = {
+  data: DestinationsResponseApi;
+  status: 200;
+};
+
+export type integrationsDestinationsListResponse400 = {
+  data: IntegrationErrorResponseApi;
+  status: 400;
+};
+
+export type integrationsDestinationsListResponse404 = {
+  data: IntegrationErrorResponseApi;
+  status: 404;
+};
+
+export type integrationsDestinationsListResponse500 = {
+  data: IntegrationErrorResponseApi;
+  status: 500;
+};
+
+export type integrationsDestinationsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+};
+
+export type integrationsDestinationsListResponseSuccess =
+  integrationsDestinationsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type integrationsDestinationsListResponseError = (
+  | integrationsDestinationsListResponse400
+  | integrationsDestinationsListResponse404
+  | integrationsDestinationsListResponse500
+  | integrationsDestinationsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type integrationsDestinationsListResponse =
+  | integrationsDestinationsListResponseSuccess
+  | integrationsDestinationsListResponseError;
+
+export const getIntegrationsDestinationsListUrl = (
+  params?: IntegrationsDestinationsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/integrations/destinations/?${stringifiedParams}`
+    : `/integrations/destinations/`;
+};
+
+export const integrationsDestinationsList = async (
+  params?: IntegrationsDestinationsListParams,
+  options?: RequestInit,
+): Promise<integrationsDestinationsListResponse> => {
+  return apiMutator<integrationsDestinationsListResponse>(
+    getIntegrationsDestinationsListUrl(params),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
@@ -81633,6 +81801,161 @@ export const modelHubScoresBulkCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(bulkCreateScoresApi),
+    },
+  );
+};
+
+export type modelHubScoresFeedbackTokenResponse200 = {
+  data: FeedbackTokenResponseApi;
+  status: 200;
+};
+
+export type modelHubScoresFeedbackTokenResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubScoresFeedbackTokenResponse403 = {
+  data: ApiTextErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubScoresFeedbackTokenResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubScoresFeedbackTokenResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubScoresFeedbackTokenResponse500 = {
+  data: ApiTextErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubScoresFeedbackTokenResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubScoresFeedbackTokenResponseSuccess =
+  modelHubScoresFeedbackTokenResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubScoresFeedbackTokenResponseError = (
+  | modelHubScoresFeedbackTokenResponse400
+  | modelHubScoresFeedbackTokenResponse403
+  | modelHubScoresFeedbackTokenResponse404
+  | modelHubScoresFeedbackTokenResponse409
+  | modelHubScoresFeedbackTokenResponse500
+  | modelHubScoresFeedbackTokenResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubScoresFeedbackTokenResponse =
+  | modelHubScoresFeedbackTokenResponseSuccess
+  | modelHubScoresFeedbackTokenResponseError;
+
+export const getModelHubScoresFeedbackTokenUrl = () => {
+  return `/model-hub/scores/feedback-token/`;
+};
+
+/**
+ * Keys reuse an unambiguous project label by name. New keys get a numeric
+label (ratings/thumbs can be numbers); structured values remain JSON.
+Neither the API key nor any trace content is included in the token.
+ * @summary Mint a write-only, single-use capability for a trace/span feedback key.
+ */
+export const modelHubScoresFeedbackToken = async (
+  feedbackTokenApi: FeedbackTokenApi,
+  options?: RequestInit,
+): Promise<modelHubScoresFeedbackTokenResponse> => {
+  return apiMutator<modelHubScoresFeedbackTokenResponse>(
+    getModelHubScoresFeedbackTokenUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(feedbackTokenApi),
+    },
+  );
+};
+
+export type modelHubScoresFeedbackResponse200 = {
+  data: FeedbackAcceptedResponseApi;
+  status: 200;
+};
+
+export type modelHubScoresFeedbackResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubScoresFeedbackResponse403 = {
+  data: ApiTextErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubScoresFeedbackResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubScoresFeedbackResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubScoresFeedbackResponse500 = {
+  data: ApiTextErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubScoresFeedbackResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubScoresFeedbackResponseSuccess =
+  modelHubScoresFeedbackResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubScoresFeedbackResponseError = (
+  | modelHubScoresFeedbackResponse400
+  | modelHubScoresFeedbackResponse403
+  | modelHubScoresFeedbackResponse404
+  | modelHubScoresFeedbackResponse409
+  | modelHubScoresFeedbackResponse500
+  | modelHubScoresFeedbackResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubScoresFeedbackResponse =
+  | modelHubScoresFeedbackResponseSuccess
+  | modelHubScoresFeedbackResponseError;
+
+export const getModelHubScoresFeedbackUrl = () => {
+  return `/model-hub/scores/feedback/`;
+};
+
+/**
+ * Accept only the signed capability; never return source or score data.
+ */
+export const modelHubScoresFeedback = async (
+  submitFeedbackApi: SubmitFeedbackApi,
+  options?: RequestInit,
+): Promise<modelHubScoresFeedbackResponse> => {
+  return apiMutator<modelHubScoresFeedbackResponse>(
+    getModelHubScoresFeedbackUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(submitFeedbackApi),
     },
   );
 };

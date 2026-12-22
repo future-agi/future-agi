@@ -184,6 +184,11 @@ export default function useSaveDraft({ onCreateDraft } = {}) {
                   .getState()
                   .syncEdgeIdsFromResponse(nodeConnections);
               }
+              // loadVersion is skipped for this response, so generic nodes
+              // take their server-derived ports from it here.
+              useAgentPlaygroundStore
+                .getState()
+                .syncGenericPortsFromResponse(newVersionData?.nodes);
               onCreateDraft?.(newVersionData);
               wasDirtyRef.current = false;
               draftResolveRef.current?.("created");
