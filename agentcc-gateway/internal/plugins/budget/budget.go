@@ -55,9 +55,9 @@ type Plugin struct {
 	// only for orgs with budgets.admission_estimate on.
 	estimate func(rc *models.RequestContext) (float64, bool)
 
-	unpricedWarned      sync.Map     // model -> struct{}: models already warned about
-	unpricedWarnedCount atomic.Int32 // size of unpricedWarned, for the cap
-	unpricedAlertCount  atomic.Int64 // total requests hitting cost_source=unpriced in budget metering
+	unpricedWarned     warnOnce     // models warnUnpriced named
+	notCountedWarned   warnOnce     // models warnNotCountedNodeWide named
+	unpricedAlertCount atomic.Int64 // total requests hitting cost_source=unpriced in budget metering
 
 	// seedPending is set from RequireSpendSeed until MarkSpendSeeded: the
 	// start-up spend seed has not read the recorded spend yet, so every
@@ -165,7 +165,7 @@ func seedHoldRefusal(level, key string) *models.APIError {
 		models.PaymentMeta{RemedyHint: "retry", Reason: models.ReasonRedisUnavailable, RetryAfterSec: 5})
 }
 
-// maxUnpricedWarnings bounds the warn-once set so a caller cycling through
+// maxUnpricedWarnings bounds each warn-once set so a caller cycling through
 // model names cannot grow it without limit.
 const maxUnpricedWarnings = 1024
 
@@ -200,6 +200,7 @@ func budgetStoreUnavailable() pipeline.PluginResult {
 // PricingLookup provides model pricing for independent cost calculation.
 type PricingLookup struct {
 	pricing map[string]modelPricing
+	custom  map[string]config.CustomPricing // the operator's own entries in pricing
 }
 
 type modelPricing struct {
@@ -209,7 +210,7 @@ type modelPricing struct {
 
 // NewPricingLookup creates a pricing lookup from custom pricing config.
 func NewPricingLookup(custom map[string]config.CustomPricing) *PricingLookup {
-	p := &PricingLookup{pricing: defaultPricing()}
+	p := &PricingLookup{pricing: defaultPricing(), custom: custom}
 	for model, cp := range custom {
 		p.pricing[model] = modelPricing{
 			inputPerMTok:  cp.InputPerMTok,
@@ -875,12 +876,18 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		}
 	}
 
-	if p.enabled && p.tracker != nil && p.onlyResponsePrices(rc) {
-		p.warnNotCountedNodeWide(rc)
+	// The org's own counters record a cost only the response states, since the
+	// org chose the provider. The node-wide tracker does not: one org's
+	// provider could state a cost that uses up a budget every org shares.
+	nodeWide := p.enabled && p.tracker != nil
+	if nodeWide && rc.Metadata["cost_fallback"] == "response" {
+		if _, nodeWide = p.operatorCost(rc); !nodeWide {
+			p.warnNotCountedNodeWide(rc)
+		}
 	}
 
 	// Global budget tracking.
-	if p.enabled && p.tracker != nil && !p.onlyResponsePrices(rc) {
+	if nodeWide {
 		if cost > 0 {
 			id := extractIdentity(rc)
 
@@ -1127,7 +1134,12 @@ func (p *Plugin) calculateCost(rc *models.RequestContext) float64 {
 
 	// Try reading from metadata first (if cost plugin already ran).
 	costStr, hasCost := rc.Metadata["cost"]
-	if costStr != "" && (rc.Metadata["cost_fallback"] != "response" || p.onlyResponsePrices(rc)) {
+	if rc.Metadata["cost_fallback"] == "response" {
+		if cost, ok := p.operatorCost(rc); ok {
+			return cost
+		}
+	}
+	if costStr != "" {
 		if cost, err := strconv.ParseFloat(costStr, 64); err == nil {
 			return cost
 		}
@@ -1176,21 +1188,33 @@ func (p *Plugin) calculateCost(rc *models.RequestContext) float64 {
 	return cost
 }
 
-// onlyResponsePrices reports whether rc's cost is known only from its
-// response (cost_fallback "response"): the operator's table has no price for
-// its model, which would be used first. The org's own counters record such a
-// cost, since the org chose the provider. The node-wide tracker does not: one
-// org's provider could state a cost that uses up a budget every org shares.
-func (p *Plugin) onlyResponsePrices(rc *models.RequestContext) bool {
-	if rc.Metadata["cost_fallback"] != "response" {
-		return false
+// operatorCost prices rc, whose cost only its response states (cost_fallback
+// "response"), at the operator's own price for the model that served it: a
+// cost_tracking.custom_pricing entry, never a built-in one. It is false when
+// the operator set none.
+func (p *Plugin) operatorCost(rc *models.RequestContext) (float64, bool) {
+	usage := rc.WithheldUsage // of an answer a post-stage check withheld
+	if rc.Response != nil {
+		usage = rc.Response.Usage
 	}
-	if p.pricing == nil {
-		return true
+	if p.pricing == nil || usage == nil {
+		return 0, false
 	}
-	_, resolved := p.pricing.pricing[rc.ResolvedModel]
-	_, asked := p.pricing.pricing[rc.Model]
-	return !resolved && !asked
+	for _, model := range []string{rc.ResolvedModel, sentModel(rc), rc.FallbackModel} {
+		if _, ok := p.pricing.custom[model]; ok {
+			return p.pricing.calculateCost(model, usage.PromptTokens, usage.CompletionTokens)
+		}
+	}
+	return 0, false
+}
+
+// sentModel is the model rc was served by, as the gateway named it: the
+// fallback that answered, else the model asked for or routed to.
+func sentModel(rc *models.RequestContext) string {
+	if fallback := rc.Metadata["fallback_model"]; fallback != "" {
+		return fallback
+	}
+	return rc.SpendModel()
 }
 
 // isFreeCatalogueTokenRequest reports whether rc was priced as a stated-free
@@ -1245,7 +1269,7 @@ func (p *Plugin) warnUnpriced(rc *models.RequestContext, model string) {
 		rc.Metadata["org_budget_warning"] = "true"
 	}
 	p.unpricedAlertCount.Add(1)
-	if !p.firstUnpricedWarning(model) {
+	if !p.unpricedWarned.first(model) {
 		return
 	}
 	slog.Warn("budget: no pricing for model; its requests are not counted against any budget",
@@ -1259,27 +1283,31 @@ func (p *Plugin) warnUnpriced(rc *models.RequestContext, model string) {
 	)
 }
 
-// firstUnpricedWarning reports whether key was not warned about yet, and
-// marks it warned about. It is false for every key past maxUnpricedWarnings.
-func (p *Plugin) firstUnpricedWarning(key string) bool {
-	if p.unpricedWarnedCount.Load() >= maxUnpricedWarnings {
+// warnOnce is a set of the models one warning has named.
+type warnOnce struct {
+	seen  sync.Map
+	count atomic.Int32
+}
+
+// first reports whether model is new to the set, and adds it. It is false for
+// every model past maxUnpricedWarnings.
+func (w *warnOnce) first(model string) bool {
+	if w.count.Load() >= maxUnpricedWarnings {
 		return false
 	}
-	if _, seen := p.unpricedWarned.LoadOrStore(key, struct{}{}); seen {
+	if _, seen := w.seen.LoadOrStore(model, struct{}{}); seen {
 		return false
 	}
-	p.unpricedWarnedCount.Add(1)
+	w.count.Add(1)
 	return true
 }
 
 // warnNotCountedNodeWide logs, once per model, that the node-wide budgets do
-// not count a cost known only from its response (onlyResponsePrices).
+// not count a cost only the response states. It names the model sent, since
+// the provider chooses the name in its response.
 func (p *Plugin) warnNotCountedNodeWide(rc *models.RequestContext) {
-	model := rc.ResolvedModel
-	if model == "" {
-		model = rc.Model
-	}
-	if !p.firstUnpricedWarning("response\x00" + model) { // apart from warnUnpriced's, which says something else
+	model := sentModel(rc)
+	if !p.notCountedWarned.first(model) {
 		return
 	}
 	slog.Warn("budget: a model's cost is known only from the provider's response; its requests are not counted against the node-wide budgets",

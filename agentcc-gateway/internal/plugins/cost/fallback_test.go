@@ -300,6 +300,37 @@ func TestStatedCostStaysMarkedAfterALaterAttempt(t *testing.T) {
 	}
 }
 
+// When a managed attempt was billed, the logged cost is its amount alone, so
+// the request is not marked as priced by a fallback.
+func TestManagedTotalIsNotMarkedAsAFallbacks(t *testing.T) {
+	for _, model := range []string{"nobody-lists-this", "new-model"} { // from the response, from the second list
+		rc := answeredRC(t, "acme", model, `{"prompt_tokens":1000,"completion_tokens":100,"cost":0.5}`)
+		addAttempt(rc, models.Attempt{Provider: "openai", Model: "gpt-4o", CredentialType: models.CredentialManaged, Kind: models.AttemptPrimary, Outcome: models.OutcomeError, PromptTokens: 1_000_000})
+		addAttempt(rc, models.Attempt{Provider: "acme", CredentialType: models.CredentialBYOK, Kind: models.AttemptModelFallback, Outcome: models.OutcomeSuccess})
+		fallbackPlugin(nil, nil).ProcessResponse(context.Background(), rc)
+		if rc.Metadata["cost"] != "2.500000" || rc.Metadata[MetadataFallback] != "" {
+			t.Errorf("%s: metadata = %v, want 2.500000 and no cost_fallback", model, rc.Metadata)
+		}
+	}
+}
+
+// A free model that failed does not make the model that served free: each is
+// priced on its own. A retry of the free model itself stays free.
+func TestAFailedFreeModelDoesNotMakeItsFallbackFree(t *testing.T) {
+	for _, kind := range []models.AttemptKind{models.AttemptModelFallback, models.AttemptRequestFallback, models.AttemptAutoFallback, models.AttemptRetry} {
+		rc := answeredRC(t, "ollama", "nobody-lists-this", `{"prompt_tokens":1000,"completion_tokens":100,"cost":5}`)
+		rc.Model, rc.ResolvedModel = "ollama/llama3", "nobody-lists-this"
+		addAttempt(rc, models.Attempt{Provider: "ollama", Model: "ollama/llama3", CredentialType: models.CredentialBYOK, Kind: models.AttemptPrimary, Outcome: models.OutcomeError})
+		addAttempt(rc, models.Attempt{Provider: "ollama", Model: "nobody-lists-this", CredentialType: models.CredentialBYOK, Kind: kind, Outcome: models.OutcomeSuccess})
+		fallbackPlugin(nil, nil).ProcessResponse(context.Background(), rc)
+		if kind == models.AttemptRetry {
+			checkPriced(t, rc, "", "catalogue", "")
+		} else {
+			checkPriced(t, rc, "5.000000", "provider_reported", FallbackResponse)
+		}
+	}
+}
+
 func TestResponseCostTakesTheAliasFactor(t *testing.T) {
 	rc := answeredRC(t, "acme", "nobody-lists-this", `{"prompt_tokens":1000,"completion_tokens":100,"cost":0.5}`)
 	rc.Metadata["model_alias"] = "half-price"

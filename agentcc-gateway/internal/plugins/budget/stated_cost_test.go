@@ -15,19 +15,25 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-// statedCostGateway is a node-wide budget of $900 and a budget of $900 for
-// org-1, over the operator's own prices. call sends one org's own-key request
-// for a model no price list has, answered with 1,000 tokens in and the cost
-// stated, and returns the refusal, if any.
-func statedCostGateway(prices map[string]config.CustomPricing) (tracker *budgetpkg.Tracker, call func(t *testing.T, org string, cost float64) error) {
+// statedCostPlugins are a node-wide budget of $900 and a budget of $900 for
+// org-1, over the operator's own prices, and the cost plugin, which takes the
+// cost any provider states.
+func statedCostPlugins(prices map[string]config.CustomPricing) (*budgetpkg.Tracker, *Plugin, *costplugin.Plugin) {
 	hard := true
-	tracker = budgetpkg.NewTracker(config.BudgetsConfig{Enabled: true, DefaultPeriod: "total",
+	tracker := budgetpkg.NewTracker(config.BudgetsConfig{Enabled: true, DefaultPeriod: "total",
 		Org: &config.BudgetLevelConfig{Limit: 900, Hard: &hard}})
 	store := testTenantStore("org-1", &tenant.BudgetsConfig{Enabled: true, DefaultPeriod: "total", OrgLimit: 900, HardLimit: true})
-	budget := New(tracker, NewPricingLookup(prices), true, store)
 	db := modeldb.New(modeldb.BundledModels, nil)
 	cost := costplugin.New(true, func() *modeldb.ModelDB { return db }, nil, nil)
 	cost.SetStatedCostProviders(func(*models.RequestContext) bool { return true })
+	return tracker, New(tracker, NewPricingLookup(prices), true, store), cost
+}
+
+// statedCostGateway's call sends one org's own-key request for a model no
+// price list has, answered with 1,000 tokens in and the cost stated, and
+// returns the refusal, if any.
+func statedCostGateway(prices map[string]config.CustomPricing) (tracker *budgetpkg.Tracker, call func(t *testing.T, org string, cost float64) error) {
+	tracker, budget, cost := statedCostPlugins(prices)
 	return tracker, func(t *testing.T, org string, stated float64) error {
 		t.Helper()
 		rc := makeRC("nobody-lists-this", "acme", map[string]string{tenant.MetadataKeyOrgID: org})
@@ -142,5 +148,117 @@ func TestNodeBudgetWarnsOnceOfAStatedCost(t *testing.T) {
 		if got := strings.Count(log.String(), "budget_cost_only_from_response"); got != tc.want {
 			t.Errorf("operator price %t: warned %d times, want %d", tc.prices != nil, got, tc.want)
 		}
+	}
+}
+
+// Both budgets are charged for the model that served, on the usage it had,
+// and only an entry the operator wrote is the operator's price. Each response
+// states $5 for 1,000 tokens in.
+func TestStatedCostIsJudgedOnWhatServed(t *testing.T) {
+	const unlisted = "nobody-lists-this"
+	fellBack := func(rc *models.RequestContext) { // gpt-4o, asked for, failed
+		rc.Metadata["fallback_model"] = rc.Model
+		rc.Model = "gpt-4o"
+		rc.AddAttempt(models.Attempt{Model: rc.Model, Provider: "openai", CredentialType: models.CredentialBYOK, Kind: models.AttemptPrimary, Outcome: models.OutcomeError})
+		rc.AddAttempt(models.Attempt{Model: unlisted, Provider: "acme", CredentialType: models.CredentialBYOK, Kind: models.AttemptRequestFallback, Outcome: models.OutcomeSuccess})
+	}
+	withheld := func(rc *models.RequestContext) { rc.WithheldUsage, rc.Response = rc.Response.Usage, nil }
+	perThousand := func(model string, usd float64) map[string]config.CustomPricing {
+		return map[string]config.CustomPricing{model: {InputPerMTok: 1000 * usd}}
+	}
+	for _, tc := range []struct {
+		name, model   string
+		prices        map[string]config.CustomPricing
+		change        func(*models.RequestContext)
+		org, nodeWide float64
+	}{
+		{"the operator prices the model that failed", unlisted, perThousand("gpt-4o", 2), fellBack, 5, 0},
+		{"the operator prices the model that served after it", unlisted, perThousand(unlisted, 1), fellBack, 1, 1},
+		{"a routing override sent another model", unlisted, perThousand("asked-for", 2), func(rc *models.RequestContext) { rc.Model, rc.RoutedModel = "asked-for", rc.Model }, 5, 0},
+		{"a withheld answer, with an operator price", unlisted, perThousand(unlisted, 1), withheld, 1, 1},
+		{"a withheld answer, with none", unlisted, nil, withheld, 5, 0},
+		{"a built-in price is not the operator's", "claude-3-opus", nil, nil, 5, 0},
+		{"the operator's entry replaces a built-in price", "claude-3-opus", perThousand("claude-3-opus", 1), nil, 1, 1},
+		{"an operator price of 0", unlisted, perThousand(unlisted, 0), nil, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log := captureSlog(t)
+			tracker, budget, cost := statedCostPlugins(tc.prices)
+			rc := makeRC(tc.model, "acme", map[string]string{tenant.MetadataKeyOrgID: "org-1"})
+			var usage models.Usage
+			if err := json.Unmarshal([]byte(`{"prompt_tokens":1000,"completion_tokens":0,"cost":5}`), &usage); err != nil {
+				t.Fatal(err)
+			}
+			rc.Response = &models.ChatCompletionResponse{Usage: &usage}
+			if tc.change != nil {
+				tc.change(rc)
+			}
+			cost.ProcessResponse(context.Background(), rc)
+			if rc.Metadata["cost"] != "5.000000" || rc.Metadata["cost_fallback"] != costplugin.FallbackResponse {
+				t.Fatalf("metadata = %v, want $5 from the response", rc.Metadata)
+			}
+			budget.ProcessResponse(context.Background(), rc)
+			org, _ := budget.getCounterSpend(budget.getOrgHierarchy("org-1").getOrCreateCounter("org", ""), "total", budget.clock())
+			nodeWide, _ := tracker.GetSpend("org", "")
+			if org != tc.org || nodeWide != tc.nodeWide {
+				t.Errorf("org is charged %v and the node-wide budget %v, want %v and %v", org, nodeWide, tc.org, tc.nodeWide)
+			}
+			warned := strings.Contains(log.String(), "budget_cost_only_from_response")
+			if want := tc.org == 5; warned != want {
+				t.Errorf("warned %t, want %t: %s", warned, want, log)
+			}
+			if warned && !strings.Contains(log.String(), "model="+tc.model+" ") {
+				t.Errorf("the warning does not name %s: %s", tc.model, log)
+			}
+		})
+	}
+}
+
+// A managed attempt that failed is the whole logged cost, so the node-wide
+// budget counts it, and an own-key attempt's stated cost after it changes
+// nothing, with or without an operator price.
+func TestManagedSpendCountsNodeWideBesideAStatedCost(t *testing.T) {
+	for _, prices := range []map[string]config.CustomPricing{nil, {"nobody-lists-this": {InputPerMTok: 1000}}} {
+		tracker, budget, cost := statedCostPlugins(prices)
+		rc := makeRC("gpt-4o", "acme", map[string]string{tenant.MetadataKeyOrgID: "org-1", "fallback_model": "nobody-lists-this"})
+		rc.AddAttempt(models.Attempt{Model: "gpt-4o", Provider: "openai", CredentialType: models.CredentialManaged, Kind: models.AttemptPrimary, Outcome: models.OutcomeError, PromptTokens: 1_000_000})
+		rc.AddAttempt(models.Attempt{Model: "nobody-lists-this", Provider: "acme", CredentialType: models.CredentialBYOK, Kind: models.AttemptModelFallback, Outcome: models.OutcomeSuccess})
+		var usage models.Usage
+		if err := json.Unmarshal([]byte(`{"prompt_tokens":1000,"completion_tokens":0,"cost":5}`), &usage); err != nil {
+			t.Fatal(err)
+		}
+		rc.Response = &models.ChatCompletionResponse{Usage: &usage}
+		cost.ProcessResponse(context.Background(), rc)
+		budget.ProcessResponse(context.Background(), rc)
+		org, _ := budget.getCounterSpend(budget.getOrgHierarchy("org-1").getOrCreateCounter("org", ""), "total", budget.clock())
+		nodeWide, _ := tracker.GetSpend("org", "")
+		if org != 2.5 || nodeWide != 2.5 {
+			t.Errorf("operator price %t: org is charged %v and the node-wide budget %v, want 2.5 for both: %v", prices != nil, org, nodeWide, rc.Metadata)
+		}
+	}
+}
+
+// Many model names in one warning leave the other its own room.
+func TestBudgetWarningsHaveTheirOwnLimits(t *testing.T) {
+	log := captureSlog(t)
+	p := New(testTracker(), NewPricingLookup(nil), true, nil)
+	stated := func(model string) {
+		rc := makeRC(model, "acme", map[string]string{"cost": "0.500000", "cost_fallback": "response"})
+		p.ProcessResponse(context.Background(), rc)
+	}
+	unpriced := func(model string) {
+		rc := rcWithUsage(model, 1, 1)
+		rc.Metadata["cost_source"] = "unpriced"
+		p.ProcessResponse(context.Background(), rc)
+	}
+	for i := range maxUnpricedWarnings + 1 {
+		stated(fmt.Sprintf("stated-%d", i))
+	}
+	unpriced("no-price")
+	if got := strings.Count(log.String(), "budget_cost_only_from_response"); got != maxUnpricedWarnings {
+		t.Errorf("%d warnings of a stated cost, want %d", got, maxUnpricedWarnings)
+	}
+	if got := strings.Count(log.String(), "budget_cost_source_unpriced"); got != 1 {
+		t.Errorf("%d warnings of no price after them, want 1", got)
 	}
 }

@@ -416,6 +416,9 @@ func (p *Plugin) isStatedFree(rc *models.RequestContext, a *models.Attempt, orgP
 	if db.StatedFree(a.Model, a.Provider, table) {
 		return true
 	}
+	if movesDownModelChain(a.Kind) {
+		return false // rc.Model is a model that failed, not the one that served
+	}
 	if rc.ResolvedModel != "" && rc.Model != "" && rc.Model != a.Model && db.StatedFree(rc.Model, a.Provider, table) {
 		return true
 	}

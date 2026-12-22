@@ -10,9 +10,11 @@ import (
 	"sync"
 	"testing"
 
+	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	budgetplugin "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	costplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cost"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/testhttp"
@@ -151,6 +153,98 @@ func TestChatModelFallbackRecordsTheInstanceThatAnswered(t *testing.T) {
 			}
 			if m := observer.meta[last]; m["provider"] != "openrouter" || m["cost"] != "0.000420" || m["cost_source"] != costplugin.CostSourceProviderReported {
 				t.Fatalf("metadata = %v, want openrouter's reported 0.000420", m)
+			}
+		})
+	}
+}
+
+// orgOf puts every request in one org, as the auth plugin does by its key.
+type orgOf string
+
+func (orgOf) Name() string  { return "org_of" }
+func (orgOf) Priority() int { return 21 }
+func (o orgOf) ProcessRequest(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	rc.Metadata[tenant.MetadataKeyOrgID] = string(o)
+	return pipeline.ResultContinue()
+}
+func (orgOf) ProcessResponse(context.Context, *models.RequestContext) pipeline.PluginResult {
+	return pipeline.ResultContinue()
+}
+
+// Through the chat handlers and the budget plugin: gpt-4o, which the operator
+// prices, fails, and the caller's models[] falls back to an own-key model no
+// list has, which states $5. The org is charged that $5, not gpt-4o's price,
+// and the node-wide budget nothing.
+func TestStatedCostOfAModelFallbackSpendsTheOrgsBudget(t *testing.T) {
+	const unlisted = "nobody-lists-this"
+	failing := testhttp.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = io.WriteString(w, `{"error":{"message":"down","type":"server_error"}}`)
+	}))
+	t.Cleanup(failing.Close)
+	answering := testhttp.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		const usage = `{"prompt_tokens":1000,"completion_tokens":0,"total_tokens":1000,"cost":5}`
+		if strings.Contains(string(body), `"stream":true`) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprintf(w, "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":%q,\"choices\":[],\"usage\":%s}\n\ndata: [DONE]\n\n", unlisted, unlisted, usage)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"id":"c1","object":"chat.completion","created":1,"model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":%s}`, unlisted, usage)
+	}))
+	t.Cleanup(answering.Close)
+
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%v", stream), func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			cfg.Auth.Enabled = true
+			cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "stated", Key: "sk-agentcc-stated", Owner: "test-org", KeyType: "internal"}}
+			cfg.Providers["primary"] = config.ProviderConfig{APIFormat: "openai", BaseURL: "http://primary.internal", APIKey: "fake", Models: []string{"gpt-4o"}, DialContext: failing.DialContext}
+			cfg.Providers["acme"] = config.ProviderConfig{APIFormat: "openai", BaseURL: "http://acme.internal", APIKey: "fake", Models: []string{unlisted}, DialContext: answering.DialContext}
+			cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 1, OnStatusCodes: []int{http.StatusBadGateway}}
+			registry, err := providers.NewRegistry(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tracker := budgetpkg.NewTracker(config.BudgetsConfig{Enabled: true, DefaultPeriod: "total", Org: &config.BudgetLevelConfig{Limit: 900}})
+			orgs := tenant.NewStore()
+			orgs.Set("org-1", &tenant.OrgConfig{Budgets: &tenant.BudgetsConfig{Enabled: true, DefaultPeriod: "total", OrgLimit: 4, HardLimit: true}})
+			budget := budgetplugin.New(tracker, budgetplugin.NewPricingLookup(map[string]config.CustomPricing{"gpt-4o": {InputPerMTok: 2.5}}), true, orgs)
+			db := testModelDBPtr()
+			observer := &servedByObserver{}
+			cost := costplugin.New(true, db.Load, nil, nil)
+			srv := New(cfg, "", registry, pipeline.NewEngine(orgOf("org-1"), budget, cost, observer), nil, nil, nil, nil, db, nil, nil)
+			cost.SetPriceTables(srv.PriceTableName)
+			cost.SetReportedCostVendors(srv.ReportedCostVendor)
+			cost.SetStatedCostProviders(srv.AcceptsStatedCost)
+			srv.handlers.failover.Store(routing.NewFailover(cfg.Routing.Failover, registry.Router(), nil, nil))
+			srv.ready.Store(true)
+
+			post := func() *httptest.ResponseRecorder {
+				body := fmt.Sprintf(`{"model":"gpt-4o","models":["gpt-4o",%q],"messages":[{"role":"user","content":"hi"}],"stream":%v}`, unlisted, stream)
+				req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+				req.Header.Set("Authorization", "Bearer sk-agentcc-stated")
+				req.Header.Set("Content-Type", "application/json")
+				w := httptest.NewRecorder()
+				srv.httpServer.Handler.ServeHTTP(w, req)
+				return w
+			}
+			if w := post(); w.Code != http.StatusOK {
+				t.Fatalf("status %d: %s", w.Code, w.Body.String())
+			}
+			observer.mu.Lock()
+			meta := observer.meta[len(observer.meta)-1]
+			observer.mu.Unlock()
+			if meta["provider"] != "acme" || meta["cost"] != "5.000000" {
+				t.Fatalf("metadata = %v, want acme's stated 5.000000", meta)
+			}
+			if got, _ := tracker.GetSpend("org", ""); got != 0 {
+				t.Errorf("node-wide spend = %v, want 0", got)
+			}
+			if w := post(); w.Code == http.StatusOK || !strings.Contains(w.Body.String(), "budget") {
+				t.Errorf("a second request over the org's $4 budget: status %d: %s", w.Code, w.Body.String())
 			}
 		})
 	}

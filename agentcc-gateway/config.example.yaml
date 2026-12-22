@@ -784,10 +784,12 @@ routing:
 # catalogue (the model database), or unpriced (no price known).
 # cost_fallback is set when the model database had no price for the model:
 # "catalogue" (priced from model_database.fallback_catalogue_url) or
-# "response" (the usage.cost of a provider other than those three). A
-# "response" cost counts against the org's own budgets, never the node-wide
-# budgets: section; cost_tracking.custom_pricing for the model replaces it in
-# both.
+# "response" (the usage.cost of a provider other than those three). It is not
+# set when a managed attempt was billed: cost is then that amount alone.
+# A "response" cost counts against the org's own budgets, never the node-wide
+# budgets: section. An entry in cost_tracking.custom_pricing for the model that
+# served the request (after a fallback, the fallback model) replaces it in
+# both; the gateway's built-in prices do not.
 # A provider_reported row also carries cost_reported_unit
 # (openrouter_credits | usd | usd_ticks), cost_catalogue (what the catalogue
 # would have charged), cost_is_byok ("true" on an OpenRouter BYOK call) and
