@@ -2,7 +2,7 @@
 
 import pytest
 
-from simulate.exceptions import EvalConfigError
+from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
 from simulate.temporal.activities.xl import assert_recording_slot_available
 
 
