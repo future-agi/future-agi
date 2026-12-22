@@ -129,9 +129,7 @@ class _BaseRagasSynthesizer(BaseSynthesizer):
             f"[Passage {idx + 1}]\n{text}" for idx, text in enumerate(contexts)
         )
         parts.append(f"Reference passages:\n{formatted_contexts}")
-        parts.append(
-            "Return a single JSON object with keys 'input' and 'expected'."
-        )
+        parts.append("Return a single JSON object with keys 'input' and 'expected'.")
         return "\n\n".join(parts)
 
     def _generate_row(
@@ -179,9 +177,7 @@ class SingleHopSpecific(_BaseRagasSynthesizer):
                 f"Synthesizer '{self.source_type}' requires an llm_client"
             )
         graph = _resolve_knowledge_graph(config)
-        require_entities = bool(
-            config.source_config.get("require_entities", False)
-        )
+        require_entities = bool(config.source_config.get("require_entities", False))
         samples: list[SingleHopSample] = graph.extract_single_hop_samples(
             max_samples=config.count,
             require_entities=require_entities,
