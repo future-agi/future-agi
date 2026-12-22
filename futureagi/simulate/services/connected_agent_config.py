@@ -51,12 +51,211 @@ def is_http_url(url: Any) -> bool:
     return _text(url).lower().startswith(("http://", "https://"))
 
 
-def is_chat_endpoint(provider: Any, agent_type: Any, url: Any) -> bool:
+def is_websocket_url(url: Any) -> bool:
+    return _text(url).lower().startswith(("ws://", "wss://"))
+
+
+# How a connected chat agent is talked to. `http` is the default and stores nothing extra, so
+# an existing HTTP agent's config, and the digest made from it, stay the same.
+CHAT_TRANSPORTS = ("http", "sse", "websocket", "process")
+# The connection settings a chat endpoint's config may hold beside its url and model.
+CHAT_TRANSPORT_FIELDS = (
+    "transport",
+    "mode",
+    "request_template",
+    "response_path",
+    "sse",
+    "frames",
+    "session_path",
+    "end_marker",
+    "command",
+)
+PROCESS_NEEDS_CODE = (
+    "A process agent runs from its uploaded code in our sandbox. Upload the agent's "
+    "folder or connect its GitHub repository instead."
+)
+_STREAM_MODES = ("delta", "cumulative", "final")
+_MAX_TEMPLATE_CHARS = 16_384
+
+
+class ChatTransportError(ValueError):
+    def __init__(self, field: str, message: str):
+        super().__init__(message)
+        self.field = field
+
+
+def chat_transport_of(config: Any) -> str:
+    """The transport a chat endpoint's config names; HTTP when it names none."""
+    value = config.get("transport") if isinstance(config, Mapping) else config
+    value = _text(value).lower().replace("-", "_") or "http"
+    return {"ws": "websocket", "wss": "websocket", "https": "http"}.get(value, value)
+
+
+def is_chat_url(url: Any, transport: Any = "http") -> bool:
+    """Whether `url` fits `transport`: http(s) for HTTP and SSE, ws(s) for WebSocket. A
+    process agent has no URL."""
+    transport = chat_transport_of(transport)
+    if transport == "websocket":
+        return is_websocket_url(url)
+    if transport in ("http", "sse"):
+        return is_http_url(url)
+    return False
+
+
+def is_chat_endpoint(
+    provider: Any, agent_type: Any, url: Any, transport: Any = "http"
+) -> bool:
     return (
         _text(provider).lower() == "others"
         and _text(agent_type).lower() == "text"
-        and is_http_url(url)
+        and is_chat_url(url, transport)
     )
+
+
+def _match_rule(value: Any, field: str) -> dict[str, Any]:
+    if not isinstance(value, Mapping) or not _text(value.get("path")):
+        raise ChatTransportError(field, "needs a path and the values that match it")
+    values = value.get("values")
+    if not isinstance(values, list) or not values or len(values) > 32:
+        raise ChatTransportError(field, "needs one to 32 values to match")
+    if any(
+        item is not None and type(item) not in (str, int, float, bool)
+        for item in values
+    ):
+        raise ChatTransportError(
+            field, "values must be plain strings, numbers or booleans"
+        )
+    return {"path": _text(value["path"]), "values": list(values)}
+
+
+def _stream_rules(value: Any, field: str) -> dict[str, Any]:
+    """A stream's completion, optional failure and text rules (ALK `HTTPStreamSpec`)."""
+    if not isinstance(value, Mapping):
+        raise ChatTransportError(field, "must describe completion and text rules")
+    rules: dict[str, Any] = {
+        "completion": _match_rule(value.get("completion"), f"{field}.completion")
+    }
+    if value.get("failure") is not None:
+        rules["failure"] = _match_rule(value["failure"], f"{field}.failure")
+    texts = value.get("text")
+    if not isinstance(texts, list) or not 1 <= len(texts) <= 3:
+        raise ChatTransportError(f"{field}.text", "needs one to three text rules")
+    rules["text"] = []
+    for index, rule in enumerate(texts):
+        where = f"{field}.text.{index}"
+        if not isinstance(rule, Mapping) or rule.get("mode") not in _STREAM_MODES:
+            raise ChatTransportError(where, "mode must be delta, cumulative or final")
+        if not _text(rule.get("path")):
+            raise ChatTransportError(where, "needs the path of the reply text")
+        parsed = {"mode": rule["mode"], "path": _text(rule["path"])}
+        if rule.get("when") is not None:
+            parsed["when"] = _match_rule(rule["when"], f"{where}.when")
+        rules["text"].append(parsed)
+    if len({rule["mode"] for rule in rules["text"]}) != len(rules["text"]):
+        raise ChatTransportError(f"{field}.text", "each text mode can appear once")
+    return rules
+
+
+def _template(value: Any, field: str) -> Any:
+    import json
+
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped.startswith(("{", "[")):
+            try:
+                value = json.loads(stripped)
+            except ValueError as exc:
+                raise ChatTransportError(field, "is not valid JSON") from exc
+    if len(json.dumps(value, default=str)) > _MAX_TEMPLATE_CHARS:
+        raise ChatTransportError(field, "is too long")
+    return value
+
+
+def chat_transport_config(raw: Any) -> dict[str, Any]:
+    """The checked connection settings of a chat endpoint, as its config stores them.
+
+    Plain HTTP with no mapping stores nothing. SSE needs a request template and its stream
+    rules. A WebSocket in its own format needs a request template and either frame rules or a
+    reply path. A process needs its start command; it runs in persistent mode."""
+    if raw in (None, "", {}):
+        return {}
+    if not isinstance(raw, Mapping):
+        raise ChatTransportError("chat_transport", "must be an object")
+    transport = chat_transport_of(raw)
+    if transport not in CHAT_TRANSPORTS:
+        raise ChatTransportError(
+            "transport", "must be one of http, sse, websocket or process"
+        )
+    config: dict[str, Any] = {} if transport == "http" else {"transport": transport}
+    template = raw.get("request_template")
+    if template not in (None, ""):
+        config["request_template"] = _template(template, "request_template")
+    if _text(raw.get("response_path")):
+        config["response_path"] = _text(raw["response_path"])
+    if transport == "sse":
+        if "request_template" not in config:
+            raise ChatTransportError(
+                "request_template", "an SSE agent needs the request body it takes"
+            )
+        config["sse"] = _stream_rules(raw.get("sse") or raw.get("frames"), "sse")
+    elif transport == "websocket":
+        if raw.get("frames"):
+            config["frames"] = _stream_rules(raw["frames"], "frames")
+        if _text(raw.get("session_path")):
+            config["session_path"] = _text(raw["session_path"])
+        if ("frames" in config or "session_path" in config) and (
+            "request_template" not in config
+        ):
+            raise ChatTransportError(
+                "request_template",
+                "mapping the agent's frames needs its request format",
+            )
+        if "request_template" in config and not (
+            "frames" in config or "response_path" in config
+        ):
+            raise ChatTransportError(
+                "frames",
+                "say how the reply and its end are read from the agent's frames",
+            )
+    elif transport == "process":
+        command = raw.get("command")
+        if isinstance(command, str):
+            import shlex
+
+            try:
+                command = shlex.split(command)
+            except ValueError as exc:
+                raise ChatTransportError(
+                    "command", "is not a valid command line"
+                ) from exc
+        if (
+            not isinstance(command, list)
+            or not command
+            or not all(
+                isinstance(item, str) and item and "\x00" not in item
+                for item in command
+            )
+        ):
+            raise ChatTransportError(
+                "command", "needs the command that starts the agent"
+            )
+        mode = _text(raw.get("mode")) or "persistent"
+        if mode != "persistent":
+            raise ChatTransportError("mode", "a process agent runs in persistent mode")
+        config.update(command=command, mode=mode)
+        marker = str(raw.get("end_marker") or "")
+        if marker:
+            if "\n" in marker or "\r" in marker or marker != marker.strip():
+                raise ChatTransportError("end_marker", "must be one line")
+            config["end_marker"] = marker
+        if raw.get("frames"):
+            config["frames"] = _stream_rules(raw["frames"], "frames")
+    return config
+
+
+def chat_transport_fields(config: Mapping[str, Any]) -> dict[str, Any]:
+    """The connection settings stored in a chat endpoint's config, without the url and model."""
+    return {name: config[name] for name in CHAT_TRANSPORT_FIELDS if name in config}
 
 
 def version_label(version) -> str:

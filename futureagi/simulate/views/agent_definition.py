@@ -81,7 +81,7 @@ from simulate.services.agent_versions import (
     store_provider_document,
 )
 from simulate.services.configured_agent import ensure_configured_document
-from simulate.services.connected_agent_config import is_chat_endpoint
+from simulate.services.connected_agent_config import chat_transport_of, is_chat_endpoint
 from simulate.services.harness_agent_changes import poll_interval_seconds
 from simulate.services.harness_agent_versions import (
     configured_prompt,
@@ -275,6 +275,7 @@ def _connected_kind(validated) -> str | None:
         validated.get("provider"),
         validated.get("agent_type"),
         validated.get("websocket_url"),
+        chat_transport_of(validated.get("chat_transport") or {}),
     ):
         return "http"
     return None
@@ -412,6 +413,7 @@ def _connect_version(request, agent, validated, connector, creds_input, document
             prompt=description,
             livekit_url=_text(validated.get("livekit_url")),
             model=_text(validated.get("model")),
+            chat_transport=validated.get("chat_transport") or None,
         ),
         secret_values=_connect_secrets(connector, validated) or None,
         trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
@@ -622,6 +624,8 @@ class CreateAgentDefinitionView(APIView):
         """
         try:
             validated = request.validated_data
+            if validated.get("check_connection"):
+                return self._check_connection(validated)
             organization = (
                 getattr(request, "organization", None) or request.user.organization
             )
@@ -804,6 +808,30 @@ class CreateAgentDefinitionView(APIView):
             return self._gm.internal_server_error_response(
                 "Failed to create agent definition"
             )
+
+    def _check_connection(self, validated):
+        """Two turns against a chat endpoint before it is saved; nothing is stored."""
+        from simulate.services.chat_endpoint_check import check_chat_endpoint
+
+        chat_transport = validated.get("chat_transport") or {}
+        if _connected_kind(validated) != "http":
+            return self._gm.bad_request(
+                {"websocket_url": "Only a chat endpoint's connection can be checked"}
+            )
+        config = {
+            "url": _text(validated.get("websocket_url")),
+            **(
+                {"model": _text(validated["model"])}
+                if _text(validated.get("model"))
+                else {}
+            ),
+            **chat_transport,
+        }
+        result = check_chat_endpoint(config, api_key=_text(validated.get("api_key")))
+        return Response(
+            {"message": "Connection checked", "connection_check": result},
+            status=status.HTTP_200_OK,
+        )
 
     def _create_agent(
         self,
