@@ -398,7 +398,7 @@ class StartupWaitShellTests(StartupWaitCases, unittest.TestCase):
         script = fill(SHELL, "bin/install", SHELL_PIECES)
         return subprocess.run(
             ["bash", "-c", script], cwd=self.project, env=env,
-            text=True, capture_output=True, timeout=TIMEOUT,
+            text=True, capture_output=True, timeout=TIMEOUT, check=False,
         )
 
 
@@ -410,7 +410,7 @@ class StartupWaitPowerShellTests(StartupWaitCases, unittest.TestCase):
         env = {**env, "POWERSHELL_TELEMETRY_OPTOUT": "1"}
         return subprocess.run(
             ["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(script)],
-            cwd=self.project, env=env, text=True, capture_output=True, timeout=TIMEOUT,
+            cwd=self.project, env=env, text=True, capture_output=True, timeout=TIMEOUT, check=False,
         )
 
 
