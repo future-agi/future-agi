@@ -98,7 +98,11 @@ from model_hub.utils.utils import (
     remove_empty_text_from_messages,
 )
 from model_hub.utils.workspace_scope import request_organization
-from model_hub.views.run_prompt import TemplateRenderError, populate_placeholders
+from model_hub.views.run_prompt import (
+    LiteralSpeechMediaError,
+    TemplateRenderError,
+    populate_placeholders,
+)
 from model_hub.views.utils.disabled_code import (
     code_execution_disabled_message,
     code_refusal_applies,
@@ -1861,6 +1865,7 @@ class ConditionalColumnView(PlatformFeatureLimited, APIView):
                     col_id=column_id,
                     model_name=config.get("model"),
                     template_format=resolve_prompt_template_format(config),
+                    output_format=config.get("output_format"),
                 )
                 messages = remove_empty_text_from_messages(messages)
                 try:
@@ -1905,6 +1910,9 @@ class ConditionalColumnView(PlatformFeatureLimited, APIView):
 
         except TemplateRenderError:
             raise
+        except LiteralSpeechMediaError as e:
+            # The row's error, not an empty result.
+            return str(e), {"reason": str(e)}
         except Exception as e:
             traceback.print_exc()
             logger.error(f"Error processing branch: {str(e)}")
