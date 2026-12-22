@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from redis.exceptions import ConnectionError as RedisConnectionError
 from temporalio.client import WorkflowHistory
-from temporalio.exceptions import ActivityError
+from temporalio.exceptions import ActivityError, CancelledError
 from temporalio.testing import ActivityEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner
 
@@ -284,6 +284,59 @@ class TestTheCreationWorkflows:
             _run_workflow(kind, execute_activity, patched=False)
 
         assert execute_activity.await_count == 1
+
+
+def _cancelled_activity_error():
+    """What the workflow sees when its activity is cancelled between retries."""
+    error = ActivityError(
+        "activity cancelled",
+        scheduled_event_id=1,
+        started_event_id=2,
+        identity="worker",
+        activity_type="create_scenario_activity",
+        activity_id="1",
+        retry_state=None,
+    )
+    error.__cause__ = CancelledError("activity cancelled")
+    return error
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("kind", ["dataset", "script"])
+def test_a_cancelled_creation_ends_the_scenario_failed(kind, scenario):
+    """A cancel arrives as an ActivityError with a CancelledError cause.
+
+    The workflow catches it like any failed activity, runs the cleanup once, and
+    raises the cancel's error, so a cancelled creation is not left in progress.
+    """
+    scenario_id = str(scenario.id)
+    workflow_class, activity_name, workflow_input = KINDS[kind]
+    workflow_input = type(workflow_input)(
+        **{**workflow_input.__dict__, "scenario_id": scenario_id}
+    )
+    cancelled = _cancelled_activity_error()
+    cleanups = []
+
+    async def execute_activity(name, activity_input, **kwargs):
+        if name == activity_name:
+            raise cancelled
+        cleanups.append(activity_input.scenario_id)
+        await asyncio.to_thread(activities._fail_unfinished_scenario, scenario_id)
+
+    async def run():
+        with (
+            patch.object(workflows.workflow, "execute_activity", execute_activity),
+            patch.object(workflows.workflow, "patched", return_value=True),
+        ):
+            return await workflow_class().run(workflow_input)
+
+    with pytest.raises(ActivityError) as raised:
+        asyncio.run(run())
+
+    assert raised.value is cancelled
+    assert cleanups == [scenario_id]
+    scenario.refresh_from_db()
+    assert scenario.status == StatusType.FAILED.value
 
 
 @pytest.mark.parametrize(
