@@ -4003,13 +4003,11 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
             **caller_result,
             **dict(metadata.get("adaptation_result") or {}),
         }
-        if "run" in existing and "run_failure" in outcome:
-            # Never overwrite an already-recorded run with a late failure from a racing caller.
+        if "run" in existing or "run_failure" in existing:
+            # Never overwrite an already-recorded outcome from a racing caller.
             merged = existing
         else:
             merged = {**existing, **outcome}
-            if "run" in outcome:
-                merged.pop("run_failure", None)
         metadata["adaptation_result"] = merged
         payload["metadata"] = metadata
         locked.payload = payload

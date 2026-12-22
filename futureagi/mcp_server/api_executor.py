@@ -680,7 +680,12 @@ class DjangoAPIExecutor:
         ):
             from mcp_server.held_back import agent_read_marker
 
-            mark = agent_read_marker(context, tool.name, arguments)
+            try:
+                mark = agent_read_marker(context, tool.name, arguments)
+            except APIException as exc:
+                raise APIExecutionError(
+                    str(exc.detail), status_code=exc.status_code, data=exc.detail
+                ) from exc
             if mark is not None:
                 mark()
 

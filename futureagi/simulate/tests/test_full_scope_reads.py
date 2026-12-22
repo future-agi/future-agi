@@ -216,8 +216,16 @@ def test_exempt_tool_neither_marks_nor_returns_a_held_back_key(
 ):
     chosen = ensure_held_back(environment)
     result = executor.execute_sync(registry.get(name), {}, _context(user, workspace))
-    assert set(result) == {"reading_enabled"}
+    assert set(result) == {
+        "reading_enabled",
+        "github_app_configured",
+        "hosted_runner_ready",
+        "hosted_runner_blockers",
+    }
     assert type(result["reading_enabled"]) is bool
+    assert type(result["github_app_configured"]) is bool
+    assert type(result["hosted_runner_ready"]) is bool
+    assert isinstance(result["hosted_runner_blockers"], list)
     assert chosen.scenario_keys
     assert all(key not in json.dumps(result) for key in chosen.scenario_keys)
     assert _stamp(environment) is None
@@ -642,7 +650,9 @@ def test_relay_releases_the_upstream_even_if_its_response_is_never_iterated():
     from simulate.services import rl_sessions
 
     upstream = Mock(status_code=200, headers={"Content-Type": "text/event-stream"})
-    with patch.object(rl_sessions, "_upstream", return_value=upstream):
+    with patch.object(
+        rl_sessions, "_send_upstream", return_value=(upstream, b"", False)
+    ):
         response = rl_sessions.relay(
             SimpleNamespace(id=uuid4()), "GET", "retail/tools", b""
         )

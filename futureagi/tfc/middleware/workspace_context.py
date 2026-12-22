@@ -225,7 +225,12 @@ class WorkspaceContextMiddleware(MiddlewareMixin):
             except Exception as exc:  # noqa: BLE001 - withhold data on any closing failure
                 logger.error("mcp_key_closing_read_mark_failed: %s", type(exc).__name__)
                 return JsonResponse(
-                    {"detail": "Full-access read accounting is unavailable."},
+                    {
+                        "status": False,
+                        "type": "service_unavailable",
+                        "code": "read_accounting_unavailable",
+                        "detail": "Full-access read accounting is unavailable.",
+                    },
                     status=503,
                 )
             # No streaming body that could return held-back cases reaches here for the
