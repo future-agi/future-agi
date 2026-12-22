@@ -106,19 +106,30 @@ func TestRedact_Patterns_NoMatch(t *testing.T) {
 	}
 }
 
-func TestRedact_InvalidPattern_Skipped(t *testing.T) {
-	r := New(ModePatterns, []PatternConfig{
+// A pattern that does not compile must not leave the text it names in the
+// clear, whichever config it comes from.
+func TestRedact_InvalidPattern_RedactsEverything(t *testing.T) {
+	const text = "this is a secret"
+	patterns := []PatternConfig{
 		{Name: "bad", Pattern: `[invalid`},
 		{Name: "good", Pattern: `secret`},
-	})
-
-	if r.PatternCount() != 1 {
-		t.Fatalf("expected 1 valid pattern, got %d", r.PatternCount())
 	}
-
-	result := r.Redact("this is a secret")
-	if !strings.Contains(result, "[REDACTED:good]") {
-		t.Fatalf("expected good pattern to work, got %s", result)
+	for _, tc := range []struct {
+		name, mode, keyMode, want string
+	}{
+		{"patterns", ModePatterns, "", "[REDACTED]"},
+		{"none, key asks for patterns", ModeNone, ModePatterns, "[REDACTED]"},
+		{"none", ModeNone, "", text},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := New(tc.mode, patterns)
+			if got := r.RedactForMode(text, tc.keyMode); got != tc.want {
+				t.Fatalf("RedactForMode = %q, want %q", got, tc.want)
+			}
+			if tc.keyMode == "" && r.Redact(text) != tc.want {
+				t.Fatalf("Redact = %q, want %q", r.Redact(text), tc.want)
+			}
+		})
 	}
 }
 

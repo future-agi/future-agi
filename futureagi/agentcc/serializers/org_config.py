@@ -100,7 +100,9 @@ def mcp_server_id_error(mcp: object, *, stored_mcp: object = None) -> str | None
     return None
 
 
-def privacy_patterns_error(privacy: object) -> str | None:
+def privacy_patterns_error(
+    privacy: object, *, remedy: str = "Correct it or remove it."
+) -> str | None:
     """Return an error naming the first redaction pattern the gateway cannot run.
 
     Checked only while the patterns are in use, so redaction with a bad pattern
@@ -124,10 +126,11 @@ def privacy_patterns_error(privacy: object) -> str | None:
             if not isinstance(pattern, str):
                 continue
             if reason := redaction_pattern_error(pattern):
-                name = str(entry.get("name") or number)[:64]
+                name = entry.get("name")
+                label = f"'{str(name)[:64]}'" if name else f"number {number}"
                 return (
-                    f"Redaction pattern '{name}' cannot run on the gateway: "
-                    f"{reason}. Correct it or remove it."
+                    f"Redaction pattern {label} cannot run on the gateway: "
+                    f"{reason}. {remedy}"
                 )
     return None
 

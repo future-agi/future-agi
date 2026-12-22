@@ -14,8 +14,10 @@ instead: an unknown mode or malformed section, a pattern Python's ``re``
 cannot compile, one the gateway cannot (it then redacts everything too), and a
 POSIX class (``[[:alpha:]]``), which RE2 reads as a class and Python as a set
 of characters. The ``redactPatterns`` alias the
-admin API accepts counts as well. Each choice redacts more than the gateway,
-never less.
+admin API accepts counts as well. Each of these choices redacts at least what
+the gateway does. The exception is a pattern Python compiles, Go refuses and
+``redaction_pattern_error`` misses, such as large nested repeats: the gateway
+redacts everything for it and this only what matches.
 """
 
 import re

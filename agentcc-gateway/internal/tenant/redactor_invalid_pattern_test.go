@@ -50,6 +50,7 @@ func TestRedactionPatternSyntaxPinnedWithConsole(t *testing.T) {
 	for _, p := range []string{
 		`(?<!\d)\d{16}(?!\d)`, `(a)\1`, `(unclosed`, `[unclosed`, `a++`, `a{2}+`, `(?>a)`, `(?#note)a`,
 		`(?x)a`, `(a)?(?(1)b|c)`, `a\Z`, `\u0041`, `a{5000}`, `a{1,1001}`,
+		`\h*\d{16}`, `\Kfoo`, `[a\b]`, `a{2,1}`, `a**`, `a{2}{3}`, `*a`, `a|*b`, `(?i)*a`, `\C`, `a\E`, `\é`,
 	} {
 		if _, err := regexp.Compile(p); err == nil {
 			t.Errorf("%s: expected Go to refuse it", p)
@@ -58,6 +59,7 @@ func TestRedactionPatternSyntaxPinnedWithConsole(t *testing.T) {
 	for _, p := range []string{
 		`\d{3}-\d{2}-\d{4}`, `[\w.+-]+@[\w-]+\.[\w.-]+`, `(?i)secret`, `(?i:key)=\S+`, `(?s-i)a.b`,
 		`(?P<id>\d+)`, `(?<id>\d+)`, `\++1`, `[*+]+`, `\\Z`, `a{1000}`, `[{5000}]`, `\Q(?>a++\E`, `\p{L}+`,
+		`\x{2014}`, `\x{41}{2}`, `[\x{41}-\x{5A}]`, `\_`, `a+?b`, `^*a`, `a*(?i)*`, `a{,5}`, `a{01}*`, `(a|b)*`,
 	} {
 		if _, err := regexp.Compile(p); err != nil {
 			t.Errorf("%s: expected Go to compile it: %v", p, err)

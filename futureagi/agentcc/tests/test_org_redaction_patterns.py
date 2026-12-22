@@ -28,6 +28,18 @@ REFUSED = [
     r"\u0041",
     "a{5000}",
     "a{1,1001}",
+    r"\h*\d{16}",
+    r"\Kfoo",
+    r"[a\b]",
+    "a{2,1}",
+    "a**",
+    "a{2}{3}",
+    "*a",
+    "a|*b",
+    "(?i)*a",
+    r"\C",
+    r"a\E",
+    r"\é",
 ]
 ACCEPTED = [
     r"\d{3}-\d{2}-\d{4}",
@@ -44,6 +56,16 @@ ACCEPTED = [
     "[{5000}]",
     r"\Q(?>a++\E",
     r"\p{L}+",
+    r"\x{2014}",
+    r"\x{41}{2}",
+    r"[\x{41}-\x{5A}]",
+    r"\_",
+    "a+?b",
+    "^*a",
+    "a*(?i)*",
+    "a{,5}",
+    "a{01}*",
+    "(a|b)*",
 ]
 
 
@@ -84,12 +106,17 @@ def test_refused_pattern_is_named_and_redacts_all_in_siem(pattern):
     error = privacy_patterns_error(_privacy("secret", pattern))
     assert error is not None and "'p1'" in error
     # Stored before the check: SIEM export redacts everything, as the gateway.
-    assert siem_redactor.from_privacy(_privacy(pattern)).redacts("researcher")
+    assert siem_redactor.from_privacy(_privacy(pattern)) is siem_redactor.REDACT_ALL
 
 
 @pytest.mark.parametrize("pattern", ACCEPTED)
 def test_pattern_the_gateway_runs_is_accepted(pattern):
     assert privacy_patterns_error(_privacy(pattern)) is None
+
+
+def test_a_pattern_without_a_name_is_numbered():
+    privacy = {"enabled": True, "redact_patterns": [{"pattern": "a"}, {"pattern": "*"}]}
+    assert "Redaction pattern number 2 cannot run" in privacy_patterns_error(privacy)
 
 
 @pytest.mark.integration
@@ -137,12 +164,27 @@ def test_a_stored_bad_pattern_does_not_block_another_section(auth_client, user):
 
 @pytest.mark.integration
 @pytest.mark.api
+def test_a_stored_bad_pattern_is_named_when_privacy_is_edited(auth_client, user):
+    _store(user, _privacy(CARD))
+    response = auth_client.post(
+        UPDATE_CONFIG,
+        {"privacy": {"retention": {"request_log_days": 400}}},
+        format="json",
+    )
+    assert response.status_code == 400, response.json()
+    assert "Redaction pattern 'p0'" in str(response.json())
+    assert _active(user).version == 1
+
+
+@pytest.mark.integration
+@pytest.mark.api
 def test_turning_bad_patterns_back_on_is_refused(auth_client, user):
     _store(user, _privacy(CARD, mode="full"))
     response = auth_client.post(
         UPDATE_CONFIG, {"privacy": {"mode": "patterns"}}, format="json"
     )
     assert response.status_code == 400, response.json()
+    assert "Redaction pattern 'p0'" in str(response.json())
 
 
 @pytest.mark.integration
@@ -152,4 +194,6 @@ def test_rolling_back_to_a_bad_pattern_is_refused(auth_client, user):
     _store(user, {}, version=2)
     response = auth_client.post(f"{ORG_CONFIGS}{old.id}/activate/")
     assert response.status_code == 400, response.json()
+    assert "Redaction pattern 'p0'" in str(response.json())
+    assert "Activate another version" in str(response.json())
     assert _active(user).version == 2

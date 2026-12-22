@@ -673,7 +673,10 @@ class AgentccOrgConfigViewSet(
             reason = reason or guardrails_remediation_error(instance.guardrails or {})
             # Nor with a redaction pattern the gateway cannot run, which would
             # redact all logged content.
-            reason = reason or privacy_patterns_error(instance.privacy)
+            reason = reason or privacy_patterns_error(
+                instance.privacy,
+                remedy="Activate another version, or save a corrected pattern.",
+            )
             if reason:
                 return self._gm.bad_request(reason)
             # The key-policy rules a save applies: an older version can hold an

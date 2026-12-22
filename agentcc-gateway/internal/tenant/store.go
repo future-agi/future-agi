@@ -445,11 +445,8 @@ func (s *Store) Redactor(orgID string) *privacy.Redactor {
 		mode = privacy.ModePatterns
 	}
 	redactor := privacy.New(mode, patterns)
-	// A pattern that does not compile would leave what it names in the clear,
-	// so redact everything for this org until it is corrected (fail closed).
-	if mode == privacy.ModePatterns && redactor.PatternCount() < len(patterns) {
+	if redactor.Mode() != mode {
 		slog.Warn("privacy: an org redaction pattern does not compile, redacting all content", "org_id", orgID)
-		redactor = privacy.New(privacy.ModeFull, nil)
 	}
 	s.redactors[orgID] = redactor
 	return redactor
