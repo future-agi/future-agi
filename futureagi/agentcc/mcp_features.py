@@ -168,7 +168,9 @@ def server_visible(entry: object) -> bool:
         return False
     ref = entry.get("catalog_ref") or entry.get("catalogRef") or ""
     ref = ref if isinstance(ref, str) else ""
-    if ref and not enabled(CATALOG):
+    # On unless switched off, as the catalogue's own pages read it: apps added
+    # there must stay listed and possible to disconnect.
+    if ref and not feature_enabled(CATALOG):
         return False
     app_id = ref.split("/", 1)[0]
     return app_visible(app_id)
@@ -176,7 +178,7 @@ def server_visible(entry: object) -> bool:
 
 def hidden_server(org_id: object, server_id: str) -> bool:
     """Return True when ``server_id`` exists in ``org_id`` but is feature-gated off."""
-    if enabled(CATALOG) and enabled(UPSTREAM_OAUTH) and enabled(K2_APPS):
+    if feature_enabled(CATALOG) and enabled(UPSTREAM_OAUTH) and enabled(K2_APPS):
         return False
     from agentcc.services.mcp_upstream_oauth import server_entry
 

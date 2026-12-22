@@ -295,6 +295,33 @@ def test_shared_no_key_and_catalogue_servers_are_not_offered(
     assert [row["server_id"] for row in rows] == [SERVER_ID]
 
 
+@pytest.mark.parametrize("switch", [None, "false"])
+def test_a_connected_catalogue_app_is_listed_and_disconnects_unless_switched_off(
+    auth_client, organization, config, vendor, monkeypatch, switch
+):
+    monkeypatch.delenv("AGENTCC_MCP_CATALOG_ENABLED", raising=False)
+    _connect(auth_client, vendor)
+    entry = _servers()[SERVER_ID]
+    _set_server(
+        organization,
+        SERVER_ID,
+        {**entry, "catalog_ref": "slate-mail/slate-oauth@1.0.0"},
+    )
+    if switch is not None:
+        monkeypatch.setenv("AGENTCC_MCP_CATALOG_ENABLED", switch)
+
+    listed = [row["server_id"] for row in _rows(auth_client)]
+    response = auth_client.delete(DISCONNECT.format(SERVER_ID))
+
+    if switch is None:
+        assert listed == [SERVER_ID]
+        assert response.status_code == 200, response.content
+        assert response.json()["result"]["disconnected"] is True
+    else:
+        assert listed == []
+        assert response.status_code == 404
+
+
 def test_a_server_id_names_one_row(auth_client, organization, config):
     _set_server(
         organization,
