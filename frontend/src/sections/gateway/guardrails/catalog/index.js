@@ -117,15 +117,22 @@ const hasValue = (value) => {
 const isCredentialField = (field) =>
   field.type === "password" || field.key === "endpoint";
 
+export function hasCredentialFields(meta) {
+  return (meta?.fields || []).some(isCredentialField);
+}
+
 export function partnerConfigured(meta, check) {
-  if (!meta || !check) return false;
+  if (!meta) return false;
+  const credentials = (meta.fields || []).filter(isCredentialField);
+  if (credentials.length === 0) {
+    return !needsSetup(meta, check);
+  }
+  if (!check) return false;
   const config = check.config || {};
   const value = (key) => check[key] ?? config[key];
   if (isFutureAgiInheritedLocalPlatform(meta, value)) {
     return !needsSetup(meta, check);
   }
-  const credentials = (meta.fields || []).filter(isCredentialField);
-  if (credentials.length === 0) return false;
   return (
     !needsSetup(meta, check) &&
     credentials.some((field) => hasValue(value(field.key)))

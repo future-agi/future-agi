@@ -44,6 +44,7 @@ import { PII_REMEDIATION_FIELD } from "./guardrailChecks";
 import { isStoredChecksMap } from "../hooks/useConfigPatch";
 import {
   NOT_OFFERED_CHECKS,
+  hasCredentialFields,
   needsSetup,
   partnerConfigured,
   scoresOneOnMatch,
@@ -674,9 +675,13 @@ const GuardrailConfigTab = ({
                   color={enabled ? "error.main" : "text.secondary"}
                   data-testid={`partner-needs-setup-${name}`}
                 >
-                  {enabled
-                    ? "Missing required credentials — configure or disable before saving"
-                    : "Configure required credentials to enable"}
+                  {hasCredentialFields(meta)
+                    ? enabled
+                      ? "Missing required credentials — configure or disable before saving"
+                      : "Configure required credentials to enable"
+                    : enabled
+                      ? "Missing required settings — configure or disable before saving"
+                      : "Configure required settings to enable"}
                 </Typography>
               )}
             </Stack>
