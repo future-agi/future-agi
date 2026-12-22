@@ -6,6 +6,7 @@ own, never another organization's. A customer's agent is composed with a release
 adaptation; our own hosted agent through the binding the platform builds for it.
 """
 
+from django.conf import settings
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status, viewsets
@@ -148,6 +149,9 @@ class HarnessReleaseViewSet(viewsets.ViewSet):
                 source=params.get("source", ""),
                 release=params.get("release", ""),
                 sort=params.get("sort", "most_used"),
+                include_private_hub=bool(
+                    getattr(settings, "ENV_HUB_PRIVATE_PUBLISH", False)
+                ),
             )
         )
 
