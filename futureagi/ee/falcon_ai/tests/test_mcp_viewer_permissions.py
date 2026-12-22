@@ -98,6 +98,8 @@ class _FakeMCPServer:
             )
         if method == "notifications/initialized":
             return httpx.Response(202)
+        if session_id is None:
+            return httpx.Response(400)
         if session_id not in self.sessions:
             return httpx.Response(404)
         if method == "tools/call" and self.statuses:
