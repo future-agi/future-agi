@@ -155,6 +155,39 @@ export const voiceEvalColumns = [
   },
 ];
 
+// Voice providers that return a single combined (mono-mixed) recording
+// without per-channel (assistant/customer/stereo) separation.
+export const COMBINED_ONLY_RECORDING_PROVIDERS = new Set([
+  "bland",
+  "eleven_labs",
+  "elevenlabs",
+  "twilio",
+  "twilio_calls",
+]);
+
+export const PER_CHANNEL_RECORDING_FIELDS = new Set([
+  "call.assistant_recording",
+  "call.customer_recording",
+  "call.stereo_recording",
+  "call.stereo_recording_url",
+  "assistant_recording",
+  "customer_recording",
+  "stereo_recording",
+  "stereo_recording_url",
+]);
+
+export const isCombinedOnlyRecordingProvider = (provider) => {
+  if (!provider || typeof provider !== "string") return false;
+  return COMBINED_ONLY_RECORDING_PROVIDERS.has(provider.trim().toLowerCase());
+};
+
+export const getVoiceEvalColumnsForProvider = (provider) =>
+  isCombinedOnlyRecordingProvider(provider)
+    ? voiceEvalColumns.filter(
+        (col) => !PER_CHANNEL_RECORDING_FIELDS.has(col.field),
+      )
+    : voiceEvalColumns;
+
 export const useAgentDefinitions = (
   agentType = null,
   agentDefinitionId = null,

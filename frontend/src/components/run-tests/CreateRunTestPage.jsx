@@ -38,9 +38,11 @@ import SvgColor from "../svg-color";
 import { FormSearchSelectFieldState } from "../FromSearchSelectField";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import {
-  voiceEvalColumns,
   chatEvalColumns,
   getVersionedEvalName,
+  getVoiceEvalColumnsForProvider,
+  isCombinedOnlyRecordingProvider,
+  PER_CHANNEL_RECORDING_FIELDS,
   runTestEventFields,
   useAgentDefinitions,
   useSearchedPagination,
@@ -301,12 +303,30 @@ const CreateRunTestPage = ({ open, onClose }) => {
       }),
     enabled: activeStep === 2,
   });
+  const selectedAgentDef = useMemo(
+    () =>
+      agentDefinitions?.find((d) => d.id === formData.agentDefinitionId) ||
+      null,
+    [agentDefinitions, formData.agentDefinitionId],
+  );
+  const selectedAgentVersion = useMemo(() => {
+    if (!selectedAgentDef) return null;
+    const versions = selectedAgentDef.versions ?? [];
+    return (
+      versions.find((v) => v.id === formData.agentDefinitionVersionId) || null
+    );
+  }, [selectedAgentDef, formData.agentDefinitionVersionId]);
+  const selectedAgentProvider =
+    selectedAgentVersion?.configuration_snapshot?.provider ||
+    selectedAgentDef?.provider ||
+    null;
+
   const baseEvalColumns = useMemo(
     () =>
       formData?.agentType === AGENT_TYPES.CHAT
         ? chatEvalColumns
-        : voiceEvalColumns,
-    [formData?.agentType],
+        : getVoiceEvalColumnsForProvider(selectedAgentProvider),
+    [formData?.agentType, selectedAgentProvider],
   );
   const evalColumnsWithScenarios = useScenarioColumnConfig(baseEvalColumns, {
     scenariosDetail: data?.data?.columnConfigs ?? [],
@@ -370,14 +390,18 @@ const CreateRunTestPage = ({ open, onClose }) => {
             "call.phone_number",
             "call.recording_url",
             "call.stereo_recording_url",
-          ]),
+          ].filter(
+            (key) =>
+              !isCombinedOnlyRecordingProvider(selectedAgentProvider) ||
+              !PER_CHANNEL_RECORDING_FIELDS.has(key),
+          )),
     ];
     return keys.map((key) => ({
       field: key,
       headerName: key,
       dataType: "text",
     }));
-  }, [formData?.agentType]);
+  }, [formData?.agentType, selectedAgentProvider]);
 
   const evalColumnsToDisplay = useMemo(() => {
     // Dedupe against scenario-column + base columns so a user-named
@@ -393,23 +417,6 @@ const CreateRunTestPage = ({ open, onClose }) => {
     return [...(evalColumnsWithScenarios || []), ...extras];
   }, [evalColumnsWithScenarios, syntheticEvalVocabulary]);
 
-  // Build the preview snapshot for create-simulate mode. The flattened
-  // shape is consumed by CreateSimulationPreviewMode to render known
-  // values + placeholder runtime fields. See
-  // CreateSimulationPreviewMode.jsx for the key contract.
-  const selectedAgentDef = useMemo(
-    () =>
-      agentDefinitions?.find((d) => d.id === formData.agentDefinitionId) ||
-      null,
-    [agentDefinitions, formData.agentDefinitionId],
-  );
-  const selectedAgentVersion = useMemo(() => {
-    if (!selectedAgentDef) return null;
-    const versions = selectedAgentDef.versions ?? [];
-    return (
-      versions.find((v) => v.id === formData.agentDefinitionVersionId) || null
-    );
-  }, [selectedAgentDef, formData.agentDefinitionVersionId]);
   const selectedScenarioDetails = useMemo(() => {
     if (!formData?.selectedScenarios?.length) return [];
     return scenarios.filter((s) => formData.selectedScenarios.includes(s.id));

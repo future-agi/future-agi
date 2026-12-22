@@ -10,7 +10,7 @@ import {
 } from "src/sections/common/EvalPicker";
 import {
   chatEvalColumns,
-  voiceEvalColumns,
+  getVoiceEvalColumnsForProvider,
 } from "src/components/run-tests/common";
 
 import { useTestDetailStoreShallow } from "./states";
@@ -53,11 +53,16 @@ const TestDetailConfigureEval = () => {
     return existingEvals.find((e) => e.id === configureEval.id) || null;
   }, [configureEval, existingEvals]);
 
+  const agentProvider =
+    testData?.agent_definition_detail?.provider ??
+    testData?.agentDefinitionDetail?.provider ??
+    null;
+
   const evalColumns = useMemo(() => {
     const base =
       agentType === AGENT_TYPES.CHAT || sourceType === SourceType.PROMPT
         ? chatEvalColumns
-        : voiceEvalColumns;
+        : getVoiceEvalColumnsForProvider(agentProvider);
     const scenariosDetail = testData?.scenarios_detail ?? [];
     const scenarioColumns = scenariosDetail.reduce((acc, detail) => {
       const columnConfig = detail?.dataset_column_config ?? {};
@@ -73,7 +78,7 @@ const TestDetailConfigureEval = () => {
       return acc;
     }, []);
     return [...base, ...scenarioColumns];
-  }, [agentType, sourceType, testData]);
+  }, [agentProvider, agentType, sourceType, testData]);
 
   const { mutateAsync: updateEvalAsync } = useMutation({
     mutationFn: ({ evalConfigId, payload }) =>

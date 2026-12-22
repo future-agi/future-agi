@@ -9,7 +9,7 @@ import {
 } from "src/sections/common/EvalPicker";
 import {
   chatEvalColumns,
-  voiceEvalColumns,
+  getVoiceEvalColumnsForProvider,
 } from "src/components/run-tests/common";
 import {
   useAddRunEvaluation,
@@ -110,7 +110,15 @@ export default function AddEvaluationDrawer({
   );
   const runTestId = detailQuery.data?.overview?.run?.run_test_id || "";
   const isVoice = detailQuery.data?.overview?.agent_type === "voice";
-  const sourceColumns = isVoice ? voiceEvalColumns : chatEvalColumns;
+  const agentProvider =
+    detailQuery.data?.overview?.agent_provider ??
+    detailQuery.data?.overview?.provider ??
+    env?.agent_provider ??
+    env?.provider ??
+    null;
+  const sourceColumns = isVoice
+    ? getVoiceEvalColumnsForProvider(agentProvider)
+    : chatEvalColumns;
   const runTestQuery = useEnvironmentRunTest(runTestId, {
     enabled: open && Boolean(runTestId),
   });

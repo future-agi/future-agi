@@ -22,6 +22,10 @@ import React, {
 import Iconify from "src/components/iconify";
 import { useMapToVariable } from "./useMapToVariable";
 import { canonicalEntries, canonicalKeys } from "src/utils/utils";
+import {
+  isCombinedOnlyRecordingProvider,
+  PER_CHANNEL_RECORDING_FIELDS,
+} from "src/components/run-tests/common";
 
 // Preview mode for the run-simulation creation flow. The simulation
 // hasn't executed yet, so we can't fetch real call data — but we know
@@ -278,9 +282,15 @@ const CreateSimulationPreviewMode = React.forwardRef(
       // ── Runtime vocabulary nested under `call.*` — always rendered
       //    with a placeholder so users see the full binding surface.
       //    Actual resolution happens server-side during eval execution.
+      const agentProvider = snap?.provider || ad?.provider || null;
+      const voiceLeaves = isCombinedOnlyRecordingProvider(agentProvider)
+        ? VOICE_RUNTIME_LEAVES.filter(
+            (leaf) => !PER_CHANNEL_RECORDING_FIELDS.has(leaf),
+          )
+        : VOICE_RUNTIME_LEAVES;
       const runtimeLeaves = [
         ...COMMON_RUNTIME_LEAVES,
-        ...(isText ? TEXT_RUNTIME_LEAVES : VOICE_RUNTIME_LEAVES),
+        ...(isText ? TEXT_RUNTIME_LEAVES : voiceLeaves),
       ];
       for (const leaf of runtimeLeaves) {
         if (!(leaf in flat.call)) flat.call[leaf] = RUNTIME_PLACEHOLDER;
