@@ -5722,6 +5722,9 @@ export const AgentccAnalyticsAttributionResponse = zod.object({
       is_stream: zod.boolean().optional(),
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
+      error_code: zod.string().min(1).optional(),
+      error_source: zod.string().min(1).optional(),
+      error_category: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -5735,6 +5738,23 @@ export const AgentccAnalyticsAttributionResponse = zod.object({
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      generation_id: zod.string().min(1).optional(),
+      attempt_count: zod.number().optional(),
+      billing_mode: zod.string().min(1).optional(),
+      credential_type: zod.string().min(1).optional(),
+      cost_source: zod.string().min(1).optional(),
+      usage_estimated: zod.boolean().optional(),
+      agent_framework: zod.string().min(1).optional(),
+      agent_id: zod.string().min(1).optional(),
+      agent_run_id: zod.string().min(1).optional(),
+      agent_parent_run_id: zod.string().min(1).optional(),
+      agent_root_run_id: zod.string().min(1).optional(),
+      agent_workflow: zod.string().min(1).optional(),
+      agent_step: zod.string().min(1).optional(),
+      agent_env: zod.string().min(1).optional(),
+      policy_version: zod.string().min(1).optional(),
+      policy_variant: zod.string().min(1).optional(),
+      auto_routed: zod.boolean().optional(),
     }),
   ),
 });
@@ -5774,6 +5794,9 @@ export const AgentccAnalyticsCostBreakdownResponse = zod.object({
       is_stream: zod.boolean().optional(),
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
+      error_code: zod.string().min(1).optional(),
+      error_source: zod.string().min(1).optional(),
+      error_category: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -5787,6 +5810,23 @@ export const AgentccAnalyticsCostBreakdownResponse = zod.object({
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      generation_id: zod.string().min(1).optional(),
+      attempt_count: zod.number().optional(),
+      billing_mode: zod.string().min(1).optional(),
+      credential_type: zod.string().min(1).optional(),
+      cost_source: zod.string().min(1).optional(),
+      usage_estimated: zod.boolean().optional(),
+      agent_framework: zod.string().min(1).optional(),
+      agent_id: zod.string().min(1).optional(),
+      agent_run_id: zod.string().min(1).optional(),
+      agent_parent_run_id: zod.string().min(1).optional(),
+      agent_root_run_id: zod.string().min(1).optional(),
+      agent_workflow: zod.string().min(1).optional(),
+      agent_step: zod.string().min(1).optional(),
+      agent_env: zod.string().min(1).optional(),
+      policy_version: zod.string().min(1).optional(),
+      policy_variant: zod.string().min(1).optional(),
+      auto_routed: zod.boolean().optional(),
     }),
   ),
 });
@@ -5826,6 +5866,9 @@ export const AgentccAnalyticsErrorBreakdownResponse = zod.object({
       is_stream: zod.boolean().optional(),
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
+      error_code: zod.string().min(1).optional(),
+      error_source: zod.string().min(1).optional(),
+      error_category: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -5839,6 +5882,23 @@ export const AgentccAnalyticsErrorBreakdownResponse = zod.object({
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      generation_id: zod.string().min(1).optional(),
+      attempt_count: zod.number().optional(),
+      billing_mode: zod.string().min(1).optional(),
+      credential_type: zod.string().min(1).optional(),
+      cost_source: zod.string().min(1).optional(),
+      usage_estimated: zod.boolean().optional(),
+      agent_framework: zod.string().min(1).optional(),
+      agent_id: zod.string().min(1).optional(),
+      agent_run_id: zod.string().min(1).optional(),
+      agent_parent_run_id: zod.string().min(1).optional(),
+      agent_root_run_id: zod.string().min(1).optional(),
+      agent_workflow: zod.string().min(1).optional(),
+      agent_step: zod.string().min(1).optional(),
+      agent_env: zod.string().min(1).optional(),
+      policy_version: zod.string().min(1).optional(),
+      policy_variant: zod.string().min(1).optional(),
+      auto_routed: zod.boolean().optional(),
     }),
   ),
 });
@@ -5878,6 +5938,9 @@ export const AgentccAnalyticsGuardrailOverviewResponse = zod.object({
       is_stream: zod.boolean().optional(),
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
+      error_code: zod.string().min(1).optional(),
+      error_source: zod.string().min(1).optional(),
+      error_category: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -5891,6 +5954,23 @@ export const AgentccAnalyticsGuardrailOverviewResponse = zod.object({
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      generation_id: zod.string().min(1).optional(),
+      attempt_count: zod.number().optional(),
+      billing_mode: zod.string().min(1).optional(),
+      credential_type: zod.string().min(1).optional(),
+      cost_source: zod.string().min(1).optional(),
+      usage_estimated: zod.boolean().optional(),
+      agent_framework: zod.string().min(1).optional(),
+      agent_id: zod.string().min(1).optional(),
+      agent_run_id: zod.string().min(1).optional(),
+      agent_parent_run_id: zod.string().min(1).optional(),
+      agent_root_run_id: zod.string().min(1).optional(),
+      agent_workflow: zod.string().min(1).optional(),
+      agent_step: zod.string().min(1).optional(),
+      agent_env: zod.string().min(1).optional(),
+      policy_version: zod.string().min(1).optional(),
+      policy_variant: zod.string().min(1).optional(),
+      auto_routed: zod.boolean().optional(),
     }),
   ),
 });
@@ -5930,6 +6010,9 @@ export const AgentccAnalyticsGuardrailRulesResponse = zod.object({
       is_stream: zod.boolean().optional(),
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
+      error_code: zod.string().min(1).optional(),
+      error_source: zod.string().min(1).optional(),
+      error_category: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -5943,6 +6026,23 @@ export const AgentccAnalyticsGuardrailRulesResponse = zod.object({
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      generation_id: zod.string().min(1).optional(),
+      attempt_count: zod.number().optional(),
+      billing_mode: zod.string().min(1).optional(),
+      credential_type: zod.string().min(1).optional(),
+      cost_source: zod.string().min(1).optional(),
+      usage_estimated: zod.boolean().optional(),
+      agent_framework: zod.string().min(1).optional(),
+      agent_id: zod.string().min(1).optional(),
+      agent_run_id: zod.string().min(1).optional(),
+      agent_parent_run_id: zod.string().min(1).optional(),
+      agent_root_run_id: zod.string().min(1).optional(),
+      agent_workflow: zod.string().min(1).optional(),
+      agent_step: zod.string().min(1).optional(),
+      agent_env: zod.string().min(1).optional(),
+      policy_version: zod.string().min(1).optional(),
+      policy_variant: zod.string().min(1).optional(),
+      auto_routed: zod.boolean().optional(),
     }),
   ),
 });
@@ -5982,6 +6082,9 @@ export const AgentccAnalyticsGuardrailTrendsResponse = zod.object({
       is_stream: zod.boolean().optional(),
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
+      error_code: zod.string().min(1).optional(),
+      error_source: zod.string().min(1).optional(),
+      error_category: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -5995,6 +6098,23 @@ export const AgentccAnalyticsGuardrailTrendsResponse = zod.object({
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      generation_id: zod.string().min(1).optional(),
+      attempt_count: zod.number().optional(),
+      billing_mode: zod.string().min(1).optional(),
+      credential_type: zod.string().min(1).optional(),
+      cost_source: zod.string().min(1).optional(),
+      usage_estimated: zod.boolean().optional(),
+      agent_framework: zod.string().min(1).optional(),
+      agent_id: zod.string().min(1).optional(),
+      agent_run_id: zod.string().min(1).optional(),
+      agent_parent_run_id: zod.string().min(1).optional(),
+      agent_root_run_id: zod.string().min(1).optional(),
+      agent_workflow: zod.string().min(1).optional(),
+      agent_step: zod.string().min(1).optional(),
+      agent_env: zod.string().min(1).optional(),
+      policy_version: zod.string().min(1).optional(),
+      policy_variant: zod.string().min(1).optional(),
+      auto_routed: zod.boolean().optional(),
     }),
   ),
 });
@@ -6034,6 +6154,9 @@ export const AgentccAnalyticsLatencyStatsResponse = zod.object({
       is_stream: zod.boolean().optional(),
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
+      error_code: zod.string().min(1).optional(),
+      error_source: zod.string().min(1).optional(),
+      error_category: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -6047,6 +6170,23 @@ export const AgentccAnalyticsLatencyStatsResponse = zod.object({
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      generation_id: zod.string().min(1).optional(),
+      attempt_count: zod.number().optional(),
+      billing_mode: zod.string().min(1).optional(),
+      credential_type: zod.string().min(1).optional(),
+      cost_source: zod.string().min(1).optional(),
+      usage_estimated: zod.boolean().optional(),
+      agent_framework: zod.string().min(1).optional(),
+      agent_id: zod.string().min(1).optional(),
+      agent_run_id: zod.string().min(1).optional(),
+      agent_parent_run_id: zod.string().min(1).optional(),
+      agent_root_run_id: zod.string().min(1).optional(),
+      agent_workflow: zod.string().min(1).optional(),
+      agent_step: zod.string().min(1).optional(),
+      agent_env: zod.string().min(1).optional(),
+      policy_version: zod.string().min(1).optional(),
+      policy_variant: zod.string().min(1).optional(),
+      auto_routed: zod.boolean().optional(),
     }),
   ),
 });
@@ -6086,6 +6226,9 @@ export const AgentccAnalyticsModelComparisonResponse = zod.object({
       is_stream: zod.boolean().optional(),
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
+      error_code: zod.string().min(1).optional(),
+      error_source: zod.string().min(1).optional(),
+      error_category: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -6099,6 +6242,23 @@ export const AgentccAnalyticsModelComparisonResponse = zod.object({
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      generation_id: zod.string().min(1).optional(),
+      attempt_count: zod.number().optional(),
+      billing_mode: zod.string().min(1).optional(),
+      credential_type: zod.string().min(1).optional(),
+      cost_source: zod.string().min(1).optional(),
+      usage_estimated: zod.boolean().optional(),
+      agent_framework: zod.string().min(1).optional(),
+      agent_id: zod.string().min(1).optional(),
+      agent_run_id: zod.string().min(1).optional(),
+      agent_parent_run_id: zod.string().min(1).optional(),
+      agent_root_run_id: zod.string().min(1).optional(),
+      agent_workflow: zod.string().min(1).optional(),
+      agent_step: zod.string().min(1).optional(),
+      agent_env: zod.string().min(1).optional(),
+      policy_version: zod.string().min(1).optional(),
+      policy_variant: zod.string().min(1).optional(),
+      auto_routed: zod.boolean().optional(),
     }),
   ),
 });
@@ -6136,6 +6296,9 @@ export const AgentccAnalyticsOverviewResponseItem = zod.object({
   is_stream: zod.boolean().optional(),
   is_error: zod.boolean().optional(),
   error_message: zod.string().min(1).optional(),
+  error_code: zod.string().min(1).optional(),
+  error_source: zod.string().min(1).optional(),
+  error_category: zod.string().min(1).optional(),
   cache_hit: zod.boolean().optional(),
   cache_status: zod.string().optional(),
   cache_similarity: zod.number().optional(),
@@ -6149,6 +6312,23 @@ export const AgentccAnalyticsOverviewResponseItem = zod.object({
   organization: zod.guid().optional(),
   workspace: zod.guid().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
+  generation_id: zod.string().min(1).optional(),
+  attempt_count: zod.number().optional(),
+  billing_mode: zod.string().min(1).optional(),
+  credential_type: zod.string().min(1).optional(),
+  cost_source: zod.string().min(1).optional(),
+  usage_estimated: zod.boolean().optional(),
+  agent_framework: zod.string().min(1).optional(),
+  agent_id: zod.string().min(1).optional(),
+  agent_run_id: zod.string().min(1).optional(),
+  agent_parent_run_id: zod.string().min(1).optional(),
+  agent_root_run_id: zod.string().min(1).optional(),
+  agent_workflow: zod.string().min(1).optional(),
+  agent_step: zod.string().min(1).optional(),
+  agent_env: zod.string().min(1).optional(),
+  policy_version: zod.string().min(1).optional(),
+  policy_variant: zod.string().min(1).optional(),
+  auto_routed: zod.boolean().optional(),
 });
 export const AgentccAnalyticsOverviewResponse = zod.array(
   AgentccAnalyticsOverviewResponseItem,
@@ -6189,6 +6369,9 @@ export const AgentccAnalyticsUsageTimeseriesResponse = zod.object({
       is_stream: zod.boolean().optional(),
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
+      error_code: zod.string().min(1).optional(),
+      error_source: zod.string().min(1).optional(),
+      error_category: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -6202,6 +6385,23 @@ export const AgentccAnalyticsUsageTimeseriesResponse = zod.object({
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      generation_id: zod.string().min(1).optional(),
+      attempt_count: zod.number().optional(),
+      billing_mode: zod.string().min(1).optional(),
+      credential_type: zod.string().min(1).optional(),
+      cost_source: zod.string().min(1).optional(),
+      usage_estimated: zod.boolean().optional(),
+      agent_framework: zod.string().min(1).optional(),
+      agent_id: zod.string().min(1).optional(),
+      agent_run_id: zod.string().min(1).optional(),
+      agent_parent_run_id: zod.string().min(1).optional(),
+      agent_root_run_id: zod.string().min(1).optional(),
+      agent_workflow: zod.string().min(1).optional(),
+      agent_step: zod.string().min(1).optional(),
+      agent_env: zod.string().min(1).optional(),
+      policy_version: zod.string().min(1).optional(),
+      policy_variant: zod.string().min(1).optional(),
+      auto_routed: zod.boolean().optional(),
     }),
   ),
 });
@@ -8760,6 +8960,13 @@ export const AgentccGatewaysConfigResponse = zod.object({
         level: zod.string().optional(),
         include_bodies: zod.boolean().optional(),
         content_mode: zod.string().optional(),
+      })
+      .optional(),
+    guardrail_pipeline: zod
+      .object({
+        enabled: zod.boolean(),
+        fail_open: zod.boolean().optional(),
+        mode: zod.string().min(1).optional(),
       })
       .optional(),
     gateway: zod.object({
@@ -14652,6 +14859,39 @@ export const AgentccRequestLogsListQueryParams = zod.object({
     .string()
     .optional()
     .describe("Comma-separated billing modes (managed, byok)."),
+  error_category: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Comma-separated error categories (denied, budget, rate_limit, provider).",
+    ),
+  credential_type: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("Comma-separated credential types (managed, byok)."),
+  agent_id: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("Comma-separated agent ids."),
+  run_id: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("Comma-separated agent run ids."),
+  step: zod.string().min(1).optional().describe("Comma-separated agent steps."),
+  policy_variant: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("Comma-separated routing policy variants (stable, candidate)."),
+  env: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("Comma-separated agent environments."),
   request_id: zod.string().optional(),
   model: zod
     .string()
@@ -14704,6 +14944,9 @@ export const AgentccRequestLogsListResponse = zod.object({
       is_stream: zod.boolean().optional(),
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
+      error_code: zod.string().min(1).optional(),
+      error_source: zod.string().min(1).optional(),
+      error_category: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -14717,6 +14960,23 @@ export const AgentccRequestLogsListResponse = zod.object({
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      generation_id: zod.string().min(1).optional(),
+      attempt_count: zod.number().optional(),
+      billing_mode: zod.string().min(1).optional(),
+      credential_type: zod.string().min(1).optional(),
+      cost_source: zod.string().min(1).optional(),
+      usage_estimated: zod.boolean().optional(),
+      agent_framework: zod.string().min(1).optional(),
+      agent_id: zod.string().min(1).optional(),
+      agent_run_id: zod.string().min(1).optional(),
+      agent_parent_run_id: zod.string().min(1).optional(),
+      agent_root_run_id: zod.string().min(1).optional(),
+      agent_workflow: zod.string().min(1).optional(),
+      agent_step: zod.string().min(1).optional(),
+      agent_env: zod.string().min(1).optional(),
+      policy_version: zod.string().min(1).optional(),
+      policy_variant: zod.string().min(1).optional(),
+      auto_routed: zod.boolean().optional(),
     }),
   ),
 });
@@ -14756,6 +15016,9 @@ export const AgentccRequestLogsExportResponse = zod.object({
       is_stream: zod.boolean().optional(),
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
+      error_code: zod.string().min(1).optional(),
+      error_source: zod.string().min(1).optional(),
+      error_category: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -14769,6 +15032,23 @@ export const AgentccRequestLogsExportResponse = zod.object({
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      generation_id: zod.string().min(1).optional(),
+      attempt_count: zod.number().optional(),
+      billing_mode: zod.string().min(1).optional(),
+      credential_type: zod.string().min(1).optional(),
+      cost_source: zod.string().min(1).optional(),
+      usage_estimated: zod.boolean().optional(),
+      agent_framework: zod.string().min(1).optional(),
+      agent_id: zod.string().min(1).optional(),
+      agent_run_id: zod.string().min(1).optional(),
+      agent_parent_run_id: zod.string().min(1).optional(),
+      agent_root_run_id: zod.string().min(1).optional(),
+      agent_workflow: zod.string().min(1).optional(),
+      agent_step: zod.string().min(1).optional(),
+      agent_env: zod.string().min(1).optional(),
+      policy_version: zod.string().min(1).optional(),
+      policy_variant: zod.string().min(1).optional(),
+      auto_routed: zod.boolean().optional(),
     }),
   ),
 });
@@ -14825,6 +15105,9 @@ export const AgentccRequestLogsSearchResponse = zod.object({
       is_stream: zod.boolean().optional(),
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
+      error_code: zod.string().min(1).optional(),
+      error_source: zod.string().min(1).optional(),
+      error_category: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -14838,6 +15121,23 @@ export const AgentccRequestLogsSearchResponse = zod.object({
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      generation_id: zod.string().min(1).optional(),
+      attempt_count: zod.number().optional(),
+      billing_mode: zod.string().min(1).optional(),
+      credential_type: zod.string().min(1).optional(),
+      cost_source: zod.string().min(1).optional(),
+      usage_estimated: zod.boolean().optional(),
+      agent_framework: zod.string().min(1).optional(),
+      agent_id: zod.string().min(1).optional(),
+      agent_run_id: zod.string().min(1).optional(),
+      agent_parent_run_id: zod.string().min(1).optional(),
+      agent_root_run_id: zod.string().min(1).optional(),
+      agent_workflow: zod.string().min(1).optional(),
+      agent_step: zod.string().min(1).optional(),
+      agent_env: zod.string().min(1).optional(),
+      policy_version: zod.string().min(1).optional(),
+      policy_variant: zod.string().min(1).optional(),
+      auto_routed: zod.boolean().optional(),
     }),
   ),
 });
@@ -14877,6 +15177,9 @@ export const AgentccRequestLogsSessionsResponse = zod.object({
       is_stream: zod.boolean().optional(),
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
+      error_code: zod.string().min(1).optional(),
+      error_source: zod.string().min(1).optional(),
+      error_category: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -14890,6 +15193,23 @@ export const AgentccRequestLogsSessionsResponse = zod.object({
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      generation_id: zod.string().min(1).optional(),
+      attempt_count: zod.number().optional(),
+      billing_mode: zod.string().min(1).optional(),
+      credential_type: zod.string().min(1).optional(),
+      cost_source: zod.string().min(1).optional(),
+      usage_estimated: zod.boolean().optional(),
+      agent_framework: zod.string().min(1).optional(),
+      agent_id: zod.string().min(1).optional(),
+      agent_run_id: zod.string().min(1).optional(),
+      agent_parent_run_id: zod.string().min(1).optional(),
+      agent_root_run_id: zod.string().min(1).optional(),
+      agent_workflow: zod.string().min(1).optional(),
+      agent_step: zod.string().min(1).optional(),
+      agent_env: zod.string().min(1).optional(),
+      policy_version: zod.string().min(1).optional(),
+      policy_variant: zod.string().min(1).optional(),
+      auto_routed: zod.boolean().optional(),
     }),
   ),
 });
@@ -14933,6 +15253,9 @@ export const AgentccRequestLogsSessionDetailResponse = zod.object({
       is_stream: zod.boolean().optional(),
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
+      error_code: zod.string().min(1).optional(),
+      error_source: zod.string().min(1).optional(),
+      error_category: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -14946,6 +15269,23 @@ export const AgentccRequestLogsSessionDetailResponse = zod.object({
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      generation_id: zod.string().min(1).optional(),
+      attempt_count: zod.number().optional(),
+      billing_mode: zod.string().min(1).optional(),
+      credential_type: zod.string().min(1).optional(),
+      cost_source: zod.string().min(1).optional(),
+      usage_estimated: zod.boolean().optional(),
+      agent_framework: zod.string().min(1).optional(),
+      agent_id: zod.string().min(1).optional(),
+      agent_run_id: zod.string().min(1).optional(),
+      agent_parent_run_id: zod.string().min(1).optional(),
+      agent_root_run_id: zod.string().min(1).optional(),
+      agent_workflow: zod.string().min(1).optional(),
+      agent_step: zod.string().min(1).optional(),
+      agent_env: zod.string().min(1).optional(),
+      policy_version: zod.string().min(1).optional(),
+      policy_variant: zod.string().min(1).optional(),
+      auto_routed: zod.boolean().optional(),
     }),
   ),
 });
@@ -14987,6 +15327,39 @@ export const AgentccRequestLogsVolumeQueryParams = zod.object({
     .string()
     .optional()
     .describe("Comma-separated billing modes (managed, byok)."),
+  error_category: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Comma-separated error categories to count, as in the Errors view.",
+    ),
+  credential_type: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("Comma-separated credential types (managed, byok)."),
+  agent_id: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("Comma-separated agent ids."),
+  run_id: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("Comma-separated agent run ids."),
+  step: zod.string().min(1).optional().describe("Comma-separated agent steps."),
+  policy_variant: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("Comma-separated routing policy variants (stable, candidate)."),
+  env: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("Comma-separated agent environments."),
   request_id: zod.string().optional(),
   model: zod
     .string()
@@ -15016,13 +15389,6 @@ export const AgentccRequestLogsVolumeQueryParams = zod.object({
   q: zod.string().optional(),
   search: zod.string().optional(),
   ordering: zod.string().min(1).optional(),
-  error_category: zod
-    .string()
-    .min(1)
-    .optional()
-    .describe(
-      "Comma-separated error categories to count, as in the Errors view.",
-    ),
   start: zod.iso
     .datetime({ offset: true })
     .optional()
@@ -15092,6 +15458,9 @@ export const AgentccRequestLogsReadResponse = zod.object({
   is_stream: zod.boolean().optional(),
   is_error: zod.boolean().optional(),
   error_message: zod.string().min(1).optional(),
+  error_code: zod.string().min(1).optional(),
+  error_source: zod.string().min(1).optional(),
+  error_category: zod.string().min(1).optional(),
   cache_hit: zod.boolean().optional(),
   cache_status: zod.string().optional(),
   cache_similarity: zod.number().optional(),
@@ -15110,6 +15479,67 @@ export const AgentccRequestLogsReadResponse = zod.object({
   organization: zod.guid().optional(),
   workspace: zod.guid().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
+  generation_id: zod.string().min(1).optional(),
+  attempt_count: zod.number().optional(),
+  billing_mode: zod.string().min(1).optional(),
+  credential_type: zod.string().min(1).optional(),
+  cost_source: zod.string().min(1).optional(),
+  usage_estimated: zod.boolean().optional(),
+  agent_framework: zod.string().min(1).optional(),
+  agent_id: zod.string().min(1).optional(),
+  agent_run_id: zod.string().min(1).optional(),
+  agent_parent_run_id: zod.string().min(1).optional(),
+  agent_root_run_id: zod.string().min(1).optional(),
+  agent_workflow: zod.string().min(1).optional(),
+  agent_step: zod.string().min(1).optional(),
+  agent_env: zod.string().min(1).optional(),
+  policy_version: zod.string().min(1).optional(),
+  policy_variant: zod.string().min(1).optional(),
+  auto_routed: zod.boolean().optional(),
+  cached_tokens: zod.number().optional(),
+  cache_write_tokens: zod.number().optional(),
+  reasoning_tokens: zod.number().optional(),
+  served_upstream_provider: zod.string().min(1).optional(),
+  content_mode: zod.string().min(1).optional(),
+  app_title: zod.string().min(1).optional(),
+  app_referer: zod.string().min(1).optional(),
+  end_user: zod.string().min(1).optional(),
+  tags: zod.looseObject({}).optional(),
+  billing: zod
+    .object({
+      mode: zod.string().min(1),
+      credential_type: zod.string().min(1),
+      billed: zod.string(),
+      cost_source: zod.string().min(1),
+      usage_estimated: zod.boolean(),
+    })
+    .optional(),
+  agent: zod
+    .object({
+      framework: zod.string().min(1),
+      agent_id: zod.string().min(1),
+      agent_version: zod.string().min(1),
+      run_id: zod.string().min(1),
+      parent_run_id: zod.string().min(1),
+      root_run_id: zod.string().min(1),
+      task_id: zod.string().min(1),
+      workflow: zod.string().min(1),
+      step: zod.string().min(1),
+      step_source: zod.string().min(1),
+      turn: zod.number(),
+      env: zod.string().min(1),
+      budget_scope: zod.string().min(1),
+      identity_source: zod.string().min(1),
+    })
+    .optional(),
+  routing: zod
+    .object({
+      policy_version: zod.string().min(1),
+      policy_variant: zod.string().min(1),
+      catalog_snapshot_id: zod.string().min(1),
+      auto_routed: zod.boolean(),
+    })
+    .optional(),
 });
 
 /**
@@ -37518,6 +37948,7 @@ export const modelHubDevelopsEditRunPromptColumnCreateBodyConfigDefault = {
   output_format: null,
   concurrency: null,
 };
+export const modelHubDevelopsEditRunPromptColumnCreateBodyScopeDefault = `all`;
 
 export const ModelHubDevelopsEditRunPromptColumnCreateBody = zod.object({
   dataset_id: zod.guid(),
@@ -37631,6 +38062,12 @@ export const ModelHubDevelopsEditRunPromptColumnCreateBody = zod.object({
         .nullable(),
     })
     .default(modelHubDevelopsEditRunPromptColumnCreateBodyConfigDefault),
+  scope: zod
+    .enum(["all", "changed", "failed"])
+    .default(modelHubDevelopsEditRunPromptColumnCreateBodyScopeDefault)
+    .describe(
+      "Rows to re-run on save: every row, only rows whose inputs or execution settings changed since their output was generated, or only rows whose output failed.",
+    ),
 });
 
 export const ModelHubDevelopsEditRunPromptColumnCreateResponse = zod.object({
@@ -101026,6 +101463,9 @@ export const simulateApiHarnessEnvironmentsPartialUpdateBodyStartCommandMax = 10
 
 export const simulateApiHarnessEnvironmentsPartialUpdateBodySessionIdMax = 255;
 
+export const simulateApiHarnessEnvironmentsPartialUpdateBodyAllowedEgressDomainsItemRegExp =
+  new RegExp("^(?:[A-Za-z0-9-]+\\.)*[A-Za-z0-9-]+$");
+
 export const SimulateApiHarnessEnvironmentsPartialUpdateBody = zod.object({
   name: zod
     .string()
@@ -101048,6 +101488,19 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateBody = zod.object({
     .optional()
     .describe(
       "Session ID field name used to keep conversation context across turns.",
+    ),
+  allowed_egress_domains: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .regex(
+          simulateApiHarnessEnvironmentsPartialUpdateBodyAllowedEgressDomainsItemRegExp,
+        ),
+    )
+    .optional()
+    .describe(
+      "Public hostnames allowed for outbound network access during agent runs.",
     ),
 });
 
@@ -170975,6 +171428,12 @@ export const TracerEvalTaskListResponse = zod.object({
             ),
         })
         .optional(),
+      weekly_spend_limit_usd: zod
+        .string()
+        .optional()
+        .describe(
+          "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+        ),
       last_run: zod.iso.datetime({ offset: true }).optional(),
       spans_limit: zod
         .number()
@@ -171558,6 +172017,12 @@ export const TracerEvalTaskCreateBody = zod.object({
         ),
     })
     .optional(),
+  weekly_spend_limit_usd: zod
+    .string()
+    .optional()
+    .describe(
+      "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+    ),
   last_run: zod.iso.datetime({ offset: true }).optional(),
   spans_limit: zod
     .number()
@@ -174635,6 +175100,12 @@ export const TracerEvalTaskUpdateEvalTaskBody = zod.object({
         ),
     })
     .optional(),
+  weekly_spend_limit_usd: zod
+    .string()
+    .optional()
+    .describe(
+      "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+    ),
   name: zod
     .string()
     .min(1)
@@ -175444,6 +175915,12 @@ export const TracerEvalTaskReadResponse = zod.object({
         ),
     })
     .optional(),
+  weekly_spend_limit_usd: zod
+    .string()
+    .optional()
+    .describe(
+      "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+    ),
   last_run: zod.iso.datetime({ offset: true }).optional(),
   spans_limit: zod
     .number()
@@ -176022,6 +176499,12 @@ export const TracerEvalTaskUpdateBody = zod.object({
         ),
     })
     .optional(),
+  weekly_spend_limit_usd: zod
+    .string()
+    .optional()
+    .describe(
+      "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+    ),
   last_run: zod.iso.datetime({ offset: true }).optional(),
   spans_limit: zod
     .number()
@@ -176599,6 +177082,12 @@ export const TracerEvalTaskUpdateResponse = zod.object({
         ),
     })
     .optional(),
+  weekly_spend_limit_usd: zod
+    .string()
+    .optional()
+    .describe(
+      "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+    ),
   last_run: zod.iso.datetime({ offset: true }).optional(),
   spans_limit: zod
     .number()
@@ -177211,6 +177700,12 @@ export const TracerEvalTaskPartialUpdateBody = zod.object({
         ),
     })
     .optional(),
+  weekly_spend_limit_usd: zod
+    .string()
+    .optional()
+    .describe(
+      "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+    ),
   last_run: zod.iso.datetime({ offset: true }).optional(),
   spans_limit: zod
     .number()
@@ -177838,6 +178333,12 @@ export const TracerEvalTaskPartialUpdateResponse = zod.object({
         ),
     })
     .optional(),
+  weekly_spend_limit_usd: zod
+    .string()
+    .optional()
+    .describe(
+      "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+    ),
   last_run: zod.iso.datetime({ offset: true }).optional(),
   spans_limit: zod
     .number()
