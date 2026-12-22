@@ -190,11 +190,11 @@ test('EVAL-E2E-027: experiment wizard and Manage Evals drawer preserve word_coun
   await expect(page.getByRole('button', { name: /^Add evaluations$/i }).first()).toBeVisible({ timeout: UI_READY });
   await page.getByRole('button', { name: /^Add evaluations$/i }).first().click();
 
+  // The drawer shows a skeleton until its list loads; the wizard's eval is in it, so Add always appears.
   const headerAdd = page.getByText(/^(?:Evals \(\d+\)|\d+ of \d+ selected)$/).locator('..')
     .getByRole('button', { name: 'Add', exact: true });
-  if (await headerAdd.isVisible().catch(() => false)) {
-    await headerAdd.click();
-  }
+  await expect(headerAdd).toBeVisible({ timeout: UI_READY });
+  await headerAdd.click();
   await page.getByPlaceholder('Search evaluations...', { exact: true }).fill('word_count_in_range');
   const drawerRow = page.getByRole('row').filter({ has: page.getByText('word_count_in_range', { exact: true }) });
   await drawerRow.getByRole('button', { name: 'Add', exact: true }).click();
