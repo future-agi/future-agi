@@ -98,13 +98,15 @@ test('ANNOT-E2E-011: removing an annotator while bulk-assign dialog is open assi
   page.setDefaultTimeout(UI_READY);
 
   await page.goto(`/dashboard/annotations/queues/${queue.id}`);
-  await expect(page.getByText(`${prefix}-queue`)).toBeVisible();
+  // setDefaultTimeout does not cover expect(); the lazy queue route can take
+  // over 10 s to boot on a cold CI stack, so the first UI waits get UI_READY.
+  await expect(page.getByText(`${prefix}-queue`)).toBeVisible({ timeout: UI_READY });
 
   // Select the single queue item row (AG Grid renders div rows, keyed by item id).
   const rowCheckbox = page
     .locator(`.ag-row[row-id="${itemId}"] [col-id="ag-Grid-SelectionColumn"]`)
     .getByRole('checkbox');
-  await expect(rowCheckbox).toBeVisible();
+  await expect(rowCheckbox).toBeVisible({ timeout: UI_READY });
   await rowCheckbox.check();
 
   const assignSelectedBtn = page.getByRole('button', { name: /Assign Selected \(1\)/i });
