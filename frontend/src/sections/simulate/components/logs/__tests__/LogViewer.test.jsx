@@ -1190,6 +1190,55 @@ describe("LogViewer", () => {
       ),
     ).toBeInTheDocument();
   });
+
+  describe("sandbox time range", () => {
+    const start = formatClock(BASE_START);
+    const end = formatClock(BASE_START + 95000);
+    const headerFor = (live, endedAt) => {
+      const sample = makeSampleLog();
+      render(
+        <LogViewer
+          log={{
+            ...sample,
+            live,
+            outcome: live ? "running" : "failed",
+            sandbox: {
+              ...sample.sandbox,
+              endedAt,
+              cleanedAt: null,
+              exitCode: live ? null : 1,
+            },
+          }}
+        />,
+      );
+    };
+
+    it("shows the start to now while live with no end time", () => {
+      headerFor(true, null);
+      expect(
+        screen.getByText(new RegExp(`${start} → now`)),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(new RegExp(`→ ${end}`)),
+      ).not.toBeInTheDocument();
+    });
+
+    it("shows the start to the end once it is not live", () => {
+      headerFor(false, BASE_START + 95000);
+      expect(
+        screen.getByText(new RegExp(`${start} → ${end}`)),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/→ now/)).not.toBeInTheDocument();
+    });
+
+    it("keeps the real end while still live after the run ended", () => {
+      headerFor(true, BASE_START + 95000);
+      expect(
+        screen.getByText(new RegExp(`${start} → ${end}`)),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/→ now/)).not.toBeInTheDocument();
+    });
+  });
 });
 
 describe("LogExcerpt", () => {

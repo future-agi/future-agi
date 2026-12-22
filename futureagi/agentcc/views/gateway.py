@@ -1867,6 +1867,11 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 except AgentccProviderCredential.DoesNotExist:
                     cred = None
                 if create_only and cred is not None:
+                    if not cred.is_active:
+                        return self._gm.bad_request(
+                            "A provider with this name already exists but is turned "
+                            "off. Re-enable or remove it before adding it again."
+                        )
                     return self._gm.bad_request(
                         "A provider with this name already exists. "
                         "Edit that provider instead."

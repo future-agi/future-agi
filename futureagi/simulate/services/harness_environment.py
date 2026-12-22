@@ -36,7 +36,6 @@ from django.db.models import (
     QuerySet,
     Subquery,
     TextField,
-    UUIDField,
     Value,
     When,
     prefetch_related_objects,
@@ -83,9 +82,11 @@ from simulate.models import (
 )
 from simulate.models.harness_versioning import VersionStatus
 from simulate.selectors.agent_environments import (
+    AGENT_VERSION_PATHS,
     AUTO_FAILED,
     UNSTARTED_AUTO,
     deduplicate_environment_rows,
+    metadata_uuid,
 )
 from simulate.selectors.environment_documents import (
     RUN_CONTRACT_VERSION,
@@ -964,10 +965,6 @@ def _contract_voice_q() -> Q:
     return Q(list_connector__in=("", "auto")) & contract_says_voice
 
 
-def _voice_q() -> Q:
-    return Q(list_connector__in=_VOICE_CONNECTORS) | _contract_voice_q()
-
-
 # How the contract says an agent needs a browser or desktop/computer-use environment.
 _NEEDS_BROWSER = {"environment_needs": ["browser"]}
 _NEEDS_DESKTOP = {"environment_needs": ["desktop"]}
@@ -975,7 +972,7 @@ _NEEDS_COMPUTER = {"environment_needs": ["computer"]}
 
 
 def _contract_contains_q(need: dict[str, Any]) -> Q:
-    """Whether the contract a row reports contains ``need``, read from the same contract ``_voice_q`` reads."""
+    """Whether the contract a row reports contains ``need``, read from the same contract ``_contract_voice_q`` reads."""
     snapshot_matches = (
         Q(list_snapshot_contract__isnull=False)
         & Q(list_snapshot_contract__contains=need)
@@ -1026,11 +1023,6 @@ def _contract_browser_q() -> Q:
     return _contract_contains_q(_NEEDS_BROWSER)
 
 
-def _needs_browser_q() -> Q:
-    """Whether the contract or surface payload says a row needs a browser."""
-    return _contract_browser_q() | _payload_browser_q()
-
-
 def _payload_desktop_q() -> Q:
     """Whether the surface payload settings say a row needs a desktop environment."""
     return Q(payload__metadata__surface_works_by="screen") | (
@@ -1044,11 +1036,6 @@ def _payload_desktop_q() -> Q:
 def _contract_computer_q() -> Q:
     """Whether the contract says a row needs a desktop / computer-use environment."""
     return _contract_contains_q(_NEEDS_DESKTOP) | _contract_contains_q(_NEEDS_COMPUTER)
-
-
-def _needs_computer_q() -> Q:
-    """Whether the contract or surface payload says a row needs a desktop / computer-use environment."""
-    return _contract_computer_q() | _payload_desktop_q()
 
 
 def with_version_contract(
@@ -1466,18 +1453,9 @@ def _parse_uuid(value: Any) -> uuid.UUID | None:
         return None
 
 
-_AGENT_VERSION_PATHS = (
-    "build_agent_version_id",
-    "agent_version_id",
-    "admitted_agent_version_id",
-    "design_review__agent_version_id",
-    "adaptation__agent_version_id",
-)
-
-
 def _metadata_agent_version_id(job: HostedHarnessJob) -> uuid.UUID | None:
     metadata = (job.payload or {}).get("metadata") or {}
-    for path in _AGENT_VERSION_PATHS:
+    for path in AGENT_VERSION_PATHS:
         raw = metadata
         for key in path.split("__"):
             raw = raw.get(key) if isinstance(raw, dict) else None
@@ -1485,22 +1463,6 @@ def _metadata_agent_version_id(job: HostedHarnessJob) -> uuid.UUID | None:
         if parsed is not None:
             return parsed
     return None
-
-
-def _metadata_uuid(path: str) -> Cast:
-    # PostgreSQL substring returns NULL on a miss. Never cast unchecked JSON
-    # or cast the indexed UUID on the other side of the lookup to text.
-    return Cast(
-        Func(
-            KT(f"payload__metadata__{path}"),
-            Value(
-                r"^(?:urn:uuid:)?[{]?([0-9a-fA-F]{8}(?:-?[0-9a-fA-F]{4}){3}-?[0-9a-fA-F]{12})[}]?$"
-            ),
-            function="SUBSTRING",
-            output_field=TextField(),
-        ),
-        UUIDField(),
-    )
 
 
 def _with_list_agent_name(
@@ -1546,9 +1508,9 @@ def _with_list_agent_name(
         raw_name=F("run_test__agent_definition__agent_name"),
         meta_name=KT("payload__metadata__agent_name"),
         list_version_id=Coalesce(
-            "agent_version_id", *(_metadata_uuid(path) for path in _AGENT_VERSION_PATHS)
+            "agent_version_id", *(metadata_uuid(path) for path in AGENT_VERSION_PATHS)
         ),
-        list_definition_id=_metadata_uuid("agent_definition_id"),
+        list_definition_id=metadata_uuid("agent_definition_id"),
     ).alias(
         list_agent_name=Case(
             When(

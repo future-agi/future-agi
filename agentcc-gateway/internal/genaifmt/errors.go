@@ -11,7 +11,9 @@ import (
 // WriteError writes an error response in Google GenAI format.
 //
 // Redacted like the OpenAI-shaped writer: a dialect response is the same
-// boundary, and an upstream message can carry a credential in a URL.
+// boundary, and an upstream message can carry a credential in a URL or a
+// value registered with models.AddConfigSecrets (models.RedactForCaller). The
+// status is redacted the same way: a caller can pass on an upstream's own.
 func WriteError(w http.ResponseWriter, code int, status string, message string) {
 	if gate, ok := w.(interface {
 		GuardrailError(*models.APIError) *models.APIError
@@ -21,7 +23,7 @@ func WriteError(w http.ResponseWriter, code int, status string, message string) 
 			code, status, message = safe.Status, MapStatusToGoogleStatus(safe.Status), safe.Message
 		}
 	}
-	message = models.RedactCredentials(message)
+	message = models.RedactForCaller(message)
 	resp := struct {
 		Error struct {
 			Code    int    `json:"code"`
@@ -31,7 +33,7 @@ func WriteError(w http.ResponseWriter, code int, status string, message string) 
 	}{}
 	resp.Error.Code = code
 	resp.Error.Message = message
-	resp.Error.Status = status
+	resp.Error.Status = models.RedactForCaller(status)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
@@ -90,14 +92,14 @@ func WriteAPIError(w http.ResponseWriter, apiErr *models.APIError) {
 		// standard ErrorInfo detail carries the stable gateway reason.
 		metadata := make(map[string]string, len(meta))
 		for k, v := range meta {
-			metadata[k] = models.RedactCredentials(fmt.Sprint(v))
+			metadata[k] = models.RedactForCaller(fmt.Sprint(v))
 		}
 		var resp googleAPIErrorResp
 		resp.Error.Code = apiErr.Status
-		resp.Error.Message = models.RedactCredentials(apiErr.Message)
+		resp.Error.Message = models.RedactForCaller(apiErr.Message)
 		resp.Error.Status = status
 		resp.Error.Details = []map[string]any{{
-			"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": models.RedactCredentials(apiErr.Code),
+			"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": models.RedactForCaller(apiErr.Code),
 			"domain": "agentcc-gateway", "metadata": metadata,
 		}}
 		w.Header().Set("Content-Type", "application/json")
@@ -114,7 +116,7 @@ func WriteAPIError(w http.ResponseWriter, apiErr *models.APIError) {
 	// a provider-attributed error above.
 	var resp googleAPIErrorResp
 	resp.Error.Code = apiErr.Status
-	resp.Error.Message = models.RedactCredentials(apiErr.Message)
+	resp.Error.Message = models.RedactForCaller(apiErr.Message)
 	resp.Error.Status = status
 	resp.Error.Details = []map[string]any{ErrorInfo(apiErr.Code)}
 	w.Header().Set("Content-Type", "application/json")
@@ -124,10 +126,11 @@ func WriteAPIError(w http.ResponseWriter, apiErr *models.APIError) {
 
 // ErrorInfo is the google.rpc.ErrorInfo detail that carries a gateway error
 // code in Google's error format. The code can be a provider's, so its URL
-// credentials are removed (models.RedactCredentials); a gateway code has none.
+// credentials and every registered value are removed (models.RedactForCaller);
+// a gateway code has none.
 func ErrorInfo(reason string) map[string]any {
 	return map[string]any{
-		"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": models.RedactCredentials(reason), "domain": "agentcc-gateway",
+		"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": models.RedactForCaller(reason), "domain": "agentcc-gateway",
 	}
 }
 
@@ -158,7 +161,7 @@ func StreamErrorEvent(apiErr *models.APIError) []byte {
 		} `json:"error"`
 	}{}
 	resp.Error.Code = apiErr.Status
-	resp.Error.Message = models.RedactCredentials(apiErr.Message)
+	resp.Error.Message = models.RedactForCaller(apiErr.Message)
 	resp.Error.Status = MapStatusToGoogleStatus(apiErr.Status)
 	if apiErr.Code != "" {
 		resp.Error.Details = []map[string]any{ErrorInfo(apiErr.Code)}
