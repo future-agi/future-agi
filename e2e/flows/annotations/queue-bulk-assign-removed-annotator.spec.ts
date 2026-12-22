@@ -65,6 +65,8 @@ test('ANNOT-E2E-011: removing an annotator while bulk-assign dialog is open assi
     })
   ).result.id;
 
+  // The owner stays in annotator_ids (manager role only) so it keeps managing the
+  // queue; it is not listed as an assignee in the bulk-assign dialog.
   const queue = await owner.api.post<{ id: string }>(QUEUES, {
     name: `${prefix}-queue`,
     auto_assign: false,
@@ -98,10 +100,12 @@ test('ANNOT-E2E-011: removing an annotator while bulk-assign dialog is open assi
   await page.goto(`/dashboard/annotations/queues/${queue.id}`);
   await expect(page.getByText(`${prefix}-queue`)).toBeVisible();
 
-  // Select the single queue item row and open the bulk-assign dialog.
-  const rowCheckboxes = page.locator('tbody input[type="checkbox"]');
-  await expect(rowCheckboxes.first()).toBeVisible();
-  await rowCheckboxes.first().check();
+  // Select the single queue item row (AG Grid renders div rows, keyed by item id).
+  const rowCheckbox = page
+    .locator(`.ag-row[row-id="${itemId}"] [col-id="ag-Grid-SelectionColumn"]`)
+    .getByRole('checkbox');
+  await expect(rowCheckbox).toBeVisible();
+  await rowCheckbox.check();
 
   const assignSelectedBtn = page.getByRole('button', { name: /Assign Selected \(1\)/i });
   await expect(assignSelectedBtn).toBeVisible();
@@ -121,6 +125,7 @@ test('ANNOT-E2E-011: removing an annotator while bulk-assign dialog is open assi
   await expect(bobCheckbox).toBeChecked();
 
   // Remove bob from the queue via API while the bulk-assign dialog remains open.
+  // The owner is listed again so it keeps its manager role.
   await owner.api.patch(`${QUEUES}${queue.id}/`, {
     annotator_ids: [owner.userId, alice.userId],
     annotator_roles: {
@@ -129,11 +134,17 @@ test('ANNOT-E2E-011: removing an annotator while bulk-assign dialog is open assi
     },
   });
 
-  // Trigger a focus refresh so the open dialog receives updated queue membership.
+  // Trigger a window-focus refetch so the open dialog receives updated queue
+  // membership. TanStack Query v5 listens for `visibilitychange` on window (not
+  // `focus`), and the queue detail query has staleTime 0. Match only the detail
+  // path, not /items/ or /progress/.
   const queueRefresh = page.waitForResponse(
-    resp => resp.url().includes(`${QUEUES}${queue.id}/`) && resp.request().method() === 'GET' && resp.status() === 200,
+    resp =>
+      resp.request().method() === 'GET' &&
+      resp.status() === 200 &&
+      new URL(resp.url()).pathname.endsWith(`${QUEUES}${queue.id}/`),
   );
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
   await queueRefresh;
 
   await expect(bobCheckbox).toHaveCount(0);
@@ -171,9 +182,10 @@ test('ANNOT-E2E-011: removing an annotator while bulk-assign dialog is open assi
   expect(assignedIds).toEqual([alice.userId]);
   expect(assignedIds).not.toContain(bob.userId);
 
-  // Verify in Postgres that bob has zero assignments on this queue item.
+  // Verify in Postgres that bob has zero active assignments on this queue item.
+  // assigned_users goes through QueueItemAssignment, whose rows are soft-deleted.
   const dbAssignments = await scopeProbe.pg<{ user_id: string }>(
-    'SELECT user_id::text AS user_id FROM model_hub_queueitem_assigned_users WHERE queueitem_id = $1',
+    'SELECT user_id::text AS user_id FROM model_hub_queueitemassignment WHERE queue_item_id = $1 AND NOT deleted',
     [itemId],
   );
   expect(dbAssignments.map(r => r.user_id)).toEqual([alice.userId]);
