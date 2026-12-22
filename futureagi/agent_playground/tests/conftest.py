@@ -1235,10 +1235,14 @@ def _make_eval_check_template(
 
 @pytest.fixture
 def eval_node_template(db):
-    """The eval NodeTemplate, built from the registered definition."""
-    from agent_playground.templates.eval_node import EVAL_TEMPLATE
+    """The eval NodeTemplate, seeded from the registered definition."""
+    from agent_playground.management.commands.seed_node_templates import (
+        seed_node_templates,
+    )
+    from agent_playground.templates.eval_node import EVAL_TEMPLATE_NAME
 
-    return NodeTemplate.no_workspace_objects.create(**EVAL_TEMPLATE)
+    seed_node_templates(NodeTemplate, template_filter=EVAL_TEMPLATE_NAME)
+    return NodeTemplate.no_workspace_objects.get(name=EVAL_TEMPLATE_NAME)
 
 
 @pytest.fixture

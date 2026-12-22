@@ -253,6 +253,20 @@ PortListCellRenderer.propTypes = {
   runOutput: PropTypes.object,
 };
 
+// Columns layout: one port per column, through its run_output renderer.
+const PortCellRenderer = ({ value, port, runOutput }) => (
+  <RunOutputValue value={value ?? ""} port={port} runOutput={runOutput} />
+);
+
+PortCellRenderer.propTypes = {
+  value: PropTypes.any,
+  port: PropTypes.object.isRequired,
+  runOutput: PropTypes.object.isRequired,
+};
+
+// A port the "columns" layout leaves out (e.g. one that repeats the inputs).
+const HIDDEN_PORT = "hidden";
+
 const SkeletonCellRenderer = () => (
   <Box
     sx={{
@@ -425,6 +439,12 @@ export default function NodeOutputDetail({
   // Template-driven nodes may name a renderer per output port.
   const runOutput = useRunOutputSpec(nodeDetail?.node_template_name);
   const SummaryRenderer = resolveSummaryRenderer(runOutput);
+  // One row with a column per input value and per shown output port.
+  const columnsLayout =
+    runOutput?.layout === "columns" &&
+    !isNodeRunning &&
+    !shouldShowErrorRow &&
+    hasOutputs;
   const outputCellParams = useMemo(
     () => (runOutput ? { runOutput } : undefined),
     [runOutput],
@@ -480,6 +500,17 @@ export default function NodeOutputDetail({
       ];
     }
 
+    if (columnsLayout) {
+      const row = { id: nodeExecutionIdentifier };
+      inputs.forEach((inp, i) => {
+        row[`input_${i}`] = inp?.payload ?? "";
+      });
+      outputs.forEach((out, i) => {
+        row[`output_${i}`] = out?.payload ?? "";
+      });
+      return [row];
+    }
+
     if (isPairedMode) {
       // Equal counts — one row per input/output pair
       return inputs.map((inp, i) => ({
@@ -508,6 +539,7 @@ export default function NodeOutputDetail({
     inputs,
     outputs,
     runOutput,
+    columnsLayout,
   ]);
 
   // Column definitions
@@ -534,6 +566,33 @@ export default function NodeOutputDetail({
         cellRenderer: SkeletonCellRenderer,
       });
       return cols;
+    }
+
+    if (columnsLayout) {
+      const inputCols = inputs.map((inp, i) => ({
+        field: `input_${i}`,
+        headerName: inp?.port_display_name || "Input",
+        minWidth: 300,
+        flex: 2,
+        autoHeight: true,
+        cellRenderer: TextCellRendererWrapper,
+      }));
+      const outputCols = outputs.flatMap((out, i) =>
+        portRendererName(runOutput, out?.port_display_name) === HIDDEN_PORT
+          ? []
+          : [
+              {
+                field: `output_${i}`,
+                headerName: out?.port_display_name || "Output",
+                minWidth: 140,
+                flex: 1,
+                autoHeight: true,
+                cellRenderer: PortCellRenderer,
+                cellRendererParams: { port: out, runOutput },
+              },
+            ],
+      );
+      return [...inputCols, ...outputCols];
     }
 
     const usePairedInput =
@@ -596,7 +655,10 @@ export default function NodeOutputDetail({
     shouldShowErrorRow,
     isPairedMode,
     isNodeRunning,
-    inputs.length,
+    inputs,
+    outputs,
+    runOutput,
+    columnsLayout,
     outputCellParams,
   ]);
 
@@ -604,6 +666,7 @@ export default function NodeOutputDetail({
 
   const getRowHeight = useCallback(
     (params) => {
+      if (columnsLayout) return undefined;
       if (isPairedMode) return 500;
       const maxPorts = Math.max(
         params.data.inputs?.length || 0,
@@ -611,7 +674,7 @@ export default function NodeOutputDetail({
       );
       return Math.max(500, maxPorts * PORT_ROW_HEIGHT);
     },
-    [isPairedMode],
+    [isPairedMode, columnsLayout],
   );
 
   const defaultColDef = useMemo(
@@ -753,20 +816,22 @@ export default function NodeOutputDetail({
           )}
         </Box>
 
-        <FormControlLabel
-          control={
-            <Switch
-              checked={showInputs}
-              onChange={handleToggleInputs}
-              size="small"
-            />
-          }
-          label={
-            <Typography typography="s2" color="text.secondary">
-              Show inputs
-            </Typography>
-          }
-        />
+        {!columnsLayout && (
+          <FormControlLabel
+            control={
+              <Switch
+                checked={showInputs}
+                onChange={handleToggleInputs}
+                size="small"
+              />
+            }
+            label={
+              <Typography typography="s2" color="text.secondary">
+                Show inputs
+              </Typography>
+            }
+          />
+        )}
       </Box>
 
       {SummaryRenderer && !isNodeRunning && (
