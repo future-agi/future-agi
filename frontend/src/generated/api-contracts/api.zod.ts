@@ -111102,6 +111102,12 @@ export const SimulateApiHarnessEnvironmentsDesignReviewImpactResponse =
         text: zod.string().min(1),
       }),
     ),
+    use_cases: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        text: zod.string().min(1),
+      }),
+    ),
   });
 
 /**

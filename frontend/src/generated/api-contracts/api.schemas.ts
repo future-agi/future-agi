@@ -53750,12 +53750,20 @@ export interface DesignImpactRuleApi {
   text: string;
 }
 
+export interface DesignImpactUseCaseApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  text: string;
+}
+
 export interface DesignImpactApi {
   kind: DesignImpactApiKind;
   /** @minLength 1 */
   id: string;
   tools: DesignImpactToolApi[];
   rules: DesignImpactRuleApi[];
+  use_cases: DesignImpactUseCaseApi[];
 }
 
 export interface DesignSourceRemoveRequestApi {
