@@ -722,6 +722,288 @@ def test_gemini_gateway_fallback_prefers_configured_model(provider_request):
 
 
 @pytest.mark.usefixtures("gateway_dns")
+def test_gemini_gateway_retries_prefixed_configured_model_on_404(provider_request):
+    from simulate.services.harness_credential_probes import INVALID_PROBE_KEY
+
+    provider_request.side_effect = [
+        Mock(status_code=404),
+        Mock(status_code=404),
+        Mock(
+            status_code=400,
+            json=Mock(return_value={"error": {"status": "INVALID_ARGUMENT"}}),
+        ),
+        Mock(status_code=401),
+    ]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+            "GEMINI_MODEL": "vertex_ai/gemini-3.7-flash",
+        },
+    )
+
+    assert result.ok is True
+    assert result.rejected is False
+    assert provider_request.call_count == 4
+    assert provider_request.call_args_list[1].args == (
+        "POST",
+        "https://gateway.example.com/v1beta/models/gemini-3.7-flash:generateContent",
+    )
+    assert provider_request.call_args_list[2].args == (
+        "POST",
+        "https://gateway.example.com/v1beta/models/vertex_ai/gemini-3.7-flash:generateContent",
+    )
+    assert provider_request.call_args_list[3].args == (
+        "POST",
+        "https://gateway.example.com/v1beta/models/vertex_ai/gemini-3.7-flash:generateContent",
+    )
+    assert (
+        provider_request.call_args_list[3].kwargs["headers"]["x-goog-api-key"]
+        == INVALID_PROBE_KEY
+    )
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_gateway_passes_on_404_when_invalid_key_control_is_rejected(
+    provider_request,
+):
+    from simulate.services.harness_credential_probes import (
+        GEMINI_FALLBACK_MODEL,
+        INVALID_PROBE_KEY,
+    )
+
+    provider_request.side_effect = [
+        Mock(status_code=404),
+        Mock(status_code=404),
+        Mock(status_code=401),
+    ]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+        },
+    )
+
+    assert result.ok is True
+    assert result.rejected is False
+    assert provider_request.call_count == 3
+    assert provider_request.call_args_list[1].args == (
+        "POST",
+        f"https://gateway.example.com/v1beta/models/{GEMINI_FALLBACK_MODEL}:generateContent",
+    )
+    assert provider_request.call_args_list[2].args == (
+        "POST",
+        f"https://gateway.example.com/v1beta/models/{GEMINI_FALLBACK_MODEL}:generateContent",
+    )
+    assert (
+        provider_request.call_args_list[2].kwargs["headers"]["x-goog-api-key"]
+        == INVALID_PROBE_KEY
+    )
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_gateway_404_on_both_real_and_invalid_key_reports_base_url_error(
+    provider_request,
+):
+    provider_request.side_effect = [
+        Mock(status_code=404),
+        Mock(status_code=404),
+        Mock(status_code=404),
+    ]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com/wrong",
+        },
+    )
+
+    assert result.ok is False
+    assert result.rejected is False
+    assert result.unverified is False
+    assert result.aliases == ("GOOGLE_GEMINI_BASE_URL",)
+    assert result.reason_code == "provider_error"
+    assert (
+        result.message
+        == "Gemini at GOOGLE_GEMINI_BASE_URL returned HTTP 404 for GEMINI_API_KEY"
+    )
+
+
+@pytest.mark.usefixtures("gateway_dns")
+@pytest.mark.parametrize(
+    "unsafe_model",
+    [
+        "vertex_ai/../../admin",
+        "vertex_ai/gemini-..foo",
+        "evil/gemini-3.7-flash",
+        "vertex_ai/gemini-3.7-flash?foo=bar",
+    ],
+)
+def test_gemini_gateway_ignores_unsafe_prefixed_model_names(
+    provider_request, unsafe_model
+):
+    from simulate.services.harness_credential_probes import GEMINI_FALLBACK_MODEL
+
+    provider_request.side_effect = [
+        Mock(status_code=404),
+        Mock(status_code=404),
+        Mock(status_code=404),
+    ]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+            "GEMINI_MODEL": unsafe_model,
+        },
+    )
+
+    assert result.ok is False
+    assert [call.args[1] for call in provider_request.call_args_list] == [
+        "https://gateway.example.com/v1beta/models?pageSize=1",
+        f"https://gateway.example.com/v1beta/models/{GEMINI_FALLBACK_MODEL}:generateContent",
+        f"https://gateway.example.com/v1beta/models/{GEMINI_FALLBACK_MODEL}:generateContent",
+    ]
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_gateway_prefixed_retry_timeout_reports_retryable_unreachable(
+    provider_request,
+):
+    provider_request.side_effect = [
+        Mock(status_code=404),
+        Mock(status_code=404),
+        requests.ReadTimeout("timed out"),
+    ]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+            "GEMINI_MODEL": "vertex_ai/gemini-3.7-flash",
+        },
+    )
+
+    assert result.ok is False
+    assert result.retryable is True
+    assert result.rejected is False
+    assert result.reason_code == "unreachable"
+    assert result.aliases == ("GOOGLE_GEMINI_BASE_URL",)
+
+
+@pytest.mark.usefixtures("gateway_dns")
+@pytest.mark.parametrize("refusal_kind", ["http_401", "api_key_invalid"])
+def test_gemini_gateway_prefixed_retry_auth_refusal_is_rejected(
+    provider_request, refusal_kind
+):
+    refusal = (
+        Mock(status_code=401)
+        if refusal_kind == "http_401"
+        else _google_error("API_KEY_INVALID")
+    )
+    provider_request.side_effect = [
+        Mock(status_code=404),
+        Mock(status_code=404),
+        refusal,
+    ]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "bad-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+            "GEMINI_MODEL": "vertex_ai/gemini-3.7-flash",
+        },
+    )
+
+    assert result.ok is False
+    assert result.rejected is True
+    assert result.reason_code == "auth_rejected"
+    assert result.aliases == ("GEMINI_API_KEY",)
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_gateway_prefixed_404_sends_invalid_key_control_to_prefixed_url(
+    provider_request,
+):
+    from simulate.services.harness_credential_probes import INVALID_PROBE_KEY
+
+    provider_request.side_effect = [
+        Mock(status_code=404),
+        Mock(status_code=404),
+        Mock(status_code=404),
+        Mock(status_code=401),
+    ]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+            "GEMINI_MODEL": "vertex_ai/gemini-3.7-flash",
+        },
+    )
+
+    assert result.ok is True
+    assert provider_request.call_count == 4
+    assert provider_request.call_args_list[3].args == (
+        "POST",
+        "https://gateway.example.com/v1beta/models/vertex_ai/gemini-3.7-flash:generateContent",
+    )
+    assert (
+        provider_request.call_args_list[3].kwargs["headers"]["x-goog-api-key"]
+        == INVALID_PROBE_KEY
+    )
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_gateway_404_control_exception_does_not_pass(provider_request):
+    provider_request.side_effect = [
+        Mock(status_code=404),
+        Mock(status_code=404),
+        requests.ConnectionError("reset"),
+    ]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+        },
+    )
+
+    assert result.ok is False
+    assert result.rejected is False
+    assert result.reason_code == "provider_error"
+    assert result.aliases == ("GOOGLE_GEMINI_BASE_URL",)
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_non_gemini_compatible_fallback_404_skips_invalid_key_control(provider_request):
+    provider_request.side_effect = [Mock(status_code=404), Mock(status_code=404)]
+
+    result = probe(
+        "openai",
+        {
+            "OPENAI_API_KEY": "gateway-key",
+            "OPENAI_BASE_URL": "https://gateway.example.com/v1",
+        },
+    )
+
+    assert result.ok is False
+    assert result.aliases == ("OPENAI_BASE_URL",)
+    assert result.reason_code == "provider_error"
+    assert provider_request.call_count == 2
+
+
+@pytest.mark.usefixtures("gateway_dns")
 def test_gemini_gateway_refusing_key_on_fallback_is_rejected(provider_request):
     provider_request.side_effect = [Mock(status_code=404), Mock(status_code=401)]
 
@@ -3047,3 +3329,58 @@ def test_a_refused_google_generative_ai_base_is_not_called(provider_request):
     assert result.rejected is False
     assert result.aliases == ("GOOGLE_GENERATIVE_AI_BASE_URL",)
     provider_request.assert_not_called()
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_google_generative_ai_gateway_retries_prefixed_model_on_404(provider_request):
+    from simulate.services.harness_credential_probes import INVALID_PROBE_KEY
+
+    provider_request.side_effect = [
+        Mock(status_code=404),
+        Mock(status_code=404),
+        Mock(
+            status_code=400,
+            json=Mock(return_value={"error": {"status": "INVALID_ARGUMENT"}}),
+        ),
+        Mock(status_code=401),
+    ]
+
+    result = probe(
+        "google_generative_ai",
+        {
+            **GOOGLE_GENERATIVE_AI_GATEWAY,
+            "GEMINI_MODEL": "vertex_ai/gemini-3.7-flash",
+        },
+    )
+
+    assert result.ok is True
+    assert result.rejected is False
+    assert provider_request.call_args_list[2].args == (
+        "POST",
+        "https://gateway.example.com/v1beta/models/vertex_ai/gemini-3.7-flash:generateContent",
+    )
+    assert provider_request.call_args_list[3].args == (
+        "POST",
+        "https://gateway.example.com/v1beta/models/vertex_ai/gemini-3.7-flash:generateContent",
+    )
+    assert (
+        provider_request.call_args_list[3].kwargs["headers"]["x-goog-api-key"]
+        == INVALID_PROBE_KEY
+    )
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_google_generative_ai_gateway_passes_on_404_when_invalid_key_is_rejected(
+    provider_request,
+):
+    provider_request.side_effect = [
+        Mock(status_code=404),
+        Mock(status_code=404),
+        Mock(status_code=401),
+    ]
+
+    result = probe("google_generative_ai", GOOGLE_GENERATIVE_AI_GATEWAY)
+
+    assert result.ok is True
+    assert result.rejected is False
+    assert provider_request.call_count == 3
