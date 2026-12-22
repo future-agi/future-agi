@@ -9,22 +9,22 @@ reports no amount but did use tokens, where the sender prices the tokens
 itself and so its own lookup is the cost the amount came from.
 """
 
+import importlib
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 
-pytest.importorskip("ee.usage.services.emitter")
-
-# Break the tracer.utils.eval <-> model_hub.tasks import cycle.
-import model_hub.tasks  # noqa: E402,F401
-from model_hub.models.choices import OwnerChoices  # noqa: E402
-from model_hub.models.evals_metric import EvalTemplate  # noqa: E402
-from model_hub.tests.test_unknown_model_cost_billing import (  # noqa: E402
+from model_hub.models.choices import OwnerChoices
+from model_hub.models.evals_metric import EvalTemplate
+from model_hub.tests.test_unknown_model_cost_billing import (
     PER_RUN_FEE,
     UNKNOWN,
     _runner,
 )
+
+# Break the tracer.utils.eval <-> model_hub.tasks import cycle.
+importlib.import_module("model_hub.tasks")
 
 pytestmark = pytest.mark.requires_ee
 
