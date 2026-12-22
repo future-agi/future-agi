@@ -17,10 +17,11 @@ import {
   useCreateOrgConfig,
   useOrgConfig,
 } from "../providers/hooks/useOrgConfig";
-import GuardrailConfigTab, {
+import GuardrailConfigTab from "../settings/GuardrailConfigTab";
+import {
+  enabledChecksMissingCredentials,
   MODEL_GUARDRAIL_CHECKS,
-} from "../settings/GuardrailConfigTab";
-import { enabledChecksMissingCredentials } from "./catalog";
+} from "./catalog";
 import { GUARDRAILS_OFF_BANNER } from "../utils/guardrailPipeline";
 import { writableOrgConfig } from "../utils/orgConfig";
 import FeedbackSummaryCard from "./FeedbackSummaryCard";

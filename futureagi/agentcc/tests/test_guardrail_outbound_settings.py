@@ -1900,13 +1900,7 @@ def test_save_routes_look_up_in_their_own_organizations_slots(
         f"{gateway}/update-guardrail/",
         {
             "name": "azure-content-safety",
-            "config": {
-                "enabled": True,
-                "config": {
-                    "endpoint": CUSTOM_ENDPOINT,
-                    "api_key": "test-key",
-                },
-            },
+            "config": {"enabled": True, "config": {"endpoint": CUSTOM_ENDPOINT}},
         },
         format="json",
     )
@@ -1941,20 +1935,19 @@ def test_update_guardrail_looks_each_host_up_once(push, auth_client, user, looke
         version=1,
         is_active=True,
         guardrails={
-            "checks": {"pii-detection": _check({"config": {"entities": ["email"]}})}
+            "checks": {
+                "pii-detection": _check({"config": {"entities": ["email"]}}),
+                "azure-content-safety": _check(
+                    {"enabled": False, "config": {"api_key": "test-key"}}
+                ),
+            }
         },
     )
     response = auth_client.post(
         "/agentcc/gateways/default/update-guardrail/",
         {
             "name": "azure-content-safety",
-            "config": {
-                "enabled": True,
-                "config": {
-                    "endpoint": CUSTOM_ENDPOINT,
-                    "api_key": "test-key",
-                },
-            },
+            "config": {"enabled": True, "config": {"endpoint": CUSTOM_ENDPOINT}},
         },
         format="json",
     )
