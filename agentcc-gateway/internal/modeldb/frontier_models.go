@@ -298,7 +298,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 		Aliases:           []string{"claude-mythos-5.2"},
 		FallbackProviders: []string{"bedrock", "vertex", "openrouter"},
 		MaxInputTokens:    1000000, MaxOutputTokens: 128000,
-		InputPerMTok: 15.00, OutputPerMTok: 75.00, CachedInputPerM: 0.20,
+		InputPerMTok: 8.00, OutputPerMTok: 40.00, CachedInputPerM: 0.20,
 		SourceURL: "https://platform.claude.com/docs/en/about-claude/pricing#model-pricing",
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true, Vision: true, PDFInput: true,
@@ -785,6 +785,7 @@ func (s FrontierModelSpec) toModelInfo(id, provider string) *ModelInfo {
 func addFrontierModels(bundled map[string]*ModelInfo) {
 	for _, spec := range frontierModelSpecs {
 		upsertFrontierModel(bundled, spec.ID, spec.Provider, spec)
+		listUnderVendor(bundled, spec.ID, spec.Provider)
 		upsertFrontierModel(bundled, spec.Provider+"/"+spec.ID, spec.Provider, spec)
 		for _, alias := range spec.Aliases {
 			if alias == "" {
@@ -792,10 +793,26 @@ func addFrontierModels(bundled map[string]*ModelInfo) {
 			}
 			upsertFrontierModel(bundled, alias, spec.Provider, spec)
 			if !strings.Contains(alias, "/") {
+				listUnderVendor(bundled, alias, spec.Provider)
 				upsertFrontierModel(bundled, spec.Provider+"/"+alias, spec.Provider, spec)
 			}
 		}
 	}
+}
+
+// listUnderVendor adds "<vendor>/<id>" as a copy of the vendor's own "<id>"
+// entry when the table lists only the latter. A direct call is priced from the
+// prefixed entry (PriceKey), and a spec states base rates only: an entry built
+// from it has no cache-write, long-prompt or batch price.
+func listUnderVendor(bundled map[string]*ModelInfo, id, vendor string) {
+	key := vendor + "/" + id
+	listed, ok := bundled[id]
+	if _, exists := bundled[key]; exists || !ok || listed.Provider != vendor {
+		return
+	}
+	own := *listed
+	own.ID, own.copyOf = key, id
+	bundled[key] = &own
 }
 
 func upsertFrontierModel(bundled map[string]*ModelInfo, key, provider string, spec FrontierModelSpec) {
