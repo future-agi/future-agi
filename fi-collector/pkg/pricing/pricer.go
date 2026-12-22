@@ -115,13 +115,13 @@ func (p *Pricer) tokenCost(
 			return c, true
 		}
 	}
-	if c, ok := table.CostAt(model, promptTokens, completionTokens, at); ok {
-		return c, true
-	}
 	if viaOpenRouter {
 		if c, ok := table.OpenRouterCostAt(model, promptTokens, completionTokens, at); ok {
 			return c, true
 		}
+	}
+	if c, ok := table.CostAt(model, promptTokens, completionTokens, at); ok {
+		return c, true
 	}
 	if c, ok := table.ProviderPrefixedCostAt(model, promptTokens, completionTokens, at); ok {
 		return c, true
@@ -129,18 +129,18 @@ func (p *Pricer) tokenCost(
 	if alias == "" {
 		return 0, false
 	}
+	if viaOpenRouter && fromDotted {
+		if c, ok := table.OpenRouterCostAt(alias, promptTokens, completionTokens, at); ok {
+			return c, true
+		}
+	}
 	if c, ok := table.CostAt(alias, promptTokens, completionTokens, at); ok {
 		return c, true
 	}
 	// A dotted alias is an exact key only. The dashed spelling of a dotted
-	// name retries the router and provider-checked lookups in the same order.
+	// name retries the provider-checked lookup.
 	if !fromDotted {
 		return 0, false
-	}
-	if viaOpenRouter {
-		if c, ok := table.OpenRouterCostAt(alias, promptTokens, completionTokens, at); ok {
-			return c, true
-		}
 	}
 	return table.ProviderPrefixedCostAt(alias, promptTokens, completionTokens, at)
 }
