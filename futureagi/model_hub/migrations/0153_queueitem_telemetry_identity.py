@@ -278,7 +278,7 @@ class Migration(migrations.Migration):
     # write-blocking locks on high-volume model_hub_queueitem.
     atomic = False
 
-    dependencies = [("model_hub", "0151_annotationexportjob")]
+    dependencies = [("model_hub", "0152_score_end_user_feedback")]
 
     operations = [
         migrations.AlterField(

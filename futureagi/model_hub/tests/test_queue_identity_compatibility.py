@@ -69,7 +69,7 @@ def test_migration_0152_builds_partial_unique_indexes_concurrently():
     from django.db import migrations
 
     mod = importlib.import_module(
-        "model_hub.migrations.0152_queueitem_telemetry_identity"
+        "model_hub.migrations.0153_queueitem_telemetry_identity"
     )
     assert mod.Migration.atomic is False
     assert mod.Migration.dependencies == [("model_hub", "0151_annotationexportjob")]
@@ -96,7 +96,7 @@ def test_migration_0152_rebuilds_invalid_leftover_index_before_dropping_old():
     from types import SimpleNamespace
 
     mod = importlib.import_module(
-        "model_hub.migrations.0152_queueitem_telemetry_identity"
+        "model_hub.migrations.0153_queueitem_telemetry_identity"
     )
 
     executed: list[str] = []
@@ -231,7 +231,7 @@ def test_migration_0152_live_pg_rebuilds_invalid_index_and_blocks_duplicates(
         pytest.skip("PostgreSQL-only concurrent index validity test")
 
     mod = importlib.import_module(
-        "model_hub.migrations.0152_queueitem_telemetry_identity"
+        "model_hub.migrations.0153_queueitem_telemetry_identity"
     )
     item = _legacy_queue_item(user, replayed_span, "trace")
     item.project = replayed_span.older
@@ -280,7 +280,7 @@ def test_migration_0152_preflight_duplicate_checks_fail_fast_with_offending_keys
     from unittest.mock import MagicMock
 
     mod = importlib.import_module(
-        "model_hub.migrations.0152_queueitem_telemetry_identity"
+        "model_hub.migrations.0153_queueitem_telemetry_identity"
     )
 
     def _schema_editor_with_results(results: list[list[tuple[Any, ...]]]) -> Any:
