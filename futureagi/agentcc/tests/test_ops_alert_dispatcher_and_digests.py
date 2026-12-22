@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -174,7 +175,16 @@ class TestAlertDispatcher:
         assert alert.last_error == email_sender.SEND_FAILED
         assert alert.last_error_at is not None
 
-        # Failed send restores previous last_triggered_at so retry succeeds on next tick.
+        # The next ticks do not try the mail server again; half an hour later one does.
+        with patch.object(email_sender, "send_alert_digest") as mock_send:
+            for minutes in (1, 29):
+                assert alert_dispatcher.dispatch_pending(
+                    org_id=organization.pk, now=now + timedelta(minutes=minutes)
+                ) == {"sent": 0, "failed": 0}
+        mock_send.assert_not_called()
+        now += timedelta(minutes=30)
+
+        # Failed send restores previous last_triggered_at, so no cooldown applies.
         with patch.object(
             email_sender, "send_alert_digest", return_value={"success": True}
         ) as mock_send:
@@ -265,3 +275,80 @@ class TestAlertDispatcher:
             "latency.spike",
             "cost.threshold",
         }
+
+    def test_a_threshold_alert_repeats_only_while_the_threshold_is_crossed(
+        self, organization
+    ):
+        start = timezone.now()
+        AgentccEmailAlert.objects.create(
+            organization=organization,
+            name="Latency",
+            recipients=["ops@example.com"],
+            events=["latency.spike"],
+            provider="sendgrid",
+            cooldown_minutes=10,
+            thresholds={"window_minutes": 2, "latency_ms": 500, "min_requests": 1},
+        )
+
+        def slow_request(minute):
+            AgentccRequestLog.objects.create(
+                organization=organization,
+                request_id=f"slow-{minute}",
+                model="gpt-4o",
+                provider="openai",
+                status_code=200,
+                latency_ms=1200,
+                started_at=start + timedelta(minutes=minute),
+            )
+
+        def emails(minutes):
+            with patch.object(
+                email_sender, "send_alert_digest", return_value={"success": True}
+            ) as send:
+                sent_at = []
+                for minute in minutes:
+                    before = send.call_count
+                    alert_dispatcher.evaluate_email_alerts(
+                        now=start + timedelta(minutes=minute)
+                    )
+                    if send.call_count > before:
+                        sent_at.append(minute)
+            return sent_at
+
+        # Crossed until minute 5, then recovered: one email.
+        for minute in range(5):
+            slow_request(minute)
+        assert emails(range(20)) == [0]
+
+        # Crossed all the time: again after each cooldown.
+        for minute in range(20, 35):
+            slow_request(minute)
+        assert emails(range(20, 35)) == [20, 30]
+
+    def test_a_run_starts_no_send_after_its_time_is_up(self, organization):
+        now = timezone.now()
+        for n in range(3):
+            AgentccEmailAlert.objects.create(
+                organization=organization,
+                name=f"Alert {n}",
+                recipients=["ops@example.com"],
+                events=["error.occurred"],
+                provider="smtp",
+                dispatch_state={"pending": {"error.occurred": {"count": 1}}},
+            )
+        clock = SimpleNamespace(seconds=0.0)
+
+        def slow_send(alert, pending):
+            clock.seconds += 45
+            return {"success": True}
+
+        with (
+            patch.object(email_sender, "send_alert_digest", side_effect=slow_send),
+            patch.object(
+                alert_dispatcher,
+                "time",
+                SimpleNamespace(monotonic=lambda: clock.seconds),
+            ),
+        ):
+            assert alert_dispatcher.evaluate_email_alerts(now=now)["sent"] == 2
+            assert alert_dispatcher.evaluate_email_alerts(now=now)["sent"] == 1

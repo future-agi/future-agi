@@ -78,9 +78,11 @@ test('GW-E2E-061: A webhook delivery that failed is sent again with no new gatew
       },
     });
     expect(logged.status(), await logged.text()).toBe(200);
+    // The schedule can take the first attempt too; it is then stored a moment later.
+    await expect.poll(async () => (await deliveries())[0]?.attempts, { timeout: 30_000 }).toBe(1);
     const first = await deliveries();
     expect(first).toHaveLength(1);
-    expect(first[0]).toMatchObject({ status: 'pending', attempts: 1, payload: { request_id: requestId } });
+    expect(first[0]).toMatchObject({ status: 'pending', payload: { request_id: requestId } });
 
     await expect.poll(async () => (await deliveries())[0]?.attempts, SECOND_ATTEMPT).toBeGreaterThanOrEqual(2);
     // Logging a request also sends the organization's due deliveries. Any

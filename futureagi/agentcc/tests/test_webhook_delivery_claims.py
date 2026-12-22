@@ -1,6 +1,10 @@
 """Webhook deliveries are sent once, oldest first, and not a day late."""
 
+import re
+import socket
+import threading
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
@@ -8,14 +12,16 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+import requests
 from django.db import connections
 from django.utils import timezone
 
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
-from agentcc.services import webhook_delivery
+from agentcc.services import url_safety, webhook_delivery
 from agentcc.services.webhook_delivery import (
     DELIVERY_LEASE,
     MAX_EVENT_AGE,
+    WEBHOOK_REDIRECTED,
     WEBHOOK_TOO_OLD,
     deliver_webhook_events,
     fail_stale_webhook_events,
@@ -24,6 +30,7 @@ from agentcc.services.webhook_delivery import (
 from tfc.temporal.schedules.agentcc_alerts import (
     deliver_agentcc_webhook_events_activity,
 )
+from tfc.utils.ssrf_guard import IPClass
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
 
@@ -33,11 +40,13 @@ START = "tfc.temporal.drop_in.runner.start_activity"
 @pytest.fixture
 def receiver():
     """A webhook endpoint: what it was sent, how it answers and how slowly."""
-    state = SimpleNamespace(sent=[], status=200, seconds=0, on_post=None)
+    state = SimpleNamespace(sent=[], status=200, seconds=0, on_post=None, down=set())
 
     class _Session:
         def post(self, url, data, **kwargs):
             state.sent.append(data)
+            if url in state.down:
+                raise requests.ConnectionError
             if state.on_post:
                 state.on_post()
             time.sleep(state.seconds)
@@ -49,22 +58,23 @@ def receiver():
     with (
         patch.object(webhook_delivery, "ensure_public_http_url"),
         patch.object(
-            webhook_delivery, "build_ssrf_safe_session", lambda *_: _Session()
+            webhook_delivery, "build_ssrf_safe_session", lambda *_, **__: _Session()
         ),
     ):
         yield state
 
 
-@pytest.fixture
-def make_event(organization):
-    webhook = AgentccWebhook.no_workspace_objects.create(
-        organization=organization,
-        name="hook",
-        url="https://hooks.example.com/x",
-        events=["request.completed"],
+def _webhook(organization, name, url):
+    return AgentccWebhook.no_workspace_objects.create(
+        organization=organization, name=name, url=url, events=["request.completed"]
     )
 
-    def _make(name="event", age=timedelta(0), **fields):
+
+@pytest.fixture
+def make_event(organization):
+    default = _webhook(organization, "hook", "https://hooks.example.com/x")
+
+    def _make(name="event", age=timedelta(0), webhook=default, **fields):
         event = AgentccWebhookEvent.no_workspace_objects.create(
             organization=organization,
             webhook=webhook,
@@ -173,11 +183,225 @@ def test_the_oldest_event_is_sent_first(receiver, make_event):
 def test_a_run_starts_no_post_after_its_time_is_up(receiver, make_event):
     make_event("first", age=timedelta(minutes=1))
     make_event("second")
-    receiver.seconds = 0.2
+    spent = Counter()
+    receiver.on_post = lambda: spent.update(seconds=91)
+    clock = SimpleNamespace(monotonic=lambda: time.monotonic() + spent["seconds"])
 
-    deliver_webhook_events(max_seconds=0.1)
+    with patch.object(webhook_delivery, "time", clock):
+        deliver_webhook_events(max_seconds=90)
 
     assert receiver.sent == ['"first"']
+
+
+def test_a_dead_receiver_does_not_hold_back_another_webhook(
+    receiver, make_event, organization
+):
+    dead = _webhook(organization, "dead", "https://dead.example.com/x")
+    receiver.down.add(dead.url)
+    for n in range(5):
+        make_event(f"dead{n}", age=timedelta(hours=5 - n), webhook=dead)
+    make_event("alive")
+
+    result = deliver_webhook_events(limit=3)
+
+    # Its oldest event is tried once; the others wait for the next run.
+    assert sorted(receiver.sent) == ['"alive"', '"dead0"']
+    assert result == {"delivered": 1, "failed": 1}
+    waiting = AgentccWebhookEvent.no_workspace_objects.filter(webhook=dead, attempts=0)
+    assert waiting.filter(next_retry_at__isnull=True).count() == 4
+
+
+# --- One attempt --------------------------------------------------------------
+
+
+def _read_request(connection):
+    """One request: its head, then as much body as the head announces."""
+    with connection.makefile("rb") as stream:
+        head = b"".join(iter(stream.readline, b"\r\n"))
+        length = re.search(rb"(?i)content-length: (\d+)", head)
+        return (head + stream.read(int(length[1]) if length else 0)).decode()
+
+
+@pytest.fixture
+def local_receiver(monkeypatch):
+    """Real HTTP servers on loopback: ``serve(answer, host)`` returns a URL.
+    ``answer(connection, request)`` writes the response."""
+    for name in ("HTTP_PROXY", "ALL_PROXY", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+    monkeypatch.setattr(url_safety, "classify_ip", lambda address: IPClass.PUBLIC)
+    listeners = []
+
+    def serve(answer, host="127.0.0.1"):
+        listener = socket.create_server((host, 0))
+        listeners.append(listener)
+
+        def run():
+            while True:
+                try:
+                    connection, _ = listener.accept()
+                except OSError:
+                    return
+                with connection:
+                    try:
+                        answer(connection, _read_request(connection))
+                    except OSError:
+                        pass  # The sender hung up.
+
+        threading.Thread(target=run, daemon=True).start()
+        return f"http://{host}:{listener.getsockname()[1]}/hook"
+
+    yield serve
+    for listener in listeners:
+        listener.close()
+
+
+def _answers(status, location=None, seen=None):
+    def answer(connection, request):
+        if seen is not None:
+            seen.append(request)
+        extra = f"Location: {location}\r\n" if location else ""
+        connection.sendall(
+            f"HTTP/1.1 {status} X\r\n{extra}Content-Length: 0\r\n\r\n".encode()
+        )
+
+    return answer
+
+
+def _trickle(connection, request):
+    connection.sendall(b"HTTP/1.1 200 OK\r\nX-Slow: ")
+    for _ in range(100):
+        time.sleep(0.1)
+        connection.sendall(b"x")
+
+
+def test_a_receiver_that_trickles_its_answer_is_cut_off_and_given_up(
+    local_receiver, make_event, organization, monkeypatch
+):
+    monkeypatch.setattr(webhook_delivery, "TOTAL_POST_SECONDS", 1)
+    slow = _webhook(organization, "slow", local_receiver(_trickle))
+    event = make_event(webhook=slow, max_attempts=2)
+
+    started = time.monotonic()
+    assert deliver_webhook_events() == {"delivered": 0, "failed": 1}
+    assert time.monotonic() - started < 5
+    event.refresh_from_db()
+    assert (event.status, event.attempts) == (AgentccWebhookEvent.PENDING, 1)
+    assert event.last_error == "webhook_request_timeout"
+
+    with _later(timedelta(seconds=31)):
+        assert deliver_webhook_events() == {"delivered": 0, "failed": 1}
+    event.refresh_from_db()
+    assert (event.status, event.attempts) == (AgentccWebhookEvent.DEAD_LETTER, 2)
+
+
+def test_a_slow_name_lookup_counts_against_the_limit(
+    local_receiver, make_event, monkeypatch
+):
+    monkeypatch.setattr(webhook_delivery, "TOTAL_POST_SECONDS", 0.5)
+    release = threading.Event()
+    monkeypatch.setattr(
+        webhook_delivery, "ensure_public_http_url", lambda *_: release.wait(10)
+    )
+    event = make_event()
+
+    started = time.monotonic()
+    try:
+        deliver_webhook_events()
+    finally:
+        release.set()
+
+    assert time.monotonic() - started < 5
+    event.refresh_from_db()
+    assert (event.attempts, event.last_error) == (1, "webhook_request_timeout")
+
+
+@pytest.mark.parametrize("status", [301, 302, 303])
+def test_a_redirect_that_drops_the_event_is_not_a_delivery(
+    local_receiver, make_event, organization, status
+):
+    seen: list[str] = []
+    target = local_receiver(_answers(200, seen=seen))
+    url = local_receiver(_answers(status, target))
+    event = make_event(webhook=_webhook(organization, "moved", url))
+
+    assert deliver_webhook_events() == {"delivered": 0, "failed": 1}
+
+    event.refresh_from_db()
+    assert seen == []
+    assert event.status == AgentccWebhookEvent.FAILED
+    assert event.next_retry_at is None
+    assert event.last_response_code == status
+    assert shown_delivery_error(event.last_error) == WEBHOOK_REDIRECTED
+
+
+@pytest.mark.parametrize("status", [307, 308])
+def test_a_redirect_that_keeps_the_post_is_followed(
+    local_receiver, make_event, organization, status
+):
+    seen: list[str] = []
+    target = local_receiver(_answers(200, seen=seen))
+    url = local_receiver(_answers(status, target))
+    event = make_event("moved", webhook=_webhook(organization, "moved", url))
+
+    assert deliver_webhook_events() == {"delivered": 1, "failed": 0}
+
+    event.refresh_from_db()
+    assert event.status == AgentccWebhookEvent.DELIVERED
+    assert seen[0].startswith("POST ")
+    assert seen[0].endswith('"moved"')
+
+
+def test_a_redirect_loop_ends(local_receiver, make_event, organization):
+    seen: list[str] = []
+    url = local_receiver(_answers(307, "/hook", seen=seen))
+    event = make_event(webhook=_webhook(organization, "loop", url))
+
+    deliver_webhook_events()
+
+    event.refresh_from_db()
+    assert len(seen) == 1 + webhook_delivery.MAX_REDIRECTS
+    assert event.status == AgentccWebhookEvent.FAILED
+    assert event.last_error == WEBHOOK_REDIRECTED
+
+
+def test_a_redirect_to_a_private_address_is_refused(
+    local_receiver, make_event, organization, monkeypatch
+):
+    seen: list[str] = []
+    private = local_receiver(_answers(200, seen=seen), "127.0.0.2")
+    url = local_receiver(_answers(307, private))
+    monkeypatch.setattr(
+        url_safety,
+        "classify_ip",
+        lambda address: IPClass.PRIVATE if address == "127.0.0.2" else IPClass.PUBLIC,
+    )
+    event = make_event(webhook=_webhook(organization, "inward", url))
+
+    assert deliver_webhook_events() == {"delivered": 0, "failed": 1}
+
+    event.refresh_from_db()
+    assert seen == []
+    assert (event.attempts, event.last_error) == (1, "webhook_connection_error")
+
+
+def test_an_unexpected_error_is_a_failed_attempt(receiver, make_event):
+    event = make_event("bad", age=timedelta(minutes=1))
+    make_event("good")
+
+    def fail_once():
+        receiver.on_post = None
+        raise RuntimeError("a bug")
+
+    receiver.on_post = fail_once
+
+    assert deliver_webhook_events() == {"delivered": 1, "failed": 1}
+
+    event.refresh_from_db()
+    assert (event.status, event.attempts) == (AgentccWebhookEvent.PENDING, 1)
+    assert event.last_error == "webhook_delivery_error"
+    due_in = (event.next_retry_at - timezone.now()).total_seconds()
+    assert 20 < due_in <= 30
 
 
 def test_the_schedule_fails_events_due_over_a_day_ago(receiver, make_event):

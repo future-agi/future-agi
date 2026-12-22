@@ -4,10 +4,13 @@ import json
 import re
 import time
 from datetime import timedelta
+from typing import Any
+from urllib.parse import urljoin
 
 import requests as http_requests
 import structlog
-from django.db.models import Q
+from django.db.models import F, Q, Window
+from django.db.models.functions import Random, RowNumber
 from django.utils import timezone
 
 from agentcc.models.webhook import AgentccWebhookEvent
@@ -23,6 +26,7 @@ from agentcc.services.webhook_credential_access import (
 from agentcc.services.webhook_credential_storage import (
     WebhookCredentialStorageError,
 )
+from tfc.utils.ssrf_guard import run_before_deadline
 
 logger = structlog.get_logger(__name__)
 
@@ -30,11 +34,15 @@ DELIVER_EVENT_ACTIVITY = "deliver_agentcc_webhook_event_activity"
 # The request thread waits at most this long for Temporal to accept the start.
 START_TIMEOUT_SECONDS = 2
 
-# How long a claimed event stays with the sender that claimed it: longer than
-# one POST (POST_TIMEOUT_SECONDS to connect, then to answer). An event whose
-# sender died is due again when it ends.
+# How long a claimed event stays with the sender that claimed it: well above
+# TOTAL_POST_SECONDS. An event whose sender died is due again when it ends.
 DELIVERY_LEASE = timedelta(seconds=60)
+# To connect, and between two bytes of the answer.
 POST_TIMEOUT_SECONDS = 10
+# For one event: name lookup, connection, answer and every redirect.
+TOTAL_POST_SECONDS = 20
+MAX_REDIRECTS = 3
+REDIRECT_STATUSES = (301, 302, 303, 307, 308)
 
 # An event that was last due longer ago than this is not sent any more: its
 # receiver would take old news for new.
@@ -49,7 +57,7 @@ def fixed_webhook_error(exc: Exception) -> str:
     Never returns raw exception text, which can echo the target URL, query
     string, credentials, or upstream response details.
     """
-    if isinstance(exc, http_requests.Timeout):
+    if isinstance(exc, (http_requests.Timeout, TimeoutError)):
         return "webhook_request_timeout"
     if isinstance(exc, http_requests.exceptions.SSLError):
         return "webhook_tls_error"
@@ -171,10 +179,95 @@ def _record_attempt(event, lease):
     )
 
 
+def _next_events(queryset, limit):
+    """The next ``limit`` events: each webhook's oldest one, then each one's
+    second oldest, and so on, so a webhook with many events holds back no other.
+
+    The order between webhooks is random. With a fixed order the same few
+    receivers that never answer would use up every scheduled run."""
+    ids = list(
+        queryset.annotate(
+            turn=Window(
+                RowNumber(),
+                partition_by=[F("webhook_id")],
+                order_by=[F("created_at").asc(), F("pk").asc()],
+            )
+        )
+        .order_by("turn", Random())
+        .values_list("pk", flat=True)[:limit]
+    )
+    # Still only the due ones: another sender may have claimed one since.
+    events = queryset.select_related("webhook").in_bulk(ids)
+    return [events[pk] for pk in ids if pk in events]
+
+
+def _signed_request(event, material):
+    """The body and headers of an event's POST."""
+    body = json.dumps(event.payload)
+    headers = {"Content-Type": "application/json"}
+    headers.update(material.headers or {})
+    if material.secret:
+        sig = hmac.new(
+            material.secret.encode(),
+            body.encode(),
+            hashlib.sha256,
+        ).hexdigest()
+        headers["X-Agentcc-Signature"] = f"sha256={sig}"
+    return body, headers
+
+
+def _post(url, body, headers):
+    """POST and return the final status code, within TOTAL_POST_SECONDS.
+
+    Only 307 and 308 redirects are followed: they repeat the POST. The others
+    turn it into a GET without a body, which would look delivered."""
+    deadline = time.monotonic() + TOTAL_POST_SECONDS
+    run_before_deadline(
+        ensure_public_http_url, (url, WEBHOOK_PRIVATE_URL_ERROR), deadline
+    )
+    http: Any = build_ssrf_safe_session(WEBHOOK_PRIVATE_URL_ERROR, deadline=deadline)
+    # Without a target requests follows nothing and reads no redirect body.
+    http.get_redirect_target = lambda resp: None
+    try:
+        for _ in range(MAX_REDIRECTS + 1):
+            resp = http.post(
+                url,
+                data=body,
+                headers=headers,
+                timeout=POST_TIMEOUT_SECONDS,
+                # Only the status is used, so the body is never read.
+                stream=True,
+            )
+            resp.close()
+            if resp.status_code not in (307, 308) or not resp.headers.get("Location"):
+                break
+            target = urljoin(url, resp.headers["Location"])
+            if http.should_strip_auth(url, target):
+                headers = {
+                    k: v for k, v in headers.items() if k.lower() != "authorization"
+                }
+            url = target
+        return resp.status_code
+    finally:
+        http.close()
+
+
+def _failed_attempt(event, error, backoff):
+    """Count a failed attempt: due again after ``backoff``, or given up."""
+    event.attempts += 1
+    event.last_attempt_at = timezone.now()
+    event.last_error = error
+    if event.attempts >= event.max_attempts:
+        event.status = AgentccWebhookEvent.DEAD_LETTER
+        event.next_retry_at = None
+    else:
+        event.next_retry_at = timezone.now() + backoff
+
+
 def deliver_webhook_events(event_ids=None, org_id=None, limit=100, max_seconds=None):
-    """Send the events that are due, oldest first. Every sender claims an event
-    just before its POST, so overlapping calls never send one twice. Past
-    ``max_seconds`` no further event is started."""
+    """Send the events that are due, each webhook's oldest first. Every sender
+    claims an event just before its POST, so overlapping calls never send one
+    twice. Past ``max_seconds`` no further event is started."""
     started = time.monotonic()
     now = timezone.now()
     oldest = now - MAX_EVENT_AGE
@@ -188,13 +281,17 @@ def deliver_webhook_events(event_ids=None, org_id=None, limit=100, max_seconds=N
     if org_id:
         queryset = queryset.filter(organization_id=org_id)
 
-    all_events = list(queryset.select_related("webhook").order_by("created_at")[:limit])
+    all_events = _next_events(queryset, limit)
     delivered = 0
     failed = 0
+    # Webhooks that did not answer in this call: their other events wait.
+    unreachable = set()
 
     for event in all_events:
         if max_seconds is not None and time.monotonic() - started > max_seconds:
             break
+        if event.webhook_id in unreachable:
+            continue
         lease = _claim(event)
         if lease is None:
             continue
@@ -206,91 +303,47 @@ def deliver_webhook_events(event_ids=None, org_id=None, limit=100, max_seconds=N
             _record_attempt(event, lease)
             continue
 
+        backoff = timedelta(seconds=30 * 2**event.attempts)
         try:
-            material = read_delivery_material(webhook)
+            body, headers = _signed_request(event, read_delivery_material(webhook))
+            status_code = _post(webhook.url, body, headers)
         except WebhookCredentialStorageError:
-            event.attempts += 1
-            event.last_attempt_at = timezone.now()
-            event.last_error = WEBHOOK_CREDENTIALS_UNAVAILABLE
-            if event.attempts >= event.max_attempts:
-                event.status = AgentccWebhookEvent.DEAD_LETTER
-            else:
-                backoff = timedelta(minutes=2**event.attempts)
-                event.next_retry_at = timezone.now() + backoff
-            _record_attempt(event, lease)
-            failed += 1
-            continue
-
-        body = json.dumps(event.payload)
-        headers = {"Content-Type": "application/json"}
-        headers.update(material.headers or {})
-
-        if material.secret:
-            sig = hmac.new(
-                material.secret.encode(),
-                body.encode(),
-                hashlib.sha256,
-            ).hexdigest()
-            headers["X-Agentcc-Signature"] = f"sha256={sig}"
-
-        try:
-            ensure_public_http_url(webhook.url, WEBHOOK_PRIVATE_URL_ERROR)
-            http = build_ssrf_safe_session(WEBHOOK_PRIVATE_URL_ERROR)
-            try:
-                resp = http.post(
-                    webhook.url,
-                    data=body,
-                    headers=headers,
-                    timeout=POST_TIMEOUT_SECONDS,
-                    # Only the status is used: a body that never ends must
-                    # not outlast the claim.
-                    stream=True,
+            _failed_attempt(
+                event,
+                WEBHOOK_CREDENTIALS_UNAVAILABLE,
+                timedelta(minutes=2 ** (event.attempts + 1)),
+            )
+        except (http_requests.RequestException, OSError) as e:
+            unreachable.add(event.webhook_id)
+            _failed_attempt(event, fixed_webhook_error(e), backoff)
+        except Exception as e:  # noqa: BLE001 - one event never ends the run
+            if not isinstance(e, ValueError):
+                logger.exception(
+                    "webhook_event_delivery_error",
+                    event_id=str(event.id),
+                    error=str(e),
                 )
-                resp.close()
-            finally:
-                http.close()
-
-            event.last_response_code = resp.status_code
-            event.last_attempt_at = timezone.now()
-            event.attempts += 1
-
-            if 200 <= resp.status_code < 300:
+            _failed_attempt(event, fixed_webhook_error(e), backoff)
+        else:
+            event.last_response_code = status_code
+            if 200 <= status_code < 300:
+                event.attempts += 1
+                event.last_attempt_at = timezone.now()
                 event.status = AgentccWebhookEvent.DELIVERED
                 event.last_error = ""
                 event.next_retry_at = None
-                _record_attempt(event, lease)
-                delivered += 1
             else:
-                event.last_error = f"HTTP {resp.status_code}"
-                if event.attempts >= event.max_attempts:
-                    event.status = AgentccWebhookEvent.DEAD_LETTER
+                _failed_attempt(event, http_status_error(status_code), backoff)
+                if status_code in REDIRECT_STATUSES:
+                    # The same URL redirects the next time too.
+                    event.status = AgentccWebhookEvent.FAILED
+                    event.last_error = WEBHOOK_REDIRECTED
                     event.next_retry_at = None
-                else:
-                    event.status = AgentccWebhookEvent.PENDING
-                    backoff = timedelta(seconds=30 * (2 ** (event.attempts - 1)))
-                    event.next_retry_at = timezone.now() + backoff
-                _record_attempt(event, lease)
-                failed += 1
 
-        except (http_requests.RequestException, ConnectionError, ValueError) as e:
-            event.last_attempt_at = timezone.now()
-            event.attempts += 1
-            event.last_error = fixed_webhook_error(e)
-            if event.attempts >= event.max_attempts:
-                event.status = AgentccWebhookEvent.DEAD_LETTER
-                event.next_retry_at = None
-            else:
-                event.status = AgentccWebhookEvent.PENDING
-                backoff = timedelta(seconds=30 * (2 ** (event.attempts - 1)))
-                event.next_retry_at = timezone.now() + backoff
-            _record_attempt(event, lease)
-            failed += 1
-        except Exception as e:
-            logger.exception(
-                "webhook_event_delivery_error",
-                event_id=str(event.id),
-                error=str(e),
-            )
+        _record_attempt(event, lease)
+        if event.status == AgentccWebhookEvent.DELIVERED:
+            delivered += 1
+        else:
             failed += 1
 
     logger.info(

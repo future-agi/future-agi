@@ -1066,6 +1066,8 @@ class TestLogIngestion:
         mock_deliver_webhook_events.assert_called_once_with(
             org_id=organization.id,
             limit=100,
+            # The gateway waits for this response, so a backlog must not hold it.
+            max_seconds=5,
         )
 
     @patch("agentcc.services.webhook_delivery.deliver_webhook_events")

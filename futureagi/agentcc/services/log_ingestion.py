@@ -448,7 +448,12 @@ def _dispatch_webhook_events(org, logs, keys=None):
         from agentcc.services.webhook_delivery import deliver_webhook_events
 
         try:
-            deliver_webhook_events(org_id=org.id, limit=max(len(events_to_create), 100))
+            # The gateway waits for this response. The schedule sends the rest.
+            deliver_webhook_events(
+                org_id=org.id,
+                limit=max(len(events_to_create), 100),
+                max_seconds=WEBHOOK_SEND_SECONDS,
+            )
         except Exception:
             logger.exception("webhook_immediate_delivery_failed", org_id=str(org.id))
 
@@ -556,6 +561,8 @@ def _send_email_alerts(org, logs, keys=None):
             record_delivery_error(alert.id, dispatch_error_message(exc))
 
 
+# Past this, a log request starts no further webhook POST.
+WEBHOOK_SEND_SECONDS = 5
 MAX_BODY_SIZE = 65536  # 64KB
 MAX_SESSION_ID_LEN = 255  # matches VARCHAR(255) DB column
 

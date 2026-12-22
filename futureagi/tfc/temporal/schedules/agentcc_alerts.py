@@ -22,8 +22,9 @@ from tfc.temporal.schedules.config import ScheduleConfig
 
 logger = structlog.get_logger(__name__)
 
-# A run that overlaps the next tick is skipped (ScheduleOverlapPolicy.SKIP), so
-# each limit stays under its schedule's interval plus one tick.
+# While a run is going, its schedule starts no other one
+# (ScheduleOverlapPolicy.SKIP). Each run stops starting sends well before its
+# limit: DELIVERY_SEND_SECONDS here, EVALUATOR_SEND_SECONDS in the dispatcher.
 EVALUATOR_TIME_LIMIT = 120
 DELIVERY_TIME_LIMIT = 120
 # Due webhook events one schedule run delivers; the rest wait for the next run.
@@ -48,7 +49,7 @@ def dispatch_agentcc_email_alerts_activity(org_id):
     """Send one org's pending alert events now (started by log ingestion).
 
     Not retried by Temporal: a failed send stays pending and the evaluator
-    schedule retries it on its next tick, after the alert's cooldown.
+    schedule tries it again later (alert_dispatcher.FAILED_SEND_WAIT).
     """
     from agentcc.services.alert_dispatcher import dispatch_pending
 

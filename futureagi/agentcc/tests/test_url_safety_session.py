@@ -4,12 +4,17 @@ address it checked, and checks each redirect hop again."""
 import io
 import ipaddress
 import socket
+import sys
+import threading
+import time
+from functools import partial
 from unittest.mock import patch
 
 import pytest
 import requests
 import urllib3
 
+from agentcc.services import url_safety
 from agentcc.services.url_safety import (
     ALLOW_PRIVATE_PROVIDER_URLS_ENV,
     _proxy_keeps_checked_address,
@@ -35,6 +40,17 @@ def no_ambient_proxies(monkeypatch):
     for name in PROXY_VARIABLES:
         monkeypatch.delenv(name, raising=False)
         monkeypatch.delenv(name.lower(), raising=False)
+
+
+@pytest.fixture(autouse=True, params=[None, 60], ids=["no-deadline", "deadline"])
+def deadline(request, monkeypatch):
+    """Every rule in this file holds for a session with a deadline too."""
+    if request.param:
+        monkeypatch.setattr(
+            sys.modules[__name__],
+            "build_ssrf_safe_session",
+            partial(build_ssrf_safe_session, deadline=time.monotonic() + request.param),
+        )
 
 
 def _resolver(answers):
@@ -341,6 +357,31 @@ def test_an_https_url_is_tunnelled_through_the_proxy_to_the_checked_address(
     assert url == "/v1/models"
     assert host == "models.example"
     assert looked_up == ["models.example"]
+
+
+def test_the_connection_to_a_proxy_asks_for_the_checked_address(monkeypatch):
+    listener = socket.create_server(("127.0.0.1", 0))
+    asked = []
+
+    def proxy():
+        connection, _ = listener.accept()
+        with connection:
+            asked.append(connection.recv(4096).decode().splitlines()[0])
+            connection.sendall(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+
+    thread = threading.Thread(target=proxy, daemon=True)
+    thread.start()
+    port = listener.getsockname()[1]
+    monkeypatch.setenv("HTTPS_PROXY", f"http://127.0.0.1:{port}")
+    monkeypatch.setattr(
+        url_safety, "_checked_addresses", lambda *_args, **_kwargs: [PUBLIC]
+    )
+
+    with listener, pytest.raises(requests.exceptions.ProxyError):
+        build_ssrf_safe_session(REFUSED).get("https://models.example/v1", timeout=5)
+
+    thread.join(5)
+    assert asked == [f"CONNECT {PUBLIC}:443 HTTP/1.1"]
 
 
 def test_proxy_credentials_go_to_the_tunnel_not_the_destination(monkeypatch):
