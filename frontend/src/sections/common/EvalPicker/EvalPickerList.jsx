@@ -709,6 +709,8 @@ const EvalPickerList = ({ onSelectEval }) => {
     setSorting,
     filters,
     setFilters,
+    filterCombinator,
+    setFilterCombinator,
   } = useEvalPickerData({
     sourceId: useScopedEvals ? sourceId : null,
     enabled: true,
@@ -1225,10 +1227,16 @@ const EvalPickerList = ({ onSelectEval }) => {
         onClose={() => setFilterAnchorEl(null)}
         currentFilters={filters}
         lockedFilters={lockedFilters}
+        supportsOrCombinator
+        filterCombinator={filterCombinator}
+        onFilterCombinatorChange={(next) => {
+          setFilterCombinator(next);
+          setPage(0);
+        }}
         onApply={(newFilters) => {
           setFilters(newFilters);
+          if (!newFilters) setFilterCombinator("and");
           setPage(0);
-          setExpandedEvalId(null);
         }}
       />
     </Box>
