@@ -27,7 +27,7 @@ from tracer.models.feed_alert import ErrorFeedAlertRule
 
 HEALTH_STATES = ("healthy", "failing", "slow", "off", "blocked", "unknown")
 
-_CONNECTION_HEALTH = {
+_CONNECTION_HEALTH: dict[str, str] = {
     ConnectionStatus.ACTIVE: "healthy",
     ConnectionStatus.SYNCING: "healthy",
     ConnectionStatus.BACKFILLING: "healthy",

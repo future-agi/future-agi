@@ -327,6 +327,92 @@ def test_the_route_follows_the_workspace_the_request_names(
     assert "b-hook" not in refused.content.decode()
 
 
+def _key_client(user, organization, workspace, *, key_type="user"):
+    """A client with a real key that carries ``workspace`` and names no workspace in its headers."""
+    from accounts.tests.personal_keys import personal_key_for
+    from tfc.middleware.workspace_context import clear_workspace_context
+    from webhooks.tests.api_support import KeyClient
+
+    clear_workspace_context()
+    key = personal_key_for(user, organization, name="bound", workspace=workspace)
+    if key_type != "user":
+        key.type = key_type
+        key.save(update_fields=["type"])
+    c = KeyClient()
+    c.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    return c
+
+
+def _naming(ws):
+    return {} if ws is None else {"HTTP_X_WORKSPACE_ID": str(ws.id)}
+
+
+def _two_workspaces(organization, workspace, user):
+    other = workspace_in(organization, "Other", user)
+    _slack(organization, workspace, user, name="Default ws")
+    _slack(organization, other, user, name="Other ws")
+    make_endpoint(organization, workspace, name="a-hook")
+    make_endpoint(organization, other, name="b-hook")
+    return other
+
+
+def test_a_workspace_pinned_key_lists_only_its_own_workspace(
+    keys, organization, workspace, user
+):
+    """A pinned key sees its own workspace's destinations, whether the request names no workspace or another one."""
+    other = _two_workspaces(organization, workspace, user)
+    c = _key_client(user, organization, other)
+    for names in (None, workspace):
+        r = c.get(URL, **_naming(names))
+        assert r.status_code == 200, r.content
+        body = r.json()["result"]
+        assert [d["name"] for d in body["destinations"]] == ["Other ws", "b-hook"]
+        assert body["webhooks"]["workspace_id"] == str(other.id)
+
+
+def test_a_pinned_key_never_lists_the_whole_org_when_no_workspace_is_resolved(
+    keys, organization, workspace, user
+):
+    """The view keeps to the key's workspace by itself: with no workspace on the request, it must not fall back to
+    every workspace of the org."""
+    from rest_framework.test import APIRequestFactory, force_authenticate
+
+    from accounts.tests.personal_keys import personal_key_for
+    from integrations.views.destinations import DestinationsView
+    from tfc.middleware.workspace_context import clear_workspace_context
+
+    other = _two_workspaces(organization, workspace, user)
+    clear_workspace_context()
+    key = personal_key_for(user, organization, name="pinned", workspace=other)
+    request = APIRequestFactory().get(URL)
+    request.organization = organization
+    request.workspace = None
+    request.org_api_key = key
+    force_authenticate(request, user=user)
+    r = DestinationsView.as_view()(request)
+    assert r.status_code == 200, r.data
+    result = r.data["result"]
+    assert [d["name"] for d in result["destinations"]] == ["Other ws", "b-hook"]
+    assert result["webhooks"]["workspace_id"] == str(other.id)
+
+
+def test_a_system_key_follows_the_workspace_the_request_names(
+    keys, organization, workspace, user
+):
+    """A system key's workspace is a default, not a limit: the registry lists the connections of the workspace the
+    request names, the same ones GET /integrations/connections/ lists."""
+    other = _two_workspaces(organization, workspace, user)
+    c = _key_client(user, organization, workspace, key_type="system")
+    for names, expected in ((None, "Default ws"), (other, "Other ws")):
+        h = _naming(names)
+        listed = c.get("/integrations/connections/", **h).json()["result"]
+        assert [x["display_name"] for x in listed["connections"]] == [expected]
+        body = c.get(URL, **h).json()["result"]
+        slack = [d["name"] for d in body["destinations"] if d["kind"] == "slack"]
+        assert slack == [expected]
+        assert body["webhooks"]["workspace_id"] == str((names or workspace).id)
+
+
 def test_the_route_for_each_role(keys, organization, workspace, user):
     make_endpoint(organization, workspace, name="ws-hook")
     make_endpoint(organization, None, name="org-hook")

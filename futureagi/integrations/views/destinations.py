@@ -19,6 +19,7 @@ from integrations.serializers.destinations import (
     DestinationsResponse,
 )
 from integrations.services.destinations import list_destinations, webhooks_availability
+from tfc.permissions.rbac import is_workspace_bound_org_key
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 
@@ -63,6 +64,13 @@ class DestinationsView(APIView):
         ws = getattr(request, "workspace", None)
         ws_id = None if ws is None else str(ws.id)
         caller = _webhooks_caller(request)
+        # The one scope of every list below. A workspace-pinned key is confined to its own workspace, whatever the
+        # request resolved to (or if it resolved none). A system key's workspace is only a default, so it follows the
+        # workspace the request names, as GET /integrations/connections/ does.
+        key = getattr(request, "org_api_key", None)
+        ws_scope = ws_id
+        if key is not None and is_workspace_bound_org_key(key):
+            ws_scope = str(key.workspace_id)
         avail = webhooks_availability()
 
         def can(action, workspace_id) -> bool:
@@ -74,11 +82,10 @@ class DestinationsView(APIView):
         kind = request.validated_query_data.get("kind")
         rows = list_destinations(
             org.id,
-            ws_id,
+            ws_scope,
             can_view_endpoint=can_view,
             kinds=None if not kind else (kind,),
         )
-        ws_scope = caller.request_workspace_id if caller is not None else ws_id
         webhooks = {
             "available": avail["available"],
             "reasons": avail["reasons"],
