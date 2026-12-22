@@ -723,7 +723,7 @@ const AddProviderDialog = ({
   // Reset on close as well as an initial Add. Switching presets resets in its
   // handler, not an isEditMode effect that would put the picker back on OpenAI.
   useEffect(() => {
-    if (!open || !isEditMode) resetForm();
+    if (!open || (!editTarget && (!initialPreset || !isEditMode))) resetForm();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialPreset]);
 

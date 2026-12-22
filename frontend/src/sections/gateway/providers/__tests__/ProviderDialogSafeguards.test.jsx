@@ -6,6 +6,12 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 
 const mockUpdateMutate = vi.fn();
 const mockUpdateReset = vi.fn();
+const mockSavedModels = { current: [] };
+const mockFetchModelsMutate = vi.fn((args, opts) => {
+  if (args?.savedModelsOnly) {
+    opts?.onSuccess?.({ models: mockSavedModels.current });
+  }
+});
 const mockUpdateState = {
   mutate: mockUpdateMutate,
   reset: mockUpdateReset,
@@ -15,8 +21,12 @@ const mockUpdateState = {
 };
 
 vi.mock("../hooks/useGatewayConfig", () => ({
+  gatewayConfigRefreshFailed: () => false,
   useUpdateProvider: () => mockUpdateState,
-  useFetchProviderModels: () => ({ mutate: vi.fn(), isPending: false }),
+  useFetchProviderModels: () => ({
+    mutate: mockFetchModelsMutate,
+    isPending: false,
+  }),
 }));
 
 vi.mock("../../models/hooks/useManagedModels", () => ({
@@ -47,6 +57,7 @@ describe("AddProviderDialog safeguards", () => {
     vi.clearAllMocks();
     mockUpdateState.isError = false;
     mockUpdateState.error = null;
+    mockSavedModels.current = [];
   });
 
   it("opens on the first unconnected provider when no initialPreset is forced", () => {
@@ -65,6 +76,7 @@ describe("AddProviderDialog safeguards", () => {
   });
 
   it("keeps saved models hydrated when opening an already-connected preset", async () => {
+    mockSavedModels.current = ["gpt-4o", "gpt-4o-mini"];
     renderDialog({
       initialPreset: "openai",
       existingNames: ["openai"],
@@ -104,6 +116,7 @@ describe("AddProviderDialog safeguards", () => {
   });
 
   it("preserves an existing routing weight set via the API when editing a provider", async () => {
+    mockSavedModels.current = ["gpt-4o"];
     renderDialog({
       provider: {
         name: "openai",
