@@ -196,9 +196,7 @@ def drop_user_email(logger, method_name: str, event_dict: dict) -> dict:
 
 # Personal fields that never belong in a log line. user_id stays: it links a
 # line to an account without carrying the person's details.
-PERSONAL_LOG_KEYS = frozenset(
-    {"user_email", "email", "ip", "client_ip", "remote_addr"}
-)
+PERSONAL_LOG_KEYS = frozenset({"user_email", "email", "ip", "client_ip", "remote_addr"})
 # Any key with this suffix (operator_email, target_email, ...) is dropped too.
 PERSONAL_LOG_KEY_SUFFIX = "_email"
 
@@ -256,9 +254,7 @@ def render_exc_info_without_messages(
     of every other record as before.
     """
     del method_name
-    if not _renders_exception_without_messages(
-        _source_logger_name(logger, event_dict)
-    ):
+    if not _renders_exception_without_messages(_source_logger_name(logger, event_dict)):
         return event_dict
     exc_info = event_dict.pop("exc_info", None)
     if exc_info is True:
