@@ -1704,9 +1704,7 @@ def _ingest_outcome_events(events):
             continue
         org_key = str(row.organization_id)
         if org_key not in storage_off:
-            storage_off[org_key] = (
-                _gateway_log_storage_mode(row.organization) == "off"
-            )
+            storage_off[org_key] = _gateway_log_storage_mode(row.organization) == "off"
         if storage_off[org_key]:
             continue
         rows.append(row)

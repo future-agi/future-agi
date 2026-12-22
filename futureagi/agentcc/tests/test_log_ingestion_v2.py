@@ -390,9 +390,7 @@ class TestOutcomeEvents:
         ingest_request_logs(
             [
                 _outcome_event(organization),
-                _outcome_event(
-                    other, event_id="0d3a4e5f-6a7b-5c8d-9e0f-1a2b3c4d5e6f"
-                ),
+                _outcome_event(other, event_id="0d3a4e5f-6a7b-5c8d-9e0f-1a2b3c4d5e6f"),
             ]
         )
 
@@ -420,9 +418,9 @@ class TestOutcomeEvents:
             ingest_request_logs([_outcome_event(organization, **fields)])
 
         assert not AgentccRequestOutcome.objects.exists()
-        assert [log["reason"] for log in logs if log["event"] == "outcome_event_rejected"] == [
-            reason
-        ]
+        assert [
+            log["reason"] for log in logs if log["event"] == "outcome_event_rejected"
+        ] == [reason]
 
     @pytest.mark.usefixtures("storage_off")
     def test_an_org_that_stores_no_logs_stores_no_outcomes(self, organization):
@@ -525,9 +523,7 @@ class TestRequestLogV2Api:
 
         assert self._ids(response) == {"req-v2", "req-old"}
 
-    def test_error_category_matches_the_column_or_the_metadata(
-        self, auth_client, rows
-    ):
+    def test_error_category_matches_the_column_or_the_metadata(self, auth_client, rows):
         assert self._ids(
             auth_client.get("/agentcc/request-logs/?error_category=budget")
         ) == {"req-v2"}
