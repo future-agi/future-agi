@@ -67,7 +67,7 @@ test('GW-E2E-036: Rotating a gateway key secret keeps the key and lets the old s
 
     await page.goto(KEYS_ROUTE);
     await page.getByRole('button', { name: `Actions for ${name}`, exact: true }).click({ timeout: UI_READY });
-    await expect(page.getByRole('menuitem', { name: 'Rotate secret', exact: true })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Rotate secret', exact: true })).toBeVisible({ timeout: UI_READY });
     await expect(page.getByRole('menuitem', { name: 'Rotate', exact: true })).toHaveCount(0);
     await page.getByRole('menuitem', { name: 'Rotate secret', exact: true }).click();
     const dialog = page.getByTestId('rotate-secret-dialog');
