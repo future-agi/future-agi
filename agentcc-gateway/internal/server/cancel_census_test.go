@@ -44,7 +44,8 @@ var censusDirs = []string{".", "../routing", "../middleware", "../pipeline"}
 var cancelCensus = map[string]int{
 	// The request's own time limits. Each cancel runs when its handler
 	// returns, after the handler's records; the limit itself ends the context
-	// as DeadlineExceeded, which the record sites still count.
+	// as DeadlineExceeded, which the record sites count unless the client set
+	// that limit (models.EndedByCaller).
 	"middleware/timeout.go TimeoutSkipping time limit":                              1,
 	"server/handlers.go Handlers.ChatCompletion time limit":                         1,
 	"server/handlers_completion.go Handlers.TextCompletion time limit":              1,

@@ -146,7 +146,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 			markDispatchedWithoutUsage(rc, attemptID)
 		}
 		if err != nil {
-			h.recordProviderOutcome(ctx, callProvider, time.Since(started), err)
+			h.recordProviderOutcome(attemptCtx, callProvider, time.Since(started), err)
 			cancelAndDrainStream(attemptCancel, candidateChunks)
 			return wrapAttemptTimeout(hopCtx, callCtx, err)
 		}

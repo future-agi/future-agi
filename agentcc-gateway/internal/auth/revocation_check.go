@@ -62,7 +62,9 @@ func (ks *KeyStore) activeWithRevocationCtx(ctx context.Context, hash string, ma
 
 	var freshUntil time.Time
 	if binding != nil {
-		checkCtx, cancel := context.WithTimeout(ctx, time.Second)
+		// The check's own timeout, not the request's: a caller's short deadline
+		// says nothing about the store and must not open its circuit breaker.
+		checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 		freshUntil, _ = checkCtx.Deadline()
 		revoked, err := binding.check(checkCtx, id, identity)
 		expired := checkCtx.Err() != nil

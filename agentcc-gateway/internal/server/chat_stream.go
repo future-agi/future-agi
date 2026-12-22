@@ -153,8 +153,13 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	var upstreamErr error
 	defer func() {
 		if !callerStoppedStream(ctx, clientWriteFailed) {
-			opened.lease.Complete(ctx, upstreamErr)
-			h.recordProviderOutcome(ctx, servingProvider, opened.firstChunkLatency, upstreamErr)
+			// The request's deadline-ms bounds the upstream call's context, not ctx.
+			callCtx := ctx
+			if errors.Is(context.Cause(opened.ctx), models.ErrRequestTimeLimit) {
+				callCtx = opened.ctx
+			}
+			opened.lease.Complete(callCtx, upstreamErr)
+			h.recordProviderOutcome(callCtx, servingProvider, opened.firstChunkLatency, upstreamErr)
 		} else {
 			opened.lease.Abandon()
 		}

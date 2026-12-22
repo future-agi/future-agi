@@ -270,6 +270,38 @@ func TestEngineContextCancelled(t *testing.T) {
 	}
 }
 
+// A request out of time is a timeout, not whatever refusal a later plugin
+// makes of a context that has ended. Who the caller is still comes first.
+func TestEngineOutOfTimeIsATimeoutAfterAuth(t *testing.T) {
+	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	for _, keyValid := range []bool{true, false} {
+		auth := &mockPlugin{name: "auth", priority: 20, onReq: func(context.Context, *models.RequestContext) PluginResult {
+			if !keyValid {
+				return ResultError(models.ErrUnauthorized("invalid key"))
+			}
+			return ResultContinue()
+		}}
+		policy := &mockPlugin{name: "toolpolicy", priority: 36, onReq: func(context.Context, *models.RequestContext) PluginResult {
+			return ResultError(models.ErrBadRequest("policy", "cannot read the body"))
+		}}
+		rc := models.AcquireRequestContext()
+		err := NewEngine(auth, policy).Process(expired, rc, func(context.Context, *models.RequestContext) error {
+			t.Error("the provider was called")
+			return nil
+		})
+		want := 408
+		if !keyValid {
+			want = 401
+		}
+		var apiErr *models.APIError
+		if !errors.As(err, &apiErr) || apiErr.Status != want {
+			t.Errorf("valid key %v: got %v, want status %d", keyValid, err, want)
+		}
+		rc.Release()
+	}
+}
+
 // readOnlyPostPlugin mimics what the real post-parallel plugins do to the
 // shared context: direct key lookups plus whole-map range loops over Metadata
 // and Timings. It writes nothing.

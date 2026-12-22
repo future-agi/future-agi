@@ -75,3 +75,30 @@ func TestAuthenticateContextRevokedIsNotStoreUnavailable(t *testing.T) {
 		t.Fatalf("revoked key: key=%v err=%v, want nil, nil", key, err)
 	}
 }
+
+// The caller's own time limit does not cut the check short, so it cannot look
+// like a store failure: the check runs to its answer on its own timeout, and
+// that answer decides. A key is never admitted without one.
+func TestAuthenticateContextCheckOutlivesTheCallersDeadline(t *testing.T) {
+	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	for _, tc := range []struct {
+		name     string
+		check    func(context.Context) (bool, error)
+		admitted bool
+		err      error
+	}{
+		{"active", func(ctx context.Context) (bool, error) { return false, ctx.Err() }, true, nil},
+		{"revoked", func(ctx context.Context) (bool, error) { return true, ctx.Err() }, false, nil},
+		{"no answer", func(ctx context.Context) (bool, error) { <-ctx.Done(); return false, ctx.Err() }, false, ErrAuthStoreUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ks := revocationCheckStore(t)
+			bindRevocationCheck(t, ks, func(ctx context.Context, _ string) (bool, error) { return tc.check(ctx) })
+			key, err := ks.AuthenticateContext(expired, "synthetic-target-credential")
+			if (key != nil) != tc.admitted || !errors.Is(err, tc.err) {
+				t.Fatalf("admitted=%v err=%v, want admitted=%v err=%v", key != nil, err, tc.admitted, tc.err)
+			}
+		})
+	}
+}

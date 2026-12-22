@@ -154,6 +154,11 @@ func (e *Engine) process(ctx context.Context, rc *models.RequestContext, provide
 				return err
 			}
 		}
+		// A caller let in after its time ran out gets the timeout below. A
+		// plugin from here on would refuse it for a body it cannot read in time.
+		if p.Priority() >= guardrailPolicyPriority && ctx.Err() != nil {
+			break
+		}
 		if p.Name() == "guardrails" {
 			guardrailPolicyChecked = true
 		}
