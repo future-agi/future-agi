@@ -47,7 +47,7 @@ from simulate.models.env_hub import (
     EnvHubVisibility,
 )
 from simulate.serializers.harness_release import HarnessCatalogueListResponseSerializer
-from simulate.services import harness_releases, harness_storage
+from simulate.services import harness_catalogue, harness_releases, harness_storage
 from simulate.services.env_hub.publishing import (
     OFFICIAL_PUBLISHER_HANDLE,
     ensure_official_publisher,
@@ -1931,3 +1931,353 @@ def test_fork_official_postgres_release_and_removed_entry_410_vs_cross_org_404(
     missing_pull_b = member_b.post(_pull_url("no-org", "no-env"), {}, format="json")
     assert rem_pull_b.status_code == status.HTTP_404_NOT_FOUND
     assert rem_pull_b.json() == missing_pull_b.json()
+
+
+@override_settings(ENV_HUB_PRIVATE_PUBLISH=False, ENV_HUB_PUBLIC_PUBLISH=False)
+def test_flag_off_catalogue_preserves_parent_behavior_with_community_and_duplicate_digests(
+    release_archive_store: dict[str, bytes],
+) -> None:
+    org_a, ws_a, _ = _create_org_and_workspaces("FlagOffParityA")
+    org_b, ws_b, _ = _create_org_and_workspaces("FlagOffParityB")
+    pub_a = _create_publisher(org_a, handle="parityorga")
+    pub_b = _create_publisher(org_b, handle="parityorgb")
+
+    # Public community entry owned by Org B (not backed by any release visible to Org A).
+    comm_env, comm_suite, comm_pub = _create_sealed_release_pair(
+        organization=org_b,
+        workspace=ws_b,
+        name="comm_only_env",
+        archive_store=release_archive_store,
+    )
+    _create_hub_version_entry(
+        publisher=pub_b,
+        name="comm-only-env",
+        visibility=EnvHubVisibility.PUBLIC,
+        environment_release=comm_env,
+        suite_release=comm_suite,
+        public_suite_release=comm_pub,
+        title="Community Only Env",
+    )
+
+    member_a = _member_client(org_a, ws_a)
+
+    # With no visible releases and flag OFF, early return avoids any Hub version query
+    # and never appends community entries.
+    with CaptureQueriesContext(connection) as empty_queries:
+        empty_resp = member_a.get(CATALOGUE_URL)
+    assert empty_resp.status_code == status.HTTP_200_OK, empty_resp.data
+    assert empty_resp.data["results"] == []
+    assert empty_resp.data["total"] == 0
+    assert empty_resp.data["facets"]["source"] == []
+    assert not any(
+        "simulate_env_hub_version" in query["sql"].lower()
+        for query in empty_queries.captured_queries
+    )
+    assert member_a.get(CATALOGUE_URL, {"source": "community"}).data["results"] == []
+    interest_resp = member_a.post(
+        "/simulate/api/harness-releases/catalogue/interest/",
+        {"entry_key": "hub:parityorgb/comm-only-env"},
+        format="json",
+    )
+    assert interest_resp.status_code == status.HTTP_404_NOT_FOUND
+
+    # 1. Org A release matching a public non-official/community Hub version.
+    org_matched_env, org_matched_suite, org_matched_pub = _create_sealed_release_pair(
+        organization=org_a,
+        workspace=ws_a,
+        name="org_matched_env",
+        archive_store=release_archive_store,
+    )
+    _create_hub_version_entry(
+        publisher=pub_a,
+        name="org-matched-env",
+        visibility=EnvHubVisibility.PUBLIC,
+        environment_release=org_matched_env,
+        suite_release=org_matched_suite,
+        public_suite_release=org_matched_pub,
+        title="Hub Community Title",
+        summary="Hub community summary.",
+        domain="insurance",
+        modalities=["audio", "text"],
+        split_counts={"train": 2, "test": 1},
+    )
+
+    # 2. System release and Org A release with distinct env digests sharing the exact same
+    # base suite digest (list_releases returns both; flag-OFF must NOT digest-dedup them).
+    sys_dup_env, sys_dup_suite, _ = _create_sealed_release_pair(
+        organization=None,
+        workspace=None,
+        name="shared_digest_world",
+        archive_store=release_archive_store,
+        source="",
+    )
+    org_dup_digest = _digest("org-dup-env-distinct")
+    with harness_releases.owned_by_organization(org_a):
+        org_dup_env = HarnessEnvironmentRelease.no_workspace_objects.create(
+            organization=org_a,
+            workspace=ws_a,
+            digest=org_dup_digest,
+            name="shared_digest_copy",
+            object_key=f"harness-releases/{org_a.id}/environment/{org_dup_digest.removeprefix('sha256:')}.tar.gz",
+            manifest={**sys_dup_env.manifest, "digest": org_dup_digest, "name": "shared_digest_copy"},
+            tools=sys_dup_env.tools,
+            policy=sys_dup_env.policy,
+        )
+        HarnessSuiteRelease.no_workspace_objects.create(
+            organization=org_a,
+            workspace=ws_a,
+            digest=sys_dup_suite.digest,
+            name=sys_dup_suite.name,
+            environment=org_dup_env,
+            object_key=f"harness-releases/{org_a.id}/suite/{sys_dup_suite.digest.removeprefix('sha256:')}.tar.gz",
+            manifest=sys_dup_suite.manifest,
+            personas=sys_dup_suite.personas,
+            splits=sys_dup_suite.splits,
+        )
+
+    with CaptureQueriesContext(connection) as populated_queries:
+        populated_resp = member_a.get(CATALOGUE_URL)
+    assert populated_resp.status_code == status.HTTP_200_OK, populated_resp.data
+    assert populated_resp.data["total"] == 3
+    by_id = {item["id"]: item for item in populated_resp.data["results"]}
+    assert set(by_id) == {
+        str(org_matched_env.id),
+        str(sys_dup_env.id),
+        str(org_dup_env.id),
+    }
+
+    matched_item = by_id[str(org_matched_env.id)]
+    assert matched_item["source_kind"] == "futureagi"
+    assert matched_item["source_label"] == "Future AGI"
+    assert matched_item["source_host"] == "Workspace"
+    assert matched_item["source_url"] is None
+    assert matched_item["split_counts"] == {}
+    assert matched_item["splits"] == []
+    assert matched_item["release_version"] == org_matched_env.digest.removeprefix("sha256:")[:12]
+    assert matched_item["name"] == "Org Matched Env"
+    assert matched_item["tagline"] == ""
+    assert matched_item["hub_ref"] is None
+    assert matched_item["can_fork"] is False
+    # Parent commit behavior: matched public Hub version still drives taxonomy & licence.
+    assert matched_item["agent_type"] == "voice"
+    assert matched_item["category"] == "insurance"
+    assert matched_item["license_spdx"] == "Apache-2.0"
+
+    assert all(
+        item["source_kind"] not in ("community", "organization")
+        for item in populated_resp.data["results"]
+    )
+    assert populated_resp.data["facets"]["source"] == [
+        {"value": "futureagi", "label": "Future AGI", "count": 3}
+    ]
+
+    hub_sql = [
+        query["sql"].lower()
+        for query in populated_queries.captured_queries
+        if "simulate_env_hub_version" in query["sql"].lower()
+    ]
+    assert len(hub_sql) == 1
+    assert "'official'" not in hub_sql[0]
+
+
+@override_settings(ENV_HUB_PRIVATE_PUBLISH=True, ENV_HUB_PUBLIC_PUBLISH=False)
+def test_catalogue_community_query_is_bounded_in_sql(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    org_a, ws_a, _ = _create_org_and_workspaces("CommLimitA")
+    org_b, ws_b, _ = _create_org_and_workspaces("CommLimitB")
+    pub_b = _create_publisher(org_b, handle="commlimitb")
+
+    for index in range(3):
+        _create_hub_version_entry(
+            publisher=pub_b,
+            name=f"comm-bounded-{index}",
+            visibility=EnvHubVisibility.PUBLIC,
+            title=f"Community Bounded {index}",
+        )
+
+    monkeypatch.setattr(harness_catalogue, "MAX_COMMUNITY_CATALOGUE_ENTRIES", 2)
+    client_a = _member_client(org_a, ws_a)
+
+    with CaptureQueriesContext(connection) as captured:
+        resp = client_a.get(CATALOGUE_URL, {"source": "community"})
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    assert len(resp.data["results"]) == 2
+
+    community_sql = [
+        query["sql"].lower()
+        for query in captured.captured_queries
+        if "simulate_env_hub_version" in query["sql"].lower()
+        and "'public'" in query["sql"].lower()
+    ]
+    assert len(community_sql) == 1
+    assert "limit 2" in community_sql[0]
+
+
+@override_settings(ENV_HUB_PRIVATE_PUBLISH=True, ENV_HUB_PUBLIC_PUBLISH=False)
+def test_fork_restores_soft_deleted_env_and_suite_releases_for_caller_org(
+    release_archive_store: dict[str, bytes],
+) -> None:
+    org_a, ws_a, _ = _create_org_and_workspaces("SoftForkSource")
+    org_b, ws_b, ws_b_secondary = _create_org_and_workspaces("SoftForkCaller")
+    pub_a = _create_publisher(org_a, handle="softforksrc")
+    _create_publisher(org_b, handle="softforkdst")
+
+    # 1. env_package source with soft-deleted env & suite releases in caller's workspace.
+    env_pkg_env, env_pkg_full, env_pkg_pub = _create_sealed_release_pair(
+        organization=org_a,
+        workspace=ws_a,
+        name="soft_envpkg",
+        archive_store=release_archive_store,
+        source=harness_releases.ENV_PACKAGE_SOURCE,
+    )
+    assert env_pkg_pub is not None
+    _create_hub_version_entry(
+        publisher=pub_a,
+        name="soft-envpkg",
+        visibility=EnvHubVisibility.PUBLIC,
+        environment_release=env_pkg_env,
+        suite_release=env_pkg_full,
+        public_suite_release=env_pkg_pub,
+    )
+
+    deleted_at = timezone.now()
+    with harness_releases.owned_by_organization(org_b):
+        soft_deleted_env = HarnessEnvironmentRelease.no_workspace_objects.create(
+            organization=org_b,
+            workspace=ws_b,
+            digest=env_pkg_env.digest,
+            name=env_pkg_env.name,
+            object_key=f"harness-releases/{org_b.id}/environment/{env_pkg_env.digest.removeprefix('sha256:')}.tar.gz",
+            manifest=env_pkg_env.manifest,
+            tools=env_pkg_env.tools,
+            policy=env_pkg_env.policy,
+            deleted=True,
+            deleted_at=deleted_at,
+        )
+        soft_deleted_suite = HarnessSuiteRelease.no_workspace_objects.create(
+            organization=org_b,
+            workspace=ws_b,
+            digest=env_pkg_pub.digest,
+            name=env_pkg_pub.name,
+            environment=soft_deleted_env,
+            object_key=f"harness-releases/{org_b.id}/suite/{env_pkg_pub.digest.removeprefix('sha256:')}.tar.gz",
+            manifest=env_pkg_pub.manifest,
+            personas=env_pkg_pub.personas,
+            splits=env_pkg_pub.splits,
+            deleted=True,
+            deleted_at=deleted_at,
+        )
+
+    member_b = _member_client(org_b, ws_b)
+    envpkg_resp = member_b.post(
+        _fork_url("softforksrc", "soft-envpkg"),
+        {},
+        format="json",
+        HTTP_IDEMPOTENCY_KEY="soft-deleted-envpkg-fork",
+    )
+    assert envpkg_resp.status_code == status.HTTP_201_CREATED, envpkg_resp.json()
+
+    soft_deleted_env.refresh_from_db()
+    soft_deleted_suite.refresh_from_db()
+    assert soft_deleted_env.deleted is False
+    assert soft_deleted_env.deleted_at is None
+    assert soft_deleted_env.workspace_id == ws_b.id
+    assert soft_deleted_suite.deleted is False
+    assert soft_deleted_suite.deleted_at is None
+    assert soft_deleted_suite.workspace_id == ws_b.id
+    assert soft_deleted_suite.environment_id == soft_deleted_env.id
+    assert soft_deleted_env.object_key in release_archive_store
+    assert soft_deleted_suite.object_key in release_archive_store
+
+    forked_envpkg_ver = EnvHubVersion.no_workspace_objects.get(
+        id=envpkg_resp.json()["version_id"]
+    )
+    assert forked_envpkg_ver.environment_release_id == soft_deleted_env.id
+    assert forked_envpkg_ver.suite_release_id == soft_deleted_suite.id
+    assert forked_envpkg_ver.public_suite_release_id == soft_deleted_suite.id
+    assert (
+        HarnessEnvironmentRelease._base_manager.filter(
+            organization=org_b, digest=env_pkg_env.digest
+        ).count()
+        == 1
+    )
+    assert (
+        HarnessSuiteRelease._base_manager.filter(
+            organization=org_b, digest=env_pkg_pub.digest
+        ).count()
+        == 1
+    )
+
+    # 2. PostgreSQL-proved source with soft-deleted env & suite releases in another workspace
+    # restores both rows and widens workspace to org-wide (None).
+    pg_env, pg_full, pg_pub = _create_sealed_release_pair(
+        organization=org_a,
+        workspace=ws_a,
+        name="soft_pg",
+        archive_store=release_archive_store,
+        source="",
+    )
+    assert pg_pub is not None
+    _create_hub_version_entry(
+        publisher=pub_a,
+        name="soft-pg",
+        visibility=EnvHubVisibility.PUBLIC,
+        environment_release=pg_env,
+        suite_release=pg_full,
+        public_suite_release=pg_pub,
+    )
+
+    with harness_releases.owned_by_organization(org_b):
+        soft_pg_env = HarnessEnvironmentRelease.no_workspace_objects.create(
+            organization=org_b,
+            workspace=ws_b_secondary,
+            digest=pg_env.digest,
+            name=pg_env.name,
+            object_key=f"harness-releases/{org_b.id}/environment/{pg_env.digest.removeprefix('sha256:')}.tar.gz",
+            manifest=pg_env.manifest,
+            tools=pg_env.tools,
+            policy=pg_env.policy,
+            deleted=True,
+            deleted_at=deleted_at,
+        )
+        soft_pg_suite = HarnessSuiteRelease.no_workspace_objects.create(
+            organization=org_b,
+            workspace=ws_b_secondary,
+            digest=pg_pub.digest,
+            name=pg_pub.name,
+            environment=soft_pg_env,
+            object_key=f"harness-releases/{org_b.id}/suite/{pg_pub.digest.removeprefix('sha256:')}.tar.gz",
+            manifest=pg_pub.manifest,
+            personas=pg_pub.personas,
+            splits=pg_pub.splits,
+            deleted=True,
+            deleted_at=deleted_at,
+        )
+
+    pg_resp = member_b.post(
+        _fork_url("softforksrc", "soft-pg"),
+        {},
+        format="json",
+        HTTP_IDEMPOTENCY_KEY="soft-deleted-pg-fork",
+    )
+    assert pg_resp.status_code == status.HTTP_201_CREATED, pg_resp.json()
+
+    soft_pg_env.refresh_from_db()
+    soft_pg_suite.refresh_from_db()
+    assert soft_pg_env.deleted is False
+    assert soft_pg_env.deleted_at is None
+    assert soft_pg_env.workspace_id is None
+    assert soft_pg_suite.deleted is False
+    assert soft_pg_suite.deleted_at is None
+    assert soft_pg_suite.workspace_id is None
+    assert soft_pg_suite.environment_id == soft_pg_env.id
+    assert soft_pg_env.object_key in release_archive_store
+    assert soft_pg_suite.object_key in release_archive_store
+
+    forked_pg_ver = EnvHubVersion.no_workspace_objects.get(
+        id=pg_resp.json()["version_id"]
+    )
+    assert forked_pg_ver.environment_release_id == soft_pg_env.id
+    assert forked_pg_ver.suite_release_id == soft_pg_suite.id
+    assert forked_pg_ver.public_suite_release_id == soft_pg_suite.id

@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
-from typing import Any
+from typing import Any, TypeVar
 from urllib.parse import urlsplit
 
 import structlog
@@ -73,6 +73,8 @@ OFFICIAL_NAME_OVERRIDES: Mapping[str, str] = MappingProxyType(
 
 _HUB_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{2,39}\Z")
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}\Z")
+_SHA256_DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}\Z")
+_ReleaseT = TypeVar("_ReleaseT", HarnessEnvironmentRelease, HarnessSuiteRelease)
 _FORBIDDEN_MANIFEST_FIELDS = frozenset({"data_source", "task_count", "split_counts"})
 _SPLIT_KEYS = ("train", "test")
 _UNKNOWN_SPDX_VALUES = frozenset(UnknownLicenseSpdx.values)
@@ -1596,6 +1598,105 @@ def _safe_extract_tar_gz(archive_bytes: bytes, destination: Path) -> None:
             target.write_bytes(extracted.read())
 
 
+def _org_release_object_key(
+    organization: Organization, kind: str, digest: str
+) -> str:
+    if not _SHA256_DIGEST_RE.fullmatch(digest):
+        raise EnvHubPublishError(
+            PublishErrorCode.RELEASE_UNAVAILABLE,
+            f"{digest!r} is not a valid release digest.",
+            status_code=422,
+        )
+    return (
+        f"harness-releases/{organization.id}/{kind}/"
+        f"{digest.removeprefix('sha256:')}.tar.gz"
+    )
+
+
+def _verify_archive_manifest(
+    directory: Path, manifest_filename: str, expected_digest: str
+) -> dict[str, Any]:
+    try:
+        manifest = json.loads((directory / manifest_filename).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise EnvHubPublishError(
+            PublishErrorCode.RELEASE_UNAVAILABLE,
+            f"Could not read {manifest_filename} from release archive.",
+            status_code=422,
+        ) from exc
+    files = manifest.get("files") if isinstance(manifest, dict) else None
+    if (
+        not isinstance(manifest, dict)
+        or not isinstance(files, list)
+        or manifest.get("digest") != expected_digest
+        or harness_releases.release_manifest_digest(manifest) != expected_digest
+    ):
+        raise EnvHubPublishError(
+            PublishErrorCode.RELEASE_UNAVAILABLE,
+            "Stored release archive digest does not match registered digest.",
+            status_code=422,
+        )
+    listed = {
+        record.get("path"): (record.get("sha256"), record.get("size"))
+        for record in files
+        if isinstance(record, dict) and isinstance(record.get("path"), str)
+    }
+    present = {
+        path.relative_to(directory).as_posix(): (
+            hashlib.sha256(content := path.read_bytes()).hexdigest(),
+            len(content),
+        )
+        for path in sorted(directory.rglob("*"))
+        if not path.is_dir()
+        and path.relative_to(directory).as_posix() != manifest_filename
+    }
+    if len(listed) != len(files) or listed != present:
+        raise EnvHubPublishError(
+            PublishErrorCode.RELEASE_UNAVAILABLE,
+            f"{manifest_filename}: archive files do not match manifest.",
+            status_code=422,
+        )
+    return manifest
+
+
+def _restore_or_share_release(
+    existing: _ReleaseT,
+    workspace: Workspace | None,
+    *,
+    organization: Organization | None = None,
+    kind: str = "",
+    archive_bytes: bytes | None = None,
+    environment: HarnessEnvironmentRelease | None = None,
+) -> _ReleaseT:
+    update_fields: list[str] = []
+    if existing.deleted:
+        existing.deleted = False
+        existing.deleted_at = None
+        update_fields.extend(["deleted", "deleted_at"])
+        if not existing.object_key and organization is not None and kind:
+            existing.object_key = _org_release_object_key(
+                organization, kind, existing.digest
+            )
+            update_fields.append("object_key")
+        if archive_bytes is not None:
+            harness_releases.upload_release_archive(existing.object_key, archive_bytes)
+        if (
+            environment is not None
+            and isinstance(existing, HarnessSuiteRelease)
+            and existing.environment_id != environment.id
+        ):
+            existing.environment = environment
+            update_fields.append("environment")
+    if existing.workspace_id is not None and existing.workspace_id != getattr(
+        workspace, "id", None
+    ):
+        existing.workspace = None
+        update_fields.append("workspace")
+    if update_fields:
+        existing.save(update_fields=[*update_fields, "updated_at"])
+    return existing
+
+
 def _clone_certified_env_package_releases(
     source_version: EnvHubVersion,
     source_env: HarnessEnvironmentRelease,
@@ -1603,10 +1704,10 @@ def _clone_certified_env_package_releases(
     *,
     env_dir: Path,
     suite_dir: Path,
-    env_manifest: dict[str, Any],
-    suite_manifest: dict[str, Any],
     env_bytes: bytes,
     suite_bytes: bytes,
+    existing_env: HarnessEnvironmentRelease | None,
+    existing_suite: HarnessSuiteRelease | None,
     organization: Organization,
     workspace: Workspace | None,
 ) -> tuple[HarnessEnvironmentRelease, HarnessSuiteRelease]:
@@ -1617,8 +1718,13 @@ def _clone_certified_env_package_releases(
             "Only certified environment package releases may be forked.",
             status_code=409,
         )
+    suite_manifest = _verify_archive_manifest(
+        suite_dir, "suite.json", source_suite.digest
+    )
+    env_ref = suite_manifest.get("environment")
     if (
-        harness_releases._digest_of(suite_manifest.get("environment"))
+        suite_manifest.get("source") != harness_releases.ENV_PACKAGE_SOURCE
+        or (env_ref.get("digest") if isinstance(env_ref, Mapping) else None)
         != source_env.digest
     ):
         raise EnvHubPublishError(
@@ -1626,60 +1732,94 @@ def _clone_certified_env_package_releases(
             "Suite release does not match source environment digest.",
             status_code=422,
         )
-    harness_releases._check_entries(suite_manifest)
-    personas = harness_releases._read_object(suite_dir, "provision.json").get(
-        "personas"
-    ) or []
-    if [persona.get("scenario_key") for persona in personas] != [
-        item["key"] for item in suite_manifest["scenarios"]
-    ]:
-        raise EnvHubPublishError(
-            PublishErrorCode.RELEASE_UNAVAILABLE,
-            "Suite provision.json does not match scenarios.",
-            status_code=422,
+
+    if existing_env is not None:
+        if existing_env.deleted:
+            _verify_archive_manifest(env_dir, "release.json", source_env.digest)
+        registered_env = _restore_or_share_release(
+            existing_env,
+            workspace,
+            organization=organization,
+            kind="environment",
+            archive_bytes=env_bytes,
         )
-
-    env_key = harness_releases._key(organization, "environment", source_env.digest)
-    suite_key = harness_releases._key(organization, "suite", source_suite.digest)
-    harness_releases.upload_release_archive(env_key, env_bytes)
-    harness_releases.upload_release_archive(suite_key, suite_bytes)
-
-    with harness_releases.owned_by_organization(organization):
-        existing_env = HarnessEnvironmentRelease.no_workspace_objects.filter(
-            organization=organization, digest=source_env.digest, deleted=False
-        ).first()
-        if existing_env is not None:
-            registered_env = harness_releases._shared_with(existing_env, workspace)
-        else:
-            registered_env = HarnessEnvironmentRelease.no_workspace_objects.create(
-                organization=organization,
-                workspace=workspace,
-                digest=source_env.digest,
-                name=source_env.name,
-                parent=None,
-                object_key=env_key,
-                manifest=env_manifest,
-                tools=harness_releases._read(env_dir, "tools.json"),
-                policy=harness_releases._read(env_dir, "policy.json"),
+    else:
+        try:
+            registered_env = harness_releases.register_environment_release(
+                env_dir, organization=organization
             )
-
-        existing_suite = HarnessSuiteRelease.no_workspace_objects.filter(
-            organization=organization, digest=source_suite.digest, deleted=False
-        ).first()
-        if existing_suite is not None:
-            registered_suite = harness_releases._shared_with(existing_suite, workspace)
-        else:
-            registered_suite = HarnessSuiteRelease.no_workspace_objects.create(
+        except HostedHarnessError as exc:
+            raise EnvHubPublishError(
+                PublishErrorCode.RELEASE_UNAVAILABLE,
+                exc.message,
+                status_code=exc.status_code,
+            ) from exc
+        except IntegrityError:
+            concurrent_env = (
+                HarnessEnvironmentRelease._base_manager.select_for_update().get(
+                    organization=organization, digest=source_env.digest
+                )
+            )
+            registered_env = _restore_or_share_release(
+                concurrent_env,
+                workspace,
                 organization=organization,
-                workspace=workspace,
-                digest=source_suite.digest,
-                name=source_suite.name,
+                kind="environment",
+                archive_bytes=env_bytes,
+            )
+        else:
+            if registered_env.digest != source_env.digest:
+                raise EnvHubPublishError(
+                    PublishErrorCode.RELEASE_UNAVAILABLE,
+                    "Stored release archive digest does not match registered digest.",
+                    status_code=422,
+                )
+            if workspace is not None and registered_env.workspace_id is None:
+                registered_env.workspace = workspace
+                registered_env.save(update_fields=["workspace", "updated_at"])
+
+    if existing_suite is not None:
+        registered_suite = _restore_or_share_release(
+            existing_suite,
+            workspace,
+            organization=organization,
+            kind="suite",
+            archive_bytes=suite_bytes,
+            environment=registered_env,
+        )
+    else:
+        suite_key = _org_release_object_key(organization, "suite", source_suite.digest)
+        harness_releases.upload_release_archive(suite_key, suite_bytes)
+        try:
+            with (
+                harness_releases.owned_by_organization(organization),
+                transaction.atomic(),
+            ):
+                registered_suite = HarnessSuiteRelease.no_workspace_objects.create(
+                    organization=organization,
+                    workspace=workspace,
+                    digest=source_suite.digest,
+                    name=source_suite.name,
+                    environment=registered_env,
+                    parent=None,
+                    object_key=suite_key,
+                    manifest=suite_manifest,
+                    personas=source_suite.personas,
+                    splits=source_suite.splits,
+                )
+        except IntegrityError:
+            concurrent_suite = (
+                HarnessSuiteRelease._base_manager.select_for_update().get(
+                    organization=organization, digest=source_suite.digest
+                )
+            )
+            registered_suite = _restore_or_share_release(
+                concurrent_suite,
+                workspace,
+                organization=organization,
+                kind="suite",
+                archive_bytes=suite_bytes,
                 environment=registered_env,
-                parent=None,
-                object_key=suite_key,
-                manifest=suite_manifest,
-                personas=personas,
-                splits=source_suite.splits,
             )
 
     return registered_env, registered_suite
@@ -1695,16 +1835,25 @@ def _register_fork_release_pair(
 ) -> tuple[HarnessEnvironmentRelease, HarnessSuiteRelease]:
     owner_org = require_non_system_organization(organization)
 
-    existing_env = HarnessEnvironmentRelease.no_workspace_objects.filter(
-        organization=owner_org, digest=source_env.digest, deleted=False
-    ).first()
-    existing_suite = HarnessSuiteRelease.no_workspace_objects.filter(
-        organization=owner_org, digest=source_suite.digest, deleted=False
-    ).first()
-    if existing_env is not None and existing_suite is not None:
+    existing_env = (
+        HarnessEnvironmentRelease._base_manager.select_for_update()
+        .filter(organization=owner_org, digest=source_env.digest)
+        .first()
+    )
+    existing_suite = (
+        HarnessSuiteRelease._base_manager.select_for_update()
+        .filter(organization=owner_org, digest=source_suite.digest)
+        .first()
+    )
+    if (
+        existing_env is not None
+        and not existing_env.deleted
+        and existing_suite is not None
+        and not existing_suite.deleted
+    ):
         return (
-            harness_releases._shared_with(existing_env, workspace),
-            harness_releases._shared_with(existing_suite, workspace),
+            _restore_or_share_release(existing_env, workspace),
+            _restore_or_share_release(existing_suite, workspace),
         )
 
     try:
@@ -1726,43 +1875,43 @@ def _register_fork_release_pair(
         _safe_extract_tar_gz(env_bytes, env_dir)
         _safe_extract_tar_gz(suite_bytes, suite_dir)
 
-        try:
-            env_manifest = harness_releases._verified(env_dir, "release.json")
-            suite_manifest = harness_releases._verified(suite_dir, "suite.json")
-        except HostedHarnessError as exc:
-            raise EnvHubPublishError(
-                PublishErrorCode.RELEASE_UNAVAILABLE,
-                exc.message,
-                status_code=422,
-            ) from exc
-
-        if (
-            env_manifest.get("digest") != source_env.digest
-            or suite_manifest.get("digest") != source_suite.digest
-        ):
-            raise EnvHubPublishError(
-                PublishErrorCode.RELEASE_UNAVAILABLE,
-                "Stored release archive digest does not match registered digest.",
-                status_code=422,
-            )
-
-        if suite_manifest.get("source") == harness_releases.ENV_PACKAGE_SOURCE:
+        suite_source = (
+            source_suite.manifest.get("source")
+            if isinstance(source_suite.manifest, Mapping)
+            else None
+        )
+        if suite_source == harness_releases.ENV_PACKAGE_SOURCE:
             return _clone_certified_env_package_releases(
                 source_version,
                 source_env,
                 source_suite,
                 env_dir=env_dir,
                 suite_dir=suite_dir,
-                env_manifest=env_manifest,
-                suite_manifest=suite_manifest,
                 env_bytes=env_bytes,
                 suite_bytes=suite_bytes,
+                existing_env=existing_env,
+                existing_suite=existing_suite,
                 organization=owner_org,
                 workspace=workspace,
             )
 
+        env_was_deleted = existing_env is not None and existing_env.deleted
+        suite_was_deleted = existing_suite is not None and existing_suite.deleted
+        if existing_env is not None and env_was_deleted:
+            _restore_or_share_release(
+                existing_env, workspace, organization=owner_org, kind="environment"
+            )
+        if existing_suite is not None and suite_was_deleted:
+            _restore_or_share_release(
+                existing_suite,
+                workspace,
+                organization=owner_org,
+                kind="suite",
+                environment=existing_env,
+            )
+
         try:
-            return register_hub_release(
+            registered_env, registered_suite = register_hub_release(
                 env_dir,
                 suite_dir,
                 organization=owner_org,
@@ -1774,6 +1923,26 @@ def _register_fork_release_pair(
                 exc.message,
                 status_code=exc.status_code,
             ) from exc
+
+        if (
+            registered_env.digest != source_env.digest
+            or registered_suite.digest != source_suite.digest
+        ):
+            raise EnvHubPublishError(
+                PublishErrorCode.RELEASE_UNAVAILABLE,
+                "Stored release archive digest does not match registered digest.",
+                status_code=422,
+            )
+        if env_was_deleted:
+            harness_releases.upload_release_archive(registered_env.object_key, env_bytes)
+        if suite_was_deleted:
+            if registered_suite.environment_id != registered_env.id:
+                registered_suite.environment = registered_env
+                registered_suite.save(update_fields=["environment", "updated_at"])
+            harness_releases.upload_release_archive(
+                registered_suite.object_key, suite_bytes
+            )
+        return registered_env, registered_suite
 
 
 def _resolve_target_publisher_for_fork(
