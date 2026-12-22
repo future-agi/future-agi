@@ -10790,6 +10790,15 @@ class PreviewRunEvalView(APIView):
 
             eval_id = eval_template.config.get("eval_type_id")
 
+            from model_hub.utils.feedback_run_scope import (
+                STARTED_BY_PERSON,
+                feedback_workspace_for_run,
+            )
+            from tfc.middleware.workspace_context import get_current_workspace
+
+            # Feedback follows the workspace the person started the preview in;
+            # a dataset with no workspace only from the default workspace.
+            started_in = getattr(request, "workspace", None) or get_current_workspace()
             runner = EvaluationRunner(
                 eval_id,
                 is_only_eval=is_only_eval,
@@ -10804,6 +10813,12 @@ class PreviewRunEvalView(APIView):
                 sdk_uuid=sdk_uuid,
                 organization_id=dataset.organization_id,
                 workspace_id=dataset.workspace_id,
+                feedback_workspace_id=feedback_workspace_for_run(
+                    dataset.organization_id,
+                    dataset.workspace_id,
+                    started_by=STARTED_BY_PERSON,
+                    workspace_id=getattr(started_in, "id", None),
+                ),
             )
             runner._resolved_version = resolved_version
             runner.eval_template = eval_template
@@ -17417,37 +17432,6 @@ class ComparePreviewRunEvalView(APIView):
                 else False
             )
             eval_id = eval_template.config.get("eval_type_id")
-            compare_org_ids = {
-                ds.organization_id
-                for ds in scoped_datasets.values()
-                if getattr(ds, "organization_id", None) is not None
-            }
-            compare_ws_ids = {
-                ds.workspace_id
-                for ds in scoped_datasets.values()
-                if getattr(ds, "workspace_id", None) is not None
-            }
-            compare_org_id = (
-                next(iter(compare_org_ids)) if len(compare_org_ids) == 1 else None
-            )
-            compare_ws_id = (
-                next(iter(compare_ws_ids)) if len(compare_ws_ids) == 1 else None
-            )
-            runner = EvaluationRunner(
-                eval_id,
-                is_only_eval=is_only_eval,
-                format_output=True,
-                futureagi_eval=self.futureagi_eval,
-                # The server sets the recorded usage source; the request's
-                # "source" field is accepted but not used.
-                source=DATASET_EVALUATION_SOURCE,
-                source_id=template_id,
-                protect=protect,
-                organization_id=compare_org_id,
-                workspace_id=compare_ws_id,
-            )
-            runner._resolved_version = resolved_version
-            runner.eval_template = eval_template
             data_config = config.get("config")
             run_prompt_column = eval_template.config.get("run_prompt_column", False)
 
@@ -17513,8 +17497,43 @@ class ComparePreviewRunEvalView(APIView):
             # Wrap function with OTel context propagation for thread safety
             wrapped_process_eval = wrap_for_thread(process_eval_for_single_row)
 
+            from model_hub.utils.feedback_run_scope import (
+                STARTED_BY_PERSON,
+                feedback_workspace_for_run,
+            )
+            from tfc.middleware.workspace_context import get_current_workspace
+
+            # Feedback follows the workspace the person started the comparison
+            # in; a dataset with no workspace only from the default workspace.
+            started_in = getattr(request, "workspace", None) or get_current_workspace()
+            started_in_id = getattr(started_in, "id", None)
+
             with ThreadPoolExecutor(max_workers=10) as executor:
                 for ds_id, ds_rows in rows_by_dataset.items():
+                    # Each admitted dataset owns its execution scope. In particular,
+                    # a NULL-workspace dataset must not borrow another dataset's scope.
+                    dataset = ds_rows[0].dataset
+                    runner = EvaluationRunner(
+                        eval_id,
+                        is_only_eval=is_only_eval,
+                        format_output=True,
+                        futureagi_eval=self.futureagi_eval,
+                        # The server sets the recorded usage source; the request's
+                        # "source" field is accepted but not used.
+                        source=DATASET_EVALUATION_SOURCE,
+                        source_id=template_id,
+                        protect=protect,
+                        organization_id=dataset.organization_id,
+                        workspace_id=dataset.workspace_id,
+                        feedback_workspace_id=feedback_workspace_for_run(
+                            dataset.organization_id,
+                            dataset.workspace_id,
+                            started_by=STARTED_BY_PERSON,
+                            workspace_id=started_in_id,
+                        ),
+                    )
+                    runner._resolved_version = resolved_version
+                    runner.eval_template = eval_template
                     dataset_config = copy.deepcopy(original_config)
                     mapping = dataset_config.get("mapping", {})
                     for key in mapping.keys():

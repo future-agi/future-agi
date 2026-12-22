@@ -2336,9 +2336,11 @@ def test_compare_preview_eval_records_the_server_usage_source(
     )
 
     assert response.status_code == status.HTTP_200_OK, response.content
-    assert preview_runner_class.call_count == 1
-    source = preview_runner_class.call_args.kwargs["source"]
-    assert source == DATASET_EVALUATION_SOURCE
+    assert preview_runner_class.call_count == len(datasets)
+    assert all(
+        call.kwargs["source"] == DATASET_EVALUATION_SOURCE
+        for call in preview_runner_class.call_args_list
+    )
 
 
 @pytest.fixture
