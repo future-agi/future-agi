@@ -65,6 +65,7 @@ from simulate.constants.hosted_harness import (
 )
 from simulate.constants.remote_browser import remote_browser_egress_domains
 from simulate.credential_validation import is_sensitive_environment_name
+from simulate.held_back_metadata import FULL_SCOPE_READ_AT, HELD_BACK_METADATA_KEY
 from simulate.models import (
     CallExecution,
     HostedHarnessAttempt,
@@ -5031,6 +5032,8 @@ class PlatformSecretResolver:
                 or {}
             )
         resolved_secrets: dict[str, str] = {}
+        # The names read from the environment's version's set (an unpinned job).
+        from_environment: set[str] = set()
         for alias, reference in secret_refs.items():
             if pinned_secrets is not None:
                 _check_secret_reference(alias, reference)
@@ -5052,11 +5055,115 @@ class PlatformSecretResolver:
                         status_code=422,
                     )
                 resolved_secrets[alias] = environment_secrets[alias]
+                from_environment.add(alias)
                 continue
             resolved_secrets[alias] = resolve_secret_reference(
                 job.organization, alias, reference, workspace=job.workspace
             )
+        version_id = agent_version_id or job.agent_version_id
+        if pending_version is not None:
+            version_id = pending_version.id
+        _refuse_misdirected_endpoint_key(
+            job,
+            resolved_secrets,
+            version_id=version_id,
+            from_environment=from_environment,
+        )
         return resolved_secrets
+
+
+def _refuse_misdirected_endpoint_key(
+    job: HostedHarnessJob,
+    resolved_secrets: Mapping[str, str],
+    *,
+    version_id: Any,
+    from_environment: AbstractSet[str],
+) -> None:
+    """Refuse an HTTP chat target's stored endpoint key unless it goes over https
+    to the agent's own endpoint.
+
+    The job's own ``config.url`` names where the key would go. It must be https,
+    and it must be every endpoint (scheme, host and port) the key is bound to in
+    the agent version it was read from: the definition's endpoint URL, only for a
+    non-voice agent whose set ``serves_endpoint_key`` names (a voice agent's URL,
+    or a set a move doesn't clear, changes freely), and the version's own
+    ``config.url``, each one that is set. A version with neither has no endpoint
+    for the key, so it is refused.
+
+    The version is the pending child or the pin (``version_id``). A job pinned to
+    none takes its environment's version, as ``environment_credential_values``
+    does, but only for a value read from that version (``from_environment``); a
+    job's own vault ref is its author's secret and has the https check alone, as
+    does any value when there is no version. The error is static: it names
+    neither the key nor a URL.
+    """
+    from simulate.models import AgentVersion, HarnessAgentVersionRuntime
+    from simulate.services.agent_definition import (
+        ENDPOINT_CONNECTORS,
+        ENDPOINT_KEY_ENV_NAMES,
+        config_endpoint,
+        same_endpoint,
+        serves_endpoint_key,
+    )
+    from simulate.services.voice_binding import STORAGE, logical
+
+    agent = job.payload.get("agent") or {}
+    connector = str(agent.get("connector") or "").strip().lower()
+    if connector not in ENDPOINT_CONNECTORS:
+        return
+    sent = [name for name in ENDPOINT_KEY_ENV_NAMES if resolved_secrets.get(name)]
+    if not sent:
+        return
+    url = config_endpoint(agent)
+    if (
+        version_id is None
+        and job.environment_id is not None
+        and any(name in from_environment for name in sent)
+    ):
+        # As environment_credential_values finds it, after the checks above, so
+        # a job that sends no endpoint key costs no query.
+        version_id = (
+            HostedHarnessJob.no_workspace_objects.filter(
+                id=job.environment_id, organization_id=job.organization_id
+            )
+            .values_list("agent_version_id", flat=True)
+            .first()
+        )
+    misdirected = False
+    if version_id is not None:
+        definition = (
+            AgentVersion.no_workspace_objects.filter(id=version_id)
+            .values_list(
+                "agent_definition__websocket_url", "agent_definition__provider"
+            )
+            .first()
+        )
+        stored, provider = definition if definition is not None else ("", "")
+        runtime = (
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                agent_version_id=version_id
+            )
+            .only("id", "agent_payload")
+            .first()
+        )
+        # The endpoint URL binds a key only where its moves clear the key: a
+        # non-voice agent's set that ``serves_endpoint_key`` names.
+        if logical(provider) in STORAGE or not serves_endpoint_key(
+            (provider,), runtime
+        ):
+            stored = ""
+        own = config_endpoint(getattr(runtime, "agent_payload", None))
+        expected = [one for one in (str(stored or "").strip(), own) if one]
+        misdirected = not expected or any(
+            not same_endpoint(url, one) for one in expected
+        )
+    if not url.startswith("https://") or misdirected:
+        raise HostedHarnessError(
+            "endpoint_key_refused",
+            "A stored endpoint key is sent only over https to the agent's own "
+            "endpoint.",
+            status_code=409,
+        )
 
 
 def resolve_platform_simulator_secrets() -> dict[str, str]:
@@ -11203,16 +11310,20 @@ class HostedHarnessGateway:
             from simulate.services.harness_agent_versions import (
                 _side_row,
                 apply_agent_version,
+                lent_side_row,
             )
             from simulate.services.harness_versioning.backfill import (
                 effective_runtime,
             )
 
             payload = copy.deepcopy(job.payload)
+            # A row a build recorded is none here unless ``job`` is that build.
             apply_agent_version(
                 payload,
                 effective_runtime(
-                    job, _side_row(agent_version.id), version=agent_version
+                    job,
+                    lent_side_row(job, _side_row(agent_version.id)),
+                    version=agent_version,
                 ),
                 environment_id=job.id,
             )
@@ -11430,8 +11541,13 @@ class HostedHarnessGateway:
             )
             sandbox.fs.upload_file(_CHAT_POLICY, _CHAT_POLICY_PATH)
             # A rebuild onto a provider agent's version sees that version's
-            # definition, not whatever the build fetched.
-            profile = _provider_profile_bytes(agent_version)
+            # definition, not whatever the build fetched; never one read with a key
+            # this environment may not use.
+            profile = (
+                None
+                if _profile_withheld(job, agent_version)
+                else _provider_profile_bytes(agent_version)
+            )
             if profile is not None:
                 sandbox.fs.upload_file(profile, _PROVIDER_PROFILE_PATH)
             from simulate.services import evidence_drafts
@@ -16012,6 +16128,8 @@ def _provider_import_authoring_material(
 
 # Builder-chat state the server keeps on the job; ALK rejects its basis ``token``.
 _SERVER_ONLY_METADATA = (
+    FULL_SCOPE_READ_AT,
+    HELD_BACK_METADATA_KEY,
     "test_focus",
     "conversation_checkpoints",
     "draft_saves",
@@ -17517,6 +17635,35 @@ def _provider_profile_bytes(agent_version: Any) -> bytes | None:
     return profile_bytes_for_version(agent_version)
 
 
+def _profile_withheld(job: HostedHarnessJob, version: Any) -> bool:
+    """Whether the provider profile of ``version`` is read with a key ``job`` may not
+    use: a row recorded at build time lends its key to its own build alone. A version
+    whose own provider row holds no key is read with the agent's legacy row, which
+    0076 may have left owned by another version; recorded, that row is withheld too,
+    as no job reading this version is the build made from it."""
+    from simulate.models.agent_definition import ProviderCredentials
+    from simulate.services.harness_agent_versions import (
+        _recorded_version,
+        recorded_values_withheld,
+    )
+
+    if version is None:
+        return False
+    if recorded_values_withheld(job, version.id):
+        return True
+    rows = ProviderCredentials._base_manager.only("agent_version_id", "api_key")
+    own = rows.filter(agent_version_id=version.id).first()
+    if own is not None and own.api_key:
+        return False
+    legacy = rows.filter(agent_definition_id=version.agent_definition_id).first()
+    return bool(
+        legacy is not None
+        and legacy.agent_version_id
+        and legacy.agent_version_id != version.id
+        and _recorded_version(legacy.agent_version_id)
+    )
+
+
 def _read_connected_profile(job: HostedHarnessJob) -> None:
     from simulate.services.hosted_harness import frozen_build_pin
     from simulate.services.provider_profile import profile_for_version
@@ -17524,7 +17671,7 @@ def _read_connected_profile(job: HostedHarnessJob) -> None:
     if ((job.payload or {}).get("source") or {}).get("kind") != "provider":
         return
     version = frozen_build_pin(job) or job.agent_version
-    if version is not None:
+    if version is not None and not _profile_withheld(job, version):
         profile_for_version(version, at_build=True)
 
 
@@ -17534,7 +17681,10 @@ def _seed_profile_for(job: HostedHarnessJob) -> bytes | None:
     if ((job.payload or {}).get("source") or {}).get("kind") != "provider":
         return None
     pinned = frozen_build_pin(job)
-    return _provider_profile_bytes(pinned if pinned is not None else job.agent_version)
+    version = pinned if pinned is not None else job.agent_version
+    if _profile_withheld(job, version):
+        return None
+    return _provider_profile_bytes(version)
 
 
 def _live_sandbox_refs(job: HostedHarnessJob) -> set[str]:
@@ -17576,7 +17726,10 @@ def push_provider_profile_into_live_sandbox(
     job: HostedHarnessJob, agent_version: Any
 ) -> bool:
     """Put a version's provider definition into every live workspace of the
-    environment, so a rebuild onto it reads the agent as that version holds it."""
+    environment, so a rebuild onto it reads the agent as that version holds it; none
+    read with a key the environment may not use."""
+    if _profile_withheld(job, agent_version):
+        return False
     profile = _provider_profile_bytes(agent_version)
     if profile is None:
         return False

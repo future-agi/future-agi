@@ -62,6 +62,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models.user import User
+from accounts.permissions import RefusesMcpKey
 from agentic_eval.core.embeddings.embedding_manager import (
     EmbeddingManager,
     model_manager,
@@ -874,7 +875,11 @@ def _comparison_in_request_scope(request: Any, metadata: object) -> bool:
     stored_ids = metadata.get("comparison_datasets")
     if not isinstance(stored_ids, list) or not stored_ids:
         return False
-    return _datasets_in_request_scope(request, stored_ids)
+    ids = list(stored_ids)
+    base_dataset_id = metadata.get("base_dataset_id")
+    if base_dataset_id:
+        ids.append(base_dataset_id)
+    return _datasets_in_request_scope(request, ids)
 
 
 # =============================================================================
@@ -7987,7 +7992,8 @@ class DatatypeConverter:
 
 class DownloadDatasetView(APIView):
     _gm = GeneralMethods()
-    permission_classes = [IsAuthenticated]
+    # A file response; dataset rows can hold scenarios and evidence sources.
+    permission_classes = [IsAuthenticated, RefusesMcpKey]
     # parser_classes = (MultiPartParser, FormParser, JSONParser)
 
     @swagger_auto_schema(
@@ -9592,6 +9598,27 @@ class EditAndRunUserEvalView(APIView):
                                 get_error_message("EVAL_NAME_EXISTS")
                             )
 
+                from model_hub.services.dataset_eval_version_selection import (
+                    selected_dataset_eval_version,
+                )
+
+                has_selection = "pinned_version_id" in request_data
+                selected_version = None
+                if has_selection and not save_as_template:
+                    accessible_template = (
+                        _request_eval_template_queryset(request)
+                        .filter(id=eval_metric.template_id)
+                        .first()
+                    )
+                    if not accessible_template:
+                        return self._gm.not_found("Eval template not found")
+                    try:
+                        selected_version = selected_dataset_eval_version(
+                            accessible_template, request_data["pinned_version_id"]
+                        )
+                    except ValueError as exc:
+                        return self._gm.bad_request(str(exc))
+
                 if save_as_template:
                     template = eval_metric.template
 
@@ -9703,25 +9730,14 @@ class EditAndRunUserEvalView(APIView):
                 # in lockstep (the invariant).
                 # On save-as, any pinned_version_id in the request belongs to
                 # the source template and must not be applied to the new one.
-                explicit_version_id = request_data.get("pinned_version_id")
-                version_switched = (
-                    not save_as_template
-                    and explicit_version_id
-                    and str(explicit_version_id)
-                    != str(eval_metric.pinned_version_id or "")
-                )
-                if version_switched:
-                    from model_hub.models.evals_metric import EvalTemplateVersion as ETV
-
-                    selected_ver = ETV.objects.filter(
-                        id=explicit_version_id,
-                        eval_template=eval_metric.template,
-                    ).first()
-                    if not selected_ver:
-                        # Raise so the template copy above rolls back.
-                        raise ValueError("Selected version not found")
-                    # Use the selected version as the dedup baseline.
-                    eval_metric.pinned_version = selected_ver
+                if not save_as_template and has_selection:
+                    if selected_version is None:
+                        eval_metric.pinned_version = None
+                    elif str(selected_version.id) != str(
+                        eval_metric.pinned_version_id or ""
+                    ):
+                        # Use the selected version as the dedup baseline.
+                        eval_metric.pinned_version = selected_version
 
                 # Version creation on edit — business logic lives in the service.
                 # Runs whether or not the user switched versions: if config
@@ -10123,6 +10139,22 @@ class AddUserEvalView(CreateAPIView):
             is_composite_eval = (
                 getattr(template, "template_type", "single") == "composite"
             )
+            selected_version = None
+            if not is_composite_eval:
+                from model_hub.services.dataset_eval_version_selection import (
+                    selected_dataset_eval_version,
+                )
+
+                try:
+                    selected_version = selected_dataset_eval_version(
+                        template, request_data.get("pinned_version_id")
+                    )
+                except ValueError as exc:
+                    return self._gm.bad_request(str(exc))
+                if save_as_template and selected_version is not None:
+                    return self._gm.bad_request(
+                        "Save a new template separately before selecting its version"
+                    )
             if is_composite_eval:
                 # Validate a jury binding's mapping and version before any
                 # write (including the save-as-template copy below).
@@ -10275,6 +10307,7 @@ class AddUserEvalView(CreateAPIView):
                 workspace=getattr(request, "workspace", None),
                 dataset_id=id1,
                 template_id=template_id,
+                pinned_version=selected_version,
                 config=validated_data.get("config"),
                 status=(
                     StatusType.EXPERIMENT_EVALUATION.value
@@ -16174,6 +16207,22 @@ class CompareDatasetsView(APIView):
                 else None
             )
 
+            # Authorize every referenced dataset before touching disk or reading
+            # cached comparison metadata.
+            preflight_ids: list[str] = [str(dataset_id)]
+            raw_dataset_info = validated_data.get("dataset_info")
+            raw_common_columns = validated_data.get("common_column_names")
+            if raw_dataset_info and raw_common_columns:
+                for base_val_dict in raw_dataset_info.values():
+                    if isinstance(base_val_dict, dict):
+                        preflight_ids.extend(str(did) for did in base_val_dict.keys())
+            else:
+                preflight_ids.extend(
+                    str(did) for did in validated_data.get("dataset_ids", [])
+                )
+            if not _datasets_in_request_scope(request, preflight_ids):
+                return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
+
             # Stored pages are served only for the selection they were built
             # for. Any other compare_id, or one with no stored comparison on
             # this server, is built again under a new compare_id.
@@ -16625,7 +16674,8 @@ class CompareDatasetsView(APIView):
 
 class DownloadComparisonDatasetView(APIView):
     _gm = GeneralMethods()
-    permission_classes = [IsAuthenticated]
+    # A file response of dataset cells, as DownloadDatasetView.
+    permission_classes = [IsAuthenticated, RefusesMcpKey]
 
     @validated_request(
         request_serializer=CompareDatasetSerializer,
@@ -17151,6 +17201,9 @@ class CompareDatasetsStartEvalsProcess(APIView):
             if str(dataset_id) not in dataset_ids:
                 dataset_ids.append(str(dataset_id))
 
+            if not _datasets_in_request_scope(request, dataset_ids):
+                return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
+
             # Fetch all UserEvalMetrics in one query
             user_eval_metrics = UserEvalMetric.objects.filter(
                 name__in=user_eval_names,
@@ -17259,6 +17312,8 @@ class GetCompareEvalsListView(APIView):
             if eval_type == "user":
                 if not dataset_ids:
                     return self._gm.bad_request(get_error_message("MISSING_DATASET_ID"))
+                if not _datasets_in_request_scope(request, dataset_ids):
+                    return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
                 return self._get_user_evals(
                     request, dataset_ids, search_text=search_text
                 )

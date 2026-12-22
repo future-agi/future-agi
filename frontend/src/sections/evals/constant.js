@@ -263,6 +263,54 @@ export const EVAL_TAGS = [
     icon: "solar:sledgehammer-linear",
     match: ["TOOLS", "tools", "Tools"],
   },
+  {
+    value: "VOICE",
+    label: "Voice",
+    icon: "solar:microphone-linear",
+    match: ["VOICE", "voice", "Voice"],
+  },
+  {
+    value: "CUA",
+    label: "Computer Use (CUA)",
+    icon: "solar:monitor-linear",
+    match: ["CUA", "cua", "Computer Use", "computer_use"],
+  },
+  {
+    value: "SIMULATION",
+    label: "Simulation",
+    icon: "solar:routing-2-linear",
+    match: ["SIMULATION", "simulation", "Simulation"],
+  },
+  {
+    value: "SECURITY",
+    label: "Security",
+    icon: "solar:shield-keyhole-linear",
+    match: ["SECURITY", "security", "Security"],
+  },
+  {
+    value: "PRIVACY",
+    label: "Privacy",
+    icon: "solar:lock-keyhole-linear",
+    match: ["PRIVACY", "privacy", "Privacy"],
+  },
+  {
+    value: "REASONING",
+    label: "Reasoning",
+    icon: "solar:lightbulb-linear",
+    match: ["REASONING", "reasoning", "Reasoning"],
+  },
+  {
+    value: "MULTIMODAL",
+    label: "Multimodal",
+    icon: "solar:layers-linear",
+    match: ["MULTIMODAL", "multimodal", "Multimodal"],
+  },
+  {
+    value: "ADVERSARIAL",
+    label: "Adversarial",
+    icon: "solar:shield-cross-linear",
+    match: ["ADVERSARIAL", "adversarial", "Adversarial"],
+  },
 ];
 
 // Lookup: any DB tag string → EVAL_TAG entry
