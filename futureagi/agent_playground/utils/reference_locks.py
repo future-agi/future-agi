@@ -1,6 +1,7 @@
 from typing import Any
 
 from django.core.exceptions import ValidationError
+from django.db import DatabaseError
 from django.db.models import Q, QuerySet
 
 from agent_playground.models.graph import Graph
@@ -220,10 +221,24 @@ def lock_reference_graphs(
             raise ValidationError("Referenced graph version not found")
 
 
-def _reachable_reference_graph_ids(version_id) -> set:
-    """Collect graph IDs for direct and nested subgraph links of ``version_id``."""
+def _reachable_reference_graph_ids(owner: Graph, version_id) -> set:
+    """Collect in-scope graph IDs for direct and nested links of ``version_id``."""
     from agent_playground.models.node import Node
     from agent_playground.utils.graph_validation import MAX_REFERENCE_DEPTH
+
+    if (
+        not GraphVersion.no_workspace_objects.using("default")
+        .filter(pk=version_id, graph_id=owner.pk)
+        .exists()
+    ):
+        return set()
+
+    scope = Q(ref_graph_version__graph__is_template=True)
+    if owner.organization_id is not None:
+        scope |= Q(
+            ref_graph_version__graph__organization_id=owner.organization_id,
+            ref_graph_version__graph__workspace_id=owner.workspace_id,
+        )
 
     graph_ids: set = set()
     visited_versions = {version_id}
@@ -233,7 +248,12 @@ def _reachable_reference_graph_ids(version_id) -> set:
             break
         rows = (
             Node.no_workspace_objects.using("default")
-            .filter(graph_version_id__in=frontier, ref_graph_version__isnull=False)
+            .filter(
+                scope,
+                graph_version_id__in=frontier,
+                ref_graph_version__isnull=False,
+                ref_graph_version__graph__deleted=False,
+            )
             .values_list("ref_graph_version_id", "ref_graph_version__graph_id")
         )
         next_frontier = []
@@ -248,13 +268,14 @@ def _reachable_reference_graph_ids(version_id) -> set:
 
 
 def lock_activation_graphs(owner: Graph, version_id) -> tuple[Graph, GraphVersion]:
-    """Lock owner, reachable referenced graphs, and version in canonical pk order.
+    """Lock owner, reachable in-scope referenced graphs, and version safely.
 
     Acquires ``Graph`` row locks in ascending ``pk`` order (matching ``bulk_delete``
     and ``lock_reference_graphs``) before locking ``GraphVersion`` so activation
-    validation runs with every referenced graph row held and cannot deadlock.
+    validation runs with every in-scope referenced graph held and cannot deadlock.
     """
-    ref_graph_ids = _reachable_reference_graph_ids(version_id)
+    expected_state = (owner.organization_id, owner.workspace_id, owner.is_template)
+    ref_graph_ids = _reachable_reference_graph_ids(owner, version_id)
     required = {owner.pk, *ref_graph_ids}
     locked_graphs = {
         g.pk: g
@@ -266,23 +287,34 @@ def lock_activation_graphs(owner: Graph, version_id) -> tuple[Graph, GraphVersio
         )
     }
     locked_graph = locked_graphs.get(owner.pk)
-    if locked_graph is None:
+    if locked_graph is None or (
+        locked_graph.organization_id,
+        locked_graph.workspace_id,
+        locked_graph.is_template,
+    ) != expected_state:
         raise Graph.DoesNotExist
+
+    extra_ids = _reachable_reference_graph_ids(locked_graph, version_id) - set(
+        locked_graphs
+    )
+    if extra_ids:
+        try:
+            list(
+                Graph.no_workspace_objects.using("default")
+                .filter(pk__in=extra_ids)
+                .order_by("pk")
+                .select_for_update(nowait=True)
+                .values_list("pk", flat=True)
+            )
+        except DatabaseError as exc:
+            raise ValidationError(
+                "Referenced graphs changed concurrently; please retry activation"
+            ) from exc
 
     locked_version = (
         GraphVersion.no_workspace_objects.using("default")
         .select_for_update()
         .get(pk=version_id, graph_id=locked_graph.pk)
     )
-
-    extra_ids = _reachable_reference_graph_ids(version_id) - set(locked_graphs)
-    if extra_ids:
-        list(
-            Graph.no_workspace_objects.using("default")
-            .filter(pk__in=extra_ids)
-            .order_by("pk")
-            .select_for_update()
-            .values_list("pk", flat=True)
-        )
 
     return locked_graph, locked_version

@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 import structlog
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -647,7 +648,11 @@ class GraphViewSet(ModelViewSet):
         Content changes (nodes, ports, edges) are done via granular CRUD or create_version.
         """
         try:
-            requested_status = request.data.get("status", GraphVersionStatus.DRAFT)
+            requested_status = (
+                request.data.get("status", GraphVersionStatus.DRAFT)
+                if isinstance(request.data, Mapping)
+                else GraphVersionStatus.DRAFT
+            )
             with transaction.atomic():
                 if requested_status == GraphVersionStatus.ACTIVE:
                     owner = self.get_object()

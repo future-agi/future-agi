@@ -1,6 +1,7 @@
 """Concurrency tests proving activation holds reference graph locks."""
 
 from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from unittest.mock import patch
 
 import pytest
@@ -8,6 +9,9 @@ from django.db import DatabaseError, connections, transaction
 from django.urls import reverse
 from rest_framework import status
 
+from accounts.models.organization import Organization
+from accounts.models.user import User
+from accounts.models.workspace import Workspace
 from agent_playground.models.choices import GraphVersionStatus, NodeType
 from agent_playground.models.graph import Graph
 from agent_playground.models.graph_version import GraphVersion
@@ -163,3 +167,89 @@ def test_activate_inactive_version_holds_reference_locks_during_validation(
 
     assert response.status_code == status.HTTP_200_OK
     assert observed_locks == {"owner": True, "child": True, "grandchild": True}
+
+
+def test_foreign_version_id_does_not_lock_other_org_graphs(
+    authenticated_client,
+    graph,
+    node_template,
+):
+    other_org = Organization.objects.create(name="Foreign Lock Org")
+    other_ws = Workspace.objects.create(name="Foreign Lock WS", organization=other_org)
+    other_user = User.objects.create_user(
+        email="foreign-lock@example.com",
+        password="testpassword123",
+    )
+    other_child, other_child_v1, _ = _make_subgraph_chain(
+        other_org, other_ws, other_user, node_template
+    )
+    other_parent = Graph.no_workspace_objects.create(
+        name="Foreign Parent",
+        organization=other_org,
+        workspace=other_ws,
+        created_by=other_user,
+    )
+    other_version = GraphVersion.no_workspace_objects.create(
+        graph=other_parent,
+        version_number=1,
+        status=GraphVersionStatus.DRAFT,
+    )
+    Node.no_workspace_objects.create(
+        graph_version=other_version,
+        type=NodeType.SUBGRAPH,
+        name="ForeignSubgraph",
+        ref_graph_version=other_child_v1,
+    )
+
+    locked = Event()
+    release = Event()
+
+    def _hold_foreign_lock() -> None:
+        try:
+            with transaction.atomic():
+                list(
+                    Graph.no_workspace_objects.using("default")
+                    .filter(pk=other_child.pk)
+                    .select_for_update()
+                    .values_list("pk", flat=True)
+                )
+                locked.set()
+                release.wait(timeout=10)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        holder = pool.submit(_hold_foreign_lock)
+        assert locked.wait(timeout=5)
+        try:
+            patch_url = reverse(
+                "graph-version-detail",
+                kwargs={"pk": str(graph.id), "version_id": str(other_version.id)},
+            )
+            patch_resp = authenticated_client.patch(
+                patch_url, {"status": GraphVersionStatus.ACTIVE}, format="json"
+            )
+            assert patch_resp.status_code == status.HTTP_404_NOT_FOUND
+
+            activate_url = reverse(
+                "graph-version-activate",
+                kwargs={"pk": str(graph.id), "version_id": str(other_version.id)},
+            )
+            activate_resp = authenticated_client.post(activate_url, {}, format="json")
+            assert activate_resp.status_code == status.HTTP_404_NOT_FOUND
+        finally:
+            release.set()
+            holder.result(timeout=10)
+
+
+def test_update_version_non_mapping_body_returns_400(
+    authenticated_client,
+    graph,
+    graph_version,
+):
+    url = reverse(
+        "graph-version-detail",
+        kwargs={"pk": str(graph.id), "version_id": str(graph_version.id)},
+    )
+    response = authenticated_client.patch(url, [], format="json")
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
