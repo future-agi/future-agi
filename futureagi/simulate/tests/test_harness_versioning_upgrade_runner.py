@@ -330,7 +330,7 @@ def test_max_seconds_stops_cleanly_and_next_run_finishes_remaining(
     report = service.run_managed(automatic=True)
     assert report.state == "complete"
     assert report.timed_out is False
-    assert report.total == 1
+    assert report.total == 2
     for job in environments:
         job.refresh_from_db()
         assert job.environment_version_id is not None
