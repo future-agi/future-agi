@@ -18,11 +18,13 @@ from django.db.models import (
     BooleanField,
     Case,
     ExpressionWrapper,
+    F,
     Q,
     QuerySet,
     Value,
     When,
 )
+from django.db.models.functions import Greatest
 from django.utils import timezone
 
 from simulate.constants.hosted_harness import EGRESS_BLOCKED
@@ -84,6 +86,7 @@ from simulate.utils.websocket_notifications import (
     EnvironmentUpdateResource,
     schedule_environment_update,
 )
+from tfc.routers import primary_required
 from tracer.services.observability_switch import (
     ObservabilityRefused,
     refusal_body,
@@ -95,7 +98,7 @@ if TYPE_CHECKING:
     from simulate.services.harness_readiness.selection import RunSelection
 
 _CAPABILITY_SCHEMA_VERSION = "futureagi.harness-capabilities.v1"
-_JOB_SCHEMA_VERSION = "futureagi.harness-job.v1"
+HOSTED_JOB_SCHEMA_VERSION = "futureagi.harness-job.v1"
 _TOKEN_TAIL_SECONDS = 120 + 300
 
 logger = structlog.get_logger(__name__)
@@ -551,7 +554,7 @@ def create_hosted_job(
         )
         normalized.update(
             {
-                "schema_version": _JOB_SCHEMA_VERSION,
+                "schema_version": HOSTED_JOB_SCHEMA_VERSION,
                 "job_id": None,
                 "run_id": str(run_id),
                 "execution": "hosted",
@@ -567,7 +570,7 @@ def create_hosted_job(
             run_id=run_id,
             idempotency_key=idempotency_key,
             request_digest=request_digest,
-            schema_version=_JOB_SCHEMA_VERSION,
+            schema_version=HOSTED_JOB_SCHEMA_VERSION,
             payload=normalized,
             state=state,
             seed=seed,
@@ -1398,6 +1401,11 @@ def create_selected_harness_run(
                     meta = dict((child.payload or {}).get("metadata") or {})
                     meta["release_versions"] = refs
                     child.payload = {**(child.payload or {}), "metadata": meta}
+        from simulate.services.harness_releases import world_cache_value
+
+        # The copied release samples keep their REAL marker through the save.
+        copied_outputs = child.stage_outputs
+        child.stage_outputs = world_cache_value(copied_outputs)
         child.save(
             update_fields=[
                 "payload",
@@ -1413,6 +1421,7 @@ def create_selected_harness_run(
                 *pin_fields,
             ]
         )
+        child.stage_outputs = copied_outputs
         if reproduce_import is not None:
             from simulate.models import EvidenceReproduceRun
 
@@ -3216,6 +3225,26 @@ def _refuse_if_saved_telephony_paused(saved_payload: dict[str, Any]) -> None:
     )
 
 
+def attempt_displaced(attempt: HostedHarnessAttempt, job: HostedHarnessJob) -> bool:
+    return (
+        attempt.attempt_number < job.current_attempt_number
+        or attempt.attempt_number <= job.credentials_revoked_through
+    )
+
+
+def revoke_prior_attempt_credentials(locked_job: HostedHarnessJob) -> None:
+    """Close prior attempts of a job the caller holds locked."""
+    number = locked_job.current_attempt_number
+    HostedHarnessJob.no_workspace_objects.filter(pk=locked_job.pk).update(
+        credentials_revoked_through=Greatest(
+            F("credentials_revoked_through"), Value(number)
+        )
+    )
+    locked_job.credentials_revoked_through = max(
+        locked_job.credentials_revoked_through, number
+    )
+
+
 def rerun_calls_in_run(
     test_execution: TestExecution, call_execution_ids: list[uuid.UUID]
 ) -> HostedHarnessJob:
@@ -3389,6 +3418,7 @@ def rerun_calls_in_run(
         job.cost_final_at = None
         job.final_usd = None
         job.cost_adjusted_at = None
+        revoke_prior_attempt_credentials(job)
         job.save(
             update_fields=[
                 "payload",
@@ -3719,6 +3749,7 @@ def resume_run(
         job.cost_final_at = None
         job.final_usd = None
         job.cost_adjusted_at = None
+        revoke_prior_attempt_credentials(job)
         job.save(
             update_fields=[
                 "payload",
@@ -3925,6 +3956,7 @@ def requeue_unscheduled_run(
             or (locked.failure or {}).get("code") != "scheduler_unavailable"
         ):
             return None
+        revoke_prior_attempt_credentials(locked)
         now = timezone.now()
         # A retry starts a new attempt: a lapse left by the old one must not hand it a place.
         from simulate.services.sandbox_admission import (
@@ -4334,7 +4366,7 @@ def build_lost(attempt: HostedHarnessAttempt) -> bool:
 
 def _check_subfolder_echo(
     attempt: HostedHarnessAttempt, payload: dict[str, Any]
-) -> None:
+) -> HostedHarnessError | None:
     """A build that named a folder must hear the harness used it; an older harness
     that built the repository root instead is an infrastructure failure, not a result.
     """
@@ -4342,11 +4374,11 @@ def _check_subfolder_echo(
     expected = str((job.payload.get("source") or {}).get("subfolder") or "")
     sent = payload.get("agent")
     if not expected or not isinstance(sent, dict):
-        return
+        return None
     extension = (sent.get("agent") or {}).get("extension") or {}
     echoed = (extension.get("source") or {}).get("subfolder")
     if echoed == expected:
-        return
+        return None
     _fail_attempt_from_platform(
         attempt,
         stage="understanding_agent",
@@ -4356,7 +4388,7 @@ def _check_subfolder_echo(
             + (f"{echoed!r}" if echoed else "the repository root")
         ),
     )
-    raise HostedHarnessError(
+    return HostedHarnessError(
         "subfolder_ignored",
         "the harness did not build from the requested folder",
         status_code=422,
@@ -4842,6 +4874,7 @@ def activate_attempt_capability(capability: AttemptCapability) -> AttemptCapabil
             attempt.state != HostedHarnessAttempt.State.PROVISIONING
             or not attempt.provider_ref
             or job.current_attempt_number != attempt.attempt_number
+            or attempt_displaced(attempt, job)
         ):
             raise HostedHarnessError(
                 "attempt_capability_activation_invalid",
@@ -5841,12 +5874,20 @@ def _derive_agent_name_from_job(job: HostedHarnessJob) -> str:
     return _derive_name_from_job(job)
 
 
+@primary_required
 def provision_scenarios(
     attempt: HostedHarnessAttempt, payload: dict[str, Any]
 ) -> dict[str, Any]:
-    # Before any transaction: the failure it records must survive the raise.
-    _check_subfolder_echo(attempt, payload)
-    return provision_job_scenarios(attempt.job, payload)
+    from simulate.services.hosted_harness_ingestion import lock_current_attempt
+
+    with transaction.atomic():
+        current = lock_current_attempt(attempt)
+        error = _check_subfolder_echo(current, payload)
+    if error is not None:
+        raise error
+    with transaction.atomic():
+        current = lock_current_attempt(attempt)
+        return provision_job_scenarios(current.job, payload)
 
 
 def provision_job_scenarios(
@@ -6311,9 +6352,17 @@ def _target_agent_prompt(job: HostedHarnessJob, payload: dict[str, Any]) -> str:
     return str(authored_contract_data(job).get("system_prompt_excerpt") or "").strip()
 
 
-def stage_output_data(job: HostedHarnessJob, kind: str) -> dict[str, Any] | None:
-    """Return the ``data`` dict for the stage output of ``kind``, or ``None`` if absent."""
-    for output in getattr(job, "stage_outputs", None) or []:
+def stage_output_data(
+    job: HostedHarnessJob, kind: str, outputs: list[Any] | None = None
+) -> dict[str, Any] | None:
+    """Return the ``data`` dict for the stage output of ``kind``, or ``None`` if absent.
+
+    ``outputs`` is a list the caller already holds; the job's own column is read
+    only when it is not given.
+    """
+    if outputs is None:
+        outputs = getattr(job, "stage_outputs", None)
+    for output in outputs or []:
         if not isinstance(output, dict) or output.get("kind") != kind:
             continue
         data = output.get("data")
@@ -6322,9 +6371,15 @@ def stage_output_data(job: HostedHarnessJob, kind: str) -> dict[str, Any] | None
     return None
 
 
-def authored_contract_data(job: HostedHarnessJob) -> dict[str, Any]:
-    """The authored contract body, or empty before the contract stage has landed."""
-    return stage_output_data(job, "contract") or {}
+def authored_contract_data(
+    job: HostedHarnessJob, outputs: list[Any] | None = None
+) -> dict[str, Any]:
+    """The authored contract body, or empty before the contract stage has landed.
+
+    ``outputs`` is a list of stage outputs the caller already holds, so a read
+    through a bounded preview does not load the job's full column.
+    """
+    return stage_output_data(job, "contract", outputs) or {}
 
 
 def _record_target_agent_facts(
@@ -6657,9 +6712,17 @@ def _resolve_scenario_modality(job: HostedHarnessJob, payload: dict[str, Any]) -
     return _authored_modality(job) or "text"
 
 
+@primary_required
+@transaction.atomic
 def begin_scenarios(
     attempt: HostedHarnessAttempt, payload: dict[str, Any]
 ) -> dict[str, Any]:
+    from simulate.services.hosted_harness_ingestion import (
+        _assert_current_attempt,
+        lock_current_attempt,
+    )
+
+    attempt = lock_current_attempt(attempt)
     job = attempt.job
     if not job.run_test_id or str(job.run_test_id) != str(payload["run_test_id"]):
         raise HostedHarnessError(
@@ -6716,6 +6779,7 @@ def begin_scenarios(
             execution.execution_metadata = with_result_sink(
                 execution.execution_metadata, HOSTED_HARNESS_RESULT_SINK
             )
+            _assert_current_attempt(attempt)
             execution.save(
                 update_fields=[
                     "scenario_ids",
@@ -6748,8 +6812,10 @@ def begin_scenarios(
 
     from simulate.services.harness_agent_versions import agent_definition_owner
 
+    _assert_current_attempt(attempt)
     test_execution = create_alk_sim_test_execution(
         job.run_test,
+        notify_after_commit=True,
         scenario_ids=list(dict.fromkeys(item.scenario_id for item in registrations)),
         # A shared agent's latest version may be another environment's.
         agent_version=(

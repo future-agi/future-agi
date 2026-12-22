@@ -257,7 +257,8 @@ func (c *Core) Do(ctx context.Context, rc *models.RequestContext, capability str
 			c.health.success(capability, cand.vendor, latency)
 			return c.served(rc, call, capability, cand, req, &a, resp, holdMicros, latency, org), nil
 		}
-		if transient(err) {
+		_, answered := vendorAnswered(err)
+		if transient(err) && (answered || !models.EndedByCallerWithin(ctx, c.Timeout(capability))) {
 			c.health.failure(capability, cand.vendor) // an input's 4xx says nothing of the vendor
 		}
 		c.failed(ctx, rc, call, cand, capability, req, &a, err, holdMicros, latency, org)

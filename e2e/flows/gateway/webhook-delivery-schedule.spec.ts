@@ -12,10 +12,11 @@ const WEBHOOK_SECRET = process.env.AGENTCC_WEBHOOK_SECRET || 'e2e-agentcc-webhoo
 // A public address, so that it can be saved without DNS, on the discard port:
 // no connection opens, so nothing is sent.
 const UNREACHABLE = 'https://1.1.1.1:9/hook';
-// The second attempt takes at most 30 s (retry delay after the first failure,
-// webhook_delivery.py) + 30 s (agentcc-webhook-delivery interval,
-// tfc/temporal/schedules/agentcc_alerts.py) + 10 s (connection timeout) = 70 s.
-// The rest is for a loaded runner.
+// The first attempt takes at most 30 s (agentcc-webhook-delivery interval,
+// tfc/temporal/schedules/agentcc_webhooks.py) + 10 s (connection timeout) = 40 s.
+// The second one also waits 30 s (retry delay after the first failure,
+// webhook_delivery.py) = 70 s. The rest is for a loaded runner.
+const FIRST_ATTEMPT = { timeout: 90_000 };
 const SECOND_ATTEMPT = { timeout: 150_000, intervals: [2_000, 5_000] };
 
 type WebhookEvent = {
@@ -34,12 +35,12 @@ test('GW-E2E-061: A webhook delivery that failed is sent again with no new gatew
     userGoal: 'A gateway admin can rely on a failed webhook delivery being sent again by itself',
     steps: [
       'create a webhook whose URL cannot be reached',
-      'deliver one gateway request on the logs webhook, which makes the first attempt',
-      'send nothing more, and wait for the next attempt',
+      'deliver one gateway request on the logs webhook, which records the delivery',
+      'send nothing more, and wait for the first and the second attempt',
     ],
     backendChecks: [
-      'the delivery has one failed attempt and is still pending after the request is logged',
-      'the delivery gets a second attempt, which only the schedule can make: no other request was logged',
+      'the schedule makes the first attempt, which fails, and the delivery is still pending',
+      'the delivery gets a second attempt, and no other request was logged',
     ],
   }),
 }, async ({ actor }, testInfo) => {
@@ -78,15 +79,13 @@ test('GW-E2E-061: A webhook delivery that failed is sent again with no new gatew
       },
     });
     expect(logged.status(), await logged.text()).toBe(200);
-    // The schedule can take the first attempt too; it is then stored a moment later.
-    await expect.poll(async () => (await deliveries())[0]?.attempts, { timeout: 30_000 }).toBe(1);
+    await expect.poll(async () => (await deliveries())[0]?.attempts, FIRST_ATTEMPT).toBe(1);
     const first = await deliveries();
     expect(first).toHaveLength(1);
     expect(first[0]).toMatchObject({ status: 'pending', payload: { request_id: requestId } });
 
     await expect.poll(async () => (await deliveries())[0]?.attempts, SECOND_ATTEMPT).toBeGreaterThanOrEqual(2);
-    // Logging a request also sends the organization's due deliveries. Any
-    // logged request adds a delivery here, so one delivery means none was.
+    // Any logged request adds a delivery here, so one delivery means none was.
     expect(await deliveries()).toHaveLength(1);
   } finally {
     await actor.api.delete(`${WEBHOOKS}${webhook.id}/`);

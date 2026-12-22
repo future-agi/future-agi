@@ -20,21 +20,29 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
-from django.db import connections
+from django.db import connection, connections
 from django.utils import timezone
 
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
 from agentcc.services import url_safety, webhook_delivery
 from agentcc.services.webhook_delivery import (
     DELIVERY_LEASE,
-    MAX_EVENT_AGE,
     WEBHOOK_REDIRECTED,
-    WEBHOOK_TOO_OLD,
     deliver_webhook_events,
-    fail_stale_webhook_events,
     shown_delivery_error,
 )
-from tfc.temporal.schedules.agentcc_alerts import (
+from agentcc.services.webhook_hygiene import (
+    PENDING_CAP_EXCEEDED_ERROR,
+    PENDING_EXPIRED_ERROR,
+    WEBHOOK_INACTIVE_OR_DELETED_ERROR,
+    cancel_orphaned_webhook_events,
+    enforce_pending_cap,
+    expire_stale_pending_events,
+    maintain_webhook_events,
+)
+from agentcc.tasks import process_webhook_events
+from tfc.temporal.schedules.agentcc_webhooks import (
+    deliver_agentcc_webhook_event_activity,
     deliver_agentcc_webhook_events_activity,
 )
 from tfc.utils import ssrf_guard
@@ -102,6 +110,10 @@ def make_event(organization):
 def _run_schedule():
     # Without the wrapper that closes old connections: the test needs its own.
     return deliver_agentcc_webhook_events_activity._original_func()
+
+
+def _run_try_again(event):
+    return deliver_agentcc_webhook_event_activity._original_func(str(event.id))
 
 
 def _later(delta):
@@ -175,6 +187,64 @@ def test_a_sender_that_lost_its_claim_stores_nothing(receiver, make_event):
     assert event.next_retry_at == taken_until
 
 
+@pytest.mark.parametrize("marked_by", ["cap", "cancel"])
+def test_an_event_given_up_during_its_post_stays_given_up(
+    receiver, make_event, marked_by
+):
+    event = make_event(age=timedelta(minutes=1))
+
+    def give_up():
+        if marked_by == "cap":
+            make_event("newer", next_retry_at=timezone.now() + timedelta(hours=1))
+            assert enforce_pending_cap([event.webhook_id], max_pending=1) == 1
+        else:
+            AgentccWebhook.no_workspace_objects.update(is_active=False)
+            assert cancel_orphaned_webhook_events() == 1
+
+    receiver.on_post = give_up
+    deliver_webhook_events()
+    receiver.on_post = None
+    deliver_webhook_events()
+    with _later(DELIVERY_LEASE + timedelta(seconds=1)):
+        deliver_webhook_events()
+
+    assert receiver.sent == ['"event"']
+    event.refresh_from_db()
+    assert event.status == AgentccWebhookEvent.DEAD_LETTER
+    assert event.last_error == (
+        PENDING_CAP_EXCEEDED_ERROR
+        if marked_by == "cap"
+        else WEBHOOK_INACTIVE_OR_DELETED_ERROR
+    )
+
+
+@pytest.mark.parametrize(
+    "give_up", [expire_stale_pending_events, cancel_orphaned_webhook_events]
+)
+def test_an_event_delivered_during_the_housekeeping_stays_delivered(
+    make_event, give_up
+):
+    event = make_event(age=timedelta(days=2))
+    AgentccWebhook.no_workspace_objects.update(is_active=False)
+    delivered = []
+
+    def deliver_after_the_read(execute, sql, *args):
+        result = execute(sql, *args)
+        if not delivered and sql.startswith("SELECT"):
+            delivered.append(event.pk)
+            AgentccWebhookEvent.no_workspace_objects.filter(pk=event.pk).update(
+                status=AgentccWebhookEvent.DELIVERED
+            )
+        return result
+
+    with connection.execute_wrapper(deliver_after_the_read):
+        assert give_up() == 0
+
+    assert delivered
+    event.refresh_from_db()
+    assert event.status == AgentccWebhookEvent.DELIVERED
+
+
 # --- Order and age ------------------------------------------------------------
 
 
@@ -188,7 +258,8 @@ def test_the_oldest_event_is_sent_first(receiver, make_event):
     assert receiver.sent == ['"old"', '"middle"']
 
 
-def test_a_run_starts_no_post_after_its_time_is_up(receiver, make_event):
+@pytest.mark.parametrize("run", [_run_schedule, process_webhook_events])
+def test_a_run_starts_no_post_after_its_time_is_up(receiver, make_event, run):
     make_event("first", age=timedelta(minutes=1))
     make_event("second")
     spent = Counter()
@@ -196,7 +267,7 @@ def test_a_run_starts_no_post_after_its_time_is_up(receiver, make_event):
     clock = SimpleNamespace(monotonic=lambda: time.monotonic() + spent["seconds"])
 
     with patch.object(webhook_delivery, "time", clock):
-        deliver_webhook_events(max_seconds=90)
+        run()
 
     assert receiver.sent == ['"first"']
 
@@ -564,45 +635,23 @@ def test_an_unexpected_error_is_a_failed_attempt(receiver, make_event):
     assert 20 < due_in <= 30
 
 
-def test_the_schedule_fails_events_due_over_a_day_ago(receiver, make_event):
-    day_ago = timezone.now() - MAX_EVENT_AGE - timedelta(minutes=1)
+def test_the_schedule_gives_up_on_events_due_over_a_day_ago(receiver, make_event):
+    day_ago = timezone.now() - timedelta(hours=24, minutes=1)
     never_sent = make_event("never", age=timedelta(days=9))
     retry_lost = make_event("lost", age=timedelta(days=9), next_retry_at=day_ago)
     # Created long ago, but due only now.
     due_now = make_event("due", age=timedelta(days=9), next_retry_at=timezone.now())
     recent = make_event("recent", age=timedelta(hours=23))
 
-    result = _run_schedule()
+    assert _run_schedule() == {"delivered": 2, "failed": 0}
 
-    assert result == {"delivered": 2, "failed": 0, "too_old": 2}
     assert receiver.sent == ['"due"', '"recent"']
     for event in (never_sent, retry_lost, due_now, recent):
         event.refresh_from_db()
     for event in (never_sent, retry_lost):
-        assert event.status == AgentccWebhookEvent.FAILED
-        assert shown_delivery_error(event.last_error) == WEBHOOK_TOO_OLD
+        assert event.status == AgentccWebhookEvent.DEAD_LETTER
+        assert shown_delivery_error(event.last_error) == PENDING_EXPIRED_ERROR
     assert due_now.status == recent.status == AgentccWebhookEvent.DELIVERED
-
-
-def test_a_send_outside_the_schedule_leaves_too_old_events(
-    receiver, make_event, organization
-):
-    old = make_event("old", age=timedelta(days=2))
-    make_event("new")
-
-    deliver_webhook_events(org_id=organization.id)
-
-    assert receiver.sent == ['"new"']
-    old.refresh_from_db()
-    assert old.status == AgentccWebhookEvent.PENDING
-
-
-def test_too_old_events_are_failed_in_bounded_steps(make_event):
-    for n in range(3):
-        make_event(f"old{n}", age=timedelta(days=2))
-
-    with patch.object(webhook_delivery, "STALE_EVENTS_PER_CALL", 2):
-        assert [fail_stale_webhook_events() for _ in range(3)] == [2, 1, 0]
 
 
 # --- Try again ----------------------------------------------------------------
@@ -612,9 +661,9 @@ def _retry(client, event):
     return client.post(f"/agentcc/webhook-events/{event.id}/retry/")
 
 
-def test_try_again_sends_a_too_old_event(auth_client, receiver, make_event):
-    event = make_event(age=timedelta(days=9))
-    fail_stale_webhook_events()
+def test_try_again_sends_an_old_event_once(auth_client, receiver, make_event):
+    event = make_event(age=timedelta(days=3))
+    assert expire_stale_pending_events() == 1
 
     with patch(START) as start:
         response = _retry(auth_client, event)
@@ -625,9 +674,31 @@ def test_try_again_sends_a_too_old_event(auth_client, receiver, make_event):
     assert name == "deliver_agentcc_webhook_event_activity"
     assert options["args"] == (str(event.id),)
 
-    # Not failed again for its age, and sent.
-    assert fail_stale_webhook_events() == 0
-    assert deliver_webhook_events(event_ids=[event.id]) == {"delivered": 1, "failed": 0}
+    assert _run_try_again(event) == {"delivered": 1, "failed": 0}
+    _run_schedule()
+    assert receiver.sent == ['"event"']
+
+
+@pytest.mark.parametrize(
+    "answer, status",
+    [(200, AgentccWebhookEvent.DELIVERED), (500, AgentccWebhookEvent.PENDING)],
+)
+def test_an_old_event_is_not_given_up_after_try_again(
+    auth_client, receiver, make_event, answer, status
+):
+    event = make_event(age=timedelta(hours=25))
+    assert expire_stale_pending_events() == 1
+    receiver.status = answer
+
+    # The start is lost, so the schedule sends it.
+    with patch(START):
+        assert _retry(auth_client, event).status_code == 200
+    _run_schedule()
+    maintain_webhook_events()
+
+    assert receiver.sent == ['"event"']
+    event.refresh_from_db()
+    assert (event.status, event.attempts) == (status, 1)
 
 
 def test_try_again_is_kept_when_the_start_fails(auth_client, receiver, make_event):

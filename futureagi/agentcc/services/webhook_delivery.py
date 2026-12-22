@@ -27,6 +27,11 @@ from agentcc.services.webhook_credential_access import (
 from agentcc.services.webhook_credential_storage import (
     WebhookCredentialStorageError,
 )
+from agentcc.services.webhook_hygiene import (
+    PENDING_CAP_EXCEEDED_ERROR,
+    PENDING_EXPIRED_ERROR,
+    expire_stale_pending_events,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -44,11 +49,9 @@ TOTAL_POST_SECONDS = 20
 MAX_REDIRECTS = 3
 REDIRECT_STATUSES = (301, 302, 303, 307, 308)
 
-# An event that was last due longer ago than this is not sent any more: its
-# receiver would take old news for new.
-MAX_EVENT_AGE = timedelta(hours=24)
-# Too-old events marked failed in one call; the rest wait for the next one.
-STALE_EVENTS_PER_CALL = 1000
+# A background run starts no new POST after this long, so slow receivers do not
+# take it past its 120 second limit.
+RUN_SEND_SECONDS = 90
 
 
 def fixed_webhook_error(exc: Exception) -> str:
@@ -72,29 +75,6 @@ def fixed_webhook_error(exc: Exception) -> str:
             return WEBHOOK_PRIVATE_URL_ERROR
         return "webhook_url_rejected"
     return "webhook_delivery_error"
-
-
-def fail_stale_webhook_events():
-    """Mark pending events that were last due over MAX_EVENT_AGE ago as failed,
-    at most STALE_EVENTS_PER_CALL of them. Try again still sends such an event.
-    Returns how many were marked."""
-    now = timezone.now()
-    oldest = now - MAX_EVENT_AGE
-    stale = _pending_events().filter(
-        Q(next_retry_at__isnull=True, created_at__lt=oldest)
-        | Q(next_retry_at__lt=oldest)
-    )
-    ids = list(stale.order_by().values_list("pk", flat=True)[:STALE_EVENTS_PER_CALL])
-    if not ids:
-        return 0
-    marked = stale.filter(pk__in=ids).update(
-        status=AgentccWebhookEvent.FAILED,
-        last_error=WEBHOOK_TOO_OLD,
-        next_retry_at=None,
-        updated_at=now,
-    )
-    logger.info("webhook_events_too_old", failed=marked)
-    return marked
 
 
 def retry_webhook_event(event):
@@ -272,10 +252,10 @@ def deliver_webhook_events(event_ids=None, org_id=None, limit=100, max_seconds=N
     twice. Past ``max_seconds`` no further event is started."""
     started = time.monotonic()
     now = timezone.now()
-    oldest = now - MAX_EVENT_AGE
+    # Its receiver would take old news for new.
+    expire_stale_pending_events(now=now, org_id=org_id, event_ids=event_ids)
     queryset = _pending_events().filter(
-        Q(next_retry_at__isnull=True, created_at__gte=oldest)
-        | Q(next_retry_at__gte=oldest, next_retry_at__lte=now)
+        Q(next_retry_at__isnull=True) | Q(next_retry_at__lte=now)
     )
 
     if event_ids:
@@ -373,14 +353,11 @@ WEBHOOK_HEADERS_INVALID = (
     "The webhook's saved headers are not a JSON object: enter them again."
 )
 
-WEBHOOK_TOO_OLD = "Not sent: the delivery was due more than 24 hours ago."
-
 WEBHOOK_REDIRECTED = "The webhook URL answered with a redirect. Save the final URL."
 
 _PUBLIC_ERRORS = frozenset(
     {
         WEBHOOK_INACTIVE,
-        WEBHOOK_TOO_OLD,
         WEBHOOK_TIMEOUT,
         WEBHOOK_UNREACHABLE,
         WEBHOOK_FAILED,
@@ -388,6 +365,8 @@ _PUBLIC_ERRORS = frozenset(
         WEBHOOK_REDIRECTED,
         WEBHOOK_CREDENTIALS_UNAVAILABLE,
         WEBHOOK_PRIVATE_URL_ERROR,
+        PENDING_EXPIRED_ERROR,
+        PENDING_CAP_EXCEEDED_ERROR,
     }
 )
 

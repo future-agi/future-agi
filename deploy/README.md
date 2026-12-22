@@ -125,6 +125,11 @@ COMPOSE="python3 -I deploy/update/production_compose.py docker compose --env-fil
 #    and both the
 #    entrypoint and Django's own startup guard refuse a bare `migrate` without
 #    them.
+#    If PostgreSQL sits behind a transaction-mode PgBouncer pooler, also pass
+#    `-e PG_DIRECT_HOST=<direct-postgres-host> -e PG_DIRECT_PORT=5432` (and
+#    optional `-e PG_MIGRATION_LOCK_TIMEOUT_MS=20000`) so migrations connect
+#    directly via `default_direct` with a connection-level `lock_timeout`
+#    instead of running through PgBouncer.
 $COMPOSE run --rm \
   -e SERVICE_TYPE=bootstrap \
   -e STARTUP_DB_MUTATION_MODE=operator \

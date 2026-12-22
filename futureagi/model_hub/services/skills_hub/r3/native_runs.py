@@ -67,7 +67,7 @@ from simulate.models.hosted_harness import (
     HostedHarnessReceipt,
     HostedHarnessScenario,
 )
-from simulate.services.hosted_harness import hash_secret
+from simulate.services.hosted_harness import attempt_displaced, hash_secret
 from simulate.services.skills_context_adapter import (
     PROTOCOL,
     NativeExecutionSpec,
@@ -903,7 +903,7 @@ def _locked_attempt(attempt_id: UUID) -> HostedHarnessAttempt:
     )
     if attempt.job.schema_version != SCHEMA_VERSION:
         raise _error("resource_not_found", "Native attempt not found.", 404)
-    if attempt.state in {
+    if attempt_displaced(attempt, attempt.job) or attempt.state in {
         HostedHarnessAttempt.State.COMPLETED,
         HostedHarnessAttempt.State.FAILED,
         HostedHarnessAttempt.State.CANCELED,

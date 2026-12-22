@@ -10,6 +10,7 @@ if TYPE_CHECKING:
 import structlog
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 from django.db.models import DurationField, ExpressionWrapper, F, Q
 from django.db.models.functions import Now
 from django.utils import timezone
@@ -362,6 +363,109 @@ def _send_webhook_notification(
         logger.error("monitor_webhook_failed", monitor_id=str(monitor.id))
 
 
+def _send_pagerduty_notification(
+    monitor: UserAlertMonitor,
+    message: str,
+    alert_type: str,
+) -> None:
+    """Sends a PagerDuty Events API v2 trigger notification for an alert."""
+    routing_key = monitor.pagerduty_routing_key
+    if not routing_key:
+        return
+
+    severity = {"critical": "critical", "warning": "warning"}.get(
+        str(alert_type), "info"
+    )
+    payload = {
+        "routing_key": routing_key,
+        "event_action": "trigger",
+        "dedup_key": f"futureagi-observe:{monitor.id}:{alert_type}",
+        "payload": {
+            "summary": message[:1024],
+            "severity": severity,
+            "source": "futureagi-observe",
+            "custom_details": {
+                "monitor_id": str(monitor.id),
+                "monitor_name": monitor.name,
+                "metric": monitor.metric or monitor.metric_type,
+            },
+        },
+    }
+    headers = {
+        "Content-Type": "application/json",
+        "User-Agent": "FutureAGI-Alerts/1.0",
+    }
+
+    try:
+        with (
+            suppress_http_instrumentation(),
+            http_client_span_url_scope(redact_path=True),
+        ):
+            post_webhook(
+                "https://events.pagerduty.com/v2/enqueue",
+                json=payload,
+                headers=headers,
+                timeout=10,
+            )
+        logger.info("monitor_pagerduty_sent", monitor_id=str(monitor.id))
+    except Exception:  # noqa: BLE001 - best-effort delivery; never log routing key or payload
+        logger.error("monitor_pagerduty_failed", monitor_id=str(monitor.id))
+
+
+def _send_dynatrace_notification(
+    monitor: UserAlertMonitor,
+    message: str,
+    alert_type: str,
+    current_value: float | None = None,
+    threshold_value: float | None = None,
+) -> None:
+    """Sends a Dynatrace Events API v2 notification for an alert."""
+    environment_url = (monitor.dynatrace_environment_url or "").strip().rstrip("/")
+    api_token = monitor.dynatrace_api_token
+    if not environment_url or not api_token:
+        return
+
+    properties = {
+        "dt.event.description": message[:4000],
+        "futureagi.monitor_id": str(monitor.id),
+        "futureagi.monitor_name": str(monitor.name),
+        "futureagi.metric": str(monitor.metric or monitor.metric_type),
+        "futureagi.alert_type": str(alert_type),
+    }
+    if current_value is not None:
+        properties["futureagi.current_value"] = str(current_value)
+    if threshold_value is not None:
+        properties["futureagi.threshold_value"] = str(threshold_value)
+
+    payload = {
+        "eventType": (
+            "ERROR_EVENT" if str(alert_type) == "critical" else "CUSTOM_ALERT"
+        ),
+        "title": f"[{str(alert_type).upper()}] {monitor.name}"[:1000],
+        "properties": properties,
+    }
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Api-Token {api_token}",
+        "User-Agent": "FutureAGI-Alerts/1.0",
+    }
+
+    try:
+        with (
+            suppress_http_instrumentation(),
+            http_client_span_url_scope(redact_path=True),
+        ):
+            post_webhook(
+                f"{environment_url}/api/v2/events/ingest",
+                json=payload,
+                headers=headers,
+                timeout=10,
+            )
+        logger.info("monitor_dynatrace_sent", monitor_id=str(monitor.id))
+    except Exception:  # noqa: BLE001 - best-effort delivery; never log URL, token, or payload
+        logger.error("monitor_dynatrace_failed", monitor_id=str(monitor.id))
+
+
 def _handle_alert_trigger(
     monitor: UserAlertMonitor,
     message: str,
@@ -372,13 +476,41 @@ def _handle_alert_trigger(
     threshold_value: float | None = None,
 ) -> None:
     """Handles the actions when an alert is triggered."""
-    UserAlertMonitorLog.objects.create(
-        alert=monitor,
-        type=alert_type,
-        message=message,
-        time_window_start=time_window_start,
-        time_window_end=now,
-    )
+    # Re-check mute status and window uniqueness under a row lock so a
+    # concurrent mute or duplicate tick cannot fire twice for the same window.
+    with transaction.atomic():
+        if (
+            UserAlertMonitor.objects.select_for_update(of=("self",))
+            .filter(pk=monitor.pk, is_mute=False)
+            .values_list("pk", flat=True)
+            .first()
+            is None
+        ):
+            logger.info(
+                "monitor_alert_suppressed_muted",
+                monitor_id=str(monitor.id),
+            )
+            return
+        if (
+            now is not None
+            and UserAlertMonitorLog.all_objects.filter(
+                alert=monitor,
+                time_window_start=time_window_start,
+                time_window_end=now,
+            ).exists()
+        ):
+            logger.info(
+                "monitor_alert_window_already_fired",
+                monitor_id=str(monitor.id),
+            )
+            return
+        UserAlertMonitorLog.objects.create(
+            alert=monitor,
+            type=alert_type,
+            message=message,
+            time_window_start=time_window_start,
+            time_window_end=now,
+        )
     logger.info(
         "monitor_alert_fired",
         monitor_id=str(monitor.id),
@@ -388,6 +520,10 @@ def _handle_alert_trigger(
     _send_alert_email(monitor, message, alert_type)
     _send_slack_notification(monitor, message, alert_type)
     _send_webhook_notification(
+        monitor, message, alert_type, current_value, threshold_value
+    )
+    _send_pagerduty_notification(monitor, message, alert_type)
+    _send_dynatrace_notification(
         monitor, message, alert_type, current_value, threshold_value
     )
 
@@ -548,6 +684,13 @@ def _process_monitor(monitor: UserAlertMonitor, now: datetime) -> None:
 
     time_window_start = now - timedelta(minutes=monitor.alert_frequency)
 
+    # An eval whose own version change someone marked as expected (the
+    # explainer's "Mark as expected") stepped because of it: no alert on
+    # that step until it leaves the days the check reads.
+    if _eval_step_marked_expected(monitor, time_window_start, now):
+        logger.info("monitor_expected_step_skipped", monitor_id=str(monitor.id))
+        return
+
     # Build once: value + historical share the builder (avoids a second eval
     # config read and filter translation per percentage-change cycle).
     builder = build_monitor_ch_builder(monitor)
@@ -562,6 +705,37 @@ def _process_monitor(monitor: UserAlertMonitor, now: datetime) -> None:
         return
 
     _check_thresholds_and_alert(monitor, metric_value, time_window_start, now, builder)
+
+
+def _eval_step_marked_expected(
+    monitor: UserAlertMonitor, time_window_start: datetime, now: datetime
+) -> bool:
+    """Whether a percentage-change eval monitor's eval changed version,
+    marked as expected from an explanation of that eval, inside the days
+    its check compares (the previous period and the window): that step is
+    the change the check would send. A static threshold reads a level, not
+    a step, so it is never skipped. False for any other monitor, and when
+    the marks cannot be read (the check then runs as before)."""
+    percentage = ThresholdCalculationMethodChoices.PERCENTAGE_CHANGE
+    if (
+        monitor.metric_type != MonitorMetricTypeChoices.EVALUATION_METRICS
+        or monitor.threshold_type != percentage
+        or not monitor.metric
+        or monitor.project_id is None
+    ):
+        return False
+    try:
+        from tracer.services.topics.alerts import eval_expected_step
+    except ImportError:
+        return False
+    try:
+        previous = timedelta(minutes=monitor.auto_threshold_time_window)
+        since = time_window_start - previous
+        found = eval_expected_step(monitor.project, str(monitor.metric), since, now)
+        return bool(found)
+    except Exception:  # noqa: BLE001 - a mark that can't be read never stops a check
+        logger.warning("monitor_expected_step_unread", monitor_id=str(monitor.id))
+        return False
 
 
 def _get_metric_value(

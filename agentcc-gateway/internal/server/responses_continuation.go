@@ -1,13 +1,17 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"log/slog"
+	"slices"
+	"strconv"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
 const (
@@ -96,7 +100,7 @@ func (h *Handlers) rememberResponseErr(ctx context.Context, body []byte, ownerOr
 			if err != nil {
 				return nil, err
 			}
-			return redactResponsesBodyWithSecrets(body, secrets...), nil
+			return h.echoKeptResponse(redactResponsesBodyWithSecrets(body, secrets...), c), nil
 		}
 	}
 
@@ -134,18 +138,75 @@ func (h *Handlers) rememberResponseErr(ctx context.Context, body []byte, ownerOr
 	return lastErr
 }
 
-// markResponseNotStored sets top-level "store": false in a JSON response body
-// so callers can observe that persistence failed even when the upstream reply
-// succeeded.
-func markResponseNotStored(body []byte) []byte {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(body, &fields); err != nil || fields == nil {
+// echoKeptResponse makes body, an upstream's response, say store true when the
+// gateway keeps it (c.store) though the upstream does not: some upstreams echo
+// store false on every response, and a client would read that as not kept.
+func (h *Handlers) echoKeptResponse(body []byte, c responseContinuation) []byte {
+	if h.responsesStore == nil || !c.store {
 		return body
 	}
-	fields["store"] = json.RawMessage("false")
-	rewritten, err := json.Marshal(fields)
-	if err != nil {
+	var parsed struct {
+		ID    string `json:"id"`
+		Store *bool  `json:"store"`
+	}
+	if json.Unmarshal(body, &parsed) != nil || parsed.ID == "" || parsed.Store == nil || *parsed.Store {
 		return body
 	}
-	return rewritten
+	return setResponseStore(body, true)
+}
+
+// echoKeptResponseEvent is echoKeptResponse for the response a stream event
+// carries. A failed or incomplete response, or one over the line limit it is
+// stored within, is not kept, so its event stays as the upstream sent it.
+func (h *Handlers) echoKeptResponseEvent(ev streaming.Event, c responseContinuation) streaming.Event {
+	if !bytes.Contains(ev.Raw, []byte(`"store"`)) || len(ev.Raw) > maxResponsesUsageLineBytes {
+		return ev
+	}
+	var payload struct {
+		Type     string          `json:"type"`
+		Response json.RawMessage `json:"response"`
+	}
+	if json.Unmarshal(ev.Data(), &payload) != nil {
+		return ev
+	}
+	switch payload.Type {
+	case "response.created", "response.queued", "response.in_progress", "response.completed":
+		ev.Raw = bytes.Replace(ev.Raw, payload.Response, h.echoKeptResponse(payload.Response, c), 1)
+	}
+	return ev
+}
+
+// setResponseStore sets the top-level "store" of a JSON response body, so a
+// client can tell whether a later GET will find it. Every other byte is kept.
+func setResponseStore(body []byte, store bool) []byte {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return body
+	}
+	open := int(dec.InputOffset())
+	start, end, empty := 0, 0, true
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return body
+		}
+		var value json.RawMessage
+		if dec.Decode(&value) != nil {
+			return body
+		}
+		empty = false
+		if key == "store" {
+			end = int(dec.InputOffset())
+			start = end - len(value)
+		}
+	}
+	value := strconv.FormatBool(store)
+	if end > 0 {
+		return slices.Concat(body[:start], []byte(value), body[end:])
+	}
+	field := `"store":` + value
+	if !empty {
+		field += ","
+	}
+	return slices.Concat(body[:open], []byte(field), body[open:])
 }

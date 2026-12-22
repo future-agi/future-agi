@@ -621,6 +621,12 @@ const editText = (fieldDef, value) =>
 // Category chips read "Scenario", not "scenario"; the chip itself can't restyle text.
 const sentenceCase = (str) => str.charAt(0).toUpperCase() + str.slice(1);
 
+// A field name as a search reads it: _ - . and runs of spaces as one space.
+const fieldWords = (text) =>
+  String(text ?? "")
+    .replace(/[\s_.-]+/g, " ")
+    .trim();
+
 const QueryInput = forwardRef(function QueryInput(
   {
     filterFields,
@@ -645,6 +651,7 @@ const QueryInput = forwardRef(function QueryInput(
     blockReplay = false,
     heldRowGroups = NO_ROW_GROUPS_BY_FIELD,
     resetKey,
+    showJoiner = true,
   },
   ref,
 ) {
@@ -842,11 +849,16 @@ const QueryInput = forwardRef(function QueryInput(
               phase === "value"
                 ? optionTexts(option, fieldMap[partialField])
                 : [option.label];
-            return candidates.some((candidate) =>
-              String(candidate ?? "")
-                .toLowerCase()
-                .includes(query),
-            );
+            // A field's name is found as the property picker finds it,
+            // with _ - . read as spaces ("trace_id" finds Trace ID).
+            const words = phase === "value" ? null : fieldWords(query);
+            return candidates.some((candidate) => {
+              const text = String(candidate ?? "").toLowerCase();
+              return (
+                text.includes(query) ||
+                Boolean(words && fieldWords(text).includes(words))
+              );
+            });
           })
         : options,
     [inputValue, options, phase, fieldMap, partialField],
@@ -1400,10 +1412,11 @@ const QueryInput = forwardRef(function QueryInput(
 
   // Shared chip/prefix render — used by both the Autocomplete renderInput
   // startAdornment and the range-phase Box below. Query filters are always
-  // combined with AND on the server, so a static AND sits between chips.
+  // combined with AND on the server, so a static AND sits between chips
+  // (unless the caller's design shows the tokens side by side).
   const tokenChips = tokens.map((token, idx) => (
     <React.Fragment key={idx}>
-      {idx > 0 && (
+      {idx > 0 && showJoiner && (
         <Typography
           component="span"
           variant="s3"
@@ -1809,6 +1822,8 @@ QueryInput.propTypes = {
   blockReplay: PropTypes.bool,
   heldRowGroups: PropTypes.objectOf(PropTypes.string),
   resetKey: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
+  // A static AND between tokens (off where the design shows none).
+  showJoiner: PropTypes.bool,
 };
 
 export { QueryInput };

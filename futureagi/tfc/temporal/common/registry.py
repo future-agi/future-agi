@@ -122,7 +122,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tfc.temporal.schedules.managed_tool_pricing",
     # agentcc managed-credit settlement and reservation reconcilers
     "tfc.temporal.schedules.agentcc_managed",
-    # agentcc gateway email alerts and webhook deliveries
+    # agentcc gateway email alerts
     "tfc.temporal.schedules.agentcc_alerts",
     # agentcc gateway API key notices at each key's version
     "tfc.temporal.schedules.agentcc_key_notices",
@@ -131,6 +131,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     # org retention enforcement (gateway logs, eval results, simulation recordings)
     "tfc.temporal.schedules.agentcc_mcp_approvals",
     "tfc.temporal.schedules.agentcc_retention",
+    "tfc.temporal.schedules.agentcc_webhooks",
     "tfc.temporal.schedules.data_retention",
     # Self-hosted deployment registration and usage heartbeat
     "tfc.temporal.schedules.deployment_telemetry",

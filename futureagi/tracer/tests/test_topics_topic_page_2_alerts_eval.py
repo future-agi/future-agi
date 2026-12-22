@@ -184,6 +184,51 @@ def test_measure_above_fires_only_on_the_change_to_above(
     assert "back above 87%" in senders.messages[0]
 
 
+def test_volume_below_fires_only_when_the_count_comes_back_under(
+    observe_project, monkeypatch, senders
+):
+    # A falls-short topic's goal is fewer units a day: tell me when it is
+    # back under 640 a day.
+    live(observe_project)
+    tool = topic(observe_project, "Said it was done but the tool failed")
+    store = Store(monkeypatch, day=1268)
+    watch = monitor_for(observe_project, tool, "volume_below", 640, lens="short")
+
+    # First look: over, and nothing to compare with. Only recorded.
+    watch = run(watch)
+    assert fired(watch) == 0
+    assert watch.logs[-1] == {"state": "over", "value": 1268, "at": NOW.isoformat()}
+
+    store.counts["day"] = 600
+    watch = run(watch, NOW + timedelta(hours=1))
+    assert fired(watch) == 1
+    [message] = senders.messages
+    assert message.startswith(
+        "Said it was done but the tool failed is back under 640 sessions a day: "
+        "600 in the last 24 hours."
+    )
+
+    # Still under the next hour: it already said so.
+    store.counts["day"] = 590
+    run(watch, NOW + timedelta(hours=2))
+    assert fired(watch) == 1
+
+
+def test_volume_below_names_and_bounds_its_count():
+    assert (
+        alerts.alert_name(
+            "volume_below", topic_name="Tool failed", threshold=640, unit_many="calls"
+        )
+        == "Topic · Tool failed · back under 640 calls a day"
+    )
+    problem = alerts.threshold_problem("volume_below", 0.5)
+    assert problem == "A count a day is at least 1."
+    assert alerts.threshold_problem("volume_below", 640) is None
+    assert alerts.fires_now("volume_below", 600, 640)
+    assert not alerts.fires_now("volume_below", 700, 640)
+    assert "volume_below" in alerts.TOPIC_ONLY_KINDS
+
+
 def test_measure_drop_points_compares_with_the_week_before(
     observe_project, monkeypatch, senders
 ):
@@ -196,6 +241,196 @@ def test_measure_drop_points_compares_with_the_week_before(
 
     assert fired(watch) == 1
     assert "fell 20 points" in senders.messages[0]
+
+
+def _marked(project, metric, at):
+    """A change marked as expected from an explanation of ``metric``, at
+    ``at``, as marking one from the why page records it."""
+    from tracer.models.why import EXPECTED, ChangeMarker, WhyExplanation
+
+    explanation = WhyExplanation.no_workspace_objects.create(
+        project=project,
+        organization_id=project.organization_id,
+        workspace_id=project.workspace_id,
+        status="completed",
+        request={"metric": metric},
+    )
+    return ChangeMarker.no_workspace_objects.create(
+        project=project,
+        organization_id=project.organization_id,
+        workspace_id=project.workspace_id,
+        kind=EXPECTED,
+        name=f"Tone v4 {at:%H%M%S%f}",
+        at=at,
+        metadata={"explanation_id": str(explanation.id)},
+    )
+
+
+def test_a_drop_alert_skips_a_step_marked_as_expected(
+    observe_project, monkeypatch, senders
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    Store(monkeypatch, value=0.7, before=0.9)
+    watch = monitor_for(observe_project, refunds, "measure_drop_points", 0.1)
+    same = {
+        "type": "topic_measure",
+        "id": "resolution_rate",
+        "topic_id": str(refunds.id).upper(),
+        "lens": "want",
+    }
+    _marked(observe_project, same, NOW - timedelta(days=2))
+
+    run(watch)
+
+    assert fired(watch) == 0
+    assert senders.sent == []
+    # Once the step has left the days the drop compares, it fires again.
+    run(watch, NOW + timedelta(days=7))
+    assert fired(watch) == 1
+
+
+@pytest.mark.parametrize(
+    "metric,days_ago",
+    [
+        # Another topic's measure, or another measure of this topic.
+        ({"type": "topic_measure", "id": "resolution_rate", "topic_id": "x"}, 2),
+        ({"type": "topic_measure", "id": "escalation_rate", "topic_id": None}, 2),
+        # The same number, marked before the days the drop compares.
+        ({"type": "topic_measure", "id": "resolution_rate", "topic_id": None}, 9),
+    ],
+)
+def test_a_drop_alert_still_fires_past_another_marked_change(
+    observe_project, monkeypatch, senders, metric, days_ago
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    Store(monkeypatch, value=0.7, before=0.9)
+    watch = monitor_for(observe_project, refunds, "measure_drop_points", 0.1)
+    if metric["topic_id"] is None:
+        metric = {**metric, "topic_id": str(refunds.id)}
+    _marked(observe_project, metric, NOW - timedelta(days=days_ago))
+
+    run(watch)
+
+    assert fired(watch) == 1
+
+
+def test_an_eval_measure_skips_the_evals_own_marked_change(observe_project):
+    """An eval's change marked as expected is a step on every chart of that
+    eval, so a topic alert on the eval's measure skips it too."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    tone = "7d9f3c1e-0000-4000-8000-000000000001"
+    since, until = NOW - timedelta(days=8), NOW
+    _marked(
+        observe_project, {"type": "eval_metric", "id": tone}, NOW - timedelta(days=1)
+    )
+    assert alerts.expected_step(
+        observe_project, str(refunds.id), f"eval:{tone}", since, until
+    )
+    other = "eval:7d9f3c1e-0000-4000-8000-000000000002"
+    assert not alerts.expected_step(
+        observe_project, str(refunds.id), other, since, until
+    )
+    assert not alerts.expected_step(
+        observe_project, str(refunds.id), "resolution_rate", since, until
+    )
+
+
+def _same_topic(topic_obj):
+    return {
+        "type": "topic_measure",
+        "id": "resolution_rate",
+        "topic_id": str(topic_obj.id),
+        "lens": "want",
+    }
+
+
+def test_a_below_alert_reads_the_level_whatever_was_marked(
+    observe_project, monkeypatch, senders
+):
+    """A static threshold reads a level, not a step: a change marked as
+    expected does not mute it (it would never fire again)."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    Store(monkeypatch, value=0.61)
+    watch = monitor_for(observe_project, refunds, "measure_below", 0.85)
+    _marked(observe_project, _same_topic(refunds), NOW - timedelta(days=2))
+
+    run(watch)
+
+    assert fired(watch) == 1
+
+
+def _eval_monitor(project, eval_id, threshold_type="percentage_change"):
+    return UserAlertMonitor.objects.create(
+        name="Tone",
+        metric_type="evaluation_metrics",
+        metric=eval_id,
+        organization=project.organization,
+        workspace=project.workspace,
+        project=project,
+        threshold_type=threshold_type,
+        threshold_operator="less_than",
+        critical_threshold_value=0.8,
+        alert_frequency=60,
+        auto_threshold_time_window=7 * 24 * 60,
+        notification_emails=[],
+    )
+
+
+def test_an_eval_monitor_skips_its_evals_marked_change(observe_project, monkeypatch):
+    """Observe's percentage-change eval monitors skip the eval's own change
+    marked as expected while it is in the days they compare, before reading
+    anything from ClickHouse."""
+    tone = "7d9f3c1e-0000-4000-8000-000000000001"
+    watch = _eval_monitor(observe_project, tone)
+    _marked(
+        observe_project, {"type": "eval_metric", "id": tone}, NOW - timedelta(days=2)
+    )
+
+    def builder(monitor):
+        raise AssertionError("a marked step reads nothing")
+
+    monkeypatch.setattr(monitor_utils, "build_monitor_ch_builder", builder)
+    monitor_utils._process_monitor(watch, NOW)
+    assert monitor_utils._eval_step_marked_expected(
+        watch, NOW - timedelta(hours=1), NOW
+    )
+    # Past the days the check compares, or another eval's change: it runs.
+    later = NOW + timedelta(days=10)
+    assert not monitor_utils._eval_step_marked_expected(
+        watch, later - timedelta(hours=1), later
+    )
+    other = _eval_monitor(observe_project, "7d9f3c1e-0000-4000-8000-000000000002")
+    assert not monitor_utils._eval_step_marked_expected(
+        other, NOW - timedelta(hours=1), NOW
+    )
+
+
+def test_a_static_eval_monitor_reads_the_level_whatever_was_marked(observe_project):
+    tone = "7d9f3c1e-0000-4000-8000-000000000001"
+    watch = _eval_monitor(observe_project, tone, "static")
+    _marked(
+        observe_project, {"type": "eval_metric", "id": tone}, NOW - timedelta(days=2)
+    )
+    assert not monitor_utils._eval_step_marked_expected(
+        watch, NOW - timedelta(hours=1), NOW
+    )
+
+
+def test_a_mark_that_cannot_be_read_never_stops_an_eval_check(
+    observe_project, monkeypatch
+):
+    tone = "7d9f3c1e-0000-4000-8000-000000000001"
+    watch = _eval_monitor(observe_project, tone)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("marks unreadable")
+
+    monkeypatch.setattr(alerts, "eval_expected_step", broken)
+    assert not monitor_utils._eval_step_marked_expected(watch, NOW, NOW)
 
 
 def test_volume_jump_uses_the_daily_average_of_the_week_before(

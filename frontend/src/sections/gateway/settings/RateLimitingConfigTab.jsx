@@ -52,15 +52,55 @@ const EnforcementState = () => {
 const COUNTED =
   "chat, completions, embeddings, Responses, Messages and Gemini requests";
 
+const NEGATIVE_LIMIT_ERROR = "Must be 0 or greater. 0 = unlimited.";
+
+const NonNegativeLimitInput = ({
+  label,
+  value,
+  onValidChange,
+  helperText,
+  negativeHelperText = NEGATIVE_LIMIT_ERROR,
+}) => {
+  const [invalidDraft, setInvalidDraft] = React.useState(null);
+  const propNegative = typeof value === "number" && value < 0;
+  const hasError = invalidDraft !== null || propNegative;
+  const shownValue =
+    invalidDraft !== null ? invalidDraft : value || (propNegative ? value : "");
+
+  return (
+    <TextField
+      label={label}
+      type="number"
+      size="small"
+      fullWidth
+      value={shownValue}
+      error={hasError}
+      onChange={(e) => {
+        const raw = e.target.value;
+        if (raw === "") {
+          setInvalidDraft(null);
+          onValidChange(0);
+          return;
+        }
+        const parsed = Number(raw);
+        if (!Number.isFinite(parsed) || parsed < 0) {
+          setInvalidDraft(raw);
+          return;
+        }
+        setInvalidDraft(null);
+        onValidChange(parsed);
+      }}
+      inputProps={{ min: 0, step: 1 }}
+      helperText={hasError ? negativeHelperText : helperText}
+    />
+  );
+};
+
 const LimitField = ({ label, field, config, update, help }) => (
-  <TextField
+  <NonNegativeLimitInput
     label={label}
-    type="number"
-    size="small"
-    fullWidth
-    value={config[field] || ""}
-    onChange={(e) => update(field, Number(e.target.value) || 0)}
-    inputProps={{ min: 0 }}
+    value={config[field]}
+    onValidChange={(next) => update(field, next)}
     helperText={`${help} 0 = unlimited.`}
   />
 );
@@ -218,16 +258,11 @@ const RateLimitingConfigTab = ({ rateLimiting, onChange }) => {
             <Typography typography="m3" component="h4" sx={{ mb: 1.5 }}>
               Token estimate
             </Typography>
-            <TextField
+            <NonNegativeLimitInput
               label="Output tokens assumed per request"
-              type="number"
-              size="small"
-              fullWidth
-              value={config.default_output_tokens || ""}
-              onChange={(e) =>
-                update("default_output_tokens", Number(e.target.value) || 0)
-              }
-              inputProps={{ min: 0 }}
+              value={config.default_output_tokens}
+              onValidChange={(next) => update("default_output_tokens", next)}
+              negativeHelperText="Must be 0 or greater. Empty or 0 = none."
               helperText="A request that sets neither max_completion_tokens nor max_tokens is estimated at its prompt plus the model's maximum output, capped at this many tokens. A lower value lets such requests fit under a small token limit. Empty or 0 = none: such a request is estimated at its prompt alone."
             />
           </Box>
