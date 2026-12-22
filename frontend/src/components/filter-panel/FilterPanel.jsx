@@ -24,6 +24,7 @@
 import {
   Box,
   Button,
+  Checkbox,
   Chip,
   IconButton,
   InputAdornment,
@@ -345,14 +346,16 @@ function EnumValuePicker({
                 "&:hover": { bgcolor: "action.selected" },
               }}
             >
-              <Iconify
-                icon={
-                  filtered.every((o) => value.includes(o))
-                    ? "mdi:checkbox-intermediate"
-                    : "mdi:checkbox-blank-outline"
+              <Checkbox
+                size="small"
+                tabIndex={-1}
+                checked={filtered.every((o) => value.includes(o))}
+                indeterminate={
+                  filtered.some((o) => value.includes(o)) &&
+                  !filtered.every((o) => value.includes(o))
                 }
-                width={18}
-                sx={{ color: "primary.main", flexShrink: 0 }}
+                inputProps={{ "aria-label": "Select all matching in list" }}
+                sx={{ p: 0, flexShrink: 0 }}
               />
               <Typography
                 sx={{ fontSize: 11, color: "primary.main", fontWeight: 600 }}
