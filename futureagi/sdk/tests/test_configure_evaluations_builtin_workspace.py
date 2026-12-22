@@ -67,6 +67,7 @@ def _builtin_template(name: str = "builtin_langfuse_eval") -> EvalTemplate:
         organization=None,
         workspace=None,
     )
+    # Clear any ambient organization/workspace auto-assigned on model save.
     EvalTemplate.all_objects.filter(pk=template.pk).update(
         organization=None, workspace=None
     )
@@ -74,8 +75,10 @@ def _builtin_template(name: str = "builtin_langfuse_eval") -> EvalTemplate:
     return template
 
 
-def _configure_payload(template_name: str, custom_eval_name: str = "my-langfuse-eval"):
-    return {
+def _configure_payload(
+    template_name: str, custom_eval_name: str | None = "my-langfuse-eval"
+):
+    payload = {
         "eval_config": {
             "eval_templates": template_name,
             "inputs": {"input": "query", "output": "answer"},
@@ -83,11 +86,13 @@ def _configure_payload(template_name: str, custom_eval_name: str = "my-langfuse-
             "config": {},
         },
         "platform": PlatformChoices.LANGFUSE,
-        "custom_eval_name": custom_eval_name,
         "langfuse_secret_key": "sk-lf-test-secret",
         "langfuse_public_key": "pk-lf-test-public",
         "langfuse_host": "https://cloud.langfuse.com",
     }
+    if custom_eval_name is not None:
+        payload["custom_eval_name"] = custom_eval_name
+    return payload
 
 
 @pytest.mark.django_db
@@ -136,6 +141,40 @@ def test_configure_langfuse_builtin_evaluator_saves_in_selected_workspace(
     assert configs[0].workspace_id == target_ws.id
     assert configs[0].status == StatusChoices.PENDING
     assert configs[0].platform == PlatformChoices.LANGFUSE
+
+
+@pytest.mark.django_db
+def test_configure_langfuse_omitted_custom_eval_name_defaults_to_template_name(
+    user,
+):
+    org, default_ws = org_with_workspace("Langfuse Default Name Org")
+    _add_membership(user, org, default_ws)
+    template = _builtin_template(name="builtin_default_name_eval")
+    api_key = user_key(user, org, default_ws)
+    client = APIClient()
+    fernet_key = Fernet.generate_key().decode()
+
+    with override_settings(
+        INTEGRATION_ENCRYPTION_KEY=fernet_key,
+        INTEGRATION_ENCRYPTION_KEY_EPHEMERAL=False,
+    ):
+        response = client.post(
+            CONFIGURE_URL,
+            data=_configure_payload(template.name, custom_eval_name=None),
+            format="json",
+            **key_headers(api_key),
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    configs = list(
+        ExternalEvalConfig.no_workspace_objects.filter(
+            organization=org,
+            eval_template=template,
+        )
+    )
+    assert len(configs) == 1
+    assert configs[0].name == template.name
+    assert configs[0].workspace_id == default_ws.id
 
 
 @pytest.mark.django_db
