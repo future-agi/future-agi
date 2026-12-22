@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
@@ -90,7 +91,7 @@ def test_eval_task_create_stamps_utc_last_run_via_timezone_now():
         def now(*args, **kwargs):
             raise AssertionError("naive datetime.now() must not be used")
 
-    class _StopAfterCapture(RuntimeError):
+    class _StopAfterCapture(BaseException):
         pass
 
     view = eval_task_view.EvalTaskViewSet()
@@ -109,6 +110,6 @@ def test_eval_task_create_stamps_utc_last_run_via_timezone_now():
         patch.object(eval_task_view.timezone, "now", return_value=fixed_utc),
         pytest.raises(_StopAfterCapture),
     ):
-        eval_task_view.EvalTaskViewSet.create.__wrapped__(view, request)
+        inspect.unwrap(eval_task_view.EvalTaskViewSet.create)(view, request)
 
     assert captured["last_run"] == "2026-05-01T12:34:56.000000Z"
