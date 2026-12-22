@@ -25,9 +25,15 @@ vi.mock("../../context/useGatewayContext", () => ({
   useGatewayContext: () => ({ gatewayId: "default", isLoading: false }),
 }));
 
-vi.mock("../../providers/hooks/useGatewayConfig", () => ({
+vi.mock("../../providers/hooks/useGatewayConfig", async (importOriginal) => ({
+  ...(await importOriginal()),
   useGatewayConfig: () => ({ isLoading: false, data: mockConfig }),
   useRemoveBudget: () => ({ mutate: vi.fn(), isPending: false }),
+  useUpdateConfig: () => ({
+    mutate: vi.fn(),
+    mutateAsync: vi.fn(),
+    isPending: false,
+  }),
 }));
 
 vi.mock("@tanstack/react-query", async (orig) => ({
