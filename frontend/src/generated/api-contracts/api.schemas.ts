@@ -14130,6 +14130,7 @@ export const ScoreApiScoreSource = {
   api: "api",
   auto: "auto",
   imported: "imported",
+  end_user: "end_user",
 } as const;
 
 export type ScoreApiLabelSettings = { [key: string]: unknown };
@@ -30746,6 +30747,7 @@ export const CreateScoreApiScoreSource = {
   api: "api",
   auto: "auto",
   imported: "imported",
+  end_user: "end_user",
 } as const;
 
 export interface CreateScoreApi {
@@ -30784,6 +30786,7 @@ export const BulkCreateScoreItemApiScoreSource = {
   api: "api",
   auto: "auto",
   imported: "imported",
+  end_user: "end_user",
 } as const;
 
 export type BulkCreateScoreItemApiValue = { [key: string]: unknown };
@@ -30818,6 +30821,69 @@ export interface BulkCreateScoresResponseApi {
   result: BulkCreateScoresResultApi;
 }
 
+export type FeedbackTokenApiSourceType =
+  (typeof FeedbackTokenApiSourceType)[keyof typeof FeedbackTokenApiSourceType];
+
+export const FeedbackTokenApiSourceType = {
+  trace: "trace",
+  span: "span",
+} as const;
+
+export interface FeedbackTokenApi {
+  source_type: FeedbackTokenApiSourceType;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  source_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  key: string;
+  /**
+   * @minimum 1
+   * @maximum 604800
+   */
+  expires_in?: number;
+}
+
+export interface FeedbackTokenResultApi {
+  /** @minLength 1 */
+  token: string;
+  /** @minLength 1 */
+  url_path: string;
+  expires_at: string;
+}
+
+export interface FeedbackTokenResponseApi {
+  status?: boolean;
+  result: FeedbackTokenResultApi;
+}
+
+export type SubmitFeedbackApiValue = { [key: string]: unknown };
+
+export interface SubmitFeedbackApi {
+  /**
+   * @minLength 1
+   * @maxLength 8192
+   */
+  token: string;
+  score?: number;
+  value?: SubmitFeedbackApiValue;
+  /** @maxLength 10000 */
+  comment?: string;
+}
+
+export interface FeedbackAcceptedResultApi {
+  accepted: boolean;
+}
+
+export interface FeedbackAcceptedResponseApi {
+  status?: boolean;
+  result: FeedbackAcceptedResultApi;
+}
+
 export type ScoreForSourceResponseApiSpanNotesItem = { [key: string]: unknown };
 
 export interface ScoreForSourceResponseApi {
@@ -30836,6 +30902,7 @@ export const UpdateScoreApiScoreSource = {
   api: "api",
   auto: "auto",
   imported: "imported",
+  end_user: "end_user",
 } as const;
 
 export interface UpdateScoreApi {
@@ -46855,9 +46922,46 @@ export const HarnessAgentApiCallDirection = {
   outbound: "outbound",
 } as const;
 
+export type HarnessAgentSecretReferenceApiManager =
+  (typeof HarnessAgentSecretReferenceApiManager)[keyof typeof HarnessAgentSecretReferenceApiManager];
+
+export const HarnessAgentSecretReferenceApiManager = {
+  "platform-vault": "platform-vault",
+  "platform-config": "platform-config",
+  harness_environment_file: "harness_environment_file",
+} as const;
+
+export type HarnessAgentSecretReferenceApiPurpose =
+  (typeof HarnessAgentSecretReferenceApiPurpose)[keyof typeof HarnessAgentSecretReferenceApiPurpose];
+
+export const HarnessAgentSecretReferenceApiPurpose = {
+  target_provider: "target_provider",
+  simulator_provider: "simulator_provider",
+  source_checkout: "source_checkout",
+  browser_provider: "browser_provider",
+  target_site_login: "target_site_login",
+} as const;
+
+export interface HarnessAgentSecretReferenceApi {
+  manager: HarnessAgentSecretReferenceApiManager;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  key: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  version?: string;
+  purpose: HarnessAgentSecretReferenceApiPurpose;
+}
+
 export type HarnessAgentApiConfig = { [key: string]: unknown };
 
-export type HarnessAgentApiSecretRefs = { [key: string]: SecretReferenceApi };
+export type HarnessAgentApiSecretRefs = {
+  [key: string]: HarnessAgentSecretReferenceApi;
+};
 
 /**
  * How the hosted agent is reached. Omitted for an agent connected on the Agents page: its provider, agent id and stored key are read from the version.
@@ -81518,6 +81622,7 @@ export const PublicScoreApiSource = {
   api: "api",
   auto: "auto",
   imported: "imported",
+  end_user: "end_user",
 } as const;
 
 /**
@@ -102632,6 +102737,10 @@ export type SimulateApiRunTestsListParams = {
    * Return the bounded list-card representation instead of the full nested run-test detail payload.
    */
   summary?: boolean;
+  /**
+   * When true, return only run tests owned by a hosted harness environment.
+   */
+  environment_runs?: boolean;
 };
 
 export type SimulateApiRunTestsListSimulationType =
@@ -102724,6 +102833,10 @@ export type SimulateRunTestsListParams = {
    * Return the bounded list-card representation instead of the full nested run-test detail payload.
    */
   summary?: boolean;
+  /**
+   * When true, return only run tests owned by a hosted harness environment.
+   */
+  environment_runs?: boolean;
 };
 
 export type SimulateRunTestsListSimulationType =
@@ -105210,6 +105323,7 @@ export const TracerPublicV1ScoresListSource = {
   api: "api",
   auto: "auto",
   imported: "imported",
+  end_user: "end_user",
 } as const;
 
 export type TracerPublicV1ScoresListWindowOn =
@@ -105457,6 +105571,7 @@ export const ScoreAnalyticsRetrieveScoreSource = {
   api: "api",
   auto: "auto",
   imported: "imported",
+  end_user: "end_user",
 } as const;
 
 export type ScoreAnalyticsRetrieveSourceType =

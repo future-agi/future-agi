@@ -976,9 +976,12 @@ import type {
   FeedSidebarApiResponseApi,
   FeedStatsApiResponseApi,
   FeedUpdateBodyApi,
+  FeedbackAcceptedResponseApi,
   FeedbackApi,
   FeedbackDetailsResponseApi,
   FeedbackTemplateResponseApi,
+  FeedbackTokenApi,
+  FeedbackTokenResponseApi,
   FetchAssistantRequestApi,
   FetchAssistantResponseApi,
   FetchGraphResponseApi,
@@ -2690,6 +2693,7 @@ import type {
   StripeWebhookRequestApi,
   StripeWebhookResponseApi,
   SubmitAnnotationsApi,
+  SubmitFeedbackApi,
   SubmitPairwiseApi,
   SubscriptionPlansResponseApi,
   SubscriptionStatusResponseApi,
@@ -21657,7 +21661,7 @@ export const getAgentccGuardrailFeedbackListUrl = (
 };
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackList = async (
   params?: AgentccGuardrailFeedbackListParams,
@@ -21700,7 +21704,7 @@ export const getAgentccGuardrailFeedbackCreateUrl = () => {
 };
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackCreate = async (
   agentccGuardrailFeedbackApi: NonReadonly<AgentccGuardrailFeedbackApi>,
@@ -21806,7 +21810,7 @@ export const getAgentccGuardrailFeedbackReadUrl = (id: string) => {
 };
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackRead = async (
   id: string,
@@ -21849,7 +21853,7 @@ export const getAgentccGuardrailFeedbackUpdateUrl = (id: string) => {
 };
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackUpdate = async (
   id: string,
@@ -21895,7 +21899,7 @@ export const getAgentccGuardrailFeedbackPartialUpdateUrl = (id: string) => {
 };
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackPartialUpdate = async (
   id: string,
@@ -21941,7 +21945,7 @@ export const getAgentccGuardrailFeedbackDeleteUrl = (id: string) => {
 };
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackDelete = async (
   id: string,
@@ -81601,6 +81605,161 @@ export const modelHubScoresBulkCreate = async (
   );
 };
 
+export type modelHubScoresFeedbackTokenResponse200 = {
+  data: FeedbackTokenResponseApi;
+  status: 200;
+};
+
+export type modelHubScoresFeedbackTokenResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubScoresFeedbackTokenResponse403 = {
+  data: ApiTextErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubScoresFeedbackTokenResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubScoresFeedbackTokenResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubScoresFeedbackTokenResponse500 = {
+  data: ApiTextErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubScoresFeedbackTokenResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubScoresFeedbackTokenResponseSuccess =
+  modelHubScoresFeedbackTokenResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubScoresFeedbackTokenResponseError = (
+  | modelHubScoresFeedbackTokenResponse400
+  | modelHubScoresFeedbackTokenResponse403
+  | modelHubScoresFeedbackTokenResponse404
+  | modelHubScoresFeedbackTokenResponse409
+  | modelHubScoresFeedbackTokenResponse500
+  | modelHubScoresFeedbackTokenResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubScoresFeedbackTokenResponse =
+  | modelHubScoresFeedbackTokenResponseSuccess
+  | modelHubScoresFeedbackTokenResponseError;
+
+export const getModelHubScoresFeedbackTokenUrl = () => {
+  return `/model-hub/scores/feedback-token/`;
+};
+
+/**
+ * Keys reuse an unambiguous project label by name. New keys get a numeric
+label (ratings/thumbs can be numbers); structured values remain JSON.
+Neither the API key nor any trace content is included in the token.
+ * @summary Mint a write-only, single-use capability for a trace/span feedback key.
+ */
+export const modelHubScoresFeedbackToken = async (
+  feedbackTokenApi: FeedbackTokenApi,
+  options?: RequestInit,
+): Promise<modelHubScoresFeedbackTokenResponse> => {
+  return apiMutator<modelHubScoresFeedbackTokenResponse>(
+    getModelHubScoresFeedbackTokenUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(feedbackTokenApi),
+    },
+  );
+};
+
+export type modelHubScoresFeedbackResponse200 = {
+  data: FeedbackAcceptedResponseApi;
+  status: 200;
+};
+
+export type modelHubScoresFeedbackResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubScoresFeedbackResponse403 = {
+  data: ApiTextErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubScoresFeedbackResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubScoresFeedbackResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubScoresFeedbackResponse500 = {
+  data: ApiTextErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubScoresFeedbackResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubScoresFeedbackResponseSuccess =
+  modelHubScoresFeedbackResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubScoresFeedbackResponseError = (
+  | modelHubScoresFeedbackResponse400
+  | modelHubScoresFeedbackResponse403
+  | modelHubScoresFeedbackResponse404
+  | modelHubScoresFeedbackResponse409
+  | modelHubScoresFeedbackResponse500
+  | modelHubScoresFeedbackResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubScoresFeedbackResponse =
+  | modelHubScoresFeedbackResponseSuccess
+  | modelHubScoresFeedbackResponseError;
+
+export const getModelHubScoresFeedbackUrl = () => {
+  return `/model-hub/scores/feedback/`;
+};
+
+/**
+ * Accept only the signed capability; never return source or score data.
+ */
+export const modelHubScoresFeedback = async (
+  submitFeedbackApi: SubmitFeedbackApi,
+  options?: RequestInit,
+): Promise<modelHubScoresFeedbackResponse> => {
+  return apiMutator<modelHubScoresFeedbackResponse>(
+    getModelHubScoresFeedbackUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(submitFeedbackApi),
+    },
+  );
+};
+
 export type modelHubScoresForSourceResponse200 = {
   data: ScoreForSourceResponseApi;
   status: 200;
@@ -134651,6 +134810,8 @@ Query Parameters:
 - agent_type: filter by agent type ('voice' or 'text'); 'text' also
     matches prompt simulations
 - summary: return the bounded list-card representation
+- environment_runs: when true, return only run tests owned by a hosted
+    harness environment
  */
 export const simulateApiRunTestsList = async (
   params?: SimulateApiRunTestsListParams,
@@ -136007,6 +136168,8 @@ Query Parameters:
 - agent_type: filter by agent type ('voice' or 'text'); 'text' also
     matches prompt simulations
 - summary: return the bounded list-card representation
+- environment_runs: when true, return only run tests owned by a hosted
+    harness environment
  */
 export const simulateRunTestsList = async (
   params?: SimulateRunTestsListParams,

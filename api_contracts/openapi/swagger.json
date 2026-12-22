@@ -16025,7 +16025,7 @@
         "/agentcc/guardrail-feedback/": {
             "get": {
                 "operationId": "agentcc_guardrail-feedback_list",
-                "description": "Feedback on guardrail decisions. Org-scoped.",
+                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
                 "parameters": [
                     {
                         "name": "page",
@@ -16087,7 +16087,7 @@
             },
             "post": {
                 "operationId": "agentcc_guardrail-feedback_create",
-                "description": "Feedback on guardrail decisions. Org-scoped.",
+                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
                 "parameters": [
                     {
                         "name": "data",
@@ -16186,7 +16186,7 @@
         "/agentcc/guardrail-feedback/{id}/": {
             "get": {
                 "operationId": "agentcc_guardrail-feedback_read",
-                "description": "Feedback on guardrail decisions. Org-scoped.",
+                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -16208,7 +16208,7 @@
             },
             "put": {
                 "operationId": "agentcc_guardrail-feedback_update",
-                "description": "Feedback on guardrail decisions. Org-scoped.",
+                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
                 "parameters": [
                     {
                         "name": "data",
@@ -16239,7 +16239,7 @@
             },
             "patch": {
                 "operationId": "agentcc_guardrail-feedback_partial_update",
-                "description": "Feedback on guardrail decisions. Org-scoped.",
+                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
                 "parameters": [
                     {
                         "name": "data",
@@ -16270,7 +16270,7 @@
             },
             "delete": {
                 "operationId": "agentcc_guardrail-feedback_delete",
-                "description": "Feedback on guardrail decisions. Org-scoped.",
+                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
                 "parameters": [],
                 "responses": {
                     "204": {
@@ -71367,6 +71367,139 @@
             },
             "parameters": []
         },
+        "/model-hub/scores/feedback-token/": {
+            "post": {
+                "operationId": "model-hub_scores_feedback_token",
+                "summary": "Mint a write-only, single-use capability for a trace/span feedback key.",
+                "description": "Keys reuse an unambiguous project label by name. New keys get a numeric\nlabel (ratings/thumbs can be numbers); structured values remain JSON.\nNeither the API key nor any trace content is included in the token.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/FeedbackToken"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/FeedbackTokenResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/model-hub/scores/feedback/": {
+            "post": {
+                "operationId": "model-hub_scores_feedback",
+                "description": "Accept only the signed capability; never return source or score data.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/SubmitFeedback"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/FeedbackAcceptedResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/model-hub/scores/for-source/": {
             "get": {
                 "operationId": "model-hub_scores_for_source",
@@ -121366,7 +121499,7 @@
         "/simulate/api/run-tests/": {
             "get": {
                 "operationId": "simulate_api_run-tests_list",
-                "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- simulation_type: filter by source type (RunTest.SourceTypes values:\n    'agent_definition' or 'prompt')\n- prompt_template_id: filter by prompt template ID (used when\n    simulation_type is 'prompt')\n- agent_type: filter by agent type ('voice' or 'text'); 'text' also\n    matches prompt simulations\n- summary: return the bounded list-card representation",
+                "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- simulation_type: filter by source type (RunTest.SourceTypes values:\n    'agent_definition' or 'prompt')\n- prompt_template_id: filter by prompt template ID (used when\n    simulation_type is 'prompt')\n- agent_type: filter by agent type ('voice' or 'text'); 'text' also\n    matches prompt simulations\n- summary: return the bounded list-card representation\n- environment_runs: when true, return only run tests owned by a hosted\n    harness environment",
                 "parameters": [
                     {
                         "name": "search",
@@ -121427,6 +121560,14 @@
                         "name": "summary",
                         "in": "query",
                         "description": "Return the bounded list-card representation instead of the full nested run-test detail payload.",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    },
+                    {
+                        "name": "environment_runs",
+                        "in": "query",
+                        "description": "When true, return only run tests owned by a hosted harness environment.",
                         "required": false,
                         "type": "boolean",
                         "default": false
@@ -122479,7 +122620,7 @@
         "/simulate/run-tests/": {
             "get": {
                 "operationId": "simulate_run-tests_list",
-                "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- simulation_type: filter by source type (RunTest.SourceTypes values:\n    'agent_definition' or 'prompt')\n- prompt_template_id: filter by prompt template ID (used when\n    simulation_type is 'prompt')\n- agent_type: filter by agent type ('voice' or 'text'); 'text' also\n    matches prompt simulations\n- summary: return the bounded list-card representation",
+                "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- simulation_type: filter by source type (RunTest.SourceTypes values:\n    'agent_definition' or 'prompt')\n- prompt_template_id: filter by prompt template ID (used when\n    simulation_type is 'prompt')\n- agent_type: filter by agent type ('voice' or 'text'); 'text' also\n    matches prompt simulations\n- summary: return the bounded list-card representation\n- environment_runs: when true, return only run tests owned by a hosted\n    harness environment",
                 "parameters": [
                     {
                         "name": "search",
@@ -122540,6 +122681,14 @@
                         "name": "summary",
                         "in": "query",
                         "description": "Return the bounded list-card representation instead of the full nested run-test detail payload.",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    },
+                    {
+                        "name": "environment_runs",
+                        "in": "query",
+                        "description": "When true, return only run tests owned by a hosted harness environment.",
                         "required": false,
                         "type": "boolean",
                         "default": false
@@ -147162,7 +147311,8 @@
                             "human",
                             "api",
                             "auto",
-                            "imported"
+                            "imported",
+                            "end_user"
                         ]
                     },
                     {
@@ -149127,7 +149277,8 @@
                             "human",
                             "api",
                             "auto",
-                            "imported"
+                            "imported",
+                            "end_user"
                         ]
                     },
                     {
@@ -216202,7 +216353,8 @@
                         "human",
                         "api",
                         "auto",
-                        "imported"
+                        "imported",
+                        "end_user"
                     ],
                     "default": "human"
                 },
@@ -259740,7 +259892,8 @@
                         "human",
                         "api",
                         "auto",
-                        "imported"
+                        "imported",
+                        "end_user"
                     ],
                     "default": "human"
                 },
@@ -259796,7 +259949,8 @@
                         "human",
                         "api",
                         "auto",
-                        "imported"
+                        "imported",
+                        "end_user"
                     ],
                     "default": "human"
                 }
@@ -259901,6 +260055,139 @@
                 }
             }
         },
+        "FeedbackToken": {
+            "required": [
+                "source_type",
+                "source_id",
+                "key"
+            ],
+            "type": "object",
+            "properties": {
+                "source_type": {
+                    "title": "Source type",
+                    "type": "string",
+                    "enum": [
+                        "trace",
+                        "span"
+                    ]
+                },
+                "source_id": {
+                    "title": "Source id",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "expires_in": {
+                    "title": "Expires in",
+                    "type": "integer",
+                    "default": 86400,
+                    "maximum": 604800,
+                    "minimum": 1
+                }
+            }
+        },
+        "FeedbackTokenResult": {
+            "required": [
+                "token",
+                "url_path",
+                "expires_at"
+            ],
+            "type": "object",
+            "properties": {
+                "token": {
+                    "title": "Token",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "url_path": {
+                    "title": "Url path",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "FeedbackTokenResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/FeedbackTokenResult"
+                }
+            }
+        },
+        "SubmitFeedback": {
+            "required": [
+                "token"
+            ],
+            "type": "object",
+            "properties": {
+                "token": {
+                    "title": "Token",
+                    "type": "string",
+                    "maxLength": 8192,
+                    "minLength": 1
+                },
+                "score": {
+                    "title": "Score",
+                    "type": "number"
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "object"
+                },
+                "comment": {
+                    "title": "Comment",
+                    "type": "string",
+                    "maxLength": 10000
+                }
+            }
+        },
+        "FeedbackAcceptedResult": {
+            "required": [
+                "accepted"
+            ],
+            "type": "object",
+            "properties": {
+                "accepted": {
+                    "title": "Accepted",
+                    "type": "boolean"
+                }
+            }
+        },
+        "FeedbackAcceptedResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/FeedbackAcceptedResult"
+                }
+            }
+        },
         "ScoreForSourceResponse": {
             "required": [
                 "result"
@@ -259945,7 +260232,8 @@
                         "human",
                         "api",
                         "auto",
-                        "imported"
+                        "imported",
+                        "end_user"
                     ]
                 }
             }
@@ -300964,6 +301252,49 @@
                 }
             }
         },
+        "HarnessAgentSecretReference": {
+            "required": [
+                "manager",
+                "key",
+                "purpose"
+            ],
+            "type": "object",
+            "properties": {
+                "manager": {
+                    "title": "Manager",
+                    "type": "string",
+                    "enum": [
+                        "platform-vault",
+                        "platform-config",
+                        "harness_environment_file"
+                    ]
+                },
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "purpose": {
+                    "title": "Purpose",
+                    "type": "string",
+                    "enum": [
+                        "target_provider",
+                        "simulator_provider",
+                        "source_checkout",
+                        "browser_provider",
+                        "target_site_login"
+                    ]
+                }
+            }
+        },
         "HarnessAgent": {
             "description": "How the hosted agent is reached. Omitted for an agent connected on the Agents page: its provider, agent id and stored key are read from the version.",
             "required": [
@@ -301017,7 +301348,7 @@
                     "title": "Secret refs",
                     "type": "object",
                     "additionalProperties": {
-                        "$ref": "#/definitions/SecretReference"
+                        "$ref": "#/definitions/HarnessAgentSecretReference"
                     },
                     "default": {}
                 }
@@ -382359,7 +382690,8 @@
                         "human",
                         "api",
                         "auto",
-                        "imported"
+                        "imported",
+                        "end_user"
                     ]
                 },
                 "trace_id": {

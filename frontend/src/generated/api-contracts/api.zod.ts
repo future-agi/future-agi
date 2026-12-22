@@ -9683,7 +9683,7 @@ export const AgentccGuardrailConfigsValidateCelResponse = zod.object({
 });
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const AgentccGuardrailFeedbackListQueryParams = zod.object({
   page: zod
@@ -9726,7 +9726,7 @@ export const AgentccGuardrailFeedbackListResponse = zod.object({
 });
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackCreateBodyCheckNameMax = 255;
 
@@ -9784,7 +9784,7 @@ export const AgentccGuardrailFeedbackSummaryResponse = zod.object({
 });
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const AgentccGuardrailFeedbackReadParams = zod.object({
   id: zod
@@ -9810,7 +9810,7 @@ export const AgentccGuardrailFeedbackReadResponse = zod.object({
 });
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const AgentccGuardrailFeedbackUpdateParams = zod.object({
   id: zod
@@ -9848,7 +9848,7 @@ export const AgentccGuardrailFeedbackUpdateResponse = zod.object({
 });
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const AgentccGuardrailFeedbackPartialUpdateParams = zod.object({
   id: zod
@@ -9886,7 +9886,7 @@ export const AgentccGuardrailFeedbackPartialUpdateResponse = zod.object({
 });
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const AgentccGuardrailFeedbackDeleteParams = zod.object({
   id: zod
@@ -26276,7 +26276,7 @@ export const ModelHubAnnotationQueuesItemsAnnotationsListResponse = zod.object({
       value: zod.looseObject({}),
       value_history: zod.looseObject({}).optional(),
       score_source: zod
-        .enum(["human", "api", "auto", "imported"])
+        .enum(["human", "api", "auto", "imported", "end_user"])
         .default(
           modelHubAnnotationQueuesItemsAnnotationsListResponseResultItemScoreSourceDefault,
         ),
@@ -57749,7 +57749,7 @@ export const ModelHubScoresListResponse = zod.object({
       value: zod.looseObject({}),
       value_history: zod.looseObject({}).optional(),
       score_source: zod
-        .enum(["human", "api", "auto", "imported"])
+        .enum(["human", "api", "auto", "imported", "end_user"])
         .default(modelHubScoresListResponseResultsItemScoreSourceDefault),
       notes: zod.string().optional(),
       annotator: zod.guid().optional(),
@@ -57784,7 +57784,7 @@ export const ModelHubScoresCreateBody = zod.object({
   value: zod.looseObject({}),
   notes: zod.string().default(modelHubScoresCreateBodyNotesDefault),
   score_source: zod
-    .enum(["human", "api", "auto", "imported"])
+    .enum(["human", "api", "auto", "imported", "end_user"])
     .default(modelHubScoresCreateBodyScoreSourceDefault),
   queue_item_id: zod.guid().optional(),
 });
@@ -57814,7 +57814,7 @@ export const ModelHubScoresCreateResponse = zod.object({
     value: zod.looseObject({}),
     value_history: zod.looseObject({}).optional(),
     score_source: zod
-      .enum(["human", "api", "auto", "imported"])
+      .enum(["human", "api", "auto", "imported", "end_user"])
       .default(modelHubScoresCreateResponseResultScoreSourceDefault),
     notes: zod.string().optional(),
     annotator: zod.guid().optional(),
@@ -57853,7 +57853,7 @@ export const ModelHubScoresBulkCreateBody = zod.object({
         .string()
         .default(modelHubScoresBulkCreateBodyScoresItemNotesDefault),
       score_source: zod
-        .enum(["human", "api", "auto", "imported"])
+        .enum(["human", "api", "auto", "imported", "end_user"])
         .default(modelHubScoresBulkCreateBodyScoresItemScoreSourceDefault),
     }),
   ),
@@ -57896,7 +57896,7 @@ export const ModelHubScoresBulkCreateResponse = zod.object({
         value: zod.looseObject({}),
         value_history: zod.looseObject({}).optional(),
         score_source: zod
-          .enum(["human", "api", "auto", "imported"])
+          .enum(["human", "api", "auto", "imported", "end_user"])
           .default(
             modelHubScoresBulkCreateResponseResultScoresItemScoreSourceDefault,
           ),
@@ -57911,6 +57911,69 @@ export const ModelHubScoresBulkCreateResponse = zod.object({
       }),
     ),
     errors: zod.array(zod.string().min(1)),
+  }),
+});
+
+/**
+ * Keys reuse an unambiguous project label by name. New keys get a numeric
+label (ratings/thumbs can be numbers); structured values remain JSON.
+Neither the API key nor any trace content is included in the token.
+ * @summary Mint a write-only, single-use capability for a trace/span feedback key.
+ */
+export const modelHubScoresFeedbackTokenBodySourceIdMax = 255;
+
+export const modelHubScoresFeedbackTokenBodyKeyMax = 255;
+
+export const modelHubScoresFeedbackTokenBodyExpiresInDefault = 86400;
+export const modelHubScoresFeedbackTokenBodyExpiresInMax = 604800;
+
+export const ModelHubScoresFeedbackTokenBody = zod.object({
+  source_type: zod.enum(["trace", "span"]),
+  source_id: zod
+    .string()
+    .min(1)
+    .max(modelHubScoresFeedbackTokenBodySourceIdMax),
+  key: zod.string().min(1).max(modelHubScoresFeedbackTokenBodyKeyMax),
+  expires_in: zod
+    .number()
+    .min(1)
+    .max(modelHubScoresFeedbackTokenBodyExpiresInMax)
+    .default(modelHubScoresFeedbackTokenBodyExpiresInDefault),
+});
+
+export const modelHubScoresFeedbackTokenResponseStatusDefault = true;
+
+export const ModelHubScoresFeedbackTokenResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(modelHubScoresFeedbackTokenResponseStatusDefault),
+  result: zod.object({
+    token: zod.string().min(1),
+    url_path: zod.string().min(1),
+    expires_at: zod.iso.datetime({ offset: true }),
+  }),
+});
+
+/**
+ * Accept only the signed capability; never return source or score data.
+ */
+export const modelHubScoresFeedbackBodyTokenMax = 8192;
+
+export const modelHubScoresFeedbackBodyCommentMax = 10000;
+
+export const ModelHubScoresFeedbackBody = zod.object({
+  token: zod.string().min(1).max(modelHubScoresFeedbackBodyTokenMax),
+  score: zod.number().optional(),
+  value: zod.looseObject({}).optional(),
+  comment: zod.string().max(modelHubScoresFeedbackBodyCommentMax).optional(),
+});
+
+export const modelHubScoresFeedbackResponseStatusDefault = true;
+
+export const ModelHubScoresFeedbackResponse = zod.object({
+  status: zod.boolean().default(modelHubScoresFeedbackResponseStatusDefault),
+  result: zod.object({
+    accepted: zod.boolean(),
   }),
 });
 
@@ -57971,7 +58034,7 @@ export const ModelHubScoresForSourceResponse = zod.object({
       value: zod.looseObject({}),
       value_history: zod.looseObject({}).optional(),
       score_source: zod
-        .enum(["human", "api", "auto", "imported"])
+        .enum(["human", "api", "auto", "imported", "end_user"])
         .default(modelHubScoresForSourceResponseResultItemScoreSourceDefault),
       notes: zod.string().optional(),
       annotator: zod.guid().optional(),
@@ -58018,7 +58081,7 @@ export const ModelHubScoresReadResponse = zod.object({
   value: zod.looseObject({}),
   value_history: zod.looseObject({}).optional(),
   score_source: zod
-    .enum(["human", "api", "auto", "imported"])
+    .enum(["human", "api", "auto", "imported", "end_user"])
     .default(modelHubScoresReadResponseScoreSourceDefault),
   notes: zod.string().optional(),
   annotator: zod.guid().optional(),
@@ -58044,7 +58107,9 @@ export const ModelHubScoresUpdateParams = zod.object({
 export const ModelHubScoresUpdateBody = zod.object({
   value: zod.looseObject({}).optional(),
   notes: zod.string().optional(),
-  score_source: zod.enum(["human", "api", "auto", "imported"]).optional(),
+  score_source: zod
+    .enum(["human", "api", "auto", "imported", "end_user"])
+    .optional(),
 });
 
 export const modelHubScoresUpdateResponseScoreSourceDefault = `human`;
@@ -58068,7 +58133,7 @@ export const ModelHubScoresUpdateResponse = zod.object({
   value: zod.looseObject({}),
   value_history: zod.looseObject({}).optional(),
   score_source: zod
-    .enum(["human", "api", "auto", "imported"])
+    .enum(["human", "api", "auto", "imported", "end_user"])
     .default(modelHubScoresUpdateResponseScoreSourceDefault),
   notes: zod.string().optional(),
   annotator: zod.guid().optional(),
@@ -58094,7 +58159,9 @@ export const ModelHubScoresPartialUpdateParams = zod.object({
 export const ModelHubScoresPartialUpdateBody = zod.object({
   value: zod.looseObject({}).optional(),
   notes: zod.string().optional(),
-  score_source: zod.enum(["human", "api", "auto", "imported"]).optional(),
+  score_source: zod
+    .enum(["human", "api", "auto", "imported", "end_user"])
+    .optional(),
 });
 
 export const modelHubScoresPartialUpdateResponseScoreSourceDefault = `human`;
@@ -58118,7 +58185,7 @@ export const ModelHubScoresPartialUpdateResponse = zod.object({
   value: zod.looseObject({}),
   value_history: zod.looseObject({}).optional(),
   score_source: zod
-    .enum(["human", "api", "auto", "imported"])
+    .enum(["human", "api", "auto", "imported", "end_user"])
     .default(modelHubScoresPartialUpdateResponseScoreSourceDefault),
   notes: zod.string().optional(),
   annotator: zod.guid().optional(),
@@ -97583,7 +97650,11 @@ export const SimulateApiHarnessAdaptationsCreateBody = zod.object({
         .record(
           zod.string(),
           zod.object({
-            manager: zod.enum(["platform-vault", "platform-config"]),
+            manager: zod.enum([
+              "platform-vault",
+              "platform-config",
+              "harness_environment_file",
+            ]),
             key: zod
               .string()
               .min(1)
@@ -128338,7 +128409,11 @@ export const SimulateApiHarnessJobsCreateBody = zod.object({
         .record(
           zod.string(),
           zod.object({
-            manager: zod.enum(["platform-vault", "platform-config"]),
+            manager: zod.enum([
+              "platform-vault",
+              "platform-config",
+              "harness_environment_file",
+            ]),
             key: zod
               .string()
               .min(1)
@@ -128961,7 +129036,11 @@ export const SimulateApiHarnessJobsPreflightBody = zod.object({
         .record(
           zod.string(),
           zod.object({
-            manager: zod.enum(["platform-vault", "platform-config"]),
+            manager: zod.enum([
+              "platform-vault",
+              "platform-config",
+              "harness_environment_file",
+            ]),
             key: zod
               .string()
               .min(1)
@@ -139891,6 +139970,8 @@ Query Parameters:
 - agent_type: filter by agent type ('voice' or 'text'); 'text' also
     matches prompt simulations
 - summary: return the bounded list-card representation
+- environment_runs: when true, return only run tests owned by a hosted
+    harness environment
  */
 export const simulateApiRunTestsListQuerySearchDefault = ``;
 export const simulateApiRunTestsListQuerySimulationTypeDefault = ``;
@@ -139900,6 +139981,7 @@ export const simulateApiRunTestsListQueryPageMax = 100;
 export const simulateApiRunTestsListQueryLimitMax = 100;
 
 export const simulateApiRunTestsListQuerySummaryDefault = false;
+export const simulateApiRunTestsListQueryEnvironmentRunsDefault = false;
 
 export const SimulateApiRunTestsListQueryParams = zod.object({
   search: zod.string().default(simulateApiRunTestsListQuerySearchDefault),
@@ -139926,6 +140008,12 @@ export const SimulateApiRunTestsListQueryParams = zod.object({
     .default(simulateApiRunTestsListQuerySummaryDefault)
     .describe(
       "Return the bounded list-card representation instead of the full nested run-test detail payload.",
+    ),
+  environment_runs: zod
+    .boolean()
+    .default(simulateApiRunTestsListQueryEnvironmentRunsDefault)
+    .describe(
+      "When true, return only run tests owned by a hosted harness environment.",
     ),
 });
 
@@ -142647,6 +142735,8 @@ Query Parameters:
 - agent_type: filter by agent type ('voice' or 'text'); 'text' also
     matches prompt simulations
 - summary: return the bounded list-card representation
+- environment_runs: when true, return only run tests owned by a hosted
+    harness environment
  */
 export const simulateRunTestsListQuerySearchDefault = ``;
 export const simulateRunTestsListQuerySimulationTypeDefault = ``;
@@ -142656,6 +142746,7 @@ export const simulateRunTestsListQueryPageMax = 100;
 export const simulateRunTestsListQueryLimitMax = 100;
 
 export const simulateRunTestsListQuerySummaryDefault = false;
+export const simulateRunTestsListQueryEnvironmentRunsDefault = false;
 
 export const SimulateRunTestsListQueryParams = zod.object({
   search: zod.string().default(simulateRunTestsListQuerySearchDefault),
@@ -142678,6 +142769,12 @@ export const SimulateRunTestsListQueryParams = zod.object({
     .default(simulateRunTestsListQuerySummaryDefault)
     .describe(
       "Return the bounded list-card representation instead of the full nested run-test detail payload.",
+    ),
+  environment_runs: zod
+    .boolean()
+    .default(simulateRunTestsListQueryEnvironmentRunsDefault)
+    .describe(
+      "When true, return only run tests owned by a hosted harness environment.",
     ),
 });
 
@@ -191513,7 +191610,7 @@ export const TracerPublicV1ScoresListQueryParams = zod.object({
     .optional()
     .describe("Only scores of the label with this name (exact match)."),
   source: zod
-    .enum(["human", "api", "auto", "imported"])
+    .enum(["human", "api", "auto", "imported", "end_user"])
     .optional()
     .describe(
       "Only scores from this source: human (annotators), api, auto, imported or end_user (feedback from your users). Every source is listed when it is left out.",
@@ -191569,7 +191666,7 @@ export const TracerPublicV1ScoresListResponse = zod.object({
         .enum(["text", "numeric", "categorical", "star", "thumbs_up_down"])
         .describe("The label's type, which sets the shape of value."),
       value: zod.looseObject({}).describe("Any valid JSON value."),
-      source: zod.enum(["human", "api", "auto", "imported"]),
+      source: zod.enum(["human", "api", "auto", "imported", "end_user"]),
       trace_id: zod
         .string()
         .optional()
@@ -193399,7 +193496,9 @@ export const ScoreAnalyticsRetrieveQueryParams = zod.object({
   compare_label_id: zod.guid().optional(),
   start_date: zod.iso.datetime({ offset: true }).optional(),
   end_date: zod.iso.datetime({ offset: true }).optional(),
-  score_source: zod.enum(["human", "api", "auto", "imported"]).optional(),
+  score_source: zod
+    .enum(["human", "api", "auto", "imported", "end_user"])
+    .optional(),
   source_type: zod
     .enum(["trace", "observation_span", "trace_session"])
     .optional(),

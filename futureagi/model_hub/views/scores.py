@@ -478,7 +478,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 item = _resolve_queue_item(
                     None, source_type, source, organization, request.user
                 )
-                if item is None or item.project_id != project.pk:
+                if item is None or str(item.project_id) != str(project.pk):
                     raise ValidationError("No feedback queue for this project.")
                 payload = {
                     "source_type": source_type,
