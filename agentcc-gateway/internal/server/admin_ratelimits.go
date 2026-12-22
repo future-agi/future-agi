@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -84,11 +85,26 @@ func (h *Handlers) executeOrgFailover(
 	var capacityExclusions []capacityExclusion
 	dispatched := false
 
+	sent := rc.Request.Model // the model a target without an override is sent
 	orgBreakers := fo.CircuitBreakers()
 	scoped := fo.WithTargetAdmission(func(callCtx context.Context, targetID, modelOverride string) (*routing.ProbeLease, error) {
 		rollbackPendingHolds()
 		if err := callCtx.Err(); err != nil {
 			return nil, err
+		}
+		model := sent
+		if modelOverride != "" {
+			model = modelOverride
+		}
+		if h.orgTargetRefused(rc, of, targetID, model) {
+			kind := models.AttemptPrimary
+			if dispatched {
+				kind = models.AttemptFailover
+			}
+			h.recordSkippedHop(rc, kind, models.ReasonPolicy, of.recorded(targetID), model)
+			// The provider routing judged is a target too, and the rules allow
+			// it: when no target runs, it is down for now.
+			return nil, routing.ExcludeTarget(routing.ProvidersUnavailableError(fmt.Sprintf("all providers for model %q are unavailable", rc.Model)))
 		}
 		targetModel := key
 		if modelOverride != "" {
@@ -138,6 +154,17 @@ func (h *Handlers) executeOrgFailover(
 		}
 	}
 	return res, err
+}
+
+// orgTargetRefused reports whether the org's provider lock or data policy
+// refuses model on the org failover's target. A target whose instance cannot
+// be built passes: its attempt fails with that error.
+func (h *Handlers) orgTargetRefused(rc *models.RequestContext, of *orgFailover, targetID, model string) bool {
+	if !of.cfg.RestrictsProviders() {
+		return false
+	}
+	p, providerID, err := of.target(h, targetID, model)
+	return err == nil && h.orgPolicyRefusal(rc, of.cfg, providerID, model, p) != nil
 }
 
 // adminOrgRateLimitUsage serves GET /-/orgs/{org_id}/ratelimits/usage.

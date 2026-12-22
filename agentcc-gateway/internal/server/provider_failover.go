@@ -97,6 +97,18 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 		}
 		return routing.ExcludeTarget(refusal)
 	}
+	// modelFor is the model a target is sent: its override, else the request's
+	// model as routing left it, which chat's attempts then rewrite.
+	sent := rc.Model
+	if rc.Request != nil {
+		sent = rc.Request.Model
+	}
+	modelFor := func(modelOverride string) string {
+		if modelOverride != "" {
+			return modelOverride
+		}
+		return sent
+	}
 	registry := fo.CircuitBreakers()
 	overrides := h.targetOverrides(ctx, rc, rc.Metadata["org_id"], orgCfg)
 	// Honor sticky prompt_cache_key affinity on the primary attempt so
@@ -159,7 +171,8 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 				return nil, err, nil
 			}
 		}
-		return p, nil, nil
+		// The org's provider lock and data policy hold on every target.
+		return p, h.orgPolicyRefusal(rc, orgCfg, id, modelFor(modelOverride), p), nil
 	}
 	scoped := fo.WithIndependentHealth(overrides.healthException()).WithTargetAdmission(func(callCtx context.Context, id, modelOverride string) (*routing.ProbeLease, error) {
 		// Release any hold from a previously failed or model-circuit-skipped
@@ -171,7 +184,7 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 		p, refusal, err := permit(callCtx, id, modelOverride)
 		permitted[id] = refusal == nil && err == nil
 		if refusal != nil {
-			return nil, refuseTarget(id, modelOverride, refusal)
+			return nil, refuseTarget(id, modelFor(modelOverride), refusal)
 		}
 		if err != nil {
 			return nil, err

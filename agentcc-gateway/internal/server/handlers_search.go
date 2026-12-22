@@ -108,6 +108,10 @@ func (h *Handlers) Search(w http.ResponseWriter, r *http.Request) {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}
+	if apiErr := h.orgPolicyRefusal(rc, orgCfg, rc.Provider, req.SearchProvider, provider); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
 
 	// Type-assert to SearchProvider.
 	sp, ok := provider.(providers.SearchProvider)
