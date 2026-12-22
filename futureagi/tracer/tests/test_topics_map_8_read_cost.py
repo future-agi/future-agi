@@ -503,7 +503,7 @@ def test_a_lapsed_build_is_served_while_one_rebuild_runs(
     refunds = topic(live_project, "Refund status")
     maps.layout(live_project, "want")
     maps.group(live_project, "want", refunds, 6, prefix="r")
-    started = []
+    started: list = []
     monkeypatch.setattr(map_read, "_start_rebuild", _noting(started))
 
     def size(result):
@@ -545,7 +545,7 @@ def test_a_read_after_an_edit_never_gets_the_last_build(
     refunds = topic(live_project, "Refund status")
     maps.layout(live_project, "want")
     maps.group(live_project, "want", refunds, 6, prefix="r")
-    started = []
+    started: list = []
     monkeypatch.setattr(map_read, "_start_rebuild", _noting(started))
     maps.model_for(live_project)
 
