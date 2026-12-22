@@ -1257,10 +1257,14 @@ def is_literal_speech_run(model_name, output_format, organization_id) -> bool:
         provider = LiteLLMModelManager(
             model_name, organization_id=organization_id
         ).get_provider(model_name=model_name, organization_id=organization_id)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - provider resolution errors are handled by RunPrompt
         # RunPrompt resolves the provider the same way and fails the run
         # before any provider call, so there is no speech to guard.
-        logger.warning(f"Could not resolve the provider of {model_name}: {e}")
+        logger.warning(
+            "literal_speech_provider_resolution_failed",
+            model=model_name,
+            error=str(e),
+        )
         return False
     return speaks_text_literally(model_name, provider)
 
@@ -1364,7 +1368,8 @@ def _jinja2_variable_paths(source, context) -> list:
         if _jinja2_lookup_key(node) is not None
     }
     paths = []
-    for node in tree.find_all(lookups + (jinja2_nodes.Name,)):
+    for raw_node in tree.find_all(lookups + (jinja2_nodes.Name,)):
+        node: Any = raw_node
         if id(node) in inner:
             continue
         keys = []
@@ -1775,10 +1780,9 @@ def populate_placeholders(
                         ).first()
                     )
 
-                    if media_value is None and not cell:
-                        continue
-
                     if media_value is None:
+                        if cell is None:
+                            continue
                         # Store column info for image handling
                         column_info[column_id] = {
                             "value": cell.value if cell.value is not None else "",
@@ -1788,16 +1792,21 @@ def populate_placeholders(
 
                     # Build nested structure based on column name (e.g., account.name)
                     parts = column.name.split(".")
-                    current = context
+                    current: Any = context
 
                     # Determine the value to store - parse JSON for dot notation access.
                     # For any column with a JSON string value, parse it into a
                     # JsonStr dict so {{col.key}} works via Jinja attribute access
                     # while {{col}} still renders as the original JSON string.
+                    cell_value: Any
                     if media_value is not None:
                         cell_value = media_value
                     else:
-                        cell_value = cell.value if cell.value is not None else ""
+                        cell_value = (
+                            cell.value
+                            if cell is not None and cell.value is not None
+                            else ""
+                        )
                     if (
                         media_value is None
                         and cell_value
@@ -3085,7 +3094,7 @@ class RunPrompts:
                     template_format=resolve_prompt_template_format(
                         self.run_prompt_model.run_prompt_config
                     ),
-                    output_format=self.run_prompt_model.output_format,
+                    output_format=getattr(self.run_prompt_model, "output_format", None),
                 )
                 messages = remove_empty_text_from_messages(messages)
                 logger.info(
