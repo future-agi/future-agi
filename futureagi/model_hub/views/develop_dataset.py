@@ -5985,7 +5985,7 @@ class ManuallyCreateDatasetView(APIView):
             except Exception as validation_err:
                 return self._gm.bad_request(str(validation_err.detail[0]))
 
-            if number_of_rows <= 0 or number_of_columns <= 0:
+            if number_of_rows < 0 or number_of_columns <= 0:
                 return self._gm.bad_request(
                     get_error_message("INVALID_ROW_OR_COLUMN_COUNT")
                 )
@@ -6010,8 +6010,8 @@ class ManuallyCreateDatasetView(APIView):
                 call_log_row_entry.status = APICallStatusChoices.SUCCESS.value
                 call_log_row_entry.save()
 
-            # Check row limit
-            if log_and_deduct_cost_for_resource_request is not None:
+            # Check row limit. A schema-only dataset does not consume any rows.
+            if number_of_rows and log_and_deduct_cost_for_resource_request is not None:
                 call_log_row = log_and_deduct_cost_for_resource_request(
                     organization,
                     api_call_type=APICallTypeChoices.ROW_ADD.value,
@@ -6026,68 +6026,27 @@ class ManuallyCreateDatasetView(APIView):
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
 
-            # Create dataset
-            dataset = Dataset.objects.create(
+            from model_hub.views.datasets.create.blank_grid import create_blank_grid
+
+            # Named, typed columns as sent; a count-only request keeps the
+            # "Column N" text columns it always created.
+            column_specs = request.validated_data.get("columns")
+            if column_specs is None:
+                column_specs = [
+                    {"name": f"Column {index + 1}", "type": DataTypeChoices.TEXT.value}
+                    for index in range(number_of_columns)
+                ]
+            # One transaction: a failure leaves no partial dataset behind.
+            dataset = create_blank_grid(
                 name=dataset_name,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=organization,
                 workspace=getattr(request, "workspace", None),
-                source=DatasetSourceChoices.BUILD.value,
                 user=request.user,
+                row_count=number_of_rows,
+                columns=column_specs,
+                kind=request.validated_data.get("kind"),
+                environment=request.validated_data.get("environment"),
             )
-
-            columns = []
-            column_order = []
-            column_config = {}
-
-            # Create columns
-            for i in range(number_of_columns):
-                column_id = uuid.uuid4()
-                column = Column.objects.create(
-                    id=column_id,
-                    name=f"Column {i + 1}",
-                    data_type=DataTypeChoices.TEXT.value,
-                    source=SourceChoices.OTHERS.value,
-                    dataset=dataset,
-                )
-                columns.append(column)
-                column_order.append(str(column_id))
-                column_config[str(column_id)] = {"is_visible": True, "is_frozen": None}
-
-            # Update dataset with column configuration
-            dataset.column_order = column_order
-            dataset.column_config = column_config
-            dataset.dataset_config.update(
-                {"eval_recommendations": ["Deterministic Evals"]}
-            )
-            dataset.save()
-
-            # Create rows and cells in batches
-            batch_size = 1000
-            cells_to_create = []
-
-            for i in range(number_of_rows):
-                row = Row.objects.create(id=uuid.uuid4(), dataset=dataset, order=i)
-
-                for column in columns:
-                    cells_to_create.append(
-                        Cell(
-                            id=uuid.uuid4(),
-                            dataset=dataset,
-                            column=column,
-                            row=row,
-                            value=None,
-                        )
-                    )
-
-                # Bulk create cells when batch size is reached
-                if len(cells_to_create) >= batch_size:
-                    Cell.objects.bulk_create(cells_to_create)
-                    cells_to_create = []
-
-            # Create any remaining cells
-            if cells_to_create:
-                Cell.objects.bulk_create(cells_to_create)
             return self._gm.success_response(
                 {
                     "message": "Dataset created successfully",

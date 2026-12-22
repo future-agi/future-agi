@@ -14,6 +14,7 @@ from model_hub.constants import (
 from model_hub.models.ai_model import AIModel
 from model_hub.models.choices import ModelTypes
 from model_hub.serializers.experiments import _ExtraFieldsMixin
+from model_hub.serializers.manual_dataset import ManualDatasetSchemaRequestSerializer
 from model_hub.serializers.optimize_dataset import (
     OptimizeDatasetKbSerializer,
     OptimizeDatasetSerializer,
@@ -3597,14 +3598,8 @@ class CreateEmptyDatasetRequestSerializer(serializers.Serializer):
         return canonical
 
 
-class ManualDatasetCreateRequestSerializer(serializers.Serializer):
-    dataset_name = serializers.CharField()
-    number_of_rows = serializers.IntegerField(required=False, min_value=1, default=1)
-    number_of_columns = serializers.IntegerField(
-        required=False,
-        min_value=1,
-        default=1,
-    )
+class ManualDatasetCreateRequestSerializer(ManualDatasetSchemaRequestSerializer):
+    pass
 
 
 class DatasetAddColumnsRequestSerializer(serializers.Serializer):
