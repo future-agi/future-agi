@@ -288,6 +288,11 @@ class HarnessAttemptAuthentication(BaseAuthentication):
                 "attempt has been superseded",
                 status_code=409,
             )
+        APIKeyAuthentication._bind_request_scope(
+            request,
+            organization=attempt.job.organization,
+            workspace=getattr(attempt.job, "workspace", None),
+        )
         return HarnessAttemptUser(attempt), attempt
 
 
@@ -344,6 +349,11 @@ class AgentFixEngineAuthentication(BaseAuthentication):
             or timezone.now() >= fix_run.token_expires_at
         ):
             raise refuse("authentication_expired", "the fix run bearer has expired")
+        APIKeyAuthentication._bind_request_scope(
+            request,
+            organization=fix_run.organization,
+            workspace=getattr(fix_run, "workspace", None),
+        )
         return AgentFixEngineUser(fix_run), fix_run
 
 
@@ -467,6 +477,11 @@ class HarnessConversationAuthentication(BaseAuthentication):
                 status_code=409,
             )
         conversation = lease.conversation
+        APIKeyAuthentication._bind_request_scope(
+            request,
+            organization=conversation.organization,
+            workspace=getattr(conversation, "workspace", None),
+        )
         return HarnessConversationUser(conversation), conversation
 
 

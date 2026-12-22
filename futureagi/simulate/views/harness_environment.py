@@ -1351,10 +1351,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         project_selection = extract_project_selection(validated, request.data)
         request_org = request_organization(request)
         if request_org is None:
-            return Response(
-                {"detail": "an organization is required"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return self._not_found()
         try:
             with force_primary(), transaction.atomic():
                 if (

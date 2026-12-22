@@ -989,8 +989,31 @@ def call_usage_response(
     return None
 
 
+_UNSET_ORG = object()
+
+
 def request_organization(request):
-    return _workspace_request_organization(request)
+    organization = _workspace_request_organization(request)
+    if organization is not None or request is None:
+        return organization
+    raw_req = getattr(request, "_request", request)
+    if (
+        getattr(request, "organization", _UNSET_ORG) is not _UNSET_ORG
+        or hasattr(request, "_authenticated_request_scope")
+        or hasattr(raw_req, "_authenticated_request_scope")
+    ):
+        return None
+    # In-process DRF APIClient.force_authenticate sets raw_req._force_auth_user
+    # (never settable over HTTP); route it through _set_workspace_context so org
+    # resolution and membership checks match real HTTP authentication.
+    if getattr(raw_req, "_force_auth_user", None) is not None:
+        user = getattr(request, "user", None)
+        if user and getattr(user, "is_authenticated", False):
+            from accounts.authentication import APIKeyAuthentication
+
+            APIKeyAuthentication()._set_workspace_context(request, user)
+            return _workspace_request_organization(request)
+    return None
 
 
 def request_workspace(request):
