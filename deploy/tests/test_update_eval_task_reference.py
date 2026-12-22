@@ -157,13 +157,8 @@ def execute(env, source):
     return json.loads(output.getvalue()) if output.getvalue() else None
 
 
-NOT_PROVIDED = object()
-
-
 def run_schema(env):
-    # inventory_shape imports Django's NOT_PROVIDED marker; the host has no Django.
-    with mock.patch.dict('sys.modules', {'django.db.models.fields': SimpleNamespace(NOT_PROVIDED=NOT_PROVIDED)}):
-        exec(t.SCHEMA_CHECK, env)
+    exec(t.SCHEMA_CHECK, env)
 
 
 def schema_env(index=-1):
@@ -362,6 +357,31 @@ class EvalTaskReferenceTests(unittest.TestCase):
         self.assertLess(t.PREPARE.index("inventory_shape(model,"),t.PREPARE.index('with transaction.atomic():'))
         for program in (t.CHUNK,t.VERIFY):
             self.assertNotIn('inventory_shape(model,',program)
+
+    def test_a_shape_may_differ_from_another_only_in_its_specs(self):
+        # A release that changes a type, null or max_length but keeps the names
+        # adds a shape; only an identical one is a duplicate.
+        older={'a':('CharField',True,255,None)}
+        newer={'a':('CharField',True,512,None)}
+        self.assertTrue(t._checked({'M':{'v1':older,'dev':newer}}))
+        with self.assertRaisesRegex(ValueError,'^duplicate field or shape for M$'):
+            t._checked({'M':{'v1':older,'dev':dict(older)}})
+
+    def test_schema_checks_the_same_names_shape_whose_specs_match(self):
+        # An older shape with the same names but another max_length comes
+        # first; the model matches the newer one, so the seed goes ahead.
+        env,columns,constraints=schema_env()
+        shapes=env['INVENTORY']['EvalTask']
+        latest=dict(shapes[list(shapes)[-1]])
+        older=dict(latest,name=('CharField',True,128,None))
+        env['INVENTORY']['EvalTask']={'v0':older,**shapes}
+        run_schema(env)
+        # A max_length neither shape has is still a type drift.
+        env,columns,constraints=schema_env()
+        env['INVENTORY']['EvalTask']={'v0':older,**env['INVENTORY']['EvalTask']}
+        env['Task']._meta.get_field('name').max_length=64
+        with self.assertRaisesRegex(AssertionError,'^eval_task_reference: field type drift name$'):
+            run_schema(env)
 
     def test_schema_accepts_v1_67_0_optional_fields_and_positive_int_check(self):
         # The oldest reviewed shape already carries sampling_policy,
@@ -607,7 +627,7 @@ class EvalTaskInventoryTests(unittest.TestCase):
         self.assertEqual(len(INVENTORY['EvalTask_evals']),1)
         names={model:{label:tuple(specs) for label,specs in shapes.items()}
             for model,shapes in INVENTORY.items() if model in SOURCE_MODELS}
-        problems=inventory_mismatches(names,SOURCE_MODELS)
+        problems=inventory_mismatches(names,SOURCE_MODELS,name='EVAL_TASK_REFERENCE_INVENTORY')
         self.assertFalse(problems,'\n'.join(problems))
 
     def test_every_source_revision_and_dev_has_a_reviewed_shape_s_specs(self):
@@ -622,6 +642,22 @@ class EvalTaskInventoryTests(unittest.TestCase):
                     problems.append(f'{revision or "dev"} {name}: '
                         f'{sorted(set(actual.items())^set(nearest.items()))}')
         self.assertFalse(problems,'\n'.join(problems))
+
+    def test_a_written_field_an_older_shape_lacks_names_that_shape(self):
+        # The written list is checked as the module loads, so this loads its
+        # own source with an older EvalTask shape that lacks row_type: the
+        # failure must name the shape to delete if it is retired.
+        path=Path(t.__file__)
+        source=path.read_text()
+        anchor='\nEVAL_TASK_REFERENCE_WRITTEN = '
+        self.assertEqual(source.count(anchor),1)
+        older=("\nEVAL_TASK_REFERENCE_INVENTORY['EvalTask']['v1.0.0'] = {name: spec for name, spec in "
+               "EVAL_TASK_REFERENCE_INVENTORY['EvalTask']['v1.66.0'].items() if name != 'row_type'}")
+        with self.assertRaisesRegex(ValueError,
+                r'^EvalTask writes row_type, which shape v1\.0\.0 lacks; '
+                r'delete that shape if it is retired, else leave the field unwritten$'):
+            exec(compile(source.replace(anchor,older+anchor),str(path),'exec'),  # noqa: S102 - the module's own source, one shape added
+                 {'__file__':str(path),'__name__':'eval_task_reference_with_an_older_shape'})
 
 
 if __name__=='__main__': unittest.main()
