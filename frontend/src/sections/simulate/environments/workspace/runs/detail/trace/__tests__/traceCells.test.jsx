@@ -5,6 +5,7 @@ import { render as renderWithTheme } from "src/utils/test-utils";
 
 import { CellSkeleton, Field, Score, UnscoredEval } from "../traceCells";
 import { SUB_GOAL_VERDICT } from "../subGoalTooltip.constants";
+import { callRowOutcome } from "../traceTable.constants";
 
 describe("Field (persona cell attribute)", () => {
   it("wraps a long value instead of cutting it off", () => {
@@ -352,5 +353,55 @@ describe("Sub-goal cell tooltips (Score & UnscoredEval)", () => {
     expect(tooltip).toHaveTextContent("Scoring timed out");
     expect(tooltip).not.toHaveTextContent("Skipped");
     expect(tooltip).not.toHaveTextContent("No reason recorded");
+  });
+});
+
+describe("UnscoredEval sub-goal cell with no entry, by the call's outcome", () => {
+  const outcomeOf = (status) =>
+    callRowOutcome(
+      status === "not_started"
+        ? { status: "error", failureCode: "usage_exhausted" }
+        : { status },
+    );
+  const hoverTip = async (props) => {
+    renderWithTheme(
+      <UnscoredEval isSubGoal columnName="assigns_team" {...props} />,
+    );
+    fireEvent.mouseOver(screen.getByText("-"));
+    return screen.findByRole("tooltip");
+  };
+
+  it("gives an errored call's reason", async () => {
+    const tip = await hoverTip({
+      callOutcome: outcomeOf("error"),
+      callReason: "Teardown timed out",
+    });
+    expect(tip).toHaveTextContent("Teardown timed out");
+    expect(tip).not.toHaveTextContent("Not applicable to this scenario");
+  });
+
+  it("names an errored call with no reason by its outcome label", async () => {
+    const tip = await hoverTip({
+      callOutcome: outcomeOf("error"),
+      callReason: null,
+    });
+    expect(tip).toHaveTextContent("Error");
+    expect(tip).not.toHaveTextContent("Not applicable to this scenario");
+  });
+
+  it("never says a graded failed call failed to run", async () => {
+    const tip = await hoverTip({ callOutcome: outcomeOf("failed") });
+    expect(tip).toHaveTextContent("Not applicable to this scenario");
+    expect(tip).not.toHaveTextContent("the call failed");
+  });
+
+  it("says a cancelled call was never evaluated", async () => {
+    const tip = await hoverTip({ callOutcome: outcomeOf("cancelled") });
+    expect(tip).toHaveTextContent("Not evaluated: the call was cancelled");
+  });
+
+  it("keeps a usage-refused call's wording", async () => {
+    const tip = await hoverTip({ callOutcome: outcomeOf("not_started") });
+    expect(tip).toHaveTextContent("Not evaluated: the call failed");
   });
 });

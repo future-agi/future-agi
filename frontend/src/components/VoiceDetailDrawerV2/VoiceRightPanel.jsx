@@ -57,6 +57,7 @@ const VoiceRightPanel = ({
   onCompareBaseline,
   onAction,
   hiddenActionIds = [],
+  hideStatusChip = false,
   hideAnnotationTab,
   showFixWithFalcon = true,
   initialEvalFocus = false,
@@ -386,6 +387,7 @@ const VoiceRightPanel = ({
         data={data}
         onAction={onAction}
         hiddenActionIds={hiddenActionIds}
+        hideStatusChip={hideStatusChip}
       />
 
       {unavailableSides.length > 0 && (
@@ -574,6 +576,7 @@ VoiceRightPanel.propTypes = {
   onCompareBaseline: PropTypes.func,
   onAction: PropTypes.func,
   hiddenActionIds: PropTypes.arrayOf(PropTypes.string),
+  hideStatusChip: PropTypes.bool,
   hideAnnotationTab: PropTypes.bool,
   showFixWithFalcon: PropTypes.bool,
   initialEvalFocus: PropTypes.bool,

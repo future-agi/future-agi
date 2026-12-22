@@ -209,14 +209,20 @@ const formatEndedReason = (reason) => {
   return raw;
 };
 
-const CallDetailsBar = ({ data, onAction, hiddenActionIds = [] }) => {
+// hideStatusChip: for hosts whose header already shows the call's outcome.
+const CallDetailsBar = ({
+  data,
+  onAction,
+  hiddenActionIds = [],
+  hideStatusChip = false,
+}) => {
   const chips = useMemo(() => {
     const out = [];
     const callType = data?.call_type;
     if (callType) out.push({ label: "Type", value: String(callType) });
 
     const status = data?.status;
-    if (status) {
+    if (status && !hideStatusChip) {
       out.push({
         label: "Status",
         value: String(status).replace(/_/g, " "),
@@ -252,7 +258,7 @@ const CallDetailsBar = ({ data, onAction, hiddenActionIds = [] }) => {
       });
     }
     return out;
-  }, [data]);
+  }, [data, hideStatusChip]);
 
   const providerEndReason = useMemo(() => {
     const raw =
@@ -363,6 +369,7 @@ CallDetailsBar.propTypes = {
   data: PropTypes.object,
   onAction: PropTypes.func,
   hiddenActionIds: PropTypes.arrayOf(PropTypes.string),
+  hideStatusChip: PropTypes.bool,
 };
 
 export default CallDetailsBar;
