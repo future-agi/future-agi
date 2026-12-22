@@ -121,8 +121,8 @@ func (p *Plugin) collectMetrics(rc *models.RequestContext) map[string]float64 {
 		metrics["error_count"] = 1
 	}
 
-	if rc.Response != nil && rc.Response.Usage != nil {
-		total := rc.Response.Usage.PromptTokens + rc.Response.Usage.CompletionTokens
+	if usage := rc.UsageForAccounting(); usage != nil {
+		total := usage.PromptTokens + usage.CompletionTokens
 		if total > 0 {
 			metrics["tokens_total"] = float64(total)
 		}

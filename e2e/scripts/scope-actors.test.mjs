@@ -113,7 +113,15 @@ function backend({ uuidIds = false } = {}) {
     }
     if (method === "GET" && path === "/accounts/e2e/existing-user-invite-token/") {
       if (!caller) return answer(401, { detail: "no session" });
-      const orgId = params?.organization_id ?? parsed.searchParams.get("organization_id");
+      // Mirror accounts/services/scope_selection.py:explicit_scope_id rejecting
+      // an `organization_id` query param that differs from X-Organization-Id.
+      const queryOrg = params?.organization_id ?? parsed.searchParams.get("organization_id");
+      const headerOrg = headers?.["X-Organization-Id"];
+      if (queryOrg && headerOrg && queryOrg !== headerOrg) {
+        return answer(403, { code: "tenant_selection_unavailable" });
+      }
+      const orgId =
+        params?.target_organization_id ?? parsed.searchParams.get("target_organization_id");
       const entry = [...existingInvites.entries()].find(
         ([, inv]) =>
           inv.email === caller.email && inv.organizationId === orgId && !inv.accepted,

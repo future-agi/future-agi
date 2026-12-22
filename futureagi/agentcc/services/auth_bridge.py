@@ -431,13 +431,12 @@ def provision_key(
     # metadata is dropped with the other reserved names. The row keeps the
     # person in its user field, not in its metadata.
     client = get_gateway_client()
-    result = client.create_key(
-        name=name,
-        owner=owner,
-        models=models,
-        providers=providers,
-        allowed_ips=cleaned_allowed_ips or None,
-        metadata={
+    create_kwargs = {
+        "name": name,
+        "owner": owner,
+        "models": models,
+        "providers": providers,
+        "metadata": {
             **_server_entries(server_metadata),
             **platform_key_metadata(
                 metadata,
@@ -446,9 +445,12 @@ def provision_key(
                 byok_relay=byok_relay,
             ),
         },
-        metadata_enforcement=metadata_enforcement,
-        expires_at=expires_at,
-    )
+        "metadata_enforcement": metadata_enforcement,
+        "expires_at": expires_at,
+    }
+    if cleaned_allowed_ips:
+        create_kwargs["allowed_ips"] = cleaned_allowed_ips
+    result = client.create_key(**create_kwargs)
 
     raw_key = result.get("key", "")
     gateway_key_id = str(result.get("id") or "")
@@ -505,7 +507,11 @@ def provision_key(
                     "user": user,
                     "organization": org,
                     "workspace": None,
-                    "key_prefix": result.get("key_prefix", ""),
+                    "key_prefix": (
+                        display_key_prefix(raw_key)
+                        if raw_key
+                        else result.get("key_prefix", "")
+                    ),
                     "key_hash": computed_hash,
                     "name": name,
                     "owner": owner,
@@ -776,7 +782,7 @@ _ROTATED_SECRET_PREFIX_LEN = len(_GATEWAY_KEY_PREFIX) + 6
 def _generate_gateway_secret(avoid_prefixes=()):
     while True:
         raw_key = _GATEWAY_KEY_PREFIX + secrets.token_hex(24)
-        key_prefix = raw_key[:_ROTATED_SECRET_PREFIX_LEN] + "..."
+        key_prefix = display_key_prefix(raw_key)
         if key_prefix not in avoid_prefixes:
             break
     return raw_key, key_prefix, hashlib.sha256(raw_key.encode()).hexdigest()
@@ -1458,7 +1464,18 @@ GATEWAY_KEY_SCHEME = "pk-"
 
 
 def display_key_prefix(raw_key: str) -> str:
-    """Non-secret display prefix for a newly generated raw gateway key."""
+    """Non-secret display prefix for a newly generated raw gateway key.
+
+    Preserves six random characters after the key scheme prefix (e.g.
+    ``sk-agentcc-abcdef...`` or ``pk-abcdef...``) within ``key_prefix``'s
+    20-character column limit so a key row can be matched to its secret.
+    """
+    if not raw_key:
+        return ""
+    if raw_key.startswith(_GATEWAY_KEY_PREFIX):
+        return raw_key[:_ROTATED_SECRET_PREFIX_LEN] + "..."
+    if raw_key.startswith(GATEWAY_KEY_SCHEME):
+        return raw_key[: len(GATEWAY_KEY_SCHEME) + 6] + "..."
     return raw_key[:12]
 
 

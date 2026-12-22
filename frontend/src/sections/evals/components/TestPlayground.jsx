@@ -62,6 +62,7 @@ import {
   reconcileMappingToVariables,
 } from "../utils/evalTestMapping";
 import { parseParamOptions } from "../utils/parseParamOptions";
+import { unsavedDefinitionConfig } from "../utils/unsavedDefinition";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import {
@@ -709,6 +710,7 @@ const TestPlayground = React.forwardRef(
       // The page's form has changes not saved yet: setting a version as
       // default would load it over them.
       unsavedChanges = false,
+      unsavedDefinition = null,
       // Saved test inputs of the viewed version ({ key, tracing, dataset }
       // from resolveTestMappingSeed). A new key re-seeds the Tracing and
       // Dataset tabs; the page bumps it only when the user loads a version.
@@ -1281,6 +1283,7 @@ const TestPlayground = React.forwardRef(
               ...(runConfig ? { run_config: runConfig } : {}),
               mapping,
               ...(evalType === "code" ? { params } : {}),
+              ...unsavedDefinitionConfig(unsavedDefinition),
             },
           },
         );
@@ -1337,6 +1340,7 @@ const TestPlayground = React.forwardRef(
       executeCompositeAdhoc,
       handleCreditError,
       useWorkingCopy,
+      unsavedDefinition,
     ]);
 
     // Expose runTest and switchToVersion to parent via ref
@@ -1750,6 +1754,7 @@ const TestPlayground = React.forwardRef(
                     isComposite={isComposite}
                     compositeAdhocConfig={compositeAdhocConfig}
                     useWorkingCopy={useWorkingCopy}
+                    unsavedDefinition={unsavedDefinition}
                     preferredMapping={seededDatasetMapping}
                     onTestMappingChange={handleDatasetMappingChange}
                   />
@@ -1794,6 +1799,7 @@ const TestPlayground = React.forwardRef(
                   isComposite={isComposite}
                   compositeAdhocConfig={compositeAdhocConfig}
                   useWorkingCopy={useWorkingCopy}
+                  unsavedDefinition={unsavedDefinition}
                   evalType={evalType}
                   evalTypeId={evalTypeId}
                   hostsFilter
@@ -1820,6 +1826,7 @@ const TestPlayground = React.forwardRef(
                   isComposite={isComposite}
                   compositeAdhocConfig={compositeAdhocConfig}
                   useWorkingCopy={useWorkingCopy}
+                  unsavedDefinition={unsavedDefinition}
                 />
               )}
 
@@ -2338,6 +2345,7 @@ TestPlayground.propTypes = {
   onColumnsLoaded: PropTypes.func,
   onVersionSelect: PropTypes.func,
   unsavedChanges: PropTypes.bool,
+  unsavedDefinition: PropTypes.object,
   errorLocalizerEnabled: PropTypes.bool,
   isComposite: PropTypes.bool,
   compositeAdhocConfig: PropTypes.object,

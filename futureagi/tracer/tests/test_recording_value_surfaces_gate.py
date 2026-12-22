@@ -520,7 +520,7 @@ def test_attribute_detail_worker_passes_organization_to_reader(monkeypatch):
 
     monkeypatch.setattr(Workspace.objects, "select_related", lambda *_a, **_kw: ws_qs)
     monkeypatch.setattr(
-        workspace_scope, "project_queryset_for_request", lambda _req: proj_qs
+        workspace_scope, "project_queryset_for_stored_workspace", lambda _ws: proj_qs
     )
     monkeypatch.setattr(
         "tracer.services.clickhouse.exact_attribute_detail.read_exact_attribute_detail",

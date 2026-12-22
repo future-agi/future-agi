@@ -225,4 +225,51 @@ describe("CreateAlertRuleDialog", () => {
     const [payload] = mockUpdateMutate.mock.calls[0];
     expect(payload.config.alerting.rules[0].channels).toEqual(["ops"]);
   });
+
+  it.each(["0", "0s", "500ms", "0.5s"])(
+    "rejects alert window shorter than 1s (%j) before saving",
+    async (shortWindow) => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      render(<CreateAlertRuleDialog open onClose={vi.fn()} gatewayId="gw-1" />);
+
+      await user.type(screen.getByLabelText(/Rule name/), "short-window");
+      await user.type(screen.getByLabelText(/Threshold/), "5");
+      const windowInput = screen.getByLabelText(/^Window$/);
+      await user.clear(windowInput);
+      await user.type(windowInput, shortWindow);
+
+      expect(windowInput).toBeInvalid();
+      expect(windowInput).toHaveAccessibleDescription(/at least 1s/i);
+      expect(
+        screen.getByRole("button", { name: "Create rule" }),
+      ).toBeDisabled();
+      expect(mockUpdateMutate).not.toHaveBeenCalled();
+    },
+  );
+
+  it("accepts a 1s alert window and still allows a 0s cooldown", async () => {
+    const user = userEvent.setup();
+    render(<CreateAlertRuleDialog open onClose={vi.fn()} gatewayId="gw-1" />);
+
+    const windowInput = screen.getByLabelText(/^Window$/);
+    await user.clear(windowInput);
+    await user.type(windowInput, "1s");
+    const cooldownInput = screen.getByLabelText(/^Cooldown$/);
+    await user.clear(cooldownInput);
+    await user.type(cooldownInput, "0s");
+
+    expect(windowInput).not.toBeInvalid();
+    expect(cooldownInput).not.toBeInvalid();
+
+    await fillAndSubmit(user, "one-second-window", "5");
+
+    expect(mockUpdateMutate).toHaveBeenCalledOnce();
+    expect(mockUpdateMutate.mock.calls[0][0].config.alerting.rules[0]).toMatchObject(
+      {
+        name: "one-second-window",
+        window: "1s",
+        cooldown: "0s",
+      },
+    );
+  });
 });

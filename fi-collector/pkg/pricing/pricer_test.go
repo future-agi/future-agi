@@ -311,6 +311,28 @@ func TestOpenRouterTokenCost_DashedRouterKey(t *testing.T) {
 	}
 }
 
+// OpenRouter traffic prefers the openrouter/<slug> entry over a provider-qualified
+// direct entry (anthropic/<slug>) for both dotted and dashed spellings.
+func TestOpenRouterTokenCost_PrefersRouterRateOverQualifiedDirectKey(t *testing.T) {
+	tbl, err := parseTable([]byte(`{
+		"openrouter/anthropic/claude-sonnet-5-5": {"input_cost_per_token": 3e-6, "litellm_provider": "openrouter"},
+		"anthropic/claude-sonnet-5-5": {"input_cost_per_token": 2e-6, "litellm_provider": "anthropic"}
+	}`), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := observePricingContext()
+	p := New(tbl, nil)
+	for _, slug := range []string{"anthropic/claude-sonnet-5.5", "anthropic/claude-sonnet-5-5"} {
+		if got, ok := p.OpenRouterTokenCost(ctx, "org", slug, 1000, 0, "project"); !ok || !nearCost(got, 0.003) {
+			t.Errorf("OpenRouterTokenCost(%s): got %v ok=%v, want 0.003", slug, got, ok)
+		}
+		if got, ok := p.TokenCost(ctx, "org", slug, 1000, 0, "project"); !ok || !nearCost(got, 0.002) {
+			t.Errorf("TokenCost(%s): got %v ok=%v, want 0.002", slug, got, ok)
+		}
+	}
+}
+
 // Outside Observe, custom-rate overrides on provider-prefixed catalogue aliases
 // use per-million units (matching Django), while uncatalogued models keep
 // legacy per-thousand units.
