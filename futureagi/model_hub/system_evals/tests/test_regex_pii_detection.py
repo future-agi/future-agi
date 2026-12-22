@@ -27,6 +27,16 @@ def _load_eval(name: str):
     return ns["evaluate"]
 
 
+def _both_paths(text: str, detect_types=None) -> list[tuple[bool, str]]:
+    from agentic_eval.core_evals.fi_evals.function.functions import regex_pii_detection
+
+    py = regex_pii_detection(text, detect_types=detect_types)
+    ym = _load_eval("regex_pii_detection")(
+        None, text, None, None, detect_types=detect_types
+    )
+    return [(py["result"], py["reason"]), (ym["score"] == 1.0, ym["reason"])]
+
+
 @pytest.fixture(params=["yaml", "python"])
 def has_pii(request):
     """Return a has_pii(text) callable for one regex_pii_detection path."""
@@ -74,3 +84,35 @@ def test_pii_is_detected(has_pii, text):
 )
 def test_non_pii_is_not_flagged(has_pii, text):
     assert not has_pii(text)
+
+
+def test_detect_types_case_insensitive():
+    for dt in ("SSN", "SSN,email", ["SSN"], " ssn , EMAIL "):
+        for passed, reason in _both_paths("SSN is 123-45-6789", dt):
+            assert passed is False and "SSN" in reason
+
+
+def test_detect_types_unsupported_fail_closed():
+    for dt in ("bogus", "ssn,bogus", ["bogus"], ["ssn", "bogus"], ", ,", [], "[]", 123):
+        for passed, reason in _both_paths("SSN is 123-45-6789", dt):
+            assert passed is False and reason.startswith("Unsupported detect_types: ")
+
+
+def test_detect_types_json_scalar():
+    for passed, reason in _both_paths("SSN is 123-45-6789", '"ssn"'):
+        assert passed is False and "SSN" in reason
+
+
+def test_detect_types_defaults_and_null():
+    from agentic_eval.core_evals.fi_evals.function.functions import regex_pii_detection
+
+    for dt in (None, "", "   "):
+        for passed, reason in _both_paths("SSN is 123-45-6789", dt):
+            assert passed is False and "SSN" in reason
+    res = regex_pii_detection("SSN is 123-45-6789", detect_types="null")
+    assert res["result"] is False and "SSN" in res["reason"]
+
+
+def test_detect_types_clean_text_passes():
+    for passed, _ in _both_paths("Clean message", "ssn,email"):
+        assert passed is True
