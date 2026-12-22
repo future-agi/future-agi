@@ -336,6 +336,7 @@ function DeliveryDrawer({
             })}
           >
             <Button
+              variant="outlined"
               aria-expanded={showPayload}
               onClick={() => setShowPayload((open) => !open)}
             >
@@ -344,6 +345,7 @@ function DeliveryDrawer({
             <Stack direction="row" alignItems="center" gap={1}>
               {requestId && (
                 <Button
+                  variant="outlined"
                   onClick={() =>
                     copyText(String(requestId), "Reference copied")
                   }
@@ -382,6 +384,7 @@ function DeliveryDrawer({
                         {label}
                       </Typography>
                       <Button
+                        variant="outlined"
                         aria-label={copyName}
                         onClick={() => copyText(value, "Reference copied")}
                       >
@@ -696,7 +699,7 @@ const WebhookEventLog = ({
             description={
               alreadyDelivered
                 ? "It may no longer match the current filters."
-                : "This delivery is no longer in the loaded deliveries. It may be outside the current filters or newest-100 subset; its current status is unknown here."
+                : "This delivery is no longer in the loaded deliveries; it may be outside the filters or the newest 100."
             }
             actionLabel="Refresh deliveries"
             onAction={() => refetch?.()}

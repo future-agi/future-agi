@@ -27,10 +27,18 @@ vi.mock("src/utils/recaptchaService", () => ({
   getRecaptchaToken: vi.fn(),
 }));
 
+vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+
 vi.mock("src/utils/logger", () => ({
   default: { warn: vi.fn(), error: vi.fn(), info: vi.fn() },
 }));
 
+import { enqueueSnackbar } from "notistack";
+import {
+  ACCOUNT_SWITCHED_CLOSE_CODE,
+  ACCOUNT_SWITCHED_CLOSE_REASON,
+  ACCOUNT_SWITCHED_MESSAGE,
+} from "src/components/websocket/socket-auth";
 import logger from "src/utils/logger";
 import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import { useSimulationSocket } from "../use-simulation-socket";
@@ -69,9 +77,9 @@ class FakeWebSocket {
     this.onmessage?.({ data: text });
   }
 
-  closeWith(code) {
+  closeWith(code, reason = "") {
     this.readyState = FakeWebSocket.CLOSED;
-    this.onclose?.({ code });
+    this.onclose?.({ code, reason });
   }
 
   // The server accepts the handshake, then rejects the token.
@@ -570,5 +578,31 @@ describe("useSimulationSocket", () => {
     expect(latest).toHaveBeenCalledWith({ run_id: "run-3" });
     expect(onUpdate).toHaveBeenCalledTimes(1);
     expect(sockets()).toHaveLength(1);
+  });
+
+  it("shows the reload message on a 4001 account_switched close and stays silent on plain 4001", async () => {
+    vi.mocked(enqueueSnackbar).mockClear();
+    const view = renderSocket("test-1");
+    await flushSocket();
+    lastSocket().open();
+    lastSocket().closeWith(
+      ACCOUNT_SWITCHED_CLOSE_CODE,
+      ACCOUNT_SWITCHED_CLOSE_REASON,
+    );
+
+    expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+    expect(enqueueSnackbar).toHaveBeenCalledWith(ACCOUNT_SWITCHED_MESSAGE, {
+      variant: "error",
+      key: ACCOUNT_SWITCHED_CLOSE_REASON,
+      preventDuplicate: true,
+    });
+    view.unmount();
+
+    vi.mocked(enqueueSnackbar).mockClear();
+    renderSocket("test-2");
+    await flushSocket();
+    lastSocket().open();
+    lastSocket().closeWith(4001);
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
   });
 });
