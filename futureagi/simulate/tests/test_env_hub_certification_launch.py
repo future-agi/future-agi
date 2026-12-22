@@ -882,15 +882,19 @@ def test_gateway_launch_enforces_isolation_zero_secrets_callback_egress_and_ttl(
     monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example.test")
     monkeypatch.setenv("AGENTCC_HARNESS_API_KEY", SHARED_GATEWAY_SECRET)
     monkeypatch.setenv("OPENAI_API_KEY", MODEL_PROVIDER_SECRET)
+    secret_resolver_calls: list[Any] = []
     monkeypatch.setattr(
         hosted_harness_gateway.PlatformSecretResolver,
         "resolve",
-        lambda _self, _job: {"CUSTOMER_API_KEY": CUSTOMER_VAULT_SECRET},
+        lambda _self, _job: secret_resolver_calls.append(_job)
+        or {"CUSTOMER_API_KEY": CUSTOMER_VAULT_SECRET},
     )
+    simulator_material_calls: list[Any] = []
     monkeypatch.setattr(
         hosted_harness_gateway,
         "_platform_simulator_material",
-        lambda *_a, **_kw: {
+        lambda *args, **kwargs: simulator_material_calls.append((args, kwargs))
+        or {
             "AGENTCC_BASE_URL": "https://gateway.example.test",
             "AGENTCC_API_KEY": SHARED_GATEWAY_SECRET,
             "ALK_CLAUDE_GATEWAY_API_KEY": SHARED_GATEWAY_SECRET,
@@ -909,13 +913,22 @@ def test_gateway_launch_enforces_isolation_zero_secrets_callback_egress_and_ttl(
         "_require_scoped_model_sandbox_env",
         lambda *args, **kwargs: ephemeral_calls.append((args, kwargs)) or ({}, None, None),
     )
+    ephemeral_key_calls: list[Any] = []
+    monkeypatch.setattr(
+        hosted_harness_gateway,
+        "_require_ephemeral_sandbox_key",
+        lambda *args, **kwargs: ephemeral_key_calls.append((args, kwargs)) or ({}, None),
+    )
 
     gateway, client = _gateway_with_sandbox(monkeypatch, provider_name="e2b")
     attempt = gateway.launch(job, endpoint_base_url=PLATFORM_CALLBACK_URL)
 
     assert attempt is not None
+    assert secret_resolver_calls == []
+    assert simulator_material_calls == []
     assert authoring_key_calls == []
     assert ephemeral_calls == []
+    assert ephemeral_key_calls == []
 
     # SandboxLaunchSpec: callback host ONLY, never unrestricted, exact certify TTL.
     launch_spec = client.params
@@ -924,6 +937,8 @@ def test_gateway_launch_enforces_isolation_zero_secrets_callback_egress_and_ttl(
     assert launch_spec.allowed_cidrs == ()
     assert launch_spec.unrestricted_egress is False
     assert launch_spec.ttl_seconds == 1234
+    job_doc = json.loads(client.sandbox.fs.uploads["/work/job.json"])
+    assert job_doc["security"]["allowed_egress_domains"] == [PLATFORM_CALLBACK_HOST]
 
     # Fixed certifier command, require_isolation unconditionally True, namespace isolation env.
     request = client.sandbox.process.session_request

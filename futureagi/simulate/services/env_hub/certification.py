@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import shlex
 import tarfile
 import tempfile
+import threading
+import time
 import urllib.parse
 import uuid
 import zlib
 from collections.abc import Mapping
+from decimal import Decimal
 from enum import IntEnum, StrEnum
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -2152,6 +2156,876 @@ def reconcile_env_hub_job_failure(job: HostedHarnessJob) -> None:
     )
 
 
+def _delete_unverified_sandbox(
+    gateway: Any,
+    gateway_mod: Any,
+    job_id: Any,
+    provider_ref: str | None,
+    event_name: str,
+) -> None:
+    if not provider_ref:
+        return
+    try:
+        gateway_mod.delete_provider_sandbox_confirm_gone(
+            gateway.client, str(provider_ref)
+        )
+    except Exception:
+        logger.exception(
+            event_name,
+            job_id=str(job_id),
+            provider_ref=str(provider_ref),
+        )
+
+
+def _activate_env_hub_slot(
+    gateway_mod: Any,
+    job: HostedHarnessJob,
+    *,
+    slot_id: str | None,
+    provider_ref: str,
+    ttl_seconds: int,
+) -> bool:
+    return bool(
+        gateway_mod.activate_slot(
+            slot_id,
+            provider_ref=provider_ref,
+            ttl_seconds=ttl_seconds,
+            kind=gateway_mod.SandboxSlot.Kind.HOSTED_JOB,
+            owner_id=str(job.id),
+            organization_id=job.organization_id,
+            is_fix_check_run=False,
+        )
+    )
+
+
+def _settle_unregistered_sandbox_slot(
+    gateway_mod: Any,
+    job: HostedHarnessJob,
+    *,
+    slot_id: str | None,
+    slot_state: dict[str, Any],
+    provider_ref: str,
+    ttl_seconds: int,
+    gone: bool,
+    release_reason: str,
+) -> None:
+    slot_state["transitioning"] = True
+    try:
+        if gone:
+            slot_state["live_sandbox_unconfirmed"] = False
+            gateway_mod.release_slot(slot_id, reason=release_reason)
+        else:
+            _activate_env_hub_slot(
+                gateway_mod,
+                job,
+                slot_id=slot_id,
+                provider_ref=provider_ref,
+                ttl_seconds=ttl_seconds,
+            )
+            slot_state["live_sandbox_unconfirmed"] = False
+        slot_state["handled"] = True
+    finally:
+        slot_state["transitioning"] = False
+
+
+def _create_and_register_env_hub_sandbox(
+    gateway: Any,
+    gateway_mod: Any,
+    job: HostedHarnessJob,
+    *,
+    endpoint_base_url: str,
+    cycle: int,
+    selected_snapshot: str,
+    registered_snapshot_digest: str,
+    pending_attempt_id: uuid.UUID,
+    launch_spec: Any,
+    ttl_seconds: int,
+    slot_id: str | None,
+    supports_capacity_deferral: bool,
+    slot_state: dict[str, Any],
+    effective_abort: threading.Event,
+    cancel_event: threading.Event | None,
+) -> tuple[Any, Any, HostedHarnessAttempt | None, bool]:
+    gateway_mod._raise_if_cancelled(cancel_event)
+    if not slot_id:
+        try:
+            slot_id = gateway._acquire_slot_inline_for_launch(
+                job, supports_capacity_deferral=supports_capacity_deferral
+            )
+        except gateway_mod.NothingToLaunch as settled:
+            if settled.attempt is None:
+                raise
+            return None, None, settled.attempt, False
+        slot_state["slot_id"] = slot_id
+        slot_state["handled"] = False
+    if effective_abort.is_set() or not gateway_mod.refresh_acquiring_lease(
+        slot_id, ttl_seconds=gateway_mod.ACQUIRING_LEASE_SECONDS
+    ):
+        slot_state["handled"] = True
+        gateway._raise_for_aborted_launch(
+            job.id, supports_capacity_deferral=supports_capacity_deferral
+        )
+    live_job = (
+        HostedHarnessJob._base_manager.filter(id=job.id)
+        .values("deleted", "cancel_requested_at", "state")
+        .first()
+    )
+    if (
+        live_job is None
+        or live_job["deleted"]
+        or live_job["cancel_requested_at"] is not None
+        or live_job["state"] in gateway_mod._ENDED_JOB_STATES
+        or live_job["state"] == HostedHarnessJob.State.CLEANING_UP
+    ):
+        raise gateway_mod.LaunchStopped()
+
+    def _abort_if_slot_lost(unverified_ref: str | None) -> None:
+        if gateway._owns_launch_slot(slot_id, effective_abort):
+            return
+        _delete_unverified_sandbox(
+            gateway,
+            gateway_mod,
+            job.id,
+            unverified_ref,
+            "env_hub_aborted_unverified_sandbox_cleanup_failed",
+        )
+        slot_state["handled"] = True
+        gateway._raise_for_aborted_launch(
+            job.id, supports_capacity_deferral=supports_capacity_deferral
+        )
+
+    def _activate_unverified_or_abort(unverified_ref: str) -> None:
+        slot_state["live_sandbox_unconfirmed"] = True
+        activated = _activate_env_hub_slot(
+            gateway_mod,
+            job,
+            slot_id=slot_id,
+            provider_ref=unverified_ref,
+            ttl_seconds=ttl_seconds,
+        )
+        slot_state["live_sandbox_unconfirmed"] = False
+        if not activated:
+            _delete_unverified_sandbox(
+                gateway,
+                gateway_mod,
+                job.id,
+                unverified_ref,
+                "env_hub_superseded_unverified_sandbox_cleanup_failed",
+            )
+            slot_state["handled"] = True
+            gateway._raise_for_aborted_launch(
+                job.id, supports_capacity_deferral=supports_capacity_deferral
+            )
+
+    sandbox = None
+    inline_rate_limit_retries = 0 if supports_capacity_deferral else 3
+    while True:
+        try:
+            gateway_mod._raise_if_cancelled(cancel_event)
+            sandbox = gateway.client.create(
+                launch_spec, timeout=gateway.client.create_timeout_seconds
+            )
+            slot_state["live_sandbox_unconfirmed"] = True
+            break
+        except gateway_mod._LaunchCancelled:
+            raise
+        except gateway_mod.SandboxCapacityError as exc:
+            _abort_if_slot_lost(exc.unverified_sandbox_id)
+            retry_after = float(exc.retry_after_seconds or 5.0)
+            slot_state["transitioning"] = True
+            try:
+                if exc.unverified_sandbox_id:
+                    prior_enqueued_at, prior_alerted_at = (
+                        gateway_mod.get_slot_wait_metadata(slot_id)
+                    )
+                    _activate_unverified_or_abort(exc.unverified_sandbox_id)
+                    gateway_mod.defer_slot_for_rate_limit(
+                        None,
+                        job=job,
+                        retry_after_seconds=retry_after,
+                        preserve_enqueued_at=prior_enqueued_at,
+                        preserve_max_wait_alerted_at=prior_alerted_at,
+                    )
+                    slot_id = None
+                    slot_state["slot_id"] = None
+                else:
+                    gateway_mod.defer_slot_for_rate_limit(
+                        slot_id, job=job, retry_after_seconds=retry_after
+                    )
+                slot_state["handled"] = True
+            finally:
+                slot_state["transitioning"] = False
+            if not supports_capacity_deferral and inline_rate_limit_retries > 0:
+                if effective_abort.is_set():
+                    gateway._raise_for_aborted_launch(
+                        job.id, supports_capacity_deferral=False
+                    )
+                inline_rate_limit_retries -= 1
+                floor = max(5.0, min(15.0, retry_after))
+                time.sleep(random.uniform(floor * 0.5, floor))
+                try:
+                    slot_id = gateway._acquire_slot_inline_for_launch(
+                        job, supports_capacity_deferral=False
+                    )
+                except gateway_mod.NothingToLaunch as settled:
+                    if settled.attempt is None:
+                        raise
+                    return None, None, settled.attempt, False
+                slot_state["slot_id"] = slot_id
+                slot_state["handled"] = False
+                gateway_mod.refresh_acquiring_lease(
+                    slot_id,
+                    ttl_seconds=gateway_mod.ACQUIRING_LEASE_SECONDS,
+                )
+                continue
+            raise gateway_mod.SandboxCapacityDeferred(
+                str(exc), retry_after_seconds=retry_after
+            ) from exc
+        except Exception as exc:
+            logger.exception("env_hub_sandbox_create_failed", job_id=str(job.id))
+            unverified_id = getattr(exc, "unverified_sandbox_id", None)
+            _abort_if_slot_lost(unverified_id)
+            slot_state["transitioning"] = True
+            try:
+                if unverified_id:
+                    _activate_unverified_or_abort(unverified_id)
+                else:
+                    gateway_mod.release_slot(slot_id, reason="create_failed")
+                slot_state["handled"] = True
+            finally:
+                slot_state["transitioning"] = False
+            try:
+                failed_capability = gateway_mod.register_attempt(
+                    job.id,
+                    endpoint_base_url=endpoint_base_url,
+                    provider_ref=unverified_id,
+                    snapshot_name=selected_snapshot,
+                    snapshot_digest=registered_snapshot_digest,
+                    resume_launched=True,
+                    attempt_id=pending_attempt_id,
+                )
+            except gateway_mod.NothingToLaunch as settled:
+                if settled.attempt is None:
+                    raise
+                return None, None, settled.attempt, True
+            failed_attempt = gateway._record_launch_failure(
+                failed_capability.attempt,
+                exc,
+                sandbox=None,
+                unverified_sandbox_id=unverified_id,
+            )
+            return None, None, failed_attempt, True
+
+    if cancel_event is not None and cancel_event.is_set():
+        gone = False
+        try:
+            gone = gateway.client.delete(sandbox, timeout=120, wait=True) is not False
+        except gateway_mod.SandboxNotFoundError:
+            gone = True
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "env_hub_cancelled_launch_sandbox_delete_failed",
+                job_id=str(job.id),
+                provider_ref=str(sandbox.id),
+                exc_info=True,
+            )
+        _settle_unregistered_sandbox_slot(
+            gateway_mod,
+            job,
+            slot_id=slot_id,
+            slot_state=slot_state,
+            provider_ref=str(sandbox.id),
+            ttl_seconds=ttl_seconds,
+            gone=gone,
+            release_reason="launch_cancelled",
+        )
+        raise gateway_mod._LaunchCancelled()
+
+    if effective_abort.is_set():
+        gone = False
+        try:
+            gone = gateway_mod.delete_provider_sandbox_confirm_gone(
+                gateway.client, str(sandbox.id)
+            )
+        except Exception:
+            logger.exception(
+                "env_hub_aborted_launch_sandbox_cleanup_failed",
+                job_id=str(job.id),
+                provider_ref=str(sandbox.id),
+            )
+        _settle_unregistered_sandbox_slot(
+            gateway_mod,
+            job,
+            slot_id=slot_id,
+            slot_state=slot_state,
+            provider_ref=str(sandbox.id),
+            ttl_seconds=ttl_seconds,
+            gone=gone,
+            release_reason="launch_aborted",
+        )
+        gateway._raise_for_aborted_launch(
+            job.id, supports_capacity_deferral=supports_capacity_deferral
+        )
+
+    slot_state["transitioning"] = True
+    try:
+        try:
+            activated = _activate_env_hub_slot(
+                gateway_mod,
+                job,
+                slot_id=slot_id,
+                provider_ref=str(sandbox.id),
+                ttl_seconds=ttl_seconds,
+            )
+        except Exception:
+            gone = False
+            try:
+                gone = gateway_mod.delete_provider_sandbox_confirm_gone(
+                    gateway.client, str(sandbox.id)
+                )
+            except Exception:
+                logger.exception(
+                    "env_hub_activate_slot_sandbox_cleanup_failed",
+                    job_id=str(job.id),
+                    provider_ref=str(sandbox.id),
+                )
+            if gone:
+                slot_state["live_sandbox_unconfirmed"] = False
+                try:
+                    gateway_mod.release_slot(
+                        slot_id,
+                        reason="activate_slot_failed",
+                        allow_active=False,
+                    )
+                except Exception:
+                    logger.exception(
+                        "env_hub_activate_slot_release_failed",
+                        job_id=str(job.id),
+                        slot_id=slot_id,
+                    )
+            slot_state["handled"] = True
+            raise
+        slot_state["live_sandbox_unconfirmed"] = False
+        slot_state["handled"] = True
+    finally:
+        slot_state["transitioning"] = False
+
+    if not activated:
+        _delete_unverified_sandbox(
+            gateway,
+            gateway_mod,
+            job.id,
+            str(sandbox.id),
+            "env_hub_superseded_sandbox_cleanup_failed",
+        )
+        gateway._raise_for_aborted_launch(
+            job.id, supports_capacity_deferral=supports_capacity_deferral
+        )
+
+    if effective_abort.is_set():
+        try:
+            if gateway_mod.delete_provider_sandbox_confirm_gone(
+                gateway.client, str(sandbox.id)
+            ):
+                gateway_mod.release_slot_by_provider_ref(
+                    str(sandbox.id), reason="launch_aborted"
+                )
+        except Exception:
+            logger.exception(
+                "env_hub_post_activate_aborted_cleanup_failed",
+                job_id=str(job.id),
+                provider_ref=str(sandbox.id),
+            )
+        gateway._raise_for_aborted_launch(
+            job.id, supports_capacity_deferral=supports_capacity_deferral
+        )
+
+    try:
+        live_capability = gateway_mod.register_attempt(
+            job.id,
+            endpoint_base_url=endpoint_base_url,
+            provider_ref=str(sandbox.id),
+            snapshot_name=selected_snapshot,
+            snapshot_digest=registered_snapshot_digest,
+            resume_launched=True,
+            attempt_id=pending_attempt_id,
+            initial_state=HostedHarnessAttempt.State.PROVISIONING,
+            expected_cycle=cycle,
+        )
+    except gateway_mod.LaunchStopped:
+        refreshed = HostedHarnessJob._base_manager.filter(id=job.id).first()
+        if (
+            refreshed is not None
+            and not refreshed.deleted
+            and refreshed.state not in gateway_mod._ENDED_JOB_STATES
+        ):
+            from simulate.services.hosted_harness import _register_attempt
+
+            stopped_cap = _register_attempt(
+                job.id,
+                endpoint_base_url=endpoint_base_url,
+                provider_ref=str(sandbox.id),
+                snapshot_name=selected_snapshot,
+                snapshot_digest=registered_snapshot_digest,
+                attempt_id=pending_attempt_id,
+            )
+            stopped_attempt = gateway._end_stopped_launch(
+                stopped_cap.attempt,
+                sandbox,
+                ephemeral_key_id=None,
+            )
+            return None, None, stopped_attempt, True
+        deleted = gateway._delete_stopped_sandbox_ref(pending_attempt_id, sandbox)
+        if not deleted:
+            deleted = gateway._delete_stopped_sandbox_ref(pending_attempt_id, sandbox)
+        if deleted:
+            gateway_mod.release_slot_by_provider_ref(
+                str(sandbox.id), reason="canceled"
+            )
+        else:
+            ref = str(sandbox.id)
+            try:
+                gateway_mod.stop_detached_sandbox(pending_attempt_id, ref)
+            except Exception:  # noqa: BLE001
+                logger.exception(
+                    "env_hub_stopped_launch_cleanup_failed",
+                    job_id=str(job.id),
+                    provider_ref=ref,
+                )
+        raise
+    except gateway_mod.NothingToLaunch as settled:
+        try:
+            if gateway.client.delete(sandbox, timeout=120, wait=True):
+                gateway_mod.release_slot_by_provider_ref(
+                    str(sandbox.id), reason="superseded"
+                )
+        except gateway_mod.SandboxNotFoundError:
+            gateway_mod.release_slot_by_provider_ref(
+                str(sandbox.id), reason="superseded"
+            )
+        except Exception:
+            logger.exception(
+                "env_hub_unneeded_sandbox_cleanup_failed",
+                job_id=str(job.id),
+                provider_ref=str(sandbox.id),
+            )
+        if settled.attempt is None:
+            raise
+        return None, None, settled.attempt, True
+
+    return live_capability, sandbox, None, True
+
+
+def launch_env_hub_job(
+    gateway: Any,
+    job: HostedHarnessJob,
+    *,
+    endpoint_base_url: str,
+    cycle: int,
+    source_archive: bytes,
+    slot_id: str | None = None,
+    supports_capacity_deferral: bool = False,
+    slot_state: dict[str, Any] | None = None,
+    abort_event: threading.Event | None = None,
+    cancel_event: threading.Event | None = None,
+) -> tuple[HostedHarnessAttempt, bool]:
+    """Launch an Environment Hub certification job in an isolated, secret-free sandbox."""
+    from simulate.services import hosted_harness_gateway as gateway_mod
+    from simulate.services.harness_capacity import configured_capacity
+    from simulate.services.harness_usage import record_sandbox_runtime
+
+    if slot_state is None:
+        slot_state = {
+            "slot_id": slot_id,
+            "handled": False,
+            "transitioning": False,
+            "live_sandbox_unconfirmed": False,
+        }
+    else:
+        slot_state.setdefault("slot_id", slot_id)
+        slot_state.setdefault("handled", False)
+        slot_state.setdefault("transitioning", False)
+        slot_state.setdefault("live_sandbox_unconfirmed", False)
+    effective_abort = abort_event if abort_event is not None else threading.Event()
+
+    env_hub_job = env_hub_launch_for(job)
+    if env_hub_job is None:
+        raise HostedHarnessError(
+            CertificationErrorCode.PRIVATE_PUBLISH_DISABLED.value,
+            "Environment Hub private publishing is disabled.",
+            status_code=404,
+        )
+
+    payload = dict(job.payload)
+    try:
+        capacity = configured_capacity(gateway_mod.scope_dispatch_to_rerun(payload))
+    except ValueError as exc:
+        raise HostedHarnessError(
+            "sandbox_capacity_unavailable",
+            str(exc),
+            status_code=503,
+        ) from exc
+
+    selected_snapshot = capacity.snapshot_name or gateway.client.runtime_name
+    registered_snapshot_digest = (
+        capacity.snapshot_digest or gateway.client.runtime_digest
+    )
+    if gateway.client.name != "daytona" and (
+        (
+            capacity.snapshot_name
+            and capacity.snapshot_name != gateway.client.runtime_name
+        )
+        or (
+            capacity.snapshot_digest
+            and capacity.snapshot_digest != gateway.client.runtime_digest
+        )
+    ):
+        raise HostedHarnessError(
+            "sandbox_capacity_unavailable",
+            "configured resource profile does not match the selected sandbox runtime",
+            status_code=503,
+        )
+
+    allowed_domains = gateway_mod._validate_resolved_egress_domains(
+        gateway_mod._normalize_egress_domains(
+            env_hub_egress_domains(job, endpoint_base_url=endpoint_base_url)
+        ),
+        max_domains=gateway.client.max_egress_domains,
+    )
+    prepared_dispatch = gateway_mod.prepare_dispatch_payload(
+        payload,
+        {},
+        simulator_secrets={},
+        browser_provider_secrets={},
+        job=job,
+    )
+    dispatch_payload = gateway_mod.scope_dispatch_to_rerun(prepared_dispatch)
+
+    try:
+        prepared_job, admitted_parallelism, stale_ids = (
+            gateway_mod.prepare_launch_before_sandbox(
+                job.id,
+                snapshot_digest=registered_snapshot_digest,
+                expected_cycle=cycle,
+            )
+        )
+    except gateway_mod.NothingToLaunch as settled:
+        if settled.attempt is None:
+            raise
+        gateway._recover_follow_up(settled.attempt, endpoint_base_url)
+        return settled.attempt, False
+
+    job = prepared_job
+    gateway._delete_superseded_attempts_by_ids(stale_ids)
+
+    dispatch_payload = gateway_mod.scope_dispatch_to_registered(dispatch_payload, job)
+    pending_attempt_id = uuid.uuid4()
+    if features := gateway_mod.alk_features(job):
+        dispatch_payload["metadata"] = {
+            **dispatch_payload["metadata"],
+            "alk_features": features,
+        }
+    dispatch_runtime = dict(dispatch_payload["runtime"])
+    dispatch_runtime["parallelism"] = admitted_parallelism
+    dispatch_runtime["cpu_units"] = capacity.cpu_units
+    dispatch_runtime["memory_mb"] = capacity.memory_mb
+    if "disk_gb" in dispatch_runtime:
+        dispatch_runtime["disk_gb"] = capacity.disk_gb
+    dispatch_payload["runtime"] = dispatch_runtime
+    dispatch_payload["security"] = {
+        **dict(dispatch_payload.get("security") or {}),
+        "allowed_egress_domains": sorted(allowed_domains),
+    }
+    dispatch_payload = gateway_mod._with_egress_allowed_hosts(
+        dispatch_payload,
+        allowed_domains,
+    )
+
+    ttl_seconds = env_hub_certify_ttl_seconds()
+    launch_spec = gateway_mod.SandboxLaunchSpec(
+        cpu_units=capacity.cpu_units,
+        memory_mb=capacity.memory_mb,
+        disk_gb=capacity.disk_gb,
+        ttl_seconds=ttl_seconds,
+        os_user=getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control"),
+        labels={
+            "futureagi.job": str(job.id),
+            "futureagi.attempt": str(pending_attempt_id),
+        },
+        allowed_domains=tuple(sorted(allowed_domains)),
+        allowed_cidrs=(),
+        unrestricted_egress=False,
+        runtime_name=selected_snapshot,
+        bounded_lease=True,
+    )
+
+    capability, sandbox, early_attempt, early_handled = (
+        _create_and_register_env_hub_sandbox(
+            gateway,
+            gateway_mod,
+            job,
+            endpoint_base_url=endpoint_base_url,
+            cycle=cycle,
+            selected_snapshot=selected_snapshot,
+            registered_snapshot_digest=registered_snapshot_digest,
+            pending_attempt_id=pending_attempt_id,
+            launch_spec=launch_spec,
+            ttl_seconds=ttl_seconds,
+            slot_id=slot_id,
+            supports_capacity_deferral=supports_capacity_deferral,
+            slot_state=slot_state,
+            effective_abort=effective_abort,
+            cancel_event=cancel_event,
+        )
+    )
+    if early_attempt is not None:
+        return early_attempt, early_handled
+
+    attempt = capability.attempt
+    gateway_mod.cache_attempt_redaction_values(
+        attempt.id, gateway_mod.redaction_values({}, {}, {})
+    )
+
+    try:
+        record_sandbox_runtime(
+            attempt,
+            started=True,
+            vcpus=capacity.cpu_units,
+            ram_gib=Decimal(capacity.memory_mb) / Decimal(1024),
+            ttl_seconds=ttl_seconds,
+        )
+        sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
+        sandbox.fs.upload_file(
+            json.dumps(
+                dispatch_payload, sort_keys=True, separators=(",", ":")
+            ).encode(),
+            "/work/job.json",
+        )
+        for path, body in env_hub_job.uploads:
+            sandbox.fs.upload_file(body, path)
+        sandbox.fs.upload_file(b"{}", "/run/futureagi/secrets.json")
+        sandbox.fs.upload_file(b"{}", gateway_mod._SIMULATOR_SECRETS_PATH)
+
+        rearm_ttl = (
+            gateway_mod.effective_e2b_lease_ttl(ttl_seconds)
+            if getattr(gateway.client, "name", None) == "e2b"
+            else ttl_seconds
+        )
+        gateway.client.renew_ttl(sandbox, rearm_ttl)
+        gateway_mod.renew_slot_lease(str(sandbox.id), ttl_seconds)
+        activated_capability = gateway_mod.activate_attempt_capability(capability)
+        sandbox.fs.upload_file(
+            json.dumps(
+                activated_capability.document, sort_keys=True, separators=(",", ":")
+            ).encode(),
+            "/run/futureagi/capabilities.json",
+        )
+        overlay = gateway_mod._alk_source_overlay()
+        if overlay is not None:
+            sandbox.fs.upload_file(overlay, "/work/alk-src.tar.gz")
+
+        prepare_parts: list[str] = []
+        if overlay is not None:
+            prepare_parts.append(
+                "mkdir -p /work/alk-src && tar -xzf /work/alk-src.tar.gz -C /work/alk-src && "
+                "rm /work/alk-src.tar.gz"
+            )
+        if env_hub_job.prepare_command:
+            prepare_parts.append(env_hub_job.prepare_command)
+        prepare_parts.append(
+            "tar -xzf /work/source.tar.gz -C /work && "
+            "rm /work/source.tar.gz && "
+            "chown -R svc-control:svc-control /work/source && "
+            "chmod -R a-w /work/source && "
+            "chmod 0600 /work/job.json /run/futureagi/secrets.json "
+            f"/run/futureagi/capabilities.json {gateway_mod._SIMULATOR_SECRETS_PATH}"
+        )
+        prepared = sandbox.process.exec(" && ".join(prepare_parts), timeout=120)
+        if prepared.exit_code:
+            raise HostedHarnessError(
+                "sandbox_upload_prepare_failed",
+                str(prepared.result or "")[-500:],
+                status_code=502,
+                retryable=True,
+            )
+
+        sandbox.process.create_session(gateway_mod._ENTRYPOINT_SESSION)
+        certify_env: dict[str, str] = {
+            "PATH": gateway_mod._CHAT_RUNTIME_PATH,
+            HANDLER_ISOLATION_ENV_NAME: HANDLER_ISOLATION_NAMESPACE,
+            PROCESS_ISOLATION_ENV_NAME: PROCESS_ISOLATION_REQUIRED,
+        }
+        if overlay is not None:
+            certify_env["PYTHONPATH"] = "/work/alk-src"
+        step = gateway_mod.SandboxCommandStep(
+            env_hub_job.command,
+            harness=True,
+            env=(
+                (HANDLER_ISOLATION_ENV_NAME, HANDLER_ISOLATION_NAMESPACE),
+                (PROCESS_ISOLATION_ENV_NAME, PROCESS_ISOLATION_REQUIRED),
+            ),
+        )
+        request = gateway_mod.SandboxCommandRequest(
+            command=step.command,
+            env=certify_env,
+            run_async=True,
+            suppress_input_echo=True,
+            steps=(step,),
+            require_isolation=True,
+            recovery_token=attempt.id,
+        )
+        sandbox.fs.upload_file(b"pending", gateway_mod._ENTRYPOINT_COMMAND_ID_FILE)
+        gateway_mod._raise_if_cancelled(cancel_event)
+        if not gateway_mod.claim_dispatch(
+            attempt,
+            expected_cycle=cycle,
+            follow_up=None,
+            endpoint_base_url=endpoint_base_url,
+        ):
+            attempt.refresh_from_db()
+            return attempt, True
+        try:
+            command = sandbox.process.execute_session_command(
+                gateway_mod._ENTRYPOINT_SESSION, request
+            )
+        except gateway_mod.SandboxIsolationUnavailable as exc:
+            if HostedHarnessAttempt.no_workspace_objects.filter(
+                pk=attempt.pk,
+                state=HostedHarnessAttempt.State.RUNNING,
+                cleanup_verified_at__isnull=True,
+            ).update(
+                state=HostedHarnessAttempt.State.PROVISIONING,
+                updated_at=timezone.now(),
+            ):
+                attempt.state = HostedHarnessAttempt.State.PROVISIONING
+            raise HostedHarnessError(
+                SANDBOX_ISOLATION_UNAVAILABLE,
+                "Sandbox isolation is unavailable on this runtime.",
+                retryable=False,
+            ) from exc
+        except Exception as exc:
+            if not gateway_mod._submission_rejected(exc):
+                logger.warning(
+                    "env_hub_dispatch_unacknowledged", attempt_id=str(attempt.id)
+                )
+                command = None
+            elif HostedHarnessAttempt.no_workspace_objects.filter(
+                pk=attempt.pk,
+                state=HostedHarnessAttempt.State.RUNNING,
+                cleanup_verified_at__isnull=True,
+            ).update(
+                state=HostedHarnessAttempt.State.PROVISIONING,
+                updated_at=timezone.now(),
+            ):
+                attempt.state = HostedHarnessAttempt.State.PROVISIONING
+                raise
+            else:
+                attempt.refresh_from_db()
+                return attempt, True
+        if command is not None:
+            try:
+                sandbox.fs.upload_file(
+                    str(command.cmd_id).encode(),
+                    gateway_mod._ENTRYPOINT_COMMAND_ID_FILE,
+                )
+                gateway_mod._store_entrypoint_command_id(attempt, str(command.cmd_id))
+            except (
+                gateway_mod.SandboxProviderError,
+                OSError,
+                gateway_mod.HTTPError,
+                gateway_mod.TransportError,
+            ):
+                logger.warning(
+                    "env_hub_dispatch_ack_not_saved", attempt_id=str(attempt.id)
+                )
+        if not gateway_mod._claim_stands_after_submission(attempt, hold=False):
+            logger.warning(
+                "env_hub_launch_attempt_replaced",
+                job_id=str(job.id),
+                attempt_id=str(attempt.id),
+                state=str(attempt.state),
+            )
+            return attempt, True
+        return attempt, True
+    except gateway_mod.LaunchStopped:
+        return (
+            gateway._end_stopped_launch(attempt, sandbox, ephemeral_key_id=None),
+            True,
+        )
+    except gateway_mod._LaunchCancelled:
+        deleted = False
+        if sandbox is not None:
+            try:
+                gateway.client.delete(sandbox, timeout=120, wait=True)
+                deleted = True
+            except gateway_mod.SandboxNotFoundError:
+                deleted = True
+            except Exception:  # noqa: BLE001
+                logger.warning(
+                    "env_hub_cancelled_launch_sandbox_delete_failed",
+                    attempt_id=str(attempt.id),
+                    exc_info=True,
+                )
+        if deleted:
+            now = timezone.now()
+            HostedHarnessAttempt.no_workspace_objects.filter(
+                id=attempt.id, cleanup_verified_at__isnull=True
+            ).update(cleanup_verified_at=now, updated_at=now)
+            attempt.cleanup_verified_at = now
+            if sandbox is not None:
+                gateway_mod.release_slot_by_provider_ref(
+                    str(sandbox.id), reason="launch_cancelled"
+                )
+        gateway_mod.forget_attempt_redaction_values(attempt.id)
+        raise
+    except Exception as exc:
+        return gateway._record_launch_failure(attempt, exc, sandbox=sandbox), True
+
+
+def finish_env_hub_job(
+    gateway: Any,
+    attempt: HostedHarnessAttempt,
+    *,
+    exit_code: int,
+) -> HostedHarnessJob:
+    """Settle an Environment Hub certification job from `/work/result`."""
+    from simulate.services import hosted_harness_gateway as gateway_mod
+
+    sandbox = gateway.client.get(
+        str(attempt.provider_ref),
+        request_timeout=gateway_mod._PROVIDER_POLL_TIMEOUT_SECONDS,
+    )
+    packed = sandbox.process.exec(
+        f"mkdir -p {ENV_HUB_RESULT_DIR} && "
+        f"tar -czf /tmp/env-hub-result.tar.gz -C {ENV_HUB_RESULT_DIR} . && "
+        '{ test "$(stat -c %s /tmp/env-hub-result.tar.gz)" '
+        f"-le {ENV_HUB_RESULT_MAX_BYTES} || (exit {gateway_mod._ADAPTATION_TOO_LARGE_EXIT}); }}",
+        timeout=180,
+    )
+    if packed.exit_code and packed.exit_code != gateway_mod._ADAPTATION_TOO_LARGE_EXIT:
+        raise HostedHarnessError(
+            "env_hub_result_pack_failed",
+            str(packed.result or "")[-500:],
+            status_code=502,
+            retryable=True,
+        )
+    with tempfile.TemporaryDirectory() as directory:
+        output: Path | None = None
+        if not packed.exit_code:
+            body = gateway_mod._read_packed_archive(
+                attempt,
+                sandbox,
+                "/tmp/env-hub-result.tar.gz",
+                ENV_HUB_RESULT_MAX_BYTES,
+            )
+            if body is not None and gateway_mod._extract_adaptation(
+                body, directory, max_bytes=ENV_HUB_RESULT_MAX_BYTES
+            ):
+                output = Path(directory)
+        job = complete_env_hub_job(attempt.job, output, exit_code=exit_code)
+    return gateway._end_adaptation(attempt, job)
+
+
 __all__ = [
     "CERTIFICATE_FILENAMES",
     "DEFAULT_CERTIFY_TTL_SECONDS",
@@ -2182,6 +3056,8 @@ __all__ = [
     "env_hub_job_result_of",
     "env_hub_job_settled",
     "env_hub_launch_for",
+    "finish_env_hub_job",
+    "launch_env_hub_job",
     "private_publish_enabled",
     "reconcile_env_hub_job_failure",
     "start_certification_job",
