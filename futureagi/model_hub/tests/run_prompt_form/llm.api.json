@@ -1,0 +1,128 @@
+{
+  "model_type": "llm",
+  "row": {
+    "model_name": "gpt-4o",
+    "providers": "openai",
+    "is_available": true,
+    "logo_url": null,
+    "best_for": [
+      "coding"
+    ],
+    "use_case": null,
+    "cutoff": null,
+    "rate_limits": {
+      "requests_per_minute": 10
+    },
+    "latency": 90,
+    "pricing": {
+      "input_per_1M_tokens": 2.5,
+      "output_per_1M_tokens": 10.0
+    },
+    "type": "chat"
+  },
+  "model_params": {
+    "sliders": [
+      {
+        "label": "temperature",
+        "min": 0.0,
+        "max": 2.0,
+        "step": 0.1,
+        "default": null
+      },
+      {
+        "label": "max_tokens",
+        "min": 1,
+        "max": 65536,
+        "step": 1,
+        "default": null
+      },
+      {
+        "label": "top_p",
+        "min": 0.0,
+        "max": 1.0,
+        "step": 0.1,
+        "default": null
+      },
+      {
+        "label": "presence_penalty",
+        "min": -2.0,
+        "max": 2.0,
+        "step": 0.1,
+        "default": null
+      },
+      {
+        "label": "frequency_penalty",
+        "min": -2.0,
+        "max": 2.0,
+        "step": 0.1,
+        "default": null
+      }
+    ],
+    "responseFormat": [
+      {
+        "value": "json"
+      },
+      {
+        "value": "text"
+      }
+    ]
+  },
+  "saved": {
+    "dataset_id": "dataset-1",
+    "name": "Answer 2",
+    "model": "gpt-4o",
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "text": "Reply to {{Question}}",
+            "type": "text"
+          }
+        ]
+      }
+    ],
+    "temperature": null,
+    "frequency_penalty": null,
+    "presence_penalty": null,
+    "max_tokens": null,
+    "top_p": null,
+    "response_format": "text",
+    "tool_choice": null,
+    "tools": [],
+    "output_format": "string",
+    "concurrency": 5,
+    "run_prompt_config": {
+      "type": "chat",
+      "top_p": null,
+      "cutoff": null,
+      "latency": 90,
+      "logoUrl": "/icons/settings/openai.png",
+      "pricing": {
+        "input_per_1M_tokens": 2.5,
+        "output_per_1M_tokens": 10
+      },
+      "best_for": [
+        "coding"
+      ],
+      "booleans": {},
+      "logo_url": "/icons/settings/openai.png",
+      "use_case": null,
+      "dropdowns": {},
+      "modelName": "gpt-4o",
+      "modelType": "",
+      "providers": "openai",
+      "max_tokens": null,
+      "model_name": "gpt-4o",
+      "model_type": "llm",
+      "isAvailable": true,
+      "rate_limits": {
+        "requests_per_minute": 10
+      },
+      "temperature": null,
+      "is_available": true,
+      "presence_penalty": null,
+      "frequency_penalty": null
+    }
+  }
+}

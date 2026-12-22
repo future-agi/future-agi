@@ -22,6 +22,7 @@ from typing import Any, List
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
+from temporalio.exceptions import ActivityError
 
 # Import types from separate module (no Django imports, safe for sandbox)
 with workflow.unsafe.imports_passed_through():
@@ -348,7 +349,27 @@ class AddScenarioColumnsWorkflow:
                 columns_added=len(input.columns_info),
             )
 
-        except Exception as e:
+        except Exception:
+            # The activity failed for good (a usage refusal, or its retries are
+            # used up). The view made the new columns and their cells Running and
+            # nothing else will end them, so end them now, never on an attempt
+            # that may still be retried. Best effort: the failure below is the
+            # one that matters.
+            if workflow.patched("end-unfinished-columns-v1"):
+                try:
+                    await workflow.execute_activity(
+                        "end_unfinished_columns_activity",
+                        AddScenarioColumnsInput(
+                            dataset_id=input.dataset_id,
+                            scenario_id=input.scenario_id,
+                            columns_info=input.columns_info,
+                            column_ids=input.column_ids,
+                        ),
+                        start_to_close_timeout=timedelta(minutes=2),
+                        retry_policy=RetryPolicy(maximum_attempts=3),
+                    )
+                except ActivityError:
+                    pass
             # Re-raise to mark workflow as Failed in Temporal UI
             raise
 
