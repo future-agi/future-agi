@@ -83,6 +83,58 @@ def test_create_draft_serializer_keeps_open_json_values():
     assert serializer.validated_data["metadata"] == {"tags": ["a", "b"]}
 
 
+def test_create_draft_serializer_validates_concrete_prompt_config_and_keeps_extras():
+    serializer = PromptCreateDraftRequestSerializer(
+        data={
+            "prompt_config": [
+                {
+                    "messages": [
+                        {"role": "system", "content": "Be concise.", "id": "msg-1"},
+                        {
+                            "role": "user",
+                            "content": [{"type": "text", "text": "Hi {{name}}"}],
+                        },
+                    ],
+                    "configuration": {
+                        "model": "gpt-4o-mini",
+                        "temperature": 0.2,
+                        "top_p": None,
+                        "provider_custom_flag": True,
+                    },
+                    "client_extra": "preserved",
+                }
+            ]
+        }
+    )
+
+    assert serializer.is_valid(), serializer.errors
+    entry = serializer.validated_data["prompt_config"][0]
+    assert entry["messages"][0]["id"] == "msg-1"
+    assert entry["configuration"]["model"] == "gpt-4o-mini"
+    assert entry["configuration"]["temperature"] == 0.2
+    assert entry["configuration"]["top_p"] is None
+    assert entry["configuration"]["provider_custom_flag"] is True
+    assert entry["client_extra"] == "preserved"
+
+
+@pytest.mark.parametrize(
+    "bad_entry",
+    [
+        "not-an-object",
+        {"messages": "not-a-list"},
+        {"messages": [{"role": "user", "content": 42}]},
+        {"configuration": "not-an-object"},
+        {"configuration": {"temperature": "hot"}},
+        {"configuration": {"model": 123}},
+    ],
+)
+def test_create_draft_serializer_rejects_malformed_prompt_config_entry(bad_entry):
+    serializer = PromptCreateDraftRequestSerializer(data={"prompt_config": [bad_entry]})
+
+    assert not serializer.is_valid()
+    assert "prompt_config" in serializer.errors
+
+
 @pytest.mark.django_db
 def test_create_draft_success_response_matches_declared_contract(auth_client):
     response = auth_client.post(

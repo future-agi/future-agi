@@ -8,6 +8,7 @@ from model_hub.serializers.experiments import (
     MessageItemSerializer,
     PromptConfigurationSerializer,
     PromptModelParamsSerializer,
+    _ExtraFieldsMixin,
 )
 from model_hub.serializers.prompt_template import (
     PromptHistoryExecutionSerializer,
@@ -109,9 +110,26 @@ class PromptTemplateListQuerySerializer(serializers.Serializer):
     modality = serializers.ListField(child=serializers.CharField(), required=False)
 
 
+class PromptDraftConfigEntrySerializer(_ExtraFieldsMixin, serializers.Serializer):
+    """A single prompt_config entry accepted by create_draft.
+
+    Typed ``messages`` and ``configuration`` fields are validated; any extra
+    entry-level keys are passed through unchanged via ``_ExtraFieldsMixin`` so
+    ``create_draft`` preserves them in ``prompt_config_snapshot``.
+    """
+
+    messages = MessageItemSerializer(many=True, required=False)
+    configuration = PromptRunModelConfigurationSerializer(
+        required=False, allow_null=True
+    )
+
+    class Meta:
+        swagger_schema_fields = {"additionalProperties": True}
+
+
 class PromptCreateDraftRequestSerializer(serializers.Serializer):
-    prompt_config = serializers.ListField(
-        child=JsonValueField(), required=True, allow_empty=False
+    prompt_config = PromptDraftConfigEntrySerializer(
+        many=True, required=True, allow_empty=False
     )
     name = serializers.CharField(
         required=False, allow_blank=True, allow_null=True, default=""
