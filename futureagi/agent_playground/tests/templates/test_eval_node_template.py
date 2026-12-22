@@ -8,8 +8,8 @@ from django.core.exceptions import ValidationError
 
 from agent_playground.models.choices import NodeType
 from agent_playground.models.node import Node
-from agent_playground.templates import get_all_templates
 from agent_playground.services.engine.utils.eval_node_config import config_errors
+from agent_playground.templates import get_all_templates
 from agent_playground.templates.eval_node import (
     EVAL_TEMPLATE,
     MAX_EVALUATORS,
@@ -175,9 +175,7 @@ class TestEvalTemplateUi:
             pytest.param(
                 {"evaluators": [_evaluator(pass_threshold=1.5)]}, id="threshold"
             ),
-            pytest.param(
-                {"evaluators": [_evaluator(version_number=0)]}, id="version"
-            ),
+            pytest.param({"evaluators": [_evaluator(version_number=0)]}, id="version"),
         ],
     )
     def test_form_schema_rejects_what_the_handler_rejects(self, config):

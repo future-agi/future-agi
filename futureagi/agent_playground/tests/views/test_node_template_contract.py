@@ -150,9 +150,7 @@ class TestNodeTemplateListContract:
         assert entry["form"]["ui_schema"] == {}
         assert entry["form"]["default_config"] == {}
 
-    def test_eval_presentation_and_form(
-        self, authenticated_client, eval_node_template
-    ):
+    def test_eval_presentation_and_form(self, authenticated_client, eval_node_template):
         entry = _by_name(_templates(authenticated_client))["eval"]
 
         assert entry["presentation"]["icon"] == "eval"
@@ -162,9 +160,9 @@ class TestNodeTemplateListContract:
             "evaluators": {"ui:widget": "eval-picker"}
         }
         assert entry["form"]["default_config"] == {"evaluators": []}
-        assert entry["form"]["config_schema"]["properties"]["evaluators"][
-            "maxItems"
-        ] == 10
+        assert (
+            entry["form"]["config_schema"]["properties"]["evaluators"]["maxItems"] == 10
+        )
         assert entry["ports"] == {"derives_ports": True}
 
     def test_ordered_by_palette_order_then_display_name(
