@@ -5,10 +5,11 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from agentcc.models import AgentccRequestLog
 from agentcc.models.guardrail_feedback import AgentccGuardrailFeedback
 from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.guardrail_feedback import AgentccGuardrailFeedbackSerializer
-from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
+from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg, workspace_q
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -42,15 +43,30 @@ def _latest_answers(queryset):
 class AgentccGuardrailFeedbackViewSet(
     GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
 ):
-    """Feedback on guardrail decisions. Org-scoped."""
+    """Feedback on guardrail decisions, scoped to the request log's workspace."""
 
     permission_classes = [IsAuthenticated]
     serializer_class = AgentccGuardrailFeedbackSerializer
     queryset = AgentccGuardrailFeedback.no_workspace_objects.all()
     _gm = GeneralMethods()
 
-    def get_queryset(self):
+    def _workspace_scoped_queryset(self):
         qs = super().get_queryset()
+        workspace = getattr(self.request, "workspace", None)
+        if workspace is not None:
+            qs = qs.filter(
+                workspace_q(
+                    workspace,
+                    "request_log__workspace",
+                    AgentccGuardrailFeedback,
+                )
+            )
+        elif not self._no_workspace_read_allowed(self.request):
+            return qs.none()
+        return qs
+
+    def get_queryset(self):
+        qs = self._workspace_scoped_queryset()
         # Optional filters
         check_name = self.request.query_params.get("check_name")
         if check_name:
@@ -96,18 +112,37 @@ class AgentccGuardrailFeedbackViewSet(
             if org is None:
                 return self._gm.bad_request("Organization context is required")
 
-            # Validate request_log belongs to same org
+            # Validate request_log belongs to same org and workspace
             request_log = serializer.validated_data.get("request_log")
             if request_log and request_log.organization_id != org.id:
                 return self._gm.bad_request(
                     "Request log does not belong to your organization"
                 )
+            workspace = getattr(request, "workspace", None)
+            if request_log is not None:
+                if workspace is not None:
+                    in_workspace = (
+                        AgentccRequestLog.no_workspace_objects.filter(
+                            pk=request_log.pk,
+                            organization_id=org.id,
+                            deleted=False,
+                        )
+                        .filter(workspace_q(workspace, "workspace", AgentccRequestLog))
+                        .exists()
+                    )
+                    if not in_workspace:
+                        return self._gm.bad_request(
+                            "Request log does not belong to your workspace"
+                        )
+                elif not self._no_workspace_read_allowed(request):
+                    return self._gm.bad_request(
+                        "Request log does not belong to your workspace"
+                    )
 
             # One answer per (request log, check, reviewer): a second answer
             # from the same reviewer replaces the first.
             existing = (
-                super()
-                .get_queryset()
+                self._workspace_scoped_queryset()
                 .filter(
                     request_log=request_log,
                     check_name=serializer.validated_data.get("check_name"),
@@ -191,8 +226,8 @@ class AgentccGuardrailFeedbackViewSet(
         return self.update(request, *args, **kwargs)
 
     def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
         try:
-            instance = self.get_object()
             denied = self._check_reviewer_owner(instance, request.user, "delete")
             if denied is not None:
                 return denied
