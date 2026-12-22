@@ -1031,12 +1031,14 @@ def build_numeric_filter_predicate(
 
 
 def thumbs_vote_sql_expr(col: str = "s.value") -> str:
-    """Normalize wrapped {'value': 'up'/'down'}, bare 'up'/'down', or JSON Bool."""
+    """Normalize a wrapped {'value': vote} or bare vote: 'up'/'down' or JSON Bool."""
+    # Booleans first: JSONExtractString reads a JSON Bool as 'true'/'false'.
     return (
         f"multiIf("
+        f"JSONType({col}, 'value') = 'Bool', if(JSONExtractBool({col}, 'value'), 'up', 'down'), "
+        f"JSONType({col}) = 'Bool', if(JSONExtractBool({col}), 'up', 'down'), "
         f"JSONExtractString({col}, 'value') != '', JSONExtractString({col}, 'value'), "
         f"JSONExtractString({col}) != '', JSONExtractString({col}), "
-        f"JSONType({col}) = 'Bool', if(JSONExtractBool({col}), 'up', 'down'), "
         f"'')"
     )
 
@@ -1199,7 +1201,7 @@ def build_annotation_value_predicate(
                 else None
             )
             if thumb is not None:
-                condition = f"({condition} OR JSONExtractString(s.value, 'value') = {parameter(thumb)})"
+                condition = f"({condition} OR {thumbs_vote_sql_expr('s.value')} = {parameter(thumb)})"
             conditions.append(condition)
         combined = "(" + " OR ".join(conditions) + ")"
         return f"NOT {combined}" if negative else combined

@@ -90,6 +90,9 @@ describe("BudgetsConfigTab (one state with the Budgets page)", () => {
       screen.getByText(/set from Budgets > Set budget/i),
     ).toBeInTheDocument();
     expect(
+      screen.getByRole("link", { name: /open budgets page/i }),
+    ).toHaveAttribute("href", "/dashboard/gateway/budgets");
+    expect(
       screen.queryByRole("checkbox", { name: /Hard limit \(block requests/i }),
     ).not.toBeInTheDocument();
   });

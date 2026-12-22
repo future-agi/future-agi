@@ -11,7 +11,7 @@ from drf_yasg.utils import swagger_auto_schema
 from pydantic import ValidationError as PydanticValidationError
 from rest_framework import serializers, status
 from rest_framework.decorators import action
-from rest_framework.exceptions import APIException, NotFound
+from rest_framework.exceptions import APIException, NotFound, PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -19,6 +19,7 @@ from rest_framework.viewsets import ModelViewSet
 
 from accounts.authentication import viewer_denied
 from common.utils.page_limits import enforce_page_size
+from model_hub.utils.workspace_scope import request_organization
 from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
 from simulate.serializers.agent_definition import AgentDefinitionSerializer
 from simulate.serializers.harness_job import CONNECTOR_ALIASES
@@ -472,9 +473,7 @@ class AgentDefinitionView(APIView):
         """
         try:
             enforce_page_size(request.query_params.get("limit"))
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return self._gm.not_found("Organization not found for the user.")
@@ -569,8 +568,11 @@ class AgentDefinitionView(APIView):
         try:
             agent_ids = request.validated_data["agent_ids"]
 
+            organization = request_organization(request)
+            if not organization:
+                return self._gm.not_found("Organization not found for the user.")
             updated_agents, updated_versions, skipped = delete_agents(
-                getattr(request, "organization", None) or request.user.organization,
+                organization,
                 agent_ids,
             )
 
@@ -622,9 +624,9 @@ class CreateAgentDefinitionView(APIView):
         """
         try:
             validated = request.validated_data
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = request_organization(request)
+            if not organization:
+                return self._gm.not_found("Organization not found for the user.")
             workspace = getattr(request, "workspace", None) or getattr(
                 request.user, "workspace", None
             )
@@ -916,6 +918,9 @@ class AgentDefinitionDetailView(APIView):
         """
         try:
             workspace = request_workspace(request)
+            organization = request_organization(request)
+            if not organization:
+                return self._gm.not_found("Organization not found for the user.")
             agent = (
                 limit_without_workspace(AgentDefinition.objects.all(), request)
                 .select_related(
@@ -925,8 +930,7 @@ class AgentDefinitionDetailView(APIView):
                 )
                 .get(
                     id=agent_id,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=organization,
                     deleted=False,
                 )
             )
@@ -1029,11 +1033,13 @@ class AgentRunsView(APIView):
         reject_unknown_fields=True,
     )
     def get(self, request, agent_id, *args, **kwargs):
+        organization = request_organization(request)
+        if not organization:
+            return self._gm.not_found("Agent definition not found")
         agents = limit_without_workspace(AgentDefinition.objects.all(), request)
         agent = agents.filter(
             id=agent_id,
-            organization=getattr(request, "organization", None)
-            or request.user.organization,
+            organization=organization,
             deleted=False,
         ).first()
         if agent is None:
@@ -1074,9 +1080,11 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         return super().create(request, *args, **kwargs)
 
     def perform_create(self, serializer):
+        organization = request_organization(self.request)
+        if not organization:
+            raise PermissionDenied("Organization context is required.")
         serializer.save(
-            organization=getattr(self.request, "organization", None)
-            or self.request.user.organization,
+            organization=organization,
             workspace=getattr(self.request, "workspace", None)
             or getattr(self.request.user, "workspace", None),
         )
@@ -1159,10 +1167,13 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             prompt = ""
             name = ""
 
+            organization = request_organization(request)
+            if not organization:
+                return self._gm.not_found("Organization not found for the user.")
+
             if is_masked(api_key):
                 api_key = resolve_stored_api_key(
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=organization,
                     workspace=getattr(request, "workspace", None),
                     agent_id=validated.get("agent_id"),
                     provider=provider,
@@ -1175,12 +1186,9 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             if provider == ProviderChoices.VAPI:
                 from tfc.ee_gating import EEFeature, check_ee_feature
 
-                org = (
-                    getattr(request, "organization", None) or request.user.organization
-                )
                 check_ee_feature(
                     EEFeature.VOICE_SIM,
-                    org_id=str(org.id) if org else None,
+                    org_id=str(organization.id),
                 )
                 vapi_service = VapiService(api_key=api_key)
                 assistant_json = vapi_service.get_assistant(assistant_id=assistant_id)
@@ -1323,9 +1331,9 @@ class EditAgentDefinitionView(APIView):
         try:
             validated = dict(request.validated_data)
             project_selection = extract_project_selection(validated, request.data)
-            request_org = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            request_org = request_organization(request)
+            if not request_org:
+                return self._gm.not_found("Organization not found for the user.")
             with transaction.atomic():
                 if (
                     project_selection.has_any
@@ -1505,10 +1513,12 @@ class DeleteAgentDefinitionView(APIView):
         Soft delete an agent definition.
         """
         try:
+            organization = request_organization(request)
+            if not organization:
+                return self._gm.not_found("Organization not found for the user.")
             agent = AgentDefinition.objects.get(
                 id=agent_id,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=organization,
                 deleted=False,
             )
 

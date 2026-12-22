@@ -156,7 +156,6 @@ type Handlers struct {
 
 	// Phase 12A: Advanced routing components.
 	complexityAnalyzer   *routing.ComplexityAnalyzer
-	raceExecutor         *routing.RaceExecutor
 	providerLockResolver *routing.ProviderLockResolver
 	accessGroupChecker   *routing.AccessGroupChecker
 	routingStrategy      string // "fastest", "adaptive", etc.
@@ -320,15 +319,8 @@ func (h *Handlers) resolveProviderWithOrgFallback(ctx context.Context, rc *model
 		return nil, "", err
 	}
 
-	// A call the org's own key serves is the org's own call (byok), even when
-	// it was resolved through the Future AGI provider's id, as chat's route
-	// is (resolveRoute): it is never billed to Future AGI credits.
 	if shouldApplyOrgProviderOverride(rc) {
-		resolved := provider
-		provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
-		if provider != resolved {
-			rc.Metadata["billing_mode"] = billingBYOK
-		}
+		provider = h.overrideWithOrgKey(rc, orgID, orgCfg, provider)
 	}
 	return provider, upstreamModel, nil
 }
@@ -727,14 +719,26 @@ func (h *Handlers) applyOrgProviderOverride(orgID string, orgCfg *tenant.OrgConf
 	return orgProvider
 }
 
+// overrideWithOrgKey is applyOrgProviderOverride for the provider rc was
+// routed to. A call the org's own key serves is the org's own call (byok),
+// even when it was resolved through the Future AGI provider's id, as chat's
+// route is (resolveRoute): it is never billed to Future AGI credits.
+func (h *Handlers) overrideWithOrgKey(rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, provider providers.Provider) providers.Provider {
+	own := h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
+	if own != provider {
+		rc.Metadata["billing_mode"] = billingBYOK
+	}
+	return own
+}
+
 // resolveOrgProvider finds the org's own provider for model (orgRouteFor)
 // for a handler that does not apply the org's model_map: a model_map alias
 // whose provider would be sent another model name is not taken here, so it
 // resolves as before the map was read. It returns the provider, its ID and
 // the model to send it (the id the org registered, in the form its adapter
-// needs: orgModelFor), which the caller puts on its request, and records the
-// id the org registered on rc when it differs from model
-// (metaOrgUpstreamModel).
+// needs: orgModelFor), which the caller puts on its request, and records on rc
+// that the call is the org's own (byok) and the id the org registered when it
+// differs from model (metaOrgUpstreamModel).
 func (h *Handlers) resolveOrgProvider(rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string, string) {
 	p, providerID, upstream, host, _ := h.orgRouteFor(orgID, orgCfg, model)
 	if p == nil {
@@ -743,6 +747,7 @@ func (h *Handlers) resolveOrgProvider(rc *models.RequestContext, orgID string, o
 	if host == "" && upstream != model {
 		return nil, "", ""
 	}
+	rc.Metadata["billing_mode"] = billingBYOK
 	noteOrgUpstreamModel(rc, model, host)
 	return p, providerID, upstream
 }
@@ -1374,25 +1379,33 @@ func (h *Handlers) servingProvider(rc *models.RequestContext) (providers.Provide
 // resolveTimeout holds it at server.max_request_timeout; an async job runs to
 // it (AsyncMiddleware).
 func (h *Handlers) requestTimeout(rc *models.RequestContext, r *http.Request) time.Duration {
-	if d, ok := middleware.RequestTimeoutHeader(r); ok {
-		return d
+	own, ok := h.orgModelTimeout(rc, r)
+	if !ok {
+		own = h.nodeModelTimeout(rc.Model)
 	}
-	if d, ok := h.orgModelTimeout(rc, r); ok {
-		return d
-	}
-	return h.nodeModelTimeout(rc.Model)
+	return headerTimeoutOr(r, own)
 }
 
 // requestTimeoutFor is requestTimeout under orgCfg, the org config the
 // request is routed by: the effective one on chat.
 func (h *Handlers) requestTimeoutFor(rc *models.RequestContext, r *http.Request, orgCfg *tenant.OrgConfig) time.Duration {
-	if d, ok := middleware.RequestTimeoutHeader(r); ok {
+	own, ok := orgModelTimeoutFor(orgCfg, rc.Model)
+	if !ok {
+		own = h.nodeModelTimeout(rc.Model)
+	}
+	return headerTimeoutOr(r, own)
+}
+
+// headerTimeoutOr is the request's timeout header, else own, the gateway's
+// timeout for the request. It records own on the request either way, so a call
+// the header ends can be told from one the gateway would have ended by then
+// (models.EndedByCaller).
+func headerTimeoutOr(r *http.Request, own time.Duration) time.Duration {
+	models.SetGatewayTimeout(r.Context(), own)
+	if d, asked := middleware.RequestTimeoutHeader(r); asked {
 		return d
 	}
-	if d, ok := orgModelTimeoutFor(orgCfg, rc.Model); ok {
-		return d
-	}
-	return h.nodeModelTimeout(rc.Model)
+	return own
 }
 
 // resolveTimeout returns the effective timeout for a request under the
@@ -1436,7 +1449,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
 	if err != nil {
 		setFailedChargeEvidenceHeaders(w, rc)
-		models.WriteError(w, models.ErrBadRequest("read_error", "Failed to read request body"))
+		models.WriteError(w, bodyReadRefusal(err, "read_error", "Failed to read request body"))
 		return
 	}
 	if int64(len(body)) > h.maxBodySize {
@@ -1873,12 +1886,24 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 			(errors.As(primaryErr, &primaryAPIErr) && primaryAPIErr.Status == http.StatusNotFound && requestFallbackErr(rc, orgCfg, primaryErr))
 		if rc.Request != nil && allowOrgFallback {
 			orgID := rc.Metadata["org_id"]
+			if orgErr != nil {
+				// The request was routed to the org's own provider, which could
+				// not be built, so it is billed on the org's own key: its
+				// fallback plan is held to that mode (MIXED-HOP-GUARD-1), as
+				// every other hop is. A model no provider serves has no mode.
+				setChainMode(rc, models.CredentialBYOK)
+			}
 			refusedProviders := make(map[string]bool)
 			for _, fbModel := range h.effectiveFallbackPlan(rc, provisionalFallbackRoute(rc, model)) {
 				for ctx.Err() == nil {
 					before := saveHopRouting(rc)
 					fbP, fbProviderID, upstreamModel, routed, ok := h.resolveFallbackProviderWithExclusion(ctx, orgID, orgCfg, rc, fbModel, refusedProviders)
 					if !ok || refusedProviders[fbProviderID] {
+						before.restore(rc)
+						break
+					}
+					if reason := h.mixedBillingRefusal(rc, credentialType(rc)); reason != "" {
+						h.recordCrossModeSkip(rc, fallbackKind(rc), reason, fbProviderID, upstreamModel)
 						before.restore(rc)
 						break
 					}

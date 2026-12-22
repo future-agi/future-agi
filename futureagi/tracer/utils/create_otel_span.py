@@ -29,8 +29,6 @@ from django.db import (
 )
 from django.utils.crypto import salted_hmac
 
-from model_hub.models.prompt_label import PromptLabel
-from model_hub.models.run_prompt import PromptVersion
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import PROJECT_TYPES
 from tracer.models.trace import Trace
@@ -62,6 +60,7 @@ from tracer.utils.pii_scrubber import (
     scrub_span_attributes,
 )
 from tracer.utils.pii_settings import get_pii_settings_for_projects
+from tracer.utils.prompt_linking import resolve_prompt_version_and_label
 from tracer.utils.semantic_conventions import get_attribute
 
 logger = structlog.get_logger(__name__)
@@ -1685,42 +1684,16 @@ def _store_otel_span(
         and val.get("observation_type", None) == "llm"
     ):
         prompt_details = parsed_data["prompt_details"]
-        prompt_template_name = prompt_details.get("prompt_template_name", None)
-        prompt_template_version = prompt_details.get("prompt_template_version", None)
-        prompt_template_label = prompt_details.get("prompt_template_label", None)
-
-        if prompt_template_name and prompt_template_label:
-            filters: dict[str, Any] = {
-                "original_template__name": prompt_template_name,
-                "original_template__organization": organization_id,
-                "labels__name": prompt_template_label,
-                # Same filter() call as the name, so one live label row must match both.
-                "labels__deleted": False,
-                # A soft-deleted version or template never resolves.
-                "deleted": False,
-                "original_template__deleted": False,
-            }
-
-            if prompt_template_version:
-                filters["template_version"] = prompt_template_version
-
-            prompt_version = PromptVersion.objects.filter(**filters).first()
-
-            if prompt_version:
-                prompt_labels_ids = prompt_version.labels.through.objects.filter(
-                    promptversion_id=prompt_version
-                ).values_list("promptlabel_id", flat=True)
-                req_label = None
-                if prompt_labels_ids:
-                    req_label = PromptLabel.no_workspace_objects.filter(
-                        id__in=prompt_labels_ids,
-                        name=prompt_template_label,
-                        deleted=False,
-                    ).first()
-
-                if req_label:
-                    val["prompt_version"] = prompt_version
-                    val["prompt_label_id"] = str(req_label.id)
+        prompt_version, req_label = resolve_prompt_version_and_label(
+            organization_id,
+            prompt_template_name=prompt_details.get("prompt_template_name"),
+            prompt_template_version=prompt_details.get("prompt_template_version"),
+            prompt_template_label=prompt_details.get("prompt_template_label"),
+        )
+        if prompt_version is not None:
+            val["prompt_version"] = prompt_version
+            if req_label is not None:
+                val["prompt_label_id"] = str(req_label.id)
 
     val = sanitize_nonfinite_floats(val)
     try:

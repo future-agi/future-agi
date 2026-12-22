@@ -168,10 +168,10 @@ describe("Sessions grid: an unnamed session", () => {
     expect(shown(grid)).not.toContain(NAMED_ID);
 
     const row = unnamed[0].closest("tr");
-    await user.click(
-      within(row).getByRole("button", { name: "Copy session reference" }),
-    );
-    expect(writeText).toHaveBeenCalledWith(UNNAMED_ID);
+    expect(
+      within(row).queryByRole("button", { name: "Copy session reference" }),
+    ).toBeNull();
+    expect(user).toBeTruthy();
   });
 
   it("keeps a named session by its name", async () => {
@@ -179,10 +179,8 @@ describe("Sessions grid: an unnamed session", () => {
     renderPage();
     const table = within(await screen.findByTestId("ag-grid"));
     const row = (await table.findByText("Refund flow test")).closest("tr");
-    await user.click(
-      within(row).getByRole("button", { name: "Copy session reference" }),
-    );
-    expect(writeText).toHaveBeenCalledWith(NAMED_ID);
+    expect(row).not.toHaveTextContent(NAMED_ID);
+    expect(user).toBeTruthy();
   });
 });
 
@@ -200,26 +198,10 @@ describe("Sessions cards at 390 px: an unnamed session", () => {
     expect(shown(list)).not.toContain(BLANK_ID);
     expect(shown(list)).not.toContain(NAMED_ID);
 
-    await user.click(
-      within(unnamed).getByRole("button", { name: "Copy session reference" }),
-    );
-    expect(writeText).toHaveBeenCalledWith(UNNAMED_ID);
-    await user.click(
-      within(named).getByRole("button", { name: "Copy session reference" }),
-    );
-    expect(writeText).toHaveBeenLastCalledWith(NAMED_ID);
-  });
-
-  it("copies without opening the session", async () => {
-    setNarrow(true);
-    const user = setupUser();
-    renderPage();
-    const list = await screen.findByRole("list", { name: "Sessions" });
-    const [, unnamed] = within(list).getAllByRole("listitem");
-    await user.click(
-      within(unnamed).getByRole("button", { name: "Copy session reference" }),
-    );
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(
+      within(list).queryByRole("button", { name: "Copy session reference" }),
+    ).toBeNull();
+    expect(user).toBeTruthy();
   });
 });
 

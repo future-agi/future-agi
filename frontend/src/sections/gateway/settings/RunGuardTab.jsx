@@ -3,7 +3,6 @@ import React, { useEffect, useRef, useState } from "react";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Chip from "@mui/material/Chip";
 import MenuItem from "@mui/material/MenuItem";
 import Skeleton from "@mui/material/Skeleton";
 import Stack from "@mui/material/Stack";
@@ -19,6 +18,7 @@ import { useGatewayContext } from "../context/useGatewayContext";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { buildConfigPatch, useConfigPatch } from "../hooks/useConfigPatch";
 import { useOrgConfig } from "../providers/hooks/useOrgConfig";
+import { NamedInRefusalChip, REFUSAL_HIGHLIGHT_SX } from "./RefusalHighlight";
 import { SettingsPanel } from "./ui";
 
 // Where an Owner or Admin changes the run guard limit, as the UI path reads.
@@ -98,22 +98,9 @@ function LimitBox({ testId, highlighted, boxRef, children }) {
       data-testid={testId}
       data-highlighted={highlighted ? "true" : undefined}
       aria-current={highlighted ? "true" : undefined}
-      sx={{
-        p: 1.5,
-        ...(highlighted
-          ? { border: 2, borderColor: "primary.main", borderRadius: 1 }
-          : {}),
-      }}
+      sx={{ p: 1.5, ...(highlighted ? REFUSAL_HIGHLIGHT_SX : {}) }}
     >
-      {highlighted && (
-        <Chip
-          size="small"
-          variant="outlined"
-          color="primary"
-          label="Named in the refusal"
-          sx={{ mb: 1 }}
-        />
-      )}
+      {highlighted && <NamedInRefusalChip sx={{ mb: 1 }} />}
       {children}
     </Box>
   );
@@ -132,7 +119,7 @@ LimitBox.propTypes = {
 export default function RunGuardTab() {
   const { canEdit } = useGatewayAdmin();
   const { gatewayId } = useGatewayContext();
-  const { data: config, isLoading, error } = useOrgConfig();
+  const { data: config, isLoading, error, refetch } = useOrgConfig();
   const save = useConfigPatch({
     action: "Saving the run guard limit",
     successMessage: "Run guard limit saved",
@@ -168,8 +155,20 @@ export default function RunGuardTab() {
   if (isLoading) return <Skeleton variant="rounded" height={160} />;
   if (error) {
     return (
-      <Alert severity="error">
-        Couldn&apos;t read the run guard limit. Try again in a moment.
+      <Alert
+        severity="error"
+        action={
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            onClick={() => refetch?.()}
+          >
+            Try again
+          </Button>
+        }
+      >
+        Couldn&apos;t read the run guard limit.
       </Alert>
     );
   }
@@ -221,11 +220,11 @@ export default function RunGuardTab() {
       description={`The most tool calls one agent run may make (${RUN_GUARD_KEY}), and what the gateway does when a run reaches it.`}
       testId="run-guard-panel"
     >
-      <Typography typography="s2" color="text.secondary">
+      <Typography typography="s1" color="text.secondary">
         {current}
       </Typography>
       <Typography
-        typography="s2"
+        typography="s1"
         color="text.secondary"
         data-testid="run-guard-at-limit"
       >
@@ -258,12 +257,12 @@ export default function RunGuardTab() {
           />
         ) : (
           <>
-            <Typography typography="s2">Tool calls per run</Typography>
-            <Typography typography="s2" color="text.secondary">
+            <Typography typography="s1">Tool calls per run</Typography>
+            <Typography typography="s1" color="text.secondary">
               {stored === null ? "No limit" : stored}
             </Typography>
             {stored === 0 && (
-              <Typography typography="s2">{RUN_GUARD_ZERO}</Typography>
+              <Typography typography="s1">{RUN_GUARD_ZERO}</Typography>
             )}
           </>
         )}
@@ -290,7 +289,7 @@ export default function RunGuardTab() {
             {ON_BREACH_OPTIONS.map((option) => (
               <MenuItem key={option.value} value={option.value}>
                 <Stack>
-                  <Typography typography="s2">{option.label}</Typography>
+                  <Typography typography="s1">{option.label}</Typography>
                   <Typography typography="s3" color="text.secondary">
                     {option.hint}
                   </Typography>
@@ -300,9 +299,9 @@ export default function RunGuardTab() {
           </TextField>
         ) : (
           <>
-            <Typography typography="s2">At the limit</Typography>
+            <Typography typography="s1">At the limit</Typography>
             <Typography
-              typography="s2"
+              typography="s1"
               color="text.secondary"
               data-testid="run-guard-on-breach-value"
             >
@@ -326,7 +325,6 @@ export default function RunGuardTab() {
           {stored !== null && (
             <Button
               variant="outlined"
-              color="error"
               onClick={() => setConfirmRemove(true)}
               disabled={save.isPending}
             >
@@ -335,7 +333,7 @@ export default function RunGuardTab() {
           )}
         </Stack>
       ) : (
-        <Typography typography="s2" color="text.secondary">
+        <Typography typography="s1" color="text.secondary">
           {gatewayAdminWhere(
             "change the run guard limit",
             `in ${RUN_GUARD_PLACE}`,
@@ -350,6 +348,7 @@ export default function RunGuardTab() {
         title="Remove the run guard limit?"
         message="Agent runs will no longer be limited in how many tool calls they can make. Other envelope settings stay as they are."
         confirmLabel="Remove limit"
+        confirmColor="error"
       />
     </SettingsPanel>
   );

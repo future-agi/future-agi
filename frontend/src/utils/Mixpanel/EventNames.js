@@ -704,4 +704,9 @@ export const Events = {
   simulateBuildSourcePrepared: "simulate_build_source_prepared",
   simulateBuildPreflightCompleted: "simulate_build_preflight_completed",
   simulateBuildSubmitted: "simulate_build_submitted",
+
+  // Onboarding API key & first trace
+  onboardingStartHereClicked: "onboarding_start_here_clicked",
+  onboardingApiKeyCreated: "onboarding_api_key_created",
+  onboardingNextStepClicked: "onboarding_next_step_clicked",
 };

@@ -28,6 +28,8 @@ import { reportConfigWarnings } from "../hooks/useConfigPatch";
 import ConfigDiffView from "./ConfigDiffView";
 import ConfirmDialog from "../components/ConfirmDialog";
 import EventTime from "../components/EventTime";
+import EmptyState from "src/components/empty-state";
+import StatusBadge from "src/components/status-badge";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import { CopyButton, Glyph } from "./ui";
@@ -102,8 +104,8 @@ function VersionConfigContents({ config }) {
             bgcolor: "action.hover",
             borderRadius: 1,
             p: 2,
+            typography: "code_md",
             fontFamily: GATEWAY_MONO,
-            fontSize: "0.75rem",
             whiteSpace: "pre-wrap",
             overflowWrap: "anywhere",
             maxHeight: 400,
@@ -234,29 +236,18 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated }) => {
                 " Showing the last loaded versions; this history may be stale."}
             </Alert>
           )}
-          {isFetching && hasHistory && (
-            <Typography role="status" variant="body2" color="text.secondary">
-              Refreshing history…
-            </Typography>
-          )}
           {loading && !hasHistory ? (
-            <Stack spacing={1}>
-              <Typography role="status" variant="body2" color="text.secondary">
-                Loading history…
-              </Typography>
+            <Stack spacing={1} role="status" aria-label="Loading history">
               {[...Array(5)].map((_, i) => (
                 <Skeleton key={i} variant="rounded" height={48} />
               ))}
             </Stack>
           ) : versions.length === 0 && hasHistory && !readFailed && !loading ? (
-            <Typography
-              variant="body2"
-              color="text.secondary"
-              textAlign="center"
-              sx={{ mt: 4 }}
-            >
-              No config history yet.
-            </Typography>
+            <EmptyState
+              variant="no-results"
+              icon="solar:history-linear"
+              title="No config history yet"
+            />
           ) : (
             <List disablePadding>
               {versions.map((cfg) => (
@@ -278,16 +269,11 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated }) => {
                     alignItems="center"
                   >
                     <Stack direction="row" spacing={1} alignItems="center">
-                      <Typography sx={{ fontSize: 11, fontWeight: 500 }}>
+                      <Typography typography="s1" fontWeight={500}>
                         v{cfg.version}
                       </Typography>
                       {cfg.is_active && (
-                        <Typography
-                          component="span"
-                          sx={{ fontSize: 11, color: "status.success.fg" }}
-                        >
-                          Active
-                        </Typography>
+                        <StatusBadge status="active" size="sm" />
                       )}
                     </Stack>
                     <Typography variant="caption" color="text.secondary">

@@ -104,13 +104,14 @@ const SOURCE_HEADROOM = 10_000;
 // then empty continuation pages.
 const VALUE_PAGES = 40;
 // Test ceilings: 25 s source + 60 s catalog + 60 s per UI step + 45 s headroom, in UI steps.
+// Each open() is three UI steps (page and Display, identity columns, call list).
 const UI_STEPS: Record<VoicePart, number> = {
-  discovery: 28,
-  'status-choices': 6,
-  'status-fields': 5,
-  'routes-positive': 5,
-  'routes-edge': 4,
-  scope: 4,
+  discovery: 30,
+  'status-choices': 8,
+  'status-fields': 7,
+  'routes-positive': 7,
+  'routes-edge': 6,
+  scope: 10,
 };
 
 export const voiceFlow = async (part: VoicePart, { page, actor, probe }: { page: Page; actor: TestActor; probe: StateProbe },
@@ -586,19 +587,28 @@ export const voiceFlow = async (part: VoicePart, { page, actor, probe }: { page:
     let currentProject = primary, filtered = false;
     let unfiltered: Capture, currentList: Capture, openScope: Awaited<ReturnType<typeof browserScope>>;
     const valueBases = new Map<string, Capture>();
+    // UI_READY is one browser action's first-paint budget, so open() is three steps under it:
+    // the page and its Display button, the identity columns, then the call list. The caller's
+    // stage step carries no timeout of its own; the flow's test.setTimeout ceiling bounds it.
+    // (CI: Display appeared after 37-41 s, identity columns took ~20 s, and the list check
+    // pushed one 60 s step to 64-68 s.)
     const open = async (project: Project, reload = false) => {
       currentProject = project; filtered = false;
       valueBases.clear(); // Never carry browser-cache evidence across a new document/project.
       const mark = captures.length;
-      if (reload) await page.reload({ waitUntil: 'domcontentloaded', timeout: UI_READY });
-      else await page.goto(`/dashboard/observe/${project.id}/llm-tracing?selectedTab=trace`, { waitUntil: 'domcontentloaded', timeout: UI_READY });
-      await expect(page.getByRole('button', { name: 'Display', exact: true })).toBeVisible({ timeout: UI_READY });
-      await showIdentityColumns();
-      currentList = unfiltered = await captureComplete(mark, project,
-        c => c.query.project_id === project.id && leaves(c.query).every(l => l.column_id === 'created_at'),
-        project === primary ? [a, b] : [s]);
-      openScope = await browserScope(project);
-      expect(openScope.credential).toBe(unfiltered.credential);
+      await test.step('page and Display', async () => {
+        if (reload) await page.reload({ waitUntil: 'domcontentloaded', timeout: UI_READY });
+        else await page.goto(`/dashboard/observe/${project.id}/llm-tracing?selectedTab=trace`, { waitUntil: 'domcontentloaded', timeout: UI_READY });
+        await expect(page.getByRole('button', { name: 'Display', exact: true })).toBeVisible({ timeout: UI_READY });
+      }, { timeout: UI_READY });
+      await test.step('identity columns', () => showIdentityColumns(), { timeout: UI_READY });
+      await test.step('call list', async () => {
+        currentList = unfiltered = await captureComplete(mark, project,
+          c => c.query.project_id === project.id && leaves(c.query).every(l => l.column_id === 'created_at'),
+          project === primary ? [a, b] : [s]);
+        openScope = await browserScope(project);
+        expect(openScope.credential).toBe(unfiltered.credential);
+      }, { timeout: UI_READY });
     };
     const clear = async (keepPanelOpen = false) => {
       expect(await browserScope(currentProject)).toStrictEqual(openScope);
@@ -749,7 +759,7 @@ export const voiceFlow = async (part: VoicePart, { page, actor, probe }: { page:
       evidence.push({ phase: 'UI case', name: c.name, expected: expectedRows(c.expected), selected });
     };
     // UI 1a opens the primary call table. The status and routes stages need it as their start; scope opens its own pages.
-    if (part !== 'scope') await test.step('UI 1a: call table and identity columns', () => open(primary), { timeout: UI_READY });
+    if (part !== 'scope') await test.step('UI 1a: call table and identity columns', () => open(primary));
     if (part === 'discovery') await test.step('UI 1b: native/custom property eligibility', async () => {
       const mark = captures.length;
       await test.step('open the property picker', async () => {
@@ -873,12 +883,13 @@ export const voiceFlow = async (part: VoicePart, { page, actor, probe }: { page:
       await test.step('clear', () => clear(), { timeout: UI_READY });
     });
     if (part === 'scope') await test.step('UI 4: sibling scope and fresh primary refresh', async () => {
-      // Four page-level actions, each under its own UI_READY (CI cut the single stage at 60.0 s).
-      await test.step('open sibling', () => open(sibling), { timeout: UI_READY });
+      // Four page-level actions (CI cut the single stage at 60.0 s). Each open is three
+      // UI_READY steps inside open(); the select is one.
+      await test.step('open sibling', () => open(sibling));
       await test.step('sibling same call spelling', () => select({ name: 'sibling same call spelling',
         leaf: leaf(routeKey, 'text', 'in', [`${prefix}-sibling-only`], true), expected: [s], control: 'choices' }), { timeout: UI_READY });
-      await test.step('open primary', () => open(primary), { timeout: UI_READY });
-      await test.step('open primary, fresh', () => open(primary, true), { timeout: UI_READY });
+      await test.step('open primary', () => open(primary));
+      await test.step('open primary, fresh', () => open(primary, true));
       await attach('final-project-source', await projectRows());
     });
     // Audit replacements that started after a cached option/row was consumed,

@@ -80,7 +80,7 @@ VALUES_CHANGED = "values_changed"
 
 
 def nudges_enabled() -> bool:
-    return reads.versioning_flags()["nudges_enabled"]
+    return bool(reads.versioning_flags()["nudges_enabled"])
 
 
 def nudge_not_found() -> HostedHarnessError:

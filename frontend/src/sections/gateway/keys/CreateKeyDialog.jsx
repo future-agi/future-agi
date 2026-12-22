@@ -269,7 +269,7 @@ const CreateKeyDialog = ({
             onChange={(next) => changeDraft(setAllowedModels, next)}
             options={modelOptions}
             disabled={creating}
-            emptyMeaning="Leave empty to allow every model. Console examples use provider/model IDs. Bare model IDs are separate exact grants; neither grants the other."
+            emptyMeaning="Leave empty to allow every model. A provider/model ID and a bare model ID are separate grants."
           />
           <AllowedProvidersField
             gatewayId={gatewayId}
@@ -310,6 +310,7 @@ const CreateKeyDialog = ({
               </Typography>
               <Button
                 size="small"
+                variant="outlined"
                 onClick={clearExpiry}
                 disabled={creating || (!expiry && !expiryIncomplete)}
                 sx={{ flexShrink: 0 }}
@@ -320,8 +321,8 @@ const CreateKeyDialog = ({
           </Stack>
           {timedOut ? (
             <Alert severity="warning">
-              The server did not reply. Your changes are still here. The key may
-              still be created. Check the key list before you try again.
+              The server did not reply, so the key may still be created. Check
+              the key list before you try again.
             </Alert>
           ) : error && !rejectedNameMessage ? (
             <Alert severity="error">{errorMessage}</Alert>

@@ -40,7 +40,7 @@ vi.mock("../../guardrails/FeedbackWidget", () => ({
 }));
 
 const SENTENCE =
-  "The model answered, and a guardrail on the answer withheld it. The request's cost is recorded as for an answered request.";
+  "A guardrail withheld the model's answer; its cost is recorded as for an answered request.";
 
 const base = {
   model: "gpt-4o-mini",

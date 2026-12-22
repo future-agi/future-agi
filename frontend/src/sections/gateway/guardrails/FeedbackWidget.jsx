@@ -3,8 +3,10 @@ import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
-import Chip from "@mui/material/Chip";
+import Skeleton from "@mui/material/Skeleton";
 import TextField from "@mui/material/TextField";
+import ToggleButton from "@mui/material/ToggleButton";
+import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
 import { enqueueSnackbar } from "notistack";
 
@@ -54,7 +56,14 @@ const FeedbackWidget = ({ requestLogId, checkName }) => {
     if (saved.isLoading || saved.isError || dirty) return;
     setVerdict(existing?.feedback || "");
     setComment(existing?.comment || "");
-  }, [existing?.id, existing?.feedback, existing?.comment, saved.isLoading, saved.isError, dirty]);
+  }, [
+    existing?.id,
+    existing?.feedback,
+    existing?.comment,
+    saved.isLoading,
+    saved.isError,
+    dirty,
+  ]);
 
   const busy = create.isPending || update.isPending;
 
@@ -88,20 +97,29 @@ const FeedbackWidget = ({ requestLogId, checkName }) => {
 
   if (saved.isLoading) {
     return (
-      <Typography typography="s2" color="text.secondary">
-        Loading review…
-      </Typography>
+      <Box role="status" aria-label="Loading review">
+        <Skeleton width={240} />
+      </Box>
     );
   }
 
   if (saved.isError) {
     return (
-      <Alert severity="warning" action={
-        <Button variant="outlined" color="inherit" disabled={saved.isFetching} onClick={() => saved.refetch()}>
-          Try again
-        </Button>
-      }>
-        Your review could not be loaded. Try again before saving to avoid replacing a saved answer.
+      <Alert
+        severity="warning"
+        action={
+          <Button
+            variant="outlined"
+            color="inherit"
+            disabled={saved.isFetching}
+            onClick={() => saved.refetch()}
+          >
+            Try again
+          </Button>
+        }
+      >
+        Your review could not be loaded. Try again before saving to avoid
+        replacing a saved answer.
       </Alert>
     );
   }
@@ -136,7 +154,12 @@ const FeedbackWidget = ({ requestLogId, checkName }) => {
     return (
       <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
         <Box
-          sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 1,
+            flexWrap: "wrap",
+          }}
         >
           <Typography typography="s2" color="text.secondary">
             Your review
@@ -167,21 +190,30 @@ const FeedbackWidget = ({ requestLogId, checkName }) => {
           flexWrap: "wrap",
         }}
       >
-        <Typography typography="s2" color="text.secondary">
+        <Typography
+          id={`feedback-verdict-${checkName}`}
+          typography="s2"
+          color="text.secondary"
+        >
           Was this match right?
         </Typography>
-        {OPTIONS.map((option) => (
-          <Chip
-            key={option.value}
-            size="small"
-            label={option.label}
-            component="button"
-            variant={verdict === option.value ? "filled" : "outlined"}
-            color={verdict === option.value ? "primary" : "default"}
-            aria-pressed={verdict === option.value}
-            onClick={() => { setDirty(true); setVerdict(option.value); }}
-          />
-        ))}
+        <ToggleButtonGroup
+          exclusive
+          size="small"
+          value={verdict || null}
+          aria-labelledby={`feedback-verdict-${checkName}`}
+          onChange={(_, next) => {
+            if (!next) return;
+            setDirty(true);
+            setVerdict(next);
+          }}
+        >
+          {OPTIONS.map((option) => (
+            <ToggleButton key={option.value} value={option.value}>
+              {option.label}
+            </ToggleButton>
+          ))}
+        </ToggleButtonGroup>
       </Box>
       {open && (
         <>
@@ -190,14 +222,16 @@ const FeedbackWidget = ({ requestLogId, checkName }) => {
             label="Comment"
             placeholder="Optional: why it was right or wrong"
             value={comment}
-            onChange={(event) => { setDirty(true); setComment(event.target.value); }}
+            onChange={(event) => {
+              setDirty(true);
+              setComment(event.target.value);
+            }}
             multiline
             minRows={2}
           />
           <Box sx={{ display: "flex", gap: 1 }}>
             <Button
-              variant="contained"
-              color="primary"
+              variant="outlined"
               disabled={!verdict || busy}
               onClick={submit}
             >

@@ -247,3 +247,25 @@ export const useGetPossibleEdgeMappings = (
     enabled: !!graphId && !!versionId && !!nodeId,
     ...options,
   });
+
+/**
+ * Generates code for a code node from a description.
+ *
+ * @param {Object} body - {description, language, input_variables?, current_code?}
+ * @returns {Promise<string>} The generated code
+ */
+export const generateNodeCodeApi = async (body) => {
+  const res = await axios.post(endpoints.develop.eval.aiEvalWriter, {
+    ...body,
+    output_format: "code",
+  });
+  return res.data?.result?.code;
+};
+
+/** React Query mutation hook for code-node code generation. */
+export const useGenerateNodeCode = (options = {}) =>
+  useMutation({
+    mutationFn: generateNodeCodeApi,
+    meta: { errorHandled: true },
+    ...options,
+  });

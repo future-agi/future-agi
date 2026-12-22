@@ -433,7 +433,7 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     tier: "featured",
     oauthProvider: "anthropic-oauth",
     oauthCta: "Sign in with Claude",
-    continueLabel: "Continue to Claude Sign-In ↗",
+    continueLabel: "Continue to Claude sign-in",
     models: [
       "claude-opus-4-5",
       "claude-sonnet-4-5",
@@ -449,7 +449,7 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     tier: "featured",
     oauthProvider: "openai-codex",
     oauthCta: "Sign in with OpenAI Codex",
-    continueLabel: "Sign in with OpenAI Codex ↗",
+    continueLabel: "Sign in with OpenAI Codex",
     models: [
       "gpt-5.4",
       "gpt-5.3-codex",
@@ -468,7 +468,7 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     tier: "featured",
     oauthProvider: "google-oauth",
     oauthCta: "Sign in with Google",
-    continueLabel: "Continue to Google Sign-In ↗",
+    continueLabel: "Continue to Google sign-in",
     models: ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro"],
   },
   {
@@ -479,7 +479,7 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     tier: "featured",
     oauthProvider: "github-models",
     oauthCta: "Sign in with GitHub",
-    continueLabel: "Continue to GitHub Sign-In ↗",
+    continueLabel: "Continue to GitHub sign-in",
     models: ["openai/gpt-5", "openai/gpt-4.1", "meta/llama-4-maverick"],
   },
   {
@@ -490,7 +490,7 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     tier: "more",
     oauthProvider: "openrouter-oauth",
     oauthCta: "Connect via OAuth",
-    continueLabel: "Continue to OpenRouter Sign-In ↗",
+    continueLabel: "Continue to OpenRouter sign-in",
     models: ["openrouter/auto", "anthropic/claude-sonnet-4.5", "openai/gpt-5"],
   },
   {
@@ -501,7 +501,7 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     tier: "more",
     oauthProvider: "xai-oauth",
     oauthCta: "Connect via OAuth",
-    continueLabel: "Continue to xAI Sign-In ↗",
+    continueLabel: "Continue to xAI sign-in",
     models: ["grok-4.7", "grok-4.6", "grok-4.5"],
   },
   {
@@ -512,7 +512,7 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     tier: "more",
     oauthProvider: "kimi-oauth",
     oauthCta: "Connect via OAuth",
-    continueLabel: "Continue to Kimi Sign-In ↗",
+    continueLabel: "Continue to Kimi sign-in",
     models: ["kimi-k2", "kimi-k2-thinking", "moonshot-v1-128k"],
   },
   {
@@ -523,7 +523,7 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     tier: "more",
     oauthProvider: "qwen-oauth",
     oauthCta: "Connect via OAuth",
-    continueLabel: "Continue to Qwen Sign-In ↗",
+    continueLabel: "Continue to Qwen sign-in",
     models: ["qwen3-235b-a22b", "qwen3-coder-plus", "qwen-max"],
   },
   {
@@ -534,7 +534,7 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     tier: "more",
     oauthProvider: "devin-oauth",
     oauthCta: "Connect via OAuth",
-    continueLabel: "Continue to Devin Sign-In ↗",
+    continueLabel: "Continue to Devin sign-in",
     models: ["devin-2.0", "cognition-code-1"],
   },
   {
@@ -545,7 +545,7 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     tier: "more",
     oauthProvider: "meta-oauth",
     oauthCta: "Connect via OAuth",
-    continueLabel: "Continue to Meta Sign-In ↗",
+    continueLabel: "Continue to Meta sign-in",
     models: ["llama-4-maverick", "llama-4-scout", "llama-3.3-70b-instruct"],
   },
   {
@@ -556,7 +556,7 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     tier: "more",
     oauthProvider: "azure-entra",
     oauthCta: "Connect via OAuth",
-    continueLabel: "Continue to Azure Entra ID Sign-In ↗",
+    continueLabel: "Continue to Azure Entra ID sign-in",
     models: ["gpt-5", "gpt-4.1", "gpt-4o", "o4-mini"],
   },
   {
@@ -567,7 +567,7 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     tier: "more",
     oauthProvider: "custom-oidc",
     oauthCta: "Connect via OAuth",
-    continueLabel: "Continue to Custom OIDC Sign-In ↗",
+    continueLabel: "Continue to Custom OIDC sign-in",
     models: ["custom/default"],
   },
 ];

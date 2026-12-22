@@ -55,7 +55,7 @@ Renders nothing when the values are consistent.
 {{- $errors = append $errors "objectStorage.external.endpoint is required with objectStorage.backend=minio" -}}
 {{- end -}}
 {{- if and (eq $v.objectStorage.backend "gcs") (not ($v.objectStorage.privateBucket | toString | trim)) (not (has (lower (trim (toString (dig "extraEnv" "ALLOW_INSECURE_GCS_SINGLE_BUCKET" "" $v.config)))) (list "1" "true" "yes" "on"))) -}}
-{{- $errors = append $errors "objectStorage.privateBucket is required with objectStorage.backend=gcs: GCS cannot deny anonymous reads by prefix on a public upload bucket" -}}
+{{- $errors = append $errors "objectStorage.privateBucket is required with objectStorage.backend=gcs: GCS cannot deny anonymous reads by prefix on a public upload bucket; provision a private bucket or set config.extraEnv.ALLOW_INSECURE_GCS_SINGLE_BUCKET=true only as a temporary break-glass override" -}}
 {{- end -}}
 {{- end -}}
 {{- if not (has $v.config.envType (list "production" "local")) -}}
@@ -295,8 +295,8 @@ empty is no storageClassName (the cluster default), "-" is storageClassName
 {{- $errors = append $errors (printf "global.compatibility.openshift.adaptSecurityContext must be auto, force or disabled (got %q)" $adapt) -}}
 {{- end -}}
 {{- $proxy := $v.global.proxy | default dict -}}
-{{- if and $proxy.noProxy (not (or $proxy.httpProxy $proxy.httpsProxy)) -}}
-{{- $errors = append $errors "global.proxy.noProxy is set without global.proxy.httpProxy or httpsProxy" -}}
+{{- if and $proxy.noProxy (not (or $proxy.httpProxy $proxy.httpsProxy $proxy.existingSecret)) -}}
+{{- $errors = append $errors "global.proxy.noProxy is set without global.proxy.httpProxy, httpsProxy, or existingSecret" -}}
 {{- end -}}
 {{- range $name := list "httpProxy" "httpsProxy" -}}
 {{- with get $proxy $name -}}

@@ -158,6 +158,14 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 			return pipeline.ResultError(err)
 		}
 		keyPolicy, reqPolicy = kp, rp
+	} else if reqPolicyStr := rc.Metadata["x-guardrail-policy"]; reqPolicyStr != "" {
+		if _, valid := policy.ParseRequestPolicy(reqPolicyStr); !valid {
+			rc.Flags.GuardrailRefused = true
+			return pipeline.ResultError(models.ErrBadRequest(
+				"invalid_policy",
+				fmt.Sprintf("invalid X-Guardrail-Policy value: %q (valid: log-only, disabled, strict)", reqPolicyStr),
+			))
+		}
 	}
 
 	// 0. Fail closed: a request the gateway cannot read, all or part of it
@@ -1560,7 +1568,9 @@ func withholdAnswer(rc *models.RequestContext, err *models.APIError) {
 	if rc.Response == nil {
 		return
 	}
-	rc.WithheldUsage = rc.Response.Usage
+	if !rc.Flags.CacheHit {
+		rc.WithheldUsage = rc.Response.Usage
+	}
 	rc.Response = nil
 	rc.Flags.AnswerRefused = true
 	rc.AddError(err)

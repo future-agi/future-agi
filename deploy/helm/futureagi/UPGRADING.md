@@ -27,11 +27,26 @@ Kubernetes transition: storage, controllers and recovery procedures differ.
    Pin the chart digest and the target release's signing identity together. Retain
    the verification record beside the reviewed change, without credentials.
 
+### Opt-in proxy Secret (`global.proxy.existingSecret`) and separate collector admin Service (`fiCollector.service.separateAdminService`)
+
+- **`global.proxy.existingSecret`**: When using an authenticated corporate proxy, store `httpProxy` and/or `httpsProxy` in a Kubernetes Secret and set `global.proxy.existingSecret` so outbound workloads read them via `secretKeyRef` instead of plaintext pod env vars. Existing plaintext `global.proxy.httpProxy`/`httpsProxy` values continue to render (with a NOTES reminder when credentials are embedded).
+- **`fiCollector.service.separateAdminService`**: Defaults to `false` (port `9464` remains on the collector Service for existing `ClusterIP`, `helm test`, and ALB health-check setups). Set to `true` when exposing `fiCollector.service.type` as `LoadBalancer` or `NodePort` so the external Service publishes OTLP ports (`4317`/`4318`) only and port `9464` moves to an internal `ClusterIP` `<collector>-admin` Service.
+
 ### External GCS installs: `objectStorage.privateBucket` is now required
 
 Google Cloud Storage cannot apply per-prefix anonymous Deny policies on a
-public upload bucket. Before upgrading an install with
-`objectStorage.mode=external` and `objectStorage.backend=gcs`:
+public upload bucket. Installs with `objectStorage.mode=external` and
+`objectStorage.backend=gcs` now fail closed unless `objectStorage.privateBucket`
+is set. If you must upgrade immediately before provisioning the private bucket,
+you can set `config.extraEnv.ALLOW_INSECURE_GCS_SINGLE_BUCKET: "true"` as a
+temporary break-glass override (note that `compare/`,
+`harness-build-checkpoints/`, and `harness-customizations/` are newly placed
+under private storage in this release alongside `agent-fix/`, `harness-sources/`,
+and `knowledge-base/`, and sharing a public upload bucket leaves all of them
+readable without a signature).
+
+Before upgrading an install with `objectStorage.mode=external` and
+`objectStorage.backend=gcs`:
 
 1. Provision a dedicated private GCS bucket with uniform bucket-level access
    and public access prevention enforced, and grant the existing HMAC
@@ -39,7 +54,7 @@ public upload bucket. Before upgrading an install with
 2. Set `objectStorage.privateBucket` to that bucket name (must differ from
    `objectStorage.bucket`). Existing objects continue to be served via
    dual-read fallback (`PRIVATE_STORAGE_LEGACY_FALLBACK=true`) until backfilled.
-3. Only as a temporary break-glass override, you may set
+3. Only as a temporary break-glass override while migrating, set
    `config.extraEnv.ALLOW_INSECURE_GCS_SINGLE_BUCKET: "true"`.
 
 External S3 and external MinIO installs without `objectStorage.privateBucket`
@@ -148,6 +163,16 @@ Review four release changes before upgrading an existing release:
      pods. If an old writer accidentally salt-wrapped an `enc::` row, new pods
      unwrap it transparently on read and `encrypt_provider_credentials --repair`
      (or normal backfill) normalizes it to a single `enc::` ciphertext.
+5. **Gateway webhook headers and signing secrets are stored encrypted.** New and
+   edited webhooks keep them only in the encrypted columns. The post-rollout step
+   encrypts webhooks saved earlier and reports counts under
+   `webhook_credentials`; it needs a persistent `INTEGRATION_ENCRYPTION_KEY` and
+   can be run again. v1.68.0 and earlier read and write only the plaintext
+   columns. During the rollout, a pod of such a release sends a webhook that a new
+   pod created or edited without its headers and signature, and a header or secret
+   change saved by an old pod on that webhook is not used. Avoid editing webhooks
+   until every old pod has exited. After a rollback to such a release, enter the
+   headers and secret of webhooks changed since the upgrade again.
 
 ### Django admin defaults (`config.adminEnabled` and `config.adminRequire2fa`)
 
@@ -339,6 +364,27 @@ with `FI_UPGRADE_RECONCILE_PHASE=post-rollout` (`SERVICE_TYPE=bootstrap`,
 encrypting any legacy plaintext monitor delivery credentials (`enc:v1:`) once
 all pods can read encrypted rows.
 
+Gateway org configs can also hold secrets in clear (cache backend, A2A agent,
+audit sink and alert channel credentials). No upgrade step encrypts them.
+`python manage.py agentcc_encrypt_org_config_secrets` counts them in every
+config version, and `--apply` encrypts them. Run `--apply` only after every pod
+runs a release that has this command and you no longer plan to roll back: an
+earlier release sends the encrypted values to the gateway as they are, which
+breaks those integrations until you move forward again or enter each secret
+again.
+
+Encrypted org-config secrets, including those a config save encrypts, can be
+read only with the integration encryption keys. When you rotate those keys, keep
+the old key configured until `python manage.py integrations_reencrypt` reports
+0 remaining and 0 undecryptable and lists the `agentcc_org_config` columns among
+the columns it checked. Releases without `agentcc_encrypt_org_config_secrets`
+do not list or move them: with such a release, do not remove the old key.
+
+`integrations_reencrypt` changes nothing until you pass
+`--external-readers-updated`, which confirms that every reader outside the app,
+such as a span collector deployment, already has the newest key. `--dry-run`
+only counts and does not need it.
+
 When upgrading from `v1.67.0` or earlier (`v1.68.0`+ reads `enc:v1:`), use
 `--wait`: `--wait` (and Argo CD / Flux health gating before `PostSync`) starts
 the Job after the updated pods are ready; old pods may still be finishing
@@ -442,7 +488,10 @@ configured key is not the one that sealed them. The Pod keeps the release's
 NetworkPolicy admits it to the bundled datastores, and its own component label
 keeps it out of the backend Service and ReplicaSet. To also reverse `accounts`
 migration `0044_orgapikey_seal_secret_key`, run step 2 again with the command
-`["python", "manage.py", "migrate", "accounts", "0043_merge_0041_authtoken_refresh_family_and_0042"]`;
+`["python", "manage.py", "migrate", "accounts", "0043_merge_0041_authtoken_refresh_family_and_0042"]`
+(when `postgres.pooler.enabled=true`, pass `PG_DIRECT_HOST` / `PG_DIRECT_PORT`
+— or `--database=default_direct` — and optional `PG_MIGRATION_LOCK_TIMEOUT_MS`
+so the manual migration bypasses PgBouncer with a bounded `lock_timeout`);
 with the operator environment its post-migrate reconciliation runs only the
 expand step.
 

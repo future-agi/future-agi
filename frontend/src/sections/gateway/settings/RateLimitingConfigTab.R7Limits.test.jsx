@@ -240,22 +240,22 @@ describe("RateLimitingConfigTab (R7-LIMITS)", () => {
       <RateLimitingConfigTab rateLimiting={enabled} onChange={onChange} />,
     );
 
-    fireEvent.change(screen.getByLabelText("Tokens per Minute (TPM)"), {
+    fireEvent.change(screen.getByLabelText("Tokens per minute (TPM)"), {
       target: { value: "5000" },
     });
     expect(onChange).toHaveBeenLastCalledWith({ ...enabled, global_tpm: 5000 });
 
-    fireEvent.change(screen.getByLabelText("RPM per User"), {
+    fireEvent.change(screen.getByLabelText("RPM per user"), {
       target: { value: "3" },
     });
     expect(onChange).toHaveBeenLastCalledWith({ ...enabled, per_user_rpm: 3 });
 
-    fireEvent.change(screen.getByLabelText("TPM per Key"), {
+    fireEvent.change(screen.getByLabelText("TPM per key"), {
       target: { value: "700" },
     });
     expect(onChange).toHaveBeenLastCalledWith({ ...enabled, per_key_tpm: 700 });
 
-    fireEvent.change(screen.getByLabelText("RPM per Model"), {
+    fireEvent.change(screen.getByLabelText("RPM per model"), {
       target: { value: "9" },
     });
     expect(onChange).toHaveBeenLastCalledWith({ ...enabled, per_model_rpm: 9 });

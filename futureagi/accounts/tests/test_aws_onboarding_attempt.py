@@ -99,6 +99,53 @@ def test_correcting_existing_email_reuses_form_attempt():
     assert process.call_count == 2
 
 
+def test_launch_software_signup_redirect_uses_single_use_exchange_code():
+    import urllib.parse
+
+    raw_token = "raw-launch-onboarding-session"
+    cache.set(
+        f"aws_onboard:{raw_token}",
+        {"customer_identifier": "synthetic-customer", "product_code": "test-product"},
+        timeout=900,
+    )
+    request = RequestFactory().post(
+        "/accounts/aws-marketplace/launch-software/",
+        data=urllib.parse.urlencode({"x-amzn-marketplace-token": "reg-token"}),
+        content_type="application/x-www-form-urlencoded",
+    )
+    with patch.object(
+        views,
+        "process_aws_launch_software",
+        return_value=({"action": "signup", "onboarding_token": raw_token}, None),
+    ):
+        response = views.aws_marketplace_launch_software(request)
+
+    assert response.status_code == 302
+    assert response["Cache-Control"] == "no-store"
+    assert response["Referrer-Policy"] == "no-referrer"
+    location = urllib.parse.urlparse(response["Location"])
+    assert location.path == "/auth/jwt/register"
+    code = urllib.parse.parse_qs(location.query)["onboarding_token"][0]
+    assert code != raw_token
+    assert cache.get(f"aws_onboard:{code}") is None
+
+    exchange_response = views.AWSOnboardingExchangeView.as_view()(
+        RequestFactory().post(
+            "/accounts/aws-marketplace/onboarding-exchange/",
+            json.dumps({"code": code}),
+            content_type="application/json",
+            HTTP_ORIGIN="https://app.example.test",
+        )
+    )
+    assert exchange_response.status_code == 200
+    assert exchange_response["Cache-Control"] == "no-store"
+    assert exchange_response["Referrer-Policy"] == "no-referrer"
+    attempt = exchange_response.data["onboarding_attempt"]
+    assert attempt not in (code, raw_token)
+    with pytest.raises(HandoffRefused):
+        redeem(code, views.KIND_AWS_ONBOARDING)
+
+
 def test_attempt_does_not_extend_purchase_session():
     attempt = start_attempt()
     cache.delete("aws_onboard:synthetic-purchase-session")

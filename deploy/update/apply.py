@@ -75,6 +75,13 @@ ROLLBACKABLE = ("succeeded",) + RESUMABLE_STATUSES + (STAGED,)
 # The receipt of a run that finished: any other status records a run that stopped (or was recovered).
 FINISHED_STATUSES = ("succeeded", STAGED, "rolled_back")
 JOURNAL_NOTE = "an interrupted bin/update run will be recovered by the next apply or rollback"
+# What a target release without `seal_org_api_keys --status --check` answers: its
+# mutation-free startup guard refuses the unknown command (every release so far),
+# or Django finds no such command.
+SEAL_CHECK_MISSING = (
+    "seal_org_api_keys is disabled during mutation-free startup",
+    "Unknown command: 'seal_org_api_keys'",
+)
 BACKUP_SETTING = "FUTURE_AGI_UPDATE_BACKUP_COMMAND"
 BACKUP_ATTEMPT = "FUTURE_AGI_UPDATE_BACKUP_ATTEMPT_ID"
 BACKUP_ATTESTATION = "FUTURE_AGI_UPDATE_BACKUP_ATTESTATION_FILE"
@@ -1077,10 +1084,14 @@ class Updater:
 
     def _verify_org_api_key_sealing(
         self,
-        record: Mapping[str, Any],
+        record: Dict[str, Any],
         services: Sequence[Mapping[str, Any]],
     ) -> None:
-        """Fail closed after a forward rollout if OrgApiKey sealing/hashing is incomplete."""
+        """Fail closed after a forward rollout on incomplete OrgApiKey sealing/hashing.
+
+        A target release without the command skips the check and records that
+        in the receipt's note.
+        """
 
         if record.get("kind") != "apply":
             return
@@ -1094,8 +1105,7 @@ class Updater:
         if self.installation.mode == "standalone":
             if "app" not in names:
                 return
-            self.say("Verifying API key sealing status")
-            self.installation.compose_run(
+            command: Sequence[str] = (
                 "exec",
                 "-T",
                 "-w",
@@ -1107,20 +1117,33 @@ class Updater:
                 'export INTEGRATION_ENCRYPTION_KEY="$(cat /data/.integration-encryption-key)"; fi; '
                 "exec python manage.py seal_org_api_keys --status --check",
             )
-            return
-        if "backend" not in names:
+        elif "backend" in names:
+            command = (
+                "exec",
+                "-T",
+                "backend",
+                "python",
+                "manage.py",
+                "seal_org_api_keys",
+                "--status",
+                "--check",
+            )
+        else:
             return
         self.say("Verifying API key sealing status")
-        self.installation.compose_run(
-            "exec",
-            "-T",
-            "backend",
-            "python",
-            "manage.py",
-            "seal_org_api_keys",
-            "--status",
-            "--check",
-        )
+        result = self.installation.compose_run(*command, check=False)
+        if result.returncode == 0:
+            return
+        # A release from before the command has no sealing gate to run: the
+        # check is skipped and the receipt says so. Any other failure stops
+        # the run.
+        if any(marker in result.stderr for marker in SEAL_CHECK_MISSING):
+            note = (f"Skipped the API key sealing check: {record['target_version']} "
+                    "has no `manage.py seal_org_api_keys --status --check`")
+            record["note"] = note
+            self.say(note)
+            return
+        raise UpdateError(self.installation.explain_failure(result))
 
     def _dependencies_unchanged(self) -> None:
         """Automatic runs only: after the restart every dependency container still runs the image id the guard certified.
@@ -2724,7 +2747,65 @@ class Updater:
                              f"`{self._command('apply --acknowledge-stale-stage')}`.")
             else:
                 self.say(f"Updated to {target}. Receipt: {path}")
+                self._harness_versions_backfill()
             return path
+
+    def _harness_versions_backfill(self) -> None:
+        """Run the harness versions backfill once, after a manual apply restarted the stack.
+
+        The one-shot operator command ./bin/install runs (SERVICE_TYPE=bootstrap,
+        STARTUP_DB_MUTATION_MODE=operator) in the app service: `app` on Standalone,
+        `backend` on Distributed and production (install.py's markers of each
+        stack). Only the state and counts of its last result line are printed. It
+        reports and never fails: the apply's result, receipt and journal stay as
+        they are, and the message names the command to run it again. A run under
+        an automation guard (scheduled) never starts it: an unattended database
+        change needs its own qualification.
+        """
+
+        if self.automation_guard is not None:
+            return
+        from .install import DISTRIBUTED_ONLY_SERVICES, STANDALONE_ONLY_SERVICES
+        service = (STANDALONE_ONLY_SERVICES[0] if self.installation.mode == "standalone"
+                   else DISTRIBUTED_ONLY_SERVICES[0])
+        words = ["exec", "-T", "-e", "SERVICE_TYPE=bootstrap", "-e", "STARTUP_DB_MUTATION_MODE=operator", service,
+                 "python", "manage.py", "harness_versions_backfill", "--auto"]
+        compose = self.installation.compose_hint()
+        again = f"Run it again with: {compose} {' '.join(words)}"
+        try:
+            result = self.installation.compose_run(*words, check=False)
+        except Exception as exc:  # noqa: BLE001 - cannot start it, or ownership changed: report, the update stands
+            # The error's type only: its text could carry a command line.
+            self.say(f"Warning: the harness versions backfill could not run ({type(exc).__name__}). "
+                     f"The update is done. {again}")
+            return
+        line = ""
+        for text in result.stdout.splitlines():
+            if text.startswith("Harness versions backfill: state="):
+                line = text
+        found = re.match(r"Harness versions backfill: state=([a-z_]+)", line)
+        state = found.group(1) if found else ""
+        numbers = {}
+        for key in ("total", "processed", "succeeded", "failed", "skipped", "busy_organizations"):
+            count = re.search(rf"(?:^|\s){key}=(\d+)(?=\s|$)", line)
+            if count:
+                numbers[key] = count.group(1)
+        counts = "".join(f" {key}={value}" for key, value in numbers.items())
+        if result.returncode == 0 and state == "complete":
+            self.say(f"Harness versions backfilled ({numbers.get('processed', '0')} environments)")
+        elif result.returncode == 0 and state == "off":
+            self.say("Harness versioning is off (HARNESS_VERSIONING_ENABLED=false); no backfill")
+        elif result.returncode == 0 and state == "already_running":
+            self.say("A backfill is already running; check versioning status for progress.")
+        elif result.returncode == 0 and not state:
+            self.say(f"Warning: the harness versions backfill printed no result. {again}")
+        elif result.returncode == 0:
+            self.say(f"Warning: the harness versions backfill ended with state={state}{counts}. {again}")
+        else:
+            shown = f", state={state}{counts}" if state else ""
+            self.say(f"Warning: harness versions backfill failed (exit {result.returncode}{shown}). The update is "
+                     f"done. It is a one-shot command in the {service} service; its service log: "
+                     f"{compose} logs {service}. {again}")
 
     @staticmethod
     def _component_record(item: Mapping[str, Any]) -> Dict[str, Any]:

@@ -1,6 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
-import Box from "@mui/material/Box";
+import Typography from "@mui/material/Typography";
 
 import StackedRowCards from "../components/StackedRowCards";
 import { formatMs } from "../logs/logStatus";
@@ -8,13 +8,6 @@ import { perRequest } from "../utils/analyticsHelpers";
 import { EMPTY } from "../utils/formatters";
 
 const pct = (v) => (v == null ? EMPTY : `${Number(v).toFixed(1)}%`);
-
-function rateColor(value) {
-  const n = Number(value);
-  if (n > 10) return "error.main";
-  if (n > 2) return "warning.main";
-  return "text.primary";
-}
 
 /**
  * Monitoring providers below 640px (shell contract section 5): one stacked
@@ -40,17 +33,14 @@ export default function ProviderCards({ rows }) {
       renderStatus={(p) => {
         const rate = perRequest(p.request_count, p.error_rate);
         return (
-          <Box
+          <Typography
             component="span"
-            sx={{
-              fontSize: 11,
-              fontWeight: 500,
-              color: rateColor(rate),
-              whiteSpace: "nowrap",
-            }}
+            typography="s3"
+            color="text.primary"
+            sx={{ whiteSpace: "nowrap" }}
           >
             {`${pct(rate)} errors`}
-          </Box>
+          </Typography>
         );
       }}
     />

@@ -2,13 +2,16 @@ package pipeline
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -20,6 +23,26 @@ type ProviderFunc func(ctx context.Context, rc *models.RequestContext) error
 // ProcessWithResponseCommit. The error it returns is written to the caller as
 // it is, so it carries a fixed message.
 type ResponseCommit func(ctx context.Context, rc *models.RequestContext) *models.APIError
+
+// guardrailPolicyPriority matches GuardrailPlugin.Priority() so an invalid
+// X-Guardrail-Policy header is refused after auth/RBAC and before cache,
+// rate-limit, budget, or provider dispatch even when guardrails are disabled.
+const guardrailPolicyPriority = 34
+
+func validateGuardrailPolicyHeader(rc *models.RequestContext) *models.APIError {
+	reqPolicyStr := rc.Metadata["x-guardrail-policy"]
+	if reqPolicyStr == "" {
+		return nil
+	}
+	if _, valid := policy.ParseRequestPolicy(reqPolicyStr); !valid {
+		rc.Flags.GuardrailRefused = true
+		return models.ErrBadRequest(
+			"invalid_policy",
+			fmt.Sprintf("invalid X-Guardrail-Policy value: %q (valid: log-only, disabled, strict)", reqPolicyStr),
+		)
+	}
+	return nil
+}
 
 // Engine orchestrates the plugin pipeline.
 //
@@ -58,7 +81,7 @@ func NewEngine(plugins ...Plugin) *Engine {
 	for _, p := range sorted {
 		if pc, ok := p.(PostCommit); ok && pc.IsPostCommit() {
 			pub = append(pub, p)
-		} else if pp, ok := p.(PostParallel); ok && pp.IsPostParallel() {
+		} else if isObserver(p) {
 			par = append(par, p)
 		} else {
 			seq = append(seq, p)
@@ -83,6 +106,12 @@ func NewEngine(plugins ...Plugin) *Engine {
 		postCommit:     pub,
 		postParallel:   par,
 	}
+}
+
+// isObserver reports whether p only reads the request (PostParallel).
+func isObserver(p Plugin) bool {
+	pp, ok := p.(PostParallel)
+	return ok && pp.IsPostParallel()
 }
 
 // Process executes the plugin pipeline: pre-plugins → provider call → post-plugins.
@@ -120,7 +149,26 @@ func (e *Engine) process(ctx context.Context, rc *models.RequestContext, provide
 	boundProvider := rc.Provider
 
 	// Pre-plugins (always sequential — order matters for security gates).
+	guardrailPolicyChecked := false
 	for i, p := range e.plugins {
+		if !guardrailPolicyChecked && p.Priority() > guardrailPolicyPriority {
+			guardrailPolicyChecked = true
+			if err := validateGuardrailPolicyHeader(rc); err != nil {
+				rc.Flags.ShortCircuited = true
+				rc.AddError(err)
+				e.RunPostPlugins(ctx, rc)
+				return err
+			}
+		}
+		// A caller let in after its time ran out gets the timeout below. A
+		// plugin from here on would refuse it for a body it cannot read in time.
+		// The observers still see the request: the trace starts its span here.
+		if p.Priority() >= guardrailPolicyPriority && ctx.Err() != nil && !isObserver(p) {
+			continue
+		}
+		if p.Name() == "guardrails" {
+			guardrailPolicyChecked = true
+		}
 		start := time.Now()
 		result := p.ProcessRequest(pluginCtx, rc)
 		elapsed := time.Since(start)
@@ -225,6 +273,15 @@ func (e *Engine) process(ctx context.Context, rc *models.RequestContext, provide
 				return err
 			}
 			return nil
+		}
+	}
+
+	if !guardrailPolicyChecked {
+		if err := validateGuardrailPolicyHeader(rc); err != nil {
+			rc.Flags.ShortCircuited = true
+			rc.AddError(err)
+			e.RunPostPlugins(ctx, rc)
+			return err
 		}
 	}
 
@@ -487,6 +544,15 @@ func (e *Engine) runPostPlugins(ctx context.Context, rc *models.RequestContext, 
 	ctx = models.WithRequestContext(ctx, rc)
 
 	isCacheHit := rc.Flags.CacheHit || (rc.Flags.ShortCircuited && strings.HasPrefix(rc.Metadata["cache_status"], "hit"))
+	if rc.Response != nil || rc.EmbeddingResponse != nil || rc.ImageResponse != nil ||
+		rc.TranscriptionResp != nil || rc.TranslationResp != nil || rc.RerankResponse != nil ||
+		rc.SearchResponse != nil || rc.OCRResponse != nil || rc.DecisionResponse != nil {
+		rc.Flags.ResponsePayloadObserved = true
+	}
+	// Snapshot provider counters before any policy can withdraw a response.
+	if !isCacheHit {
+		rc.CaptureProviderUsage()
+	}
 	var blocked *models.APIError
 
 	// Phase 1: Sequential post-plugins (e.g., cost → credits dependency chain).
@@ -535,6 +601,10 @@ func (e *Engine) runPostPlugins(ctx context.Context, rc *models.RequestContext, 
 	// race detector fires on read-versus-write regardless of which side holds a
 	// mutex. So each goroutine times itself into its own slot, and the timings
 	// are recorded once the window has closed and execution is serial again.
+	//
+	// The HTTP server's panic recovery does not cover these goroutines, so each
+	// recovers its own plugin: an observer that panics loses its own record of
+	// the request and nothing else.
 	if len(e.postParallel) == 0 {
 		return blocked
 	}
@@ -556,6 +626,16 @@ func (e *Engine) runPostPlugins(ctx context.Context, rc *models.RequestContext, 
 		wg.Add(1)
 		go func(slot int, plug Plugin) {
 			defer wg.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					slog.Error("post-plugin panic",
+						"plugin", plug.Name(),
+						"panic", r,
+						"stack", string(debug.Stack()),
+						"request_id", rc.RequestID,
+					)
+				}
+			}()
 
 			start := time.Now()
 			result := plug.ProcessResponse(ctx, rc)
@@ -629,6 +709,7 @@ func (e *Engine) publish(ctx context.Context, rc *models.RequestContext, isCache
 	}
 	return blocked
 }
+
 // PluginCount returns the number of registered plugins.
 func (e *Engine) PluginCount() int {
 	return len(e.plugins)

@@ -2,7 +2,7 @@ import React, { useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Typography } from "@mui/material";
 import { useLocation } from "react-router-dom";
-import { LoadingScreen } from "src/components/loading-screen";
+import ContentSkeleton from "src/components/content-skeleton";
 import { gatewayPageTitle } from "../utils/gatewayPageTitle";
 import { useGatewayContext } from "../context/useGatewayContext";
 import GatewayEmptyState from "./GatewayEmptyState";
@@ -33,15 +33,20 @@ const GatewayGuard = ({ children }) => {
   // A failed background read must not replace a usable cached page.
   if (gatewayId) return children;
 
+  const pageTitle = gatewayPageTitle(pathname) || "AI Gateway";
+
+  // First load: the page's own frame and title with skeleton rows, so the
+  // page doesn't flash a full-screen spinner before it renders.
   if (isLoading && !isRetrying) {
-    return <LoadingScreen data-testid="gateway-guard-loading" />;
+    return (
+      <GatewayPageFrame title={pageTitle}>
+        <ContentSkeleton data-testid="gateway-guard-loading" />
+      </GatewayPageFrame>
+    );
   }
 
   return (
-    <GatewayPageFrame
-      title={gatewayPageTitle(pathname) || "AI Gateway"}
-      testId="gateway-guard-empty"
-    >
+    <GatewayPageFrame title={pageTitle} testId="gateway-guard-empty">
       <Box aria-busy={retryPending}>
         <GatewayEmptyState
           variant="no-gateway"

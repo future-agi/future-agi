@@ -460,7 +460,14 @@ const PathAnalysisView = ({
       },
       // Compact sizes for path analysis — full-size 400×200 nodes make
       // the whole graph zoom out to 10% and the text unreadable.
-      { nodeWidth: 200, nodeHeight: 60, ranksep: 80, nodesep: 40 },
+      {
+        nodeWidth: 220,
+        nodeHeight: 68,
+        ranksep: 90,
+        nodesep: 60,
+        edgesep: 40,
+        edgeWidth: 60,
+      },
     );
     // Force every rendered node through our lightweight custom renderer
     // so the graph shows just the name + a hover tooltip, not a 400px

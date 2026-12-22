@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"sync"
 	"time"
 
@@ -274,7 +275,7 @@ func (r *attemptRun) finish(resp any, usage *models.Usage, err error) {
 			a.Outcome, a.ErrorClass, a.ErrorOrigin = outcome, class, origin
 			a.Generation.Observe(generation)
 			a.StatusCode, a.ErrorMessage = status, msg
-			a.ProviderRejected = failure != nil && failure.ProviderRejected
+			a.ProviderRejected = failure != nil && (failure.ProviderRejected || failure.ProviderStatus >= http.StatusBadRequest)
 			if r.stream && err == nil {
 				a.TTFBMs = elapsed.Milliseconds()
 			} else {

@@ -25,7 +25,7 @@ func (h *Handlers) Search(w http.ResponseWriter, r *http.Request) {
 	rc.RequestHeaders = cloneRequestHeaders(r)
 	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
 	if err != nil {
-		models.WriteError(w, models.ErrBadRequest("read_error", "Failed to read request body"))
+		models.WriteError(w, bodyReadRefusal(err, "read_error", "Failed to read request body"))
 		return
 	}
 	if int64(len(body)) > h.maxBodySize {
@@ -102,7 +102,7 @@ func (h *Handlers) Search(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else if shouldApplyOrgProviderOverride(rc) {
-		provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
+		provider = h.overrideWithOrgKey(rc, orgID, orgCfg, provider)
 	}
 	if apiErr := h.keyProviderACL(rc); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))

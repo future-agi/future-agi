@@ -37,6 +37,12 @@ type keyRevocationCredentialPublisher interface {
 	PublishCredentialWithError(ctx context.Context, keyID, keyHash string) error
 }
 
+// keyRevocationUnheldPublisher records, durably and by ID, the revocation of a
+// key this replica does not hold (redisstate TombstoneUnheldKeyID).
+type keyRevocationUnheldPublisher interface {
+	TombstoneUnheldKeyID(ctx context.Context, keyID string) error
+}
+
 // KeyHandlers provides admin CRUD for API keys.
 type KeyHandlers struct {
 	keyStore            *auth.KeyStore
@@ -354,6 +360,22 @@ func (h *KeyHandlers) RevokeKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	revoked, keyHash, prevHash := h.keyStore.RevokeWithIdentities(keyID)
+
+	// A replica that does not hold the key has no credential identity to persist.
+	// It writes the key ID to the durable ID tombstone set every replica reads at
+	// admission (only for IDs of the minted random form), then sends it by ID. Only
+	// when that write succeeded does it answer key_not_held_tombstoned; otherwise
+	// it answers as for any revocation not broadcast, below. The answer stays 503,
+	// so a caller that does not know the code keeps treating it as a failure. A
+	// replica that holds the key (revoked here, even on a retry) takes the path below.
+	if !revoked {
+		if pub, ok := h.revocationPublisher.(keyRevocationUnheldPublisher); ok &&
+			pub.TombstoneUnheldKeyID(r.Context(), keyID) == nil {
+			models.WriteError(w, &models.APIError{Status: http.StatusServiceUnavailable, Type: models.ErrTypeServer,
+				Code: "key_not_held_tombstoned", Message: "key not held here; revocation recorded for every replica"})
+			return
+		}
+	}
 
 	// Broadcast revocation to all other replicas via Redis pub/sub, even when
 	// this replica does not hold the key: the replica that created it may be

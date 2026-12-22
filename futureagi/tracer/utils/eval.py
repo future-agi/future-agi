@@ -22,7 +22,10 @@ from accounts.models.workspace import Workspace
 # ClickHouse client warms up at startup. Keep it lazy.
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.code_sandbox_cause import code_sandbox_cause
-from agentic_eval.core_evals.fi_utils.token_count_helper import known_total_cost
+from agentic_eval.core_evals.fi_utils.token_count_helper import (
+    cost_is_unknown,
+    known_total_cost,
+)
 from common.utils.data_injection import normalize as _di_normalize
 from evaluations.api_call_log import record_eval_call_error
 from evaluations.engine.refusals import (
@@ -435,6 +438,15 @@ def _attach_warnings_to_metadata(response, output_metadata, run_warnings):
         return
     response["warnings"] = list(run_warnings)
     output_metadata["warnings"] = list(run_warnings)
+
+
+def _attach_ran_on_model(output_metadata, result):
+    """Record the model an agent evaluator's client ran on in the EvalLogger
+    metadata. Its readers pick named keys only, so nothing shows it, and the
+    response the row keeps still names the configured model."""
+    ran_on_model = getattr(getattr(result, "evaluator", None), "ran_on_model", None)
+    if isinstance(ran_on_model, str) and ran_on_model:
+        output_metadata["ran_on_model"] = ran_on_model
 
 
 GROUND_TRUTH_NOT_APPLIED_WARNING_TYPE = "ground_truth_not_applied"
@@ -2555,6 +2567,43 @@ def _enforce_tracer_routed_usage_limit(
         raise UsageLimitExceeded(usage_check)
 
 
+def _run_eval_with_task_cost(run_eval, request, *, custom_eval_config):
+    """Run the evaluator; inside an eval-task entry run, record its cost once.
+
+    The cost is recorded as soon as the evaluator returns, before its result
+    is processed, so the next entry's spend gate sees it. A failure after a
+    paid model call started records an unknown cost; a failure before any
+    paid call records nothing. Outside an eval-task entry run this is
+    ``run_eval(request)``.
+    """
+    from tracer.services.eval_tasks.entries import engine_cost_owner, engine_run_epoch
+
+    owner = engine_cost_owner()
+    if owner is None:
+        return run_eval(request)
+    run = engine_run_epoch()
+
+    from evaluations.charge_boundary import on_paid_call_failure
+    from tracer.services.eval_tasks.costs import billable_eval_cost, record_eval_cost
+
+    config_id = getattr(custom_eval_config, "id", None)
+    with on_paid_call_failure(
+        lambda: record_eval_cost(
+            None, custom_eval_config_id=config_id, owner=owner, run=run
+        )
+    ):
+        result = run_eval(request)
+    record_eval_cost(
+        billable_eval_cost(
+            getattr(result, "cost", None), getattr(result, "evaluator", None)
+        ),
+        custom_eval_config_id=config_id,
+        owner=owner,
+        run=run,
+    )
+    return result
+
+
 def _emit_eval_billing(
     org_id: str,
     api_call_type,
@@ -2606,15 +2655,12 @@ def _emit_eval_billing(
             return
         billing_config = BillingConfig.get()
         _cost_dict = result.cost or {}
-        _raw_llm_cost = _cost_dict.get("total_cost")
         _llm_cost = known_total_cost(
             _cost_dict,
             source="tracer" if not feedback_id else "feedback",
             model=model or "",
         )
-        _cost_unknown = (
-            _raw_llm_cost is None and _cost_dict.get("pricing_source") == "unknown"
-        )
+        _cost_unknown = cost_is_unknown(_cost_dict)
         _per_run_fee = billing_config.get_eval_per_run_fee()
         _actual_cost = _llm_cost + _per_run_fee
         _token_usage = result.token_usage or {}
@@ -3471,7 +3517,8 @@ def _execute_evaluation(
         _inputs_built = True
 
         # --- Run eval via unified engine ---
-        result = run_eval(
+        result = _run_eval_with_task_cost(
+            run_eval,
             EvalRequest(
                 eval_template=eval_model,
                 inputs=_eval_inputs,
@@ -3486,7 +3533,8 @@ def _execute_evaluation(
                 workspace_id=ws_id,
                 pinned_version=run_version,
                 agent_context_evidence=task_context_digest_enabled(),
-            )
+            ),
+            custom_eval_config=custom_eval_config,
         )
         run_warnings = _with_fit_warnings(run_warnings, result)
 
@@ -3546,6 +3594,7 @@ def _execute_evaluation(
 
         _output_metadata = {**metadata}
         _attach_warnings_to_metadata(response, _output_metadata, run_warnings)
+        _attach_ran_on_model(_output_metadata, result)
 
         logger_kwargs = {
             "trace": observation_span.trace,
@@ -6005,7 +6054,8 @@ def _execute_evaluation_for_trace(
         )
         _inputs_built = True
 
-        result = run_eval(
+        result = _run_eval_with_task_cost(
+            run_eval,
             EvalRequest(
                 eval_template=eval_template,
                 inputs=_eval_inputs,
@@ -6020,7 +6070,8 @@ def _execute_evaluation_for_trace(
                 workspace_id=ws_id,
                 pinned_version=run_version,
                 agent_context_evidence=task_context_digest_enabled(),
-            )
+            ),
+            custom_eval_config=custom_eval_config,
         )
         run_warnings = _with_fit_warnings(run_warnings, result)
 
@@ -6075,6 +6126,7 @@ def _execute_evaluation_for_trace(
         }
         _output_metadata = {**metadata}
         _attach_warnings_to_metadata(response, _output_metadata, run_warnings)
+        _attach_ran_on_model(_output_metadata, result)
         logger_kwargs = {
             "target_type": EvalTargetType.TRACE.value,
             "trace": trace,
@@ -6300,7 +6352,8 @@ def _execute_evaluation_for_session(
         )
         _inputs_built = True
 
-        result = run_eval(
+        result = _run_eval_with_task_cost(
+            run_eval,
             EvalRequest(
                 eval_template=eval_template,
                 inputs=_eval_inputs,
@@ -6315,7 +6368,8 @@ def _execute_evaluation_for_session(
                 workspace_id=ws_id,
                 pinned_version=run_version,
                 agent_context_evidence=task_context_digest_enabled(),
-            )
+            ),
+            custom_eval_config=custom_eval_config,
         )
         run_warnings = _with_fit_warnings(run_warnings, result)
 
@@ -6370,6 +6424,7 @@ def _execute_evaluation_for_session(
         }
         _output_metadata = {**metadata}
         _attach_warnings_to_metadata(response, _output_metadata, run_warnings)
+        _attach_ran_on_model(_output_metadata, result)
         logger_kwargs = {
             "target_type": EvalTargetType.SESSION.value,
             "trace": None,

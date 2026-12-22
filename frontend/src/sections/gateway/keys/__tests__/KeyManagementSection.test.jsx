@@ -351,7 +351,7 @@ describe("API keys page", () => {
       level: 1,
       name: "Gateway keys",
     });
-    expect(window.getComputedStyle(title).fontSize).toBe("0.9375rem");
+    expect(window.getComputedStyle(title).fontSize).toBe("14px");
     expect(window.getComputedStyle(title).fontWeight).toBe("600");
     expect(screen.getAllByTestId("ag-row")).toHaveLength(3);
     const checkout = rowFor("checkout-service");
@@ -861,7 +861,9 @@ describe.each(["Member", "Viewer"])("%s personal-key lifecycle", (role) => {
           screen.getByRole("button", { name: "View details for support-bot" }),
         );
         expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
-        expect(screen.getByRole("button", { name: "Rotate" })).toBeDisabled();
+        expect(
+          screen.getByRole("button", { name: "Rotate key" }),
+        ).toBeDisabled();
         expect(screen.getByRole("button", { name: "Revoke" })).toBeEnabled();
         await user.click(screen.getByRole("button", { name: "Revoke" }));
       }

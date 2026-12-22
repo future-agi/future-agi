@@ -9,7 +9,6 @@ import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Link from "@mui/material/Link";
 import Chip from "@mui/material/Chip";
 import Collapse from "@mui/material/Collapse";
 import DialogActions from "@mui/material/DialogActions";
@@ -19,7 +18,7 @@ import MenuItem from "@mui/material/MenuItem";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
-import { alpha, useTheme } from "@mui/material/styles";
+import { useTheme } from "@mui/material/styles";
 import { enqueueSnackbar } from "notistack";
 
 import { ClosableDialog } from "src/components/custom-dialog";
@@ -28,7 +27,6 @@ import { HOST_API } from "src/config-global";
 import {
   OAUTH_SUBSCRIPTION_PROVIDERS,
   oauthProviderMetaFor,
-  providerBrandAccent,
   providerBrandFor,
   providerBrandSrc,
 } from "./providerBrands";
@@ -43,6 +41,7 @@ import {
   useStartPoolOAuth,
 } from "./hooks/useAccountPools";
 import { GATEWAY_MONO } from "../utils/fonts";
+import { LogoMark, PageLink } from "../components/frame";
 
 const BUILTIN_DEVICE_FLOW_PROVIDER_IDS = new Set([
   "github",
@@ -54,15 +53,15 @@ const BUILTIN_DEVICE_FLOW_PROVIDER_IDS = new Set([
 const SCOPE_CARDS = [
   {
     id: "workspace_pool",
-    title: "Team Shared Pool",
-    badge: "Team Pool",
+    title: "Team shared pool",
+    badge: "Team pool",
     description:
       "Balanced across teammates with automatic prompt-cache affinity and 429 failover.",
   },
   {
     id: "personal",
     title: "Personal (Only me)",
-    badge: "Only Me",
+    badge: "Only me",
     description:
       "Isolated strictly to your own Gateway requests and Omega Console sessions.",
   },
@@ -72,40 +71,13 @@ function ProviderAvatar({ provider, size = 20 }) {
   const theme = useTheme();
   const brand = providerBrandFor(provider);
   const src = providerBrandSrc(brand, theme.palette.mode);
-  if (src) {
-    return (
-      <Box
-        component="img"
-        src={src}
-        alt=""
-        sx={{ width: size, height: size, objectFit: "contain", flexShrink: 0 }}
-      />
-    );
-  }
-  const accent =
-    providerBrandAccent(brand, theme.palette.mode) ||
-    theme.palette.primary.main;
-  const initials = (
-    brand?.initials || String(provider || "AI").slice(0, 2)
-  ).toUpperCase();
   return (
-    <Box
-      sx={{
-        width: size,
-        height: size,
-        borderRadius: "4px",
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-        bgcolor: alpha(accent, 0.14),
-        color: accent,
-        flexShrink: 0,
-      }}
-    >
-      <Typography variant="s3" fontWeight={600} sx={{ color: "inherit" }}>
-        {initials}
-      </Typography>
-    </Box>
+    <LogoMark
+      name={brand?.label || provider}
+      src={src || undefined}
+      size={size}
+      initials={brand?.initials}
+    />
   );
 }
 
@@ -134,7 +106,6 @@ export default function AddPoolAccountDialog({
   initialScope = null,
   defaultStrategy = "cache_sticky_balanced",
 }) {
-  const theme = useTheme();
   const [providerId, setProviderId] = useState("anthropic");
   const [scope, setScope] = useState(canEdit ? "workspace_pool" : "personal");
   const [label, setLabel] = useState("");
@@ -651,7 +622,7 @@ export default function AddPoolAccountDialog({
 
   const continueCtaLabel =
     selectedProviderMeta.continueLabel ||
-    `Continue to ${selectedProviderMeta.shortName} Sign-In ↗`;
+    `Continue to ${selectedProviderMeta.shortName} sign-in`;
 
   return (
     <ClosableDialog
@@ -687,7 +658,7 @@ export default function AddPoolAccountDialog({
           <TextField
             select
             size="small"
-            label="Subscription Provider"
+            label="Subscription provider"
             value={selectedProviderMeta.id}
             onChange={(e) => handleProviderChange(e.target.value)}
             fullWidth
@@ -740,13 +711,13 @@ export default function AddPoolAccountDialog({
                     }}
                     sx={{
                       p: 1.25,
-                      borderRadius: "8px",
+                      borderRadius: 1,
                       cursor: cardDisabled ? "not-allowed" : "pointer",
                       opacity: cardDisabled ? 0.55 : 1,
                       border: "1px solid",
-                      borderColor: selected ? "primary.main" : "divider",
+                      borderColor: selected ? "text.primary" : "divider",
                       bgcolor: selected
-                        ? alpha(theme.palette.primary.main, 0.06)
+                        ? "action.selected"
                         : "background.paper",
                     }}
                   >
@@ -763,8 +734,7 @@ export default function AddPoolAccountDialog({
                       <Chip
                         size="small"
                         label={card.badge}
-                        color={selected ? "primary" : "default"}
-                        variant={selected ? "filled" : "outlined"}
+                        variant="outlined"
                       />
                     </Stack>
                     <Typography
@@ -781,7 +751,7 @@ export default function AddPoolAccountDialog({
 
             <TextField
               size="small"
-              label="Account Label (optional)"
+              label="Account label (optional)"
               placeholder={`e.g. ${selectedProviderMeta.shortName} Max #2`}
               value={label}
               onChange={(e) => setLabel(e.target.value)}
@@ -804,32 +774,45 @@ export default function AddPoolAccountDialog({
               {savedClientConfig?.configured && (
                 <Chip
                   size="small"
-                  color="success"
                   variant="outlined"
-                  label="Custom OAuth Ready"
+                  label="Custom OAuth ready"
                 />
               )}
             </Stack>
 
             {httpBlocked && (
               <Alert severity="info" data-testid="oauth-http-warning">
-                Browser sign-in for this provider needs this app to be served
-                over HTTPS on a public hostname (or localhost). Open the
-                dashboard through its HTTPS URL, or use Claude, OpenAI Codex, or
-                a device-flow provider.
+                Browser sign-in needs HTTPS on a public hostname (or localhost).
+                Open the dashboard over HTTPS, or use Claude, OpenAI Codex or a
+                device-flow provider.
               </Alert>
             )}
 
-            <Button
-              variant="contained"
-              color="primary"
-              fullWidth
-              onClick={handleStartOAuth}
-              disabled={busy || httpBlocked}
-              data-testid="pool-start-oauth-btn"
-            >
-              {startOAuth.isPending ? "Preparing Sign-In..." : continueCtaLabel}
-            </Button>
+            {/* Once a sign-in is under way, its own step holds the primary
+                action, so starting again steps down to outlined. */}
+            {oauthSession ? (
+              <Button
+                variant="outlined"
+                color="inherit"
+                fullWidth
+                onClick={handleStartOAuth}
+                disabled={busy || httpBlocked}
+                data-testid="pool-start-oauth-btn"
+              >
+                {startOAuth.isPending ? "Preparing sign-in…" : continueCtaLabel}
+              </Button>
+            ) : (
+              <Button
+                variant="contained"
+                color="primary"
+                fullWidth
+                onClick={handleStartOAuth}
+                disabled={busy || httpBlocked}
+                data-testid="pool-start-oauth-btn"
+              >
+                {startOAuth.isPending ? "Preparing sign-in…" : continueCtaLabel}
+              </Button>
+            )}
 
             {oauthSession && isDeviceCodeSession && (
               <Stack
@@ -837,10 +820,9 @@ export default function AddPoolAccountDialog({
                 data-testid="pool-device-flow-box"
                 sx={{
                   p: 1.5,
-                  borderRadius: "8px",
+                  borderRadius: 1,
                   border: "1px solid",
-                  borderColor: "primary.main",
-                  bgcolor: alpha(theme.palette.primary.main, 0.04),
+                  borderColor: "divider",
                 }}
               >
                 <Typography variant="s3" color="text.secondary">
@@ -926,7 +908,7 @@ export default function AddPoolAccountDialog({
                     }}
                     data-testid="pool-device-check-btn"
                   >
-                    {deviceChecking ? "Checking..." : "Check Sign-In Status"}
+                    {deviceChecking ? "Checking…" : "Check sign-in status"}
                   </Button>
                 </Stack>
                 {deviceStatusMsg && (
@@ -943,10 +925,9 @@ export default function AddPoolAccountDialog({
                 data-testid="pool-codex-callback-paste"
                 sx={{
                   p: 1.5,
-                  borderRadius: "8px",
+                  borderRadius: 1,
                   border: "1px solid",
-                  borderColor: "primary.main",
-                  bgcolor: alpha(theme.palette.primary.main, 0.04),
+                  borderColor: "divider",
                 }}
               >
                 <Typography variant="s3" color="text.secondary">
@@ -982,21 +963,12 @@ export default function AddPoolAccountDialog({
                   useFlexGap
                 >
                   <Stack direction="row" alignItems="center" spacing={1}>
-                    <Link
+                    <PageLink
                       href={oauthSession.authorization_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      underline="always"
                       typography="s2"
-                      sx={{
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: 0.5,
-                      }}
                     >
-                      Open Login Again
-                      <Iconify icon="solar:arrow-right-up-linear" width={13} />
-                    </Link>
+                      Open login again
+                    </PageLink>
                     <Button
                       size="small"
                       variant="outlined"
@@ -1021,10 +993,10 @@ export default function AddPoolAccountDialog({
                     data-testid="pool-complete-codex-signin-btn"
                   >
                     {exchangeOAuth.isPending
-                      ? "Completing Sign-In..."
+                      ? "Completing sign-in…"
                       : isClaudeProvider
-                        ? "Complete Claude Sign-In"
-                        : "Complete Codex Sign-In"}
+                        ? "Complete Claude sign-in"
+                        : "Complete Codex sign-in"}
                   </Button>
                 </Stack>
               </Stack>
@@ -1061,7 +1033,7 @@ export default function AddPoolAccountDialog({
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    Open Provider Login
+                    Open provider login
                   </Button>
                   <Button
                     size="small"
@@ -1088,7 +1060,7 @@ export default function AddPoolAccountDialog({
             {cliCommand && (
               <Box
                 sx={{
-                  borderRadius: "8px",
+                  borderRadius: 1,
                   border: "1px solid",
                   borderColor: "divider",
                   bgcolor: "background.paper",
@@ -1123,7 +1095,7 @@ export default function AddPoolAccountDialog({
                     fontWeight={500}
                     color="text.primary"
                   >
-                    Connect via Terminal / CLI
+                    Connect via terminal / CLI
                   </Typography>
                 </Button>
                 <Collapse in={showCliConnect}>
@@ -1140,7 +1112,7 @@ export default function AddPoolAccountDialog({
                       sx={{
                         px: 1.25,
                         py: 0.75,
-                        borderRadius: "6px",
+                        borderRadius: 0.75,
                         border: "1px solid",
                         borderColor: "divider",
                         bgcolor: "background.default",
@@ -1175,7 +1147,7 @@ export default function AddPoolAccountDialog({
                     <TextField
                       size="small"
                       type="password"
-                      label="OAuth Session Token (optional)"
+                      label="OAuth session token (optional)"
                       placeholder="Paste OAuth token from CLI..."
                       value={oauthAccessToken}
                       onChange={(e) => setOauthAccessToken(e.target.value)}
@@ -1188,7 +1160,7 @@ export default function AddPoolAccountDialog({
                     <TextField
                       size="small"
                       type="password"
-                      label="OAuth Refresh Token (optional)"
+                      label="OAuth refresh token (optional)"
                       placeholder="rt_..."
                       value={oauthRefreshToken}
                       onChange={(e) => setOauthRefreshToken(e.target.value)}
@@ -1206,7 +1178,7 @@ export default function AddPoolAccountDialog({
                         >
                           {createAccount.isPending
                             ? "Connecting..."
-                            : "Save CLI OAuth Token"}
+                            : "Save CLI OAuth token"}
                         </Button>
                       </Stack>
                     )}
@@ -1218,7 +1190,7 @@ export default function AddPoolAccountDialog({
             {/* Custom OAuth Client */}
             <Box
               sx={{
-                borderRadius: "8px",
+                borderRadius: 1,
                 border: "1px solid",
                 borderColor: "divider",
                 bgcolor: "background.paper",
@@ -1249,7 +1221,7 @@ export default function AddPoolAccountDialog({
                 }
               >
                 <Typography variant="s1" fontWeight={500} color="text.primary">
-                  Custom OAuth Client
+                  Custom OAuth client
                 </Typography>
               </Button>
               <Collapse in={showClientConfig}>
@@ -1272,7 +1244,7 @@ export default function AddPoolAccountDialog({
 
                   <TextField
                     size="small"
-                    label="OAuth Client ID"
+                    label="OAuth client ID"
                     placeholder="Enter enterprise OAuth2 client_id"
                     value={oauthClientId}
                     onChange={(e) => setOauthClientId(e.target.value)}
@@ -1283,7 +1255,7 @@ export default function AddPoolAccountDialog({
                   <TextField
                     size="small"
                     type="password"
-                    label="OAuth Client Secret (optional for PKCE)"
+                    label="OAuth client secret (optional for PKCE)"
                     placeholder="Encrypted at rest, never returned"
                     value={oauthClientSecret}
                     onChange={(e) => setOauthClientSecret(e.target.value)}
@@ -1359,7 +1331,7 @@ export default function AddPoolAccountDialog({
                       disabled={!canEdit || busy || !oauthClientId.trim()}
                       data-testid="save-oauth-client-config-btn"
                     >
-                      Save Custom OAuth Client
+                      Save custom OAuth client
                     </Button>
                   </Stack>
                 </Stack>
@@ -1370,7 +1342,12 @@ export default function AddPoolAccountDialog({
       </DialogContent>
 
       <DialogActions sx={{ px: 3, py: 1.5 }}>
-        <Button onClick={resetAndClose} disabled={busy}>
+        <Button
+          variant="text"
+          color="inherit"
+          onClick={resetAndClose}
+          disabled={busy}
+        >
           Cancel
         </Button>
       </DialogActions>

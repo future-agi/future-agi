@@ -30,8 +30,16 @@ def check_gateway_health():
 
 
 @shared_task(name="agentcc.process_webhook_events")
-def process_webhook_events():
-    return deliver_webhook_events(limit=100)
+def process_webhook_events(org_id=None, limit=100):
+    return deliver_webhook_events(org_id=org_id, limit=limit)
+
+
+@shared_task(name="agentcc.maintain_webhook_events")
+def maintain_webhook_events_task() -> dict[str, int]:
+    """Expire stale pending webhook events and dead-letter orphaned rows."""
+    from agentcc.services.webhook_hygiene import maintain_webhook_events
+
+    return maintain_webhook_events()
 
 
 @shared_task(name="agentcc.purge_expired_request_logs")

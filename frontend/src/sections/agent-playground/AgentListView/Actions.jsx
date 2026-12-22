@@ -104,11 +104,15 @@ export default function Actions({ searchQuery, setSearchQuery, gridApi }) {
   };
 
   const handleDeleteConfirm = () => {
+    const trimmedSearch = (searchQuery || "").trim();
     deleteMutation.mutate(
       {
         selectAll,
         ...(selectAll
-          ? { excludeIds: toggledNodes || [] }
+          ? {
+              excludeIds: toggledNodes || [],
+              ...(trimmedSearch ? { search: trimmedSearch } : {}),
+            }
           : { ids: toggledNodes || [] }),
       },
       {

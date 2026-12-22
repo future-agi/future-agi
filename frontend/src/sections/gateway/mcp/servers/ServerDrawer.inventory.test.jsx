@@ -106,7 +106,7 @@ describe("tools on this server", () => {
       }),
     ).toBeInTheDocument();
     expect(
-      within(inventory()).getByText("Loading this server's tools"),
+      within(inventory()).getByLabelText("Loading this server's tools"),
     ).toBeInTheDocument();
     const props = {
       row,

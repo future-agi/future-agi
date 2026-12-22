@@ -127,7 +127,7 @@ afterEach(() => {
 });
 
 describe("Close session confirm", () => {
-  it("names the session, has an X, a bordered Cancel and a red Close session", async () => {
+  it("names the session, has an X, a ghost Cancel and a red Close session", async () => {
     setNarrow(false);
     const user = userEvent.setup();
     renderPage();
@@ -147,7 +147,7 @@ describe("Close session confirm", () => {
     const confirm = within(dialog).getByRole("button", {
       name: "Close session",
     });
-    expect(cancel).toHaveClass("MuiButton-outlined");
+    expect(cancel).toHaveClass("MuiButton-text");
     expect(confirm).toHaveClass("MuiButton-containedError");
     await user.click(cancel);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

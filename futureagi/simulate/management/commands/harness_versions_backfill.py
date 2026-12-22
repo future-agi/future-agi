@@ -41,6 +41,7 @@ FILE must not exist yet, and is created before any work starts.
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from collections import Counter
 from dataclasses import asdict
@@ -48,10 +49,7 @@ from typing import IO, Any
 
 from django.core.management.base import BaseCommand, CommandError
 
-from simulate.services.harness_versioning.backfill import (
-    FAILED_OUTCOMES,
-    run_backfill,
-)
+from simulate.services.harness_versioning.backfill import FAILED_OUTCOMES
 from simulate.services.harness_versioning.backfill_check import check_all
 from simulate.services.harness_versioning.release_versions import (
     FAILED_OUTCOMES as RELEASE_FAILED_OUTCOMES,
@@ -59,6 +57,7 @@ from simulate.services.harness_versioning.release_versions import (
 from simulate.services.harness_versioning.release_versions import (
     backfill_release_versions,
 )
+from simulate.services.harness_versioning.upgrade_runner import run_managed
 
 
 class Command(BaseCommand):
@@ -68,6 +67,19 @@ class Command(BaseCommand):
     )
 
     def add_arguments(self, parser):
+        parser.add_argument(
+            "--auto",
+            action="store_true",
+            help="Automatic post-upgrade run: lease per organization, record durable "
+            "progress, emit counts only; respect explicit off.",
+        )
+        parser.add_argument(
+            "--max-seconds",
+            type=float,
+            default=None,
+            help="With --auto, stop cleanly after this wall-clock budget (seconds) "
+            "so a later run picks up what is left.",
+        )
         parser.add_argument(
             "--check",
             action="store_true",
@@ -99,6 +111,29 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
+        max_seconds = options.get("max_seconds")
+        if max_seconds is not None and not options.get("auto"):
+            raise CommandError("--max-seconds requires --auto")
+        if max_seconds is not None and max_seconds <= 0:
+            raise CommandError("--max-seconds must be positive")
+        if options.get("auto"):
+            if any(
+                options.get(name)
+                for name in (
+                    "check",
+                    "job",
+                    "releases",
+                    "number_unnumbered",
+                    "json",
+                    "output",
+                )
+            ):
+                raise CommandError(
+                    "--auto cannot be combined with --check, --job, --releases, "
+                    "--number-unnumbered, --json or --output"
+                )
+            self._auto(max_seconds=max_seconds)
+            return
         job_ids = None
         if options["job"]:
             try:
@@ -209,8 +244,44 @@ class Command(BaseCommand):
                 "again"
             )
 
+    def _auto(self, *, max_seconds: float | None = None) -> None:
+        def progress(counts):
+            self.stdout.write(
+                "Harness versions backfill: "
+                + " ".join(f"{name}={value}" for name, value in counts.items())
+            )
+            self.stdout.flush()
+
+        # This is a dedicated operator process, never a request/background task
+        # inside the app. Dependency logs can include object keys or diagnostics;
+        # only our explicit count lines are emitted during automatic work.
+        previous_disable = logging.root.manager.disable
+        logging.disable(logging.CRITICAL)
+        try:
+            try:
+                report = run_managed(
+                    automatic=True,
+                    on_progress=progress,
+                    max_seconds=max_seconds,
+                )
+            except Exception:  # noqa: BLE001 - operator command must emit count-only failure without raw traceback
+                raise CommandError(
+                    "Automatic backfill could not finish; retry the operator command"
+                ) from None
+        finally:
+            logging.disable(previous_disable)
+        if report.timed_out:
+            raise CommandError(
+                "Automatic backfill reached its time limit; a later run picks up "
+                "what is left"
+            )
+        if report.failed:
+            raise CommandError(
+                f"{report.failed} environment(s) need attention; fix and run it again"
+            )
+
     def _run(self, job_ids, options, output) -> None:
-        results = run_backfill(job_ids)
+        results = run_managed(job_ids).results
         outcomes = Counter(result.outcome for result in results)
         failed = [result for result in results if result.outcome in FAILED_OUTCOMES]
         self._emit(

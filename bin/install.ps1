@@ -79,6 +79,8 @@ Set-Location $Root
 . (Join-Path $PSScriptRoot 'lib/ports.ps1')
 . (Join-Path $PSScriptRoot 'lib/summary.ps1')
 . (Join-Path $PSScriptRoot 'lib/build-local.ps1')
+. (Join-Path $PSScriptRoot 'lib/startup.ps1')
+. (Join-Path $PSScriptRoot 'lib/object-store.ps1')
 
 $timestamp = (Get-Date -Format 'yyyyMMdd-HHmmss')
 $LogFile = Join-Path $Root "install-$timestamp.log"
@@ -1056,9 +1058,36 @@ if ($appEntry -and $VmArch) {
   }
 }
 
+# An integer setting from .env (Default when unset) within [Min,Max]; anything
+# else stops the install, naming the setting.
+function Get-BoundedEnvInt {
+  param(
+    [string]$Var,
+    [int]$Default,
+    [int]$Min,
+    [int]$Max
+  )
+  $raw = Get-EnvValue $Var
+  if (-not $raw) { $raw = [string]$Default }
+  $value = 0
+  if (-not [int]::TryParse($raw, [ref]$value) -or $value -lt $Min -or $value -gt $Max) {
+    Die "$Var must be an integer in [$Min,$Max] (got '$raw')"
+  }
+  return $value
+}
+
+# ---- legacy object store check ----
+if (-not $IsDistributed) {
+  $standaloneImage = if ($appEntry) { $appEntry.Image } else { '' }
+  Assert-StandaloneLegacyObjectStore -AppImage $standaloneImage -ProjectName $projectName -RetryCommand (Get-InstallRetryCommand)
+}
+
 # ---- bring up ----
 Step "Starting the stack"
 if ($IsDistributed) {
+  # How long the schema migrations (postgres-schema-bootstrap) may run: an
+  # upgrade of a large database applies them for longer than any fixed wait.
+  $migrationTimeout = Get-BoundedEnvInt 'INSTALL_MIGRATION_TIMEOUT_SECONDS' 14400 600 86400
   # --build rebuilds fi-collector from this checkout, so a stale image tag
   # doesn't carry old source into a new install. A pinned fi-collector was
   # pulled above, so every other service with `build:` is built by name first
@@ -1074,8 +1103,11 @@ if ($IsDistributed) {
   # One attempt, as in bin/e2e: replaying compose up can rerun an exited schema
   # or mirror job after an uncertain write. Inspect retained state before resuming.
   # Preserve services omitted by an upgrade; legacy retirement is an explicit step.
-  Invoke-Compose up -d $buildFlag --wait --wait-timeout 1200
-  if ($LASTEXITCODE -ne 0) {
+  # That one `up` runs in the background while lib/startup.ps1 reports the
+  # schema migrations' progress: they may run INSTALL_MIGRATION_TIMEOUT_SECONDS,
+  # and the rest of the stack then has 1200 s to report running/healthy.
+  $started = Start-DistributedStack -BuildFlag $buildFlag -MigrationTimeout $migrationTimeout -ReadyTimeout 1200
+  if (-not ($started -is [bool] -and $started)) {
     Die "docker compose startup failed or timed out; partial state retained, no automatic retry. Inspect 'docker compose ps -a' and 'docker compose logs' before explicitly resuming."
   }
 } else {
@@ -1102,22 +1134,6 @@ if ($IsDistributed) {
   Step "Waiting for the application and property catalog to become ready"
 } else {
   Step "Waiting for the application to become ready"
-}
-
-function Get-BoundedEnvInt {
-  param(
-    [string]$Var,
-    [int]$Default,
-    [int]$Min,
-    [int]$Max
-  )
-  $raw = Get-EnvValue $Var
-  if (-not $raw) { $raw = [string]$Default }
-  $value = 0
-  if (-not [int]::TryParse($raw, [ref]$value) -or $value -lt $Min -or $value -gt $Max) {
-    Die "$Var must be an integer in [$Min,$Max] (got '$raw')"
-  }
-  return $value
 }
 
 function Get-ComposeServiceSnapshot {
@@ -1481,6 +1497,56 @@ while ($true) {
 # that keeps telemetry on was told so before it started.
 if ($TelemetryRenderState -ne 'on') {
   Show-TelemetryContainersNotice $projectName
+}
+
+# ---- harness versions backfill ----
+# Once, now that the stack is up: give existing environments their harness
+# versions. It runs as the one-shot operator command, like the bootstrap
+# (SERVICE_TYPE=bootstrap, STARTUP_DB_MUTATION_MODE=operator). Only the state
+# and counts of its last result line are printed. A failure warns and the
+# install goes on: the stack stays up, and the command can be run again.
+Step "Backfilling harness versions"
+$backfillRerun = "$DcText exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator $AppService python manage.py harness_versions_backfill --auto"
+$backfillOut = @()
+$backfillRc = 0
+$backfillLine = ''
+$backfillState = ''
+$backfillCounts = ''
+$backfillProcessed = ''
+# As for create_user below: stderr is not an error here. It is not printed;
+# only stdout is read.
+$savedPreference = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+try {
+  $backfillOut = @(& $DcCmd @DcArgs exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator $AppService python manage.py harness_versions_backfill --auto 2>$null)
+  $backfillRc = $LASTEXITCODE
+} finally {
+  $ErrorActionPreference = $savedPreference
+}
+foreach ($backfillEntry in $backfillOut) {
+  if ([string]$backfillEntry -cmatch '^Harness versions backfill: state=') { $backfillLine = [string]$backfillEntry }
+}
+if ($backfillLine -cmatch 'state=([a-z_]+)') { $backfillState = $Matches[1] }
+foreach ($backfillKey in @('total', 'processed', 'succeeded', 'failed', 'skipped', 'busy_organizations')) {
+  if (" $backfillLine " -cmatch "\s$backfillKey=(\d+)\s") {
+    $backfillCounts += " $backfillKey=$($Matches[1])"
+    if ($backfillKey -ceq 'processed') { $backfillProcessed = $Matches[1] }
+  }
+}
+if ($backfillRc -eq 0 -and $backfillState -ceq 'complete') {
+  $backfillDone = if ($backfillProcessed) { $backfillProcessed } else { '0' }
+  Ok "Harness versions backfilled ($backfillDone environments)"
+} elseif ($backfillRc -eq 0 -and $backfillState -ceq 'off') {
+  Say "  Harness versioning is off (HARNESS_VERSIONING_ENABLED=false); no backfill"
+} elseif ($backfillRc -eq 0 -and $backfillState -ceq 'already_running') {
+  Say "  A backfill is already running; check versioning status for progress."
+} elseif ($backfillRc -eq 0 -and -not $backfillState) {
+  Warn "The harness versions backfill printed no result. Run it again with: $backfillRerun"
+} elseif ($backfillRc -eq 0) {
+  Warn "The harness versions backfill ended with state=$backfillState$backfillCounts. Run it again with: $backfillRerun"
+} else {
+  $backfillDetail = if ($backfillState) { ", state=$backfillState$backfillCounts" } else { '' }
+  Warn "Harness versions backfill failed (exit $backfillRc$backfillDetail). The stack is up. It is a one-shot command in the $AppService service; its service log: $DcText logs $AppService. Run it again with: $backfillRerun"
 }
 
 # ---- create user ----

@@ -226,6 +226,7 @@ export default function GatewaySettingsSection() {
       {loading && <SettingsSkeleton />}
       {!loading && configFailed && (
         <GatewayEmptyState
+          variant="error"
           icon="settings"
           title="Couldn't load this gateway's settings"
           description={

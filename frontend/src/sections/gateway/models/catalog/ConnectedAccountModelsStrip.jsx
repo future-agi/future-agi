@@ -60,12 +60,16 @@ export default function ConnectedAccountModelsStrip() {
       })
     : "Not synced yet";
 
+  // Nothing to show until an account is connected; the Connected accounts
+  // page is where that starts.
+  if (!pooledModels.length) return null;
+
   return (
     <Box
       data-testid="connected-account-models-strip"
       sx={{
         p: 1.5,
-        borderRadius: "8px",
+        borderRadius: 1,
         border: "1px solid",
         borderColor: "divider",
         bgcolor: "background.paper",
@@ -85,19 +89,10 @@ export default function ConnectedAccountModelsStrip() {
             flexWrap="wrap"
             useFlexGap
           >
-            <Typography variant="m3" fontWeight={600}>
-              Connected account models
+            <Typography variant="m3">Models via connected accounts</Typography>
+            <Typography variant="s2" color="text.secondary">
+              {`${pooledModels.length} ${pooledModels.length === 1 ? "model" : "models"} · ${connectedProviderCount} ${connectedProviderCount === 1 ? "provider" : "providers"}`}
             </Typography>
-            <Chip
-              size="small"
-              color={pooledModels.length > 0 ? "success" : "default"}
-              variant="outlined"
-              label={
-                pooledModels.length > 0
-                  ? `${pooledModels.length} ${pooledModels.length === 1 ? "model" : "models"} · ${connectedProviderCount} ${connectedProviderCount === 1 ? "provider" : "providers"}`
-                  : "No connected accounts yet"
-              }
-            />
             <Typography
               variant="s3"
               color="text.secondary"
@@ -114,32 +109,29 @@ export default function ConnectedAccountModelsStrip() {
               disabled={refreshModels.isPending}
               data-testid="models-refresh-btn"
             >
-              {refreshModels.isPending ? "Refreshing..." : "Refresh Models"}
+              {refreshModels.isPending ? "Refreshing..." : "Refresh models"}
             </Button>
             <Button
               size="small"
-              variant="text"
+              variant="outlined"
               component={RouterLink}
               href={paths.dashboard.gateway.accounts}
             >
-              Manage Connected Accounts
+              Manage connected accounts
             </Button>
           </Stack>
         </Stack>
 
-        {pooledModels.length > 0 && (
-          <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-            {pooledModels.slice(0, 10).map((m) => (
-              <Chip
-                key={`${m.provider}-${m.id}`}
-                size="small"
-                color="primary"
-                variant="outlined"
-                label={`${m.id} · Available via Connected Account`}
-              />
-            ))}
-          </Stack>
-        )}
+        <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+          {pooledModels.slice(0, 10).map((m) => (
+            <Chip
+              key={`${m.provider}-${m.id}`}
+              size="small"
+              variant="outlined"
+              label={m.id}
+            />
+          ))}
+        </Stack>
       </Stack>
     </Box>
   );

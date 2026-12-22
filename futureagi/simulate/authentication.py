@@ -22,7 +22,7 @@ from rest_framework.exceptions import (
     PermissionDenied,
 )
 
-from accounts.authentication import APIKeyAuthentication
+from accounts.authentication import NO_WORKSPACE_ACCESS, APIKeyAuthentication
 
 if TYPE_CHECKING:
     from accounts.models import OrgApiKey
@@ -218,6 +218,16 @@ class HarnessAttemptUser:
         self.organization = attempt.job.organization
 
 
+def _bind_runner_request_scope(request, *, organization, workspace):
+    """Bind request scope for internal runner callbacks without org API throttling."""
+    request.organization = organization
+    request.workspace = workspace
+    setattr(request, NO_WORKSPACE_ACCESS, False)
+    http_request = getattr(request, "_request", request)
+    http_request._authenticated_request_scope = (organization, workspace)
+    setattr(http_request, NO_WORKSPACE_ACCESS, False)
+
+
 class HarnessAttemptAuthentication(BaseAuthentication):
     """Authenticate a bearer and fence against one registered hosted attempt."""
 
@@ -225,7 +235,11 @@ class HarnessAttemptAuthentication(BaseAuthentication):
         from django.utils import timezone
 
         from simulate.models import HostedHarnessAttempt
-        from simulate.services.hosted_harness import HostedHarnessError, hash_secret
+        from simulate.services.hosted_harness import (
+            HostedHarnessError,
+            attempt_displaced,
+            hash_secret,
+        )
 
         resolver_match = getattr(request, "resolver_match", None)
         kwargs = getattr(resolver_match, "kwargs", {}) if resolver_match else {}
@@ -253,9 +267,11 @@ class HarnessAttemptAuthentication(BaseAuthentication):
             ) from exc
         fence = request.headers.get("X-Harness-Fence", "")
         try:
-            attempt = HostedHarnessAttempt.no_workspace_objects.select_related(
-                "job", "job__organization"
-            ).get(id=attempt_id)
+            attempt = (
+                HostedHarnessAttempt.no_workspace_objects.using("default")
+                .select_related("job", "job__organization")
+                .get(id=attempt_id)
+            )
         except (ValidationError, ValueError, HostedHarnessAttempt.DoesNotExist) as exc:
             raise HostedHarnessError(
                 "attempt_not_found",
@@ -282,12 +298,17 @@ class HarnessAttemptAuthentication(BaseAuthentication):
                 "attempt bearer has expired",
                 status_code=401,
             )
-        if attempt.attempt_number < attempt.job.current_attempt_number:
+        if attempt_displaced(attempt, attempt.job):
             raise HostedHarnessError(
                 "attempt_superseded",
                 "attempt has been superseded",
                 status_code=409,
             )
+        _bind_runner_request_scope(
+            request,
+            organization=attempt.job.organization,
+            workspace=getattr(attempt.job, "workspace", None),
+        )
         return HarnessAttemptUser(attempt), attempt
 
 
@@ -344,6 +365,11 @@ class AgentFixEngineAuthentication(BaseAuthentication):
             or timezone.now() >= fix_run.token_expires_at
         ):
             raise refuse("authentication_expired", "the fix run bearer has expired")
+        _bind_runner_request_scope(
+            request,
+            organization=fix_run.organization,
+            workspace=getattr(fix_run, "workspace", None),
+        )
         return AgentFixEngineUser(fix_run), fix_run
 
 
@@ -467,6 +493,11 @@ class HarnessConversationAuthentication(BaseAuthentication):
                 status_code=409,
             )
         conversation = lease.conversation
+        _bind_runner_request_scope(
+            request,
+            organization=conversation.organization,
+            workspace=getattr(conversation, "workspace", None),
+        )
         return HarnessConversationUser(conversation), conversation
 
 

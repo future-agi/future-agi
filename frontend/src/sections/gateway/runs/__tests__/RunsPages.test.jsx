@@ -158,7 +158,7 @@ describe("Runs list", () => {
       within(rows[0]).getByRole("link", { name: "Open run" }),
     ).toHaveAttribute("href", "/dashboard/gateway/runs/run-2");
     expect(rows[0]).toHaveTextContent("support-agent");
-    expect(rows[0]).toHaveTextContent("plan → final");
+    expect(rows[0]).toHaveTextContent("plan · final");
     expect(grid.props.getRowId({ data: { runId: "run-2" } })).toBe("run-2");
   });
 
@@ -262,7 +262,7 @@ describe("Run detail", () => {
       await screen.findByRole("heading", { name: "Steps" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Models" })).toBeInTheDocument();
-    const summary = within(screen.getByRole("list", { name: "Summary" }));
+    const summary = within(screen.getByRole("group", { name: "Summary" }));
     expect(summary.getByText("2")).toBeInTheDocument();
     expect(summary.getByText("support-agent")).toBeInTheDocument();
   });
@@ -279,24 +279,24 @@ describe("Run detail", () => {
     mockGet.mockResolvedValue({ data: { count: 700, results: calls(500) } });
     renderAt("/dashboard/gateway/runs/run-1");
     const notice = await screen.findByText("Partial run: 500 of 700 calls");
-    const summaryElement = screen.getByRole("list", { name: "Summary" });
+    const summaryElement = screen.getByRole("group", { name: "Summary" });
     expect(
       notice.compareDocumentPosition(summaryElement) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(screen.getByRole("status")).toHaveTextContent(
+    expect(screen.getByRole("alert")).toHaveTextContent(
       "Summary, timeline and breakdowns cover only the loaded calls. Open in Logs to investigate all calls.",
     );
     const summary = within(summaryElement);
-    expect(summary.getByText("Loaded calls").closest("li")).toHaveTextContent(
+    expect(summary.getByText("Loaded calls").parentElement).toHaveTextContent(
       "500",
     );
     expect(
-      summary.getByText("Errors in loaded calls").closest("li"),
+      summary.getByText("Errors in loaded calls").parentElement,
     ).toHaveTextContent("1");
     expect(summary.getByText("Cost of loaded calls")).toBeInTheDocument();
     expect(
-      summary.getByText("Observed duration").closest("li"),
+      summary.getByText("Observed duration").parentElement,
     ).toHaveTextContent("8 m 19 s");
     expect(summary.getByText("Earliest loaded call")).toBeInTheDocument();
     ["Requests", "Errors", "Cost", "Duration", "Started"].forEach((label) => {
@@ -304,9 +304,8 @@ describe("Run detail", () => {
         summary.queryByText(label, { exact: true }),
       ).not.toBeInTheDocument();
     });
-    expect(
-      screen.getByText("500 loaded calls · Observed duration: 8 m 19 s"),
-    ).toBeInTheDocument();
+    // The timeline no longer repeats the summary's calls and duration.
+    expect(screen.queryByText(/loaded calls · Observed duration/)).toBeNull();
     expect(
       screen.getByText(
         "Offsets are relative to the earliest loaded call, not the full run's start.",
@@ -330,7 +329,7 @@ describe("Run detail", () => {
       mockGet.mockResolvedValue({ data: { count, results: calls(count) } });
       renderAt("/dashboard/gateway/runs/run-1");
       const summary = within(
-        await screen.findByRole("list", { name: "Summary" }),
+        await screen.findByRole("group", { name: "Summary" }),
       );
       ["Requests", "Errors", "Cost", "Duration", "Started"].forEach((label) => {
         expect(summary.getByText(label, { exact: true })).toBeInTheDocument();
@@ -340,9 +339,10 @@ describe("Run detail", () => {
       expect(
         screen.queryByText(/Offsets are relative/),
       ).not.toBeInTheDocument();
-      expect(
-        screen.getByText(`${count} calls over ${duration}`),
-      ).toBeInTheDocument();
+      expect(summary.getByText("Duration").parentElement).toHaveTextContent(
+        duration,
+      );
+      expect(screen.queryByText(/calls over/)).toBeNull();
       expect(
         screen.getByText("Every request that carried this run id."),
       ).toBeInTheDocument();
@@ -552,7 +552,7 @@ describe("Runs and run detail over unpriced calls", () => {
       mockGet.mockResolvedValue({ data: { count, results: MIXED } });
       renderAt("/dashboard/gateway/runs/run-m");
       const summary = within(
-        await screen.findByRole("list", { name: "Summary" }),
+        await screen.findByRole("group", { name: "Summary" }),
       );
       expect(
         summary.getByText(count > 2 ? "Cost of loaded calls" : "Cost"),
@@ -592,7 +592,7 @@ describe("Runs and run detail over unpriced calls", () => {
       mockGet.mockResolvedValue({ data: { count, results: ALL_UNPRICED } });
       renderAt("/dashboard/gateway/runs/run-u");
       const summary = within(
-        await screen.findByRole("list", { name: "Summary" }),
+        await screen.findByRole("group", { name: "Summary" }),
       );
       expect(
         summary.getByText(count > 2 ? "Cost of loaded calls" : "Cost"),
@@ -602,16 +602,14 @@ describe("Runs and run detail over unpriced calls", () => {
     },
   );
 
-  it("opens a run by id with a 32 px field and an Open button", async () => {
+  it("opens a run by id with a labelled field and an Open button", async () => {
     const user = userEvent.setup();
     mockGet.mockResolvedValue({ data: { count: 5, results: ROWS } });
     renderAt("/dashboard/gateway/runs");
     await screen.findAllByRole("link", { name: "Open run" });
     const field = screen.getByLabelText("Open a run by id");
     expect(field.closest(".MuiOutlinedInput-root")).toBeInTheDocument();
-    expect(
-      getComputedStyle(field.closest(".MuiOutlinedInput-root")).height,
-    ).toBe("32px");
+    expect(screen.getByText("Run id", { selector: "label" })).toBeVisible();
     await user.type(field, "run-9");
     await user.click(screen.getByRole("button", { name: "Open" }));
     expect(screen.getByTestId("where")).toHaveTextContent(

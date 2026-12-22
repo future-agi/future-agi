@@ -42,6 +42,10 @@ class LLMPromptRunner(BaseNodeRunner):
     resolution, and calls RunPrompt.
     """
 
+    def is_repeat_safe(self, config: dict) -> bool:
+        # A model call changes nothing outside; repeating it costs one more call.
+        return True
+
     def run(
         self,
         config: dict[str, Any],

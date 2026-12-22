@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import tarfile
+import uuid
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from functools import partial
@@ -283,16 +284,22 @@ def _runs_as_another_agent(conversation: HostedHarnessConversation) -> bool:
     )
 
 
-def holds_conversation(conversation: HostedHarnessConversation) -> bool:
-    """A rebuild's command waits in this conversation, or its result is landing: the
-    conversation's messages are not abandoned meanwhile. A fix's message is held
-    the same way."""
+def holds_conversation(
+    conversation: HostedHarnessConversation, *, now: datetime | None = None
+) -> bool:
+    """A rebuild's command waits in this conversation, or its result or a post-build
+    check's files are landing: the conversation's messages are not abandoned meanwhile.
+    A fix's message is held the same way."""
     from simulate.services.harness_readiness import fix_driver
+    from simulate.services.hosted_harness_conversation import platform_landing_pending
 
     if conversation.job.environment_id is not None:
         return False
     return (
         landing_pending(conversation.job)
+        or platform_landing_pending(
+            job=conversation.job, conversation=conversation, now=now
+        )
         or HarnessNudge.no_workspace_objects.filter(
             job_id=conversation.job_id,
             state__in=OPEN,
@@ -303,10 +310,15 @@ def holds_conversation(conversation: HostedHarnessConversation) -> bool:
 
 
 def waiting_since(conversation: HostedHarnessConversation, message: Message):
-    """When a message started waiting: a rebuild or fix command it queued behind
-    restarts the clock."""
+    """When a message started waiting: a rebuild, fix, or post-build check command it
+    queued behind restarts the clock."""
     from simulate.services.harness_readiness import fix_driver
+    from simulate.services.hosted_harness_conversation import (
+        last_post_build_check_finished_at,
+    )
 
+    if conversation.job.environment_id is not None:
+        return message.created_at
     closed = (
         HarnessNudge.no_workspace_objects.filter(
             job_id=conversation.job_id, closed_at__isnull=False
@@ -316,7 +328,8 @@ def waiting_since(conversation: HostedHarnessConversation, message: Message):
         .first()
     )
     settled = fix_driver.last_settled_at(conversation.job_id)
-    return max(one for one in (message.created_at, closed, settled) if one)
+    checked = last_post_build_check_finished_at(conversation)
+    return max(one for one in (message.created_at, closed, settled, checked) if one)
 
 
 # --- answer and stop -------------------------------------------------------------------
@@ -662,16 +675,98 @@ def _settle_chat_conversation(conversation: HostedHarnessConversation) -> bool:
     return bool(waiting)
 
 
+def _parse_uuid(value: Any) -> uuid.UUID | None:
+    if isinstance(value, uuid.UUID):
+        return value
+    if not value:
+        return None
+    try:
+        return uuid.UUID(str(value))
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def _conversation_moved_on(
+    conversation: HostedHarnessConversation,
+    *,
+    command_id: Any = None,
+    invocation_id: str | None = None,
+) -> bool:
+    """Return True once the conversation has moved past the withdrawn command's turn."""
+    if (
+        invocation_id
+        and conversation.active_invocation_id
+        and str(conversation.active_invocation_id) != str(invocation_id)
+    ):
+        return True
+    if command_id is None:
+        return False
+    command_key = str(command_id)
+    if HostedHarnessConversationEvent.no_workspace_objects.filter(
+        conversation=conversation,
+        kind__in=("turn_completed", "turn_interrupted"),
+        payload__command_message_id=command_key,
+    ).exists():
+        return True
+    withdrawn_uuid = _parse_uuid(command_id)
+    if withdrawn_uuid is None:
+        return False
+    withdrawn_sequence = (
+        conversation.messages.filter(id=withdrawn_uuid)
+        .values_list("sequence", flat=True)
+        .first()
+    )
+    if withdrawn_sequence is None:
+        return False
+    if conversation.messages.filter(
+        role=Message.Role.USER,
+        state=Message.State.DELIVERED,
+        reply_to__isnull=True,
+        sequence__gt=withdrawn_sequence,
+    ).exists():
+        return True
+    latest_turn = (
+        HostedHarnessConversationEvent.no_workspace_objects.filter(
+            conversation=conversation,
+            kind="turn_started",
+        )
+        .order_by("-sequence")
+        .first()
+    )
+    if latest_turn is not None:
+        latest_payload = latest_turn.payload or {}
+        latest_command = str(latest_payload.get("command_message_id") or "")
+        if latest_command and latest_command != command_key:
+            latest_uuid = _parse_uuid(latest_command)
+            if latest_uuid is not None:
+                latest_command_sequence = (
+                    conversation.messages.filter(id=latest_uuid)
+                    .values_list("sequence", flat=True)
+                    .first()
+                )
+                if (
+                    latest_command_sequence is not None
+                    and latest_command_sequence > withdrawn_sequence
+                ):
+                    return True
+    return False
+
+
 def hand_back_chat(
     environment_id: str,
     fence: tuple[Any, str] | None = None,
+    *,
+    command_id: Any = None,
+    invocation_id: str | None = None,
 ) -> tuple[str, str, bool] | None:
     """End the turn the environment's chat is running for a platform message that was
     withdrawn: its sandbox lease expires, so the sandbox can post nothing more, and the
-    reply it was streaming is closed. The conversation's id, the sandbox's provider ref
-    (blank without one) and whether other messages wait for a new sandbox; None without a
-    conversation or when ``fence`` no longer matches the conversation's lease. The caller
-    stops the sandbox and starts one for the waiting messages."""
+    reply it was streaming is closed. Returns the conversation's id, the sandbox's
+    provider ref (blank without one), and whether other messages wait for a new sandbox;
+    None without a conversation, when ``fence`` no longer matches the conversation's
+    lease, or when the conversation has moved on from ``command_id`` or
+    ``invocation_id``. The caller stops the sandbox and starts one for waiting
+    messages."""
     with transaction.atomic():
         conversation = (
             HostedHarnessConversation.no_workspace_objects.select_for_update()
@@ -679,6 +774,10 @@ def hand_back_chat(
             .first()
         )
         if conversation is None:
+            return None
+        if _conversation_moved_on(
+            conversation, command_id=command_id, invocation_id=invocation_id
+        ):
             return None
         if fence is not None:
             lease = _chat_lease(conversation, lock=True)

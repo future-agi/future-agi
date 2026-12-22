@@ -61,6 +61,8 @@ def _email_alert_payload():
         "name": "Test Alert",
         "recipients": ["test@example.com"],
         "events": ["error.occurred"],
+        "provider": "sendgrid",
+        "provider_config": {"api_key": "sg.test", "from_email": "alerts@example.com"},
     }
 
 

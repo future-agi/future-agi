@@ -821,24 +821,51 @@ class FailedIds:
 
     Backend CI re-runs these tests once in a new process (backend-ci.yml, Run
     shard). The receipts cut long ids short, so they cannot name the tests to
-    re-run. A process the HangWatchdog ended never reaches the session's end and
-    writes no file, so a shard with tests that never ran is not retried.
+    re-run.
+
+    A shard with tests that never ran gets no file, so it is not retried and
+    stays red: a retry covers the failed tests only, and a green shard that
+    lost tests cannot be healed by re-running the failed jobs. A process the
+    HangWatchdog ended never reaches the session's end. When it ends a
+    pytest-xdist worker, the controller does finish the session, but the tests
+    queued on that worker never run (--max-worker-restart=0): the controller
+    compares what the workers collected with what finished.
     """
 
     def __init__(self, path):
         self.path = path
         self.failed = {}
+        # The tests that have not finished, on a pytest-xdist controller only.
+        self.unfinished = None
+
+    @pytest.hookimpl(optionalhook=True)
+    def pytest_xdist_node_collection_finished(self, node, ids):
+        # Every worker collects the same ids: the first one's are the shard's.
+        if self.unfinished is None:
+            self.unfinished = dict.fromkeys(ids)
 
     def pytest_runtest_logreport(self, report):
         if report.failed:
             self.failed[report.nodeid] = None
+        # Any other phase than these two is a test's last report: its teardown,
+        # or the one xdist writes for the test a worker died in.
+        if self.unfinished and report.when not in ("setup", "call"):
+            self.unfinished.pop(report.nodeid, None)
 
     def pytest_sessionfinish(self, session, exitstatus):
         # Under pytest-xdist only the controller holds every worker's reports.
-        if hasattr(session.config, "workerinput"):
+        if hasattr(session.config, "workerinput") or self.unfinished:
             return
         with open(self.path, "w", encoding="utf-8", errors="surrogateescape") as out:
             out.writelines(f"{nodeid}\n" for nodeid in self.failed)
+
+    def pytest_terminal_summary(self, terminalreporter):
+        if self.unfinished:
+            first = next(iter(self.unfinished))[:SHOWN_ID_LENGTH]
+            terminalreporter.write_line(
+                f"{len(self.unfinished)} tests never ran, so no failed test is "
+                f"retried; first: {first!r}"
+            )
 
 
 class ImpactRecorder:

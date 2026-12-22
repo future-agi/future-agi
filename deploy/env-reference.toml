@@ -147,9 +147,9 @@ what breaks.
 
     [[part.section.row]]
     keys = ["SECRET_KEY"]
-    default = "`local-dev-only-not-for-production-replace-me`"
+    default = "generated on `secrets-data` volume in Distributed (`SECRET_KEY_FILE`), `local-dev-only-not-for-production-replace-me` in Standalone"
     setups = ["S", "D", "H"]
-    text = "Signs logins, tokens and password-reset links. Changing it signs everyone out. With `ENV_TYPE` other than `local`, the app refuses to start on Django's built-in default."
+    text = "Signs logins, tokens and password-reset links. Changing it signs everyone out. In Distributed Compose, when unset, bootstrap generates a persistent 32-byte key on the shared `secrets-data` volume and Django reads it via `SECRET_KEY_FILE`; an explicit `SECRET_KEY` always overrides it. With `ENV_TYPE` other than `local`, the app refuses to start on Django's built-in default."
 
     [[part.section.row]]
     keys = ["PG_PASSWORD"]
@@ -161,7 +161,7 @@ what breaks.
     keys = ["MINIO_ROOT_PASSWORD"]
     default = "`futureagi` (`.env.example` ships the placeholder `CHANGEME-set-by-bin-install`, which the installer replaces)"
     setups = ["S", "D", "H"]
-    text = "Object storage password: datasets, exports, media. Compose derives `S3_SECRET_KEY` from it. A `CHANGEME-` value next to existing volumes makes the installer stop and ask."
+    text = "Object storage password: datasets, exports, media. Compose derives `S3_SECRET_KEY` from it. A `CHANGEME-` value next to existing volumes makes the installer stop and ask. Standalone: when this and `MINIO_ROOT_USER` are each the default or a `CHANGEME-` placeholder (as in an `.env.example` copied without the installer), the bundled object storage and the app use a random key pair made on the first start and kept in `/data/secrets/object-storage` (root and the app's user only)."
 
     [[part.section.row]]
     keys = ["AGENTCC_INTERNAL_API_KEY"]
@@ -953,7 +953,7 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["HARNESS_VERSIONING_ENABLED"]
     default = "`false`"
     setups = ["S", "D", "H"]
-    text = "`true` records agent, environment and scenario versions for new and edited environments and pins each run to them. `false` is a kill switch: new environments are created unversioned, and environments that already have versions keep them. Turn it on only after `harness_versions_backfill` has run (see INSTALLATION.md, Upgrading, for how to run it)."
+    text = "`true` records agent, environment and scenario versions for new and edited environments and pins each run to them. `false` disables versioning for new environments; existing versions are retained. `bin/install`, `bin/install.ps1` and manual `bin/update apply` start `harness_versions_backfill --auto` after readiness, and Helm install/upgrade starts it after schema bootstrap (scheduled automatic apply does not invoke it). Invocation is not completion: `off` and `already_running` are not `complete`. A failed backfill warns and can be retried with the operator command documented in INSTALLATION.md, Upgrading."
 
     [[part.section.row]]
     keys = ["HARNESS_VERSIONING_NUDGES_ENABLED"]
@@ -2569,6 +2569,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "`true` says the MinIO is the bundled one, so the app owns its upload bucket's policy and keeps it current: agent source archives stay private to the app's own credentials. With `false`, the app adds nothing to an existing bucket's policy (on MinIO it still cuts anonymous writes and listings back to reads, as before); see [Object storage](repo:deploy/helm/futureagi/README.md#object-storage) for the statement to add yourself. A compose override that points `S3_*` at your own MinIO sets it `false`."
 
     [[part.section.row]]
+    keys = ["STORAGE_BUNDLED_SERVER"]
+    default = "S: `versitygw` (set by the image); unset elsewhere"
+    setups = ["S"]
+    text = "Which server the bundled object storage is. Standalone bundles VersityGW, whose bucket policies take no principal-type condition, so the app writes the private-prefix denial without one there. Read only with `STORAGE_BUNDLED=true`, `STORAGE_BACKEND=minio` and the app's endpoint on the bundled store; do not change. The denial applies to every key but the store's root keys, which the app uses: a VersityGW IAM key you add reads no private-prefix object."
+
+    [[part.section.row]]
     keys = ["PRIVATE_STORAGE_BUCKET"]
     default = "empty in both compose files (passes your `.env` value through; empty = unset); the app defaults to `futureagi-private` on bundled MinIO, and bundled Helm sets `futureagi-private`; external S3/MinIO: unset falls back to `UPLOAD_BUCKET_NAME` for one release with an error log; external GCS: required (fails closed)"
     setups = ["S", "D", "H"]
@@ -3450,6 +3456,12 @@ collected them can be indexed later with `fi-observed-catalog-backfill`
     default = "`3600` (300 to 7200)"
     setups = ["S", "D"]
     text = "Hard limit on the wait, extensions included. It matches the `app` healthcheck's `start_period`: on a slow or busy host a first boot's migrations can take over half an hour."
+
+    [[part.section.row]]
+    keys = ["INSTALL_MIGRATION_TIMEOUT_SECONDS"]
+    default = "`14400` (600 to 86400)"
+    setups = ["D"]
+    text = "How long `./bin/install` waits for the schema migrations (`postgres-schema-bootstrap`) before the rest of the stack starts. If it passes, the installer stops waiting and the migrations keep running; raise it for a very large database."
 
   [[part.section]]
   heading = "Fine-grained limits"

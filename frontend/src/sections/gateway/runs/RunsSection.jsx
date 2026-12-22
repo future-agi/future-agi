@@ -137,7 +137,7 @@ const runsColumns = () => [
     minWidth: 120,
     flex: 3,
     sortable: false,
-    valueGetter: ({ data }) => data.steps.join(" → "),
+    valueGetter: ({ data }) => data.steps.join(" · "),
     cellRenderer: ({ value }) => <Text value={value} />,
   },
   {
@@ -154,14 +154,7 @@ const runsColumns = () => [
     minWidth: 104,
     flex: 0.5,
     valueGetter: ({ data }) => data.errors,
-    cellRenderer: ({ value }) => (
-      <Box
-        component="span"
-        sx={{ color: value > 0 ? "error.main" : "text.secondary" }}
-      >
-        {value}
-      </Box>
-    ),
+    cellRenderer: ({ value }) => <Text value={value} />,
   },
   {
     colId: "models",
@@ -269,25 +262,14 @@ export default function RunsSection() {
             onSubmit={openRun}
             sx={{ display: "flex", gap: 1 }}
           >
-            <Box
-              component="label"
-              sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}
-            >
-              <Typography typography="s3" color="text.secondary">
-                Run id
-              </Typography>
-              <TextField
-                size="small"
-                value={openId}
-                onChange={(event) => setOpenId(event.target.value)}
-                placeholder="Open a run by id"
-                inputProps={{ "aria-label": "Open a run by id" }}
-                sx={{
-                  width: { xs: "100%", sm: 220 },
-                  "& .MuiOutlinedInput-root": { height: "32px" },
-                }}
-              />
-            </Box>
+            <TextField
+              size="small"
+              label="Run id"
+              value={openId}
+              onChange={(event) => setOpenId(event.target.value)}
+              inputProps={{ "aria-label": "Open a run by id" }}
+              sx={{ width: { xs: "100%", sm: 220 } }}
+            />
             <Button
               type="submit"
               variant="outlined"
@@ -310,6 +292,7 @@ export default function RunsSection() {
 
       {error ? (
         <GatewayEmptyState
+          variant="error"
           icon="alertCircle"
           title="Runs could not be loaded"
           description={error.message || "The gateway API did not answer."}

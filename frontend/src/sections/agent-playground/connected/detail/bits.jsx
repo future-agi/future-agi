@@ -34,7 +34,7 @@ Pill.propTypes = {
   tone: PropTypes.oneOf(["neutral", "primary"]),
 };
 
-export function Card({ title, action, children, sx }) {
+export function Card({ title, subtitle, action, children, sx }) {
   return (
     <Box
       sx={{
@@ -60,12 +60,22 @@ export function Card({ title, action, children, sx }) {
           borderColor: "divider",
         }}
       >
-        <Typography
-          component="div"
-          sx={{ typography: "m3", fontWeight: 500, flex: 1 }}
-        >
-          {title}
-        </Typography>
+        <Box sx={{ flex: 1, minWidth: 0, py: subtitle ? 0.75 : 0 }}>
+          <Typography
+            component="div"
+            sx={{ typography: "m3", fontWeight: 500 }}
+          >
+            {title}
+          </Typography>
+          {subtitle && (
+            <Typography
+              component="div"
+              sx={{ typography: "s2", color: "text.secondary" }}
+            >
+              {subtitle}
+            </Typography>
+          )}
+        </Box>
         {action}
       </Stack>
       {/* Its own box, so rows can drop the first top border with :first-of-type. */}
@@ -79,6 +89,7 @@ export function Card({ title, action, children, sx }) {
 }
 Card.propTypes = {
   title: PropTypes.node,
+  subtitle: PropTypes.node,
   action: PropTypes.node,
   children: PropTypes.node,
   sx: PropTypes.object,

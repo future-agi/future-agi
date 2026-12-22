@@ -14,6 +14,7 @@ from rest_framework import serializers
 
 from agentcc.contracts.gateway_admin import ProviderConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
+from agentcc.serializers.contracts import MAX_PROVIDER_LIMIT
 from agentcc.services.credential_manager import (
     NON_SECRET_CREDENTIAL_SETTINGS,
     SECRET_CREDENTIAL_FIELDS,
@@ -174,10 +175,14 @@ class AgentccProviderCredentialCreateSerializer(serializers.Serializer):
         child=serializers.CharField(), required=False, default=list
     )
     default_timeout_seconds = serializers.IntegerField(
-        min_value=0, required=False, default=60
+        min_value=0, max_value=MAX_PROVIDER_LIMIT, required=False, default=60
     )
-    max_concurrent = serializers.IntegerField(min_value=0, required=False, default=100)
-    conn_pool_size = serializers.IntegerField(min_value=0, required=False, default=100)
+    max_concurrent = serializers.IntegerField(
+        min_value=0, max_value=MAX_PROVIDER_LIMIT, required=False, default=100
+    )
+    conn_pool_size = serializers.IntegerField(
+        min_value=0, max_value=MAX_PROVIDER_LIMIT, required=False, default=100
+    )
     extra_config = serializers.DictField(required=False, default=dict)
 
     def validate_extra_config(self, value):
@@ -191,6 +196,10 @@ class AgentccProviderCredentialCreateSerializer(serializers.Serializer):
     def validate(self, attrs):
         # Checked as sent: the field trims each value, and an older mask can
         # end in a space or line break that the trimmed value has lost.
+        if format_reason := cohere_compatibility_format_error(
+            attrs.get("api_format"), attrs.get("base_url")
+        ):
+            raise serializers.ValidationError({"api_format": format_reason})
         reason = new_credentials_error(
             sent_credentials(self.initial_data, attrs),
             attrs["provider_name"],
@@ -808,13 +817,47 @@ _FIXED_PREFIX_LISTING_PROVIDERS = frozenset(
 )
 
 
+COHERE_COMPATIBILITY_FORMAT_ERROR = (
+    "Cohere's /compatibility/v1 endpoint uses the OpenAI-compatible API; "
+    "set api_format to 'openai' or use Cohere's native base URL."
+)
+
+
+def _is_cohere_compatibility_url(base_url):
+    """Whether ``base_url`` targets Cohere's OpenAI-compatible endpoint.
+
+    Host-agnostic matching is intentional so proxies fronting Cohere's
+    ``/compatibility/v1`` path are validated the same way.
+    """
+    if not base_url:
+        return False
+    try:
+        path = (urlsplit(str(base_url).strip()).path or "").rstrip("/").lower()
+    except ValueError:
+        return False
+    return path == "/compatibility/v1" or path.endswith("/compatibility/v1")
+
+
+def cohere_compatibility_format_error(api_format, base_url):
+    """Refuse pairing native ``cohere`` format with ``/compatibility/v1``."""
+    if _normalized_api_format(api_format) == "cohere" and _is_cohere_compatibility_url(
+        base_url
+    ):
+        return COHERE_COMPATIBILITY_FORMAT_ERROR
+    return None
+
+
 def _gateway_api_format(instance):
     """The API format the gateway uses for ``instance`` (override.go).
 
     When ``api_format`` is blank, the gateway infers it from ``provider_name``
-    via ``inferAPIFormat``, defaulting to ``"openai"``.
+    and ``base_url`` via ``EffectiveAPIFormat``, defaulting to ``"openai"``.
+    A Cohere ``/compatibility/v1`` URL always resolves to ``"openai"``.
     """
     api_format = _normalized_api_format(instance.api_format)
+    base_url = getattr(instance, "base_url", None) or ""
+    if _is_cohere_compatibility_url(base_url) and api_format.lower() in ("", "cohere"):
+        return "openai"
     if api_format:
         return api_format
     provider_name = getattr(instance, "provider_name", None) or ""
@@ -964,6 +1007,18 @@ def sent_credentials(initial_data, attrs):
     return sent if isinstance(sent, Mapping) else attrs["credentials"]
 
 
+def api_key_text_error(credentials):
+    """Why ``api_key`` cannot be sent in an HTTP header, or ``None``."""
+    api_key = credentials.get("api_key")
+    if isinstance(api_key, str) and not api_key.isascii():
+        return (
+            "The API key contains a character that cannot be sent to the provider, "
+            "such as a curly quote or an accented letter. Copy the key from the "
+            "provider again."
+        )
+    return None
+
+
 def new_credentials_error(credentials, provider_name, api_format, base_url=None):
     """Why ``credentials`` cannot be saved as new ones, or ``None``.
 
@@ -987,6 +1042,8 @@ def new_credentials_error(credentials, provider_name, api_format, base_url=None)
     if reason := nul_character_error(credentials, "credentials"):
         return reason
     if reason := masked_value_error(credentials):
+        return reason
+    if reason := api_key_text_error(credentials):
         return reason
     if reason := credential_name_error(credentials):
         return reason
@@ -1065,18 +1122,23 @@ class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
     models_list = serializers.ListField(child=serializers.CharField(), required=False)
 
     class LimitField(serializers.IntegerField):
-        def to_internal_value(self, data):
-            value = super().to_internal_value(data)
-            if value < 0 and (
-                not self.field_name
-                or value != getattr(self.parent.instance, self.field_name, None)
-            ):
-                self.fail("min_value", min_value=0)
-            return value
+        def __init__(self, **kwargs):
+            super().__init__(min_value=0, **kwargs)
 
-    default_timeout_seconds = LimitField(required=False)
-    max_concurrent = LimitField(required=False)
-    conn_pool_size = LimitField(required=False)
+        def run_validators(self, value):
+            if (
+                isinstance(value, int)
+                and value < 0
+                and self.field_name
+                and self.parent is not None
+                and value == getattr(self.parent.instance, self.field_name, None)
+            ):
+                return
+            super().run_validators(value)
+
+    default_timeout_seconds = LimitField(max_value=MAX_PROVIDER_LIMIT, required=False)
+    max_concurrent = LimitField(max_value=MAX_PROVIDER_LIMIT, required=False)
+    conn_pool_size = LimitField(max_value=MAX_PROVIDER_LIMIT, required=False)
     extra_config = serializers.DictField(required=False)
     is_active = serializers.BooleanField(required=False)
 
@@ -1108,6 +1170,19 @@ class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
         return value
 
     def validate(self, attrs):
+        if "api_format" in attrs or "base_url" in attrs:
+            effective_format = attrs.get(
+                "api_format",
+                self.instance.api_format if self.instance is not None else "",
+            )
+            effective_base_url = attrs.get(
+                "base_url",
+                self.instance.base_url if self.instance is not None else "",
+            )
+            if format_reason := cohere_compatibility_format_error(
+                effective_format, effective_base_url
+            ):
+                raise serializers.ValidationError({"api_format": format_reason})
         # A masked value a read returned (this one or an older one) is not
         # saved as a key, whatever else the dict carries. Bedrock and Vertex
         # keys count as a new key, as they do in update-provider. The check is

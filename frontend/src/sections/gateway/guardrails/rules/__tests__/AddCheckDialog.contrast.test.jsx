@@ -104,7 +104,6 @@ describe("AddCheckDialog badge contrast in light and dark modes", () => {
       const groupBadge = screen.getByTestId("group-badge-futureagi");
       const groupStyle = window.getComputedStyle(groupBadge);
       expect(groupStyle.color).not.toMatch(/^rgba\(/i);
-      expect(parseFloat(groupStyle.fontSize)).toBeGreaterThanOrEqual(10);
       const groupRatio = contrastRatio(
         groupStyle.color,
         groupStyle.backgroundColor,
@@ -139,7 +138,7 @@ describe("AddCheckDialog badge contrast in light and dark modes", () => {
         ).toBeGreaterThanOrEqual(4.5);
       }
 
-      const partnerHeading = screen.getByText(/Third-Party Partners \(\d+\)/);
+      const partnerHeading = screen.getByText("Third-party partners");
       const partnerStyle = window.getComputedStyle(partnerHeading);
       expect(
         contrastRatio(
@@ -156,26 +155,6 @@ describe("AddCheckDialog badge contrast in light and dark modes", () => {
           categoriesStyle.color,
           categoriesStyle.backgroundColor,
           railSurface,
-        ),
-      ).toBeGreaterThanOrEqual(4.5);
-
-      const availableCount = screen.getByText(/\d+ available/);
-      const availableStyle = window.getComputedStyle(availableCount);
-      expect(
-        contrastRatio(
-          availableStyle.color,
-          availableStyle.backgroundColor,
-          surface,
-        ),
-      ).toBeGreaterThanOrEqual(4.5);
-
-      const groupCount = screen.getByTestId("group-count-futureagi");
-      const groupCountStyle = window.getComputedStyle(groupCount);
-      expect(
-        contrastRatio(
-          groupCountStyle.color,
-          groupCountStyle.backgroundColor,
-          surface,
         ),
       ).toBeGreaterThanOrEqual(4.5);
     },

@@ -1,5 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
+import StatusBadge from "src/components/status-badge";
 import { Box, Chip, Stack, Typography } from "@mui/material";
 import { formatLatency, formatTokens } from "../../utils/formatters";
 import { formatLogCost } from "../logCost";
@@ -102,15 +103,26 @@ LatencyBar.propTypes = {
 };
 
 function BillingMark({ attempt }) {
-  if (attempt.outcome === "skipped") {
-    return <Chip size="small" variant="outlined" label="Not sent" />;
-  }
-  return attempt.billable ? (
-    <Chip size="small" variant="outlined" color="success" label="Billed" />
-  ) : (
-    <Chip size="small" variant="outlined" label="Not billed" />
+  const label =
+    attempt.outcome === "skipped"
+      ? "Not sent"
+      : attempt.billable
+        ? "Billed"
+        : "Not billed";
+  return (
+    <Typography component="span" typography="s2" color="text.secondary">
+      {label}
+    </Typography>
   );
 }
+
+// The outcome colours (success, error, warning) as status roles.
+const OUTCOME_ROLE = {
+  success: "success",
+  error: "danger",
+  warning: "warning",
+  info: "info",
+};
 
 BillingMark.propTypes = { attempt: PropTypes.object.isRequired };
 
@@ -133,11 +145,9 @@ function AttemptRow({ attempt, maxLatency }) {
       component="li"
       data-outcome={outcome}
       sx={{
-        p: 1.5,
-        border: 1,
+        py: 1,
+        borderBottom: 1,
         borderColor: "divider",
-        borderStyle: setAside ? "dashed" : "solid",
-        borderRadius: 1,
         opacity: setAside ? 0.75 : 1,
       }}
     >
@@ -149,7 +159,7 @@ function AttemptRow({ attempt, maxLatency }) {
           flexWrap="wrap"
           useFlexGap
         >
-          <Typography variant="caption" color="text.secondary">
+          <Typography typography="s3" color="text.secondary">
             #{attempt.index}
           </Typography>
           {kind && (
@@ -161,17 +171,20 @@ function AttemptRow({ attempt, maxLatency }) {
             />
           )}
           <Typography
-            variant="body2"
-            sx={{ fontFamily: GATEWAY_MONO, fontSize: 13, flex: 1 }}
+            typography="s1"
+            sx={{ fontFamily: GATEWAY_MONO, flex: 1 }}
           >
             {[provider, model].filter(Boolean).join(" / ") || "—"}
           </Typography>
           {outcome && (
-            <Chip
-              size="small"
-              variant="outlined"
+            <StatusBadge
+              role={
+                OUTCOME_ROLE[colorOf(ATTEMPT_OUTCOMES, outcome)] || "neutral"
+              }
+              variant="badge"
               label={labelOf(ATTEMPT_OUTCOMES, outcome)}
-              color={colorOf(ATTEMPT_OUTCOMES, outcome)}
+              size="sm"
+              dot={false}
             />
           )}
           <BillingMark attempt={attempt} />
@@ -185,11 +198,9 @@ function AttemptRow({ attempt, maxLatency }) {
           useFlexGap
         >
           {credential && (
-            <Chip
-              size="small"
-              variant="outlined"
-              label={labelOf(CREDENTIAL_TYPES, credential)}
-            />
+            <Typography typography="s3" color="text.secondary">
+              {labelOf(CREDENTIAL_TYPES, credential)}
+            </Typography>
           )}
           {status > 0 && (
             <Typography variant="caption" color="text.secondary">

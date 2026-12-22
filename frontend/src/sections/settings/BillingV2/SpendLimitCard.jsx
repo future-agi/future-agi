@@ -47,18 +47,27 @@ export default function SpendLimitCard() {
       setHardCapInput(String(suggestedHardCap));
       return;
     }
-    if (data?.hard_cap_usd != null) {
-      setHardCapInput(String(data.hard_cap_usd));
-    }
+    setHardCapInput(
+      data?.hard_cap_usd != null ? String(data.hard_cap_usd) : "",
+    );
   }, [data?.hard_cap_usd, suggestedHardCap]);
 
   const saveMutation = useMutation({
     mutationFn: (payload) => axios.put(SPEND_LIMIT_ENDPOINT(), payload),
-    onSuccess: (res) => {
+    onSuccess: (res, variables) => {
       setErrorMessage("");
+      if (variables?.hard_cap_usd == null) {
+        setHardCapInput("");
+      }
       queryClient.setQueryData(["v2-spend-limit"], res);
       queryClient.invalidateQueries({ queryKey: ["v2-spend-limit"] });
-      enqueueSnackbar("Monthly spend limit updated", { variant: "success" });
+      queryClient.invalidateQueries({ queryKey: ["v2-budgets"] });
+      enqueueSnackbar(
+        variables?.hard_cap_usd == null
+          ? "Monthly spend limit removed"
+          : "Monthly spend limit updated",
+        { variant: "success" },
+      );
     },
     onError: (err) => {
       const msg =
@@ -79,10 +88,18 @@ export default function SpendLimitCard() {
   }
 
   const currentHardCap = data?.hard_cap_usd ?? null;
+  const trimmedInput = hardCapInput.trim();
+  const canClearViaSave = trimmedInput === "" && currentHardCap != null;
 
   const handleSave = () => {
     setErrorMessage("");
-    const parsed = Number(hardCapInput);
+    if (trimmedInput === "") {
+      if (currentHardCap != null) {
+        saveMutation.mutate({ hard_cap_usd: null });
+      }
+      return;
+    }
+    const parsed = Number(trimmedInput);
     if (!Number.isFinite(parsed) || parsed <= 0) {
       setErrorMessage("Enter a valid positive spend limit in USD.");
       return;
@@ -90,8 +107,14 @@ export default function SpendLimitCard() {
     saveMutation.mutate({ hard_cap_usd: parsed });
   };
 
+  const handleRemove = () => {
+    if (currentHardCap == null || saveMutation.isPending) return;
+    setErrorMessage("");
+    saveMutation.mutate({ hard_cap_usd: null });
+  };
+
   return (
-    <Section variant="panel" sx={{ p: 3 }} data-testid="spend-limit-card">
+    <Section variant="panel" data-testid="spend-limit-card">
       <Stack spacing={2}>
         <Box>
           <Typography variant="subtitle1" fontWeight={600}>
@@ -119,7 +142,7 @@ export default function SpendLimitCard() {
         <Stack
           direction={{ xs: "column", sm: "row" }}
           spacing={1.5}
-          alignItems={{ xs: "stretch", sm: "flex-start" }}
+          alignItems={{ xs: "stretch", sm: "center" }}
         >
           <TextField
             label="Monthly hard cap (USD)"
@@ -136,12 +159,27 @@ export default function SpendLimitCard() {
           />
           <Button
             variant="contained"
-            size="medium"
+            size="small"
             onClick={handleSave}
-            disabled={saveMutation.isPending || !hardCapInput.trim()}
+            disabled={
+              saveMutation.isPending || (!trimmedInput && !canClearViaSave)
+            }
+            sx={{ whiteSpace: "nowrap" }}
           >
             {saveMutation.isPending ? "Saving..." : "Save spend limit"}
           </Button>
+          {currentHardCap != null && (
+            <Button
+              variant="outlined"
+              color="inherit"
+              size="small"
+              onClick={handleRemove}
+              disabled={saveMutation.isPending}
+              sx={{ whiteSpace: "nowrap" }}
+            >
+              Remove limit
+            </Button>
+          )}
         </Stack>
       </Stack>
     </Section>

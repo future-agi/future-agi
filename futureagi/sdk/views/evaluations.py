@@ -30,6 +30,7 @@ from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
 )
+from evaluations.ran_on import ran_on_label
 from model_hub.models.error_localizer_model import ErrorLocalizerStatus
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation
@@ -78,6 +79,7 @@ from sdk.utils.evaluations import (
     _run_protect,
     _run_standalone_eval,
     _validate_protect_standalone_template,
+    stored_ran_on_model,
 )
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
@@ -504,6 +506,7 @@ _POLL_RESULT_FIELDS = (
     "input_data",
     "reason",
     "runtime",
+    "model",
     "model_name",
     "output_type",
     "value",
@@ -695,6 +698,22 @@ class StandaloneEvalView_v2(APIView):
                 error_code = _failure_code(evaluation.metadata)
                 if error_code:
                     response_data["result"]["error_code"] = error_code
+
+            if getattr(settings, "EVAL_RAN_ON_LABEL_ENABLED", True) is True:
+                ran_on_model = stored_ran_on_model(evaluation.metadata)
+                chosen_model = evaluation.model_name
+                if ran_on_model is not None:
+                    # Only an agent evaluation records a ran-on model, and its
+                    # model is the one the agent evaluator was given. The sync
+                    # path never records model_name.
+                    chosen_model = chosen_model or evaluation.model
+                response_data["result"]["model"] = chosen_model
+                # The label compares with the model the agent evaluator was
+                # given: a run_config model in the request can replace the
+                # requested one, which the result still names.
+                response_data["result"]["ran_on_label"] = ran_on_label(
+                    ran_on_model, evaluation.model or chosen_model
+                )
 
             return self._gm.success_response(response_data)
 
@@ -1223,8 +1242,9 @@ class ConfigureEvaluationsView(APIView):
 
             ExternalEvalConfig.objects.create(
                 organization=user_organization,
+                workspace=getattr(request, "workspace", None),
                 eval_template=eval_template,
-                name=custom_eval_name,
+                name=custom_eval_name or eval_template.name,
                 config=serializer.validated_data.get("config", {}),
                 mapping=serializer.validated_data.get("inputs", {}),
                 model=serializer.validated_data.get("model_name"),

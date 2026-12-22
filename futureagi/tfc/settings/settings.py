@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 # Structured logging configuration
 from tfc.logging import configure_structlog, get_logging_config, init_sentry
+from tfc.settings.bundled_object_storage import apply_bundled_store_keys
 from tfc.settings.hosted_lifetimes import resolve_hosted_lifetimes
 from tfc.settings.runtime_setting_specs import (
     RUNTIME_NUMERIC_SETTING_SPECS as _runtime_numeric_setting_specs,
@@ -34,6 +35,7 @@ from tfc.settings.runtime_setting_specs import (
 from tfc.settings.skill_load_via import (
     parse_skill_load_via_denylist as _parse_skill_load_via_denylist,
 )
+from tfc.utils.compose_secrets import load_secret_key as _load_secret_key
 
 configure_structlog()
 
@@ -106,6 +108,18 @@ AGENT_EVAL_CONTEXT_DIGEST_PLAYGROUND = (
 AGENT_EVAL_CONTEXT_DIGEST_TASKS = (
     os.getenv("AGENT_EVAL_CONTEXT_DIGEST_TASKS", "false").strip().lower() in _TRUTHY_ENV
 )
+
+# Default-OFF switch for naming the model an agent evaluation ran on. OFF, the
+# eval task Usage view and the SDK eval result answer as before. ON, each run
+# there gains ran_on_label: the product name of the model the run ran on when
+# it is not the chosen one (evaluations/ran_on.py), else null. An agent run
+# shows the model its evaluator was given as the chosen one: on the Usage view
+# when the run records it, in the SDK result when no requested model is
+# recorded. Read per request by the API only: set it on the API and restart.
+# Charging is unchanged.
+EVAL_RAN_ON_LABEL_ENABLED = os.getenv(
+    "EVAL_RAN_ON_LABEL_ENABLED", "false"
+).strip().lower() in ("true", "1", "yes", "on")
 
 
 def _split_env(name: str, default: str = "") -> list[str]:
@@ -679,10 +693,11 @@ REST_FRAMEWORK = {
     "EXCEPTION_HANDLER": "accounts.authentication.custom_exception_handler",
 }
 
-# SECRET_KEY — sentinel default so the app starts for first-run self-host;
-# non-local environments using the default bail out loudly.
+# SECRET_KEY — explicit env var wins; otherwise read SECRET_KEY_FILE (used by
+# Distributed compose's shared secrets volume); finally fall back to the
+# sentinel default so non-local environments bail out loudly.
 _DEFAULT_SECRET_KEY = "django-insecure-<default-SECRET_KEY-replace-in-production>"
-SECRET_KEY = os.getenv("SECRET_KEY") or _DEFAULT_SECRET_KEY
+SECRET_KEY = _load_secret_key(default=_DEFAULT_SECRET_KEY)
 
 if not _IS_LOCAL and SECRET_KEY == _DEFAULT_SECRET_KEY:
     import sys as _sys
@@ -935,6 +950,31 @@ TOPICS_MAP = TOPICS_LIVE and os.environ.get("TOPICS_MAP", "on").strip().lower() 
 # read from the environment: only the E2E settings module can turn it on.
 TOPICS_FAULT_SWITCH = False
 
+
+def _topics_reader_connections(environ) -> int:
+    """How many extra database connections one process's Topics reads may
+    hold together to read their parts at once
+    (tracer.services.topics.analytics.prefetch); past it a read reads its
+    parts one after another, and 0 always does. Unset, the web workers
+    (GRANIAN_WORKERS, one by default) share 32 between them, far inside
+    Postgres's connections."""
+    try:
+        workers = max(1, int(str(environ.get("GRANIAN_WORKERS") or "1").strip()))
+    except ValueError:
+        workers = 1
+    from tfc.utils.env import env_int
+
+    return env_int(
+        "TOPICS_READER_CONNECTIONS",
+        max(2, 32 // workers),
+        env=environ,
+        minimum=0,
+        maximum=256,
+    )
+
+
+TOPICS_READER_CONNECTIONS = _topics_reader_connections(os.environ)
+
 # The Insights hub on a self-hosted install: the reads only the hub makes
 # (recent Instant eval questions across projects) answer 404 unless this is
 # on. The web app has its own switch, VITE_INSIGHTS_HUB; set both. A
@@ -1066,6 +1106,25 @@ CODE_EXECUTOR_LOCAL_FALLBACK = os.getenv(
 AGENT_PLAYGROUND_CODE_NODE_ENABLED = os.getenv(
     "AGENT_PLAYGROUND_CODE_NODE_ENABLED", "false"
 ).lower() in ("true", "1", "yes")
+# Organizations that may use code nodes while the flag above is on:
+# comma-separated organization IDs, or "*" for every organization.
+# Empty: no organization.
+AGENT_PLAYGROUND_CODE_NODE_ORG_IDS = frozenset(
+    org_id.strip()
+    for org_id in os.getenv("AGENT_PLAYGROUND_CODE_NODE_ORG_IDS", "").split(",")
+    if org_id.strip()
+)
+# Code node test runs: request budgets (DRF-style rates) and how many may run
+# at once per organization.
+CODE_NODE_TEST_RUN_ORG_THROTTLE_RATE = os.getenv(
+    "CODE_NODE_TEST_RUN_ORG_THROTTLE_RATE", "60/min"
+)
+CODE_NODE_TEST_RUN_USER_THROTTLE_RATE = os.getenv(
+    "CODE_NODE_TEST_RUN_USER_THROTTLE_RATE", "20/min"
+)
+CODE_NODE_TEST_RUN_ORG_CONCURRENCY = max(
+    1, int(os.getenv("CODE_NODE_TEST_RUN_ORG_CONCURRENCY", "3") or "3")
+)
 
 # How Jev evaluators reach TypeSafe, always on the org's own key. "gateway"
 # (default) sends them to the AgentCC gateway's /v1/systemone on
@@ -1394,6 +1453,7 @@ ERROR_FEED_ESCALATION_SOURCES = tuple(
 OMEGA_EE_INTERNAL_URL = os.getenv("OMEGA_EE_INTERNAL_URL", "").strip()
 OMEGA_EE_INTERNAL_TOKEN = os.getenv("OMEGA_EE_INTERNAL_TOKEN", "").strip()
 OMEGA_OS_API_KEY = os.getenv("OMEGA_OS_API_KEY", "").strip()
+OMEGA_TRIGGER_ASSERTION_SECRET = os.getenv("OMEGA_TRIGGER_ASSERTION_SECRET", "").strip()
 ERROR_FEED_OMEGA_DELAY_SECONDS = _env_int("ERROR_FEED_OMEGA_DELAY_SECONDS", 60)
 ERROR_FEED_OMEGA_LEASE_SECONDS = _env_int("ERROR_FEED_OMEGA_LEASE_SECONDS", 120)
 ERROR_FEED_OMEGA_PROJECT_CONCURRENCY = int(
@@ -2466,6 +2526,12 @@ ANNOTATION_EXPORT_BUCKET_NAME = os.getenv("ANNOTATION_EXPORT_BUCKET_NAME", "")
 # Storage backend: "s3" (default/US), "gcs" (EU via S3-interop HMAC keys),
 # or "minio" (self-hosted OSS local stack)
 STORAGE_BACKEND = os.getenv("STORAGE_BACKEND", "s3")
+# Standalone: processes deploy/standalone/bin/start did not launch (`docker
+# compose exec app python manage.py shell`) sign with the keys it gave the
+# bundled object storage, not the compose defaults or .env.example's CHANGEME-
+# placeholder. Every object-storage client reads S3_ACCESS_KEY and S3_SECRET_KEY
+# when it is made, after this.
+apply_bundled_store_keys()
 GCS_HMAC_ACCESS_KEY = os.getenv("GCS_HMAC_ACCESS_KEY", "")
 GCS_HMAC_SECRET_KEY = os.getenv("GCS_HMAC_SECRET_KEY", "")
 
@@ -2780,6 +2846,14 @@ USAGE_EVENTS_ENABLED = (
 )
 USAGE_EVENTS_MAX_LEN = env_int("USAGE_EVENTS_MAX_LEN", 1_000_000, minimum=1)
 
+# Outbound gateway webhook event housekeeping limits (0 disables a limit).
+AGENTCC_WEBHOOK_PENDING_MAX_AGE_HOURS = env_int(
+    "AGENTCC_WEBHOOK_PENDING_MAX_AGE_HOURS", 24, minimum=0
+)
+AGENTCC_WEBHOOK_MAX_PENDING_PER_WEBHOOK = env_int(
+    "AGENTCC_WEBHOOK_MAX_PENDING_PER_WEBHOOK", 10_000, minimum=0
+)
+
 # Orgs created at or after this instant see only Environments in Simulate. Set it
 # to the start of the deploy that introduces the restriction, in UTC, the same
 # value in every region. Unset means 2026-10-28T00:00:00Z, the day v1.56.0 (the
@@ -2788,6 +2862,13 @@ USAGE_EVENTS_MAX_LEN = env_int("USAGE_EVENTS_MAX_LEN", 1_000_000, minimum=1)
 RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF = env_datetime(
     "RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF", "2026-10-28T00:00:00Z"
 )
+
+# While this is false, a call site of the shared usage-check helper
+# (tfc/temporal/simulate/usage_precheck.py) that passes `observe=` logs
+# `usage_precheck_would_refuse` instead of refusing. Set it true to refuse there.
+SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES = os.getenv(
+    "SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES", "false"
+).strip().lower() in ("true", "1", "yes", "on")
 
 # Django Channels layer. CHANNEL_LAYER_BACKEND: auto (default) | memory | redis |
 # rabbitmq. With one web process the layer lives in memory and needs no broker;
@@ -2859,6 +2940,11 @@ DATA_UPLOAD_MAX_NUMBER_FIELDS = DATA_UPLOAD_MAX_NUMBER_FILES + 24
 init_sentry(component="django")
 
 # gRPC-framework settings
+# The framework passes SERVER_INTERCEPTORS as given to grpc.aio.server()
+# (grpcrunaioserver) or grpc.server() (grpcrunserver), so these are instances,
+# not import strings, and each server needs its own kind.
+from tfc.grpc_call_log import server_interceptors  # noqa: E402
+
 GRPC_FRAMEWORK = {
     "ROOT_HANDLERS_HOOK": "tracer.handlers.grpc_handlers",
     "DEFAULT_AUTHENTICATION_CLASSES": [
@@ -2868,6 +2954,10 @@ GRPC_FRAMEWORK = {
         ("grpc.max_receive_message_length", 100 * 1024 * 1024),  # 100MB
         ("grpc.max_send_message_length", 100 * 1024 * 1024),  # 100MB
     ],
+    # One "grpc_call" log line per call: method, status, duration, whether an
+    # x-api-key header was sent (never its value) and the status class. The
+    # interceptor matches the server this command runs.
+    "SERVER_INTERCEPTORS": server_interceptors(),
 }
 
 

@@ -1,6 +1,7 @@
 package gemini
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,7 +13,6 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
@@ -152,6 +152,14 @@ func toolCallIDName(id string) string {
 // routes a prior turn from another provider). Both the Gemini API and Vertex AI
 // recognize this literal value and skip strict signature validation.
 const dummyThoughtSignature = "skip_thought_signature_validator"
+
+// IsSignedToolCallID reports whether a tool_call id carries a thoughtSignature
+// this adapter packed into it (packToolCallID), in either form: the base64url
+// "-sig-" form or the legacy "::sig::" form. Routing uses it to tell tool
+// history the native adapter can restore from history it cannot.
+func IsSignedToolCallID(id string) bool {
+	return toolCallIDSignature(id) != ""
+}
 
 type geminiFileData struct {
 	MimeType string `json:"mimeType"`
@@ -1348,10 +1356,21 @@ func logPromptBlocked(model, blockReason string, stream bool) {
 
 func parseGeminiError(status int, body []byte, secrets ...string) *models.APIError {
 	var errResp geminiErrorResponse
-	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error.Message != "" {
+	parsed := false
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) > 0 && trimmed[0] == '[' {
+		var arr []geminiErrorResponse
+		if err := json.Unmarshal(trimmed, &arr); err == nil && len(arr) > 0 && arr[0].Error.Message != "" {
+			errResp = arr[0]
+			parsed = true
+		}
+	} else if err := json.Unmarshal(trimmed, &errResp); err == nil && errResp.Error.Message != "" {
+		parsed = true
+	}
+	if parsed {
 		// An answer with no RPC status is coded by its HTTP status:
 		// "provider_" alone names nothing.
-		code := "provider_" + privacy.RedactCredentials(errResp.Error.Status, common.ProviderRedacted)
+		code := "provider_" + common.RedactProviderText(errResp.Error.Status, secrets...)
 		if errResp.Error.Status == "" {
 			code = fmt.Sprintf("provider_%d", status)
 		}
@@ -1359,7 +1378,7 @@ func parseGeminiError(status int, body []byte, secrets ...string) *models.APIErr
 			Status:         mapGeminiStatus(errResp.Error.Status),
 			Type:           mapGeminiErrorType(errResp.Error.Status),
 			Code:           code,
-			Message:        privacy.RedactCredentials(errResp.Error.Message, common.ProviderRedacted),
+			Message:        common.RedactProviderText(errResp.Error.Message, secrets...),
 			ProviderStatus: status,
 		}
 	}

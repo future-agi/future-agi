@@ -4865,13 +4865,14 @@ class DashboardQueryBuilder:
                         raise InvalidMetricCombinationError(
                             "Range filters require numeric annotation output"
                         )
-                    json_key = "value" if output_type == "thumbs_up_down" else "text"
                     filter_expr = (
-                        f"JSONExtract({annotation_alias}.value, '{json_key}', "
+                        f"JSONExtract({annotation_alias}.value, 'text', "
                         "'Nullable(String)')"
                     )
                     filter_value = _coerce_string_filter_value(val, op)
                     if output_type == "thumbs_up_down":
+                        # The vote the annotation metric counts, however stored.
+                        filter_expr = thumbs_vote_sql_expr(f"{annotation_alias}.value")
                         thumb_tokens = {
                             "thumbs up": "up",
                             "thumbs down": "down",
@@ -4900,11 +4901,19 @@ class DashboardQueryBuilder:
                             filter_value = thumb_tokens.get(
                                 filter_value.strip().lower(), filter_value
                             )
-                    filter_condition = f"{filter_expr} IS NOT NULL AND " + (
-                        f"notEmpty({filter_expr})"
-                        if is_presence
-                        else f"{filter_expr} {op_symbol} %({val_key})s"
-                    )
+                    if output_type == "thumbs_up_down":
+                        # A blank or unknown vote matches no filter, negative included.
+                        filter_condition = f"{filter_expr} IN ('up', 'down')"
+                        if not is_presence:
+                            filter_condition += (
+                                f" AND {filter_expr} {op_symbol} %({val_key})s"
+                            )
+                    else:
+                        filter_condition = f"{filter_expr} IS NOT NULL AND " + (
+                            f"notEmpty({filter_expr})"
+                            if is_presence
+                            else f"{filter_expr} {op_symbol} %({val_key})s"
+                        )
                 else:
                     raise InvalidMetricCombinationError(
                         f"'{leaf_column}' annotations of type "

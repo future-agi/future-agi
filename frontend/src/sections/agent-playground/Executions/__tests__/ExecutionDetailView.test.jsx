@@ -2,7 +2,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import React from "react";
 import { fireEvent, render, screen } from "src/utils/test-utils";
 import ExecutionDetailView from "../ExecutionDetailView";
-import { useGetExecutionDetail } from "src/api/agent-playground/agent-playground";
+import {
+  useGetExecutionDetail,
+  useGetNodeTemplates,
+} from "src/api/agent-playground/agent-playground";
 
 const { detailProps, invalidateQueries } = vi.hoisted(() => ({
   detailProps: vi.fn(),
@@ -11,6 +14,7 @@ const { detailProps, invalidateQueries } = vi.hoisted(() => ({
 
 vi.mock("src/api/agent-playground/agent-playground", () => ({
   useGetExecutionDetail: vi.fn(),
+  useGetNodeTemplates: vi.fn(),
 }));
 
 vi.mock("@tanstack/react-query", () => ({
@@ -74,6 +78,18 @@ const execution = (status, subStatus) => ({
 describe("ExecutionDetailView - node detail wiring", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("loads the node templates the step detail renders with, without relying on the graph", () => {
+    useGetExecutionDetail.mockReturnValue({
+      data: execution("success"),
+      isLoading: false,
+      isError: false,
+    });
+
+    render(<ExecutionDetailView graphId="graph-1" executionId="root-exec" />);
+
+    expect(useGetNodeTemplates).toHaveBeenCalled();
   });
 
   it.each(["running", "success"])(

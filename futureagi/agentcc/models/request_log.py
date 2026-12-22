@@ -46,6 +46,16 @@ class AgentccRequestLog(BaseModel):
     is_stream = models.BooleanField(default=False)
     is_error = models.BooleanField(default=False)
     error_message = models.TextField(blank=True, default="")
+    # The gateway's own error code for the request (the log entry's top-level
+    # error_code). Null on rows stored before the column existed and on
+    # requests without one.
+    error_code = models.CharField(max_length=128, null=True, blank=True)
+    # Whose words error_message is: "gateway", "provider" (a provider's own
+    # error answer) or "client" (the caller ended the request).
+    error_source = models.CharField(max_length=16, null=True, blank=True)
+    # Gateway enforcement or provider failure: "budget", "rate_limit",
+    # "provider", or "denied" for a refused MCP tool call.
+    error_category = models.CharField(max_length=16, null=True, blank=True)
     cache_hit = models.BooleanField(default=False)
     fallback_used = models.BooleanField(default=False)
     guardrail_triggered = models.BooleanField(default=False)
@@ -62,9 +72,52 @@ class AgentccRequestLog(BaseModel):
     response_headers = models.JSONField(null=True, blank=True)
     guardrail_results = models.JSONField(null=True, blank=True)
 
+    # Log entry v2 columns. Each is nullable (NULL = not reported, as on every
+    # row written before v2) or carries a database default, so a process still
+    # running the previous model keeps inserting while the migration rolls out.
+    # Billing
+    billing_mode = models.CharField(max_length=16, null=True, blank=True)
+    credential_type = models.CharField(max_length=8, null=True, blank=True)
+    cost_source = models.CharField(max_length=32, null=True, blank=True)
+    usage_estimated = models.BooleanField(null=True, blank=True)
+    served_upstream_provider = models.CharField(max_length=64, null=True, blank=True)
+    # Tokens and attempts
+    cached_tokens = models.IntegerField(null=True, blank=True)
+    cache_write_tokens = models.IntegerField(null=True, blank=True)
+    reasoning_tokens = models.IntegerField(null=True, blank=True)
+    attempt_count = models.SmallIntegerField(default=1, db_default=1)
+    # Identity
+    generation_id = models.CharField(max_length=64, null=True, blank=True)
+    # Agent
+    agent_framework = models.CharField(max_length=32, null=True, blank=True)
+    agent_id = models.CharField(max_length=128, null=True, blank=True)
+    agent_version = models.CharField(max_length=128, null=True, blank=True)
+    agent_run_id = models.CharField(max_length=128, null=True, blank=True)
+    agent_parent_run_id = models.CharField(max_length=128, null=True, blank=True)
+    agent_root_run_id = models.CharField(max_length=128, null=True, blank=True)
+    agent_task_id = models.CharField(max_length=128, null=True, blank=True)
+    agent_workflow = models.CharField(max_length=128, null=True, blank=True)
+    agent_step = models.CharField(max_length=32, null=True, blank=True)
+    agent_step_source = models.CharField(max_length=32, null=True, blank=True)
+    agent_turn = models.IntegerField(null=True, blank=True)
+    agent_env = models.CharField(max_length=32, null=True, blank=True)
+    agent_identity_source = models.CharField(max_length=32, null=True, blank=True)
+    budget_scope = models.CharField(max_length=128, null=True, blank=True)
+    # Routing
+    policy_version = models.CharField(max_length=64, null=True, blank=True)
+    policy_variant = models.CharField(max_length=16, null=True, blank=True)
+    catalog_snapshot_id = models.CharField(max_length=32, null=True, blank=True)
+    auto_routed = models.BooleanField(null=True, blank=True)
+    # App, user and privacy
+    app_title = models.CharField(max_length=128, null=True, blank=True)
+    app_referer = models.CharField(max_length=256, null=True, blank=True)
+    end_user = models.CharField(max_length=256, null=True, blank=True)
+    tags = models.JSONField(null=True, blank=True)
+    content_mode = models.CharField(max_length=8, null=True, blank=True)
+
     class Meta:
         db_table = "agentcc_request_log"
-        ordering = ["-created_at"]
+        ordering = ["-started_at", "-id"]
         indexes = [
             models.Index(fields=["organization", "-started_at"]),
             models.Index(fields=["model"]),

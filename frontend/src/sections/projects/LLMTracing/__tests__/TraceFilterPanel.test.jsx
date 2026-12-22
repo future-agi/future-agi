@@ -6069,6 +6069,22 @@ describe("exact manual attribute fallback", () => {
     ).toEqual(["status", "first_page_key", "catalog_sample_key"]);
   });
 
+  it("keeps the caller's own attributes beside canonical pages", () => {
+    const clinic = {
+      id: "clinic",
+      name: "clinic",
+      category: "attribute",
+      catalogSearchFallback: true,
+    };
+    expect(
+      mergeRetainedAttributeProperties(
+        [clinic, { id: "sampled_key", category: "attribute" }],
+        [],
+        { canonical: true },
+      ).map((property) => property.id),
+    ).toEqual(["clinic"]);
+  });
+
   it("retains raw attributes whose id matches a system metric", () => {
     expect(
       mergeRetainedAttributeProperties(
@@ -6803,6 +6819,44 @@ describe("exact manual attribute fallback", () => {
 });
 
 describe("filter-value picker bounded-read UX", () => {
+  it("asks to select values until the list has read none", () => {
+    const { anchorEl } = renderPanel({
+      source: "traces",
+      propertyNamespace: "traces",
+      projectId: "project-trace-values",
+      properties: [
+        {
+          id: "model",
+          name: "Model",
+          category: "system",
+          type: "string",
+          apiColType: "SYSTEM_METRIC",
+        },
+      ],
+      currentFilters: [
+        {
+          field: "model",
+          fieldName: "Model",
+          fieldCategory: "system",
+          fieldType: "string",
+          apiColType: "SYSTEM_METRIC",
+          operator: "in",
+          value: [],
+        },
+      ],
+    });
+    const trigger = document.querySelector(
+      '[data-filter-value-trigger="model"]',
+    );
+    // Not opened yet: its values are not read, so none are missing.
+    expect(trigger).toHaveTextContent("Select values...");
+    fireEvent.click(trigger);
+    // Opened, and the read found none: an exact value is what is left.
+    expect(trigger).toHaveTextContent("Search or enter an exact value");
+
+    document.body.removeChild(anchorEl);
+  });
+
   it.each([
     [
       "system",
@@ -7304,12 +7358,12 @@ describe("filter-value picker bounded-read UX", () => {
     expect(fetchNextPage).not.toHaveBeenCalled();
     rerenderPanel();
     expect(fetchNextPage).not.toHaveBeenCalled();
-    expect(
-      screen.queryByText(/No retained values found/i),
-    ).not.toBeInTheDocument();
+    // The design's one empty sentence, also while older values may still be
+    // read at the end of the list (was "No values found yet. Continue
+    // searching or enter an exact value.").
     expect(
       screen.getByText(
-        "No values found yet. Continue searching or enter an exact value.",
+        "No retained values found — type to search, or add an exact value",
       ),
     ).toBeInTheDocument();
     expect(

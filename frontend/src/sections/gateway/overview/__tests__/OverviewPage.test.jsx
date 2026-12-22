@@ -241,7 +241,7 @@ describe("first request and independent recovery", () => {
     expect(panel.querySelector("pre")).toBeNull();
     expect(panel.textContent).not.toContain("YOUR_MODEL");
     expect(
-      within(panel).getByRole("link", { name: "Manage providers" }),
+      within(panel).getByRole("link", { name: "Browse models" }),
     ).toBeInTheDocument();
     await userEvent.click(
       within(panel).getByRole("button", { name: "Discover models" }),
@@ -284,7 +284,7 @@ describe("first request and independent recovery", () => {
         panel.getByRole("button", { name: "Copy endpoint" }),
       ).toBeEnabled();
       expect(
-        panel.getByRole("link", { name: "Create a key" }),
+        panel.getByRole("button", { name: "Create a key" }),
       ).toBeInTheDocument();
       const alert = screen.getByText(message).closest('[role="alert"]');
       await userEvent.click(
@@ -443,7 +443,7 @@ describe("first request and independent recovery", () => {
       ),
     ).toBeInTheDocument();
     expect(
-      setup.getByText(/run it with your personal API key/),
+      setup.getByText(/snippet with your personal API key/),
     ).toBeInTheDocument();
   });
 });
@@ -544,12 +544,12 @@ describe("AI Gateway overview", () => {
     ["Cost", "/dashboard/gateway/analytics/cost"],
     ["Avg latency", "/dashboard/gateway/analytics/latency"],
     ["Error rate", "/dashboard/gateway/analytics/errors"],
+    ["Cache hit rate", "/dashboard/gateway/providers/cache"],
   ])("opens Analytics from the %s figure", async (label, href) => {
     renderPage();
     const kpis = within(screen.getByTestId("overview-kpis"));
-    const link = kpis.getByText(label).closest("a");
-    expect(link).toHaveAttribute("href", href);
-    await userEvent.click(link);
+    const figure = kpis.getByText(label).closest('[role="button"]');
+    await userEvent.click(figure);
     expect(window.location.pathname).toBe(href);
     window.history.pushState({}, "", "/");
   });
@@ -693,9 +693,11 @@ describe("AI Gateway overview", () => {
     const endpoint = within(screen.getByTestId("overview-endpoint"));
     expect(endpoint.getByText(/"model": "openai\/gpt-4o"/)).toBeInTheDocument();
     expect(endpoint.getByText(/\$AGENTCC_API_KEY/)).toBeInTheDocument();
+    // The snippet's own "Create a key" fills it; no second link below.
     expect(
-      endpoint.getByRole("link", { name: "Create a key" }),
-    ).toHaveAttribute("href", "/dashboard/gateway/keys?create=1");
+      endpoint.getByRole("button", { name: "Create a key" }),
+    ).toBeInTheDocument();
+    expect(endpoint.queryByRole("link", { name: "Create a key" })).toBeNull();
     await user.click(endpoint.getByRole("tab", { name: "Python" }));
     expect(
       endpoint.getByText(/base_url="https:\/\/gateway\.example\.test\/v1"/),
@@ -1119,7 +1121,7 @@ describe("AI Gateway overview: Try a model", () => {
       // The step points at the snippet, not at a console run.
       expect(start.queryByText(/try a model in the console/)).toBeNull();
       expect(
-        start.getByText(/run it with your personal API key/),
+        start.getByText(/snippet with your personal API key/),
       ).toBeInTheDocument();
     },
   );
@@ -1471,9 +1473,11 @@ describe("GatewayOverviewPage request logging banner", () => {
     renderPage();
 
     expect(screen.queryByTestId("request-logging-off-banner")).toBeNull();
-    expect(screen.getByTestId("gateway-request-counter")).toHaveTextContent(
-      "9 requests observed",
-    );
+    // The Requests figure carries the count; the header does not repeat it.
+    expect(screen.queryByTestId("gateway-request-counter")).toBeNull();
+    expect(
+      within(screen.getByTestId("overview-kpis")).getByText("9"),
+    ).toBeInTheDocument();
   });
 
   it("does NOT complete First successful request when logging is off and only failed attempts occurred", () => {
@@ -1522,9 +1526,7 @@ describe("GatewayOverviewPage request logging banner", () => {
     expect(
       screen.getByTestId("request-logging-off-banner"),
     ).toBeInTheDocument();
-    expect(screen.getByTestId("gateway-request-counter")).toHaveTextContent(
-      "4 requests observed",
-    );
+    expect(screen.queryByTestId("gateway-request-counter")).toBeNull();
     // All 3 onboarding steps (provider, key, successful request) complete so GettingStarted collapses to "Show setup".
     expect(
       screen.getByRole("button", { name: "Show setup" }),

@@ -48,7 +48,7 @@ from simulate.services.harness_versioning import archives, hashing
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_sandbox.base import SandboxCommandStep
 from simulate.services.hosted_sandbox.guest_files import (
-    read_archive_bytes,
+    read_archive_to_spool,
     read_file_head,
 )
 
@@ -2576,14 +2576,10 @@ def fill_bundle(
                 **log,
             )
             return
-        sealed = _filled_files(
-            archives.read_archive(
-                read_archive_bytes(
-                    sandbox, _FILL_ARCHIVE, timeout=_FILL_DOWNLOAD_TIMEOUT_SECONDS
-                )
-            ),
-            paths,
-        )
+        with read_archive_to_spool(
+            sandbox, _FILL_ARCHIVE, timeout=_FILL_DOWNLOAD_TIMEOUT_SECONDS
+        ) as archive_spool:
+            sealed = _filled_files(archives.read_archive(archive_spool), paths)
         certificate = sealed_certificate(sealed)
         if certificate is None:
             # Not all written yet; a later poll packs it again.

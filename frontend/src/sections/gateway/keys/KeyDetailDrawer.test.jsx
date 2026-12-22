@@ -219,8 +219,10 @@ describe("KeyDetailDrawer per-key analytics", () => {
       expect(screen.getByText("Other key")).toBeInTheDocument();
       for (const label of ["Requests", "Cost", "Tokens", "Error rate"]) {
         expect(
-          screen.getByText(label, { selector: "p, span" }).parentElement,
-        ).toHaveTextContent("Loading…");
+          screen
+            .getByText(label, { selector: "dt" })
+            .parentElement.querySelector('[aria-label="Loading…"]'),
+        ).not.toBeNull();
       }
       expect(screen.queryByTestId("usage-chart")).toBeNull();
       for (const calls of [overviewCalls, usageCalls]) {
@@ -237,8 +239,10 @@ describe("KeyDetailDrawer per-key analytics", () => {
     analyticsState.queryState = { isPending: true };
     renderDrawer();
     expect(
-      screen.getByText("Requests", { selector: "p, span" }).parentElement,
-    ).toHaveTextContent("RequestsLoading…");
+      screen
+        .getByText("Requests", { selector: "dt" })
+        .parentElement.querySelector('[aria-label="Loading…"]'),
+    ).not.toBeNull();
     expect(screen.queryByTestId("usage-chart")).toBeNull();
   });
 
@@ -321,8 +325,7 @@ describe("KeyDetailDrawer per-key analytics", () => {
     renderDrawer();
 
     const figure = (label) =>
-      screen.getByText(label, { selector: "p, span" }).parentElement
-        .textContent;
+      screen.getByText(label, { selector: "dt" }).parentElement.textContent;
     expect(figure("Requests")).toBe("Requests0");
     expect(figure("Cost")).toBe("Cost$0.00");
     expect(figure("Tokens")).toBe("Tokens0");
@@ -337,8 +340,7 @@ describe("KeyDetailDrawer per-key analytics", () => {
     renderDrawer();
 
     const figure = (label) =>
-      screen.getByText(label, { selector: "p, span" }).parentElement
-        .textContent;
+      screen.getByText(label, { selector: "dt" }).parentElement.textContent;
     expect(figure("Requests")).toBe("Requests\u2014");
     expect(figure("Cost")).toBe("Cost\u2014");
     expect(figure("Tokens")).toBe("Tokens\u2014");
@@ -349,7 +351,7 @@ describe("KeyDetailDrawer per-key analytics", () => {
   // "$0.00". It reads unknown when none had a price, a floor when some had.
   it("reads the key's Cost as unknown or a floor when its requests had no price", () => {
     const figure = (label) =>
-      screen.getByText(label, { selector: "p, span" }).parentElement;
+      screen.getByText(label, { selector: "dt" }).parentElement;
     analyticsState.overview = {
       total_requests: { value: 4, trend: null },
       total_cost: { value: "0", trend: null, unpriced_requests: 4 },
@@ -414,7 +416,7 @@ describe("KeyDetailDrawer actions", () => {
         onRevoke={onRevoke}
       />,
     );
-    screen.getByRole("button", { name: "Rotate" }).click();
+    screen.getByRole("button", { name: "Rotate key" }).click();
     screen.getByRole("button", { name: "Revoke" }).click();
     expect(onRotate).toHaveBeenCalledWith(keyState.data);
     expect(onRevoke).toHaveBeenCalledWith(keyState.data);
@@ -425,7 +427,7 @@ describe("KeyDetailDrawer actions", () => {
   it("offers no actions on a revoked key", () => {
     keyState.data = { ...keyState.data, status: "revoked" };
     render(<KeyDetailDrawer keyId="key-uuid" open onClose={vi.fn()} />);
-    expect(screen.queryByRole("button", { name: "Rotate" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Rotate key" })).toBeNull();
     expect(screen.getByText("Revoked")).toBeInTheDocument();
     expect(
       screen.getByText(/Gateway enforcement is not confirmed/),
@@ -438,7 +440,7 @@ describe("KeyDetailDrawer actions", () => {
     for (const name of ["Edit", "Revoke"]) {
       expectAdminOnly(screen.getByRole("button", { name }));
     }
-    expect(screen.queryByRole("button", { name: "Rotate" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Rotate key" })).toBeNull();
     expect(screen.getByRole("link", { name: /View logs/i })).toBeEnabled();
   });
 });

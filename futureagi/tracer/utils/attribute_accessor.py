@@ -148,11 +148,11 @@ def span_raw_log(
 ) -> dict[str, Any]:
     """The provider call payload (``raw_log``) in a voice span's attributes.
 
-    ClickHouse keeps it as a JSON string in ``attrs_string`` (collector
-    ingest) or as an object in ``attributes_extra`` (PG-era rows); return a
-    dict either way, ``{}`` when absent, unparseable or not an object. An
-    unparseable payload is logged with *span_id*, never its content (it
-    carries phone numbers).
+    ClickHouse keeps it in ``attributes_extra`` (as a JSON string on
+    collector ingest or an object on PG-era rows) and, for older collector
+    rows, as a JSON string in ``attrs_string``; return a dict either way,
+    ``{}`` when absent, unparseable or not an object. An unparseable payload
+    is logged with *span_id*, never its content (it carries phone numbers).
     """
     raw_log = attrs.get("raw_log")
     if isinstance(raw_log, str) and raw_log:

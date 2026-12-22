@@ -346,7 +346,7 @@ describe("Gateway Enterprise controls (Data Masking & Protect) in OSS vs Enterpr
       </oss.Wrapper>,
     );
 
-    expect(screen.getByText("Audit Logging")).toBeInTheDocument();
+    expect(screen.getByText("Audit logging")).toBeInTheDocument();
     expect(screen.getByText("Enterprise")).toBeInTheDocument();
     expect(
       screen.getByText(/Audit log export sinks require Future AGI Enterprise/i),

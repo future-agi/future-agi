@@ -174,7 +174,7 @@ def retained(monkeypatch, settings):
         llm._prepare_completion_payload = Mock(
             return_value={"model": "gpt-4o", "messages": MESSAGES}
         )
-        llm._update_cost = Mock()
+        llm._record_call = Mock()
         llm._handle_final_fallback = Mock(return_value="unexpected fallback")
         llm._handle_final_fallback_async = AsyncMock(return_value="unexpected fallback")
         return llm

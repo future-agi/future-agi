@@ -244,7 +244,7 @@ export const PARTNER_CHECKS_A = [
     hideConfidence: true,
     fixedScore: true,
     scope:
-      "Reads the tools a model request offers and the tool calls in its messages. Tool calls made through this gateway's /mcp endpoint are not checked.",
+      "Reads offered tools and tool calls in messages; calls through this gateway's /mcp endpoint aren't checked.",
     fields: [
       {
         key: "blocked_tools",

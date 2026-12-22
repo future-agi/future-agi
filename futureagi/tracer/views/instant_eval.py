@@ -10,6 +10,7 @@ The runs themselves (estimate, start, summary, rows, export, control) are in
 ``tracer.views.instant_eval_scale``.
 """
 
+import hashlib
 import json
 from collections import Counter
 from datetime import UTC
@@ -68,6 +69,10 @@ def _project(request, project_id):
 # ─── History ────────────────────────────────────────────────────────────────
 HISTORY_SCAN = 500
 INSTANT_TASK_PREFIX = "Instant eval"
+# A live ("Keep answering") task in these states answers new rows, or will.
+LIVE_TASK_STATUSES = ("pending", "running")
+# How long a page of live tasks' answer counts is kept.
+LIVE_TALLY_TTL = 60
 # A finished run's history line is a few hundred bytes and its key moves with
 # the run's answers version and update time, so this only bounds the cache.
 # Long, because a page whose lines all expired counts up to 50 runs at once.
@@ -82,6 +87,9 @@ class InstantEvalRunsQuerySerializer(serializers.Serializer):
     search = serializers.CharField(max_length=200, required=False, allow_blank=True)
     # One run, for a page that opens it by id.
     task_id = serializers.UUIDField(required=False)
+    # The questions answered live ("Keep answering" tasks still running)
+    # instead of the runs: the hub's "Always on" cards.
+    live = serializers.BooleanField(required=False, default=False)
     page_number = serializers.IntegerField(min_value=0, required=False, default=0)
     page_size = serializers.IntegerField(
         min_value=1, max_value=50, required=False, default=20
@@ -313,13 +321,16 @@ class InstantEvalRunsView(InstantEvalLicenseRequired, APIView):
         # A "Keep answering" task is continuous: it never finishes and isn't
         # a run, so History leaves it out (a page polls while a run is live).
         # A change explanation's re-score is that explanation's, not History's.
-        tasks = (
-            EvalTask.objects.filter(
-                project=project, deleted=False, name__startswith=INSTANT_TASK_PREFIX
+        tasks = EvalTask.objects.filter(
+            project=project, deleted=False, name__startswith=INSTANT_TASK_PREFIX
+        ).exclude(evals__config__has_key=RESCORE_CONFIG_KEY)
+        if params.get("live"):
+            # Only the live tasks still answering, for the "Always on" cards.
+            tasks = tasks.filter(
+                run_type=RunType.CONTINUOUS, status__in=LIVE_TASK_STATUSES
             )
-            .exclude(run_type=RunType.CONTINUOUS)
-            .exclude(evals__config__has_key=RESCORE_CONFIG_KEY)
-        )
+        else:
+            tasks = tasks.exclude(run_type=RunType.CONTINUOUS)
         if params.get("task_id"):
             tasks = tasks.filter(id=params["task_id"])
         if params.get("search"):
@@ -334,12 +345,40 @@ class InstantEvalRunsView(InstantEvalLicenseRequired, APIView):
         ]
         start = params["page_number"] * params["page_size"]
         page = runs[start : start + params["page_size"]]
-        return self._gm.success_response(
-            {
-                "runs": _history_rows(page, _billed()),
-                "has_more": start + params["page_size"] < len(runs),
-            }
-        )
+        # A live task never finishes, so its tally is never kept for good:
+        # it is kept briefly instead, so the rails that read it every 30 s
+        # count each task's answers once a minute at most.
+        key = _live_key(project, page) if params.get("live") else None
+        kept = _cache_read(key) if key else None
+        if kept is not None:
+            return self._gm.success_response(kept)
+        body = {
+            "runs": _history_rows(page, _billed()),
+            "has_more": start + params["page_size"] < len(runs),
+        }
+        if key:
+            _cache_write(key, body, LIVE_TALLY_TTL)
+        return self._gm.success_response(body)
+
+
+def _live_key(project, page: list[tuple]) -> str:
+    """The cache key of a page of live tasks: the project and its tasks."""
+    tasks = ",".join(str(task.id) for task, _, _ in page)
+    return f"ie-live:v1:{project.id}:{hashlib.sha1(tasks.encode()).hexdigest()}"
+
+
+def _cache_read(key: str):
+    try:
+        return cache.get(key)
+    except Exception:  # noqa: BLE001 - a cache outage only costs a count
+        return None
+
+
+def _cache_write(key: str, value, ttl: int) -> None:
+    try:
+        cache.set(key, value, ttl)
+    except Exception:  # noqa: BLE001 - a cache outage only costs a count
+        return
 
 
 def _billed() -> bool:

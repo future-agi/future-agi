@@ -4,6 +4,7 @@ import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import IconButton from "@mui/material/IconButton";
+import ListItemIcon from "@mui/material/ListItemIcon";
 import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
 import Skeleton from "@mui/material/Skeleton";
@@ -16,6 +17,8 @@ import { useNavigate } from "react-router-dom";
 
 import { paths } from "src/routes/paths";
 import { CustomTabs } from "src/components/tabs/tabs";
+import Iconify from "src/components/iconify";
+import { dsTypography } from "src/theme/ds-tokens";
 
 import { useGatewayContext } from "../context/useGatewayContext";
 import {
@@ -33,7 +36,6 @@ import { GatewayIcon } from "../shell/gateway-icons";
 import ConfirmDialog from "../components/ConfirmDialog";
 import StackedRowCards, { cardMenuAnchor } from "../components/StackedRowCards";
 import useCardLayout from "../components/useCardLayout";
-import FaIcon from "../providers/ui/FaIcon";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import { GATEWAY_ADMIN_ONLY, useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import {
@@ -107,34 +109,9 @@ function Clipped({ value, secondary }) {
 
 Clipped.propTypes = { value: PropTypes.node, secondary: PropTypes.bool };
 
-// Below Admin the button is disabled, and its tooltip (on the wrapping span)
-// says why.
-function DeleteButton({ label, onClick, disabled, canEdit }) {
-  return (
-    <Tooltip title={canEdit ? label : GATEWAY_ADMIN_ONLY}>
-      <span>
-        <IconButton
-          size="small"
-          aria-label={label}
-          onClick={onClick}
-          disabled={disabled || !canEdit}
-        >
-          <GatewayIcon name="trash" size={16} />
-        </IconButton>
-      </span>
-    </Tooltip>
-  );
-}
-
-DeleteButton.propTypes = {
-  label: PropTypes.string.isRequired,
-  onClick: PropTypes.func.isRequired,
-  disabled: PropTypes.bool,
-  canEdit: PropTypes.bool.isRequired,
-};
-
-// Phone cards: one 32 px menu beside the status pill holds the row actions.
-// Below Admin the trigger is disabled and its tooltip says why.
+// One 32 px ⋯ menu holds a row's actions, in the grid and on phone cards.
+// Below Admin the trigger is disabled and its tooltip says why. The trigger
+// names the row ("Actions for x"); red stays on the confirm.
 function CardActions({ name, items, canEdit }) {
   const [anchor, setAnchor] = useState(null);
   return (
@@ -148,7 +125,7 @@ function CardActions({ name, items, canEdit }) {
             disabled={!canEdit}
             onClick={(event) => setAnchor(event.currentTarget)}
           >
-            <FaIcon name="more" />
+            <Iconify icon="solar:menu-dots-bold" width={16} />
           </IconButton>
         </span>
       </Tooltip>
@@ -162,12 +139,18 @@ function CardActions({ name, items, canEdit }) {
         {items.map((item) => (
           <MenuItem
             key={item.label}
+            aria-label={item.ariaLabel}
             disabled={item.disabled}
             onClick={() => {
               setAnchor(null);
               item.onClick();
             }}
           >
+            {item.icon && (
+              <ListItemIcon>
+                <Iconify icon={item.icon} width={16} />
+              </ListItemIcon>
+            )}
             {item.label}
           </MenuItem>
         ))}
@@ -221,8 +204,8 @@ function ChannelTestResult({ outcome, onClose, alertingEnabled }) {
             mt: 0.5,
             whiteSpace: "pre-wrap",
             wordBreak: "break-word",
+            ...dsTypography.code_sm,
             fontFamily: GATEWAY_MONO,
-            fontSize: 12,
           }}
         >
           {result.response_body}
@@ -231,7 +214,7 @@ function ChannelTestResult({ outcome, onClose, alertingEnabled }) {
       {result?.delivered && alertingEnabled !== true && (
         <Box component="div" sx={{ mt: 0.5 }}>
           Alerting is switched off for this organization (Settings &gt; Org
-          Config &gt; Alerting), so real alerts are not sent to this channel
+          config &gt; Alerting), so real alerts are not sent to this channel
           until it is turned on.
         </Box>
       )}
@@ -472,6 +455,67 @@ export default function AlertsSection({ tab = "rules" }) {
 
   // Each minimum holds its header: the label, 32 px of padding, the 24 px
   // menu button and, sortable, the 24 px sort arrow (monitoring/__tests__).
+  // A row's actions, for the grid's ⋯ menu and the phone card's.
+  const ruleActions = useCallback(
+    (row) => {
+      const busy = !canEdit || writeBusy || Boolean(editTarget);
+      return [
+        {
+          label: "Edit",
+          icon: "solar:pen-linear",
+          disabled: busy || Boolean(configError),
+          onClick: () => {
+            setRuleError(null);
+            setEditTarget(row);
+          },
+        },
+        {
+          label: isOn(row) ? "Pause" : "Resume",
+          icon: isOn(row) ? "solar:pause-linear" : "solar:play-linear",
+          disabled: busy || Boolean(configError),
+          onClick: () => toggleRule(row),
+        },
+        {
+          label: "Delete",
+          icon: "solar:trash-bin-trash-linear",
+          disabled: busy,
+          onClick: () =>
+            setDeleteTarget({ kind: "rule", item: row, name: row.name }),
+        },
+      ];
+    },
+    [canEdit, configError, editTarget, toggleRule, writeBusy],
+  );
+
+  const channelActions = useCallback(
+    (row) => [
+      {
+        label: "Edit",
+        icon: "solar:pen-linear",
+        disabled: !canEdit || channelBusy || Boolean(configError),
+        onClick: () => setEditChannel(row),
+      },
+      {
+        label: testingChannel === row.name ? "Sending..." : "Send test",
+        icon: "solar:letter-linear",
+        disabled:
+          !canEdit ||
+          !isOn(row) ||
+          Boolean(testingChannel) ||
+          Boolean(editChannel),
+        onClick: () => sendTest(row),
+      },
+      {
+        label: "Delete",
+        icon: "solar:trash-bin-trash-linear",
+        disabled: !canEdit || channelBusy,
+        onClick: () =>
+          setDeleteTarget({ kind: "channel", item: row, name: row.name }),
+      },
+    ],
+    [canEdit, channelBusy, configError, editChannel, sendTest, testingChannel],
+  );
+
   const ruleColumns = useMemo(
     () => [
       {
@@ -553,81 +597,23 @@ export default function AlertsSection({ tab = "rules" }) {
       {
         colId: "actions",
         headerName: "",
-        width: 224,
-        minWidth: 224,
-        maxWidth: 224,
+        width: 56,
+        minWidth: 56,
+        maxWidth: 56,
         flex: 0,
         sortable: false,
         resizable: false,
         valueGetter: ({ data }) => data.name,
         cellRenderer: ({ data }) => (
-          <Stack
-            direction="row"
-            alignItems="center"
-            spacing={0.5}
-            sx={{ height: "100%" }}
-          >
-            <GatewayAdminOnly allowed={canEdit}>
-              <Button
-                variant="outlined"
-                size="small"
-                aria-label={`Edit rule ${data.name}`}
-                disabled={
-                  !canEdit ||
-                  writeBusy ||
-                  Boolean(editTarget) ||
-                  Boolean(configError)
-                }
-                onClick={() => {
-                  if (!canEdit || writeBusy) return;
-                  setRuleError(null);
-                  setEditTarget(data);
-                }}
-              >
-                Edit
-              </Button>
-            </GatewayAdminOnly>
-            <GatewayAdminOnly allowed={canEdit}>
-              <Button
-                variant="outlined"
-                size="small"
-                aria-label={`${isOn(data) ? "Pause" : "Resume"} rule ${data.name}`}
-                disabled={
-                  !canEdit ||
-                  writeBusy ||
-                  Boolean(editTarget) ||
-                  Boolean(configError)
-                }
-                onClick={() => toggleRule(data)}
-              >
-                {isOn(data) ? "Pause" : "Resume"}
-              </Button>
-            </GatewayAdminOnly>
-            <DeleteButton
-              label={`Delete rule ${data.name}`}
-              disabled={writeBusy || Boolean(editTarget)}
-              canEdit={canEdit}
-              onClick={() =>
-                setDeleteTarget({
-                  kind: "rule",
-                  item: data,
-                  name: data.name,
-                })
-              }
-            />
-          </Stack>
+          <CardActions
+            name={data.name}
+            canEdit={canEdit}
+            items={ruleActions(data)}
+          />
         ),
       },
     ],
-    [
-      canEdit,
-      configError,
-      editTarget,
-      keyLabel,
-      ruleStatus,
-      toggleRule,
-      writeBusy,
-    ],
+    [canEdit, keyLabel, ruleActions, ruleStatus],
   );
 
   const channelColumns = useMemo(
@@ -686,83 +672,23 @@ export default function AlertsSection({ tab = "rules" }) {
       {
         colId: "actions",
         headerName: "",
-        width: 224,
-        minWidth: 224,
-        maxWidth: 224,
+        width: 56,
+        minWidth: 56,
+        maxWidth: 56,
         flex: 0,
         sortable: false,
         resizable: false,
         valueGetter: ({ data }) => data.name,
         cellRenderer: ({ data }) => (
-          <Stack
-            direction="row"
-            alignItems="center"
-            spacing={0.5}
-            sx={{ height: "100%" }}
-          >
-            <GatewayAdminOnly allowed={canEdit}>
-              <Button
-                size="small"
-                aria-label={`Edit channel ${data.name}`}
-                disabled={!canEdit || channelBusy || Boolean(configError)}
-                onClick={() => {
-                  if (!canEdit || channelBusy) return;
-                  setEditChannel(data);
-                }}
-              >
-                Edit
-              </Button>
-            </GatewayAdminOnly>
-            <GatewayAdminOnly allowed={canEdit}>
-              <Tooltip
-                title={
-                  isOn(data)
-                    ? ""
-                    : "This channel is off, so the gateway does not hold it."
-                }
-              >
-                <span>
-                  <Button
-                    size="small"
-                    aria-label={`Send test to channel ${data.name}`}
-                    disabled={
-                      !canEdit ||
-                      !isOn(data) ||
-                      Boolean(testingChannel) ||
-                      Boolean(editChannel)
-                    }
-                    onClick={() => sendTest(data)}
-                  >
-                    {testingChannel === data.name ? "Sending..." : "Send test"}
-                  </Button>
-                </span>
-              </Tooltip>
-            </GatewayAdminOnly>
-            <DeleteButton
-              label={`Delete channel ${data.name}`}
-              disabled={channelBusy}
-              canEdit={canEdit}
-              onClick={() =>
-                setDeleteTarget({
-                  kind: "channel",
-                  item: data,
-                  name: data.name,
-                })
-              }
-            />
-          </Stack>
+          <CardActions
+            name={data.name}
+            canEdit={canEdit}
+            items={channelActions(data)}
+          />
         ),
       },
     ],
-    [
-      canEdit,
-      channelBusy,
-      configError,
-      editChannel,
-      rules,
-      sendTest,
-      testingChannel,
-    ],
+    [canEdit, channelActions, rules],
   );
 
   const onTab = (_event, slug) =>
@@ -807,7 +733,7 @@ export default function AlertsSection({ tab = "rules" }) {
         )
       }
     >
-      <Box sx={{ borderBottom: 1, borderColor: "divider" }}>
+      <Box>
         <CustomTabs value={active} onChange={onTab} aria-label="Alerts views">
           {TABS.map((t) => (
             <Tab
@@ -819,14 +745,20 @@ export default function AlertsSection({ tab = "rules" }) {
         </CustomTabs>
       </Box>
 
-      <Typography typography="s2" color="text.secondary">
-        A rule runs only on a gateway that enforces org alerting; each
-        rule&apos;s status says what this gateway reports. After a rule fires it
-        waits its cooldown ({DEFAULT_ALERT_COOLDOWN} when none is set) before it
-        can fire again; a 0s cooldown fires on every request past its threshold.
-        {isRules &&
-          " Pause keeps the rule saved as Disabled; Resume does not switch org alerting on."}
-      </Typography>
+      <Stack direction="row" alignItems="center" spacing={0.5}>
+        <Typography typography="s2" color="text.secondary">
+          {isRules
+            ? "Each rule's status says what this gateway reports."
+            : "Where a rule sends its notification."}
+        </Typography>
+        <Tooltip
+          title={`A rule runs only on a gateway that enforces org alerting. After a rule fires it waits its cooldown (${DEFAULT_ALERT_COOLDOWN} when none is set) before it can fire again; a 0s cooldown fires on every request past its threshold. Pause keeps the rule saved as Disabled; Resume does not switch org alerting on.`}
+        >
+          <IconButton size="small" aria-label="About alert rules">
+            <Iconify icon="solar:info-circle-linear" width={16} />
+          </IconButton>
+        </Tooltip>
+      </Stack>
 
       {ruleError && (
         <Alert
@@ -862,6 +794,7 @@ export default function AlertsSection({ tab = "rules" }) {
         </Stack>
       ) : configError && !config ? (
         <GatewayEmptyState
+          variant="error"
           icon="alerts"
           title="Couldn't load your alert rules"
           description={
@@ -892,41 +825,13 @@ export default function AlertsSection({ tab = "rules" }) {
                 />
               );
             }}
-            renderAction={(row) => {
-              const busy = writeBusy || Boolean(editTarget);
-              return (
-                <CardActions
-                  name={row.name}
-                  canEdit={canEdit}
-                  items={[
-                    {
-                      label: "Edit",
-                      disabled: busy || Boolean(configError),
-                      onClick: () => {
-                        setRuleError(null);
-                        setEditTarget(row);
-                      },
-                    },
-                    {
-                      label: isOn(row) ? "Pause" : "Resume",
-                      disabled: busy || Boolean(configError),
-                      onClick: () => toggleRule(row),
-                    },
-                    {
-                      label: "Delete",
-                      danger: true,
-                      disabled: busy,
-                      onClick: () =>
-                        setDeleteTarget({
-                          kind: "rule",
-                          item: row,
-                          name: row.name,
-                        }),
-                    },
-                  ]}
-                />
-              );
-            }}
+            renderAction={(row) => (
+              <CardActions
+                name={row.name}
+                canEdit={canEdit}
+                items={ruleActions(row)}
+              />
+            )}
           />
         ) : (
           <StackedRowCards
@@ -956,33 +861,7 @@ export default function AlertsSection({ tab = "rules" }) {
               <CardActions
                 name={row.name}
                 canEdit={canEdit}
-                items={[
-                  {
-                    label: "Edit",
-                    disabled: channelBusy || Boolean(configError),
-                    onClick: () => setEditChannel(row),
-                  },
-                  {
-                    label:
-                      testingChannel === row.name ? "Sending..." : "Send test",
-                    disabled:
-                      !isOn(row) ||
-                      Boolean(testingChannel) ||
-                      Boolean(editChannel),
-                    onClick: () => sendTest(row),
-                  },
-                  {
-                    label: "Delete",
-                    danger: true,
-                    disabled: channelBusy,
-                    onClick: () =>
-                      setDeleteTarget({
-                        kind: "channel",
-                        item: row,
-                        name: row.name,
-                      }),
-                  },
-                ]}
+                items={channelActions(row)}
               />
             )}
           />
@@ -994,11 +873,9 @@ export default function AlertsSection({ tab = "rules" }) {
           columnDefs={isRules ? ruleColumns : channelColumns}
           stateKey={isRules ? "gateway-alert-rules" : "gateway-alert-channels"}
           getRowId={(params) => String(params.data.name)}
-          rowHeight={44}
-          headerHeight={36}
           height={Math.min(
             520,
-            40 + Math.max((isRules ? rules : channels).length, 3) * 44,
+            32 + Math.max((isRules ? rules : channels).length, 3) * 36,
           )}
           emptyState={
             isRules

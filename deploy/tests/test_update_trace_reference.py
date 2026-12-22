@@ -205,10 +205,7 @@ def execute(env, source):
 
 
 def exec_schema_check(env):
-    # inventory_shape imports Django's NOT_PROVIDED marker; the host has no Django.
-    fields = SimpleNamespace(NOT_PROVIDED=object())
-    with mock.patch.dict('sys.modules', {'django.db.models.fields': fields}):
-        exec(t.SCHEMA_CHECK, env)
+    exec(t.SCHEMA_CHECK, env)
 
 
 def schema_env():
@@ -260,7 +257,9 @@ def schema_env():
                 unique=options.get('primary_key',False) or kind=='OneToOneField',
                 null=options.get('null',False),db_constraint=options.get('db_constraint',True),
                 many_to_one=kind=='ForeignKey',one_to_one=kind=='OneToOneField',
-                max_length=options.get('max_length'),get_internal_type=lambda kind=kind:kind)
+                max_length=options.get('max_length'),get_internal_type=lambda kind=kind:kind,
+                has_default=lambda call=call:any(kw.arg=='default' for kw in call.keywords),
+                auto_now=options.get('auto_now',False),auto_now_add=options.get('auto_now_add',False))
             if fk:
                 remote=call.args[0]
                 field.remote_field=SimpleNamespace(model=target(remote.id if isinstance(remote,ast.Name)
@@ -663,7 +662,7 @@ class TraceInventoryTests(unittest.TestCase):
     def test_every_seedable_release_and_dev_is_a_reviewed_shape(self):
         models = {name: ('tracer', name) for name in ('Project', 'TraceSession', 'Trace', 'ObservationSpan')}
         self.assertEqual(set(models), set(t.TRACE_REFERENCE_INVENTORY))
-        problems = inventory_mismatches(t.TRACE_REFERENCE_INVENTORY, models)
+        problems = inventory_mismatches(t.TRACE_REFERENCE_INVENTORY, models, name='TRACE_REFERENCE_INVENTORY')
         self.assertFalse(problems, '\n'.join(problems))
 
 

@@ -159,7 +159,7 @@ describe("Settings event times (G2b)", () => {
     expect(dd).toHaveTextContent(`${TEXT} (healthy)`);
   });
 
-  it("GeneralTab: the health line's 'checked at' is a <time>", () => {
+  it("GeneralTab: the health line does not repeat the check time", () => {
     render(
       <HelmetProvider>
         <GeneralTab
@@ -174,8 +174,8 @@ describe("Settings event times (G2b)", () => {
       </HelmetProvider>,
     );
     const line = screen.getByText(/Gateway answered/);
-    ruled(line.querySelector("time"), "06:41 AM", /Nov 24, 2026, 06:41:09 AM/);
-    expect(line).toHaveTextContent(/checked at 06:41 AM/);
+    expect(line.querySelector("time")).toBeNull();
+    expect(line).not.toHaveTextContent(/checked at/);
   });
 
   it("OrgConfigSection: Last updated is a <time>", () => {

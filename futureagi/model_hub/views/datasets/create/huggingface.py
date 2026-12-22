@@ -31,10 +31,27 @@ from model_hub.serializers.develop_dataset_contracts import (
     DatasetCreateStartedResponseSerializer,
     HuggingFaceDatasetConfigResponseSerializer,
 )
+from model_hub.services.huggingface_access import (
+    HubAccessTokenNeeded,
+    hub_headers,
+    needs_access_token,
+    organization_hub_token,
+)
+from model_hub.services.huggingface_capability import (
+    HUGGINGFACE_IMPORT_UNAVAILABLE,
+    huggingface_import_available,
+)
+from model_hub.services.huggingface_revision import (
+    RevisionImportError,
+    import_revision,
+    resolve_commit,
+    revision_info,
+)
 from model_hub.utils.utils import (
     get_data_type_huggingface,
     load_hf_dataset_with_retries,
 )
+from model_hub.utils.workspace_scope import request_organization
 from model_hub.views.utils.dataset_limit import (
     dataset_add_refusal,
     dataset_row_limit_reached_response,
@@ -45,7 +62,6 @@ from model_hub.views.utils.hugginface import (
 )
 from model_hub.views.utils.utils import get_recommendations
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
-from tfc.settings.settings import HUGGINGFACE_API_TOKEN
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
 from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
@@ -65,6 +81,26 @@ except ImportError:
 logger = structlog.get_logger(__name__)
 
 
+def _latest_commit(dataset_path, organization_id):
+    """The commit the configuration answer pins, or None to leave it unpinned.
+
+    A pin is only offered where the import can read a commit (the `ml`
+    extra). A Hub that cannot answer leaves the import unpinned, as before.
+    """
+    if not huggingface_import_available():
+        return None
+    try:
+        return resolve_commit(dataset_path, organization_id)
+    except HubAccessTokenNeeded:
+        raise
+    except Exception:
+        # Best effort: the import still works from the branch's latest state.
+        logger.exception(
+            "huggingface_dataset_revision_unresolved", dataset_path=dataset_path
+        )
+        return None
+
+
 class GetHuggingFaceDatasetConfigView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -82,10 +118,10 @@ class GetHuggingFaceDatasetConfigView(APIView):
     def post(self, request, *args, **kwargs):
         try:
             dataset_path = request.validated_data["dataset_path"]
-            organization_id = (
-                getattr(self.request, "organization", None)
-                or self.request.user.organization
-            ).id
+            organization = request_organization(self.request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
+            organization_id = organization.id
 
             if not dataset_path:
                 return self._gm.bad_request(get_error_message("DATASET_PATH_MISSING"))
@@ -94,15 +130,31 @@ class GetHuggingFaceDatasetConfigView(APIView):
                 return self._gm.bad_request("Organization not found")
 
             try:
-                dataset_info = get_huggingface_dataset_info(
-                    dataset_path, organization_id
-                )
+                revision = request.validated_data.get("revision")
+                if revision:
+                    # A named branch, tag or commit: answer for that commit.
+                    if not huggingface_import_available():
+                        return self._gm.bad_request(HUGGINGFACE_IMPORT_UNAVAILABLE)
+                    dataset_info = revision_info(
+                        dataset_path, organization_id, revision
+                    )
+                else:
+                    dataset_info = get_huggingface_dataset_info(
+                        dataset_path, organization_id
+                    )
+                    # Pin the commit this answer describes, so create and
+                    # add-rows read the snapshot the user previewed.
+                    commit = _latest_commit(dataset_path, organization_id)
+                    if commit:
+                        dataset_info["revision"] = commit
                 return self._gm.success_response(
                     {
                         "message": "Dataset configuration retrieved successfully",
                         "dataset_info": dataset_info,
                     }
                 )
+            except HubAccessTokenNeeded as e:
+                return self._gm.bad_request(str(e))
             except HuggingFaceDatasetInfoError as e:
                 if 400 <= e.status_code < 500 or e.status_code == 501:
                     logger.warning(
@@ -149,9 +201,14 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
     permission_classes = [IsAuthenticated]
     parser_classes = (MultiPartParser, FormParser, JSONParser)
 
-    def get_huggingface_dataset_info(self, dataset_name, split_name):
+    def get_huggingface_dataset_info(
+        self, dataset_name, split_name, organization_id=None
+    ):
+        hf_token = None
         try:
-            headers = {"Authorization": f"Bearer {HUGGINGFACE_API_TOKEN}"}
+            # The organization's own saved Hugging Face key, or no token.
+            hf_token = organization_hub_token(organization_id)
+            headers = hub_headers(hf_token)
             API_URL = (
                 f"https://datasets-server.huggingface.co/size?dataset={dataset_name}"
             )
@@ -171,6 +228,8 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
                     get_error_message("FAILED_TO_LOAD_DATASET_FROM_HUGGINGFACE")
                 )
         except Exception as e:
+            if needs_access_token(e, hf_token):
+                raise HubAccessTokenNeeded() from e
             logger.exception(
                 f"huggingface: Error in fetching the dataset rows: {str(e)}"
             )
@@ -189,6 +248,9 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
     )
     def post(self, request, *args, **kwargs):
         try:
+            organization = request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             data = request.validated_data
             new_dataset_name = data.get("name")
             model_type = data.get("model_type")
@@ -197,6 +259,7 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
             dataset_name = data.get("huggingface_dataset_name")
             config_name = data.get("huggingface_dataset_config")
             split = data.get("huggingface_dataset_split")
+            revision = data.get("revision")
 
             if not dataset_name:
                 return self._gm.bad_request(get_error_message("DATASET_NAME_MISSING"))
@@ -216,9 +279,6 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
                 validate_dataset_name_unique,
             )
 
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
             try:
                 validate_dataset_name_unique(new_dataset_name, organization)
             except Exception as validation_err:
@@ -241,12 +301,31 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
 
             if dataset_serializer.is_valid():
                 try:
-                    dataset_info = self.get_huggingface_dataset_info(
-                        dataset_name, split
-                    )
-                    rows_in_dataset = (
-                        int(num_rows) if num_rows else int(dataset_info.get("num_rows"))
-                    )
+                    if revision:
+                        # Check the subset and split, and size the import,
+                        # at the commit the configuration answer pinned.
+                        if not huggingface_import_available():
+                            return self._gm.bad_request(HUGGINGFACE_IMPORT_UNAVAILABLE)
+                        try:
+                            revision, config_name, rows_in_dataset = import_revision(
+                                dataset_name,
+                                config_name,
+                                split,
+                                organization.id,
+                                revision,
+                                num_rows,
+                            )
+                        except RevisionImportError as e:
+                            return self._gm.bad_request(str(e))
+                    else:
+                        dataset_info = self.get_huggingface_dataset_info(
+                            dataset_name, split, organization.id
+                        )
+                        rows_in_dataset = (
+                            int(num_rows)
+                            if num_rows
+                            else int(dataset_info.get("num_rows"))
+                        )
                     if log_and_deduct_cost_for_resource_request is not None:
                         call_log_row = log_and_deduct_cost_for_resource_request(
                             organization,
@@ -270,18 +349,16 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
                             dataset_name,
                             config_name,
                             split,
-                            str(
-                                (
-                                    getattr(request, "organization", None)
-                                    or request.user.organization
-                                ).id
-                            ),
+                            str(organization.id),
                             streaming=False,
+                            **({"revision": revision} if revision else {}),
                         )
                         if not first_row:
                             return self._gm.bad_request(
                                 get_error_message("FAILED_TO_PREVIEW_DATASET")
                             )
+                    except HubAccessTokenNeeded as e:
+                        return self._gm.bad_request(str(e))
                     except Exception as e:
                         logger.exception(
                             f"huggingface: Error in previewing the dataset: {str(e)}"
@@ -372,6 +449,8 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
                             MixpanelEvents.SDK_DATASET_CREATE.value, properties
                         )
 
+                except HubAccessTokenNeeded as e:
+                    return self._gm.bad_request(str(e))
                 except Exception as e:
                     logger.exception(
                         f"huggingface: Error in creating the dataset from huggingface: {str(e)}"
@@ -394,15 +473,11 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
                     dataset_name,
                     config_name,
                     split,
-                    str(
-                        (
-                            getattr(request, "organization", None)
-                            or request.user.organization
-                        ).id
-                    ),
+                    str(organization.id),
                     rows_in_dataset,
                     column_order,
                     rows,
+                    *([revision] if revision else []),
                 ),
                 queue="tasks_l",
             )

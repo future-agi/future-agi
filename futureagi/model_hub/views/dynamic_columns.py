@@ -1,4 +1,3 @@
-import ast
 import json
 import re
 import traceback
@@ -98,6 +97,7 @@ from model_hub.utils.utils import (
     contains_sql,
     remove_empty_text_from_messages,
 )
+from model_hub.utils.workspace_scope import request_organization
 from model_hub.views.run_prompt import TemplateRenderError, populate_placeholders
 from model_hub.views.utils.disabled_code import (
     code_execution_disabled_message,
@@ -138,7 +138,7 @@ def _invalid_embedding_config(embedding_config) -> bool:
 
 
 def _request_organization(request):
-    return getattr(request, "organization", None)
+    return request_organization(request)
 
 
 def _request_organization_id(request):
@@ -734,34 +734,11 @@ class ExtractJsonColumnView(APIView):
 
         Raises exceptions on error to let the async task handle error status.
         """
+        from model_hub.services.extract_json_cell import extract_json_value
+
         try:
             close_old_connections()
-            if not cell.value:
-                return None
-
-            # Parse strict JSON first; fall back to Python literal for legacy cells.
-            try:
-                json_data = json.loads(cell.value)
-            except (json.JSONDecodeError, TypeError):
-                try:
-                    python_obj = ast.literal_eval(cell.value)
-                except (ValueError, SyntaxError) as e:
-                    raise ValueError(
-                        f"Invalid data format - cannot parse as JSON: {e}"
-                    ) from e
-                json_data = json.loads(json.dumps(python_obj))
-
-            # Handle nested keys using dot notation (e.g., "key1.key2")
-            value = json_data
-            for key in json_key.split("."):
-                if not isinstance(value, dict):
-                    raise ValueError(
-                        f"Cannot extract key '{key}' - parent value is not a valid JSON object"
-                    )
-                value = value.get(key, None)
-                if value is None:
-                    raise KeyError(f"Key '{key}' not found in JSON")
-            return str(value) if value is not None else None
+            return extract_json_value(cell.value, json_key)
         finally:
             close_old_connections()
 
@@ -1125,7 +1102,7 @@ Remember, accuracy and adherence to the specified format are crucial. Your task 
             data = request.validated_data
             column_id = data.get("column_id")
             instruction = data.get("instruction")
-            model = data.get("language_model_id", "gpt-4")
+            model = data.get("language_model_id", "gpt-4o")
             concurrency = data.get("concurrency", 5)
             new_column_name = data.get("new_column_name")
 
@@ -1259,47 +1236,71 @@ class AddApiColumnView(APIView):
         try:
             # Process parameters
             processed_params = {}
-            for param_name, param_config in config.get("params", {}).items():
-                if param_config["type"] == "PlainText":
-                    processed_params[param_name] = param_config["value"]
-                elif param_config["type"] == "Secret":
-                    processed_params[param_name] = secret_value(param_config["value"])
-                elif param_config["type"] == "Variable":
-                    try:
-                        raw_val = param_config["value"]
-                        if "{{" in raw_val:
-                            processed_params[param_name] = self._replace_variables(
-                                raw_val, cell.row
-                            )
-                        else:
-                            processed_params[param_name] = (
-                                self._resolve_cell_value(raw_val, cell.row) or ""
-                            )
-                    except Exception as e:
-                        logger.error(f"Error replacing variable: {str(e)}")
+            raw_params = config.get("params") or {}
+            if isinstance(raw_params, dict):
+                for param_name, param_config in raw_params.items():
+                    if not isinstance(param_config, dict):
+                        processed_params[param_name] = (
+                            self._replace_variables(param_config, cell.row)
+                            if isinstance(param_config, str)
+                            and "{{" in param_config
+                            and cell
+                            and cell.row
+                            else param_config
+                        )
+                        continue
+                    param_type = param_config.get("type")
+                    param_val = param_config.get("value")
+                    if param_type == "PlainText":
+                        processed_params[param_name] = param_val
+                    elif param_type == "Secret":
+                        processed_params[param_name] = secret_value(param_val)
+                    elif param_type == "Variable":
+                        try:
+                            if isinstance(param_val, str) and "{{" in param_val:
+                                processed_params[param_name] = self._replace_variables(
+                                    param_val, cell.row
+                                )
+                            else:
+                                processed_params[param_name] = (
+                                    self._resolve_cell_value(param_val, cell.row) or ""
+                                )
+                        except Exception as e:
+                            logger.error(f"Error replacing variable: {str(e)}")
 
             # Process headers
             processed_headers = {}
-            for header_name, header_config in config.get("headers", {}).items():
-                if header_config["type"] == "PlainText":
-                    processed_headers[header_name] = header_config["value"]
-                elif header_config["type"] == "Secret":
-                    processed_headers[header_name] = secret_value(
-                        header_config["value"]
-                    )
-                elif header_config["type"] == "Variable":
-                    try:
-                        raw_val = header_config["value"]
-                        if "{{" in raw_val:
-                            processed_headers[header_name] = self._replace_variables(
-                                raw_val, cell.row
-                            )
-                        else:
-                            processed_headers[header_name] = self._resolve_cell_value(
-                                raw_val, cell.row
-                            )
-                    except Exception as e:
-                        logger.error(f"Error replacing variable: {str(e)}")
+            raw_headers = config.get("headers") or {}
+            if isinstance(raw_headers, dict):
+                for header_name, header_config in raw_headers.items():
+                    if not isinstance(header_config, dict):
+                        processed_headers[header_name] = (
+                            self._replace_variables(header_config, cell.row)
+                            if isinstance(header_config, str)
+                            and "{{" in header_config
+                            and cell
+                            and cell.row
+                            else header_config
+                        )
+                        continue
+                    header_type = header_config.get("type")
+                    header_val = header_config.get("value")
+                    if header_type == "PlainText":
+                        processed_headers[header_name] = header_val
+                    elif header_type == "Secret":
+                        processed_headers[header_name] = secret_value(header_val)
+                    elif header_type == "Variable":
+                        try:
+                            if isinstance(header_val, str) and "{{" in header_val:
+                                processed_headers[header_name] = (
+                                    self._replace_variables(header_val, cell.row)
+                                )
+                            else:
+                                processed_headers[header_name] = (
+                                    self._resolve_cell_value(header_val, cell.row)
+                                )
+                        except Exception as e:
+                            logger.error(f"Error replacing variable: {str(e)}")
 
             # Process body if it exists
             body = {}
@@ -2212,7 +2213,7 @@ class RerunOperationView(PlatformFeatureLimited, APIView):
                             ),
                             "language_model_id": metadata.get(
                                 "language_model_id",
-                                effective_metadata.get("language_model_id", "gpt-4"),
+                                effective_metadata.get("language_model_id", "gpt-4o"),
                             ),
                             "column_id": metadata.get(
                                 "column_id", effective_metadata.get("column_id")
@@ -2571,7 +2572,7 @@ class RerunOperationView(PlatformFeatureLimited, APIView):
             # Extract configuration from metadata
             source_column_id = metadata.get("column_id")
             instruction = metadata.get("instruction")
-            model = metadata.get("language_model_id", "gpt-4")
+            model = metadata.get("language_model_id", "gpt-4o")
             concurrency = metadata.get("concurrency", 5)
             if not all([source_column_id, instruction]):
                 return self._gm.bad_request(
@@ -3986,7 +3987,7 @@ class PreviewDatasetOperationView(PlatformFeatureLimited, APIView):
             value, value_infos = classifier._classify_cell(
                 cell=cell,
                 labels=config["labels"],
-                model=config.get("language_model_id", "gpt-4"),
+                model=config.get("language_model_id", "gpt-4o"),
             )
             results.append(
                 {
@@ -4014,7 +4015,7 @@ class PreviewDatasetOperationView(PlatformFeatureLimited, APIView):
             value, value_infos = extractor._extract_entities(
                 cell=cell,
                 instruction=config["instruction"],
-                model=config.get("language_model_id", "gpt-4"),
+                model=config.get("language_model_id", "gpt-4o"),
             )
             results.append(
                 {

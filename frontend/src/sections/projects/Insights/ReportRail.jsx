@@ -62,7 +62,7 @@ import {
 } from "./insightsLenses";
 import { ErrorState, StackedBar, Swatch } from "./parts";
 
-export const RAIL_WIDTH = 340;
+const RAIL_WIDTH = 340;
 const LEGEND_ITEMS = 6;
 const REPORT_PAGE_SIZE = 20;
 const EMPTY_CONFIGS = [];
@@ -72,9 +72,10 @@ const HUB_LEGEND_ITEMS = 3;
 // In the hub New report is filled: beside an open report, whose Run now is
 // secondary there, it is the tab's main action. On the Observe page Run now
 // is the main action and New report is outlined. Set per page, not by a
-// selection.
+// selection. Filled, it is the design system's primary button, the same
+// pair in dark as every other filled button in the hub.
 const NEW_REPORT_BUTTON = {
-  hub: { variant: "contained", color: "inherit" },
+  hub: { variant: "contained", color: "primary" },
   observe: { variant: "outlined", color: "inherit" },
 };
 
@@ -214,6 +215,9 @@ function CardMenu({ config, onRerun, onRename, onDelete }) {
   const canRun = useCanStartRuns();
   const close = () => setAnchor(null);
   const active = isRunActive(config.latest_run?.status);
+  // Rename starts once the menu has gone: closing gives focus back to ⋯,
+  // which would blur (and so close) a name field that opened any sooner.
+  const renameNext = useRef(false);
   return (
     <>
       <IconButton
@@ -234,6 +238,13 @@ function CardMenu({ config, onRerun, onRename, onDelete }) {
         onClick={(event) => event.stopPropagation()}
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
+        TransitionProps={{
+          onExited: () => {
+            if (!renameNext.current) return;
+            renameNext.current = false;
+            onRename();
+          },
+        }}
       >
         <MenuItem
           disabled={active || !canRun}
@@ -250,8 +261,8 @@ function CardMenu({ config, onRerun, onRename, onDelete }) {
         <MenuItem
           disabled={!canRun}
           onClick={() => {
+            renameNext.current = true;
             close();
-            onRename();
           }}
         >
           <ListItemIcon>
@@ -313,6 +324,8 @@ function RenameField({ config, onDone }) {
       value={value}
       onClick={(event) => event.stopPropagation()}
       onChange={(event) => setValue(event.target.value)}
+      // The whole name is selected on open, so typing replaces it.
+      onFocus={(event) => event.target.select?.()}
       onBlur={save}
       onKeyDown={(event) => {
         event.stopPropagation();
@@ -414,9 +427,11 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
           ) : (
             <Typography
               variant="subtitle2"
+              // In the hub, as the design: the full question, so a renamed
+              // report still says what it asks, then the caption.
               title={
                 inHub
-                  ? `${config.name || config.question}\n${caption}`
+                  ? `${config.question || config.name}\n${caption}`
                   : config.name
               }
               sx={{

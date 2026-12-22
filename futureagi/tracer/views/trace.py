@@ -91,6 +91,7 @@ from tracer.serializers.filters import (
 from tracer.serializers.topics_assignments import (
     TraceListTopicQuerySerializer,
     TraceObserveListTopicQuerySerializer,
+    TraceVoiceCallListTopicQuerySerializer,
 )
 from tracer.serializers.trace import (
     TraceAgentGraphQuerySerializer,
@@ -244,6 +245,7 @@ from tracer.services.simulation_visibility import (
     resolve_simulation_filter,
 )
 from tracer.services.topics.observe_filter import (
+    TRACE_LIST_MAX_IDS,
     apply_topic_filter,
     attach_topic_meta,
     project_of_query,
@@ -803,14 +805,22 @@ class TagItemsField(serializers.ListField):
     drf-yasg drops a child's swagger_schema_fields, so the array schema is set
     here; the generated contract then accepts both item shapes, as the API does.
 
-    With ``FI_SAVED_TAGS_ENABLED`` off the field checks what it checked before
-    saved tags: a list of non-blank strings.
+    With ``FI_SAVED_TAGS_ENABLED`` off the field extracts ``name`` from
+    ``{name, ...}`` dicts and validates the result as a list of non-blank
+    strings, matching the legacy Postgres-only storage shape.
     """
 
     child = StringOrObjectField()
 
     def to_internal_value(self, data: Any) -> list[Any]:
         if not saved_tags_enabled():
+            if isinstance(data, list):
+                data = [
+                    item["name"]
+                    if isinstance(item, dict) and isinstance(item.get("name"), str)
+                    else item
+                    for item in data
+                ]
             legacy = serializers.ListField(
                 child=serializers.CharField(), allow_empty=True
             )
@@ -1364,7 +1374,7 @@ def _build_agent_graph_pg(project_id, filters, builder):
             )
 
     node_map = {}
-    edge_map = {}
+    edge_map: dict[tuple[Any, Any, Any, Any], dict[str, Any]] = {}
     all_span_by_id = {str(row["id"]): row for row in span_rows}
 
     def node_id(name, node_type):
@@ -1523,6 +1533,9 @@ def _eval_catalog_projects(request):
     return _project_queryset_for_request(request)
 
 
+_VOICE_ONLY_RECENT_WINDOW_DAYS = 30
+
+
 def _has_voice_conversation_roots(
     project_id: str, *, read_deadline: ReadDeadline
 ) -> bool:
@@ -1543,6 +1556,49 @@ def _has_voice_conversation_roots(
         },
     )
     return bool(result.data)
+
+
+def _has_recent_voice_only_roots(
+    project_id: str, *, read_deadline: ReadDeadline
+) -> bool:
+    """Detect whether an Observe project only has recent voice conversation roots.
+
+    Bounded to the last 30 days (matching the Observe project list window). A
+    mixed project with any recent non-conversation root span stays in standard
+    Observe mode so Trace/Span lists, bulk export, bookmarks, and score
+    analytics remain available.
+    """
+    service = V2AnalyticsQueryService()
+    read_settings = {
+        "max_threads": 1,
+        "max_memory_usage": 512 * 1024 * 1024,
+        "max_bytes_to_read": 512 * 1024 * 1024,
+        "max_result_rows": 1,
+        "read_overflow_mode": "throw",
+        "result_overflow_mode": "throw",
+        "timeout_overflow_mode": "throw",
+    }
+    non_voice = service.execute_ch_query(
+        "SELECT 1 AS present FROM spans FINAL "
+        "WHERE is_deleted = 0 AND project_id = %(project_id)s "
+        f"AND start_time >= now() - INTERVAL {_VOICE_ONLY_RECENT_WINDOW_DAYS} DAY "
+        "AND parent_span_id = '' AND observation_type != 'conversation' LIMIT 1",
+        {"project_id": project_id},
+        timeout_ms=read_deadline.remaining_ms(1_500),
+        settings=read_settings,
+    )
+    if non_voice.data:
+        return False
+    voice = service.execute_ch_query(
+        "SELECT 1 AS present FROM spans FINAL "
+        "WHERE is_deleted = 0 AND project_id = %(project_id)s "
+        f"AND start_time >= now() - INTERVAL {_VOICE_ONLY_RECENT_WINDOW_DAYS} DAY "
+        "AND parent_span_id = '' AND observation_type = 'conversation' LIMIT 1",
+        {"project_id": project_id},
+        timeout_ms=read_deadline.remaining_ms(1_500),
+        settings=read_settings,
+    )
+    return bool(voice.data)
 
 
 def _has_configured_voice_agent(project: Project) -> bool:
@@ -2147,7 +2203,7 @@ def _build_annotation_map_from_scores_ch(trace_ids, annotation_label_ids, label_
             uid = str(u["id"])
             user_name_map[uid] = u["name"] or u["email"] or "Unknown"
 
-    annotation_map = {}
+    annotation_map: dict[str, dict[str, dict[str, Any]]] = {}
     for row in result.data:
         tid = row["trace_id"]
         lid = row["label_id"]
@@ -2309,7 +2365,7 @@ def _build_annotation_map_from_scores_pg(
     )
     candidate_trace_identity_set = set(candidate_trace_identities)
     span_ids = list(span_trace_map.keys())
-    annotation_map = {}
+    annotation_map: dict[Any, dict[str, dict[str, Any]]] = {}
     # Trace- or span-linked scores by column id (no dropped-table JOIN).
     if org_scoped:
         trace_ids_by_project: dict[str, list[str]] = {}
@@ -3010,7 +3066,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
             # Observation spans are served by the detail endpoint — skip
             # serialization here (~2.8 MB per row).
-            observation_span = []
+            observation_span: list[dict[str, Any]] = []
 
             # Use the stored call.duration from eval_attributes as the single
             # source of truth so the API response always matches the metric.
@@ -3613,7 +3669,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         List traces filtered by project ID and project version ID with optimized queries.
         """
         try:
-            topic_meta = apply_topic_filter(request, project_of_version)
+            topic_meta = apply_topic_filter(
+                request, project_of_version, TRACE_LIST_MAX_IDS
+            )
             query_params = request.validated_query_data
             project_version_id = str(query_params["project_version_id"])
             # Tenant gate via PG (org/workspace-scoped ProjectVersion).
@@ -4104,7 +4162,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             )
 
             # Group traces by input
-            input_grouped_traces = {}
+            input_grouped_traces: dict[str, dict[str, Any]] = {}
             for trace in traces:
                 if str(trace.input) not in input_grouped_traces:
                     input_grouped_traces[str(trace.input)] = {}
@@ -4630,7 +4688,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         List traces filtered by project ID with optimized queries.
         """
         try:
-            topic_meta = apply_topic_filter(request, project_of_query)
+            topic_meta = apply_topic_filter(
+                request, project_of_query, TRACE_LIST_MAX_IDS
+            )
             export = kwargs.get("export", False) if kwargs else False
             # CH-only path doesn't honor export=True (no unbounded-walk
             # surface in TraceListQueryBuilder yet). Fail loud rather
@@ -4768,7 +4828,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
     )
     @validated_request(
         read_post=True,
-        query_serializer=TraceVoiceCallListQuerySerializer,
+        query_serializer=TraceVoiceCallListTopicQuerySerializer,
         responses={
             200: TraceVoiceCallListResponseSerializer,
             400: ApiErrorResponseSerializer,
@@ -4788,9 +4848,14 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         - project_id (required)
         - page (1-based, optional, default 1)
         - page_size (optional, default 30)
+        - topic (optional): ``<lens>:<topic id>`` narrows the list to the
+          topic's calls, as on the trace list, and names it back in
+          ``metadata.topic_filter``
         """
         project_id = ""
         try:
+            # A topic narrows the calls to its own (its newest calls' ids).
+            topic_meta = apply_topic_filter(request, project_of_query)
             validated_data = getattr(request, "validated_query_data", None)
             if not validated_data:
                 # Direct unit calls unwrap ``validated_request``. Keep those
@@ -4845,7 +4910,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             # Per-query routing gate was removed in the CH25 close-out — CH
             # is the single source of truth; CH failures propagate.
             analytics = V2AnalyticsQueryService()
-            return self._list_voice_calls_clickhouse(
+            calls = self._list_voice_calls_clickhouse(
                 request,
                 project_id,
                 validated_data,
@@ -4854,6 +4919,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 include_export_fields=bounded_export,
                 read_deadline=kwargs.get("read_deadline"),
             )
+            return attach_topic_meta(calls, topic_meta)
 
         except ListCursorError as exc:
             return self._gm.custom_error_response(
@@ -4904,7 +4970,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
     def _compute_voice_system_metrics(self, spans) -> dict:
         """Aggregate child span latencies into system metrics by observation type."""
-        metrics = {}
+        metrics: dict[str, int] = {}
         for span in spans:
             metric_key = self._SPAN_TYPE_TO_METRIC.get(span.observation_type)
             if metric_key and span.latency_ms:
@@ -4915,7 +4981,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
     def _compute_voice_system_metrics_from_ch(self, child_rows: list) -> dict:
         """Aggregate child span latencies from ClickHouse rows."""
-        metrics = {}
+        metrics: dict[str, int] = {}
         for child in child_rows:
             metric_key = self._SPAN_TYPE_TO_METRIC.get(child.get("observation_type"))
             latency = child.get("latency_ms")
@@ -6475,6 +6541,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         bounded_user_resolver = getattr(
             builder, "resolve_user_ids_for_trace_identities", None
         )
+        user_params: dict[str, Any]
         if callable(bounded_user_resolver):
             user_query, user_params = "", {}
         else:
@@ -7019,7 +7086,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             "input.value",
             "output.value",
         )
-        aggregated_attrs = {}  # (project_id, trace_id) -> {attr_key -> values}
+        # (project_id, trace_id) -> {attr_key -> values}
+        aggregated_attrs: dict[tuple[str, str], dict[str, list[Any]]] = {}
         for task_name in attribute_task_names:
             task_result = enrichment_results.get(task_name)
             task_rows = task_result.data if task_result is not None else []
@@ -7164,7 +7232,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
         # Format response matching PG format. Keep the typed sidecar separate
         # from arbitrary attributes/eval columns, which may use the same names.
-        trace_capture_coverage = {}
+        trace_capture_coverage: dict[str | None, dict[str, Any]] = {}
         table_data = []
         bookmarked_keys = _bookmarked_trace_keys(
             (str(row.get("project_id") or project_id or ""), str(row.get("trace_id")))
@@ -8986,6 +9054,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 code="service_unavailable",
             )
         eval_query, eval_params = builder.build_eval_query(trace_ids)
+        user_params: dict[str, Any]
         if callable(bounded_user_resolver):
             user_query, user_params = "", {}
         else:
@@ -9464,13 +9533,102 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         _serve_trace_rows_without_attachments(rows)
         return response
 
+    def create(self, request, *args, **kwargs):
+        response = super().create(request, *args, **kwargs)
+        if isinstance(response.data, dict):
+            try:
+                self._withhold_trace_rows(request, [response.data])
+            except TraceRowRecordingsUnavailable:
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "Trace data is temporarily unavailable. Please retry.",
+                    code="service_unavailable",
+                )
+            _serve_trace_rows_without_attachments([response.data])
+        return response
+
     def update(self, request, *args, **kwargs):
-        # The updated row is echoed as a list row is served: with no
-        # attachment reference in its content.
+        # Check recording visibility before writing so a project move or
+        # metadata replacement still honours the trace's prior provenance.
+        from tracer.services.simulation_recordings import (
+            strict_mode_payload,
+            strict_mode_value,
+        )
+
+        instance = self.get_object()
+        pre_project_id = str(instance.project_id) if instance.project_id else None
+        pre_metadata = instance.metadata
+        pre_row = {
+            "id": str(instance.id),
+            "project": pre_project_id,
+            "metadata": pre_metadata,
+        }
+        try:
+            pre_withheld = self._is_trace_row_withheld(request, pre_row)
+        except TraceRowRecordingsUnavailable:
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Trace data is temporarily unavailable. Please retry.",
+                code="service_unavailable",
+            )
+
         response = super().update(request, *args, **kwargs)
+        if pre_withheld:
+            instance.refresh_from_db()
+            post_project_id = str(instance.project_id) if instance.project_id else None
+            if post_project_id != pre_project_id or instance.metadata != pre_metadata:
+                instance.input = strict_mode_value(instance.input)
+                instance.output = strict_mode_value(instance.output)
+                instance.metadata = strict_mode_value(instance.metadata)
+                instance.error = strict_mode_value(instance.error)
+                instance.save(update_fields=["input", "output", "metadata", "error"])
+            if isinstance(response.data, dict):
+                strict_mode_payload(response.data)
+        elif isinstance(response.data, dict):
+            try:
+                self._withhold_trace_rows(request, [response.data])
+            except TraceRowRecordingsUnavailable:
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "Trace data is temporarily unavailable. Please retry.",
+                    code="service_unavailable",
+                )
         if isinstance(response.data, dict):
             _serve_trace_rows_without_attachments([response.data])
         return response
+
+    def _is_trace_row_withheld(self, request, row) -> bool:
+        from tracer.services.simulation_recordings import (
+            request_organization,
+            request_recording_memo,
+            trace_header_is_withheld,
+        )
+
+        deadline = ReadDeadline.start(TRACE_ROW_RECORDING_GATE_WALL_MS)
+        try:
+            with bounded_list_postgres_reads(deadline):
+                withheld = trace_header_is_withheld(
+                    request_organization(request),
+                    row,
+                    _trace_evidence_execute,
+                    request_recording_memo(request),
+                    deadline=deadline,
+                )
+            deadline.remaining_ms(floor_ms=1)
+            return withheld
+        except Exception as exc:  # noqa: BLE001 - re-raised unless unavailable
+            if not (
+                isinstance(exc, (DatabaseError, TraceEvidenceUnavailable))
+                or is_clickhouse_api_read_unavailable_error(exc)
+            ):
+                raise
+            logger.warning(
+                "trace_row_recordings_unavailable",
+                error_type=type(exc).__name__,
+            )
+            raise TraceRowRecordingsUnavailable(
+                "trace row recordings unavailable"
+            ) from exc
 
     def _withhold_trace_rows(self, request, rows):
         """Serve serialized trace rows in strict mode where their trace is

@@ -1,14 +1,14 @@
 import StackedCardsSkeleton from "../../components/StackedCardsSkeleton";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 import TextField from "@mui/material/TextField";
-import Link from "@mui/material/Link";
 import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
-import { Link as RouterLink, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { paths } from "src/routes/paths";
 import { isGatewayPageHidden } from "../../shell/page-status";
@@ -58,6 +58,7 @@ import {
   toolLabel,
   virtualServerNames,
 } from "./toolCalls";
+import { PageLink } from "../../components/frame";
 
 const ROW_HEIGHT = 40;
 
@@ -162,14 +163,12 @@ function RunCell({ value }) {
     );
   }
   return (
-    <Link
-      component={RouterLink}
+    <PageLink
       to={paths.dashboard.gateway.runDetail(value)}
       onClick={(event) => event.stopPropagation()}
-      typography="s2"
     >
       View run
-    </Link>
+    </PageLink>
   );
 }
 
@@ -203,9 +202,14 @@ function EnabledToolCallsTab({ gatewayId, download }) {
   // Below 640px the rows are stacked cards and the filters fold away.
   const cards = useCardLayout();
   const urlRangeRaw = searchParams.get("range") || "";
-  const urlRange = RANGES.some((r) => r.value === urlRangeRaw) ? urlRangeRaw : "";
+  const urlRange = RANGES.some((r) => r.value === urlRangeRaw)
+    ? urlRangeRaw
+    : "";
   const urlScopeRaw = searchParams.get("scope") || "";
-  const urlScope = urlScopeRaw === "personal" || urlScopeRaw === "workspace" ? urlScopeRaw : "";
+  const urlScope =
+    urlScopeRaw === "personal" || urlScopeRaw === "workspace"
+      ? urlScopeRaw
+      : "";
   const [filters, setFilters] = useState(() => ({
     ...EMPTY_FILTERS,
     ...(urlRange ? { range: urlRange } : {}),
@@ -482,13 +486,21 @@ function EnabledToolCallsTab({ gatewayId, download }) {
   let body;
   if (isError) {
     body = (
-      <GatewayEmptyState
-        icon="monitoring"
-        title="Tool calls could not be loaded"
-        description="The tool-call log did not answer. Check the connection and try again."
-        actionLabel="Try again"
-        onAction={() => refetch()}
-      />
+      <Alert
+        severity="error"
+        action={
+          <Button
+            variant="outlined"
+            color="inherit"
+            size="small"
+            onClick={() => refetch()}
+          >
+            Try again
+          </Button>
+        }
+      >
+        Tool calls could not be loaded. The tool-call log did not answer.
+      </Alert>
     );
   } else if (!isLoading && rows.length === 0) {
     body = filtered ? (
@@ -544,7 +556,7 @@ function EnabledToolCallsTab({ gatewayId, download }) {
         >
           <Typography typography="s2" color="text.secondary">
             {isLoading
-              ? "Loading tool calls"
+              ? ""
               : `${rows.length} ${rows.length === 1 ? "call" : "calls"} shown${hasNextPage ? ", newest first" : ""}`}
           </Typography>
           {hasNextPage && (
@@ -628,20 +640,10 @@ function EnabledToolCallsTab({ gatewayId, download }) {
                 <TextField
                   key={key}
                   size="small"
-                  placeholder={label}
-                  inputProps={{ "aria-label": label }}
+                  label={label}
                   value={filters[key]}
                   onChange={(event) => setFilter(key)(event.target.value)}
-                  // 32 px, the height of the FilterSelects beside it (the
-                  // theme's small field alone is shorter).
-                  sx={{
-                    flex: { xs: "1 1 140px", sm: "0 1 160px" },
-                    "& .MuiOutlinedInput-root": {
-                      height: "32px",
-                      borderRadius: "6px",
-                      typography: "s2",
-                    },
-                  }}
+                  sx={{ flex: { xs: "1 1 140px", sm: "0 1 160px" } }}
                 />
               ))}
               <FilterSelect
@@ -663,6 +665,18 @@ function EnabledToolCallsTab({ gatewayId, download }) {
                 allLabel="Any latency"
                 minWidth={130}
               />
+              {!filters.runId && displayedRuns.length > 0 && (
+                <FilterSelect
+                  label="Run guard"
+                  allLabel="Inspect a run"
+                  value={selectedRun}
+                  onChange={setSelectedRunId}
+                  options={displayedRuns.map((runId) => ({
+                    value: runId,
+                    label: runId,
+                  }))}
+                />
+              )}
             </>
           }
         >
@@ -699,26 +713,8 @@ function EnabledToolCallsTab({ gatewayId, download }) {
         </NarrowFilters>
       </GatewayFilterBar>
 
-      {download && exportError && (
-        <Typography typography="s2" color="error.main" role="alert">
-          {exportError}
-        </Typography>
-      )}
+      {download && exportError && <Alert severity="error">{exportError}</Alert>}
 
-      {!filters.runId && displayedRuns.length > 0 && (
-        <Box sx={{ display: "flex", alignSelf: "flex-start", maxWidth: 1 }}>
-          <FilterSelect
-            label="Run guard"
-            allLabel="Inspect a run"
-            value={selectedRun}
-            onChange={setSelectedRunId}
-            options={displayedRuns.map((runId) => ({
-              value: runId,
-              label: runId,
-            }))}
-          />
-        </Box>
-      )}
       {guardRunId && <RunGuardControl key={guardRunId} runId={guardRunId} />}
 
       {body}

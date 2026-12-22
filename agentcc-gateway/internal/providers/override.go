@@ -360,9 +360,7 @@ func (c *OrgProviderCache) baseConfig(providerID string, tenantCfg *tenant.Provi
 			}
 		}
 	}
-	if apiFormat == "" {
-		apiFormat = inferAPIFormat(providerID)
-	}
+	apiFormat = EffectiveAPIFormat(providerID, apiFormat, baseURL)
 	defaultTimeout := 60 * time.Second
 	if ok && baseCfg.DefaultTimeout > 0 {
 		defaultTimeout = baseCfg.DefaultTimeout
@@ -677,6 +675,40 @@ func checkBaseURL(baseURL string, allowPrivate, resolve bool) error {
 		}
 	}
 	return nil
+}
+
+// isCohereCompatURL reports whether baseURL targets Cohere's OpenAI
+// compatibility API path (/compatibility/v1).
+func isCohereCompatURL(baseURL string) bool {
+	raw := strings.TrimSpace(baseURL)
+	if raw == "" {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	path := strings.TrimRight(strings.ToLower(u.Path), "/")
+	return path == "/compatibility/v1" || strings.HasSuffix(path, "/compatibility/v1")
+}
+
+// EffectiveAPIFormat returns the wire API format for a provider config.
+// When apiFormat is blank it infers the format from providerID and baseURL.
+// Cohere's /compatibility/v1 endpoint speaks OpenAI wire format, so both a
+// blank format and a mismatched "cohere" format on a /compatibility/v1 URL
+// resolve to "openai".
+func EffectiveAPIFormat(providerID, apiFormat, baseURL string) string {
+	format := strings.TrimSpace(apiFormat)
+	if format == "" {
+		if isCohereCompatURL(baseURL) {
+			return "openai"
+		}
+		return inferAPIFormat(providerID)
+	}
+	if strings.EqualFold(format, "cohere") && isCohereCompatURL(baseURL) {
+		return "openai"
+	}
+	return format
 }
 
 // inferAPIFormat guesses the API format from the provider name.

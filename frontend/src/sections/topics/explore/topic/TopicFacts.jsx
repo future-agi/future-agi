@@ -4,6 +4,8 @@ import { Box, Chip, Stack, Tooltip } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { metric, shortDay } from "../exploreModel";
+import { chipTip } from "../live/liveModel";
+import { isUnsorted } from "./topicChips";
 
 // Under the topic's name: three plain facts (live, how many sessions and
 // their share of traffic, since when), then at most two state chips. The
@@ -13,6 +15,7 @@ import { metric, shortDay } from "../exploreModel";
 // metric strip shows that). At most one of these shows, the first that
 // applies. A topic still sorting also says where it came from; then
 // whether an alert watches it.
+// eslint-disable-next-line react-refresh/only-export-components
 export const FLAGS = [
   [
     "silent_failure",
@@ -26,40 +29,66 @@ export const FLAGS = [
     "Users ask for it, but the agent has no tool that can do it",
   ],
 ];
+// eslint-disable-next-line react-refresh/only-export-components
 export const ORIGINS = {
   from_reports: "From Reports",
   from_review: "From review",
   from_ask: "From Ask",
 };
+// eslint-disable-next-line react-refresh/only-export-components
 export const MAX_CHIPS = 2;
 
 /** Whether the topic's past sessions are still being sorted into it. */
+// eslint-disable-next-line react-refresh/only-export-components
 export const isSorting = (topic) =>
   Boolean(topic?.sorting) || (topic?.chips ?? []).includes("sorting");
 
 /** Whether an alert watches the topic now: a muted or disabled one does not. */
+// eslint-disable-next-line react-refresh/only-export-components
 export const alertOn = (alert) =>
   Boolean(alert) && (alert.status ?? "on") === "on";
 
-export function headerChips(topic, alert) {
+// `silentTip` words the No errors chip from what users did ("No errors in
+// Error Feed, but 38% of users asked again"); without one it keeps the
+// general words. `units` is the project's word for its units, many.
+// eslint-disable-next-line react-refresh/only-export-components
+export function headerChips(
+  topic,
+  alert,
+  { silentTip = null, units = "sessions" } = {},
+) {
   const chips = topic?.chips ?? [];
   const has = (id) =>
     chips.includes(id) ||
     (id === "silent_failure" && topic?.silent_failure === true);
   const found = [];
+  // A topic nothing could be sorted into says so first, as an added topic
+  // still sorting shows its Sorting chip here.
+  if (isUnsorted(topic))
+    found.push({
+      id: "unsorted",
+      label: "Couldn't sort",
+      tip: chipTip("unsorted", units),
+    });
   const flag = FLAGS.find(([id]) => has(id));
   if (flag) {
     const [id, label, tip] = flag;
     const since = Number.isFinite(Date.parse(topic.first_seen_at))
       ? `First seen ${shortDay(topic.first_seen_at)}`
       : null;
-    found.push({ id, label, tip: id === "new" ? since : tip });
+    const words =
+      id === "new"
+        ? since
+        : id === "silent_failure" && silentTip
+          ? `${silentTip}. Silent failure: ${tip.charAt(0).toLowerCase()}${tip.slice(1)}.`
+          : tip;
+    found.push({ id, label, tip: words });
   }
   if (isSorting(topic)) {
     found.push({
       id: "sorting",
-      label: "Sorting",
-      tip: "Past sessions are still being sorted into this topic",
+      label: "Sorting 30 days",
+      tip: "The last 30 days are still being sorted into this topic",
     });
     const origin = chips.find((id) => ORIGINS[id]);
     if (origin) found.push({ id: origin, label: ORIGINS[origin], tip: null });
@@ -89,11 +118,18 @@ export default function TopicFacts({
   onAlert,
 }) {
   const facts = [];
-  if (configStatus === "live" && !isSorting(topic) && !topic.hidden)
+  // A topic nothing could be sorted into never fills, so it is not live
+  // (its Couldn't sort chip, from headerChips, says why).
+  if (
+    configStatus === "live" &&
+    !isSorting(topic) &&
+    !isUnsorted(topic) &&
+    !topic.hidden
+  )
     facts.push({
       id: "live",
       label: "Live",
-      tip: "New sessions are sorted in a few minutes after they end",
+      tip: `Live: new ${units} land within ~10 min`,
       live: true,
     });
   if (topic.sessions > 0) {
@@ -150,7 +186,7 @@ export default function TopicFacts({
       ))}
       {chips.map((chip) => {
         const opens = chip.id === "alert" && Boolean(onAlert);
-        const tip = opens ? `${chip.tip}. Click to edit it.` : chip.tip || "";
+        const tip = opens ? `${chip.tip}. Click to see it.` : chip.tip || "";
         return (
           <Tooltip key={chip.id} title={tip} arrow describeChild>
             <Chip

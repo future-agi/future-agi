@@ -15,7 +15,11 @@ import {
 import useFalconSocket from "./hooks/useFalconSocket";
 import useFalconCatalog from "./hooks/useFalconCatalog";
 import { useFalconContext } from "./hooks/useFalconContext";
-import { createConversation, getConversation } from "./hooks/useFalconAPI";
+import {
+  checkStreamStatus,
+  createConversation,
+  getConversation,
+} from "./hooks/useFalconAPI";
 import FalconAIHeader from "./components/FalconAIHeader";
 import MessageList from "./components/MessageList";
 import ChatInput from "./components/ChatInput";
@@ -69,6 +73,20 @@ export default function FalconAIFullPage() {
       const isSelectionCurrent = setCurrentConversation(urlConversationId);
       const isRequestCurrent = captureFalconRequest({ conversation: true });
       const isCurrent = () => isSelectionCurrent() && isRequestCurrent();
+      checkStreamStatus(urlConversationId)
+        .then((s) => {
+          if (!isCurrent()) return;
+          // Only a reply that is still being generated locks the composer;
+          // setCurrentConversation already initialized idle state, so never
+          // overwrite an active reply the user started before status returned.
+          if (s?.result?.stream_status !== "running") return;
+          if (useFalconStore.getState().isStreaming) return;
+          setStreaming(true, null);
+          sendReconnect(urlConversationId);
+        })
+        .catch(() => {
+          // Non-critical: the chat stays idle.
+        });
       getConversation(urlConversationId)
         .then((data) => {
           // A recovery or user navigation may have invalidated this load.
