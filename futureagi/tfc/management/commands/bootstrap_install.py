@@ -346,7 +346,13 @@ def migrate_and_seed(log: Callable[[str], None]) -> list[str]:
         raise
     except Exception as exc:  # non-fatal, as in entrypoint.sh
         log(f"createcachetable failed (continuing): {exc}")
-    call("migrate", log, interactive=False, verbosity=1)
+    migrate_options: dict[str, object] = {"interactive": False, "verbosity": 1}
+    from tfc.management.commands.migrate import preferred_migration_database
+
+    migration_db = preferred_migration_database()
+    if migration_db != "default":
+        migrate_options["database"] = migration_db
+    call("migrate", log, **migrate_options)
     call("seed_system_evals", log)
     call("seed_system_personas", log)
     if not ready_environments(log):

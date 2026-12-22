@@ -527,7 +527,9 @@ no `secret_key`, or no `eval_id` / `eval_ids` stops start-up. An unset
 `FI_API_KEY` and `FI_SECRET_KEY` environment variables. Org-config checks
 are covered by C3.
 
-**U6. Plan the database migrations.** Run `python manage.py migrate` in a
+**U6. Plan the database migrations.** Run `python manage.py migrate` (with
+`PG_DIRECT_HOST` / `PG_DIRECT_PORT` set so migrations run on `default_direct`
+past PgBouncer with `PG_MIGRATION_LOCK_TIMEOUT_MS`, default `20000` ms) in a
 quiet maintenance window to apply the `prism` (`futureagi/agentcc`, current
 head `0044_merge_r12_prism`) and `usage` (`futureagi/ee/usage`, including
 `0030_managed_credit_ledger` through `0045_epoch_monthly_spend_to_usd_credits`)

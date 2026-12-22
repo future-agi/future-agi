@@ -260,6 +260,31 @@ def test_migrate_and_seed_order_and_prompt_label_hook(
     assert any("createcachetable failed (continuing)" in line for line in logged)
 
 
+def test_migrate_and_seed_uses_default_direct_when_pg_direct_host_is_set(
+    local_operator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ran: list[tuple[str, dict]] = []
+
+    def fake_call_command(name, **options):
+        ran.append((name, options))
+
+    monkeypatch.setenv("PG_DIRECT_HOST", "pg-direct.internal")
+    monkeypatch.setattr(command, "ensure_known_migrations", lambda _log: [])
+    monkeypatch.setattr("django.core.management.call_command", fake_call_command)
+    monkeypatch.setattr(
+        "django.db.models.signals.post_migrate.connect",
+        lambda *_args, **_kwargs: None,
+    )
+
+    failed = command.migrate_and_seed(lambda _msg: None)
+
+    assert failed == []
+    migrate_calls = [opts for name, opts in ran if name == "migrate"]
+    assert migrate_calls == [
+        {"interactive": False, "verbosity": 1, "database": "default_direct"}
+    ]
+
+
 def test_ready_environments_failure_never_stops_the_bootstrap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
