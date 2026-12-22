@@ -13,11 +13,14 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	budgettracker "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
+	budgetplugin "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -29,6 +32,7 @@ const (
 	groupsKey      = "fixture-team-key"
 	groupsOpenKey  = "fixture-open-key"
 	groupsListKey  = "fixture-list-key" // no groups; a model list of groupsModel
+	groupsHostKey  = "fixture-host-key" // the team's groups; no use of alias-a
 	groupsJudgedBy = "judged"
 )
 
@@ -123,6 +127,13 @@ type groupsSetup struct {
 	// fallback adds a provider that serves "granted-fb-model", which the
 	// request's own models[] can name.
 	fallback bool
+	// sent is the model that every target sends, in place of its own: the
+	// one shape of an alias with several targets that config load accepts.
+	sent string
+	// open is a target whose circuit is open: it is down for now.
+	open string
+	// spent is a model whose budget is used up.
+	spent string
 }
 
 type groupsGateway struct {
@@ -143,12 +154,20 @@ func newGroupsGateway(t *testing.T, s groupsSetup) *groupsGateway {
 	var targets []config.RoutingTargetConfig
 	var order []string
 	for _, target := range s.targets {
-		add(target.provider, target.status, target.provider+"-model")
-		targets = append(targets, config.RoutingTargetConfig{Provider: target.provider, ModelOverride: target.provider + "-model"})
+		sent := target.provider + "-model"
+		if s.sent != "" {
+			sent = s.sent
+		}
+		add(target.provider, target.status, sent)
+		targets = append(targets, config.RoutingTargetConfig{Provider: target.provider, ModelOverride: sent})
 		order = append(order, target.provider)
 	}
 	if s.judged {
-		add(groupsJudgedBy, http.StatusOK, groupsModel)
+		listed := groupsModel
+		if s.sent != "" {
+			listed = "judged-model" // config load refuses a provider that lists an alias
+		}
+		add(groupsJudgedBy, http.StatusOK, listed)
 		cfg.Routing.ConditionalRoutes = []config.ConditionalRouteConfig{{
 			Name:      "judged-route",
 			Condition: config.ConditionConfig{Field: "model", Op: "$eq", Value: groupsModel},
@@ -161,7 +180,7 @@ func newGroupsGateway(t *testing.T, s groupsSetup) *groupsGateway {
 	cfg.Routing.DefaultStrategy = "least-latency"
 	cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{groupsModel: targets}
 	cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: s.maxAttempts}
-	cfg.Routing.CircuitBreaker = config.CircuitBreakerConfig{Enabled: false}
+	cfg.Routing.CircuitBreaker = config.CircuitBreakerConfig{Enabled: s.open != "", FailureThreshold: 1, Cooldown: time.Hour}
 	cfg.Routing.AccessGroups = config.AccessGroupsConfig{
 		"team": {Models: []string{groupsModel, "granted-*"}},
 		"open": {Models: []string{groupsModel, "granted-*", "denied-*"}},
@@ -170,7 +189,13 @@ func newGroupsGateway(t *testing.T, s groupsSetup) *groupsGateway {
 	cfg.Auth.Keys = []config.AuthKeyConfig{
 		{Name: "team", Key: groupsKey, Owner: "fixture", KeyType: "internal", Metadata: map[string]string{"access_groups": "team"}},
 		{Name: "open", Key: groupsOpenKey, Owner: "fixture", KeyType: "internal", Metadata: map[string]string{"access_groups": "open"}},
+		{Name: "host", Key: groupsHostKey, Owner: "fixture", KeyType: "internal", Providers: []string{groupsJudgedBy, "alias-b"}, Metadata: map[string]string{"access_groups": "team"}},
 		{Name: "list", Key: groupsListKey, Owner: "fixture", KeyType: "internal", Models: []string{groupsModel}},
+	}
+	if s.sent != "" {
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("config load refuses this setup: %v", err)
+		}
 	}
 	registry, err := providers.NewRegistry(cfg)
 	if err != nil {
@@ -178,10 +203,24 @@ func newGroupsGateway(t *testing.T, s groupsSetup) *groupsGateway {
 	}
 	t.Cleanup(func() { registry.Close() })
 	keyStore := auth.NewKeyStore(cfg.Auth)
-	g.srv = New(cfg, "", registry, pipeline.NewEngine(authplugin.New(keyStore, true), g.probe), keyStore, nil, nil, nil, testModelDBPtr(), tenant.NewStore(), nil)
+	plugins := []pipeline.Plugin{authplugin.New(keyStore, true), g.probe}
+	if s.spent != "" {
+		tracker := budgettracker.NewTracker(config.BudgetsConfig{Enabled: true, DefaultPeriod: "monthly",
+			Org: &config.BudgetLevelConfig{Limit: 1000, PerModel: map[string]float64{s.spent: 1}}})
+		tracker.RecordSpend("", "", "", s.spent, nil, 5)
+		plugins = append(plugins, budgetplugin.New(tracker, budgetplugin.NewPricingLookup(nil), true, nil))
+	}
+	g.srv = New(cfg, "", registry, pipeline.NewEngine(plugins...), keyStore, nil, nil, nil, testModelDBPtr(), tenant.NewStore(), nil)
 	releaseTestServer(t, g.srv)
 	g.srv.ready.Store(true)
 	seedLatencies(g.srv, order)
+	if s.open != "" {
+		sent := s.open + "-model"
+		if s.sent != "" {
+			sent = s.sent
+		}
+		g.srv.handlers.failover.Load().CircuitBreakers().Get(routing.BreakerKey(s.open, sent, "")).RecordFailure(0, &models.APIError{Status: http.StatusBadGateway})
+	}
 	return g
 }
 
@@ -289,6 +328,101 @@ func TestFailoverTargetsAreHeldToTheKeysAccessGroups(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// The same with a configuration that config load accepts: every target sends
+// one model. The answer is the refusal of that model, also when the failover
+// passes over a target for another reason that hides the refusal: its circuit
+// is open, or the key may not use its provider.
+func TestFailoverRefusesAnAliasTheKeyMayNotUse(t *testing.T) {
+	const notHeld = `403 permission_denied Model "team-model" is routed to a model that is not available for this API key.`
+	for _, tc := range []struct{ name, key, open, spent, answer string }{
+		{"groups", groupsKey, "", "", notHeld},
+		{"groups_and_an_open_circuit", groupsKey, "alias-a", "", notHeld},
+		{"groups_and_a_provider_the_key_may_not_use", groupsHostKey, "", "", notHeld},
+		{"spent_model_budget_and_an_open_circuit", groupsOpenKey, "alias-a", "denied-model", "429 "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eachFailoverRoute(t, func(t *testing.T, _ string, post func(*Server, string) *httptest.ResponseRecorder) {
+				g := newGroupsGateway(t, groupsSetup{targets: []groupsTarget{{"alias-a", http.StatusOK}, {"alias-b", http.StatusOK}}, maxAttempts: 2,
+					judged: true, sent: "denied-model", open: tc.open, spent: tc.spent})
+				w := post(g.srv, tc.key)
+				if got := failoverAnswer(w); !strings.HasPrefix(got, tc.answer) {
+					t.Errorf("answer %s, want %s", got, tc.answer)
+				}
+				if a, b := len(g.hosts["alias-a"].calls()), len(g.hosts["alias-b"].calls()); a+b != 0 {
+					t.Errorf("the refused targets got %d and %d calls", a, b)
+				}
+			})
+		})
+	}
+}
+
+// The refusal is the answer only when it is the reason: with an allowed
+// target that is down for now, a later try can succeed.
+func TestFailoverRefusalIsNotTheAnswerWhileAnAllowedTargetIsDown(t *testing.T) {
+	eachFailoverRoute(t, func(t *testing.T, _ string, post func(*Server, string) *httptest.ResponseRecorder) {
+		g := newGroupsGateway(t, groupsSetup{targets: []groupsTarget{{"granted-a", http.StatusOK}, {"denied-b", http.StatusOK}}, maxAttempts: 2, judged: true, open: "granted-a"})
+		w := post(g.srv, groupsKey)
+		if got := failoverAnswer(w); !strings.HasPrefix(got, "503 all_providers_unavailable ") {
+			t.Errorf("answer %s by %q, want 503 all_providers_unavailable", got, w.Header().Get("x-agentcc-provider"))
+		}
+		if n := len(g.hosts["denied-b"].calls()); n != 0 {
+			t.Errorf("the refused target got %d calls", n)
+		}
+	})
+}
+
+// A target that names the requested model with or without its provider's
+// prefix sends the same model: a group that holds the name in the request
+// holds the target.
+func TestFailoverServesTheRequestedModelUnderItsOtherName(t *testing.T) {
+	const bare, prefixed = "same-model", "alpha/same-model"
+	for _, tc := range []struct{ name, asked, sent string }{
+		{"prefixed_request", prefixed, bare},
+		{"bare_request", bare, prefixed},
+	} {
+		for _, route := range failoverRoutes {
+			for _, stream := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/stream=%t", tc.name, route.name, stream), func(t *testing.T) {
+					host := startFailoverHost(t, http.StatusOK)
+					other := startFailoverHost(t, http.StatusOK)
+					off := false
+					cfg := config.DefaultConfig()
+					// No provider lists the requested name, so routing picks from the targets.
+					cfg.Providers["alpha"] = config.ProviderConfig{APIFormat: "openai", BaseURL: host.URL, APIKey: "fixture-alpha", Models: []string{"alpha-model"}, AutoDiscover: &off, Local: &off}
+					cfg.Providers["beta"] = config.ProviderConfig{APIFormat: "openai", BaseURL: other.URL, APIKey: "fixture-beta", Models: []string{"beta-model"}, AutoDiscover: &off, Local: &off}
+					cfg.Routing.DefaultStrategy = "least-latency"
+					cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{tc.asked: {{Provider: "alpha", ModelOverride: tc.sent}, {Provider: "beta"}}}
+					cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 2}
+					cfg.Routing.AccessGroups = config.AccessGroupsConfig{"team": {Models: []string{tc.asked}}}
+					cfg.Auth.Enabled = true
+					cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "team", Key: groupsKey, Owner: "fixture", KeyType: "internal", Metadata: map[string]string{"access_groups": "team"}}}
+					if err := cfg.Validate(); err != nil {
+						t.Fatalf("config load refuses this setup: %v", err)
+					}
+					registry, err := providers.NewRegistry(cfg)
+					if err != nil {
+						t.Fatalf("registry: %v", err)
+					}
+					t.Cleanup(func() { registry.Close() })
+					keyStore := auth.NewKeyStore(cfg.Auth)
+					srv := New(cfg, "", registry, pipeline.NewEngine(authplugin.New(keyStore, true)), keyStore, nil, nil, nil, testModelDBPtr(), tenant.NewStore(), nil)
+					releaseTestServer(t, srv)
+					srv.ready.Store(true)
+					seedLatencies(srv, []string{"alpha", "beta"})
+					r := httptest.NewRequest(http.MethodPost, route.path, strings.NewReader(fmt.Sprintf(route.body, tc.asked, stream)))
+					r.Header.Set("Content-Type", "application/json")
+					r.Header.Set("Authorization", "Bearer "+groupsKey)
+					w := httptest.NewRecorder()
+					srv.httpServer.Handler.ServeHTTP(w, r)
+					if w.Code != http.StatusOK || len(host.calls()) != 1 || len(other.calls()) != 0 {
+						t.Errorf("answer %s after %d calls to the first target and %d to the second, want 200 by the first", failoverAnswer(w), len(host.calls()), len(other.calls()))
+					}
+				})
+			}
+		}
 	}
 }
 
