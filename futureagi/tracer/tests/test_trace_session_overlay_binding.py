@@ -22,7 +22,11 @@ from tracer.services.clickhouse.query_builders.base import NIL_UUID
 from tracer.services.clickhouse.v2.trace_session_dict_reader import (
     resolve_session_fields,
 )
-from tracer.views.trace_session import TraceSessionView, _resolve_ch_session_fields
+from tracer.views.trace_session import (
+    TraceSessionView,
+    _project_queryset_for_request,
+    _resolve_ch_session_fields,
+)
 
 _PASSWORD = "testpassword123"
 _OTHER_PROJECT_OVERLAY_NAME = "PRIVATE_OTHER_PROJECT_OVERLAY_LABEL"
@@ -755,3 +759,73 @@ def test_foreign_deleted_overlay_does_not_hide_live_ch_session_or_allow_mutation
     assert foreign_deleted.project_id == other_org_project.id
     assert foreign_deleted.deleted is True
     assert foreign_deleted.display_name is None
+
+
+def _workspace_a_request(env):
+    return mock.Mock(
+        organization=env["org"],
+        workspace=env["ws_a"],
+        user=env["member_a"],
+        no_workspace_access=False,
+    )
+
+
+@pytest.mark.django_db
+def test_ch_session_detail_read_is_scoped_to_the_projects_its_gate_admits(
+    overlay_env,
+):
+    env = overlay_env
+    project_a = env["project_a"]
+    session_id = str(uuid.uuid4())
+    first_seen = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
+    request = _workspace_a_request(env)
+    admitted = {
+        str(value)
+        for value in _project_queryset_for_request(request).values_list("id", flat=True)
+    }
+    client = _fake_ch_reader_client(
+        [(session_id, session_id, "ext-live", first_seen, str(project_a.id))]
+    )
+
+    with mock.patch(
+        "tracer.services.clickhouse.v2.trace_session_dict_reader._get_client",
+        return_value=client,
+    ):
+        resolved = _resolve_ch_session_fields(request, session_id)
+
+    assert resolved is not None
+    assert resolved["project_id"] == str(project_a.id)
+    sql = client.query.call_args.args[0]
+    parameters = client.query.call_args.kwargs["parameters"]
+    assert "ts.project_id IN %(pids)s" in sql
+    assert set(parameters["pids"]) == admitted
+    assert str(project_a.id) in admitted
+    assert str(env["other_org_project"].id) not in admitted
+
+
+@pytest.mark.django_db
+def test_ch_session_detail_read_keeps_its_gate_after_the_scoped_read(overlay_env):
+    env = overlay_env
+    session_id = str(uuid.uuid4())
+    first_seen = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
+    # A reader that ignores the scope still cannot hand back another tenant's
+    # session: the project gate after the read is unchanged.
+    client = _fake_ch_reader_client(
+        [
+            (
+                session_id,
+                session_id,
+                "ext-foreign",
+                first_seen,
+                str(env["other_org_project"].id),
+            )
+        ]
+    )
+
+    with mock.patch(
+        "tracer.services.clickhouse.v2.trace_session_dict_reader._get_client",
+        return_value=client,
+    ):
+        resolved = _resolve_ch_session_fields(_workspace_a_request(env), session_id)
+
+    assert resolved is None

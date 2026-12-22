@@ -25,6 +25,8 @@ import {
   GatewayPageFrame,
 } from "../../components/frame";
 import StackedRowCards from "../../components/StackedRowCards";
+import CopyReferenceButton from "../../components/CopyReferenceButton";
+import { seriesColor } from "src/theme/data-colors";
 import useCardLayout from "../../components/useCardLayout";
 import EventTime from "../../components/EventTime";
 import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
@@ -42,7 +44,6 @@ import { useCatalogRows } from "../hooks/useCatalogRows";
 import { modelPath } from "../modelLinks";
 import { autoSnippets } from "../snippets";
 import { formatLatency } from "../detail/modelFacts";
-import { copyText } from "../copyText";
 import { CopyButton, Mono, Section } from "../detail/Section";
 import {
   candidatePageId,
@@ -138,7 +139,7 @@ function ChosenMostOften({ decisions }) {
                   sx={{
                     height: "100%",
                     width: pct(s.share),
-                    bgcolor: "primary.main",
+                    bgcolor: (theme) => seriesColor(theme, 0),
                   }}
                 />
               </Box>
@@ -163,7 +164,12 @@ ChosenMostOften.propTypes = { decisions: PropTypes.array.isRequired };
 function CandidateModel({ model, href }) {
   if (!href) return <Mono>{model}</Mono>;
   return (
-    <Link component={RouterLink} href={href} underline="hover">
+    <Link
+      color="text.link"
+      component={RouterLink}
+      href={href}
+      underline="hover"
+    >
       <Mono>{model}</Mono>
     </Link>
   );
@@ -209,12 +215,7 @@ function Candidates({ decision, pageHref }) {
           </Button>
         )}
         {decision.requestId && (
-          <Button
-            variant="text"
-            onClick={() => copyText(decision.requestId, "Reference copied")}
-          >
-            Copy reference
-          </Button>
+          <CopyReferenceButton value={decision.requestId} />
         )}
       </Box>
       <Box sx={{ overflowX: "auto" }}>
@@ -530,7 +531,12 @@ export default function AutoRoutingPage() {
           <Alert
             severity="warning"
             action={
-              <Button color="inherit" size="small" onClick={retryCatalog}>
+              <Button
+                variant="outlined"
+                color="inherit"
+                size="small"
+                onClick={retryCatalog}
+              >
                 Try again
               </Button>
             }
@@ -594,9 +600,21 @@ export default function AutoRoutingPage() {
           }
         >
           {logs.error && logs.data && (
-            <Alert severity="warning">
-              Could not refresh decisions. Showing the last loaded sample; use
-              Refresh decisions to try again.
+            <Alert
+              severity="warning"
+              action={
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  size="small"
+                  disabled={logs.isFetching}
+                  onClick={() => logs.refetch()}
+                >
+                  Try again
+                </Button>
+              }
+            >
+              Could not refresh decisions. Showing the last loaded sample.
             </Alert>
           )}
           {recent}
@@ -615,11 +633,12 @@ export default function AutoRoutingPage() {
               action={
                 !data.deploymentModeConfirmed && data.retryDeploymentMode ? (
                   <Button
+                    variant="outlined"
                     color="inherit"
                     size="small"
                     onClick={() => data.retryDeploymentMode()}
                   >
-                    Try deployment mode again
+                    Try again
                   </Button>
                 ) : undefined
               }

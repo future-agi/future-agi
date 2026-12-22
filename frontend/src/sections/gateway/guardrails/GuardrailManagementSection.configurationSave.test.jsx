@@ -62,7 +62,7 @@ const PARTNER_RULE = {
   _policy: "policy-ui",
 };
 
-describe("Guardrails > Configuration Save & Activate", () => {
+describe("Guardrails > Configuration Save and activate", () => {
   beforeEach(() => {
     mutate.mockReset();
     stored.guardrails = {
@@ -79,7 +79,7 @@ describe("Guardrails > Configuration Save & Activate", () => {
     renderPage(<GuardrailManagementSection />);
 
     await user.click(screen.getByRole("checkbox", { name: /fail open/i }));
-    await user.click(screen.getByRole("button", { name: "Save & Activate" }));
+    await user.click(screen.getByRole("button", { name: "Save and activate" }));
 
     expect(mutate).toHaveBeenCalledTimes(1);
     const { guardrails } = mutate.mock.calls[0][0];

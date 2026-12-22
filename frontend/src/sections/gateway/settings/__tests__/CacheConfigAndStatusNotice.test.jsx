@@ -71,7 +71,7 @@ describe("Gateway response cache setup notice and real doc links", () => {
     ],
     [
       { gateway: { status: "unreachable" } },
-      /only takes effect when the gateway's own response cache is on/,
+      /works only when the gateway's response cache is on/,
     ],
   ])(
     "CacheStatusView links the enable steps and names the config key: %j",

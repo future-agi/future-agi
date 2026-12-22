@@ -135,6 +135,7 @@ const caseDetail = {
   also_from: 0,
   duplicate_of: null,
   trace_ids: [],
+  simulated: false,
   started_at: null,
   ended_at: null,
   transcript: {

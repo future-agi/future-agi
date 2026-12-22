@@ -1,6 +1,7 @@
 """Tests for collector_grants_enabled() resolution and backend enforcement."""
 
 import uuid
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -109,7 +110,7 @@ def test_collector_grants_settings_override_env_and_location(
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("mode", ["setting_false", "env_false", "self_hosted_default"])
+@pytest.mark.parametrize("mode", ["setting_false", "env_false"])
 def test_export_provider_call_refuses_before_emit_when_grants_disabled(
     preserve_capability_service, monkeypatch, mode
 ):
@@ -123,11 +124,8 @@ def test_export_provider_call_refuses_before_emit_when_grants_disabled(
     if mode == "setting_false":
         monkeypatch.setenv("COLLECTOR_SERVICE_GRANTS_ENABLED", "true")
         ctx = override_settings(COLLECTOR_SERVICE_GRANTS_ENABLED=False)
-    elif mode == "env_false":
-        monkeypatch.setenv("COLLECTOR_SERVICE_GRANTS_ENABLED", "false")
-        ctx = override_settings(COLLECTOR_SERVICE_GRANTS_ENABLED=None)
     else:
-        monkeypatch.delenv("COLLECTOR_SERVICE_GRANTS_ENABLED", raising=False)
+        monkeypatch.setenv("COLLECTOR_SERVICE_GRANTS_ENABLED", "false")
         ctx = override_settings(COLLECTOR_SERVICE_GRANTS_ENABLED=None)
 
     with ctx:
@@ -135,6 +133,94 @@ def test_export_provider_call_refuses_before_emit_when_grants_disabled(
 
     assert count == 0
     emit.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("location", "setting_value", "env_value", "expected"),
+    [
+        (DeploymentLocation.SELF_HOSTED, None, None, True),
+        (DeploymentLocation.CLOUD, None, None, True),
+        (DeploymentLocation.SELF_HOSTED, True, None, True),
+        (DeploymentLocation.SELF_HOSTED, None, "true", True),
+        (DeploymentLocation.SELF_HOSTED, False, None, False),
+        (DeploymentLocation.SELF_HOSTED, None, "false", False),
+        (DeploymentLocation.CLOUD, False, None, False),
+        (DeploymentLocation.CLOUD, None, "false", False),
+        (DeploymentLocation.SELF_HOSTED, False, "true", False),
+    ],
+)
+def test_provider_import_poll_stops_only_on_explicit_false(
+    preserve_capability_service,
+    monkeypatch,
+    location,
+    setting_value,
+    env_value,
+    expected,
+):
+    if env_value is None:
+        monkeypatch.delenv("COLLECTOR_SERVICE_GRANTS_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("COLLECTOR_SERVICE_GRANTS_ENABLED", env_value)
+    flavor = (
+        DeploymentFlavor.CLOUD
+        if location == DeploymentLocation.CLOUD
+        else DeploymentFlavor.OSS
+    )
+    capabilities_service.configure(flavor=flavor, location=location)
+
+    with override_settings(COLLECTOR_SERVICE_GRANTS_ENABLED=setting_value):
+        assert ci.provider_import_poll_enabled() is expected
+
+
+@pytest.mark.unit
+def test_self_hosted_default_keeps_enabled_providers_importing(
+    preserve_capability_service, monkeypatch
+):
+    # An install upgraded with a provider already on and the flag unset keeps
+    # pulling and exporting its calls; only turning import on stays refused.
+    monkeypatch.delenv("COLLECTOR_SERVICE_GRANTS_ENABLED", raising=False)
+    capabilities_service.configure(
+        flavor=DeploymentFlavor.OSS,
+        location=DeploymentLocation.SELF_HOSTED,
+    )
+    emit = Mock(return_value=1)
+    monkeypatch.setattr(ci, "emit_spans_to_collector", emit)
+    dispatch = Mock(
+        return_value=op.StoreOutcome(stored=1, malformed=0, export_failed=0)
+    )
+    monkeypatch.setattr(op, "fetch_logs_for_provider", dispatch)
+
+    with override_settings(COLLECTOR_SERVICE_GRANTS_ENABLED=None):
+        assert collector_grants_enabled() is False
+        op.fetch_observability_logs._original_func(provider_id="prov-1")
+        count = op._export_provider_call_to_collector(_sample_span(), "vapi", "call_1")
+
+    dispatch.assert_called_once()
+    assert dispatch.call_args.args == ("prov-1",)
+    assert count == 1
+    emit.assert_called_once()
+
+
+@pytest.mark.unit
+def test_self_hosted_default_fetch_logs_for_provider_reaches_the_provider(
+    preserve_capability_service, monkeypatch
+):
+    monkeypatch.delenv("COLLECTOR_SERVICE_GRANTS_ENABLED", raising=False)
+    capabilities_service.configure(
+        flavor=DeploymentFlavor.OSS,
+        location=DeploymentLocation.SELF_HOSTED,
+    )
+    looked_up = Mock(side_effect=op.ObservabilityProvider.DoesNotExist)
+    monkeypatch.setattr(op.ObservabilityProvider.objects, "get", looked_up)
+
+    with override_settings(COLLECTOR_SERVICE_GRANTS_ENABLED=None):
+        result = op.fetch_logs_for_provider(
+            "prov-1", scheduled=True, start_time=None, end_time=None
+        )
+
+    assert result is None
+    looked_up.assert_called_once_with(id="prov-1")
 
 
 @pytest.mark.unit
@@ -339,12 +425,16 @@ def test_observability_provider_viewset_update_refuses_reenable_but_allows_disab
 ):
     view = ObservabilityProviderViewSet()
     monkeypatch.setattr(
+        "tracer.views.observability_provider.transaction.atomic",
+        nullcontext,
+    )
+    monkeypatch.setattr(
         "tracer.views.observability_provider._environment_managed_refusal",
         lambda _inst: None,
     )
     monkeypatch.setattr(
-        "tracer.views.observability_provider.AgentDefinition.no_workspace_objects.filter",
-        lambda **_kwargs: SimpleNamespace(first=lambda: None),
+        "tracer.views.observability_provider._linked_agent",
+        lambda *_args, **_kwargs: None,
     )
 
     # Turning ON (False -> True) is refused when collector grants are disabled.

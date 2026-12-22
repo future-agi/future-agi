@@ -2,12 +2,11 @@ import { useContext } from "react";
 import { GatewayContext } from "../../context/GatewayContext";
 import { isMCPRuntimeOff } from "./mcpRuntimeState";
 
-export const HOSTED_UNAVAILABLE_TITLE =
-  "Not yet available on Future AGI Cloud";
+export const HOSTED_UNAVAILABLE_TITLE = "Not yet available on Future AGI Cloud";
 export const HOSTED_UNAVAILABLE_MESSAGE =
   "MCP, connectors, managed tools, and connector triggers are not yet available on Future AGI Cloud.";
 export const HOSTED_UNKNOWN_MESSAGE =
-  "Gateway status could not be verified. MCP, connectors, managed tools, and connector triggers remain unavailable until status confirms them.";
+  "Gateway status could not be verified, so MCP, connectors, managed tools and connector triggers stay unavailable.";
 
 export function useOptionalGatewayContext() {
   return useContext(GatewayContext) || null;

@@ -827,6 +827,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             warning_threshold_value=monitor.warning_threshold_value,
             alert_frequency=monitor.alert_frequency,
             auto_threshold_time_window=monitor.auto_threshold_time_window,
+            # A copy reads its thresholds in the meaning the original's are in.
+            threshold_rule=monitor.threshold_rule,
             notification_emails=monitor.notification_emails,
             slack_webhook_url=monitor.slack_webhook_url,
             slack_notes=monitor.slack_notes,

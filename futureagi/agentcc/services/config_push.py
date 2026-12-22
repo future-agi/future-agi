@@ -75,6 +75,7 @@ from agentcc.services.credential_manager import (
     secret_keys_in,
 )
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
+from agentcc.services.provider_key_hint import KEY_HINT_FIELD
 from agentcc.services.routing_policy_merge import apply_routing_policies
 from tfc.temporal.drop_in import temporal_activity
 from tfc.utils.general_methods import GeneralMethods
@@ -975,8 +976,8 @@ def _normalize_provider_extra_config(provider_name, extra_config):
             # Only ever a fallback for the encrypted credentials; see
             # _extra_config_secret_fallback.
             continue
-        if key in _MODEL_DISCOVERY_EXTRA_CONFIG_KEYS:
-            # Model Hub's stored model listing, never a gateway setting.
+        if key in _MODEL_DISCOVERY_EXTRA_CONFIG_KEYS or key == KEY_HINT_FIELD:
+            # Model Hub's stored model listing or server key hint, never a gateway setting.
             continue
         if key in _PROVIDER_INPUT_FIELDS:
             normalized[key] = value
@@ -2041,6 +2042,9 @@ def _build_payload(org_id, config, *, refuse_collisions=False):
         "model_database": config.model_database,
         "model_map": config.model_map,
     }
+    managed_models = getattr(config, "managed_models", None)
+    if managed_models is not None and managed_models != {}:
+        payload["managed_models"] = managed_models
     version = getattr(config, "version", None)
     if isinstance(version, int) and not isinstance(version, bool) and version > 0:
         from django.utils import timezone
@@ -2060,11 +2064,22 @@ def _build_payload(org_id, config, *, refuse_collisions=False):
             meta["config_id"] = str(config_id)
         payload["meta"] = meta
     if key_policies:
-        return _transport_key_configs(org_id, payload, key_policies)
-    return GatewayOrgConfig.model_validate(payload).model_dump(
-        by_alias=True,
-        exclude_none=True,
+        dumped = _transport_key_configs(org_id, payload, key_policies)
+    else:
+        dumped = GatewayOrgConfig.model_validate(payload).model_dump(
+            by_alias=True,
+            exclude_none=True,
+        )
+    # A stored version can hold its cache, a2a, audit and alerting secrets as
+    # ciphertext, which the gateway cannot read. Decrypt them in the dump, a
+    # copy: ``payload`` still shares its sections with ``config``, which a
+    # caller may save after this. Imported here: that module imports this one.
+    from agentcc.services.org_config_secrets import (
+        INLINE_SECTIONS,
+        decrypt_payload_secrets,
     )
+
+    return decrypt_payload_secrets(dumped, org_id=org_id, sections=INLINE_SECTIONS)
 
 
 class OrgPayloadUnbuildable(ValueError):

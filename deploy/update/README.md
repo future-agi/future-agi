@@ -17,6 +17,16 @@ commit boundary an operator's file can move to private retention while the
 updater candidate becomes live: both entries survive and the run stops on an
 observed conflict (see recovery below). This is preservation, not compare-and-swap.
 
+One exception keeps an upgraded install reachable: releases up to v1.68.0
+published the UI and LLM gateway on every interface, and the compose files now
+default `FI_UI_BIND` and `FI_GATEWAY_BIND` to `127.0.0.1`. When a container
+publishes one of those ports on every interface today, the variable is unset
+in the env file and the shell, and the release's compose files would narrow
+it, a manual `apply` or `apply --stage` (not the run that finishes a staged
+update, not an automatic update) appends `FI_UI_BIND=0.0.0.0` and/or
+`FI_GATEWAY_BIND=0.0.0.0` in its own env commit after the backup, says so, and
+keeps them on rollback (older releases ignore them). See `host_binds.py`.
+
 ## What an update does
 
 1. **Verify the release.** Each release publishes `future-agi-update-manifest.json`
@@ -44,7 +54,14 @@ observed conflict (see recovery below). This is preservation, not compare-and-sw
      edited without restarting the stack: put the key back, or restart first),
      or the containers of one image run different versions,
    - containers of a service whose Compose profile is not active are running
-     (they would stay on the old release: enable the profile or remove them).
+     (they would stay on the old release: enable the profile or remove them),
+   - `code-executor` runs under an AppArmor profile (`security_opt`, default
+     `fa-code-executor`) that this Linux host has visibly not loaded: Docker
+     would not start it after the restart, so code evals would stop. Load it
+     first with `sudo bash bin/lib/sandbox-profile.sh --no-recreate` (only
+     `./bin/install` loads it on its own), or set
+     `CODE_EXECUTOR_APPARMOR_PROFILE` to `fa-code-executor-relaxed` (once
+     loaded) or `unconfined` in the env file.
 3. **Back up.** It runs your backup hook and stops if the hook fails.
 4. **Update.** It writes the new version tags, checks the resolved Compose
    configuration, pulls the images (and any third-party image the release
@@ -56,7 +73,15 @@ observed conflict (see recovery below). This is preservation, not compare-and-sw
    `apply --stage` stops here: the env file selects the release and its
    verified images are on the host, but nothing restarted (see production
    below).
-5. **Restart and verify.** Standalone restarts with `docker compose up -d` and
+5. **Restart and verify.** First, on a Standalone install on the bundled
+   object store, a manual `apply` asks the release's verified image, on the
+   `app-data` volume mounted read-only, whether the volume still holds the
+   files of the MinIO store earlier releases bundled, which this release's
+   object store does not serve. While it does, `apply` stops here, puts the
+   version keys back, keeps the previous release running and names
+   `deploy/standalone/migrate-object-store`
+   ([INSTALLATION.md › Upgrading](../../INSTALLATION.md#upgrading)); it never
+   runs the migration itself. Standalone restarts with `docker compose up -d` and
    waits the way `./bin/install` does: migrations extend the wait up to
    `INSTALL_READY_MAX_SECONDS`. Distributed and production use
    `up -d --wait` like `./bin/install` and `deploy/setup.sh`. `up` never
@@ -71,6 +96,8 @@ observed conflict (see recovery below). This is preservation, not compare-and-sw
    ([deploy/README.md](../README.md#upgrading-a-production-install)).
 
 Each run leaves a receipt in `.futureagi-updates/`.
+
+When an `apply` you run by hand succeeds (not `--stage`; scheduled and automatic updates do not run it), `bin/update` runs the harness versions backfill once and reports its state; a failure only warns. If the product's harness versioning progress still shows `not_started`, run it once by hand with the same one-shot `./bin/install` uses, in `app` (Standalone) or `backend` (Distributed): `docker compose exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator app python manage.py harness_versions_backfill --auto`.
 
 Before a mutating run, including recovery by `rollback` without `--yes`, the
 updater proves ownership under the checkout's update lock. Every container of
