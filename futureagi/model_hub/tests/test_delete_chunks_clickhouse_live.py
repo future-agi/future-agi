@@ -1,19 +1,22 @@
-"""Live ClickHouse tests for ``EmbeddingManager.delete_chunks``.
+"""Live ClickHouse tests for ``EmbeddingManager.soft_delete_file_chunks``.
 
-``delete_chunks`` removes one knowledge-base file's chunks, scoped by the
-knowledge base (``eval_id``), the ``file_id`` metadata value and the
-``organization_id`` metadata value. These tests run the real ``ALTER TABLE
-... DELETE`` against a disposable ClickHouse database and check which rows
-survive:
+``soft_delete_file_chunks`` tombstones (``deleted = 1``) one knowledge-base
+file's chunks, scoped by the knowledge base (``eval_id``), the ``file_id``
+metadata value and the ``organization_id`` metadata value. These tests run the
+real ``ALTER TABLE ... UPDATE deleted = 1`` against a disposable ClickHouse
+database and check which rows are tombstoned vs live:
 
-* normal ids delete exactly the matching rows and nothing in a sibling file,
-  knowledge base or organization;
-* ids carrying quotes, backslashes or SQL fragments are compared as data, so
-  they can never widen the delete to other rows or tenants;
-* empty ids and a missing table are no-ops.
+* normal ids tombstone exactly the matching rows (``deleted = 1``) while
+  sibling file, knowledge base and organization rows stay live (``deleted = 0``)
+  and no row is physically removed;
+* ids carrying quotes, backslashes or SQL fragments cannot widen the mutation
+  to other rows or tenants (``sanitize_sql_value`` strips quotes/``=``, and
+  non-UUID ``kb_id`` values fail cleanly at ClickHouse UUID parsing);
+* empty ids raise ``ValueError`` without touching any row;
+* a missing table is a no-op.
 
-The vector client is pinned to ``mutations_sync=2`` so each delete has
-settled before the test reads the table back.
+``mark_deleted_by_metadata`` runs with ``mutations_sync=2`` so each tombstone
+has settled before the test reads the table back.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+from clickhouse_driver.errors import ServerException
 
 from agentic_eval.core.database import ch_vector
 from agentic_eval.core.embeddings import embedding_manager
@@ -34,7 +38,7 @@ TABLE = "kb_chunks"
 def live_kb():
     """An EmbeddingManager and an admin client on one owned test database."""
 
-    database = f"test_delete_chunks_{uuid.uuid4().hex}"
+    database = f"test_soft_delete_chunks_{uuid.uuid4().hex}"
     admin = _open_ch_test_native_client(owned_database=database)
     admin.execute(f"CREATE DATABASE {database}")
     host, port = admin.connection.hosts[0]
@@ -89,12 +93,26 @@ def _surviving_ids(kb) -> set[str]:
     return {str(row[0]) for row in kb.admin.execute(f"SELECT id FROM {kb.table}")}
 
 
+def _live_ids(kb) -> set[str]:
+    return {
+        str(row[0])
+        for row in kb.admin.execute(f"SELECT id FROM {kb.table} WHERE deleted = 0")
+    }
+
+
+def _deleted_ids(kb) -> set[str]:
+    return {
+        str(row[0])
+        for row in kb.admin.execute(f"SELECT id FROM {kb.table} WHERE deleted = 1")
+    }
+
+
 @pytest.fixture
 def tenants(live_kb):
     """Two organizations, two knowledge bases and two files, one row each.
 
     ``target`` holds two chunks so the positive control proves every chunk of
-    the file goes, not just one.
+    the file is tombstoned, not just one.
     """
 
     kb_a, kb_b = str(uuid.uuid4()), str(uuid.uuid4())
@@ -127,29 +145,37 @@ def tenants(live_kb):
     }
     rows.all = rows.target | rows.others
     assert _surviving_ids(live_kb) == rows.all
+    assert _live_ids(live_kb) == rows.all
+    assert _deleted_ids(live_kb) == set()
     return rows
 
 
-def test_delete_chunks_removes_exactly_the_matching_file_chunks(live_kb, tenants):
-    live_kb.manager.delete_chunks(
+def test_soft_delete_file_chunks_tombstones_exactly_the_matching_file_chunks(
+    live_kb, tenants
+):
+    live_kb.manager.soft_delete_file_chunks(
         file_id=tenants.file_1,
         kb_id=tenants.kb_a,
         table_name=TABLE,
         organization_id=tenants.org_1,
     )
 
-    assert _surviving_ids(live_kb) == tenants.others
+    assert _deleted_ids(live_kb) == tenants.target
+    assert _live_ids(live_kb) == tenants.others
+    assert _surviving_ids(live_kb) == tenants.all
 
 
-def test_delete_chunks_accepts_uuid_objects(live_kb, tenants):
-    live_kb.manager.delete_chunks(
+def test_soft_delete_file_chunks_accepts_uuid_objects(live_kb, tenants):
+    live_kb.manager.soft_delete_file_chunks(
         file_id=uuid.UUID(tenants.file_1),
         kb_id=uuid.UUID(tenants.kb_a),
         table_name=TABLE,
         organization_id=uuid.UUID(tenants.org_1),
     )
 
-    assert _surviving_ids(live_kb) == tenants.others
+    assert _deleted_ids(live_kb) == tenants.target
+    assert _live_ids(live_kb) == tenants.others
+    assert _surviving_ids(live_kb) == tenants.all
 
 
 @pytest.mark.parametrize(
@@ -163,7 +189,9 @@ def test_delete_chunks_accepts_uuid_objects(live_kb, tenants):
         ("kb_id", "' OR '1'='1"),
     ],
 )
-def test_delete_chunks_treats_sql_in_ids_as_data(live_kb, tenants, field, suffix):
+def test_soft_delete_file_chunks_cannot_widen_on_sql_in_ids(
+    live_kb, tenants, field, suffix
+):
     ids = {
         "file_id": tenants.file_1,
         "kb_id": tenants.kb_a,
@@ -171,15 +199,17 @@ def test_delete_chunks_treats_sql_in_ids_as_data(live_kb, tenants, field, suffix
     }
     ids[field] += suffix
 
-    # delete_chunks logs and swallows database errors, so the call itself
-    # always returns None; the row check below is the real assertion.
-    assert live_kb.manager.delete_chunks(table_name=TABLE, **ids) is None
+    # eval_id is a UUID column in ClickHouse, so a mangled kb_id raises a
+    # ClickHouse parse error (propagated by soft_delete_file_chunks); metadata
+    # string filters are sanitized by sanitize_sql_value and match zero rows.
+    if field == "kb_id":
+        with pytest.raises(ServerException):
+            live_kb.manager.soft_delete_file_chunks(table_name=TABLE, **ids)
+    else:
+        assert live_kb.manager.soft_delete_file_chunks(table_name=TABLE, **ids) is None
 
-    # No stored id carries the suffix, so nothing may go: not the target file,
-    # and above all no other file, KB or organization. (A non-UUID ``kb_id`` is
-    # rejected by ClickHouse's UUID conversion as one literal; an unbalanced
-    # backslash-quote is a syntax error on unescaped SQL. Neither may widen the
-    # delete.)
+    assert _deleted_ids(live_kb) == set()
+    assert _live_ids(live_kb) == tenants.all
     assert _surviving_ids(live_kb) == tenants.all
 
 
@@ -187,8 +217,13 @@ def test_delete_chunks_treats_sql_in_ids_as_data(live_kb, tenants, field, suffix
     "quoted_file",
     ["report'; DROP TABLE kb_chunks; --.pdf", "dir\\' OR '1'='1"],
 )
-def test_delete_chunks_matches_quoted_ids_literally(live_kb, tenants, quoted_file):
-    """An id with quotes or backslashes is matched as that exact string."""
+def test_soft_delete_file_chunks_sanitizes_quoted_ids_without_widening(
+    live_kb, tenants, quoted_file
+):
+    """``sanitize_sql_value`` strips quotes and ``=`` rather than binding
+    parameters, so a synthetic file_id carrying quotes neither matches its own
+    quoted row nor widens to any other file, KB or organization. Real file ids
+    are UUIDs."""
 
     quoted_row = _insert(
         live_kb,
@@ -197,20 +232,23 @@ def test_delete_chunks_matches_quoted_ids_literally(live_kb, tenants, quoted_fil
         organization_id=tenants.org_1,
     )
 
-    live_kb.manager.delete_chunks(
+    live_kb.manager.soft_delete_file_chunks(
         file_id=quoted_file,
         kb_id=tenants.kb_a,
         table_name=TABLE,
         organization_id=tenants.org_1,
     )
 
-    survivors = _surviving_ids(live_kb)
-    assert quoted_row not in survivors
-    assert survivors == tenants.all
+    expected = tenants.all | {quoted_row}
+    assert _deleted_ids(live_kb) == set()
+    assert _live_ids(live_kb) == expected
+    assert _surviving_ids(live_kb) == expected
 
 
-@pytest.mark.parametrize("field", ["file_id", "organization_id"])
-def test_delete_chunks_with_an_empty_id_deletes_nothing(live_kb, tenants, field):
+@pytest.mark.parametrize("field", ["file_id", "organization_id", "kb_id"])
+def test_soft_delete_file_chunks_with_an_empty_id_raises_and_leaves_rows_live(
+    live_kb, tenants, field
+):
     ids = {
         "file_id": tenants.file_1,
         "kb_id": tenants.kb_a,
@@ -218,17 +256,24 @@ def test_delete_chunks_with_an_empty_id_deletes_nothing(live_kb, tenants, field)
     }
     ids[field] = ""
 
-    live_kb.manager.delete_chunks(table_name=TABLE, **ids)
+    with pytest.raises(
+        ValueError, match="kb_id, file_id and organization_id are required"
+    ):
+        live_kb.manager.soft_delete_file_chunks(table_name=TABLE, **ids)
 
+    assert _deleted_ids(live_kb) == set()
+    assert _live_ids(live_kb) == tenants.all
     assert _surviving_ids(live_kb) == tenants.all
 
 
-def test_delete_chunks_on_a_missing_table_is_a_no_op(live_kb, tenants):
-    live_kb.manager.delete_chunks(
+def test_soft_delete_file_chunks_on_a_missing_table_is_a_no_op(live_kb, tenants):
+    live_kb.manager.soft_delete_file_chunks(
         file_id=tenants.file_1,
         kb_id=tenants.kb_a,
         table_name="kb_chunks_missing",
         organization_id=tenants.org_1,
     )
 
+    assert _deleted_ids(live_kb) == set()
+    assert _live_ids(live_kb) == tenants.all
     assert _surviving_ids(live_kb) == tenants.all

@@ -1141,8 +1141,8 @@
     },
     {
       "path": "futureagi/agentic_eval/core/database/ch_vector.py",
-      "before_sha256": "f43e5df34413250c58fda3430e812775f7c3f177d39b2931a64b7ab2221d1fe4",
-      "after_sha256": "25881d9373ab1bd94c37f671435de15c2fb282d4d28a0ad977de4455a472f032",
+      "before_sha256": "25881d9373ab1bd94c37f671435de15c2fb282d4d28a0ad977de4455a472f032",
+      "after_sha256": "5a66ac258135c7dff87b1184e62109468e2aaa0209e6cc26f90ee0638718d130",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -1152,18 +1152,19 @@
         "tables": [
           "clickhouse:feedbacks",
           "clickhouse:ground_truths",
-          "clickhouse:dataset_embeddings"
+          "clickhouse:dataset_embeddings",
+          "clickhouse:syn"
         ],
-        "mitigation": "No statement changes: the same eight CREATE/DROP/ALTER statements, only shifted lines. The native client is wrapped in guard_native_client and an optional before_write hook runs before the existing tombstone ALTER TABLE UPDATE deleted = 1 and the bulk insert. No new mutation, schema change or backfill.",
+        "mitigation": "Adds deleted = 0 filtering to get_num_vectors and get_random_examples so synthetic-data reads skip tombstoned chunks, matching every other read path. Adds mark_file_chunks_deleted which delegates to existing mark_deleted_by_metadata (ALTER TABLE syn UPDATE deleted = 1 WHERE deleted = 0 with mutations_sync=2), requiring all three scopes (kb_id/eval_id, file_id, organization_id) so per-file tombstoning cannot widen. No schema change, no migration step, no backfill; rollback is a plain code revert.",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/11906#discussion_r4958340567",
+        "review": "https://github.com/future-agi/future-agi/pull/5536#discussion_r5011954743",
         "large_volume_rehearsal": true
       }
     },
     {
       "path": "futureagi/agentic_eval/core/embeddings/embedding_manager.py",
-      "before_sha256": "c79cdfcb194b090e6524bdacb1fe53fc667373558600a06b1eee4aa89d668a52",
-      "after_sha256": "058e412f90f65fa4cde99548cae28f74e5bf8c169f7d5139079ce01d1da3681e",
+      "before_sha256": "058e412f90f65fa4cde99548cae28f74e5bf8c169f7d5139079ce01d1da3681e",
+      "after_sha256": "e63ca97132ec83d5932b76a98f54c9f80b22e11c1926f8cb227058098d0783df",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -1173,9 +1174,9 @@
         "tables": [
           "clickhouse:syn"
         ],
-        "mitigation": "Parameter binding only: delete_chunks() binds kb_id, file_id and organization_id in its ALTER TABLE <syn table> DELETE WHERE as clickhouse-driver parameters instead of pasting them into quoted SQL literals, the same binding delete_kb_chunks() and the soft-delete UPDATE already use. Same table, predicate, statement count and positions (lines 1437, 1474, 1512); no schema change, no upgrade-time or migration step, no backfill. Still an asynchronous mutation, run only when a user removes a file from a knowledge base; for UUID ids it removes the same rows as before, and ids with quotes or SQL fragments now match as data instead of widening the delete. Rollback: revert the commit; no stored state changes.",
+        "mitigation": "Replaces per-file ALTER TABLE syn DELETE (delete_chunks) with soft_delete_file_chunks calling ClickHouseVectorDB.mark_file_chunks_deleted (ALTER TABLE syn UPDATE deleted = 1 with mutations_sync=2), keeping the same (eval_id, file_id, organization_id) tenant/file scope and missing-table no-op. Leaves delete_kb_chunks unchanged for whole-KB deletion. Mutation is idempotent on retry (deleted = 0 in predicate); no schema change, no upgrade-time step, no backfill. Rollback: revert the commit.",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/3966#discussion_r4994039604",
+        "review": "https://github.com/future-agi/future-agi/pull/5536#discussion_r5011954746",
         "large_volume_rehearsal": true
       }
     },
