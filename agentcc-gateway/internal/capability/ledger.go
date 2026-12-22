@@ -49,8 +49,8 @@ func (c *Core) hold(ctx context.Context, org, holdID string, micros int64, ttl t
 }
 
 // settle writes the attempt's spend (and releases its hold), once per hold
-// id. A failure is retried once; after that the hold expires unsettled and
-// reconciliation reports the drift, as the credits plugin does for model calls.
+// id. A failure is retried once immediately; if both tries fail, the spend
+// record is queued for durable replay rather than dropped.
 func (c *Core) settle(org, holdID string, rec billing.Settlement) {
 	res, err := c.opts.Ledger.Settle(context.Background(), org, holdID, rec)
 	if err != nil {
@@ -61,7 +61,10 @@ func (c *Core) settle(org, holdID string, rec billing.Settlement) {
 			"hold_id", holdID, "org_id", org)
 	}
 	if err != nil {
-		slog.Error("capability: settlement failed; the hold expires unsettled", "hold_id", holdID, "org_id", org,
+		if c.pendingSettlements != nil {
+			c.pendingSettlements.Enqueue(org, holdID, rec, err)
+		}
+		slog.Error("capability: settlement failed; queued for durable replay", "hold_id", holdID, "org_id", org,
 			"billed_micros", rec.BilledMicros, "error", err)
 	}
 }
