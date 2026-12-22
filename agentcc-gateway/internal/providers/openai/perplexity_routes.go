@@ -69,9 +69,6 @@ func (p *Provider) chatProviderError(model string, status int, retryAfter string
 	if status != http.StatusNotFound || apiErr.Status != http.StatusBadGateway || !p.isPerplexity() {
 		return apiErr
 	}
-	routeErr := models.ErrBadRequest("route_not_supported_upstream", fmt.Sprintf(
+	return routeNotSupportedUpstream(status, fmt.Sprintf(
 		"Perplexity does not serve model %q on /v1/chat/completions (it answered 404). If it is an Agent API model, call /v1/responses.", model))
-	routeErr.UpstreamStatus = status
-	routeErr.UpstreamStatusVisible = true
-	return routeErr
 }
