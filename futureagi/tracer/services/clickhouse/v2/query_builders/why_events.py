@@ -128,6 +128,13 @@ def speech_ramp_query(project_id, start, end) -> tuple[str, dict]:
     PREWHERE by the map's keys alone, so the map's values are read only for
     those spans; every attribute name is a parameter. A project with no voice
     spans returns no row.
+
+    Each key test carries an ``indexHint`` in the form the
+    ``idx_attrs_str_keys`` bloom filter on ``mapKeys(attrs_string)`` (schema
+    002) answers, so granules with neither key are skipped, and the test
+    itself reads only the key array of the granules left. ``has`` on
+    ``attrs_string.keys`` alone does not use the index: over every span of a
+    large project's window it passed ``MAX_READ_BYTES``.
     """
     sql = f"""
     SELECT toStartOfHour(start_time) AS hour,
@@ -140,8 +147,10 @@ def speech_ramp_query(project_id, start, end) -> tuple[str, dict]:
     PREWHERE project_id = %(project_id)s
       AND toStartOfHour(start_time) >= %(start)s
       AND toStartOfHour(start_time) < %(end)s
-      AND (has(attrs_string.keys, %(stt_model)s)
-        OR has(attrs_string.keys, %(tts_model)s))
+      AND ((indexHint(has(mapKeys(attrs_string), %(stt_model)s))
+          AND has(attrs_string.keys, %(stt_model)s))
+        OR (indexHint(has(mapKeys(attrs_string), %(tts_model)s))
+          AND has(attrs_string.keys, %(tts_model)s)))
     WHERE is_deleted = 0
     GROUP BY hour, stt, stt_provider, tts, tts_provider
     ORDER BY hour{STATEMENT_BOUNDS}"""
