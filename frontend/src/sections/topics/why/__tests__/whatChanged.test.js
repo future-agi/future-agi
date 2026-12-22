@@ -215,7 +215,7 @@ describe("fetchRecentRead", () => {
         result: {
           sources: [{ source: "model", state: "connected" }],
           events: [event("a", "model", "2026-11-25T00:00:00Z")],
-          partial: ["speech"],
+          unchecked: ["speech"],
         },
       },
     });
@@ -228,7 +228,7 @@ describe("fetchRecentRead", () => {
 
   it("names none for an answer without the field or with unknown parts", async () => {
     vi.mocked(axios.get).mockResolvedValue({
-      data: { result: { events: [], partial: ["voice-mail"] } },
+      data: { result: { events: [], unchecked: ["voice-mail"] } },
     });
     await expect(fetchRecentRead("p1", RANGE)).resolves.toEqual({
       events: [],

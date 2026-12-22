@@ -126,11 +126,11 @@ export async function fetchRecentChanges(projectId, range, signal) {
 export const PARTIAL_WORDS = { speech: "Speech" };
 
 /**
- * The parts of a lane an events read answered without (its `partial`), as
- * the page names them: ["Speech"]. Unknown parts are left out.
+ * The parts of a lane an events read answered without (its `unchecked`),
+ * as the page names them: ["Speech"]. Unknown parts are left out.
  */
 export function partialParts(result) {
-  const partial = result?.partial;
+  const partial = result?.unchecked;
   if (!Array.isArray(partial)) return [];
   return partial
     .filter((part) => Object.hasOwn(PARTIAL_WORDS, part))

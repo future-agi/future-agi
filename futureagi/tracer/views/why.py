@@ -395,7 +395,7 @@ class WhyEventsResultSerializer(serializers.Serializer):
     events = WhyEventSerializer(many=True)
     # Parts of a connected lane left unchecked because their read was over
     # budget: "speech", the model lane's speech models.
-    partial = serializers.ListField(
+    unchecked = serializers.ListField(
         child=serializers.ChoiceField(choices=[SPEECH_PART])
     )
 

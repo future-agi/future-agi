@@ -899,7 +899,7 @@ describe("What changed this week", () => {
     vi.mocked(axios.get).mockImplementation(async (url, options) => {
       const reply = await base(url, options);
       if (url !== EVENTS_PATH) return reply;
-      const result = { ...reply.data.result, partial: ["speech"] };
+      const result = { ...reply.data.result, unchecked: ["speech"] };
       return { data: { ...reply.data, result } };
     });
     renderPage();

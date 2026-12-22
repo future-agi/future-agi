@@ -316,7 +316,7 @@ def collect(project, start, end, kinds=None, run=None, *, settings_since=None) -
     them answered, the budget error propagates. A Postgres lane's budget
     error never does. A lane switched off read nothing, so it neither answers
     nor fails. A lane that answered without one of its parts, whose read ran
-    out of budget, names that part in ``partial`` (the model lane's
+    out of budget, names that part in ``unchecked`` (the model lane's
     ``speech``)."""
     run = run or clickhouse_rows
     start, end = whole_hours(start, end)
@@ -372,5 +372,5 @@ def collect(project, start, end, kinds=None, run=None, *, settings_since=None) -
     return {
         "sources": lanes.source_states(claimed, kinds, unavailable),
         "events": events,
-        "partial": sorted(partial),
+        "unchecked": sorted(partial),
     }

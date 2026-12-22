@@ -533,12 +533,12 @@ def test_a_speech_read_over_budget_is_reported_partial_not_dropped():
     # The events read answers with the LLM models, the lane connected, and
     # names the speech part it could not check.
     result = events.collect(Project(), *window(), kinds={"model"}, run=run)
-    assert result["partial"] == ["speech"]
+    assert result["unchecked"] == ["speech"]
     assert [row["state"] for row in result["sources"]] == [lanes.CONNECTED]
     assert [event["label"] for event in result["events"]] == ["anthropic/claude-x"]
-    # A speech read that answers leaves nothing partial.
+    # A speech read that answers leaves nothing unchecked.
     whole = events.collect(Project(), *window(), kinds={"model"}, run=lambda *_: rows)
-    assert whole["partial"] == []
+    assert whole["unchecked"] == []
 
 
 class Catalog:
@@ -1017,7 +1017,7 @@ def test_events_api_needs_insights_and_a_project_in_scope(
     ok = auth_client.get(EVENTS, query)
     assert ok.status_code == status.HTTP_200_OK, ok.content
     assert len(ok.json()["result"]["sources"]) == 8
-    assert ok.json()["result"]["partial"] == []
+    assert ok.json()["result"]["unchecked"] == []
 
     elsewhere_org = Organization.objects.create(name="Elsewhere")
     for org in (organization, elsewhere_org):
@@ -1068,7 +1068,7 @@ def test_events_api_says_the_speech_models_were_not_checked(
     response = auth_client.get(EVENTS, query)
     # Still an answer, never a silent drop: the speech part is named.
     assert response.status_code == status.HTTP_200_OK, response.content
-    assert response.json()["result"]["partial"] == ["speech"]
+    assert response.json()["result"]["unchecked"] == ["speech"]
 
 
 @pytest.mark.django_db
