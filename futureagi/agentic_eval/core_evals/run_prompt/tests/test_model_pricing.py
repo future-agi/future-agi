@@ -382,9 +382,7 @@ class TestPer1kCharacterPricing:
 @pytest.mark.unit
 def test_no_catalogue_chat_row_is_priced_per_character():
     chat_rows = {
-        model["model_name"]
-        for model in AVAILABLE_MODELS
-        if model.get("mode") == "chat"
+        model["model_name"] for model in AVAILABLE_MODELS if model.get("mode") == "chat"
     }
 
     assert chat_rows.isdisjoint(PER_1K_CHARACTER_ROWS)

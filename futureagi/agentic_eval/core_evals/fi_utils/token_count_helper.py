@@ -241,9 +241,7 @@ def cached_prompt_tokens(usage: Any) -> int:
         return int(own)
     return int(
         billable_count(field(usage, "cache_read_input_tokens"))
-        or billable_count(
-            field(field(usage, "prompt_tokens_details"), "cached_tokens")
-        )
+        or billable_count(field(field(usage, "prompt_tokens_details"), "cached_tokens"))
     )
 
 
@@ -496,9 +494,7 @@ def calculate_total_cost(
             # the model's cache-read rate when the catalog declares one.
             prompt_tokens = billable_count(token_usage.get("prompt_tokens"))
             completion_tokens = billable_count(token_usage.get("completion_tokens"))
-            cached_input_tokens = min(
-                cached_prompt_tokens(token_usage), prompt_tokens
-            )
+            cached_input_tokens = min(cached_prompt_tokens(token_usage), prompt_tokens)
             if cached_input_rate is None:
                 prompt_cost = round((prompt_tokens / 1_000_000) * input_cost_per_1M, 6)
             else:
