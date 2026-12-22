@@ -154,10 +154,40 @@ def check_setup() -> None:
     a run asks this before it reads anything, not on every call."""
     if not any(_managed(model_for(tier)) for tier in (FAST, THINKING)):
         return
-    from ee.licensing.activation_client import get_service_token
+    from ee.licensing.activation_client import ManagedServiceError, get_service_token
 
-    if get_service_token() is None:
+    try:
+        token = get_service_token()
+    except ManagedServiceError as exc:
+        # The service refused this install outright (no Enterprise license,
+        # a license it won't activate): said as such, with its fix and the
+        # LICENSE code, rather than a run failing with no reason given.
+        refused = setup_error(exc, model_for(FAST))
+        if refused is None:
+            raise
+        raise refused from exc
+    if token is None:
         raise InsightModelSetupError(_MANAGED_REFUSALS["ACTIVATION_FAILED"], LICENSE)
+
+
+def setup_refusal() -> InsightModelSetupError | None:
+    """What ``check_setup`` refuses that is known without asking Future AGI's
+    managed service: managed models on an install with no license key, which
+    can never reach them. None when the models are the deployment's own, or
+    a key is set (whether the service accepts it is learnt when a run asks).
+    Cheap and quiet, for a preflight before a run is offered."""
+    if not any(_managed(model_for(tier)) for tier in (FAST, THINKING)):
+        return None
+    from ee.licensing.activation_client import (
+        ManagedServiceError,
+        require_configured_license_key,
+    )
+
+    try:
+        require_configured_license_key()
+    except ManagedServiceError as exc:
+        return setup_error(exc, model_for(FAST))
+    return None
 
 
 def model_for(tier: str) -> str:

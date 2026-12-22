@@ -9,14 +9,37 @@ picked up by another pass:
 1. Every topic of the lens keeps the centroid it has, hidden and merged ones
    too, so their sessions stay put and read as Other or as the target. A
    topic removed, or split into others, loses its centroid.
-2. A topic still sorting, or one with no centroid yet, is seeded: from its
-   last centroid (an undo), the vector it was given, its review item's
-   centroid, the sessions of the subtopic it came from, the sessions it was
-   made from, or else its name, description and example phrases embedded the
-   way the lens's sessions were.
-3. The last 30 days of the lens's sessions are assigned to their nearest
-   centroid again, 500 at a time. A person's own placements are never
-   replaced. Each sorting topic's progress counts up as it goes.
+2. The topics sorted are the ones a change asked for or left sorting (an
+   added, accepted, tracked or split-off topic), never one the pipeline
+   found that nobody touched. Each is seeded: from its last centroid (an
+   undo), the vector it was given, its review item's centroid, the sessions
+   of the subtopic it came from, the sessions it was made from, or else its
+   name, description and example phrases embedded the way the lens's
+   sessions were. One nothing can seed finishes at once, with the reason.
+3. Sessions move only towards what changed; every other session stays where
+   it is:
+   - a topic being sorted takes the sessions nearer to it than to the topic
+     that holds them (any session of a topic with no centroid, and any in
+     Other, when close enough);
+   - a topic split into others gives its sessions only to its parts: a part
+     made from a subtopic takes exactly that subtopic's sessions (with or
+     without vectors), any other part the ones nearest it; the rest stay
+     with the split topic and read as Other once it is hidden;
+   - the sessions of a part removed again (an undone split) go back to the
+     topic it was split from, and a removed topic's other sessions go to
+     the nearest kept topic, else Other;
+   - a person's own placements are never replaced.
+   A topic a person added notes where each session it takes was, in the
+   batch that moves it, with the topics being sorted locked for the batch;
+   undoing the add (or removing the topic) puts each one back there, and a
+   batch that finds its topic removed gives back what it just moved.
+   The last 30 days are read 500 at a time; each sorting topic's progress
+   counts up as it goes. A pass that finds the lens changed under it stops
+   and the next pass starts over, and a pass that fails marks its topics
+   finished with an error rather than leaving them sorting.
+4. A topic split into others stays on the list, sorting, until every part
+   has finished; then it is hidden. When a part could not sort it stays
+   shown, and when every part was removed it is whole again.
 
 Nothing here calls a model, so there is no model gate; Topics' licence and
 switch are checked again first.
@@ -25,6 +48,7 @@ switch are checked again first.
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import dataclass
 from datetime import timedelta
 
 from temporalio import activity, workflow
@@ -43,6 +67,9 @@ with workflow.unsafe.imports_passed_through():
 logger = structlog.get_logger(__name__)
 
 WINDOW_DAYS = 30
+# A re-sort moves the sessions of suggestions merged in the last day (the
+# nightly refit, of the last 90).
+MERGED_DAYS = 1
 MAX_FACTS = 20000
 BATCH = 500
 MAX_PASSES = 3
@@ -51,6 +78,14 @@ DEFAULT_MIN_SIM = 0.55
 IMPORT_FAILED = "Topics couldn't load in this build."
 OPEN_STATUSES = ("active", "candidate")
 RESORTING_STATUSES = ("live", "backfilling")
+DISCOVERED = "discovered"
+USER = "user"
+HUMAN = "human"
+# Why a topic finished without its sessions: nothing could seed it, its
+# pass failed, or (a split topic) a part could not sort.
+NO_SEED = "no_seed"
+FAILED = "failed"
+SPLIT_INCOMPLETE = "split_incomplete"
 
 RESORT_TIMEOUT = timedelta(minutes=60)
 HEARTBEAT_TIMEOUT = timedelta(minutes=2)
@@ -192,9 +227,50 @@ def _excluded(topic) -> bool:
     return excluded(topic)
 
 
+def _progress(topic) -> dict:
+    progress = getattr(topic, "sort_progress", None)
+    return progress if isinstance(progress, dict) else {}
+
+
 def _sorting(topic) -> bool:
-    progress = topic.sort_progress if isinstance(topic.sort_progress, dict) else {}
+    progress = _progress(topic)
     return bool(progress.get("started_at")) and not progress.get("finished_at")
+
+
+def _pending(topic, requested: set, with_centroid: set) -> bool:
+    """Whether a pass picks the topic up: one still sorting, a requested
+    topic that has never sorted, or a person's topic with no centroid that
+    has never sorted (an accepted suggestion whose sorting never started).
+    A topic that finished sorting, and one the pipeline found, are not."""
+    if _excluded(topic):
+        return False
+    key = str(topic.id)
+    if _sorting(topic):
+        return key in requested or topic.status in OPEN_STATUSES
+    if _progress(topic):
+        return False
+    return key in requested or (
+        topic.status in OPEN_STATUSES
+        and (topic.origin or DISCOVERED) != DISCOVERED
+        and key not in with_centroid
+    )
+
+
+def _sub_parts(topics) -> dict[str, tuple[str, str]]:
+    """{part id: (source id, subtopic id)} of the parts made from a subtopic
+    of a topic that is split into them now."""
+    by_id = {str(topic.id): topic for topic in topics}
+    found = {}
+    for source in topics:
+        for part_id in _split_parts(source):
+            part = by_id.get(part_id)
+            if part is None or _excluded(part):
+                continue
+            seed = _ref(part).get("seed") or {}
+            sub = seed.get("sub_topic_id") if isinstance(seed, dict) else None
+            if sub and str(_ref(part).get("split_from") or "") == str(source.id):
+                found[part_id] = (str(source.id), str(sub))
+    return found
 
 
 def _fact_vector(fact, lens: str):
@@ -352,14 +428,19 @@ def _set_progress(topic, progress: dict) -> None:
     Topic.no_workspace_objects.filter(id=topic.id).update(sort_progress=progress)
 
 
-def _one_pass(store, assign, embed, project, config, lens, requested, version, now):
+def _one_pass(
+    store, assign, embed, project, config, lens, requested, version, now, final=True
+):
     """One re-sort of the lens at ``version``; returns how many units moved
-    to another topic."""
+    to another topic. Unless it is the ``final`` pass, it stops early when
+    the lens's version moves under it (the next pass starts over)."""
     from tracer.models.topics import Topic, TopicCentroid
 
     unit = getattr(config, "unit", None) or "sessions"
     window = (now - timedelta(days=WINDOW_DAYS), now)
+    returned = _return_stranded(project, lens, version, now)
     topics = list(Topic.no_workspace_objects.filter(project=project, lens=lens))
+    _drop_expired_notes(store, topics, now)
     with_centroid = {
         str(topic_id)
         for topic_id in TopicCentroid.no_workspace_objects.filter(
@@ -379,46 +460,30 @@ def _one_pass(store, assign, embed, project, config, lens, requested, version, n
 
         sample = add_preview.lens_sample(project, config, lens, window=window)
         model = sample.embed_model
-    if not model:
-        return 0
-
-    pending = [
+    pending = [topic for topic in topics if _pending(topic, requested, with_centroid)]
+    # A topic the pipeline found is sorted only when a change asks for it;
+    # one an earlier pass left sorting is finished here, where it is, with
+    # the reason (it would read "Sorting" for good).
+    tracked = [
         topic
-        for topic in topics
-        if not _excluded(topic)
-        and (
-            str(topic.id) in requested
-            or (
-                topic.status in OPEN_STATUSES
-                and (_sorting(topic) or str(topic.id) not in with_centroid)
-            )
-        )
+        for topic in pending
+        if str(topic.id) in requested or (topic.origin or DISCOVERED) != DISCOVERED
     ]
-    pending_ids = {str(topic.id) for topic in pending}
-
-    total = min(_count(store.facts(project, unit=unit, window=window)), MAX_FACTS)
-    started = now.isoformat()
+    stuck_at = now.isoformat()
     for topic in pending:
-        if _sorting(topic):
-            progress = {**topic.sort_progress, "done": 0, "total": total}
-        else:
-            progress = {
-                "done": 0,
-                "total": total,
-                "started_at": started,
-                "finished_at": None,
-            }
-        progress.pop("error", None)
-        _set_progress(topic, progress)
+        if topic not in tracked:
+            _set_progress(
+                topic, {**_progress(topic), "error": NO_SEED, "finished_at": stuck_at}
+            )
 
     # The centroid set: every kept topic's own (its newest when the active
     # set lacks it, which also restores a topic after an undo), then seeds
-    # for the topics still waiting for one.
+    # for the topics being sorted.
     from tracer.services.topics.add_preview import lens_centroids
 
-    vectors = lens_centroids(project, lens, model, active=active)
+    vectors = lens_centroids(project, lens, model, active=active) if model else {}
     seeds = _Seeds(store, project, config, lens, model, window)
-    for topic in pending:
+    for topic in tracked if model else []:
         key = str(topic.id)
         if key in vectors:
             continue
@@ -429,19 +494,315 @@ def _one_pass(store, assign, embed, project, config, lens, requested, version, n
     if sizes:
         size = sizes[0][0]
         vectors = {key: vec for key, vec in vectors.items() if len(vec) == size}
-    # A seed of another model never reaches here; one of another size can't
-    # be compared either: the topic waits for a later re-sort.
-    unseeded = {key for key in pending_ids if key not in vectors}
-    for topic in pending:
+    # A part made from a subtopic sorts by its subtopic, vector or not. Any
+    # other topic nothing can seed (a seed of another model or size can't be
+    # compared) finishes at once, with the reason, rather than reading
+    # "Sorting" for good.
+    by_sub = _sub_parts(topics)
+    unseeded = {
+        str(topic.id)
+        for topic in tracked
+        if str(topic.id) not in vectors and str(topic.id) not in by_sub
+    }
+    total = min(_count(store.facts(project, unit=unit, window=window)), MAX_FACTS)
+    # A pass that only fills split parts (with the topics split into them)
+    # counts what the split topics hold from its first write, as its sort
+    # pass does, not every unit of the lens (the rows read 4,426 before
+    # turning to 512).
+    if tracked and all(
+        _ref(topic).get("split_from") or _split_parts(topic) for topic in tracked
+    ):
+        scope = {str(topic.id) for topic in tracked}
+        scope |= {
+            str(_ref(topic)["split_from"])
+            for topic in tracked
+            if _ref(topic).get("split_from")
+        }
+        total = _held_count(store, project, lens, window, scope)
+    started = now.isoformat()
+    for topic in tracked:
+        if _sorting(topic):
+            progress = {**_progress(topic), "done": 0, "total": total}
+        else:
+            progress = {
+                "done": 0,
+                "total": total,
+                "started_at": started,
+                "finished_at": None,
+            }
+        progress.pop("error", None)
         if str(topic.id) in unseeded:
-            _set_progress(topic, {**topic.sort_progress, "error": "no_seed"})
+            progress.update(error=NO_SEED, finished_at=stuck_at)
+        _set_progress(topic, progress)
+    sorting = [topic for topic in tracked if str(topic.id) not in unseeded]
+    sorting_ids = {str(topic.id) for topic in sorting}
+    # A split topic's progress follows its parts'.
+    waiting = [
+        topic
+        for topic in topics
+        if _sorting(topic) and any(part in sorting_ids for part in _split_parts(topic))
+    ]
+    try:
+        moved = returned + _claim_subs(project, lens, by_sub, window, version, now)
+        moved += _claim_members(store, project, lens, tracked, window, version, now)
+        return moved + _assign_pass(
+            store,
+            assign,
+            embed,
+            project,
+            config,
+            lens,
+            _Pass(
+                topics=topics,
+                vectors=vectors,
+                sorting=sorting,
+                waiting=waiting,
+                by_sub=by_sub,
+                version=version,
+                window=window,
+                model=model,
+                total=total,
+                now=now,
+                final=final,
+            ),
+        )
+    except Exception:
+        # A pass that fails after marking its topics sorting must not leave
+        # them sorting for good: they (and a split source waiting on them)
+        # read as finished with an error, and a retry or a later change sorts
+        # them again.
+        failed = _now().isoformat()
+        for topic in [*sorting, *waiting]:
+            _set_progress(
+                topic, {**_progress(topic), "error": FAILED, "finished_at": failed}
+            )
+        raise
+
+
+def _split_parts(topic) -> list:
+    return [str(part) for part in _ref(topic).get("split_into") or []]
+
+
+def _return_stranded(project, lens: str, version: int, now) -> int:
+    """Puts the sessions a removed part of a split still holds back in the
+    topic it was split from (an undo returns them at once; these are the
+    ones a pass running meanwhile placed there, or a part hidden while it
+    sorted). Returns how many."""
+    from tracer.models.topics import Topic, TopicAssignment
+
+    topics = list(Topic.no_workspace_objects.filter(project=project, lens=lens))
+    by_id = {str(topic.id): topic for topic in topics}
+    returned = 0
+    for topic in topics:
+        ref = _ref(topic)
+        source = by_id.get(str(ref.get("split_from") or ""))
+        if not ref.get("removed") or source is None or source.deleted:
+            continue
+        rows = TopicAssignment.no_workspace_objects.filter(
+            project=project, lens=lens, topic_id=topic.id
+        )
+        returned += rows.update(
+            topic_id=source.id, taxonomy_version=version, updated_at=now
+        )
+    return returned
+
+
+def _claim_subs(project, lens: str, by_sub: dict, window, version: int, now) -> int:
+    """Each part made from a subtopic takes every session of that subtopic
+    its split topic holds over the window, with or without a vector, and
+    keeps the subtopic (so an undo puts it back as it was); a person's own
+    placements stay. Under the two topics' locks, re-read, so an undo that
+    lands meanwhile is never overwritten. Returns how many moved."""
+    from django.db import transaction
+
+    from tracer.models.topics import Topic, TopicAssignment
+
+    moved = 0
+    for part_id, (source_id, sub_id) in by_sub.items():
+        with transaction.atomic():
+            pair = Topic.no_workspace_objects.select_for_update().filter(
+                id__in=[source_id, part_id]
+            )
+            locked = {str(topic.id): topic for topic in pair.order_by("id")}
+            source, part = locked.get(source_id), locked.get(part_id)
+            if (
+                source is None
+                or part is None
+                or _excluded(part)
+                or part_id not in _split_parts(source)
+            ):
+                continue
+            rows = TopicAssignment.no_workspace_objects.filter(
+                project=project,
+                lens=lens,
+                topic_id=source_id,
+                sub_topic_id=sub_id,
+                started_at__gte=window[0],
+                started_at__lte=window[1],
+            ).exclude(assigned_by=HUMAN)
+            moved += rows.update(
+                topic_id=part_id, taxonomy_version=version, updated_at=now
+            )
+    return moved
+
+
+def _claim_members(store, project, lens: str, sorting, window, version, now) -> int:
+    """A suggestion added as a topic takes every session it was found in
+    (the units the nightly run grouped into it, marked on their reading by
+    ``store.mark_suggestion``) that is still in Other, with or without a
+    vector: the island the map drew for it. Under the topic's lock, re-read,
+    so an undo that lands meanwhile is never overwritten. A person's own
+    placements stay. Returns how many moved."""
+    from django.db import transaction
+
+    from tracer.models.topics import Topic
+
+    moved = 0
+    for topic in sorting:
+        review_id = _ref(topic).get("review_id")
+        if not review_id:
+            continue
+        with transaction.atomic():
+            locked = (
+                Topic.no_workspace_objects.select_for_update()
+                .filter(id=topic.id)
+                .first()
+            )
+            if locked is None or _excluded(locked):
+                continue
+            rows = store.suggestion_units(project, lens, review_id, window=window)
+            moved += rows.update(
+                topic_id=topic.id,
+                distance=None,
+                assigned_by="centroid",
+                taxonomy_version=version,
+                updated_at=now,
+            )
+    return moved
+
+
+def _absorb_merged(project, lens: str, config, now) -> int:
+    """The sessions of suggestions merged into a topic lately go into it now
+    (``refit.absorb_merged``), not only at the nightly refit: a merge starts
+    a re-sort that asks for no topic."""
+    try:
+        from ee.agenthub.topics import refit
+    except ImportError:
+        return 0
+    model = getattr(config, "embed_model", "") or ""
+    return int(refit.absorb_merged(project, lens, now, model, days=MERGED_DAYS) or 0)
+
+
+@dataclass
+class _Pass:
+    """What one pass sorts with."""
+
+    topics: list
+    vectors: dict
+    sorting: list
+    waiting: list
+    by_sub: dict
+    version: int
+    window: tuple
+    model: str
+    total: int
+    now: object
+    final: bool = True
+
+
+class _Rules:
+    """Which topics may take a session, by the topic that holds it. Only a
+    change moves sessions: a topic being sorted takes the ones nearer to it
+    than to their own topic, a split topic gives its own to its parts, and a
+    removed topic's go to the nearest kept topic. Everything else stays."""
+
+    def __init__(self, topics, rows, sorting, by_sub):
+        self.row_of = {str(row.topic_id): row for row in rows}
+        by_id = {str(topic.id): topic for topic in topics}
+        self.excluded = {str(t.id) for t in topics if _excluded(t)}
+        self.sources: set[str] = set()
+        self.part_of: dict[str, str] = {}
+        self.parts: dict[str, list] = {}
+        for topic in topics:
+            key = str(topic.id)
+            for part_id in _split_parts(topic):
+                self.sources.add(key)
+                part = by_id.get(part_id)
+                if part is None or _excluded(part):
+                    continue
+                self.part_of[part_id] = key
+                # A part made from a subtopic took its sessions already.
+                if part_id in self.row_of and part_id not in by_sub:
+                    self.parts.setdefault(key, []).append(self.row_of[part_id])
+        self.free = [
+            self.row_of[str(topic.id)]
+            for topic in sorting
+            if str(topic.id) in self.row_of and str(topic.id) not in self.part_of
+        ]
+        self.free_ids = {str(row.topic_id) for row in self.free}
+        kept = [
+            row
+            for key, row in self.row_of.items()
+            if key not in self.excluded
+            and key not in self.part_of
+            and key not in self.free_ids
+        ]
+        self.rehome = [*kept, *self.free]
+
+    def claimers(self, held: str | None) -> list:
+        """The centroids that may take a session ``held`` holds (None is
+        Other); the one it reaches first takes it, else it stays."""
+        if held in self.part_of:
+            return []
+        if held in self.sources:
+            return self.parts.get(held, [])
+        if held in self.excluded:
+            return self.rehome
+        own = self.row_of.get(held) if held else None
+        if own is None or held in self.free_ids:
+            return self.free
+        return [*self.free, own] if self.free else []
+
+
+def _split_scope(rules: _Rules, sorting) -> set[str] | None:
+    """The topics a pass that only fills split parts moves units between:
+    each part and the topic split into it. None when any other topic sorts
+    too, since then any unit of the lens may move."""
+    ids = [str(topic.id) for topic in sorting]
+    if not ids or any(key not in rules.part_of for key in ids):
+        return None
+    return {*ids, *(rules.part_of[key] for key in ids)}
+
+
+def _held_count(store, project, lens: str, window, topic_ids) -> int:
+    """How many of the window's units the given topics hold, at least 1."""
+    rows = store.assignments(project, lens, window=window, topic_ids=sorted(topic_ids))
+    if hasattr(rows, "filter") and hasattr(rows, "count"):
+        return max(int(rows.count()), 1)
+    return max(len(list(rows)), 1)
+
+
+def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
+    """Writes the centroids and moves the window's units the change asks to
+    move (``_Rules``); returns how many moved to another topic.
+
+    A unit keeps its subtopic where it stays and when a part of its split
+    topic takes it, so undoing the split gives back exactly what it took.
+    Unless it is the final pass, it stops when the lens's version moves
+    under it, leaving its topics sorting for the next pass."""
+    from django.db import transaction
+
+    from tracer.models.topics import Topic, TopicCentroid
+
+    unit = getattr(config, "unit", None) or "sessions"
+    version, total = p.version, p.total
 
     # Write the centroids under the current version; drop excluded ones.
-    excluded = [str(topic.id) for topic in topics if _excluded(topic)]
+    excluded = [str(topic.id) for topic in p.topics if _excluded(topic)]
     TopicCentroid.no_workspace_objects.filter(
         project=project, lens=lens, taxonomy_version=version, topic_id__in=excluded
     ).delete()
-    for topic_id, vector in vectors.items():
+    for topic_id, vector in p.vectors.items():
         TopicCentroid.no_workspace_objects.update_or_create(
             project=project,
             lens=lens,
@@ -450,8 +811,8 @@ def _one_pass(store, assign, embed, project, config, lens, requested, version, n
             defaults={
                 "vector": [float(x) for x in vector],
                 "member_count": 0,
-                "embed_model": model,
-                "frozen_at": now,
+                "embed_model": p.model,
+                "frozen_at": p.now,
             },
         )
     rows = list(
@@ -459,65 +820,118 @@ def _one_pass(store, assign, embed, project, config, lens, requested, version, n
             project=project,
             lens=lens,
             taxonomy_version=version,
-            topic_id__in=list(vectors),
+            topic_id__in=list(p.vectors),
         )
     )
 
     thresholds = getattr(embed, "ASSIGN_MIN_SIM", None) or {}
-    sim = float(thresholds.get(model, thresholds.get("*", DEFAULT_MIN_SIM)))
-    facts = _lens_facts(store, project, unit, lens, model, window) if rows else []
+    sim = float(thresholds.get(p.model, thresholds.get("*", DEFAULT_MIN_SIM)))
+    facts = (
+        _lens_facts(store, project, unit, lens, p.model, p.window)
+        if rows and p.model
+        else []
+    )
+    rules = _Rules(p.topics, rows, p.sorting, p.by_sub)
+    noting = {str(topic.id) for topic in p.sorting if _adds(topic)}
+    sorting_ids = sorted(str(topic.id) for topic in p.sorting)
     moved = 0
     members: Counter = Counter()
     done = 0
-    sorting = [topic for topic in pending if str(topic.id) not in unseeded]
+    # A split moves only what the split topic holds: its progress counts
+    # those units, not every unit of the lens the pass reads.
+    scope = _split_scope(rules, p.sorting)
+    if scope is not None:
+        total = _held_count(store, project, lens, p.window, scope)
+    scoped = 0
     for start in range(0, len(facts), BATCH):
+        if not p.final and _current_version(project, lens) != version:
+            return moved
         batch = facts[start : start + BATCH]
         matrix = np.asarray([_fact_vector(fact, lens) for fact in batch], dtype=float)
         norms = np.linalg.norm(matrix, axis=1, keepdims=True)
         matrix = matrix / np.where(norms == 0, 1, norms)
-        nearest = assign.nearest(matrix, rows, sim)
-        existing = {
-            str(row.unit_id): row
-            for row in store.assignments(
-                project, lens, unit_ids={str(fact.unit_id) for fact in batch}
-            )
-        }
-        for fact, (topic_id, distance) in zip(batch, nearest, strict=True):
-            topic_id = str(topic_id) if topic_id else None
-            current = existing.get(str(fact.unit_id))
-            held = getattr(current, "topic_id", None)
-            held = str(held) if held else None
-            # A person's own placement stays; the store refuses it anyway.
-            if getattr(current, "assigned_by", "") == "human":
-                members[held] += 1
-                continue
-            members[topic_id] += 1
-            unchanged = current is not None and held == topic_id
-            written = getattr(current, "taxonomy_version", 0) or 0
-            stale = current is None or written < version
-            if unchanged and not stale:
-                continue
-            store.assign(
-                project,
-                lens,
-                fact,
-                topic_id,
-                sub_topic_id=(
-                    str(current.sub_topic_id)
-                    if unchanged
-                    and current is not None
-                    and getattr(current, "sub_topic_id", None)
-                    else None
-                ),
-                distance=distance,
-                assigned_by="centroid",
-                taxonomy_version=version,
-            )
-            if not unchanged:
-                moved += 1
+        with transaction.atomic():
+            # The topics being sorted stay locked for the batch: an undo or a
+            # removal waits for it, and one that landed before it takes
+            # nothing more. What an added topic takes is noted in the same
+            # transaction, so undoing the add gives every session back.
+            gone = _lock_gone(sorting_ids)
+            # An added topic takes only what its note can name, so undoing
+            # the add gives back every session it took.
+            room = _note_room(store, noting)
+            existing = {
+                str(row.unit_id): row
+                for row in store.assignments(
+                    project, lens, unit_ids={str(fact.unit_id) for fact in batch}
+                )
+            }
+            held_by = []
+            for fact in batch:
+                held = getattr(existing.get(str(fact.unit_id)), "topic_id", None)
+                held_by.append(str(held) if held else None)
+            found: dict[int, tuple] = {}
+            for held in set(held_by):
+                claimers = [
+                    row for row in rules.claimers(held) if str(row.topic_id) not in gone
+                ]
+                if not claimers:
+                    continue
+                index = [i for i, h in enumerate(held_by) if h == held]
+                for i, hit in zip(
+                    index, assign.nearest(matrix[index], claimers, sim), strict=True
+                ):
+                    found[i] = hit
+            took: dict[str, dict] = {}
+            for i, fact in enumerate(batch):
+                current = existing.get(str(fact.unit_id))
+                held = held_by[i]
+                # A person's own placement stays; the store refuses it anyway.
+                if getattr(current, "assigned_by", "") == HUMAN:
+                    members[held] += 1
+                    continue
+                hit, distance = found.get(i, (None, None))
+                if hit and str(hit) != held and room.get(str(hit), 1) <= 0:
+                    hit = None
+                topic_id = str(hit) if hit else held
+                if topic_id == held and not hit:
+                    distance = getattr(current, "distance", None)
+                members[topic_id] += 1
+                unchanged = current is not None and held == topic_id
+                written = getattr(current, "taxonomy_version", 0) or 0
+                stale = current is None or written < version
+                if unchanged and not stale:
+                    continue
+                keeps_sub = unchanged or rules.part_of.get(topic_id or "") == held
+                store.assign(
+                    project,
+                    lens,
+                    fact,
+                    topic_id,
+                    sub_topic_id=(
+                        str(current.sub_topic_id)
+                        if keeps_sub
+                        and current is not None
+                        and getattr(current, "sub_topic_id", None)
+                        else None
+                    ),
+                    distance=distance,
+                    assigned_by="centroid",
+                    taxonomy_version=version,
+                )
+                if not unchanged:
+                    moved += 1
+                    if topic_id in noting:
+                        room[topic_id] = room.get(topic_id, 0) - 1
+                        moves = took.setdefault(topic_id, {})
+                        moves[str(fact.unit_id)] = _placed_before(store, current)
+            _keep_notes(store, project, lens, took, p.now)
         done += len(batch)
-        for topic in sorting:
-            _set_progress(topic, {**topic.sort_progress, "done": min(done, total)})
+        if scope is not None:
+            scoped += sum(1 for held in held_by if held in scope)
+        counted = scoped if scope is not None else done
+        progress = {"done": min(counted, total), "total": total}
+        for topic in [*p.sorting, *p.waiting]:
+            _set_progress(topic, {**_progress(topic), **progress})
 
     for row in rows:
         TopicCentroid.no_workspace_objects.filter(id=row.id).update(
@@ -525,23 +939,158 @@ def _one_pass(store, assign, embed, project, config, lens, requested, version, n
         )
 
     finished = _now().isoformat()
-    for topic in sorting:
-        _set_progress(
-            topic, {**topic.sort_progress, "done": total, "finished_at": finished}
-        )
+    for topic in p.sorting:
+        ended = {"done": total, "total": total, "finished_at": finished}
+        _set_progress(topic, {**_progress(topic), **ended})
         if topic.status == "candidate" and topic.origin == "user":
             Topic.no_workspace_objects.filter(id=topic.id, status="candidate").update(
                 status="active"
             )
-    if not getattr(config, "embed_model", None):
-        config.embed_model = model
-        type(config).no_workspace_objects.filter(id=config.id).update(embed_model=model)
+    _finish_splits(project, lens, finished)
+    if p.model and not getattr(config, "embed_model", None):
+        config.embed_model = p.model
+        type(config).no_workspace_objects.filter(id=config.id).update(
+            embed_model=p.model
+        )
     return moved
+
+
+def _adds(topic) -> bool:
+    """A topic a person added (not a part of a split topic): it notes where
+    each session it takes was, so undoing the add gives it back."""
+    return (topic.origin or DISCOVERED) == USER and not _ref(topic).get("split_from")
+
+
+def _lock_gone(topic_ids: list[str]) -> set[str]:
+    """Locks the topics being sorted (in id order, as the edits do) for the
+    caller's transaction; returns those removed, split or deleted since the
+    pass began, which take nothing more."""
+    from tracer.models.topics import Topic
+
+    if not topic_ids:
+        return set()
+    rows = (
+        Topic.no_workspace_objects.select_for_update(no_key=True)
+        .filter(id__in=topic_ids)
+        .order_by("id")
+    )
+    kept = {str(topic.id) for topic in rows if not _excluded(topic)}
+    return set(topic_ids) - kept
+
+
+def _note_room(store, noting: set[str]) -> dict[str, int]:
+    """{added topic id: sessions its note can still name}, read under the
+    batch's lock."""
+    from tracer.models.topics import Topic
+
+    if not noting:
+        return {}
+    room = {}
+    for topic in Topic.no_workspace_objects.filter(id__in=list(noting)):
+        note = store.took_note(topic.origin_ref) or {}
+        noted = sum(
+            len(group.get("units") or [])
+            for group in note.get("from") or []
+            if isinstance(group, dict)
+        )
+        room[str(topic.id)] = store.MAX_NOTED - noted
+    return room
+
+
+def _placed_before(store, current) -> tuple:
+    """Where a session was before a topic took it: (topic id, sub-topic id,
+    placed by, distance); no place when it had no assignment."""
+    if current is None:
+        return (None, None, store.UNPLACED, None)
+    placed: tuple = store.placed_now([current])[str(current.unit_id)]
+    return placed
+
+
+def _keep_notes(store, project, lens: str, took: dict, now) -> None:
+    """Adds what each added topic took in this batch to its note, under the
+    batch's lock. A topic removed meanwhile (an undo that landed during the
+    batch) gives those sessions straight back."""
+    from tracer.models.topics import Topic
+
+    if not took:
+        return
+    for topic in Topic.no_workspace_objects.filter(id__in=list(took)).order_by("id"):
+        moves = took[str(topic.id)]
+        if _excluded(topic):
+            note = store.note_took({}, moves, now)[store.TOOK]
+            store.give_back(
+                project, lens, topic.id, note, _current_version(project, lens), now
+            )
+            continue
+        Topic.no_workspace_objects.filter(id=topic.id).update(
+            origin_ref=store.note_took(topic.origin_ref, moves, now)
+        )
+
+
+def _drop_expired_notes(store, topics, now) -> None:
+    """Drops the notes of what added topics took once the add can no longer
+    be undone."""
+    from django.db import transaction
+
+    from tracer.models.topics import Topic
+
+    expired = [str(t.id) for t in topics if store.note_expired(t.origin_ref, now)]
+    for topic_id in expired:
+        with transaction.atomic():
+            row = (
+                Topic.no_workspace_objects.select_for_update(no_key=True)
+                .filter(id=topic_id)
+                .first()
+            )
+            if row is None or not store.note_expired(row.origin_ref, now):
+                continue
+            ref = dict(_ref(row))
+            ref.pop(store.TOOK, None)
+            Topic.no_workspace_objects.filter(id=topic_id).update(origin_ref=ref)
+
+
+def _finish_splits(project, lens: str, finished: str) -> None:
+    """A split topic stays on the list, sorting, until every part it was split
+    into has finished sorting; then it is hidden. When a part could not sort
+    it stays shown, finished with the reason; when every part was removed it
+    is whole again. Read again under the topics' locks, so an undo that lands
+    meanwhile wins."""
+    from django.db import transaction
+
+    from tracer.models.topics import Topic
+
+    with transaction.atomic():
+        topics = list(Topic.no_workspace_objects.filter(project=project, lens=lens))
+        split = [str(t.id) for t in topics if _split_parts(t)]
+        if not split:
+            return
+        by_id = {str(topic.id): topic for topic in topics}
+        locked = Topic.no_workspace_objects.select_for_update().filter(id__in=split)
+        for source in locked.order_by("id"):
+            parts = [by_id.get(part) for part in _split_parts(source)]
+            if source.status not in OPEN_STATUSES or not parts:
+                continue
+            live = [part for part in parts if part is not None and not _excluded(part)]
+            if any(_sorting(part) for part in live):
+                continue
+            progress = {**_progress(source), "finished_at": finished}
+            progress.pop("error", None)
+            fields: dict = {"sort_progress": progress}
+            if not live:
+                ref = dict(_ref(source))
+                ref.pop("split_into", None)
+                fields["origin_ref"] = ref
+            elif any(_progress(part).get("error") for part in live):
+                progress["error"] = SPLIT_INCOMPLETE
+            else:
+                fields["status"] = "hidden"
+            Topic.no_workspace_objects.filter(id=source.id).update(**fields)
 
 
 def run_resort(project_id, lens: str, *, topic_ids, edit_id=None, now=None) -> dict:
     """Sort the lens's last 30 days again around its topics as they are now,
-    up to MAX_PASSES times while edits keep landing. Returns {"moved": n}."""
+    up to MAX_PASSES times while edits keep landing (only the last pass runs
+    to the end whatever lands). Returns {"moved": n}."""
     from tracer.models.project import Project
     from tracer.models.topics import TopicConfig
     from tracer.services.topics import store
@@ -554,7 +1103,8 @@ def run_resort(project_id, lens: str, *, topic_ids, edit_id=None, now=None) -> d
         return {"moved": 0}
     assign, embed = _ee_modules()
     requested = {str(topic_id) for topic_id in topic_ids or []}
-    moved = passes = 0
+    moved = _absorb_merged(project, lens, config, now or _now())
+    passes = 0
     while passes < MAX_PASSES:
         passes += 1
         version = _current_version(project, lens)
@@ -568,9 +1118,14 @@ def run_resort(project_id, lens: str, *, topic_ids, edit_id=None, now=None) -> d
             requested,
             version,
             now or _now(),
+            final=passes == MAX_PASSES,
         )
         if _current_version(project, lens) == version:
             break
+    # An undo that landed during the last pass finds its sessions back too.
+    moved += _return_stranded(
+        project, lens, _current_version(project, lens), now or _now()
+    )
     logger.info(
         "topics_resorted",
         project_id=str(project_id),

@@ -579,6 +579,13 @@ class CreateScriptScenarioWorkflowInput:
 
 
 @dataclass
+class FailUnfinishedScenarioInput:
+    """Input for fail_unfinished_scenario_activity."""
+
+    scenario_id: str
+
+
+@dataclass
 class CreateScriptScenarioWorkflowOutput:
     """Output from script scenario creation."""
 
@@ -698,6 +705,7 @@ __all__ = [
     "CreateDatasetScenarioWorkflowOutput",
     "CreateScriptScenarioWorkflowInput",
     "CreateScriptScenarioWorkflowOutput",
+    "FailUnfinishedScenarioInput",
     "CreateGraphScenarioWorkflowInput",
     "CreateGraphScenarioWorkflowOutput",
 ]

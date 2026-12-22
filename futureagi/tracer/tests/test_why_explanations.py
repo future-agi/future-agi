@@ -247,7 +247,9 @@ def services(monkeypatch):
 
     def split(project, metric, before, after, segment_key, top=4, run=None):
         calls["decompose"].append((before, after, segment_key))
-        return {"unit": "%", "delta": 20.0, "even": True, "segments": []}
+        # Two services, so the split has values to compare across.
+        rows = [{"kind": "value", "key": name} for name in ("checkout", "search")]
+        return {"unit": "%", "delta": 20.0, "even": True, "segments": rows}
 
     def summarise(project, start, end, candidate, run=None):
         calls["behaviour"].append((start, end, candidate))
@@ -470,6 +472,43 @@ def test_a_cost_change_saves_its_split_into_factors(
 
 
 @pytest.mark.django_db
+def test_a_time_asked_for_is_read_across_rather_than_searched_for(
+    observe_project, monkeypatch
+):
+    """Compare's "Previous 7 days" names the time to split at: the change is
+    the days after it against the days before, even where the series steps
+    at another time."""
+    # The error rate steps at hour 30; the question splits at hour 60.
+    monkeypatch.setattr(
+        series,
+        "build",
+        lambda project, metric, start, end, bucket, run=None, now=None: {
+            "points": _points(at=30),
+            "unit": "%",
+        },
+    )
+    split = T0 + timedelta(hours=60)
+    explanation = _explanation(observe_project)
+    explanation.request = explanations.request_for(
+        {"type": "system_metric", "id": "error_rate"},
+        "error rate",
+        T0,
+        END,
+        "hour",
+        split_at=split,
+    )
+    explanation.save(update_fields=["request"])
+    explanations.read_series(str(explanation.id), now=END + timedelta(hours=1))
+    explanation.refresh_from_db()
+    change = explanation.result["change"]
+    assert change["onset"]["t"] == split.isoformat()
+    assert change["onset"]["direction"] == "up"
+    # Hours 0 to 59 against 60 to 95: (30 * 10 + 30 * 30) / 60 = 20 before.
+    assert change["segments"][0]["mean"] == pytest.approx(20.0)
+    assert change["segments"][1]["mean"] == pytest.approx(30.0)
+
+
+@pytest.mark.django_db
 def test_the_bucket_still_filling_is_left_out_of_the_series(
     observe_project, services, monkeypatch
 ):
@@ -647,6 +686,25 @@ def test_the_truth_holds_until_the_metric_is_back_past_halfway():
     # With no change in the snapshot there is nothing to recover from.
     noise = {"change": {"onset": None, "segments": [], "is_noise": True}}
     assert explanations.judge(noise, "hour", points, now) == (UNKNOWN, None)
+
+
+def test_hours_with_no_rows_are_no_evidence_that_a_rise_came_back():
+    """A count or a cost that rose reads 0 (or $0) in an hour with no rows:
+    such hours never make the number back, so three empty hours at the end
+    are not a recovery."""
+    rise = {"change": _snapshot_change(before=10.0, after=30.0)}
+    hours = [END + timedelta(hours=hour) for hour in range(11)]
+    now = hours[-1] + timedelta(minutes=30)
+    values = [30.0] * 7 + [0.0, 0.0, 0.0, 0.0]
+    rows = [10] * 7 + [0, 0, 0, 0]
+    points = [
+        {"t": t, "value": value, "n": n}
+        for t, value, n in zip(hours, values, rows, strict=True)
+    ]
+    assert explanations.judge(rise, "hour", points, now) == (STILL_TRUE, None)
+    # The same hours with rows in them are back.
+    held = [{**point, "n": 10} for point in points]
+    assert explanations.judge(rise, "hour", held, now) == (RECOVERED, hours[7])
 
 
 @pytest.mark.django_db
@@ -1398,6 +1456,86 @@ def test_the_list_and_detail_show_the_snapshot_only_once_saved(
 
 
 @pytest.mark.django_db
+def test_a_snapshot_saved_as_normal_with_nothing_measured_reads_as_no_data(
+    auth_client, observe_project, licensed
+):
+    """A run saved before a window with nothing measured was told apart said
+    normal ups and downs; the list and the page read it as a run answers it
+    now. A number counted as zero when nothing arrives, or one with points,
+    keeps its verdict, and nothing is written back."""
+    legacy = {
+        "family": "noise",
+        "confidence": "likely",
+        "confidence_capped_by": ["kb"],
+        "odds": {"p": 0.5, "lo": -4.0, "hi": 5.0},
+        "series": {"unit": "%", "points": []},
+        "verdict": {
+            "kind": "noise",
+            "headline": "Not a real change",
+            "sentence": "Inside its normal range, -4 to 5.",
+        },
+        "checks": [{"id": "band", "state": "pass", "text": "Inside its range."}],
+    }
+    measured_points = [{"t": T0.isoformat(), "value": 1.0, "n": 10}]
+    empty = _explanation(
+        observe_project,
+        status=COMPLETED,
+        result=legacy,
+        snapshot_at=END,
+        truth_status=STILL_TRUE,
+    )
+    measured = _explanation(
+        observe_project,
+        status=COMPLETED,
+        result={**legacy, "series": {"unit": "%", "points": measured_points}},
+        snapshot_at=END,
+        truth_status=STILL_TRUE,
+    )
+    # A completed snapshot is final, so its request is set as it is made.
+    counted = WhyExplanation.no_workspace_objects.create(
+        project=observe_project,
+        organization_id=observe_project.organization_id,
+        workspace_id=observe_project.workspace_id,
+        request=explanations.request_for(
+            {"type": "system_metric", "id": "span_count"},
+            "span count",
+            T0,
+            END,
+            "hour",
+        ),
+        status=COMPLETED,
+        result={**legacy, "series": {"unit": "spans", "points": []}},
+        snapshot_at=END,
+        truth_status=STILL_TRUE,
+    )
+
+    listed = auth_client.get(EXPLANATIONS, {"project_id": str(observe_project.id)})
+    assert listed.status_code == status.HTTP_200_OK, listed.content
+    rows = {row["id"]: row for row in listed.json()["result"]["explanations"]}
+    row = rows[str(empty.id)]
+    assert row["headline"] == explanations.NO_DATA_HEADLINE
+    assert row["family"] is None and row["confidence"] is None
+    for kept in (measured, counted):
+        assert rows[str(kept.id)]["headline"] == "Not a real change"
+        assert rows[str(kept.id)]["family"] == "noise"
+
+    read = auth_client.get(f"{EXPLANATIONS}{empty.id}/").json()["result"]
+    assert read["family"] is None
+    result = read["result"]
+    assert result["verdict"]["headline"] == explanations.NO_DATA_HEADLINE
+    assert result["verdict"]["kind"] == "noise"
+    assert "Nothing was measured" in result["verdict"]["sentence"]
+    assert result["family"] is None and result["odds"] is None
+    assert result["confidence"] is None and result["confidence_capped_by"] == []
+    assert result["checks"][0]["state"] == explain.NOT_APPLICABLE
+    kept = auth_client.get(f"{EXPLANATIONS}{measured.id}/").json()["result"]
+    assert kept["result"]["verdict"]["headline"] == "Not a real change"
+
+    empty.refresh_from_db()
+    assert empty.result == legacy
+
+
+@pytest.mark.django_db
 def test_the_list_and_detail_say_when_an_explanation_was_saved(
     auth_client, observe_project, licensed
 ):
@@ -1659,8 +1797,11 @@ FLAT_ROWS = [
         ("error_rate", (SPANISH,), FLAT_ROWS, NOT_REAL),
         # A count is zero when no span arrives: zero is a value.
         ("span_count", (SPANISH,), (), NOT_REAL),
-        # The whole project reads as before.
-        ("error_rate", (), (), NOT_REAL),
+        ("span_count", (), (), NOT_REAL),
+        # The whole project with nothing measured has no number either: it
+        # is not normal ups and downs.
+        ("error_rate", (), (), explanations.NO_DATA_HEADLINE),
+        ("error_rate", (), FLAT_ROWS, NOT_REAL),
     ],
 )
 def test_a_scoped_rate_with_no_matching_spans_says_so(
@@ -1675,9 +1816,12 @@ def test_a_scoped_rate_with_no_matching_spans_says_so(
     result = explanation.result
     assert explanation.status == COMPLETED
     assert result["verdict"]["headline"] == headline
-    if headline == NO_MATCH:
+    if headline in (NO_MATCH, explanations.NO_DATA_HEADLINE):
         assert result["family"] is None and result["confidence"] is None
         assert result["checks"][0]["state"] == explain.NOT_APPLICABLE
+    if headline == explanations.NO_DATA_HEADLINE:
+        assert "Nothing was measured" in result["verdict"]["sentence"]
+        assert result["odds"] is None
 
 
 @pytest.mark.django_db

@@ -43,6 +43,7 @@ from agentcc.serializers.org_config import (
     MissingEvalId,
     MissingGuardrailCredentials,
     futureagi_checks,
+    ip_acl_error,
     mcp_server_id_error,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
@@ -676,6 +677,12 @@ class AgentccOrgConfigViewSet(
             reason = reason or privacy_patterns_error(
                 instance.privacy,
                 remedy="Activate another version, or save a corrected pattern.",
+            )
+            # Nor with an IP list entry the gateway cannot use: an allow list of
+            # only such entries blocks every call.
+            reason = reason or ip_acl_error(
+                instance.ip_acl,
+                remedy="Activate another version, or save a corrected list.",
             )
             if reason:
                 return self._gm.bad_request(reason)

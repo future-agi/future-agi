@@ -10,6 +10,7 @@ import { createPortal } from "react-dom";
 import PropTypes from "prop-types";
 import { useIsObserveViewer } from "../utils/observeAccess";
 import { useParams } from "react-router";
+import { Link as RouterLink } from "react-router-dom";
 import {
   Badge,
   Box,
@@ -46,6 +47,8 @@ import { pillSx } from "./toolbarStyles";
 import { useTabStoreShallow } from "./tabStore";
 import CustomDateRangePicker from "src/components/custom-datepicker/DatePicker";
 import { observePresetDateFilter } from "../timeWindowPresets";
+import { HUB_TABS, hubPath } from "src/sections/insights-hub/insightsHubLinks";
+import { useTopicsTabEnabled } from "src/sections/topics/topicsTabFlag";
 import {
   apiFiltersToPanelRows,
   filterPanelSettings,
@@ -223,7 +226,8 @@ const ObserveToolbar = ({
   groupBy,
   hiddenGroupByOptions,
   onGroupByChange,
-  // Grid
+  // Grid: the rows in view, when known (Evaluate's Ask tip names them).
+  rowCount,
   // Compare
   onCompareToggle,
   isCompareActive,
@@ -268,6 +272,9 @@ const ObserveToolbar = ({
   bulkExport,
   // Spans view — swaps "Trace Name" filter label to "Span Name"
   isSpansView = false,
+  // A view's own actions at the end of the row, after Evaluate (Users'
+  // Open Topics), so they sit in the toolbar rather than a row of their own.
+  endActions = null,
 }) => {
   const isViewer = useIsObserveViewer();
   const canSaveView = Boolean(canSaveViewProp) && !isViewer;
@@ -288,6 +295,13 @@ const ObserveToolbar = ({
   // the same way.
   const canAsk = ASK_MODES.has(mode) && !isGraphCompareActive && !isSimulator;
   const askUnit = mode === "traces" && isSpansView ? "spans" : mode;
+  // With the Insights hub and Topics on, Evaluate also leads to the
+  // project's Topics, which sorts every unit on its own (voice calls too).
+  const topicsOn = useTopicsTabEnabled();
+  const topicsHref =
+    topicsOn && observeId && ASK_MODES.has(mode)
+      ? hubPath(observeId, HUB_TABS.TOPICS)
+      : undefined;
   // Trace / Spans shows where Display's "Group traces by" switches this list
   // between traces and spans: a traces toolbar with a grouping handler that
   // offers both. Sessions and Users group by navigating to another view.
@@ -566,7 +580,8 @@ const ObserveToolbar = ({
   const hasEvaluateActions = Boolean(
     (canAsk && (onInstantEval || (!isSpansView && onInsights))) ||
       onAddEvals ||
-      onScoreAnalytics,
+      onScoreAnalytics ||
+      topicsHref,
   );
   const phoneSheet = (
     <ClosableDialog
@@ -733,6 +748,20 @@ const ObserveToolbar = ({
                 <ListItemText
                   primary="Score analytics"
                   secondary="Inspect score distributions, trends, and annotator agreement."
+                />
+              </ListItemButton>
+            )}
+            {/* As the desktop Evaluate menu: the project's Topics, which
+                sorts every unit on its own. */}
+            {topicsHref && (
+              <ListItemButton
+                component={RouterLink}
+                to={topicsHref}
+                onClick={closeSheet}
+              >
+                <ListItemText
+                  primary="Sort into topics"
+                  secondary={`Always on. Groups every ${meta.noun} by itself, in Insights › Topics.`}
                 />
               </ListItemButton>
             )}
@@ -1140,9 +1169,12 @@ const ObserveToolbar = ({
               onAsk={canAsk ? onInstantEval : undefined}
               onFindPatterns={canAsk && !isSpansView ? onInsights : undefined}
               onAddEvaluators={onAddEvals}
+              topicsHref={topicsHref}
+              count={rowCount}
               onScoreAnalytics={onScoreAnalytics}
             />
           )}
+          {!oneRowTraceToolbar && endActions}
 
           {oneRowTraceToolbar && (
             <>
@@ -1324,6 +1356,7 @@ ObserveToolbar.propTypes = {
   filterTarget: PropTypes.string,
   onApplyCompareExtraFilters: PropTypes.func,
   isSpansView: PropTypes.bool,
+  endActions: PropTypes.node,
 };
 
 export default React.memo(ObserveToolbar);

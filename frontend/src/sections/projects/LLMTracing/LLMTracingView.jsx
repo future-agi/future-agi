@@ -242,6 +242,22 @@ import {
 } from "./filter_persistence";
 import useProjectFilterField from "../UsersView/useProjectFilterField";
 import FilterChips from "./FilterChips";
+import TopicFilterBar from "src/sections/topics/explore/TopicFilterBar";
+import { useObserveTopicColumn } from "src/sections/topics/explore/observe/useObserveTopicColumn";
+import {
+  TOPIC_COLUMN_ID,
+  splitTopicVisibility,
+  topicColumnEntry,
+  withTopicOfList,
+  withoutTopicColumn,
+} from "src/sections/topics/explore/observe/observeTopicColumn";
+import { readTopicFilter } from "src/sections/topics/explore/topicSessionsLink";
+import {
+  callPageMetadata,
+  setTopicFilterMeta,
+  topicParamOf,
+  useTopicFilterMeta,
+} from "src/sections/topics/explore/topicFilterStore";
 import {
   OBSERVE_SKILL_COPY,
   filterPanelDateFilter,
@@ -1416,6 +1432,24 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   // non-simulator source, the restore effects must not re-run and give the
   // saved extra filters new ids, which would rebuild the early list request.
   const isSimulatorProject = projectSource === PROJECT_SOURCE.SIMULATOR;
+  // A voice project's Trace tab lists its calls. Opened from a topic
+  // (`topic=<lens>:<id>`), the call list is narrowed to the topic's calls,
+  // and the server names the topic back for the bar above the list.
+  const voiceTopic = isSimulatorProject
+    ? topicParamOf(globalThis.location?.search)
+    : null;
+  // Another topic forgets the last one's count until its own page arrives.
+  // Not on mount: the grid may already hold a page it has just reported.
+  const listedVoiceTopic = useRef(voiceTopic);
+  useEffect(() => {
+    if (listedVoiceTopic.current === voiceTopic) return;
+    listedVoiceTopic.current = voiceTopic;
+    setTopicFilterMeta("traces", null);
+  }, [voiceTopic]);
+  const handleVoicePage = useCallback(
+    (page) => setTopicFilterMeta("traces", callPageMetadata(page)),
+    [],
+  );
   const hydrateProjectFilterList = useCallback(
     (filters, createId) => {
       // SKILL items (SKILL-TRACES §6.3) are validated by skillFilters: the
@@ -2301,6 +2335,31 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
 
     // updateProjectColumnVisibility(updatedData);
   };
+
+  // The Topic column (Insights › Topics) on the Trace list. A voice
+  // project's calls can't be narrowed to a topic, so it has none.
+  const traceTopicColumn = useObserveTopicColumn({
+    projectId: isSimulatorProject ? null : observeId,
+    list: "traces",
+  });
+  const listsTopicColumn =
+    traceTopicColumn.enabled && columnKey === "primary-trace";
+  // View columns lists the Topic column too; its choice is the viewer's own.
+  const handleColumnVisibility = (updatedData) => {
+    const { topic, rest } = splitTopicVisibility(updatedData);
+    if (topic !== undefined) {
+      traceTopicColumn.setVisible(topic);
+      const api = primaryTraceGridRef.current?.api;
+      if (isGridApiLive(api)) api.setColumnsVisible([TOPIC_COLUMN_ID], topic);
+    }
+    onColumnVisibilityChange(rest);
+  };
+  const configureColumns = listsTopicColumn
+    ? [
+        ...(columns[columnKey] || []),
+        topicColumnEntry(traceTopicColumn.visible),
+      ]
+    : columns[columnKey];
 
   // const { mutate: updateProjectColumnVisibility } = useMutation({
   //   mutationFn: (data) =>
@@ -3388,15 +3447,31 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       primarySpanDateFilter,
     ],
   );
-  // Evaluate → Ask a question: the Ask page, about the rows this tab shows.
+  // Evaluate → Ask a question: the Ask page, about the rows this tab shows,
+  // with the Trace list's topic filter when one is on.
   const openAsk = useCallback(() => {
+    const topicFilter =
+      selectedTab === "spans" || isUserMode || isSimulatorProject
+        ? null
+        : readTopicFilter(globalThis.location?.search);
+    const named = useTopicFilterMeta.getState().traces?.name;
     navigate(
       askLink(
         observeId,
-        selectedTab === "spans" ? spanViewSeed : traceViewSeed,
+        selectedTab === "spans"
+          ? spanViewSeed
+          : withTopicOfList(traceViewSeed, topicFilter, named),
       ),
     );
-  }, [selectedTab, spanViewSeed, traceViewSeed, observeId, navigate]);
+  }, [
+    selectedTab,
+    spanViewSeed,
+    traceViewSeed,
+    observeId,
+    navigate,
+    isUserMode,
+    isSimulatorProject,
+  ]);
   const openInsights = useCallback(() => {
     navigate(insightsReportLink(observeId, traceViewSeed));
   }, [observeId, traceViewSeed, navigate]);
@@ -4347,7 +4422,12 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
           />
         )}
       </Suspense>
-      {/* Active filter chips — in compare mode, only show Clear/Save at top (chips are inline on each graph) */}
+      {/* Opened from a topic: "Topic is <name> ×", its count and the way
+          back to the topic page. */}
+      {!isUserMode && selectedTab === "trace" && (
+        <TopicFilterBar list="traces" />
+      )}
+      {/* Active filter chips — hidden in compare mode (chips are inline on each graph) */}
       {!filterChipsSaved && !showCompare && (
         <FilterChips
           extraFilters={extraFilters.map((f) => ({
@@ -5887,14 +5967,14 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   setColumnConfigureAnchor(null);
                 }}
                 anchorEl={columnConfigureAnchor}
-                columns={columns[columnKey]}
-                onColumnVisibilityChange={onColumnVisibilityChange}
+                columns={configureColumns}
+                onColumnVisibilityChange={handleColumnVisibility}
                 useGrouping
                 placement="right"
                 setColumns={(updatedColumns) =>
                   setColumns((prev) => ({
                     ...prev,
-                    [columnKey]: updatedColumns,
+                    [columnKey]: withoutTopicColumn(updatedColumns),
                   }))
                 }
               />
@@ -5980,6 +6060,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     sourceConfirmed={traceListProjectReady}
                     onSkillLinksExist={handleSkillLinksExist}
                     displayTemplate={displayTemplate}
+                    topicColumn={traceTopicColumn}
                   />
                 </Suspense>
               </Box>
@@ -6184,11 +6265,13 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                         ...(metricFilters || []),
                       ]),
                     ),
+                    ...(voiceTopic && { topic: voiceTopic }),
                   }}
                   onRowClicked={handleRowClicked}
                   onConfigLoaded={handleSimulatorConfigLoaded}
                   onSelectionChanged={(ids) => setSelectedCallIds(ids)}
                   onSelectionMeta={setSimCallMeta}
+                  onPageLoaded={voiceTopic ? handleVoicePage : undefined}
                 />
               </Suspense>
             )}
@@ -6227,6 +6310,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                         ...(metricFilters || []),
                       ]),
                     ),
+                    ...(voiceTopic && { topic: voiceTopic }),
                   }}
                   onRowClicked={handleRowClicked}
                   onConfigLoaded={handleSimulatorConfigLoaded}
