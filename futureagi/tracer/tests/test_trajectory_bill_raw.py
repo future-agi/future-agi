@@ -32,9 +32,7 @@ class _FakeRedis:
 
 def test_trajectory_bill_raw_enable_status_disable():
     fake = _FakeRedis()
-    patch_target = (
-        "tracer.management.commands.trajectory_bill_raw.open_seen_redis"
-    )
+    patch_target = "tracer.management.commands.trajectory_bill_raw.open_seen_redis"
     with patch(patch_target, return_value=fake):
         out = io.StringIO()
         call_command("trajectory_bill_raw", "--status", stdout=out)
