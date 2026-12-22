@@ -32,6 +32,7 @@ import {
   selectedConfigErrors,
 } from "../settings/guardrailChecks";
 import GuardrailCheckDialog from "../settings/GuardrailCheckDialog";
+import { FIELD_ROW_KEEP, fieldRowSx } from "../components/frame/fieldRow";
 import {
   useCreateGuardrailPolicy,
   useUpdateGuardrailPolicy,
@@ -54,7 +55,7 @@ const initial = {
 const REMEDIATION_MONITOR_NOTE =
   "Monitor mode only logs, so content is not redacted.";
 const REMEDIATION_ENFORCE_NOTE =
-  "On pass-through routes such as /v1/responses, the redaction is written into the forwarded request, or the request is refused if it cannot be. Native /v1/completions still forwards the prompt unchanged.";
+  "Pass-through routes such as /v1/responses get the redaction or are refused; native /v1/completions forwards the prompt unchanged.";
 const errorText = (value) => {
   if (Array.isArray(value)) return value.map(errorText).join(" ");
   if (value && typeof value === "object")
@@ -344,8 +345,8 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                 color="text.secondary"
                 sx={{ display: "block", mt: 0.5 }}
               >
-                This policy applies only to the keys you choose. Org-wide checks
-                are set on the Rules tab and apply to every key.
+                Applies only to the keys you choose. Org-wide checks are set on
+                the Rules tab.
               </Typography>
             </Box>
             <FormControl error={Boolean(errors.mode)}>
@@ -427,6 +428,9 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                       alignItems="center"
                       gap={1}
                       flexWrap="wrap"
+                      // With an action select, the switch, buttons and notes
+                      // line up with the select's box, not its label.
+                      sx={showAction ? fieldRowSx : undefined}
                     >
                       <FormControlLabel
                         sx={{ minWidth: 190 }}
@@ -537,6 +541,7 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                           variant="s3"
                           color="text.secondary"
                           data-testid="pii-remediation-mode-note"
+                          className={FIELD_ROW_KEEP}
                           sx={{ flexBasis: "100%" }}
                         >
                           {form.mode === "monitor"

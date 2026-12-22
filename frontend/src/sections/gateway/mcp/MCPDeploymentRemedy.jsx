@@ -6,7 +6,6 @@ const MCPDeploymentRemedy = () => (
   <Stack
     spacing={0.5}
     sx={{
-      maxWidth: 560,
       minWidth: 0,
       width: "100%",
       overflowWrap: "anywhere",

@@ -35,7 +35,7 @@ const STAGE_SENTENCE = {
   request: "Reads the request, before the model is called.",
   // Blocking answer checks hold the stream until their checks complete.
   response:
-    "Reads the model's answer. A block refuses it with a 403. A streamed answer is held until a blocking check passes; a blocked stream carries none of the answer and ends with the guardrail's error.",
+    "Reads the model's answer. A block refuses it with a 403; streamed answers are held until blocking checks pass.",
 };
 // While the gateway runs no check, where it would run, and no refusal.
 const STAGE_SENTENCE_WHEN_OFF = {

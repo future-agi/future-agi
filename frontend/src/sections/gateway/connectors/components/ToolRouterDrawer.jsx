@@ -406,7 +406,6 @@ export default function ToolRouterDrawer({
           value={tab}
           onChange={(_, next) => setTab(next)}
           aria-label="Tool router and Virtual MCP modes"
-          sx={{ borderBottom: 1, borderColor: "divider" }}
         >
           <Tab value="router" label="Search router" />
           <Tab value="virtual-mcp" label="Virtual MCP bundle builder" />
@@ -490,9 +489,8 @@ export default function ToolRouterDrawer({
             <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
               {routeResult.matches.length === 0 ? (
                 <Alert severity="info">
-                  No matching tools found for this query. Try naming a REST
-                  connector or action such as AWS Lambda, Twilio SMS, Okta
-                  users, or Jira issues.
+                  No matching tools. Try a connector or action, such as AWS
+                  Lambda, Twilio SMS or Jira issues.
                 </Alert>
               ) : (
                 routeResult.matches.map((match) => (

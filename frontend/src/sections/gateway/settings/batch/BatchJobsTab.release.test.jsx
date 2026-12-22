@@ -14,7 +14,7 @@ vi.mock("../hooks/useBatchJobs", () => ({
 }));
 
 const INTRO =
-  "A batch job runs a list of chat completion requests through the gateway in one submission, as your organization. Follow each job here and read or export its results.";
+  "A batch job runs a list of chat completion requests through the gateway in one submission, as your organization; follow and export results here.";
 const OFF =
   "Batch submission is off on this deployment, or its gateway runs as a cluster without a shared Redis store (batch jobs need a single gateway replica, or a cluster whose replicas share a Redis store, in this version).";
 

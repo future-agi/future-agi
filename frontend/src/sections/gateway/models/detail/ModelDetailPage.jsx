@@ -297,7 +297,6 @@ function ModelDetailContent({ id, data }) {
         aria-label="Model views"
         variant="scrollable"
         scrollButtons={false}
-        sx={{ borderBottom: 1, borderColor: "divider" }}
       >
         {MODEL_TABS.map((t) => (
           <Tab key={t} value={t} label={TAB_LABELS[t]} />
@@ -346,9 +345,8 @@ function ModelDetailContent({ id, data }) {
         requestSnapshot &&
         row.uncatalogued && (
           <Alert severity="info">
-            Your submitted request is a chat request. Choose Chat in Request
-            kind to view its code. This does not send another request or verify
-            other model capabilities.
+            Your submitted request is a chat request: choose Chat in Request
+            kind to view its code, without sending another request.
           </Alert>
         )}
       {!routesUnknown && tab === "api" && (

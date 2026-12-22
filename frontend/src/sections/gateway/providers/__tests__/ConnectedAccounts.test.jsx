@@ -407,7 +407,7 @@ describe("ConnectedAccountsPage", () => {
         accountsResponse([]);
         renderPage();
         fireEvent.click(await screen.findByTestId("featured-oauth-btn-google"));
-        expect(await screen.findByText(/served over HTTPS/)).toBeTruthy();
+        expect(await screen.findByText(/Browser sign-in needs HTTPS/)).toBeTruthy();
         expect(screen.getByTestId("pool-start-oauth-btn").disabled).toBe(true);
       } finally {
         Object.defineProperty(window, "location", {

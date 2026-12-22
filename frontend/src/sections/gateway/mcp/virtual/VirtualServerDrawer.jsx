@@ -635,7 +635,7 @@ export default function VirtualServerDrawer({
                 ? "Tool candidates unavailable"
                 : "Tool candidates not loaded"
           }
-          note="Uncomposed upstream inventory, not the served tool set. The gateway normalizes names and excludes reserved names, collisions and quarantined tools; the served count may be lower."
+          note="Upstream tools before the gateway normalizes names and drops reserved, colliding or quarantined ones."
         >
           <ToolInventoryNotice {...inventory} />
           {inventory.known &&

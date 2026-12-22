@@ -24,6 +24,7 @@ import {
   normalizeLogStorageMode,
 } from "src/sections/settings/BillingV2/retentionConstants";
 import { GATEWAY_MONO } from "../utils/fonts";
+import { fieldRowSx } from "../components/frame/fieldRow";
 import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { EnterpriseMark } from "src/components/capability-gate";
@@ -233,8 +234,8 @@ const SecurityConfigTab = ({
             component="p"
             sx={{ mb: 2 }}
           >
-            Restrict API access by client IP address. The deny list wins over
-            the allow list. Supports CIDR notation (e.g. 10.0.0.0/8).
+            Restrict API access by client IP or CIDR range (e.g. 10.0.0.0/8);
+            the deny list wins over the allow list.
           </Typography>
 
           <FormControlLabel
@@ -268,7 +269,12 @@ const SecurityConfigTab = ({
                   />
                 ))}
               </Stack>
-              <Stack direction="row" spacing={1}>
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="center"
+                sx={fieldRowSx}
+              >
                 <TextField
                   size="small"
                   label="IP or CIDR"
@@ -286,7 +292,6 @@ const SecurityConfigTab = ({
                   size="small"
                   variant="outlined"
                   onClick={() => addIP("allow", newAllowIP, setNewAllowIP)}
-                  sx={{ alignSelf: "flex-end" }}
                 >
                   Add
                 </Button>
@@ -312,7 +317,12 @@ const SecurityConfigTab = ({
                   />
                 ))}
               </Stack>
-              <Stack direction="row" spacing={1}>
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="center"
+                sx={fieldRowSx}
+              >
                 <TextField
                   size="small"
                   label="IP or CIDR"
@@ -330,7 +340,6 @@ const SecurityConfigTab = ({
                   size="small"
                   variant="outlined"
                   onClick={() => addIP("deny", newDenyIP, setNewDenyIP)}
-                  sx={{ alignSelf: "flex-end" }}
                 >
                   Add
                 </Button>
@@ -515,7 +524,12 @@ const SecurityConfigTab = ({
               </Stack>
             ))}
 
-            <Stack direction="row" spacing={1}>
+            <Stack
+              direction="row"
+              spacing={1}
+              alignItems="center"
+              sx={fieldRowSx}
+            >
               <TextField
                 size="small"
                 label="Pattern name"
@@ -536,12 +550,7 @@ const SecurityConfigTab = ({
                 }}
                 sx={{ width: 250 }}
               />
-              <Button
-                size="small"
-                variant="outlined"
-                onClick={addPattern}
-                sx={{ alignSelf: "flex-end" }}
-              >
+              <Button size="small" variant="outlined" onClick={addPattern}>
                 Add
               </Button>
             </Stack>
@@ -579,7 +588,8 @@ const SecurityConfigTab = ({
                 retention: nextRetention,
               });
             }}
-            sx={{ width: 260 }}
+            // Width on the box, so the helper runs its full length.
+            sx={{ "& .MuiInputBase-root": { width: 260 } }}
           />
         </Box>
       </Box>
@@ -665,7 +675,12 @@ const SecurityConfigTab = ({
                 />
               ))}
             </Stack>
-            <Stack direction="row" spacing={1}>
+            <Stack
+              direction="row"
+              spacing={1}
+              alignItems="center"
+              sx={fieldRowSx}
+            >
               <TextField
                 size="small"
                 label="Tool or function name"
@@ -683,7 +698,6 @@ const SecurityConfigTab = ({
                 size="small"
                 variant="outlined"
                 onClick={() => addTool("allow", newAllowTool, setNewAllowTool)}
-                sx={{ alignSelf: "flex-end" }}
               >
                 Add
               </Button>
@@ -705,7 +719,12 @@ const SecurityConfigTab = ({
                 />
               ))}
             </Stack>
-            <Stack direction="row" spacing={1}>
+            <Stack
+              direction="row"
+              spacing={1}
+              alignItems="center"
+              sx={fieldRowSx}
+            >
               <TextField
                 size="small"
                 label="Tool or function name"
@@ -723,7 +742,6 @@ const SecurityConfigTab = ({
                 size="small"
                 variant="outlined"
                 onClick={() => addTool("deny", newDenyTool, setNewDenyTool)}
-                sx={{ alignSelf: "flex-end" }}
               >
                 Add
               </Button>

@@ -22,6 +22,7 @@ import {
   typeRefusal,
 } from "./customPropertyForm";
 import { reservedReason } from "./reservedNames";
+import { fieldRowSx } from "../components/frame/fieldRow";
 
 const PROPERTY_TYPES = [
   { value: "string", label: "Text" },
@@ -218,7 +219,13 @@ const CreateEditPropertyDialog = ({
 
           {form.property_type === "enum" && (
             <Box>
-              <Stack direction="row" spacing={1} mb={1} alignItems="flex-end">
+              <Stack
+                direction="row"
+                spacing={1}
+                mb={1}
+                alignItems="center"
+                sx={fieldRowSx}
+              >
                 <TextField
                   size="small"
                   label="Allowed values"

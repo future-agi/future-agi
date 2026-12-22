@@ -910,7 +910,7 @@ export default function ApprovalsTab({ gatewayId }) {
         <>
           <Typography typography="s2" color="text.secondary">
             Decisions apply only to the original tool, arguments, requester, and
-            run. Approval does not run the tool; the agent must call it again.
+            run; the agent must call the tool again after approval.
           </Typography>
           {staleNotice && (
             <Alert ref={noticeRef} role="status" severity="info" tabIndex={-1}>

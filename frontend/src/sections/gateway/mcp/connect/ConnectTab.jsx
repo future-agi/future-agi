@@ -72,7 +72,7 @@ export default function ConnectTab({ gatewayId }) {
       <Box
         role="status"
         aria-label="Loading virtual servers"
-        sx={{ display: "flex", flexDirection: "column", gap: 2, maxWidth: 800 }}
+        sx={{ display: "flex", flexDirection: "column", gap: 2 }}
       >
         <Skeleton variant="rounded" height={32} />
         <Skeleton variant="rounded" height={32} />
@@ -132,12 +132,10 @@ export default function ConnectTab({ gatewayId }) {
     }
   };
   return (
-    <Box
-      sx={{ display: "flex", flexDirection: "column", gap: 2, maxWidth: 800 }}
-    >
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
       <SectionTitle
         title="Connect a client"
-        note="Generate setup for this organization's virtual server. Nothing is installed or activated until you confirm it in your client."
+        note="Generate client setup for this virtual server; nothing installs until you confirm it in your client."
       />
       {/* The page's banner says MCP is off; setup does not turn it on. */}
       {config?.mcp?.enabled !== true && (
@@ -147,7 +145,7 @@ export default function ConnectTab({ gatewayId }) {
         <Alert severity="info">
           Browser OAuth sign-in is disabled on this gateway (client_oauth:
           false). Use a scoped gateway API key (recommended), or ask an
-          administrator to enable MCP client OAuth on the gateway.
+          administrator to turn on client OAuth.
         </Alert>
       )}
       <TextField
@@ -155,6 +153,7 @@ export default function ConnectTab({ gatewayId }) {
         size="small"
         label="Virtual server"
         value={slug}
+        sx={{ maxWidth: 400 }}
         onChange={(event) => setSelected(event.target.value)}
       >
         {Object.entries(servers).map(([id, server]) => (
@@ -169,6 +168,7 @@ export default function ConnectTab({ gatewayId }) {
         size="small"
         label="Client"
         value={row.id}
+        sx={{ maxWidth: 400 }}
         onChange={(event) => {
           setClient(event.target.value);
           setSnippetCopied(false);
@@ -281,9 +281,8 @@ export default function ConnectTab({ gatewayId }) {
         </Typography>
       )}
       <Typography typography="s2" color="text.secondary">
-        Use a key from this organization with access to the selected virtual
-        server. No secret is embedded here. Configure FUTUREAGI_KEY on your
-        device. Copying setup is not proof of a connected client.
+        Set FUTUREAGI_KEY on your device to a key with access to this virtual
+        server; no secret is embedded here.
       </Typography>
     </Box>
   );

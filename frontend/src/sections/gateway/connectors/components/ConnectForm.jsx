@@ -326,8 +326,8 @@ function KeyHelp({ id, provider, app }) {
                 E2E Echo API key
               </Typography>
               <Typography typography="s2" color="text.secondary">
-                Use the test key supplied for this E2E Echo fixture. If it was
-                refused, ask whoever runs the fixture for the current test key.
+                Use the fixture&apos;s test key. If it&apos;s refused, ask the
+                fixture owner for the current one.
               </Typography>
             </Box>
           </>

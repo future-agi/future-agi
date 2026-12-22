@@ -13,6 +13,7 @@ import {
   Button,
 } from "@mui/material";
 import { Icon } from "@iconify/react";
+import { fieldRowSx } from "../components/frame/fieldRow";
 
 const AUTH_TYPES = [
   { value: "none", label: "None" },
@@ -322,7 +323,12 @@ const A2AConfigTab = ({ a2a, onChange }) => {
 
                     {(agent.skills || []).map((skill, idx) => (
                       <Box key={idx} sx={{ py: 1 }}>
-                        <Stack direction="row" spacing={1} alignItems="center">
+                        <Stack
+                          direction="row"
+                          spacing={1}
+                          alignItems="center"
+                          sx={fieldRowSx}
+                        >
                           <TextField
                             size="small"
                             label="ID"
@@ -378,7 +384,12 @@ const A2AConfigTab = ({ a2a, onChange }) => {
               </Box>
             ))}
 
-            <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
+            <Stack
+              direction="row"
+              spacing={1}
+              alignItems="center"
+              sx={{ ...fieldRowSx, mt: 1 }}
+            >
               <TextField
                 size="small"
                 label="Agent name"
@@ -392,12 +403,7 @@ const A2AConfigTab = ({ a2a, onChange }) => {
                 }}
                 sx={{ width: 200 }}
               />
-              <Button
-                size="small"
-                variant="outlined"
-                onClick={handleAddAgent}
-                sx={{ alignSelf: "flex-end" }}
-              >
+              <Button size="small" variant="outlined" onClick={handleAddAgent}>
                 Add agent
               </Button>
             </Stack>

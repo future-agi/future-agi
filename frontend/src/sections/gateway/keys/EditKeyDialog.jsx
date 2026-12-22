@@ -227,7 +227,7 @@ const EditKeyDialog = ({ open, onClose, keyData, gatewayId }) => {
             value={allowedModels}
             onChange={(next) => changeDraft(setAllowedModels, next)}
             options={modelOptions}
-            emptyMeaning="Leave empty to allow every model. Console examples use provider/model IDs. Bare model IDs are separate exact grants; neither grants the other."
+            emptyMeaning="Leave empty to allow every model. A provider/model ID and a bare model ID are separate grants."
           />
           <AllowedProvidersField
             gatewayId={gatewayId}

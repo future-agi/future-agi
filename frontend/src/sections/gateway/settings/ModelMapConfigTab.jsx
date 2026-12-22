@@ -16,6 +16,7 @@ import {
   MenuItem,
 } from "@mui/material";
 import { Icon } from "@iconify/react";
+import { FIELD_ROW_KEEP, fieldRowSx } from "../components/frame/fieldRow";
 import { useAvailableModels } from "../hooks/useAvailableModels";
 import { useProviderHealth } from "../providers/hooks/useGatewayConfig";
 
@@ -154,8 +155,10 @@ const ModelMapConfigTab = ({ modelMap, onChange, gatewayId }) => {
           direction={{ xs: "column", sm: "row" }}
           spacing={1}
           alignItems={{ xs: "stretch", sm: "center" }}
+          sx={(theme) => ({ [theme.breakpoints.up("sm")]: fieldRowSx })}
         >
           <Autocomplete
+            className={FIELD_ROW_KEEP}
             freeSolo
             options={availableModels.filter((m) => !map[m])}
             inputValue={newModelName}
@@ -224,7 +227,7 @@ const ModelMapConfigTab = ({ modelMap, onChange, gatewayId }) => {
           <Typography variant="s1" color="text.secondary" sx={{ mt: 1 }}>
             {selectedProvider.models?.length === 1
               ? `This alias will be sent as ${selectedProvider.models[0]}.`
-              : "This provider does not list exactly one model; the request keeps the mapped model name. Confirm that the provider accepts it."}{" "}
+              : "This provider doesn't list exactly one model, so the mapped name is sent as is; confirm the provider accepts it."}{" "}
             Configured models are not a live health check.
           </Typography>
         )}

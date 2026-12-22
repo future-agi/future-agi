@@ -64,6 +64,7 @@ import {
   isBlock,
 } from "../gatewayReport";
 import { GATEWAY_MONO } from "../../utils/fonts";
+import { FIELD_LABEL_OFFSET } from "../../components/frame/fieldRow";
 import CopyButton from "../ui/CopyButton";
 import { batchResultsExport } from "./batchResultsExport";
 
@@ -75,7 +76,7 @@ const NotReported = ({ what }) => (
 
 // What a batch job is, said where the tab opens.
 const BATCH_INTRO =
-  "A batch job runs a list of chat completion requests through the gateway in one submission, as your organization. Follow each job here and read or export its results.";
+  "A batch job runs a list of chat completion requests through the gateway in one submission, as your organization; follow and export results here.";
 // When this deployment does not offer batch submission (the gateway read's
 // delegated_batch_available false; submit-batch refuses with 409 then). The
 // read gives no reason, so the sentence names both: the switch is off here,
@@ -351,8 +352,14 @@ const BatchJobsView = ({
         <Stack
           component="form"
           direction={{ xs: "column", sm: "row" }}
-          alignItems={{ sm: "flex-end" }}
           spacing={1}
+          // On a row (sm up) the button lines up with the field's box.
+          sx={{
+            alignItems: { sm: "center" },
+            [`& > :not(.MuiFormControl-root)`]: {
+              mt: { sm: FIELD_LABEL_OFFSET },
+            },
+          }}
           onSubmit={(event) => {
             event.preventDefault();
             if (gatewayId && jobIdInput.trim()) openJob(jobIdInput.trim());

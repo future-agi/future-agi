@@ -16,6 +16,7 @@ import { Icon } from "@iconify/react";
 import { useApiKeys } from "../keys/hooks/useApiKeys";
 import useMetadataValues from "../logs/hooks/useMetadataValues";
 import { Glyph } from "../settings/ui";
+import { fieldRowSx } from "../components/frame/fieldRow";
 import {
   STATUS_CLASSES,
   cleanFilters,
@@ -302,8 +303,9 @@ function FilterFields({
             key={index}
             direction="row"
             spacing={1}
-            alignItems="flex-end"
-            sx={{ mt: 1 }}
+            alignItems="center"
+            // Only the first row's fields carry labels.
+            sx={{ ...(index === 0 && fieldRowSx), mt: 1 }}
           >
             <TextField
               size="small"
@@ -441,7 +443,7 @@ function FiltersPanel({ value, onChange, subject, statusNote, keys, suggest }) {
           >
             {summary
               ? `Only requests matching: ${summary}`
-              : `Every request of the organization. Add filters to send ${subject} only for some keys, applications, services or status classes.`}
+              : `Every request of the organization; add filters to limit ${subject} by key, application, service or status class.`}
           </Typography>
         </Box>
         <Button

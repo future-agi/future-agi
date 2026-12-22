@@ -447,8 +447,8 @@ function OverviewTab({ log }) {
 
       {withheld && (
         <Alert severity="info" role="note">
-          The model answered, and a guardrail on the answer withheld it. The
-          request&apos;s cost is recorded as for an answered request.
+          A guardrail withheld the model&apos;s answer; its cost is recorded as
+          for an answered request.
         </Alert>
       )}
 
@@ -1083,7 +1083,6 @@ const RequestDetailDrawer = ({
             aria-label="Request details"
             variant="scrollable"
             scrollButtons="auto"
-            sx={{ borderBottom: 1, borderColor: "divider" }}
           >
             {tabs.map((value) => (
               <Tab key={value} value={value} label={TAB_LABELS[value]} />

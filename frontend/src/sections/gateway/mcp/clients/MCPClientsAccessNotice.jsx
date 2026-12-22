@@ -42,7 +42,7 @@ export function MCPClientsBlockedNotice({
       <Alert
         severity="info"
         data-testid="mcp-clients-off-admin"
-        sx={{ maxWidth: 640, minWidth: 0, overflowWrap: "anywhere" }}
+        sx={{ minWidth: 0, overflowWrap: "anywhere" }}
       >
         <AlertTitle>{CLIENTS_OFF_ADMIN_LINE}</AlertTitle>
         <Typography typography="s2">{CLIENTS_OFF_ADMIN_REMEDY}</Typography>
@@ -57,7 +57,7 @@ export function MCPClientsBlockedNotice({
     <Alert
       severity={failed ? "error" : "info"}
       action={retry}
-      sx={{ maxWidth: 640, minWidth: 0, overflowWrap: "anywhere" }}
+      sx={{ minWidth: 0, overflowWrap: "anywhere" }}
     >
       {clientStatusKnown
         ? CLIENTS_OFF_MEMBER_LINE

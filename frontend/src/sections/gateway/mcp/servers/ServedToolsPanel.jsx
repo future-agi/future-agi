@@ -261,8 +261,8 @@ export default function ServedToolsPanel({
             </Button>
           }
         >
-          Served tools could not be loaded. No inventory fallback is shown.
-          Check the virtual server and key, then try again.
+          Served tools could not be loaded. Check the virtual server and key,
+          then try again.
         </Alert>
       ) : isPending ? (
         <ContentSkeleton variant="rows" rows={3} label="Loading served tools" />

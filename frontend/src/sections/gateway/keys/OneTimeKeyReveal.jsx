@@ -577,8 +577,7 @@ export default function OneTimeKeyReveal({
             ) : (
               <Typography typography="s2" color="text.secondary">
                 A copy-ready request needs a confirmed gateway URL and an
-                allowed model. Open request setup for endpoint and SDK
-                instructions.
+                allowed model; see request setup.
               </Typography>
             )}
             <Typography typography="s2" color="text.secondary">

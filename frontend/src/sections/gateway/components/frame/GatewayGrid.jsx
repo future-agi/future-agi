@@ -19,6 +19,20 @@ const FILL = { height: "100%", width: "100%" };
 // engineering detail on a landing screen. The sort itself is unchanged.
 const CHROME_SX = {
   "& .ag-sort-order": { display: "none" },
+  // One 1px line at a pinned column's edge. A global grid style draws the
+  // pinned section's edge at 2px, and the edge cell adds its own border;
+  // together they read as a heavy bar.
+  [`& .ag-pinned-left-header:not(.ag-hidden),
+    & .ag-pinned-left-cols-container:not(.ag-hidden),
+    & .ag-pinned-left-floating-top:not(.ag-hidden),
+    & .ag-pinned-left-floating-bottom:not(.ag-hidden)`]: {
+    borderRightWidth: "1px",
+  },
+  // AG Grid draws the edge cell's border from this variable. (A right-pinned
+  // section has no edge of its own, so its cell keeps the line.)
+  "& .ag-cell-last-left-pinned": {
+    "--ag-pinned-column-border": "none",
+  },
   "& .ag-header-cell-resize::after": {
     opacity: 0,
     transition: "opacity 120ms ease",
@@ -109,7 +123,18 @@ export default function GatewayGrid({
   scrollCueAtPinned = false,
   ...gridProps
 }) {
-  const theme = useAgThemeWith(AG_THEME_OVERRIDES.noHeaderBorder);
+  // The theme's row height sets the cell line height, which centres plain
+  // text vertically. A grid with taller rows (rowHeight prop) passes it to
+  // the theme too, so text cells sit mid-row like the rendered ones.
+  const rowHeight =
+    typeof gridProps.rowHeight === "number"
+      ? gridProps.rowHeight
+      : ROW_HEIGHT.default;
+  const themeParams = useMemo(
+    () => ({ ...AG_THEME_OVERRIDES.noHeaderBorder, rowHeight }),
+    [rowHeight],
+  );
+  const theme = useAgThemeWith(themeParams);
   const [moreRight, setMoreRight] = useState(false);
   const [pinnedRight, setPinnedRight] = useState(0);
   const colDef = useMemo(

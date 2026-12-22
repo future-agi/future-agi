@@ -338,7 +338,6 @@ export default function ProviderManagementSection() {
           onChange={handleTabChange}
           variant="scrollable"
           allowScrollButtonsMobile
-          sx={{ borderBottom: 1, borderColor: "divider" }}
         >
           {TABS.map((t) => (
             <Tab key={t.label} label={t.label} />
@@ -369,8 +368,8 @@ export default function ProviderManagementSection() {
                 </Button>
               }
             >
-              Provider statistics could not be loaded. Health and traffic are
-              unknown; saved provider settings remain available.
+              Provider statistics could not be loaded, so health and traffic are
+              unknown.
             </Alert>
           ) : null)}
 
@@ -384,7 +383,7 @@ export default function ProviderManagementSection() {
             }
           >
             {rowsFromGatewayOnly
-              ? "Saved provider settings could not be loaded. The list shows the providers on the gateway and may leave out saved ones not yet pushed."
+              ? "Saved provider settings could not be loaded, so this list shows the gateway's providers and may miss saved ones not yet pushed."
               : "The provider list could not be refreshed. It shows the providers from the last read and may be out of date."}
           </Alert>
         )}

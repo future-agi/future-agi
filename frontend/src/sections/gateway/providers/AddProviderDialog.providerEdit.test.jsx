@@ -84,7 +84,7 @@ it("R3-KEYS-ONBOARDING-04 blocks partial replacement after failed hydration and 
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
   expect(updateMutate).not.toHaveBeenCalled();
   expect(
-    screen.getByText(/Saving is blocked to avoid replacing/),
+    screen.getByText(/saving is blocked to avoid replacing/i),
   ).toBeInTheDocument();
   savedModels.fail = false;
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));

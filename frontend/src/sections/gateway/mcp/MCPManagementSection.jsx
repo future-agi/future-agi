@@ -85,8 +85,6 @@ const ORG_OFF_TAB_SELECTOR = `& .MuiTab-root.${ORG_OFF_TAB_CLASS}:not(.Mui-selec
 // console's sliding underline (the theme's, as on every gateway tab row).
 const TAB_ROW_SX = {
   minHeight: 40,
-  borderBottom: 1,
-  borderColor: "divider",
   "& .MuiTabs-flexContainer": { flexWrap: "wrap" },
   // Tab padding and gaps come from the theme, as on Providers.
   "& .MuiTab-root": {

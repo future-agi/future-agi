@@ -186,11 +186,7 @@ function HeroCard({ row, onTryInPlayground }) {
               }}
             >
               {m.description && (
-                <Typography
-                  typography="s2"
-                  color="text.secondary"
-                  sx={{ maxWidth: 740 }}
-                >
+                <Typography typography="s2" color="text.secondary">
                   {plainDescription(m.description)}
                 </Typography>
               )}

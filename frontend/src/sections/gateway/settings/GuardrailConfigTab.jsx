@@ -54,6 +54,7 @@ import {
   ruleAsCheck,
 } from "../guardrails/catalog/rule-model";
 import { storedThreshold } from "../guardrails/catalog/form-model";
+import { fieldRowSx } from "../components/frame/fieldRow";
 
 // The settings a built-in check cannot run without, as the Guardrails page
 // asks for them (topics for Topic Restriction, scripts for Language
@@ -1366,6 +1367,7 @@ const GuardrailConfigTab = ({
           useFlexGap
           gap={2}
           data-testid="guardrail-pipeline-settings"
+          sx={fieldRowSx}
         >
           <TextField
             select

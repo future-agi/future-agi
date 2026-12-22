@@ -115,14 +115,15 @@ describe("Budgets (R7-BUDGET review)", () => {
     };
   });
 
-  it("says the gateway checks each limit against its own count, which can be lower than the bar", () => {
+  it("says the gateway checks each limit against its own count, which can be lower than the bar", async () => {
     renderPage();
     expect(screen.getByText(amountsPair("$5.00 / $1.00"))).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        /checks each limit against its own count of this spend, which can be lower than the bar after a gateway restart or a change of the budget's period/i,
-      ),
-    ).toBeInTheDocument();
+    await userEvent.hover(
+      screen.getByRole("button", { name: "About budget spend" }),
+    );
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /checks each limit against its own count of this spend, which can be lower than the bar after a gateway restart or a change of the budget's period/i,
+    );
   });
 
   it("the Throttle option and its rate say the rate is per gateway replica", async () => {

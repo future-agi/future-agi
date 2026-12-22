@@ -293,9 +293,8 @@ function SavedFilters({ query, onApply }) {
       </ClosableDialog>
       {notSaved && (
         <Alert severity="warning" sx={{ flexBasis: "100%" }}>
-          Not saved in this browser. These changes are available only for this
-          visit; reloading may restore the previous filters. Apply a view and
-          use Copy view link to keep its filters.
+          Not saved in this browser, so reloading may restore the previous
+          filters. To keep them, apply a view and use Copy view link.
         </Alert>
       )}
       <ConfirmDialog

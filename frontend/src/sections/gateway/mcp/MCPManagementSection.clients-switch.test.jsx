@@ -332,9 +332,9 @@ const CLIENTS_STATUS_UNKNOWN_COPY = "MCP client status could not be checked.";
 // role can turn it on from this page. An Owner or Admin is told who can and
 // how; anyone else is pointed at an Owner or Admin, as before.
 const CLIENTS_OFF_ADMIN_COPY =
-  "Client authorization is off for this deployment. It lets MCP clients sign in to the gateway with OAuth instead of a personal gateway API key.";
+  "Client authorization is off for this deployment. It lets MCP clients sign in with OAuth instead of a gateway API key.";
 const CLIENTS_OFF_ADMIN_REMEDY =
-  "It is a deployment setting, so it can't be turned on from this page. For a self-hosted gateway, ask your operator to set AGENTCC_MCP_CLIENT_OAUTH_ENABLED to true for both the platform and the gateway, turn on mcp.oauth, and restart both.";
+  "It's a deployment setting, so it can't be turned on here. On a self-hosted gateway, ask your operator to set AGENTCC_MCP_CLIENT_OAUTH_ENABLED=true on the platform and gateway, turn on mcp.oauth, and restart both.";
 const CLIENTS_SETUP_DOCS =
   'Setup steps: docs/gateway/mcp.md, section "Independent deployment sub-features", in your Future AGI checkout.';
 

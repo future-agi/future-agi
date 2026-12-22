@@ -19,6 +19,7 @@ import {
 import { useOrgConfig, useCreateOrgConfig } from "./hooks/useOrgConfig";
 import OrgConfigEditor from "../../gateway/settings/OrgConfigEditor";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
+import { InfoHint } from "../components/frame";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { PROVIDER_LOCK_FAILOVER_NOTE } from "../constants/routing";
 
@@ -249,7 +250,7 @@ const RoutingConfigView = ({ config, gatewayId }) => {
             <StatusCodeList
               testId="routing-failover-codes"
               label="Failover on status codes"
-              helper="Failures with these codes move a request to another of your providers that serves the model, and down its model fallback chain. Empty: 429, 500, 502, 503 and 504."
+              helper="Failures with these codes move a request to another of your providers, then down the model's fallback chain. Empty: 429, 500, 502, 503 and 504."
               value={failoverCodes}
               onChange={handleChange(setFailoverCodes)}
               disabled={!canEdit || !failoverEnabled}
@@ -323,10 +324,12 @@ const RoutingConfigView = ({ config, gatewayId }) => {
         }
       >
         <Typography typography="s1" color="text.secondary" mb={1.5}>
-          Per-organization routing features: complexity-based routing, adaptive
-          routing and provider locking. Scheduled completions, model access
-          groups and traffic mirroring do not run on this gateway: a new or
-          changed value is refused when saved.
+          Complexity-based routing, adaptive routing and provider locking for
+          your organization.
+          <InfoHint
+            label="About unsupported routing features"
+            title="Scheduled completions, model access groups and traffic mirroring do not run on this gateway: a new or changed value is refused when saved."
+          />
         </Typography>
         <Stack spacing={1}>
           <InfoLine

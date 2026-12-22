@@ -783,10 +783,9 @@ export default function AddPoolAccountDialog({
 
             {httpBlocked && (
               <Alert severity="info" data-testid="oauth-http-warning">
-                Browser sign-in for this provider needs this app to be served
-                over HTTPS on a public hostname (or localhost). Open the
-                dashboard through its HTTPS URL, or use Claude, OpenAI Codex, or
-                a device-flow provider.
+                Browser sign-in needs HTTPS on a public hostname (or localhost).
+                Open the dashboard over HTTPS, or use Claude, OpenAI Codex or a
+                device-flow provider.
               </Alert>
             )}
 

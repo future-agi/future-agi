@@ -19,6 +19,7 @@ import Iconify from "src/components/iconify";
 import { useUpdateMCPGuardrails } from "./hooks/useMCPConfig";
 import { getMCPServerId } from "./utils";
 import { GATEWAY_MONO } from "../utils/fonts";
+import { fieldRowSx } from "../components/frame/fieldRow";
 import SectionTitle from "./components/SectionTitle";
 
 const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
@@ -147,9 +148,8 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
         sx={{ mb: 2 }}
         data-testid="mcp-guardrails-enforcement-notice"
       >
-        Organization MCP guardrail settings are recorded in your organization
-        configuration. Runtime MCP tool blocking and server allow-lists are
-        enforced by operator gateway policy and API-key scopes.
+        These settings are saved to your organization config. Tool blocking and
+        server allow-lists are enforced by gateway policy and key scopes.
       </Alert>
 
       <Stack spacing={3}>
@@ -195,8 +195,8 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
             <SectionTitle title="Blocked tools" />
           </Box>
           <Typography typography="s2" color="text.secondary" sx={{ mb: 2 }}>
-            Tools in this list will be blocked from execution. Use the
-            namespaced format (e.g., &quot;server_toolname&quot;).
+            Tools listed here are blocked. Use the namespaced format, like
+            &quot;server_toolname&quot;.
           </Typography>
           <Autocomplete
             multiple
@@ -317,7 +317,12 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
             </Stack>
           )}
 
-          <Stack direction="row" spacing={1} alignItems="flex-start">
+          <Stack
+            direction="row"
+            spacing={1}
+            alignItems="center"
+            sx={fieldRowSx}
+          >
             <TextField
               size="small"
               label="Tool name"
@@ -344,7 +349,6 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
               disabled={
                 !form.enabled || !newRateTool.trim() || !newRateLimit.trim()
               }
-              sx={{ mt: 0.5 }}
             >
               Add
             </Button>

@@ -219,9 +219,8 @@ function ClientGrants({ organizationId, userId, canSeeOrganization }) {
         ))}
       <Divider />
       <Typography typography="s3" color="text.secondary">
-        Revoking a connection immediately blocks its refresh tokens. Existing
-        access tokens can remain valid for up to 15 minutes. Other people’s
-        connections are read-only.
+        Revoking blocks refresh tokens at once; access tokens can stay valid for
+        up to 15 minutes. Other people’s connections are read-only.
       </Typography>
       <ConfirmDialog
         open={Boolean(selected)}

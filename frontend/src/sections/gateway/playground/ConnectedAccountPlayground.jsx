@@ -142,7 +142,7 @@ export default function ConnectedAccountPlayground({
         </Stack>
       }
     >
-      <Stack spacing={2} sx={{ width: "100%", maxWidth: 880 }}>
+      <Stack spacing={2} sx={{ width: "100%" }}>
         {!parsed && (
           <Alert severity="info">
             That link doesn&apos;t name a connected-account model. Pick one

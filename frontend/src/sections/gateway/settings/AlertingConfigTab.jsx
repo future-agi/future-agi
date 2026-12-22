@@ -18,6 +18,7 @@ import {
   Button,
 } from "@mui/material";
 import { Icon } from "@iconify/react";
+import { atFieldSx, fieldRowSx } from "../components/frame/fieldRow";
 import {
   ALERT_CHANNEL_TYPE_OPTIONS,
   ALERT_METRIC_OPTIONS,
@@ -169,13 +170,19 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
                 key={idx}
                 sx={{ py: 1.5, borderTop: "1px solid", borderColor: "divider" }}
               >
+                {/* A stored URL shows helper text below its field, so the
+                    row is top-aligned and the chip and remove button sit
+                    level with the fields' boxes. */}
                 <Stack
                   direction="row"
                   spacing={1.5}
-                  alignItems="center"
+                  alignItems="flex-start"
                   flexWrap="wrap"
+                  useFlexGap
                 >
-                  <Chip label={ch.name} size="small" variant="outlined" />
+                  <Box sx={atFieldSx}>
+                    <Chip label={ch.name} size="small" variant="outlined" />
+                  </Box>
                   <TextField
                     select
                     size="small"
@@ -225,18 +232,25 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
                         }
                       />
                     ))}
-                  <IconButton
-                    size="small"
-                    aria-label={`Remove alert channel ${ch.name || idx + 1}`}
-                    onClick={() => handleRemoveChannel(idx)}
-                  >
-                    <Icon icon="solar:trash-bin-trash-linear" width={16} />
-                  </IconButton>
+                  <Box sx={atFieldSx}>
+                    <IconButton
+                      size="small"
+                      aria-label={`Remove alert channel ${ch.name || idx + 1}`}
+                      onClick={() => handleRemoveChannel(idx)}
+                    >
+                      <Icon icon="solar:trash-bin-trash-linear" width={16} />
+                    </IconButton>
+                  </Box>
                 </Stack>
               </Box>
             ))}
 
-            <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
+            <Stack
+              direction="row"
+              spacing={1}
+              alignItems="center"
+              sx={{ ...fieldRowSx, mt: 1 }}
+            >
               <TextField
                 size="small"
                 label="Channel name"
@@ -254,7 +268,6 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
                 size="small"
                 variant="outlined"
                 onClick={handleAddChannel}
-                sx={{ alignSelf: "flex-end" }}
               >
                 Add channel
               </Button>
@@ -296,11 +309,15 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
                 sx={{ py: 1.5, borderTop: "1px solid", borderColor: "divider" }}
               >
                 <Stack spacing={1.5}>
+                  {/* Window and Cooldown show helper text below, so the row
+                      is top-aligned and the remove button sits level with
+                      the boxes. */}
                   <Stack
                     direction="row"
                     spacing={1.5}
-                    alignItems="center"
+                    alignItems="flex-start"
                     flexWrap="wrap"
+                    useFlexGap
                   >
                     <TextField
                       size="small"
@@ -365,7 +382,8 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
                         handleRuleChange(idx, "window", e.target.value)
                       }
                       placeholder={GATEWAY_EMPTY_ALERT_WINDOW}
-                      sx={{ width: 120 }}
+                      // Width on the box, so the helper runs its full length.
+                      sx={{ "& .MuiInputBase-root": { width: 120 } }}
                       error={durationInvalid(rule.window)}
                       helperText={
                         durationInvalid(rule.window)
@@ -381,7 +399,7 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
                         handleRuleChange(idx, "cooldown", e.target.value)
                       }
                       placeholder={DEFAULT_ALERT_COOLDOWN}
-                      sx={{ width: 130 }}
+                      sx={{ "& .MuiInputBase-root": { width: 130 } }}
                       error={durationInvalid(rule.cooldown)}
                       helperText={
                         durationInvalid(rule.cooldown)
@@ -405,19 +423,21 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
                         </MenuItem>
                       ))}
                     </TextField>
-                    <IconButton
-                      size="small"
-                      aria-label={`Remove alert rule ${rule.name || idx + 1}`}
-                      onClick={() => handleRemoveRule(idx)}
-                    >
-                      <Icon icon="solar:trash-bin-trash-linear" width={16} />
-                    </IconButton>
+                    <Box sx={atFieldSx}>
+                      <IconButton
+                        size="small"
+                        aria-label={`Remove alert rule ${rule.name || idx + 1}`}
+                        onClick={() => handleRemoveRule(idx)}
+                      >
+                        <Icon icon="solar:trash-bin-trash-linear" width={16} />
+                      </IconButton>
+                    </Box>
                   </Stack>
 
                   {channels.length > 0 && (
                     <FormControl component="fieldset" variant="standard">
                       <FormLabel component="legend">
-                        <Typography variant="s3" color="text.secondary">
+                        <Typography variant="label_md" color="text.primary">
                           Notify
                         </Typography>
                       </FormLabel>

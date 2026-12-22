@@ -35,6 +35,7 @@ import { useAvailableModels } from "../hooks/useAvailableModels";
 import { storedRoutingOnly } from "./routingNotApplied";
 import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
 import { PROVIDER_LOCK_FAILOVER_NOTE } from "../constants/routing";
+import { atFieldSx, fieldRowSx } from "../components/frame/fieldRow";
 
 // ---------- Section wrapper for collapsible cards ----------
 // The header is a button that says whether the section is open; Enter or
@@ -536,6 +537,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                     spacing={1.5}
                     alignItems="center"
                     flexWrap="wrap"
+                    sx={fieldRowSx}
                   >
                     <Chip label={name} size="small" variant="outlined" />
                     <TextField
@@ -787,7 +789,12 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   />
                 ))}
               </Stack>
-              <Stack direction="row" spacing={1}>
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="center"
+                sx={fieldRowSx}
+              >
                 <TextField
                   size="small"
                   label="Provider name"
@@ -844,7 +851,12 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   />
                 ))}
               </Stack>
-              <Stack direction="row" spacing={1}>
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="center"
+                sx={fieldRowSx}
+              >
                 <TextField
                   size="small"
                   label="Provider name"
@@ -986,7 +998,12 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   />
                 ))}
               </Stack>
-              <Stack direction="row" spacing={1}>
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="flex-start"
+                useFlexGap
+              >
                 <TextField
                   size="small"
                   type="number"
@@ -1002,13 +1019,15 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   }}
                   sx={{ width: 180 }}
                 />
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={handleAddCBStatusCode}
-                >
-                  Add
-                </Button>
+                <Box sx={atFieldSx}>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={handleAddCBStatusCode}
+                  >
+                    Add
+                  </Button>
+                </Box>
               </Stack>
             </>
           )}
@@ -1132,7 +1151,12 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   />
                 ))}
               </Stack>
-              <Stack direction="row" spacing={1}>
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="flex-start"
+                useFlexGap
+              >
                 <TextField
                   size="small"
                   type="number"
@@ -1148,13 +1172,15 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   }}
                   sx={{ width: 200 }}
                 />
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={handleAddRetryStatusCode}
-                >
-                  Add
-                </Button>
+                <Box sx={atFieldSx}>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={handleAddRetryStatusCode}
+                  >
+                    Add
+                  </Button>
+                </Box>
               </Stack>
             </>
           )}
@@ -1169,9 +1195,8 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
       >
         <Stack spacing={2}>
           <Typography typography="s1" color="text.secondary">
-            Override the default request timeout for specific models. Useful for
-            models that require longer processing (e.g. vision, code
-            generation).
+            Override the request timeout for models that need longer, such as
+            vision or code generation.
           </Typography>
 
           {Object.keys(modelTimeouts).length === 0 && (
@@ -1205,7 +1230,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
             </Stack>
           ))}
 
-          <Stack direction="row" spacing={1}>
+          <Stack direction="row" spacing={1} alignItems="flex-start" useFlexGap>
             <TextField
               select
               size="small"
@@ -1234,13 +1259,15 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
               }}
               sx={{ width: 120 }}
             />
-            <Button
-              size="small"
-              variant="outlined"
-              onClick={handleAddModelTimeout}
-            >
-              Add
-            </Button>
+            <Box sx={atFieldSx}>
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={handleAddModelTimeout}
+              >
+                Add
+              </Button>
+            </Box>
           </Stack>
         </Stack>
       </ConfigSection>
@@ -1251,9 +1278,9 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
           color="text.secondary"
           data-testid="routing-stored-not-run"
         >
-          This configuration also stores routing settings this gateway does not
-          run (default model, conditional or scheduled routes, race mode). A
-          save keeps them unchanged.
+          This config also stores routing settings this gateway doesn&apos;t run
+          (default model, conditional or scheduled routes, race mode); saving
+          keeps them.
         </Typography>
       )}
     </Stack>

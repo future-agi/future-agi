@@ -7,7 +7,7 @@ import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 
 import ConfirmDialog from "../../components/ConfirmDialog";
-import { GatewayDetailDrawer } from "../../components/frame";
+import { GatewayDetailDrawer, InfoHint } from "../../components/frame";
 import { apiErrorMessage } from "../api";
 import SectionTitle from "../components/SectionTitle";
 import {
@@ -157,8 +157,8 @@ export default function SiemExportDrawer({ open, onClose }) {
       <>
         {!result?.export_available && (
           <Typography typography="s2" color="text.secondary">
-            SIEM export is off on this deployment. You can add destinations;
-            they stay off until the operator turns export on.
+            SIEM export is off on this deployment. Destinations you add stay off
+            until the operator turns export on.
           </Typography>
         )}
         {!canManage && (
@@ -267,9 +267,11 @@ export default function SiemExportDrawer({ open, onClose }) {
     >
       <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
         <Typography typography="s2" color="text.secondary">
-          Exports hold metadata only: identifiers, outcome, timing, size and
-          cost. Arguments, results and error text are never exported. Every
-          change here is audited.
+          Exports hold metadata only, never arguments, results or error text.
+          <InfoHint
+            label="About SIEM exports"
+            title="Each event carries identifiers, outcome, timing, size and cost. Every change here is audited."
+          />
         </Typography>
         {content}
       </Box>

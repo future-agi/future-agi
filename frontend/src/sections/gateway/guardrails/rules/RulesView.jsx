@@ -14,6 +14,7 @@ import {
   GatewayEmptyState,
   GatewayFilterBar,
   GatewayGrid,
+  InfoHint,
 } from "../../components/frame";
 import { migrateColumnState } from "../../components/frame/column-state";
 import useCardLayout from "../../components/useCardLayout";
@@ -103,7 +104,9 @@ function useLastWeek() {
 // Said when any rule reads the model's answer: which answers those checks
 // read, and what a block does to a stream.
 const AFTER_LLM_NOTE =
-  "After LLM checks read the text of the model's answer, not the prompt, on chat, completions, Anthropic Messages, Gemini and Responses requests, streamed or not. Other APIs' output (transcriptions, OCR, Assistants, Realtime) is not read. A stream that an After LLM check in block mode reads is held until the check passes, so its answer starts once it is complete; a blocked stream carries none of the answer and ends with the guardrail's error. A background Responses request is refused when an After LLM check would block it, as its answer never reaches the gateway.";
+  "After LLM checks read the model's answer, not the prompt.";
+const AFTER_LLM_DETAIL =
+  "They read chat, completions, Anthropic Messages, Gemini and Responses requests, streamed or not; other APIs' output (transcriptions, OCR, Assistants, Realtime) is not read. A stream that an After LLM check in block mode reads is held until the check passes, so its answer starts once it is complete; a blocked stream carries none of the answer and ends with the guardrail's error. A background Responses request is refused when an After LLM check would block it, as its answer never reaches the gateway.";
 
 /**
  * The org's guardrail rules: a 7-day strip, one grid (sortable, resizable,
@@ -420,6 +423,10 @@ export default function RulesView({ gatewayId }) {
           {readsAnswer && (
             <Typography typography="s3" color="text.secondary">
               {AFTER_LLM_NOTE}
+              <InfoHint
+                label="About After LLM checks"
+                title={AFTER_LLM_DETAIL}
+              />
             </Typography>
           )}
           {!orgConfig.isLoading && (

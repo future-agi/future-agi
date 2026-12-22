@@ -299,9 +299,9 @@ export default function EmailAlertsCard() {
             sx={{ mb: 1.5 }}
             data-testid="gateway-email-alerts-no-worker"
           >
-            No Temporal worker is sending alert emails, so events do not send
-            emails. Send test still works. Check that Temporal and a worker for
-            the default queue are running.
+            No Temporal worker is sending alert emails, so events send none
+            (Send test still works). Start Temporal and a worker for the default
+            queue.
           </Alert>
         )}
         {isLoading && <ContentSkeleton rows={3} label="Loading email alerts" />}

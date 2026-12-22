@@ -72,8 +72,8 @@ const isDefiniteRefusal = (error) => {
 // A write whose outcome is not known, as readable text.
 function unknownOutcome(error, outcome) {
   if (bodyOf(error)?.code === "audit_unavailable")
-    return `The gateway ${outcome} the run, but the record of the change could not be saved. The run's state is read again below; check it before trying again.`;
-  return `It is not known whether the run was ${outcome}: the answer did not arrive. The run's state is read again below; check it before trying again.`;
+    return `The gateway ${outcome} the run, but the record of the change could not be saved. Check its state below before trying again.`;
+  return `It is not known whether the run was ${outcome}: no answer arrived. Check its state below before trying again.`;
 }
 
 // A failed read or a refused write as readable text: a refused role, a run

@@ -35,7 +35,7 @@ const RequestRoutesCard = () => {
         spacing={2}
       >
         <Box>
-          <Typography component="h3" typography="m3">
+          <Typography component="h3" typography="label_md">
             Requests before LLM checks read
           </Typography>
           <Typography typography="s2" color="text.secondary">

@@ -477,9 +477,9 @@ describe("the default endpoint of a new organization", () => {
 // instead of a bare (0).
 describe("a catalog connector's server on Org default", () => {
   const NOT_ON_ORG_DEFAULT =
-    "Connector tools are not served on the organization default. Keys reach a connector's tools through its own virtual server, which applies its approvals.";
+    "Connector tools aren't served on the organization default; keys reach them through each connector's own virtual server and its approvals.";
   const noOwnVirtualServer = (slug) =>
-    `This connector's own virtual server was deleted or no longer has it as a member, so its approvals no longer apply anywhere. If MCP > Virtual servers still lists ${slug}, add the connector back to it. If not, disconnect the connector and connect it again.`;
+    `This connector's own virtual server was deleted or no longer has it as a member, so its approvals no longer apply. If MCP > Virtual servers still lists ${slug}, add the connector back; otherwise disconnect and reconnect it.`;
   const NO_VIRTUAL_SERVERS =
     "Virtual servers are not available in this deployment, so no key can reach this connector's tools.";
   const NO_TOOLS =

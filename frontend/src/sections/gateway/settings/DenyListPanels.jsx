@@ -12,6 +12,8 @@ import Typography from "@mui/material/Typography";
 import { Icon } from "@iconify/react";
 
 import ConfirmDialog from "../components/ConfirmDialog";
+import { InfoHint } from "../components/frame";
+import { atFieldSx } from "../components/frame/fieldRow";
 import { gatewayAdminWhere } from "../constants/gatewayAdmin";
 import { useGatewayContext } from "../context/useGatewayContext";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
@@ -32,10 +34,26 @@ const DENY_RULES_PLACE = "in Gateway > Settings > Deny rules";
 const DESCRIPTIONS = {
   "tool_policy.deny":
     "Tools the gateway never lets through, by exact name (tool_policy.deny). The same list appears in Org config > Security.",
-  "managed_models.deny_models":
-    "Future AGI managed models the gateway refuses (managed_models.deny_models). An entry is a pattern: * matches any run of characters. Deny wins over allow, and denying a base model also denies its variants.",
-  "managed_models.deny_vendors":
-    "Vendors whose Future AGI managed models the gateway refuses (managed_models.deny_vendors). An entry is a pattern: * matches any run of characters. Deny wins over allow.",
+  "managed_models.deny_models": (
+    <>
+      Future AGI managed models the gateway refuses
+      (managed_models.deny_models).
+      <InfoHint
+        label="About model patterns"
+        title="An entry is a pattern: * matches any run of characters. Deny wins over allow, and denying a base model also denies its variants."
+      />
+    </>
+  ),
+  "managed_models.deny_vendors": (
+    <>
+      Vendors whose Future AGI managed models the gateway refuses
+      (managed_models.deny_vendors).
+      <InfoHint
+        label="About vendor patterns"
+        title="An entry is a pattern: * matches any run of characters. Deny wins over allow."
+      />
+    </>
+  ),
 };
 
 // What the tool policy is set to, shown for context only: the list is applied
@@ -174,24 +192,26 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
                     error={Boolean(editError)}
                     helperText={editError || " "}
                   />
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    onClick={saveEdit}
-                    disabled={save.isPending}
-                  >
-                    Save
-                  </Button>
-                  <Button
-                    size="small"
-                    color="inherit"
-                    onClick={() => {
-                      setEditing(null);
-                      setEditError(null);
-                    }}
-                  >
-                    Cancel
-                  </Button>
+                  <Box sx={{ ...atFieldSx, gap: 1 }}>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      onClick={saveEdit}
+                      disabled={save.isPending}
+                    >
+                      Save
+                    </Button>
+                    <Button
+                      size="small"
+                      color="inherit"
+                      onClick={() => {
+                        setEditing(null);
+                        setEditError(null);
+                      }}
+                    >
+                      Cancel
+                    </Button>
+                  </Box>
                 </Stack>
               ) : (
                 <Stack key={entry} direction="row" alignItems="center">
@@ -260,14 +280,15 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
               helperText={error || " "}
               sx={{ width: 280 }}
             />
-            <Button
-              variant="outlined"
-              onClick={add}
-              disabled={save.isPending}
-              sx={{ mt: 0.25 }}
-            >
-              Add
-            </Button>
+            <Box sx={atFieldSx}>
+              <Button
+                variant="outlined"
+                onClick={add}
+                disabled={save.isPending}
+              >
+                Add
+              </Button>
+            </Box>
           </Stack>
         ) : (
           <Typography typography="s1" color="text.secondary">

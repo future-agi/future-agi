@@ -450,7 +450,7 @@ const AddMCPServerDialog = ({
             helperText={
               ttlError
                 ? TTL_RULE
-                : "How often the gateway re-reads this server's tools, resources and prompts, besides when the server reports a change. Empty or 0 is 300 seconds."
+                : "How often the gateway re-reads this server's tools, resources and prompts. Empty or 0 is 300 seconds."
             }
           />
 

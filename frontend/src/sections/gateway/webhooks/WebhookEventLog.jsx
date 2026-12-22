@@ -699,7 +699,7 @@ const WebhookEventLog = ({
             description={
               alreadyDelivered
                 ? "It may no longer match the current filters."
-                : "This delivery is no longer in the loaded deliveries. It may be outside the current filters or newest-100 subset; its current status is unknown here."
+                : "This delivery is no longer in the loaded deliveries; it may be outside the filters or the newest 100."
             }
             actionLabel="Refresh deliveries"
             onAction={() => refetch?.()}

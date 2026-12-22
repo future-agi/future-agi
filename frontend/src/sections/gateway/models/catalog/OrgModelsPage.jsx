@@ -4,6 +4,7 @@ import {
   Alert,
   Box,
   Button,
+  IconButton,
   Link,
   MenuItem,
   Skeleton,
@@ -11,8 +12,10 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
+import { visuallyHidden } from "@mui/utils";
 import { useNavigate } from "react-router-dom";
 
+import Iconify from "src/components/iconify";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 
@@ -22,6 +25,7 @@ import {
   GatewayGrid,
   GatewayPageFrame,
   GatewayStatusChip,
+  InfoHint,
 } from "../../components/frame";
 import StackedRowCards from "../../components/StackedRowCards";
 import useCardLayout from "../../components/useCardLayout";
@@ -137,34 +141,45 @@ function StatusCell({ data }) {
 }
 StatusCell.propTypes = { data: PropTypes.object.isRequired };
 
+// The row itself opens the model's Overview; these jump straight to a tab.
+// Each is a link (so it opens in a new tab too) drawn as an icon button.
+const ROW_ACTIONS = [
+  ["try", "Try it", "solar:play-linear"],
+  ["api", "API", "solar:code-square-linear"],
+];
+
 function ActionCell({ data }) {
   return (
     <Box
       role="group"
       aria-label={`Open ${data.id}`}
       onKeyDown={(e) => e.stopPropagation()}
-      sx={{ display: "flex", alignItems: "center", gap: 1.5 }}
+      sx={{ display: "flex", alignItems: "center", gap: 0.5 }}
     >
-      {[
-        ["overview", "Overview"],
-        ["try", "Try it"],
-        ["api", "API"],
-      ].map(([tab, label]) => (
-        <Link
-          key={tab}
-          component={RouterLink}
-          href={modelPath(data.id, tab)}
-          state={{ gatewayModelOrigin: "your" }}
-          typography="s2"
-          underline="hover"
-        >
-          {label}
-        </Link>
+      {ROW_ACTIONS.map(([tab, label, icon]) => (
+        <Tooltip key={tab} title={label}>
+          <IconButton
+            size="small"
+            component={RouterLink}
+            href={modelPath(data.id, tab)}
+            state={{ gatewayModelOrigin: "your" }}
+            aria-label={label}
+            onClick={(e) => e.stopPropagation()}
+            sx={{ color: "text.secondary" }}
+          >
+            <Iconify icon={icon} width={16} />
+          </IconButton>
+        </Tooltip>
       ))}
     </Box>
   );
 }
 ActionCell.propTypes = { data: PropTypes.object.isRequired };
+
+function HiddenHeader({ displayName }) {
+  return <Box sx={visuallyHidden}>{displayName}</Box>;
+}
+HiddenHeader.propTypes = { displayName: PropTypes.string };
 
 const COLUMNS = [
   {
@@ -191,9 +206,15 @@ const COLUMNS = [
   },
   {
     colId: "actions",
-    headerName: "Open model",
-    minWidth: 180,
-    flex: 1,
+    // No visible header: the name stays for screen readers and the column
+    // chooser.
+    headerName: "Actions",
+    headerComponent: HiddenHeader,
+    suppressHeaderMenuButton: true,
+    width: 96,
+    minWidth: 96,
+    maxWidth: 96,
+    resizable: false,
     sortable: false,
     cellRenderer: ActionCell,
   },
@@ -485,9 +506,12 @@ export default function OrgModelsPage({ catalogOffered = false }) {
             </Box>
           )}
         <Typography typography="s2" color="text.secondary" component="p">
-          Model type, pricing and context limits are not reported by this
-          provider list. Configured does not verify that a request will succeed.
-          Not ready means the provider has not been synced to the gateway.
+          This provider list doesn&apos;t report model type, pricing or context
+          limits.
+          <InfoHint
+            label="About this list"
+            title="Configured does not verify that a request will succeed. Not ready means the provider has not been synced to the gateway."
+          />
         </Typography>
       </>
     );

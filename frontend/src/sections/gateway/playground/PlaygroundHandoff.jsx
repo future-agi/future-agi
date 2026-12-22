@@ -131,7 +131,6 @@ function PromptHandoff({ model, prompt, system }) {
           alignItems: "flex-start",
           gap: 1.5,
           width: "100%",
-          maxWidth: 720,
         }}
       >
         <Box role="status" aria-live="polite" sx={{ width: "100%" }}>
@@ -174,29 +173,27 @@ function PromptHandoff({ model, prompt, system }) {
               </Button>
             }
           >
-            The Prompts model list could not be checked. No draft creation was
-            requested. Your original messages are below. Trying again only
-            checks the model list.
+            Couldn&apos;t check the Prompts model list, so no draft was created.
+            Trying again only checks the list.
           </Alert>
         )}
         {state.phase === "unknown" && (
           <Alert severity="warning" sx={{ width: "100%" }}>
-            A draft may already exist. Copy your messages and inspect existing
-            Prompts before creating another. The console will not create it
-            again automatically.
+            A draft may already exist. Check existing Prompts before creating
+            another; this page won&apos;t retry on its own.
           </Alert>
         )}
         {state.phase === "refused" && (
           <Alert severity="error" sx={{ width: "100%" }}>
-            The server returned a refusal. Your messages are kept below; inspect
-            Prompts before trying to create another draft.
+            Prompts refused the draft. Your messages are below; check Prompts
+            before trying again.
           </Alert>
         )}
         {state.phase === "no-match" && (
           <>
             <Typography typography="s1">
-              Continue only if you want a draft with no model selected. Choose a
-              model and check its provider key in Prompts before running it.
+              This creates a draft with no model; pick one and check its
+              provider key in Prompts before running it.
             </Typography>
             <Button variant="outlined" onClick={() => create(null)}>
               Continue with model unselected

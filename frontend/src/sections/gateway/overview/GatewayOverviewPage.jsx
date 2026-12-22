@@ -35,6 +35,7 @@ import {
   GatewayEmptyState,
   GatewayGrid,
   GatewayPageFrame,
+  InfoHint,
   PageLink,
 } from "../components/frame";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
@@ -706,14 +707,12 @@ export default function GatewayOverviewPage() {
         )}
         {quickstartUrl ? (
           <Stack spacing={2} sx={{ minWidth: 0 }}>
-            <Typography
-              typography="s2"
-              color="text.secondary"
-              sx={{ maxWidth: "80ch" }}
-            >
-              Your gateway API key authenticates your application. A provider
-              key connects your provider account; requests through it are billed
-              by that provider. Do not put a provider key in these examples.
+            <Typography typography="s2" color="text.secondary">
+              Use your gateway API key here, never a provider key.
+              <InfoHint
+                label="About provider keys"
+                title="A provider key connects your provider account, and requests through it are billed by that provider."
+              />
             </Typography>
             <ToggleButtonGroup
               exclusive
@@ -778,8 +777,8 @@ export default function GatewayOverviewPage() {
                           ? "Configured models could not be confirmed yet. Try the Providers panel below again, or discover models with your gateway key."
                           : candidates.length
                             ? creditOnly
-                              ? "Choose a credit-eligible model to prepare a chat-shaped example on Future AGI credits. Selecting and copying do not send a request."
-                              : "Choose a configured model to prepare a chat-shaped example. Selecting and copying do not send a request."
+                              ? "Choose a credit-eligible model for a chat example on Future AGI credits. Copying sends nothing."
+                              : "Choose a configured model for a chat example. Copying sends nothing."
                             : managedOffered
                               ? "Credit-eligible models could not be listed. Browse models for API examples, or add and apply a provider."
                               : "No usable configured model is selected. Add and apply a provider, or browse models for API examples."}
@@ -793,16 +792,12 @@ export default function GatewayOverviewPage() {
               </>
             )}
             {recipe === "discover" && (
-              <Typography
-                typography="s2"
-                color="text.secondary"
-                sx={{ maxWidth: "80ch" }}
-              >
-                List models with your gateway API key. Copy an exact returned
-                model ID, not its display name. The models visible to your key
-                can differ from the catalog. An auto entry does not guarantee
-                eligible routing candidates. Copying this recipe does not send a
-                request.
+              <Typography typography="s2" color="text.secondary">
+                List the models your key can use, then copy an exact model ID.
+                <InfoHint
+                  label="About discovered models"
+                  title="Use the returned ID, not the display name. Your key may see different models than the catalog, and an auto entry does not guarantee a routing candidate. Copying does not send a request."
+                />
               </Typography>
             )}
             <GatewaySnippetKey

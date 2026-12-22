@@ -381,7 +381,9 @@ describe("the app-wide disconnect", () => {
       ),
     ).toBeVisible();
     expect(
-      within(confirm).getByText(/Future AGI removes the stored key\./),
+      within(confirm).getByText(
+        /Future AGI removes the stored key but doesn.t revoke it\./,
+      ),
     ).toBeVisible();
     expect(
       within(confirm).getByText(
@@ -389,7 +391,7 @@ describe("the app-wide disconnect", () => {
       ),
     ).toBeVisible();
     expect(confirm).toHaveTextContent(
-      "Future AGI removes the stored key. This does not revoke it at Slate Labs. To revoke it, use your Slate Labs account settings.",
+      "Future AGI removes the stored key but doesn't revoke it. Revoke it in your Slate Labs account settings.",
     );
     await user.click(
       within(confirm).getByRole("button", { name: "Disconnect for everyone" }),

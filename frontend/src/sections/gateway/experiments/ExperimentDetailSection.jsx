@@ -232,12 +232,7 @@ const ExperimentDetailSection = ({ experimentId, onBack }) => {
       <CustomTabs
         value={activeTab}
         onChange={(_, val) => setActiveTab(val)}
-        sx={{
-          boxShadow: "none",
-          mb: 3,
-          borderBottom: 1,
-          borderColor: "divider",
-        }}
+        sx={{ mb: 3 }}
       >
         {TAB_LABELS.map((label) => (
           <Tab key={label} label={label} />

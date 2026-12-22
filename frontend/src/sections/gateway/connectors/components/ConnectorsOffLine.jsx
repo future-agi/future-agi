@@ -32,8 +32,8 @@ export default function ConnectorsOffLine({
 
   const instruction = oauthReleased
     ? canManage
-      ? "You turn them on when you connect an app with a key, add a sign-in app, or save an app’s OAuth setup here. You do not need to sign in first."
-      : "An admin must turn connectors on. Connecting an app with a key, adding a sign-in app, or saving an app’s OAuth setup in the catalog turns them on."
+      ? "Connect an app with a key, add a sign-in app or save an app’s OAuth setup to turn them on. No sign-in needed first."
+      : "An admin must turn connectors on. Connecting a key app, adding a sign-in app or saving an app’s OAuth setup does it."
     : `${canManage ? "" : "An admin must turn connectors on. "}Connecting an app from the catalog turns them on.`;
 
   return (

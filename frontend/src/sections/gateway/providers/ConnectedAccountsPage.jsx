@@ -103,7 +103,7 @@ export default function ConnectedAccountsPage() {
       testId="gateway-connected-accounts-page"
     >
       <Stack spacing={2.5}>
-        <Box sx={{ borderBottom: 1, borderColor: "divider" }}>
+        <Box>
           <CustomTabs
             value={activeTab}
             onChange={handleTabChange}

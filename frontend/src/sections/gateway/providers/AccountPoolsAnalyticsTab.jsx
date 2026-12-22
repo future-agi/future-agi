@@ -24,6 +24,7 @@ import { RouterLink } from "src/routes/components";
 import Iconify from "src/components/iconify";
 import MetricStrip from "src/components/metric-strip";
 import { GatewayStatusChip } from "../components/frame";
+import { FIELD_ROW_KEEP, fieldRowSx } from "../components/frame/fieldRow";
 import GatewayEmptyState from "../components/GatewayEmptyState";
 import {
   ACCOUNT_POOL_ANALYTICS_RANGES,
@@ -525,13 +526,16 @@ export default function AccountPoolsAnalyticsTab({
         justifyContent="space-between"
         alignItems={{ xs: "stretch", md: "center" }}
         spacing={1.25}
+        sx={(theme) => ({ [theme.breakpoints.up("md")]: fieldRowSx })}
       >
         <Stack
+          className={FIELD_ROW_KEEP}
           direction="row"
           spacing={1}
           alignItems="center"
           flexWrap="wrap"
           useFlexGap
+          sx={fieldRowSx}
         >
           <SegmentedControl
             ariaLabel="Usage time range"
@@ -709,7 +713,7 @@ export default function AccountPoolsAnalyticsTab({
             </Box>
           ) : (
             <Box>
-              <Box sx={{ borderBottom: 1, borderColor: "divider" }}>
+              <Box>
                 <CustomTabs
                   value={subTab}
                   onChange={(_, next) => setSubTab(next)}

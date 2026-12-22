@@ -57,7 +57,7 @@ export default function RemovalHoldNotice({
         : absent
           ? "This setup is no longer listed. We couldn't confirm the removal or gateway update."
           : !removed
-            ? "We sent the removal but didn't get a reply. We don't know whether the setup was removed or whether agents still have access."
+            ? "We sent the removal but didn't get a reply, so the setup and agents' access may still be in place."
             : null;
   const unverifiedPush = !pending && !pushConfirmed;
   return (

@@ -195,9 +195,9 @@ const ManagedModelsCard = ({
               <GatewayStatusChip tone="healthy" label="Enabled" />
             </Stack>
             <Typography typography="s2" color="text.secondary">
-              Call eligible catalog models with one Future AGI key, without your
-              own provider keys. Requests are billed at the provider list price,
-              drawn from your organization&apos;s model usage balance (USD).
+              Call eligible catalog models with one Future AGI key, billed at
+              the provider list price and drawn from your organization&apos;s
+              model usage balance (USD).
             </Typography>
           </Box>
 
@@ -243,10 +243,9 @@ const ManagedModelsCard = ({
       </Box>
       {outOfCredit && (
         <Alert severity="warning">
-          Your model usage balance is empty. The gateway refuses requests to
-          gateway-billed models (HTTP 402) until funds are added; contact your
-          Future AGI account team to top up. Requests through your own provider
-          keys are not affected.
+          Your model usage balance is empty, so the gateway refuses requests to
+          gateway-billed models (HTTP 402). Contact your Future AGI account team
+          to top up; your own provider keys still work.
         </Alert>
       )}
     </Stack>

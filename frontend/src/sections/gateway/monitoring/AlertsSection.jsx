@@ -733,7 +733,7 @@ export default function AlertsSection({ tab = "rules" }) {
         )
       }
     >
-      <Box sx={{ borderBottom: 1, borderColor: "divider" }}>
+      <Box>
         <CustomTabs value={active} onChange={onTab} aria-label="Alerts views">
           {TABS.map((t) => (
             <Tab

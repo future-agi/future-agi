@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Alert, Box, Button, Skeleton, Stack, Typography } from "@mui/material";
+import { InfoHint } from "../../components/frame";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import Section from "src/components/section";
 import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
@@ -222,7 +223,7 @@ function ScopedEditor({
           ? draftOpen
             ? policy.error.message
             : "The server did not reply. Try again."
-          : "Couldn't load the admission policy for this organization. Check the organization you have selected, then try again."}
+          : "Couldn't load the admission policy. Check the selected organization and try again."}
     </Alert>
   );
   // One notice, beside the action blocked: Activate in an open draft, else
@@ -339,9 +340,8 @@ function ScopedEditor({
           )}
           {blocked && canEdit && (
             <Alert severity="warning">
-              Save or discard your changes to budgets or routing before
-              activating admission caps. No unsaved settings are included in
-              this activation.
+              Save or discard budget or routing changes before activating
+              admission caps; activation doesn&apos;t include unsaved settings.
             </Alert>
           )}
           {canEdit && !draft && !actionInTile && (
@@ -362,10 +362,11 @@ function ScopedEditor({
           {canEdit && configured && (
             <Typography variant="body2" color="text.secondary">
               Turning off daily caps also removes the base per-run ceiling for
-              new runs. Existing runs keep their stored limits, and other
-              limits, including routing rollout ceilings, still apply. Spend and
-              first-activation records are not reset. The change uses the
-              displayed revision; a stale revision is refused.
+              new runs.
+              <InfoHint
+                label="About turning off daily caps"
+                title="Existing runs keep their stored limits, and other limits, including routing rollout ceilings, still apply. Spend and first-activation records are not reset. The change uses the displayed revision; a stale revision is refused."
+              />
             </Typography>
           )}
         </>
@@ -426,8 +427,7 @@ export default function AdmissionCapEditor({ panelRef, headingRef, ...props }) {
           Admission cap activation
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          Review admission caps for this organization. If this gateway may not
-          enforce budgets, a note at the top of this tab says so.
+          Review this organization&apos;s admission caps.
         </Typography>
         {currentOrganizationId ? (
           <ScopedEditor

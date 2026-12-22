@@ -246,9 +246,8 @@ const BudgetsConfigTab = ({
         component="p"
         sx={{ mb: 1.5 }}
       >
-        Set spend budgets for the organization, teams, users, API keys and tags.
-        Requests over a budget are blocked or flagged. Daily admission caps are
-        separate: they are in the Admission cap activation panel below.
+        Spend budgets for the organization, teams, users, API keys and tags;
+        requests over a budget are blocked or flagged.
       </Typography>
 
       <FormControlLabel
@@ -372,9 +371,10 @@ const BudgetsConfigTab = ({
                         ? `Alerts at ${alertNumber}% of the limit, not ${percentFromFraction(alertNumber)}%.`
                         : `Percent of the limit: 80 means 80%, 0.8 means 0.8%. Empty = ${DEFAULT_ALERT_PERCENT}%.`
                   }
+                  // Width on the box, so the helper runs its full length.
                   sx={{
-                    width: 250,
                     maxWidth: "100%",
+                    "& .MuiInputBase-root": { width: 250, maxWidth: "100%" },
                     [`@media ${CARD_QUERY}`]: {
                       "& .MuiOutlinedInput-root": { minHeight: 44 },
                     },

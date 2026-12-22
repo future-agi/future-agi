@@ -18,6 +18,7 @@ import {
   Button,
 } from "@mui/material";
 import { Icon } from "@iconify/react";
+import { fieldRowSx } from "../components/frame/fieldRow";
 import { EnterpriseMark } from "src/components/capability-gate";
 import {
   CONTACT_URL,
@@ -160,7 +161,8 @@ const AuditConfigTab = ({ audit, onChange }) => {
             label="Minimum severity"
             value={config.min_severity || config.minSeverity || "info"}
             onChange={(e) => update("min_severity", e.target.value)}
-            sx={{ width: 200 }}
+            // Width on the box, so the helper runs its full length.
+            sx={{ "& .MuiInputBase-root": { width: 200 } }}
             helperText="Only log events at or above this severity"
           >
             {SEVERITIES.map((s) => (
@@ -173,7 +175,7 @@ const AuditConfigTab = ({ audit, onChange }) => {
           {/* ===== CATEGORIES ===== */}
           <FormControl component="fieldset" variant="standard">
             <FormLabel component="legend">
-              <Typography variant="m3" color="text.primary">
+              <Typography variant="label_md" color="text.primary">
                 Event categories
               </Typography>
             </FormLabel>
@@ -236,6 +238,7 @@ const AuditConfigTab = ({ audit, onChange }) => {
                     spacing={1.5}
                     alignItems="center"
                     flexWrap="wrap"
+                    sx={fieldRowSx}
                   >
                     <TextField
                       select
@@ -293,8 +296,8 @@ const AuditConfigTab = ({ audit, onChange }) => {
                   {sink.type === "webhook" && (
                     <Box sx={{ pl: 2 }}>
                       <Typography
-                        variant="s3"
-                        color="text.secondary"
+                        variant="label_md"
+                        color="text.primary"
                         sx={{ mb: 0.5, display: "block" }}
                       >
                         Headers
@@ -315,7 +318,12 @@ const AuditConfigTab = ({ audit, onChange }) => {
                           />
                         </Stack>
                       ))}
-                      <Stack direction="row" spacing={1} sx={{ mt: 0.5 }}>
+                      <Stack
+                        direction="row"
+                        spacing={1}
+                        alignItems="center"
+                        sx={{ ...fieldRowSx, mt: 0.5 }}
+                      >
                         <TextField
                           size="small"
                           label="Header name"
@@ -340,7 +348,6 @@ const AuditConfigTab = ({ audit, onChange }) => {
                           size="small"
                           variant="outlined"
                           onClick={() => handleAddHeader(idx)}
-                          sx={{ alignSelf: "flex-end" }}
                         >
                           Add
                         </Button>

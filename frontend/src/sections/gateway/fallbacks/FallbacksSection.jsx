@@ -33,7 +33,17 @@ import { LoadingButton } from "@mui/lab";
 import SvgColor from "src/components/svg-color";
 import { visuallyHidden } from "@mui/utils";
 import { paths } from "src/routes/paths";
-import { GatewayEmptyState, GatewayPageFrame } from "../components/frame";
+import {
+  GatewayEmptyState,
+  GatewayPageFrame,
+  InfoHint,
+} from "../components/frame";
+import {
+  FIELD_LABEL_OFFSET,
+  FIELD_ROW_KEEP,
+  atFieldSx,
+  fieldRowSx,
+} from "../components/frame/fieldRow";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useFallbackRemoval } from "./hooks/useFallbackRemoval";
@@ -237,7 +247,7 @@ const StatusCodeChips = ({ codes, onChange, defaults }) => {
           </Typography>
         )}
       </Stack>
-      <Stack direction="row" spacing={1} alignItems="center">
+      <Stack direction="row" spacing={1} alignItems="center" sx={fieldRowSx}>
         <TextField
           size="small"
           label="Status code"
@@ -330,15 +340,17 @@ const FallbackChainEditor = ({
           spacing={1}
           flexWrap="wrap"
           useFlexGap
+          sx={fieldRowSx}
         >
           {/* Each step stays on one line; a narrow screen breaks the chain
               only between steps, never inside one. */}
           <Stack
+            className={FIELD_ROW_KEEP}
             direction="row"
             alignItems="center"
             spacing={1}
             flexWrap="nowrap"
-            sx={{ minWidth: 0 }}
+            sx={{ minWidth: 0, ...fieldRowSx }}
           >
             <Chip label="Primary" size="small" variant="outlined" />
             <TextField
@@ -372,11 +384,12 @@ const FallbackChainEditor = ({
             <Stack
               key={i}
               data-testid="fallback-step"
+              className={FIELD_ROW_KEEP}
               direction="row"
               alignItems="center"
               spacing={1}
               flexWrap="nowrap"
-              sx={{ minWidth: 0, maxWidth: "100%" }}
+              sx={{ minWidth: 0, maxWidth: "100%", ...fieldRowSx }}
             >
               <Glyph
                 name="arrow"
@@ -573,7 +586,7 @@ const ModelTimeoutsEditor = ({ timeouts, onChange, models }) => {
           No model-specific timeouts. Gateway defaults apply.
         </Typography>
       )}
-      <Stack direction="row" spacing={1} alignItems="center">
+      <Stack direction="row" spacing={1} alignItems="center" sx={fieldRowSx}>
         <TextField
           select
           size="small"
@@ -873,7 +886,7 @@ const FallbacksSection = () => {
       <GatewayEmptyState
         icon="fallbacks"
         title="No models to fall back to yet"
-        description="Fallback chains send a request to a backup model when the primary one fails. Add a provider with at least one model first."
+        description="Fallback chains retry a failed request on a backup model. Add a provider with a model first."
         actionLabel="Open Providers"
         onAction={() => navigate(paths.dashboard.gateway.providers)}
       />,
@@ -990,9 +1003,11 @@ const FallbacksSection = () => {
         >
           <Stack spacing={2}>
             <Typography typography="s2" color="text.secondary">
-              Until you turn this switch on or off, chains run whenever one
-              exists. A request moves down its chain on the Provider failover
-              status codes (429, 500, 502, 503 and 504 when none are set).
+              Until you set this switch, chains run whenever one exists.
+              <InfoHint
+                label="About fallback triggers"
+                title="A request moves down its chain on the Provider failover status codes (429, 500, 502, 503 and 504 when none are set)."
+              />
             </Typography>
 
             {/* Chains */}
@@ -1109,28 +1124,35 @@ const FallbacksSection = () => {
                 />
               </Grid>
               <Grid item xs={12} sm={4}>
-                <FormControlLabel
-                  control={
-                    <GatewayAdminOnly allowed={canEdit}>
-                      <Switch
-                        size="small"
-                        disabled={!canEdit}
-                        checked={failoverOnTimeout(draft)}
-                        inputProps={{ "aria-label": "Failover on timeout" }}
-                        onChange={(e) =>
-                          updateNested(
-                            "failover",
-                            "on_timeout",
-                            e.target.checked,
-                          )
-                        }
-                      />
-                    </GatewayAdminOnly>
-                  }
-                  label={
-                    <Typography typography="s1">Failover on timeout</Typography>
-                  }
-                />
+                {/* Level with the fields' boxes, not their labels. */}
+                <Box
+                  sx={{ ...atFieldSx, mt: { xs: 0, sm: FIELD_LABEL_OFFSET } }}
+                >
+                  <FormControlLabel
+                    control={
+                      <GatewayAdminOnly allowed={canEdit}>
+                        <Switch
+                          size="small"
+                          disabled={!canEdit}
+                          checked={failoverOnTimeout(draft)}
+                          inputProps={{ "aria-label": "Failover on timeout" }}
+                          onChange={(e) =>
+                            updateNested(
+                              "failover",
+                              "on_timeout",
+                              e.target.checked,
+                            )
+                          }
+                        />
+                      </GatewayAdminOnly>
+                    }
+                    label={
+                      <Typography typography="s1">
+                        Failover on timeout
+                      </Typography>
+                    }
+                  />
+                </Box>
               </Grid>
             </Grid>
 

@@ -22,6 +22,7 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 
 import { GATEWAY_MONO } from "../../utils/fonts";
+import { InfoHint } from "../../components/frame";
 import { isPlaceholderGatewayUrl } from "../../mcp/connect/clientInstalls";
 import {
   buildMcpEndpointUrl,
@@ -446,8 +447,8 @@ export default function UniversalMcpModal({
               severity="info"
               data-testid="universal-mcp-placeholder-notice"
             >
-              The gateway URL is not configured yet. Set a reachable gateway
-              address before copying this endpoint or client snippet.
+              The gateway URL isn&apos;t set. Add a reachable gateway address
+              before copying this endpoint or snippet.
             </Alert>
           )}
 
@@ -544,11 +545,12 @@ export default function UniversalMcpModal({
                 This /mcp endpoint currently exposes 0 tools for this key.
               </Typography>
               <Typography typography="s3" color="text.secondary" sx={{ mb: 1 }}>
-                Catalog connectors are not served on the default /mcp
-                compatibility view unless the key is bound to a virtual server
-                or an organization default virtual server is set. To keep key
-                access explicit, pick a named /mcp/v/&lt;slug&gt; endpoint below
-                or create a virtual server.
+                Pick a named /mcp/v/&lt;slug&gt; endpoint below or create a
+                virtual server.
+                <InfoHint
+                  label="Why /mcp shows 0 tools"
+                  title="Catalog connectors are not served on the default /mcp compatibility view unless the key is bound to a virtual server or an organization default virtual server is set."
+                />
               </Typography>
               <Box
                 sx={{

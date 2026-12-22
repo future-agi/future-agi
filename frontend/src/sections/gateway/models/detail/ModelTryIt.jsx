@@ -33,6 +33,7 @@ import {
   testsUnavailable,
 } from "../../components/gateway-test-request";
 import { GATEWAY_MONO } from "../../utils/fonts";
+import { FIELD_ROW_KEEP, fieldRowSx } from "../../components/frame/fieldRow";
 import {
   buildModelQuickstartSnippets,
   ProviderLogoBadge,
@@ -703,7 +704,13 @@ function ViewApiModal({
             mb: 1.5,
           }}
         >
-          <CustomTabs value={lang} onChange={(_, v) => setLang(v)}>
+          {/* The row's own line runs under the Copy button too, so the
+              tabs drop the theme's rail instead of doubling it. */}
+          <CustomTabs
+            value={lang}
+            onChange={(_, v) => setLang(v)}
+            sx={{ boxShadow: "none" }}
+          >
             <Tab value="curl" label="cURL" />
             <Tab value="python" label="Python" />
             <Tab value="typescript" label="TypeScript" />
@@ -851,6 +858,7 @@ export default function ModelTryIt({
   const compareModel =
     compareOptions.find((m) => m.id === current.compareModelId) ||
     compareOptions[0];
+  const showCompareSelect = Boolean(current.compareEnabled && compareModel);
 
   const primaryRun = current.runs?.[row.id] || null;
   const compareRun = compareModel
@@ -1001,14 +1009,19 @@ export default function ModelTryIt({
           justifyContent: "space-between",
           flexWrap: "wrap",
           gap: 1.5,
+          // With the labelled Compare with select shown, the switches and
+          // buttons line up with its box.
+          ...(showCompareSelect && fieldRowSx),
         }}
       >
         <Box
+          className={FIELD_ROW_KEEP}
           sx={{
             display: "flex",
             alignItems: "center",
             gap: 1.5,
             flexWrap: "wrap",
+            ...(showCompareSelect && fieldRowSx),
           }}
         >
           <FormControlLabel
@@ -1026,7 +1039,7 @@ export default function ModelTryIt({
             }
             label={<Typography typography="s2">Compare model</Typography>}
           />
-          {current.compareEnabled && compareModel && (
+          {showCompareSelect && (
             <TextField
               select
               size="small"

@@ -119,9 +119,7 @@ describe("Admission cap panel copy", () => {
   it("says in plain words what the panel shows, pointing only to a note that exists", () => {
     render(<AdmissionCapEditor />, { theme });
     expect(
-      screen.getByText(
-        "Review admission caps for this organization. If this gateway may not enforce budgets, a note at the top of this tab says so.",
-      ),
+      screen.getByText("Review this organization's admission caps."),
     ).toBeInTheDocument();
     expect(
       screen.queryByText(
@@ -130,17 +128,30 @@ describe("Admission cap panel copy", () => {
     ).toBeNull();
   });
 
-  it("says the policy's notes in plain sentences, with no status codes or error slugs", () => {
+  it("says the policy's notes in plain sentences, with no status codes or error slugs", async () => {
     render(<AdmissionPolicySummary config={ACTIVE} />, { theme });
     const summary = screen.getByTestId("admission-policy-current");
     expect(summary.textContent).not.toMatch(CODES);
     expect(within(summary).queryAllByTestId("admission-code")).toHaveLength(0);
     expect(summary).toHaveTextContent("count synchronous model spend");
-    expect(summary).toHaveTextContent(
+    await userEvent.hover(
+      within(summary).getByRole("button", { name: "About daily caps" }),
+    );
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "key-to-agent links saved on the server, not an agent name the caller sends",
     );
-    expect(summary).toHaveTextContent(
-      "Existing runs keep their stored limit; lowering a ceiling can limit them further.",
+    await userEvent.unhover(
+      within(summary).getByRole("button", { name: "About daily caps" }),
+    );
+    await userEvent.hover(
+      within(summary).getByRole("button", {
+        name: "About the per-run ceiling",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("tooltip")).toHaveTextContent(
+        "Existing runs keep their stored limit; lowering a ceiling can limit them further.",
+      ),
     );
   });
 

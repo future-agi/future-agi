@@ -976,7 +976,7 @@ it("G-207 treats discovery failure as an address and trust check rather than a d
   await user.click(await reviewAction());
   expect(
     await screen.findByText(
-      "We couldn't find the sign-in settings. Check the server address and try again. If someone else manages this deployment, ask them to check certificate trust.",
+      "We couldn't find the sign-in settings. Check the server address, or ask whoever runs this deployment to check certificate trust.",
     ),
   ).toHaveFocus();
   expect(

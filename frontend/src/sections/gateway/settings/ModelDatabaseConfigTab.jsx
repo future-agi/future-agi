@@ -17,6 +17,7 @@ import {
 } from "@mui/material";
 import { Icon } from "@iconify/react";
 import { useAvailableModels } from "../hooks/useAvailableModels";
+import { FIELD_ROW_KEEP, fieldRowSx } from "../components/frame/fieldRow";
 
 // What each override does on the gateway (modeldb/orgdb, the cost and
 // validation plugins, auto, /v1/models, /v1/capabilities, /v1/count_tokens).
@@ -152,8 +153,9 @@ const ModelDatabaseConfigTab = ({
 
       {/* Add model */}
       <Box sx={{ mb: 3 }}>
-        <Stack direction="row" spacing={1} alignItems="flex-end">
+        <Stack direction="row" spacing={1} alignItems="center" sx={fieldRowSx}>
           <Autocomplete
+            className={FIELD_ROW_KEEP}
             freeSolo
             options={availableModels.filter((m) => !overrides[m])}
             inputValue={newModelId}

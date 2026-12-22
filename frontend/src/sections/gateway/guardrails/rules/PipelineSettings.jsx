@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import FormHelperText from "@mui/material/FormHelperText";
 import Link from "@mui/material/Link";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
@@ -10,6 +11,7 @@ import { paths } from "src/routes/paths";
 import { RouterLink } from "src/routes/components";
 
 import GatewayAdminOnly from "../../components/GatewayAdminOnly";
+import { fieldRowSx } from "../../components/frame/fieldRow";
 import { nodePipelineSentence } from "../../utils/guardrailPipeline";
 import RequestRoutesCard from "../RequestRoutesCard";
 
@@ -79,7 +81,7 @@ function NodePipelineRow({ node, stored }) {
           gap: 1,
         }}
       >
-        <Typography typography="s2" color="text.primary">
+        <Typography typography="label_md" color="text.primary">
           Mode and fail open
         </Typography>
         <Typography typography="s2" color="text.secondary">
@@ -173,6 +175,7 @@ export default function PipelineSettings({
   const valid =
     isEmpty || (Number.isInteger(parsed) && parsed >= 100 && parsed <= 60000);
   const changed = valid && parsed !== currentStored;
+  const helperId = useId();
 
   return (
     <Box component="section" aria-label="Pipeline" sx={SECTION_SX}>
@@ -184,59 +187,68 @@ export default function PipelineSettings({
           Applies to every check above.
         </Typography>
       </Box>
-      <Box
-        sx={{
-          display: "flex",
-          alignItems: "flex-start",
-          gap: 1,
-          flexWrap: "wrap",
-        }}
-      >
-        <TextField
-          size="small"
-          type="number"
-          label="Check timeout (ms)"
-          placeholder={`${DEFAULT_TIMEOUT_MS} (gateway default)`}
-          value={timeout}
-          onChange={(event) => {
-            const next = event.target.value;
-            setTimeoutValue(next);
-            if (!onTimeoutChange) return;
-            if (next.trim() === "") {
-              onTimeoutChange(null);
-              return;
-            }
-            // In a draft (the org-config editor) a valid value goes straight
-            // into the draft; the editor's own Save stores it.
-            const n = Number(next);
-            if (Number.isInteger(n) && n >= 100 && n <= 60000) {
-              onTimeoutChange(n);
-            }
+      {/* The helper sits under the whole row, so it runs its full length
+          rather than wrapping at the field's width. */}
+      <Box>
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 1,
+            flexWrap: "wrap",
+            ...fieldRowSx,
           }}
-          error={!valid}
-          disabled={!canEdit}
-          helperText={
-            valid
-              ? isEmpty
-                ? `Using gateway default (${DEFAULT_TIMEOUT_MS} ms). Clear to restore default.`
-                : "A check that runs longer than this times out. Clear to use gateway default."
-              : "Between 100 and 60000 ms, or leave empty for gateway default."
-          }
-          inputProps={{ min: 100, max: 60000, step: 100 }}
-          sx={{ width: { xs: "100%", sm: 240 } }}
-        />
-        {onSaveTimeout && (
-          <GatewayAdminOnly allowed={canEdit}>
-            <Button
-              variant="outlined"
-              disabled={!changed || busy || !canEdit}
-              onClick={() => onSaveTimeout(parsed)}
-              sx={{ mt: 0.5 }}
-            >
-              Save timeout
-            </Button>
-          </GatewayAdminOnly>
-        )}
+        >
+          <TextField
+            size="small"
+            type="number"
+            label="Check timeout (ms)"
+            placeholder={`${DEFAULT_TIMEOUT_MS} (gateway default)`}
+            value={timeout}
+            onChange={(event) => {
+              const next = event.target.value;
+              setTimeoutValue(next);
+              if (!onTimeoutChange) return;
+              if (next.trim() === "") {
+                onTimeoutChange(null);
+                return;
+              }
+              // In a draft (the org-config editor) a valid value goes straight
+              // into the draft; the editor's own Save stores it.
+              const n = Number(next);
+              if (Number.isInteger(n) && n >= 100 && n <= 60000) {
+                onTimeoutChange(n);
+              }
+            }}
+            error={!valid}
+            disabled={!canEdit}
+            inputProps={{
+              min: 100,
+              max: 60000,
+              step: 100,
+              "aria-describedby": helperId,
+            }}
+            sx={{ width: { xs: "100%", sm: 240 } }}
+          />
+          {onSaveTimeout && (
+            <GatewayAdminOnly allowed={canEdit}>
+              <Button
+                variant="outlined"
+                disabled={!changed || busy || !canEdit}
+                onClick={() => onSaveTimeout(parsed)}
+              >
+                Save timeout
+              </Button>
+            </GatewayAdminOnly>
+          )}
+        </Box>
+        <FormHelperText id={helperId} error={!valid}>
+          {valid
+            ? isEmpty
+              ? `Using gateway default (${DEFAULT_TIMEOUT_MS} ms). Clear to restore default.`
+              : "A check that runs longer than this times out. Clear to use gateway default."
+            : "Between 100 and 60000 ms, or leave empty for gateway default."}
+        </FormHelperText>
       </Box>
       <NodePipelineRow
         node={nodePipeline}

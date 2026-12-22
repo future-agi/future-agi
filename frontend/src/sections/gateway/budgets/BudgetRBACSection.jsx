@@ -39,6 +39,7 @@ import {
   GatewayGrid,
   GatewayPageFrame,
   GatewayStatusChip,
+  InfoHint,
 } from "../components/frame";
 import ConfirmDialog from "../components/ConfirmDialog";
 import EventTime from "../components/EventTime";
@@ -923,19 +924,21 @@ export default function BudgetRBACSection() {
         )}
 
         {(hasOrgLevel || hasOtherLevel) && (
-          <Stack spacing={0.75} sx={{ maxWidth: "72ch", mt: 1.5 }}>
+          <Stack spacing={0.75} sx={{ mt: 1.5 }}>
             {hasOrgLevel && (
               <Typography typography="s2" color="text.secondary">
                 Organization spend for each budget&apos;s period, from the
-                request logs. The gateway checks each limit against its own
-                count of this spend, which can be lower than the bar after a
-                gateway restart or a change of the budget&apos;s period.
+                request logs.
+                <InfoHint
+                  label="About budget spend"
+                  title="The gateway checks each limit against its own count of this spend, which can be lower than the bar after a gateway restart or a change of the budget's period."
+                />
               </Typography>
             )}
             {hasOtherLevel && (
               <Typography typography="s2" color="text.secondary">
-                Spend for a team, user, key or tag level is counted by the
-                gateway; this page shows organization spend only.
+                Team, user, key and tag spend is counted by the gateway; this
+                page shows organization spend only.
               </Typography>
             )}
           </Stack>

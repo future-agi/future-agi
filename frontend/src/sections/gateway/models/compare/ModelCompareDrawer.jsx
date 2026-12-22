@@ -20,6 +20,7 @@ import {
 import SideDrawer from "src/components/side-drawer";
 import Iconify from "src/components/iconify";
 import { RouterLink } from "src/routes/components";
+import { InfoHint } from "../../components/frame";
 import { catalogBrowseState } from "../catalog/queryState";
 import { copyText } from "../copyText";
 import { modelPath } from "../modelLinks";
@@ -95,9 +96,12 @@ export default function ModelCompareDrawer({ data }) {
           </IconButton>
         </Stack>
         <Typography typography="s2" color="text.secondary">
-          Catalog facts, side by side. Prices are provider list prices in USD
-          (not proof of a configured route). With your own key, your provider
-          bills you directly. No test requests are sent.
+          Catalog facts side by side, at provider list prices in USD; no test
+          requests are sent.
+          <InfoHint
+            label="About these prices"
+            title="List prices are not proof of a configured route. With your own key, your provider bills you directly."
+          />
         </Typography>
         {staleNotes.length > 0 ? (
           <Alert

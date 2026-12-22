@@ -860,7 +860,7 @@ export default function McpAnalyticsDashboard({
                 overflow: "hidden",
               }}
             >
-              <Box sx={{ borderBottom: 1, borderColor: "divider", px: 1.5 }}>
+              <Box sx={{ px: 1.5 }}>
                 <CustomTabs
                   value={subTab}
                   onChange={(_, next) => setSubTab(next)}

@@ -33,6 +33,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import { LogoMark } from "../components/frame";
+import { FIELD_LABEL_OFFSET, atFieldSx } from "../components/frame/fieldRow";
 import { providerBrandFor, providerBrandSrc } from "./providerBrands";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
@@ -1788,9 +1789,8 @@ const AddProviderDialog = ({
 
             {!PROVIDER_MODEL_DISCOVERY_ENABLED && (
               <Alert severity="info" sx={{ mb: 1 }}>
-                Provider model discovery is disabled. Add the model IDs you want
-                to use. Adding an ID does not verify access. Saving and rotating
-                credentials remain available.
+                Provider model discovery is disabled, so add model IDs yourself.
+                Adding an ID does not verify access.
               </Alert>
             )}
             {savedModelsFailed && (
@@ -1807,15 +1807,18 @@ const AddProviderDialog = ({
                   </Button>
                 }
               >
-                Saved models could not be loaded. Saving is blocked to avoid
-                replacing existing routes with an incomplete list. Trying again
-                reads saved IDs only; it does not call the provider.
+                Saved models could not be loaded, so saving is blocked to avoid
+                replacing routes with a partial list. Trying again doesn&apos;t
+                call the provider.
               </Alert>
             )}
             <Stack
               direction={{ xs: "column", sm: "row" }}
               spacing={1}
               alignItems="flex-start"
+              // Flex gap, not child margins, so the button keeps atFieldSx's
+              // margin.
+              useFlexGap
             >
               <Autocomplete
                 multiple
@@ -1906,14 +1909,18 @@ const AddProviderDialog = ({
                 )}
               />
               {!PROVIDER_MODEL_DISCOVERY_ENABLED && (
-                <Button
-                  variant="outlined"
-                  sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
-                  disabled={!modelInput.trim()}
-                  onClick={() => addManualModels(modelInput)}
+                <Box
+                  sx={{ ...atFieldSx, mt: { xs: 0, sm: FIELD_LABEL_OFFSET } }}
                 >
-                  Add model
-                </Button>
+                  <Button
+                    variant="outlined"
+                    sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
+                    disabled={!modelInput.trim()}
+                    onClick={() => addManualModels(modelInput)}
+                  >
+                    Add model
+                  </Button>
+                </Box>
               )}
             </Stack>
             {!PROVIDER_MODEL_DISCOVERY_ENABLED && (

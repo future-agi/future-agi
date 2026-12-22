@@ -181,8 +181,8 @@ export default function CheckForm({
               Externally managed configuration (read-only)
             </Typography>
             <Typography typography="s3" color="text.secondary">
-              Custom, webhook, and expression check settings are managed in org
-              config settings. You can still toggle or change the action here.
+              These settings are managed in org config; you can still toggle the
+              check or change its action here.
             </Typography>
             {check?.config && Object.keys(check.config).length > 0 && (
               <Box

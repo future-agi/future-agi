@@ -50,7 +50,7 @@ const UNKNOWN =
 const NO_REDIRECT =
   "We don't have a redirect URI to show. Check again before creating the OAuth app.";
 const DISCOVERY_FAILED =
-  "We couldn't find the sign-in settings. Check the server address and try again. If someone else manages this deployment, ask them to check certificate trust.";
+  "We couldn't find the sign-in settings. Check the server address, or ask whoever runs this deployment to check certificate trust.";
 const HOST_MISSING =
   "The vendor didn't report a registration address. Check again or use your organization's own OAuth app.";
 const HOST_CHANGED =
@@ -143,9 +143,8 @@ function RedirectField({ uri, vendor }) {
       />
       {loopback(uri) && (
         <Typography typography="s2" color="text.secondary">
-          This address points to the machine running your browser. Use it only
-          for local testing; ask whoever runs this deployment for the correct
-          address if you are not testing locally.
+          This address only works on your own machine. Outside local testing,
+          ask whoever runs this deployment for the right one.
         </Typography>
       )}
       <Button

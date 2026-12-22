@@ -131,7 +131,7 @@ export default function PoliciesTab({ gatewayId }) {
           variant="first-run"
           icon="solar:shield-check-linear"
           title="No policies yet"
-          description="Create a policy to monitor or enforce guardrails for chosen API keys. Org-wide checks are set on the Rules tab."
+          description="Apply guardrails to chosen API keys. Org-wide checks are set on the Rules tab."
           action={
             <Button
               variant="contained"

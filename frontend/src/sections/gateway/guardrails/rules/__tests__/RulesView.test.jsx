@@ -619,9 +619,17 @@ describe("Guardrails rules", () => {
     // The stage the gateway runs it at, not the "pre" stored with the rule.
     expect(within(leak).getByText("After LLM")).toBeInTheDocument();
     expect(screen.queryByText(/not enforced/i)).toBeNull();
-    const note = screen.getByText(/After LLM checks read/).textContent;
+    expect(
+      screen.getByText(
+        /After LLM checks read the model's answer, not the prompt/,
+      ),
+    ).toBeInTheDocument();
+    await user.hover(
+      screen.getByRole("button", { name: "About After LLM checks" }),
+    );
+    const note = (await screen.findByRole("tooltip")).textContent;
     expect(note).toMatch(
-      /on chat, completions, Anthropic Messages, Gemini and Responses requests, streamed or not/,
+      /chat, completions, Anthropic Messages, Gemini and Responses requests, streamed or not/,
     );
     expect(note).toMatch(
       /A stream that an After LLM check in block mode reads is held until the check passes, so its answer starts once it is complete/,
@@ -635,13 +643,16 @@ describe("Guardrails rules", () => {
     );
     expect(screen.queryByText(/withhold/)).toBeNull();
 
+    await user.unhover(
+      screen.getByRole("button", { name: "About After LLM checks" }),
+    );
     await user.click(within(leak).getByText("Data leakage prevention"));
     const drawer = await screen.findByRole("dialog", {
       name: "Data leakage prevention",
     });
     expect(
       within(drawer).getByText(
-        "Reads the model's answer. A block refuses it with a 403. A streamed answer is held until a blocking check passes; a blocked stream carries none of the answer and ends with the guardrail's error.",
+        "Reads the model's answer. A block refuses it with a 403; streamed answers are held until blocking checks pass.",
       ),
     ).toBeInTheDocument();
     expect(

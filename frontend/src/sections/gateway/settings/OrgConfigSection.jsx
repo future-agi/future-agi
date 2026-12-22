@@ -441,7 +441,7 @@ export default function OrgConfigSection() {
       <SettingsPanel
         flat
         title="Sections"
-        description="What each section holds, and where this gateway does not apply it. Select a section to open it in the editor; MCP opens its own page."
+        description="What each section holds and where this gateway doesn't apply it; MCP opens its own page."
       >
         {rows.length && stacked ? (
           <StackedRowCards

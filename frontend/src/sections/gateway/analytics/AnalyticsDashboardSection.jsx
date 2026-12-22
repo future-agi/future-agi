@@ -310,7 +310,7 @@ export default function AnalyticsDashboardSection({
           }
         />
       )}
-      <Box sx={{ borderBottom: 1, borderColor: "divider" }}>
+      <Box>
         <CustomTabs
           value={active}
           onChange={(_event, slug) => {

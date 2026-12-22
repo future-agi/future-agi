@@ -41,14 +41,17 @@ vi.mock("../../hooks/useGatewayAdmin", () => ({
 vi.mock("ag-grid-react", () => ({
   AgGridReact: forwardRef(function Grid(
     // eslint-disable-next-line react/prop-types
-    { rowData = [], columnDefs = [] },
+    { rowData = [], columnDefs = [], onRowClicked },
     ref,
   ) {
     return (
       <table ref={ref} aria-label="Your models">
         <tbody>
           {rowData.map((data) => (
-            <tr key={data.id}>
+            <tr
+              key={data.id}
+              onClick={(event) => onRowClicked?.({ data, event })}
+            >
               {columnDefs.map((column) => {
                 const value = data[column.field];
                 const Cell = column.cellRenderer;
@@ -140,10 +143,10 @@ describe("own-provider model discovery", () => {
         ],
       ]) {
         const row = within(rowFor(id));
-        expect(row.getByRole("link", { name: "Overview" })).toHaveAttribute(
-          "href",
-          path,
-        );
+        expect(
+          row.getByRole("link", { name: id.split("/").slice(1).join("/") }),
+        ).toHaveAttribute("href", path);
+        expect(row.queryByRole("link", { name: "Overview" })).toBeNull();
         expect(row.getByRole("link", { name: "Try it" })).toHaveAttribute(
           "href",
           `${path}?tab=try`,
@@ -193,16 +196,30 @@ describe("own-provider model discovery", () => {
       screen.queryByLabelText("Future AGI credits"),
     ).not.toBeInTheDocument();
 
+    // A click anywhere on the row opens the model's Overview.
     await userEvent.click(
-      within(rowFor("north/shared-model")).getByRole("link", {
-        name: "Overview",
-      }),
+      within(rowFor("north/shared-model")).getByText("North team"),
     );
     const back = await screen.findByRole("link", { name: "Your models" });
     expect(back).toHaveAttribute("href", "/dashboard/gateway/models/your");
     await userEvent.click(back);
     await screen.findByText("north/shared-model");
     expect(rows()).toHaveLength(3);
+  });
+
+  it("opens a tab from its icon button without the row also opening Overview", async () => {
+    const { location } = open();
+    await screen.findByText("north/shared-model");
+    const row = within(rowFor("north/shared-model"));
+    const tryIt = row.getByRole("link", { name: "Try it" });
+    expect(tryIt).toHaveClass("MuiIconButton-root");
+    await userEvent.click(tryIt);
+    await waitFor(() =>
+      expect(location.pathname).toBe(
+        "/dashboard/gateway/models/north/shared-model",
+      ),
+    );
+    expect(location.search).toBe("?tab=try");
   });
 
   it("combines case-insensitive multiword search and the provider filter, then clears both", async () => {
@@ -250,9 +267,7 @@ describe("own-provider model discovery", () => {
       within(rowFor("north/shared-model")).getByText("Configured"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(
-        /Model type, pricing and context limits are not reported/,
-      ),
+      screen.getByText(/doesn.t report model type, pricing or context limits/),
     ).toBeInTheDocument();
     expect(
       screen.queryByText(/chat supported|chat capable|ready to use/i),
@@ -365,9 +380,7 @@ describe("own-provider model discovery", () => {
       "/dashboard/gateway/models/south/family%2Fembed%3Av2?tab=api",
     );
     expect(
-      screen.getByText(
-        /Model type, pricing and context limits are not reported/,
-      ),
+      screen.getByText(/doesn.t report model type, pricing or context limits/),
     ).toBeInTheDocument();
     expect(screen.getByText(/stale/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add provider" })).toBeNull();

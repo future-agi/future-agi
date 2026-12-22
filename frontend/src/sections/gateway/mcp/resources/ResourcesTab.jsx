@@ -134,7 +134,7 @@ const ResourcesTab = ({ gatewayId, runtimeOff = false }) => {
       <GatewayEmptyState
         icon="inbox"
         title="No resources"
-        description="None of the organization's MCP servers lists a resource. Servers that expose files or documents show them here."
+        description="No MCP server lists a resource yet. Files and documents that servers expose show up here."
       />
     );
   }

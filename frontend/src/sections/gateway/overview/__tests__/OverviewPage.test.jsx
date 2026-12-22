@@ -443,7 +443,7 @@ describe("first request and independent recovery", () => {
       ),
     ).toBeInTheDocument();
     expect(
-      setup.getByText(/run it with your personal API key/),
+      setup.getByText(/snippet with your personal API key/),
     ).toBeInTheDocument();
   });
 });
@@ -1120,7 +1120,7 @@ describe("AI Gateway overview: Try a model", () => {
       // The step points at the snippet, not at a console run.
       expect(start.queryByText(/try a model in the console/)).toBeNull();
       expect(
-        start.getByText(/run it with your personal API key/),
+        start.getByText(/snippet with your personal API key/),
       ).toBeInTheDocument();
     },
   );

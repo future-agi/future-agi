@@ -239,7 +239,6 @@ function ClientConnectDialog({ open, onClose, health, models }) {
             onChange={(_, v) => setClientTab(v)}
             variant="scrollable"
             allowScrollButtonsMobile
-            sx={{ borderBottom: 1, borderColor: "divider" }}
           >
             <Tab value="claude" label="Claude Code" />
             <Tab value="codex" label="Codex / OpenAI SDK" />
