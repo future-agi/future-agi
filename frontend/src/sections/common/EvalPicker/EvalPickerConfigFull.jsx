@@ -3489,6 +3489,7 @@ const EvalPickerConfigFull = ({
                 {(source === "dataset" ||
                   source === "experiment" ||
                   source === "workbench" ||
+                  source === "agent-playground" ||
                   source === "run-experiment" ||
                   source === "run-optimization") && (
                   <DatasetTestMode
@@ -3509,8 +3510,11 @@ const EvalPickerConfigFull = ({
                     errorLocalizerEnabled={errorLocalizerActive}
                     initialMapping={evalData?.mapping}
                     {...compositeSourceModeProps}
+                    // Hosts that map to a fixed set of named values.
                     sourceColumns={
-                      source === "workbench" ? sourceColumns : null
+                      source === "workbench" || source === "agent-playground"
+                        ? sourceColumns
+                        : null
                     }
                     extraColumns={extraColumns}
                   />

@@ -13,14 +13,17 @@ from agent_playground.services.engine.utils.json_path import (
     parse_variable,
     resolve_variable,
 )
-from agent_playground.templates.eval_node import PASSTHROUGH_PORT
+from agent_playground.templates.eval_node import (
+    EVALUATOR_KEY_PATTERN,
+    MAX_EVALUATORS,
+    PASSTHROUGH_PORT,
+)
 
 if TYPE_CHECKING:
     from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 
-MAX_EVALUATORS: Final = 10
 MAX_REF_CHARS: Final = cast(int, Port._meta.get_field("display_name").max_length)
-EVALUATOR_KEY_RE: Final = re.compile(r"[a-z][a-z0-9_]{0,39}")
+EVALUATOR_KEY_RE: Final = re.compile(EVALUATOR_KEY_PATTERN)
 OUTPUT_PORT_SCHEMA: Final[dict[str, Any]] = {"type": "object"}
 _PASS_TOKENS: Final = frozenset({"passed", "pass"})
 _FAIL_TOKENS: Final = frozenset({"failed", "fail"})
@@ -88,7 +91,7 @@ def config_errors(config: Any, *, strict: bool) -> list[str]:
             continue
         key = spec.get("key")
         if not isinstance(key, str) or not EVALUATOR_KEY_RE.fullmatch(key):
-            errors.append(f"{where}.key: must match ^[a-z][a-z0-9_]{{0,39}}$")
+            errors.append(f"{where}.key: must match ^{EVALUATOR_KEY_PATTERN}$")
         elif key == PASSTHROUGH_PORT:
             errors.append(f"{where}.key: '{PASSTHROUGH_PORT}' is reserved")
         elif key in keys:
@@ -244,7 +247,8 @@ def resolve_evaluators(
         return [], errors
     resolved: list[ResolvedEvaluator] = []
     for index, spec in enumerate(config.get("evaluators", [])):
-        where = f"evaluators[{index}] ({spec['key']})"
+        # Path-shaped, so the builder shows it on the evaluator's row.
+        where = f"evaluators[{index}]"
         template = scoped_eval_template(
             organization_id, spec["eval_template_id"], workspace_id
         )

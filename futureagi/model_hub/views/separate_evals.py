@@ -9070,6 +9070,7 @@ def _execute_playground_eval(
     use_working_copy=False,
     resolved_version=None,
     playground_call_id=None,
+    actor_user_id=None,
 ):
     """Run a validated playground evaluation with its resolved contexts."""
     gm = GeneralMethods()
@@ -9096,6 +9097,8 @@ def _execute_playground_eval(
             # The call found above, by the id it was found by, so a
             # recalculate from this run's log is checked against it.
             playground_call_id=playground_call_id,
+            # The signed-in user an agent evaluator's tools run as.
+            actor_user_id=actor_user_id,
         )
 
         return gm.success_response(
@@ -9843,6 +9846,7 @@ class EvalPlayGroundAPIView(APIView):
                 playground_call_id=(
                     _playground_call.context["id"] if _playground_call else None
                 ),
+                actor_user_id=str(request.user.pk),
             )
 
         except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
@@ -10787,6 +10791,7 @@ class TestEvaluationTemplateAPIView(APIView):
                 test=True,
                 source="eval_playground_test",
                 workspace=workspace,
+                actor_user_id=str(request.user.pk),
             )
 
             return self._gm.success_response(response)
