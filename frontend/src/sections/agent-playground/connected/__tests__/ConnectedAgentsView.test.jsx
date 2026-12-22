@@ -101,6 +101,21 @@ const pageOf = (rows, { page = 1, limit = 25 }) => ({
 });
 
 describe("ConnectedAgentsView", () => {
+  it("keeps the list fresh for 30s, so a refocus does not ask again", async () => {
+    const queryClient = renderView();
+    await screen.findByText("Clinic receptionist");
+    const [list] = queryClient
+      .getQueryCache()
+      .findAll({ queryKey: ["agents", "connected"] });
+    expect(list.isStale()).toBe(false);
+    const reads = axios.get.mock.calls.length;
+
+    await queryClient.invalidateQueries({ queryKey: ["agents", "connected"] });
+    await waitFor(() =>
+      expect(axios.get.mock.calls.length).toBeGreaterThan(reads),
+    );
+  });
+
   it("shows the ticket's columns in order and none of the hidden ones", async () => {
     renderView();
     await screen.findByText("Clinic receptionist");

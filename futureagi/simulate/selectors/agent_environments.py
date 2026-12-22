@@ -108,25 +108,47 @@ def with_listing_class(queryset: _Jobs) -> _Jobs:
     return queryset.alias(list_class=listing_class())
 
 
+def _canonical_uuid(raw: Any) -> uuid.UUID | None:
+    if not isinstance(raw, str):
+        return None
+    try:
+        parsed = uuid.UUID(raw)
+    except ValueError:
+        return None
+    return parsed if str(parsed) == raw else None
+
+
+def _pending_compositions(
+    queryset: QuerySet[HostedHarnessJob],
+) -> QuerySet[HostedHarnessJob]:
+    return with_listing_class(queryset).filter(Q(list_class__in=UNSTARTED_AUTO_CLASSES))
+
+
 def pending_composition_ids(queryset: QuerySet[HostedHarnessJob]) -> list[uuid.UUID]:
-    raw_ids = (
-        with_listing_class(queryset)
-        .filter(Q(list_class__in=UNSTARTED_AUTO_CLASSES))
-        .values_list(
-            KT("payload__metadata__adaptation_result__composition_id"), flat=True
-        )
+    raw_ids = _pending_compositions(queryset).values_list(
+        KT("payload__metadata__adaptation_result__composition_id"), flat=True
     )
-    pending = []
-    for raw in raw_ids:
-        if not isinstance(raw, str):
-            continue
-        try:
-            parsed = uuid.UUID(raw)
-        except ValueError:
-            continue
-        if str(parsed) == raw:
-            pending.append(parsed)
+    pending = [
+        parsed for raw in raw_ids if (parsed := _canonical_uuid(raw)) is not None
+    ]
     return list(dict.fromkeys(pending))
+
+
+def pending_composition_keys(
+    queryset: QuerySet[HostedHarnessJob],
+) -> set[tuple[Any, Any, uuid.UUID]]:
+    keys: set[tuple[Any, Any, uuid.UUID]] = set()
+    for organization_id, workspace_id, raw in _pending_compositions(
+        queryset
+    ).values_list(
+        "organization_id",
+        "workspace_id",
+        KT("payload__metadata__adaptation_result__composition_id"),
+    ):
+        parsed = _canonical_uuid(raw)
+        if parsed is not None:
+            keys.add((organization_id, workspace_id, parsed))
+    return keys
 
 
 # A build holds its agent through the version it was made from until its scenarios are submitted

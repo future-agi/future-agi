@@ -3671,6 +3671,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             page = []
         response = paginator.get_paginated_response(environment_rows(page))
         response.data["status_counts"] = counts
+        response.data["listed_total"] = listed_total
         return response
 
     @validated_request(

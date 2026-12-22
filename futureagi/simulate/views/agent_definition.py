@@ -20,6 +20,7 @@ from rest_framework.viewsets import ModelViewSet
 from accounts.authentication import viewer_denied
 from common.utils.page_limits import enforce_page_size
 from model_hub.utils.workspace_scope import request_organization
+from simulate.constants.agent_filters import AGENT_OPTIONS_VIEW
 from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
 from simulate.serializers.agent_definition import AgentDefinitionSerializer
 from simulate.serializers.harness_job import CONNECTOR_ALIASES
@@ -483,6 +484,7 @@ class AgentDefinitionView(APIView):
             required_agent_id = validated.get("agent_definition_id", None)
 
             workspace = request_workspace(request)
+            options_only = validated.get("view") == AGENT_OPTIONS_VIEW
             agents = filter_agent_queryset(
                 limit_without_workspace(
                     AgentDefinition.objects.filter(
@@ -492,7 +494,14 @@ class AgentDefinitionView(APIView):
                 ),
                 validated,
                 workspace=workspace,
-            ).select_related("observability_provider__project", "production_project")
+            )
+            agents = (
+                agents.only("id", "agent_name")
+                if options_only
+                else agents.select_related(
+                    "observability_provider__project", "production_project"
+                )
+            )
             placeholder_ids = public_benchmark_placeholder_ids(
                 user_organization, workspace=workspace
             )
@@ -536,6 +545,13 @@ class AgentDefinitionView(APIView):
             paginator = ExtendedPageNumberPagination()
             result_page = paginator.paginate_queryset(agents, request)
 
+            if options_only:
+                return paginator.get_paginated_response(
+                    [
+                        {"id": str(agent.id), "agent_name": agent.agent_name}
+                        for agent in result_page or []
+                    ]
+                )
             env_refs, _ = hydrate_agent_rows(result_page or [], workspace=workspace)
             serializer = AgentDefinitionListResponseSerializer(
                 result_page,

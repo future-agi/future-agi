@@ -781,6 +781,7 @@ export function useEnvironmentVersions(envId, { enabled = true } = {}) {
   const isEnabled = Boolean(envId) && enabled;
   const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: isEnabled,
+    dedupeKey: environmentVersionsKey(envId),
     matches: (event) =>
       (event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING &&
         (!event.environment_id || event.environment_id === String(envId))) ||
@@ -1370,6 +1371,7 @@ export function useDrafts(envId, { enabled = true } = {}) {
   const isEnabled = Boolean(envId) && enabled;
   const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: isEnabled,
+    dedupeKey: draftsKey(envId),
     matches: (event) =>
       (event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING ||
         event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB ||

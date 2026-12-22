@@ -38,6 +38,7 @@ import { useDesignBuild } from "./designBuild";
 import { designEnvironmentOf, isDesignEnvId } from "./designEnvironment";
 import { useDesignDraftStore } from "src/sections/simulate/environments/design/useDesignDraftStore";
 import {
+  ENVIRONMENT_LIST_STALE_TIME_MS,
   ENVIRONMENT_UPDATE_RESOURCE,
   MIN_FALLBACK_POLL_MS,
   useEnvironmentStatusSocket,
@@ -217,6 +218,7 @@ export const useHarnessJob = (envId, { enabled } = {}) => {
   const isEnabled = Boolean(envId) && (enabled ?? true);
   const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: isEnabled,
+    dedupeKey: ["harness-job", envId],
     matches: (event) => {
       if (
         event.resource !== ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB &&
@@ -259,6 +261,7 @@ export const harnessEnvironmentQuery = (envId, { enabled = true } = {}) => ({
   queryKey: harnessEnvironmentKey(envId),
   queryFn: () => getHarnessEnvironment(envId),
   enabled: Boolean(envId) && enabled,
+  staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
   refetchOnWindowFocus: false,
   retry: (failureCount, error) => !isJobNotFound(error) && failureCount < 3,
 });

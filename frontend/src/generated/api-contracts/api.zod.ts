@@ -85218,6 +85218,10 @@ export const SimulateAgentDefinitionsListQueryParams = zod.object({
   environments: zod.array(zod.enum(["with", "without"])).optional(),
   observe: zod.array(zod.enum(["linked", "not_linked"])).optional(),
   agent_definition_id: zod.guid().optional(),
+  view: zod
+    .enum(["options"])
+    .optional()
+    .describe("options: only each agent's id and agent_name, for a picker."),
   page: zod
     .number()
     .min(1)
@@ -99621,6 +99625,9 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
     completed: zod.number(),
     failed: zod.number(),
   }),
+  listed_total: zod
+    .number()
+    .describe("Every environment the list shows, before search and filters."),
 });
 
 /**

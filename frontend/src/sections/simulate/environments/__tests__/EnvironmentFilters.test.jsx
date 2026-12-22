@@ -4,16 +4,21 @@ import { render } from "src/utils/test-utils";
 import { EMPTY_ENV_FILTERS } from "src/api/simulate-environments/environmentListParams";
 import { NOT_PROVIDED } from "../myEnvironments.constants";
 
+const agentReads = vi.hoisted(() => []);
+
 vi.mock("src/api/agents/connectedAgents", () => ({
-  useConnectedAgents: () => ({
-    data: {
-      items: [
-        { id: "a1", name: "Billing" },
-        { id: "a2", name: "Returns" },
-      ],
-      total: 2,
-    },
-  }),
+  useConnectedAgents: (...args) => {
+    agentReads.push(args);
+    return {
+      data: {
+        items: [
+          { id: "a1", name: "Billing" },
+          { id: "a2", name: "Returns" },
+        ],
+        total: 2,
+      },
+    };
+  },
 }));
 
 const { default: EnvironmentFilters } = await import(
@@ -184,6 +189,26 @@ describe("EnvironmentFilters", () => {
     renderBar({ value: { ...EMPTY_ENV_FILTERS, agentId: "gone" } });
     expect(screen.getByRole("combobox", { name: "Agent" })).toHaveTextContent(
       "Selected agent",
+    );
+  });
+
+  it("asks for the agent names only once the Agent menu opens", () => {
+    agentReads.length = 0;
+    renderBar();
+    const [params, options] = agentReads.at(-1);
+    expect(params).toEqual({ page: 0, pageSize: 100, optionsOnly: true });
+    expect(options).toEqual({ enabled: false, staleTime: 5 * 60 * 1000 });
+
+    openMenu("Agent");
+    expect(agentReads.at(-1)[1].enabled).toBe(true);
+  });
+
+  it("asks for the agent names at once for an agent from the URL", () => {
+    agentReads.length = 0;
+    renderBar({ value: { ...EMPTY_ENV_FILTERS, agentId: "a2" } });
+    expect(agentReads.at(-1)[1].enabled).toBe(true);
+    expect(screen.getByRole("combobox", { name: "Agent" })).toHaveTextContent(
+      "Returns",
     );
   });
 
