@@ -19,6 +19,8 @@ type streamState struct {
 	// and writes, which inputTokens does not count.
 	cacheReadTokens  int
 	cacheWriteTokens int
+	// cacheSplit is message_start's split of the cache writes by lifetime.
+	cacheSplit *models.CacheCreation
 
 	// toolCallIndex tracks the current tool call index for streaming tool calls.
 	// Each content_block_start of type "tool_use" increments this.
@@ -128,6 +130,7 @@ func (s *streamState) handleMessageStart(event streamEvent) (*models.StreamChunk
 		s.inputTokens = msg.Usage.InputTokens
 		s.cacheReadTokens = msg.Usage.CacheReadInputTokens
 		s.cacheWriteTokens = msg.Usage.CacheCreationInputTokens
+		s.cacheSplit = msg.Usage.cacheSplit()
 		inputOnly := *msg.Usage
 		inputOnly.OutputTokens = nil // message_start is not the final output count.
 		startUsage = inputOnly.toUsage()
@@ -310,9 +313,20 @@ func (s *streamState) handleMessageDelta(event streamEvent) (*models.StreamChunk
 			OutputTokens:             event.Usage.OutputTokens,
 		}
 		chunk.Usage = u.toUsage()
+		chunk.Usage.CacheCreation = largerSplit(s.cacheSplit, event.Usage.cacheSplit())
 	}
 
 	return chunk, false, nil
+}
+
+// largerSplit is the split that covers more cache writes: the counts are
+// cumulative, like the others of a stream. Writes that a stream adds without
+// a split are priced as 5-minute writes.
+func largerSplit(start, end *models.CacheCreation) *models.CacheCreation {
+	if end == nil || (start != nil && start.FiveMinuteTokens+start.OneHourTokens > end.FiveMinuteTokens+end.OneHourTokens) {
+		return start
+	}
+	return end
 }
 
 // parseSSELines processes raw SSE lines from the stream.
