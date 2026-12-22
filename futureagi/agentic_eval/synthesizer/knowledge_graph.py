@@ -13,7 +13,7 @@ import re
 from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 EntityExtractor = Callable[[str], Sequence[str]]
@@ -155,14 +155,14 @@ _STOPWORDS = frozenset(
 )
 
 _ENTITY_PHRASE_RE = re.compile(
-    r"\b(?:[A-Z][a-z0-9]+(?:\s+[A-Z][a-z0-9]+)+|[A-Z]{2,}(?:-[A-Z0-9]+)*"
+    r"\b(?:[A-Z][A-Za-z0-9]+(?:\s+[A-Z][A-Za-z0-9]+)+|[A-Z]{2,}(?:-[A-Z0-9]+)*"
     r"|[A-Z][a-z]+[A-Z][A-Za-z0-9]*)\b"
 )
 _TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{1,}")
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 
 
-class NodeType(str, Enum):
+class NodeType(StrEnum):
     """Supported node types in a synthesis knowledge graph."""
 
     DOCUMENT = "document"
@@ -171,7 +171,7 @@ class NodeType(str, Enum):
     CONCEPT = "concept"
 
 
-class RelationType(str, Enum):
+class RelationType(StrEnum):
     """Supported edge relation types in a synthesis knowledge graph."""
 
     CONTAINS = "contains"
@@ -491,9 +491,7 @@ class KnowledgeGraph:
                 continue
             if edge.weight < min_weight:
                 continue
-            other_id = (
-                edge.target_id if edge.source_id == node_id else edge.source_id
-            )
+            other_id = edge.target_id if edge.source_id == node_id else edge.source_id
             other = self._nodes.get(other_id)
             if other is not None:
                 results.append((other, edge))
@@ -521,9 +519,7 @@ class KnowledgeGraph:
             if node.node_type == NodeType.CHUNK
             and (not require_entities or len(node.entities) > 0)
         ]
-        chunks.sort(
-            key=lambda n: (-len(n.entities), -len(n.keyphrases), n.node_id)
-        )
+        chunks.sort(key=lambda n: (-len(n.entities), -len(n.keyphrases), n.node_id))
         if max_samples is not None:
             chunks = chunks[:max_samples]
         return [
@@ -606,9 +602,7 @@ class KnowledgeGraph:
             set(relations) if relations is not None else set(SEMANTIC_CHUNK_RELATIONS)
         )
         chunk_ids = sorted(
-            nid
-            for nid, node in self._nodes.items()
-            if node.node_type == NodeType.CHUNK
+            nid for nid, node in self._nodes.items() if node.node_type == NodeType.CHUNK
         )
         best_by_set: dict[tuple[str, ...], MultiHopCluster] = {}
 
@@ -639,9 +633,7 @@ class KnowledgeGraph:
                     avg_score = round(sum(next_weights) / len(next_weights), 6)
                     cluster = MultiHopCluster(
                         node_ids=tuple(next_path),
-                        contents=tuple(
-                            self._nodes[nid].content for nid in next_path
-                        ),
+                        contents=tuple(self._nodes[nid].content for nid in next_path),
                         connecting_entities=tuple(sorted(next_entities)),
                         relations=tuple(next_rels),
                         hop_count=len(next_rels),
@@ -686,9 +678,7 @@ class KnowledgeGraph:
     def to_dict(self) -> dict[str, Any]:
         """Serialize the full graph to a JSON-compatible dictionary."""
         return {
-            "nodes": [
-                self._nodes[nid].to_dict() for nid in sorted(self._nodes)
-            ],
+            "nodes": [self._nodes[nid].to_dict() for nid in sorted(self._nodes)],
             "edges": [
                 edge.to_dict()
                 for edge in sorted(

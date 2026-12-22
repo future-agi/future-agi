@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+
 from agentic_eval.synthesizer.knowledge_graph import (
     KGEdge,
     KGNode,
@@ -120,22 +121,19 @@ class TestKnowledgeGraphBuilderAndSampling:
             {
                 "id": "doc_a",
                 "content": (
-                    "Service Alpha writes billing ledger entries to "
-                    "ClickHouse Cloud."
+                    "Service Alpha writes billing ledger entries to ClickHouse Cloud."
                 ),
             },
             {
                 "id": "doc_b",
                 "content": (
-                    "ClickHouse Cloud replicates partitions into "
-                    "Glacier Vault backups."
+                    "ClickHouse Cloud replicates partitions into Glacier Vault backups."
                 ),
             },
             {
                 "id": "doc_c",
                 "content": (
-                    "Glacier Vault retention policies require immutable "
-                    "audit locks."
+                    "Glacier Vault retention policies require immutable audit locks."
                 ),
             },
         ]
