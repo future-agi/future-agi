@@ -198,6 +198,7 @@ func TestProviderRefusalCountsWhenTheCallerLeavesTheBackoff(t *testing.T) {
 			cfg := timeLimitConfig(provider)
 			cfg.Routing.Retry = config.RetryConfig{Enabled: true, MaxRetries: 2, InitialDelay: time.Minute, MaxDelay: time.Minute, Multiplier: 1,
 				OnStatusCodes: []int{http.StatusServiceUnavailable}}
+			cfg.Routing.CircuitBreaker.FailureThreshold = 1 // the next request would go to the spare
 			// A failover target keeps its admission through its retries.
 			cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 1}
 			cfg.Providers["spare"] = cfg.Providers["p"]
@@ -206,19 +207,17 @@ func TestProviderRefusalCountsWhenTheCallerLeavesTheBackoff(t *testing.T) {
 			srv, gateway := adaptiveServer(t, cfg)
 			body := fmt.Sprintf(`{"model":"m","stream":%t,"messages":[{"role":"user","content":"hi"}]}`, stream)
 			provider.stall.Store("refusal")
-			for i := 0; i < timeLimitThreshold; i++ {
-				provider.cutAfterDispatch(t, func(d time.Duration) int {
-					started := time.Now()
-					status := timeLimitSend(t, gateway, "/v1/chat/completions", body, "x-agentcc-timeout", d.String())
-					if waited := time.Since(started); waited < d {
-						t.Fatalf("answered after %v, before the time limit of %v: there was no backoff to cut", waited, d)
-					}
-					return status
-				})
-			}
+			provider.cutAfterDispatch(t, func(d time.Duration) int {
+				started := time.Now()
+				status := timeLimitSend(t, gateway, "/v1/chat/completions", body, "x-agentcc-timeout", d.String())
+				if waited := time.Since(started); waited < d {
+					t.Fatalf("answered after %v, before the time limit of %v: there was no backoff to cut", waited, d)
+				}
+				return status
+			})
 			circuit := srv.handlers.healthMonitor.CircuitBreakerRegistry().Get(routing.BreakerKey("p", "m", ""))
 			if got := circuit.State(); got != routing.StateOpen {
-				t.Fatalf("circuit = %v, want open: the provider answered %d times with a 503", got, timeLimitThreshold)
+				t.Fatalf("circuit = %v, want open: the provider answered with a 503", got)
 			}
 		})
 	}
