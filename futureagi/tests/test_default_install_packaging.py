@@ -1023,7 +1023,8 @@ def test_every_distributed_backend_probes_the_collector_on_the_network() -> None
         for name, service in services.items()
         if "env_file" in service and "PG_HOST" in (service.get("environment") or {})
     ]
-    assert {"backend", "worker", "worker-default", "serving"} <= set(backends)
+    assert {"backend", "worker", "worker-default"} <= set(backends)
+    assert "serving" not in backends
     for name in backends:
         env = services[name]["environment"]
         assert env["FI_COLLECTOR_HOST"] == "fi-collector", name
