@@ -8,15 +8,15 @@ import pytest
 from temporalio import activity
 
 from tfc.temporal.agent_playground import workflows
-from tfc.temporal.agent_playground.models import (
-    CollectOutputsInput,
-    FinalizeGraphExecutionInput,
-)
 from tfc.temporal.agent_playground.tests.test_branch_skip_replay import (
     FakeActivities,
     _patch_markers,
     _replay,
     _run,
+)
+from tfc.temporal.agent_playground.types import (
+    CollectOutputsInput,
+    FinalizeGraphExecutionInput,
 )
 from tfc.temporal.agent_playground.workflows import RESULT_FAILURES_PATCH
 
