@@ -427,10 +427,12 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # ClickHouse opt-in tests #13091 added on 19 Dec, less the 3 Slice F
         # tests whose fixture now seeds an Organization (#12733), less the 42
         # harness skips of the owned session suites (see OWNED_SESSIONS), plus
-        # the 6 Live View opt-in ALK contract and live-provider tests (#6269).
+        # the 6 Live View opt-in ALK contract and live-provider tests (#6269),
+        # less the 1 hosted sandbox job limit skip, now that the cloud overlay's
+        # billing.yaml has that row.
         # Each is under an exact, ticketed, owned and expiring rule.
         # The SIDECAR files' 2 skips are left out (see SIDECAR).
-        self.assertEqual(self.MEASURED["total"], 582)
+        self.assertEqual(self.MEASURED["total"], 581)
         self.assertEqual(
             sum(pair["tests"] for pair in self.MEASURED["pairs"]),
             self.MEASURED["total"],
@@ -506,10 +508,11 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # batch r33 ships accounts.services.hard_erase (#12955), so 1 more runs.
         # The Slice F fixture seeds its Organization (#12733), so 3 more run.
         # The owned session suites run in their own job, so their 42 harness
-        # skips are retired as well. Their files may keep other rules, so the skip itself, by
-        # file and reason, must be unexpected again.
+        # skips are retired as well. The cloud overlay's billing.yaml has the
+        # hosted sandbox job limit row, so 1 more runs. Their files may keep other
+        # rules, so the skip itself, by file and reason, must be unexpected again.
         retired = self.MEASURED["retired"]["pairs"]
-        self.assertEqual(sum(pair["tests"] for pair in retired), 394)
+        self.assertEqual(sum(pair["tests"] for pair in retired), 395)
         self.assertFalse(
             {(p["file"], p["reason"]) for p in retired}
             & {(p["file"], p["reason"]) for p in self.MEASURED["pairs"]}
@@ -523,7 +526,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             files={pair["file"] for pair in retired},
             partial=True,
         )
-        self.assertEqual(len(report["tests"]), 394)
+        self.assertEqual(len(report["tests"]), 395)
         self.assertEqual(report["allowed"], [])
 
     def test_rules_are_exactly_the_measured_files_and_counts(self):
