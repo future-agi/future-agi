@@ -9,6 +9,7 @@ import {
 } from "src/utils/test-utils";
 import {
   CATALOGUE_SOURCE_KIND,
+  formatCardMetaLine,
   labelForFilterValue,
 } from "../../catalogue/catalogueParams";
 
@@ -169,6 +170,68 @@ describe("ForkAction & Environment Hub catalogue integration", () => {
   it("maps organization and community source fallback labels in catalogueParams", () => {
     expect(labelForFilterValue("source", "organization")).toBe("Organization");
     expect(labelForFilterValue("source", "community")).toBe("Community");
+  });
+
+  it("includes hub_ref in formatCardMetaLine only for organization and community entries", () => {
+    expect(
+      formatCardMetaLine({
+        source_kind: CATALOGUE_SOURCE_KIND.ORGANIZATION,
+        hub_ref: "@org/ops-world-fork",
+        tasks_count: 24,
+        splits: ["train", "test"],
+        rl_access_label: "RL ready",
+      }),
+    ).toBe("@org/ops-world-fork · 24 tasks · Train / Test · RL ready");
+
+    expect(
+      formatCardMetaLine({
+        source_kind: CATALOGUE_SOURCE_KIND.COMMUNITY,
+        hub_ref: "@partner/ops-world",
+        tasks_count: 10,
+        splits: ["test"],
+        rl_access_label: "Eval only",
+      }),
+    ).toBe("@partner/ops-world · 10 tasks · Test · Eval only");
+
+    expect(
+      formatCardMetaLine({
+        source_kind: CATALOGUE_SOURCE_KIND.ORGANIZATION,
+        hub_ref: "   ",
+        tasks_count: 24,
+        splits: ["train", "test"],
+        rl_access_label: "RL ready",
+      }),
+    ).toBe("24 tasks · Train / Test · RL ready");
+
+    expect(
+      formatCardMetaLine({
+        source_kind: CATALOGUE_SOURCE_KIND.FUTUREAGI,
+        hub_ref: "@futureagi/retail",
+        tasks_count: 220,
+        splits: ["train", "validation", "test"],
+        rl_access_label: "RL ready",
+      }),
+    ).toBe("220 tasks · Train / Validation / Test · RL ready");
+
+    expect(
+      formatCardMetaLine({
+        source_kind: CATALOGUE_SOURCE_KIND.PUBLIC_BENCHMARK,
+        hub_ref: "@futureagi/tau",
+        tasks_count: 40,
+        splits: ["test"],
+        rl_access_label: "Eval only",
+      }),
+    ).toBe("40 tasks · Test · Eval only");
+
+    expect(
+      formatCardMetaLine({
+        source_kind: CATALOGUE_SOURCE_KIND.OPEN_ENVIRONMENTS,
+        hub_ref: "@external/warehouse",
+        tasks_count: null,
+        splits: [],
+        rl_access_label: "Not runnable",
+      }),
+    ).toBe("Not runnable");
   });
 
   it("calls pull, moderate, and publisher claim endpoints with exact PF-24 contracts", async () => {
@@ -548,5 +611,191 @@ describe("ForkAction & Environment Hub catalogue integration", () => {
     expect(
       await within(drawer).findByTestId("fork-action-result"),
     ).toHaveTextContent("@acme/support-world-fork");
+  });
+
+  it("shows both original and forked cards with distinct hub refs and highlights the forked card after returning to Organization catalogue", async () => {
+    const sharedRelease = {
+      id: "rel-org-ops-world",
+      digest: `sha256:${"cd".repeat(32)}`,
+      name: "ops_world",
+      system: false,
+      tools: [],
+      policy: { parameters: [], agent_rules: [] },
+      suites: [
+        {
+          id: "suite-org-ops-world",
+          name: "ops_world_base",
+          scenario_count: 24,
+        },
+      ],
+      catalogue: {
+        title: "Org Ops World",
+        summary: "Private operations environment.",
+        channel: "chat",
+        records: {},
+        apps: [],
+        example_requests: [],
+      },
+    };
+
+    const originalOpsEntry = {
+      ...ORG_ENTRY,
+      id: "rel-org-ops-world",
+      entry_key: `release:${sharedRelease.digest}`,
+      name: "Org Ops World",
+      support_status: "ready_to_run",
+      support_label: "Ready to run",
+      can_run: true,
+      tasks_count: 24,
+      splits: ["train", "test"],
+      split_counts: { train: 18, test: 6 },
+      rl_access: "rl_ready",
+      rl_access_label: "RL ready",
+      release: sharedRelease,
+      hub_ref: "@org/ops-world",
+      hub_handle: "org",
+      hub_name: "ops-world",
+      hub_version: "1.0.0",
+      can_fork: true,
+    };
+
+    const forkedOpsResponse = {
+      ...FORK_RESPONSE,
+      ref: "@org/ops-world-fork",
+      handle: "org",
+      name: "ops-world-fork",
+      title: "Org Ops World",
+      forked_from: {
+        ref: "@org/ops-world",
+        version: "1.0.0",
+        package_digest: "sha256:pkg-ops-111",
+      },
+    };
+
+    let entries = [originalOpsEntry];
+
+    axiosGet.mockImplementation((url, config = {}) => {
+      if (url.includes("/simulate/api/harness-releases/catalogue/")) {
+        const source = config.params?.source;
+        const filtered = source
+          ? entries.filter((entry) => entry.source_kind === source)
+          : entries;
+        return Promise.resolve({
+          data: {
+            results: filtered,
+            total: entries.length,
+            filtered_total: filtered.length,
+            facets: {
+              source: [
+                {
+                  value: CATALOGUE_SOURCE_KIND.ORGANIZATION,
+                  label: "Organization",
+                  count: entries.length,
+                },
+              ],
+            },
+            features: {
+              private_registry: true,
+              community_hub: false,
+            },
+          },
+        });
+      }
+      return Promise.resolve({ data: { results: [] } });
+    });
+
+    axiosPost.mockImplementation((url) => {
+      if (url.endsWith("/fork/")) {
+        const forkedOpsEntry = {
+          ...originalOpsEntry,
+          entry_key: "hub:org/ops-world-fork",
+          hub_ref: "@org/ops-world-fork",
+          hub_name: "ops-world-fork",
+        };
+        entries = [originalOpsEntry, forkedOpsEntry];
+        return Promise.resolve({ data: forkedOpsResponse });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    renderWithQuery(
+      <EnvironmentCatalogueView onBack={vi.fn()} />,
+      "/dashboard/simulate/environments/templates?source=organization",
+    );
+
+    const originalCard = await waitFor(() => {
+      const node = document.querySelector(
+        `li[data-entry-key="${originalOpsEntry.entry_key}"]`,
+      );
+      expect(node).not.toBeNull();
+      return node;
+    });
+    expect(originalCard).toHaveTextContent("@org/ops-world");
+
+    fireEvent.click(
+      within(originalCard).getByRole("button", { name: "Open Org Ops World" }),
+    );
+
+    const drawer = await waitFor(() => {
+      const node = document.querySelector(
+        '[data-catalogue-surface="entry-drawer"]',
+      );
+      expect(node).not.toBeNull();
+      return node;
+    });
+
+    fireEvent.click(within(drawer).getByRole("button", { name: "Fork" }));
+
+    const resultPanel = await within(drawer).findByTestId("fork-action-result");
+    expect(resultPanel).toHaveTextContent("@org/ops-world-fork");
+
+    fireEvent.click(
+      within(resultPanel).getByRole("button", {
+        name: "View in Organization catalogue",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-catalogue-surface="entry-drawer"]'),
+      ).toBeNull(),
+    );
+
+    const forkedCard = await waitFor(() => {
+      const node = document.querySelector(
+        'li[data-entry-key="hub:org/ops-world-fork"]',
+      );
+      expect(node).not.toBeNull();
+      return node;
+    });
+
+    const refreshedOriginalCard = document.querySelector(
+      `li[data-entry-key="${originalOpsEntry.entry_key}"]`,
+    );
+    expect(refreshedOriginalCard).not.toBeNull();
+    expect(refreshedOriginalCard).toHaveTextContent("@org/ops-world");
+    expect(refreshedOriginalCard).not.toHaveAttribute("data-highlighted");
+
+    expect(forkedCard).toHaveTextContent("Org Ops World");
+    expect(forkedCard).toHaveTextContent("@org/ops-world-fork");
+    expect(forkedCard).toHaveAttribute("data-highlighted", "true");
+
+    const forkedBanner = screen.getByTestId("catalogue-forked-banner");
+    expect(forkedBanner).toHaveTextContent(
+      "Forked copy Org Ops World (@org/ops-world-fork) is ready in your Organization catalogue.",
+    );
+
+    fireEvent.click(
+      within(forkedBanner).getByRole("button", { name: "Open forked copy" }),
+    );
+
+    const forkedDrawer = await waitFor(() => {
+      const node = document.querySelector(
+        '[data-catalogue-surface="entry-drawer"]',
+      );
+      expect(node).not.toBeNull();
+      return node;
+    });
+    expect(forkedDrawer).toHaveTextContent("@org/ops-world-fork");
   });
 });

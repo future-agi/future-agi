@@ -187,13 +187,24 @@ export function buildActiveFilterChips(filters, facets = {}) {
   return chips;
 }
 
+const HUB_REF_META_SOURCES = new Set([
+  CATALOGUE_SOURCE_KIND.ORGANIZATION,
+  CATALOGUE_SOURCE_KIND.COMMUNITY,
+]);
+
 /**
- * Formats the card's single-line metadata: tasks, splits, and RL access.
- * Never claims task counts or splits that were not read.
+ * Formats the card's single-line metadata: Hub ref (for Organization/Community
+ * entries), tasks, splits, and RL access. Never claims task counts or splits
+ * that were not read.
  */
 export function formatCardMetaLine(entry) {
   if (!entry) return "";
   const parts = [];
+  const hubRef =
+    typeof entry.hub_ref === "string" ? entry.hub_ref.trim() : "";
+  if (hubRef && HUB_REF_META_SOURCES.has(entry.source_kind)) {
+    parts.push(hubRef);
+  }
   if (typeof entry.tasks_count === "number") {
     parts.push(
       `${entry.tasks_count} ${entry.tasks_count === 1 ? "task" : "tasks"}`,
