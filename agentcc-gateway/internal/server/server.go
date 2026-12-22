@@ -1984,12 +1984,11 @@ func (s *Server) submitBatchHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	idempotencyKey := r.Header.Get(batchIdempotencyKeyHeader)
-	if idempotencyKey != "" && !validIdempotencyKey(idempotencyKey) {
+	if idempotencyKey != "" && !validBatchIdempotencyKey(idempotencyKey) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]interface{}{
-			"error": fmt.Sprintf("%s must be printable ASCII of at most %d characters",
-				batchIdempotencyKeyHeader, batch.IdempotencyKeyMaxLen),
+			"error": batchIdempotencyKeyRule,
 		})
 		return
 	}
@@ -2163,6 +2162,26 @@ func writeBatchJSON(w http.ResponseWriter, resp map[string]interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(resp)
+}
+
+// batchIdempotencyKeyRule is what a batch submit answers a key that
+// validBatchIdempotencyKey refuses.
+var batchIdempotencyKeyRule = fmt.Sprintf("%s must be printable ASCII of at most %d characters",
+	batchIdempotencyKeyHeader, batch.IdempotencyKeyMaxLen)
+
+// validBatchIdempotencyKey accepts a key of printable ASCII, at most
+// batch.IdempotencyKeyMaxLen bytes long. The service hooks take a narrower
+// set (validIdempotencyKey).
+func validBatchIdempotencyKey(key string) bool {
+	if len(key) > batch.IdempotencyKeyMaxLen {
+		return false
+	}
+	for i := 0; i < len(key); i++ {
+		if key[i] < 0x20 || key[i] > 0x7e {
+			return false
+		}
+	}
+	return true
 }
 
 // writeBatchNotFound is the one answer for a batch that does not exist and
