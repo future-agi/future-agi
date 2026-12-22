@@ -143,7 +143,7 @@ def test_huggingface_create_views_refuse_unbound_and_accept_bound_org():
     fn_cfg = getattr(config_view.post, "__wrapped__", config_view.post)
     assert fn_cfg(config_view, config_view.request).status_code == 403
 
-    create_view = create_hf.GetHuggingFaceDatasetConfigView()
+    create_view = create_hf.CreateDatasetFromHuggingFaceView()
     fn_create = getattr(create_view.post, "__wrapped__", create_view.post)
     unbound = _unbound_request(
         validated_data={
