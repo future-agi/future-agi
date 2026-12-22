@@ -14277,21 +14277,29 @@ export const AgentccProviderCredentialsListResponse = zod.object({
 
 export const agentccProviderCredentialsCreateBodyProviderNameMax = 100;
 
+export const agentccProviderCredentialsCreateBodyDisplayNameDefault = ``;
 export const agentccProviderCredentialsCreateBodyDisplayNameMax = 255;
 
+export const agentccProviderCredentialsCreateBodyBaseUrlDefault = ``;
 export const agentccProviderCredentialsCreateBodyBaseUrlMax = 500;
 
+export const agentccProviderCredentialsCreateBodyApiFormatDefault = `openai`;
 export const agentccProviderCredentialsCreateBodyApiFormatMax = 50;
 
-export const agentccProviderCredentialsCreateBodyDefaultTimeoutSecondsMin =
-  -2147483648;
+export const agentccProviderCredentialsCreateBodyModelsListDefault = [];
+export const agentccProviderCredentialsCreateBodyDefaultTimeoutSecondsDefault = 60;
+export const agentccProviderCredentialsCreateBodyDefaultTimeoutSecondsMin = 0;
 export const agentccProviderCredentialsCreateBodyDefaultTimeoutSecondsMax = 2147483647;
 
-export const agentccProviderCredentialsCreateBodyMaxConcurrentMin = -2147483648;
+export const agentccProviderCredentialsCreateBodyMaxConcurrentDefault = 100;
+export const agentccProviderCredentialsCreateBodyMaxConcurrentMin = 0;
 export const agentccProviderCredentialsCreateBodyMaxConcurrentMax = 2147483647;
 
-export const agentccProviderCredentialsCreateBodyConnPoolSizeMin = -2147483648;
+export const agentccProviderCredentialsCreateBodyConnPoolSizeDefault = 100;
+export const agentccProviderCredentialsCreateBodyConnPoolSizeMin = 0;
 export const agentccProviderCredentialsCreateBodyConnPoolSizeMax = 2147483647;
+
+export const agentccProviderCredentialsCreateBodyExtraConfigDefault = {};
 
 export const AgentccProviderCredentialsCreateBody = zod.object({
   provider_name: zod
@@ -14300,36 +14308,41 @@ export const AgentccProviderCredentialsCreateBody = zod.object({
     .max(agentccProviderCredentialsCreateBodyProviderNameMax),
   display_name: zod
     .string()
+    .min(1)
     .max(agentccProviderCredentialsCreateBodyDisplayNameMax)
-    .optional(),
+    .default(agentccProviderCredentialsCreateBodyDisplayNameDefault),
+  credentials: zod.record(zod.string(), zod.string()),
   base_url: zod
     .url()
+    .min(1)
     .max(agentccProviderCredentialsCreateBodyBaseUrlMax)
-    .optional(),
+    .default(agentccProviderCredentialsCreateBodyBaseUrlDefault),
   api_format: zod
     .string()
     .min(1)
     .max(agentccProviderCredentialsCreateBodyApiFormatMax)
-    .optional(),
-  models_list: zod.looseObject({}).optional(),
+    .default(agentccProviderCredentialsCreateBodyApiFormatDefault),
+  models_list: zod
+    .array(zod.string().min(1))
+    .default(agentccProviderCredentialsCreateBodyModelsListDefault),
   default_timeout_seconds: zod
     .number()
     .min(agentccProviderCredentialsCreateBodyDefaultTimeoutSecondsMin)
     .max(agentccProviderCredentialsCreateBodyDefaultTimeoutSecondsMax)
-    .optional(),
+    .default(agentccProviderCredentialsCreateBodyDefaultTimeoutSecondsDefault),
   max_concurrent: zod
     .number()
     .min(agentccProviderCredentialsCreateBodyMaxConcurrentMin)
     .max(agentccProviderCredentialsCreateBodyMaxConcurrentMax)
-    .optional(),
+    .default(agentccProviderCredentialsCreateBodyMaxConcurrentDefault),
   conn_pool_size: zod
     .number()
     .min(agentccProviderCredentialsCreateBodyConnPoolSizeMin)
     .max(agentccProviderCredentialsCreateBodyConnPoolSizeMax)
-    .optional(),
-  extra_config: zod.looseObject({}).optional(),
-  is_active: zod.boolean().optional(),
-  last_rotated_at: zod.iso.datetime({ offset: true }).optional(),
+    .default(agentccProviderCredentialsCreateBodyConnPoolSizeDefault),
+  extra_config: zod
+    .record(zod.string(), zod.string())
+    .default(agentccProviderCredentialsCreateBodyExtraConfigDefault),
 });
 
 /**
@@ -14474,31 +14487,26 @@ export const AgentccProviderCredentialsUpdateParams = zod.object({
     .describe("A UUID string identifying this agentcc provider credential."),
 });
 
-export const agentccProviderCredentialsUpdateBodyProviderNameMax = 100;
-
 export const agentccProviderCredentialsUpdateBodyDisplayNameMax = 255;
 
 export const agentccProviderCredentialsUpdateBodyBaseUrlMax = 500;
 
 export const agentccProviderCredentialsUpdateBodyApiFormatMax = 50;
 
-export const agentccProviderCredentialsUpdateBodyDefaultTimeoutSecondsMin =
-  -2147483648;
+export const agentccProviderCredentialsUpdateBodyDefaultTimeoutSecondsMin = 0;
 export const agentccProviderCredentialsUpdateBodyDefaultTimeoutSecondsMax = 2147483647;
 
-export const agentccProviderCredentialsUpdateBodyMaxConcurrentMin = -2147483648;
+export const agentccProviderCredentialsUpdateBodyMaxConcurrentMin = 0;
 export const agentccProviderCredentialsUpdateBodyMaxConcurrentMax = 2147483647;
 
-export const agentccProviderCredentialsUpdateBodyConnPoolSizeMin = -2147483648;
+export const agentccProviderCredentialsUpdateBodyConnPoolSizeMin = 0;
 export const agentccProviderCredentialsUpdateBodyConnPoolSizeMax = 2147483647;
 
 export const AgentccProviderCredentialsUpdateBody = zod.object({
-  provider_name: zod
-    .string()
-    .min(1)
-    .max(agentccProviderCredentialsUpdateBodyProviderNameMax),
+  credentials: zod.record(zod.string(), zod.string()).optional(),
   display_name: zod
     .string()
+    .min(1)
     .max(agentccProviderCredentialsUpdateBodyDisplayNameMax)
     .optional(),
   base_url: zod
@@ -14510,7 +14518,7 @@ export const AgentccProviderCredentialsUpdateBody = zod.object({
     .min(1)
     .max(agentccProviderCredentialsUpdateBodyApiFormatMax)
     .optional(),
-  models_list: zod.looseObject({}).optional(),
+  models_list: zod.array(zod.string().min(1)).optional(),
   default_timeout_seconds: zod
     .number()
     .min(agentccProviderCredentialsUpdateBodyDefaultTimeoutSecondsMin)
@@ -14526,12 +14534,9 @@ export const AgentccProviderCredentialsUpdateBody = zod.object({
     .min(agentccProviderCredentialsUpdateBodyConnPoolSizeMin)
     .max(agentccProviderCredentialsUpdateBodyConnPoolSizeMax)
     .optional(),
-  extra_config: zod.looseObject({}).optional(),
+  extra_config: zod.record(zod.string(), zod.string()).optional(),
   is_active: zod.boolean().optional(),
-  last_rotated_at: zod.iso.datetime({ offset: true }).optional(),
 });
-
-export const agentccProviderCredentialsUpdateResponseProviderNameMax = 100;
 
 export const agentccProviderCredentialsUpdateResponseDisplayNameMax = 255;
 
@@ -14539,31 +14544,22 @@ export const agentccProviderCredentialsUpdateResponseBaseUrlMax = 500;
 
 export const agentccProviderCredentialsUpdateResponseApiFormatMax = 50;
 
-export const agentccProviderCredentialsUpdateResponseDefaultTimeoutSecondsMin =
-  -2147483648;
+export const agentccProviderCredentialsUpdateResponseDefaultTimeoutSecondsMin = 0;
 export const agentccProviderCredentialsUpdateResponseDefaultTimeoutSecondsMax = 2147483647;
 
-export const agentccProviderCredentialsUpdateResponseMaxConcurrentMin =
-  -2147483648;
+export const agentccProviderCredentialsUpdateResponseMaxConcurrentMin = 0;
 export const agentccProviderCredentialsUpdateResponseMaxConcurrentMax = 2147483647;
 
-export const agentccProviderCredentialsUpdateResponseConnPoolSizeMin =
-  -2147483648;
+export const agentccProviderCredentialsUpdateResponseConnPoolSizeMin = 0;
 export const agentccProviderCredentialsUpdateResponseConnPoolSizeMax = 2147483647;
 
 export const AgentccProviderCredentialsUpdateResponse = zod.object({
-  id: zod.guid().optional(),
-  organization: zod.guid().optional(),
-  workspace: zod.guid().optional(),
-  provider_name: zod
-    .string()
-    .min(1)
-    .max(agentccProviderCredentialsUpdateResponseProviderNameMax),
+  credentials: zod.record(zod.string(), zod.string()).optional(),
   display_name: zod
     .string()
+    .min(1)
     .max(agentccProviderCredentialsUpdateResponseDisplayNameMax)
     .optional(),
-  credentials: zod.string().optional(),
   base_url: zod
     .url()
     .max(agentccProviderCredentialsUpdateResponseBaseUrlMax)
@@ -14573,7 +14569,7 @@ export const AgentccProviderCredentialsUpdateResponse = zod.object({
     .min(1)
     .max(agentccProviderCredentialsUpdateResponseApiFormatMax)
     .optional(),
-  models_list: zod.looseObject({}).optional(),
+  models_list: zod.array(zod.string().min(1)).optional(),
   default_timeout_seconds: zod
     .number()
     .min(agentccProviderCredentialsUpdateResponseDefaultTimeoutSecondsMin)
@@ -14589,11 +14585,8 @@ export const AgentccProviderCredentialsUpdateResponse = zod.object({
     .min(agentccProviderCredentialsUpdateResponseConnPoolSizeMin)
     .max(agentccProviderCredentialsUpdateResponseConnPoolSizeMax)
     .optional(),
-  extra_config: zod.looseObject({}).optional(),
+  extra_config: zod.record(zod.string(), zod.string()).optional(),
   is_active: zod.boolean().optional(),
-  last_rotated_at: zod.iso.datetime({ offset: true }).optional(),
-  created_at: zod.iso.datetime({ offset: true }).optional(),
-  updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
 
 export const AgentccProviderCredentialsPartialUpdateParams = zod.object({
@@ -14602,33 +14595,26 @@ export const AgentccProviderCredentialsPartialUpdateParams = zod.object({
     .describe("A UUID string identifying this agentcc provider credential."),
 });
 
-export const agentccProviderCredentialsPartialUpdateBodyProviderNameMax = 100;
-
 export const agentccProviderCredentialsPartialUpdateBodyDisplayNameMax = 255;
 
 export const agentccProviderCredentialsPartialUpdateBodyBaseUrlMax = 500;
 
 export const agentccProviderCredentialsPartialUpdateBodyApiFormatMax = 50;
 
-export const agentccProviderCredentialsPartialUpdateBodyDefaultTimeoutSecondsMin =
-  -2147483648;
+export const agentccProviderCredentialsPartialUpdateBodyDefaultTimeoutSecondsMin = 0;
 export const agentccProviderCredentialsPartialUpdateBodyDefaultTimeoutSecondsMax = 2147483647;
 
-export const agentccProviderCredentialsPartialUpdateBodyMaxConcurrentMin =
-  -2147483648;
+export const agentccProviderCredentialsPartialUpdateBodyMaxConcurrentMin = 0;
 export const agentccProviderCredentialsPartialUpdateBodyMaxConcurrentMax = 2147483647;
 
-export const agentccProviderCredentialsPartialUpdateBodyConnPoolSizeMin =
-  -2147483648;
+export const agentccProviderCredentialsPartialUpdateBodyConnPoolSizeMin = 0;
 export const agentccProviderCredentialsPartialUpdateBodyConnPoolSizeMax = 2147483647;
 
 export const AgentccProviderCredentialsPartialUpdateBody = zod.object({
-  provider_name: zod
-    .string()
-    .min(1)
-    .max(agentccProviderCredentialsPartialUpdateBodyProviderNameMax),
+  credentials: zod.record(zod.string(), zod.string()).optional(),
   display_name: zod
     .string()
+    .min(1)
     .max(agentccProviderCredentialsPartialUpdateBodyDisplayNameMax)
     .optional(),
   base_url: zod
@@ -14640,7 +14626,7 @@ export const AgentccProviderCredentialsPartialUpdateBody = zod.object({
     .min(1)
     .max(agentccProviderCredentialsPartialUpdateBodyApiFormatMax)
     .optional(),
-  models_list: zod.looseObject({}).optional(),
+  models_list: zod.array(zod.string().min(1)).optional(),
   default_timeout_seconds: zod
     .number()
     .min(agentccProviderCredentialsPartialUpdateBodyDefaultTimeoutSecondsMin)
@@ -14656,12 +14642,9 @@ export const AgentccProviderCredentialsPartialUpdateBody = zod.object({
     .min(agentccProviderCredentialsPartialUpdateBodyConnPoolSizeMin)
     .max(agentccProviderCredentialsPartialUpdateBodyConnPoolSizeMax)
     .optional(),
-  extra_config: zod.looseObject({}).optional(),
+  extra_config: zod.record(zod.string(), zod.string()).optional(),
   is_active: zod.boolean().optional(),
-  last_rotated_at: zod.iso.datetime({ offset: true }).optional(),
 });
-
-export const agentccProviderCredentialsPartialUpdateResponseProviderNameMax = 100;
 
 export const agentccProviderCredentialsPartialUpdateResponseDisplayNameMax = 255;
 
@@ -14669,31 +14652,22 @@ export const agentccProviderCredentialsPartialUpdateResponseBaseUrlMax = 500;
 
 export const agentccProviderCredentialsPartialUpdateResponseApiFormatMax = 50;
 
-export const agentccProviderCredentialsPartialUpdateResponseDefaultTimeoutSecondsMin =
-  -2147483648;
+export const agentccProviderCredentialsPartialUpdateResponseDefaultTimeoutSecondsMin = 0;
 export const agentccProviderCredentialsPartialUpdateResponseDefaultTimeoutSecondsMax = 2147483647;
 
-export const agentccProviderCredentialsPartialUpdateResponseMaxConcurrentMin =
-  -2147483648;
+export const agentccProviderCredentialsPartialUpdateResponseMaxConcurrentMin = 0;
 export const agentccProviderCredentialsPartialUpdateResponseMaxConcurrentMax = 2147483647;
 
-export const agentccProviderCredentialsPartialUpdateResponseConnPoolSizeMin =
-  -2147483648;
+export const agentccProviderCredentialsPartialUpdateResponseConnPoolSizeMin = 0;
 export const agentccProviderCredentialsPartialUpdateResponseConnPoolSizeMax = 2147483647;
 
 export const AgentccProviderCredentialsPartialUpdateResponse = zod.object({
-  id: zod.guid().optional(),
-  organization: zod.guid().optional(),
-  workspace: zod.guid().optional(),
-  provider_name: zod
-    .string()
-    .min(1)
-    .max(agentccProviderCredentialsPartialUpdateResponseProviderNameMax),
+  credentials: zod.record(zod.string(), zod.string()).optional(),
   display_name: zod
     .string()
+    .min(1)
     .max(agentccProviderCredentialsPartialUpdateResponseDisplayNameMax)
     .optional(),
-  credentials: zod.string().optional(),
   base_url: zod
     .url()
     .max(agentccProviderCredentialsPartialUpdateResponseBaseUrlMax)
@@ -14703,7 +14677,7 @@ export const AgentccProviderCredentialsPartialUpdateResponse = zod.object({
     .min(1)
     .max(agentccProviderCredentialsPartialUpdateResponseApiFormatMax)
     .optional(),
-  models_list: zod.looseObject({}).optional(),
+  models_list: zod.array(zod.string().min(1)).optional(),
   default_timeout_seconds: zod
     .number()
     .min(
@@ -14723,11 +14697,8 @@ export const AgentccProviderCredentialsPartialUpdateResponse = zod.object({
     .min(agentccProviderCredentialsPartialUpdateResponseConnPoolSizeMin)
     .max(agentccProviderCredentialsPartialUpdateResponseConnPoolSizeMax)
     .optional(),
-  extra_config: zod.looseObject({}).optional(),
+  extra_config: zod.record(zod.string(), zod.string()).optional(),
   is_active: zod.boolean().optional(),
-  last_rotated_at: zod.iso.datetime({ offset: true }).optional(),
-  created_at: zod.iso.datetime({ offset: true }).optional(),
-  updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
 
 export const AgentccProviderCredentialsDeleteParams = zod.object({
