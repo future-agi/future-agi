@@ -2576,7 +2576,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 
     [[part.section.row]]
     keys = ["PRIVATE_STORAGE_BUCKET"]
-    default = "empty in both compose files (passes your `.env` value through; empty = unset); the app defaults to `futureagi-private` on bundled MinIO, and bundled Helm sets `futureagi-private`; external S3/MinIO: unset falls back to `UPLOAD_BUCKET_NAME` for one release with an error log; external GCS: required (fails closed)"
+    default = "empty in both compose files (passes your `.env` value through; empty = unset); the app defaults to `futureagi-private` on bundled MinIO, and bundled Helm sets `futureagi-private`; external S3/MinIO/GCS: unset falls back to `UPLOAD_BUCKET_NAME` for one release with an error log"
     setups = ["S", "D", "H"]
     text = "Dedicated private object-storage bucket with no public or anonymous access for agent source archives, harness artifacts, knowledge-base documents, Falcon attachments and RL logs. Must differ from `UPLOAD_BUCKET_NAME`. Bundled MinIO creates this bucket privately on startup. Helm: `objectStorage.privateBucket`."
 
