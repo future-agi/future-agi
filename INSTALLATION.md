@@ -1606,6 +1606,25 @@ When you upgrade from an earlier release, note these changes:
   `.env` sets `FI_UI_BIND=0.0.0.0` (and `FI_GATEWAY_BIND=0.0.0.0` if remote
   callers use the gateway on `:8090`) followed by `docker compose up -d`, or a
   reverse proxy on the host forwards to `127.0.0.1`.
+  - **Production Compose (`deploy/.env.production`).** `./bin/update
+    --production apply --stage` keeps the old binds, but `deploy/setup.sh` and
+    the manual upgrade in
+    [`deploy/README.md`](deploy/README.md#upgrading-a-production-install)
+    publish both ports on `127.0.0.1` only. On an existing file
+    `deploy/setup.sh` prints a notice naming each variable the file leaves
+    unset and writes neither; a new file it writes sets both to `127.0.0.1`.
+    The manual upgrade says nothing. Affected: a TLS proxy or
+    load balancer on another machine, a proxy container that reaches the host
+    port through the Docker bridge, and remote SDK or gateway callers on
+    `:8090`. A proxy on the host that forwards to `localhost:3000` keeps
+    working. To keep the old behaviour, add `FI_UI_BIND=0.0.0.0` (and
+    `FI_GATEWAY_BIND=0.0.0.0` for remote gateway callers) to
+    `deploy/.env.production` before the `up`.
+  - **Security.** `0.0.0.0` publishes plain HTTP on every interface, and
+    Docker's published ports bypass host firewalls such as `ufw`. Restrict
+    the ports to your proxy (cloud firewall, security group or the
+    `DOCKER-USER` chain) and keep them off the internet, or leave the
+    variables unset and put the proxy on the host.
 - An install with telemetry turned off sends nothing, no registration
   included. Earlier releases still sent one registration, without email
   addresses.

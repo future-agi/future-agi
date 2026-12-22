@@ -19,7 +19,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from deploy.update.admin_tokens import DIRECTORY, admin_environment  # noqa: E402
-from deploy.update.envfile import read_env  # noqa: E402
+from deploy.update.envfile import example_keys, read_env  # noqa: E402
 
 CURRENT = "AGENTCC_ADMIN_TOKEN"
 PREVIOUS = "AGENTCC_ADMIN_TOKEN_PREVIOUS"
@@ -712,6 +712,91 @@ else:
         self.assertTrue(self.config.read_bytes() == original)
         self.assertFalse(any(call[0] == "openssl" for call in self.calls()))
         self.assert_no_lifecycle()
+
+    def test_fresh_configuration_keeps_ui_and_gateway_on_loopback(self):
+        result = self.run_setup("--non-interactive", "--skip-up")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        installed = read_env(self.config)
+        self.assertEqual(installed["FI_UI_BIND"], "127.0.0.1")
+        self.assertEqual(installed["FI_GATEWAY_BIND"], "127.0.0.1")
+        self.assertNotIn("FI_UI_BIND", result.stdout)
+        services = self.render_production_stack()
+        for name in ("frontend", "agentcc-gateway"):
+            with self.subTest(service=name):
+                binds = [
+                    port.get("host_ip")
+                    for port in services[name]["ports"]
+                    if port.get("target") == 8080
+                ]
+                self.assertEqual(binds, ["127.0.0.1"])
+        # Setup run again on the file it wrote: nothing to say.
+        again = self.run_setup("--non-interactive", "--skip-up")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertNotIn("FI_UI_BIND", again.stdout)
+        self.assertNotIn("FI_GATEWAY_BIND", again.stdout)
+
+    def test_existing_configuration_without_binds_gets_a_notice_and_no_write(self):
+        retained = b"# retained\n" + RETAINED_PEPPER_LINE + RETAINED_EXECUTOR_TOKEN_LINE
+        cases = (
+            ("neither", b"", {}, ("FI_UI_BIND", "FI_GATEWAY_BIND")),
+            ("empty", b"FI_UI_BIND=\nFI_GATEWAY_BIND=''\n", {},
+             ("FI_UI_BIND", "FI_GATEWAY_BIND")),
+            ("ui set", b"FI_UI_BIND=0.0.0.0\n", {}, ("FI_GATEWAY_BIND",)),
+            ("ui exported", b"", {"FI_UI_BIND": "0.0.0.0"}, ("FI_GATEWAY_BIND",)),
+            ("both set", b"FI_UI_BIND=0.0.0.0\nFI_GATEWAY_BIND=127.0.0.1\n", {}, ()),
+        )
+        for label, binds, exported, named in cases:
+            with self.subTest(case=label):
+                original = self.write_config(retained + binds)
+                result = self.run_setup("--non-interactive", "--skip-up", **exported)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(self.config.read_bytes() == original)
+                notices = [line for line in result.stdout.splitlines()
+                           if "on 127.0.0.1 only" in line]
+                if not named:
+                    self.assertEqual(notices, [])
+                    continue
+                [notice] = notices
+                self.assertIn(f"does not set {' and '.join(named)}, so", notice)
+                ports = {"FI_UI_BIND": "the UI (3000)",
+                         "FI_GATEWAY_BIND": "the LLM gateway (8090)"}
+                published = " and ".join(ports[name] for name in named)
+                self.assertIn(f"publishes {published} on 127.0.0.1 only", notice)
+                fix = " and ".join(f"{name}=0.0.0.0" for name in named)
+                self.assertIn(f"set {fix} in {self.config}", notice)
+                self.assertIn("Upgrading a production install", notice)
+                for name in {"FI_UI_BIND", "FI_GATEWAY_BIND"} - set(named):
+                    self.assertNotIn(name, notice)
+        self.assertFalse(any(call[0] == "openssl" for call in self.calls()))
+        self.assert_no_lifecycle()
+
+    def test_existing_configuration_without_binds_still_starts(self):
+        self.write_config(
+            b"# retained\n" + RETAINED_PEPPER_LINE + RETAINED_EXECUTOR_TOKEN_LINE
+        )
+        result = self.run_setup("--non-interactive", "--confirm-initialized")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("on 127.0.0.1 only", result.stdout)
+        self.assertEqual(len([c for c in self.calls() if "up" in c]), 1)
+
+    def test_bind_upgrade_is_documented_where_production_upgrades_happen(self):
+        template = ROOT / "deploy/.env.production.example"
+        for name in ("FI_UI_BIND", "FI_GATEWAY_BIND"):
+            with self.subTest(name=name):
+                # Commented out: unset keeps the secure default, and plan.py
+                # does not report it as a key a retained file lacks.
+                self.assertIn(f"# {name}=127.0.0.1\n", template.read_text())
+                self.assertNotIn(name, example_keys(template))
+        readme = (ROOT / "deploy/README.md").read_text()
+        upgrade = readme.split("### Upgrading a production install\n", 1)[1]
+        upgrade = upgrade.split("\n### ", 1)[0]
+        installation = (ROOT / "INSTALLATION.md").read_text()
+        upgrading = installation.split("\n## Upgrading\n", 1)[1].split("\n## ", 1)[0]
+        for text in (upgrade, upgrading):
+            self.assertIn("FI_UI_BIND=0.0.0.0", text)
+            self.assertIn("FI_GATEWAY_BIND=0.0.0.0", text)
+            self.assertIn("deploy/setup.sh", text)
+            self.assertIn("DOCKER-USER", text)
 
     def test_existing_configuration_open_to_other_users_is_refused_before_compose(self):
         original = self.write_config(b"# operator-owned retained credentials\n")
