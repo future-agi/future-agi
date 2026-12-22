@@ -63,6 +63,7 @@ from simulate.services.env_hub.certification import (
     env_hub_launch_for,
     start_certification_job,
 )
+from simulate.services.env_hub.preview import PreviewSplit
 from simulate.services.harness_capacity import SandboxCapacity
 from simulate.services.hosted_harness import (
     HostedHarnessError,
@@ -91,6 +92,9 @@ CUSTOMER_VAULT_SECRET = "sk-customer-vault-secret-do-not-expose"
 SAMPLE_ENV_DIGEST = "sha256:" + ("a" * 64)
 SAMPLE_SUITE_DIGEST = "sha256:" + ("b" * 64)
 SAMPLE_PUBLIC_SUITE_DIGEST = "sha256:" + ("c" * 64)
+SANDBOX_TEMPLATE_NAME = "alk-hosted-v1"
+SANDBOX_TEMPLATE_BUILD_ID = "sha256:" + ("d" * 64)
+SAMPLE_FIXTURE_DIGEST = "sha256:" + ("f" * 64)
 
 
 def _archive_bytes(files: Mapping[str, bytes]) -> bytes:
@@ -105,6 +109,210 @@ def _archive_bytes(files: Mapping[str, bytes]) -> bytes:
     return buffer.getvalue()
 
 
+def _tar_directory(directory: Path) -> bytes:
+    files = {
+        path.relative_to(directory).as_posix(): path.read_bytes()
+        for path in sorted(directory.rglob("*"))
+        if path.is_file()
+    }
+    return _archive_bytes(files)
+
+
+def _write_sealed_manifest(
+    directory: Path,
+    manifest_filename: str,
+    files: Mapping[str, bytes],
+    manifest_fields: Mapping[str, Any],
+) -> dict[str, Any]:
+    directory.mkdir(parents=True, exist_ok=True)
+    file_records: list[dict[str, Any]] = []
+    for relative_path, content in sorted(files.items()):
+        target = directory / relative_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+        file_records.append(
+            {
+                "path": relative_path,
+                "sha256": hashlib.sha256(content).hexdigest(),
+                "size": len(content),
+            }
+        )
+    document: dict[str, Any] = {
+        **dict(manifest_fields),
+        "files": file_records,
+    }
+    document["digest"] = harness_releases._release_digest(document)
+    (directory / manifest_filename).write_text(
+        json.dumps(document, sort_keys=True), encoding="utf-8"
+    )
+    return document
+
+
+def _write_sealed_env_release(
+    target_dir: Path,
+    *,
+    name: str = "parcel_desk",
+) -> dict[str, Any]:
+    fields: dict[str, Any] = {
+        "schema_version": harness_releases.ENVIRONMENT_RELEASE_SCHEMA,
+        "name": name,
+        "world_runtime": "env_package_world",
+        "source": harness_releases.ENV_PACKAGE_SOURCE,
+    }
+    files = {
+        "tools.json": json.dumps(
+            [
+                {
+                    "name": "find_parcel",
+                    "description": "Look up a parcel by id.",
+                    "mutates_state": False,
+                    "parameters": {"type": "object", "properties": {}},
+                }
+            ]
+        ).encode("utf-8"),
+        "policy.json": json.dumps({"rules": []}).encode("utf-8"),
+    }
+    return _write_sealed_manifest(target_dir, "release.json", files, fields)
+
+
+def _write_sealed_suite_release(
+    target_dir: Path,
+    *,
+    environment_digest: str,
+    name: str,
+    scenarios: tuple[tuple[str, str], ...],
+    derived_from: str | None = None,
+) -> dict[str, Any]:
+    scenario_entries: list[dict[str, Any]] = []
+    files: dict[str, bytes] = {}
+    personas: list[dict[str, Any]] = []
+    splits_map: dict[str, str] = {}
+
+    for scenario_key, split_name in scenarios:
+        folder = f"scenarios/{scenario_key}"
+        scenario_entries.append(
+            {
+                "key": scenario_key,
+                "origin": "base",
+                "path": folder,
+                "split": split_name,
+            }
+        )
+        files[f"{folder}/scenario.json"] = json.dumps(
+            {
+                "id": scenario_key,
+                "split": split_name,
+                "instruction": f"Complete task {scenario_key}.",
+            }
+        ).encode("utf-8")
+        personas.append(
+            {
+                "scenario_key": scenario_key,
+                "name": f"Customer {scenario_key}",
+                "situation": f"Ask agent to solve {scenario_key}.",
+            }
+        )
+        splits_map[scenario_key] = split_name
+
+    proofs_doc = {
+        "parity_proof": {
+            "engine": harness_releases.ENV_PACKAGE_PROOF_ENGINE,
+            "parity_matched": True,
+            "known_failure_matched": True,
+            "fixture_digest": SAMPLE_FIXTURE_DIGEST,
+        }
+    }
+    files["proofs.json"] = json.dumps(proofs_doc, sort_keys=True).encode("utf-8")
+    files["provision.json"] = json.dumps(
+        {"personas": personas}, sort_keys=True
+    ).encode("utf-8")
+    files["splits.json"] = json.dumps(
+        {"splits": splits_map}, sort_keys=True
+    ).encode("utf-8")
+
+    fields: dict[str, Any] = {
+        "schema_version": harness_releases.SUITE_RELEASE_SCHEMA,
+        "name": name,
+        "source": harness_releases.ENV_PACKAGE_SOURCE,
+        "environment": {"digest": environment_digest},
+        "scenarios": scenario_entries,
+    }
+    if derived_from is not None:
+        fields["provenance"] = {"derived_from": derived_from}
+
+    return _write_sealed_manifest(target_dir, "suite.json", files, fields)
+
+
+def _write_certified_output(
+    output_dir: Path,
+    version: EnvHubVersion,
+    *,
+    build_id: str = SANDBOX_TEMPLATE_BUILD_ID,
+    template: str | None = SANDBOX_TEMPLATE_NAME,
+    include_public_suite: bool = True,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any] | None]:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    scenarios = (
+        ("train-000", PreviewSplit.TRAIN.value),
+        ("test-000", "test"),
+    )
+    env_manifest = _write_sealed_env_release(output_dir / "environment")
+    suite_manifest = _write_sealed_suite_release(
+        output_dir / "suite",
+        environment_digest=env_manifest["digest"],
+        name="parcel_desk_base",
+        scenarios=scenarios,
+    )
+
+    public_manifest: dict[str, Any] | None = None
+    if include_public_suite:
+        train_scenarios = tuple(
+            (key, split_name)
+            for key, split_name in scenarios
+            if split_name == PreviewSplit.TRAIN.value
+        )
+        public_manifest = _write_sealed_suite_release(
+            output_dir / "public_suite",
+            environment_digest=env_manifest["digest"],
+            name="parcel_desk_public",
+            scenarios=train_scenarios,
+            derived_from=suite_manifest["digest"],
+        )
+
+    preview_doc = {
+        "tasks": [
+            {
+                "id": "train-000",
+                "title": "Task train-000",
+                "split": PreviewSplit.TRAIN.value,
+                "instruction": "Reroute parcel for train-000.",
+                "category": "logistics",
+                "modalities": ["text", "tool"],
+                "tools": ["find_parcel"],
+            }
+        ]
+    }
+    (output_dir / "preview.json").write_text(
+        json.dumps(preview_doc, sort_keys=True), encoding="utf-8"
+    )
+
+    certificate = _certificate_document(
+        version,
+        status=CertificationOutcome.CERTIFIED.value,
+        environment_digest=env_manifest["digest"],
+        suite_digest=suite_manifest["digest"],
+        public_suite_digest=(
+            public_manifest["digest"] if public_manifest is not None else None
+        ),
+        build_id=build_id,
+        template=template,
+    )
+    (output_dir / "certificate.json").write_text(
+        json.dumps(certificate, sort_keys=True), encoding="utf-8"
+    )
+    return env_manifest, suite_manifest, public_manifest
+
+
 def _certificate_document(
     version: EnvHubVersion,
     *,
@@ -115,6 +323,8 @@ def _certificate_document(
     public_suite_digest: str | None = SAMPLE_PUBLIC_SUITE_DIGEST,
     schema_version: str = ENV_HUB_CERTIFICATION_SCHEMA,
     package_digest: str | None = None,
+    build_id: str = SANDBOX_TEMPLATE_BUILD_ID,
+    template: str | None = SANDBOX_TEMPLATE_NAME,
 ) -> dict[str, Any]:
     releases: dict[str, Any] = {}
     if environment_digest:
@@ -123,6 +333,9 @@ def _certificate_document(
         releases["suite"] = suite_digest
     if public_suite_digest:
         releases["public_suite"] = public_suite_digest
+    alk_meta: dict[str, Any] = {"version": "0.4.0", "build_id": build_id}
+    if template is not None:
+        alk_meta["template"] = template
     return {
         "schema_version": schema_version,
         "package": {
@@ -158,7 +371,7 @@ def _certificate_document(
         "releases": releases,
         "hosting": "hosted",
         "answer_exposure": str(version.answer_exposure),
-        "alk": {"version": "0.4.0", "build_id": "alk-hosted-build-1"},
+        "alk": alk_meta,
     }
 
 
@@ -299,13 +512,13 @@ def _gateway_with_sandbox(
 ) -> tuple[HostedHarnessGateway, _Daytona]:
     client = _Daytona()
     client.name = provider_name
-    client.runtime_name = "alk-hosted-v1"
-    client.runtime_digest = "sha256:" + ("d" * 64)
+    client.runtime_name = SANDBOX_TEMPLATE_NAME
+    client.runtime_digest = SANDBOX_TEMPLATE_BUILD_ID
     gateway = object.__new__(HostedHarnessGateway)
     gateway.client = client  # type: ignore[assignment]
     monkeypatch.setattr(
         "simulate.services.harness_capacity.configured_capacity",
-        lambda *_args, **_kwargs: SandboxCapacity("alk-hosted-v1", 4, 8192, 20, 1),
+        lambda *_args, **_kwargs: SandboxCapacity(SANDBOX_TEMPLATE_NAME, 4, 8192, 20, 1),
     )
     if exit_code is not None:
         monkeypatch.setattr(
@@ -792,10 +1005,13 @@ def test_default_certify_ttl_is_1800_seconds(
 @override_settings(
     ENV_HUB_PRIVATE_PUBLISH=True,
     HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+    ALK_E2B_TEMPLATE_REFERENCE=SANDBOX_TEMPLATE_NAME,
+    ALK_E2B_TEMPLATE_BUILD_ID=SANDBOX_TEMPLATE_BUILD_ID,
 )
 def test_one_certification_at_a_time_per_publisher(
     org_and_workspace,
     release_archives,
+    tmp_path: Path,
 ) -> None:
     organization, workspace = org_and_workspace
     publisher_a = _create_publisher(organization, handle="pub-alpha")
@@ -859,17 +1075,12 @@ def test_one_certification_at_a_time_per_publisher(
     assert version_b1.certification_status == EnvHubCertification.CERTIFYING.value
 
     # Once publisher A's active job completes, publisher A may certify version_a2.
-    output_dir = Path(f"/tmp/env-hub-test-{uuid.uuid4().hex}")
-    output_dir.mkdir(parents=True, exist_ok=True)
-    try:
-        (output_dir / "certificate.json").write_text(
-            json.dumps(_certificate_document(version_a1)), encoding="utf-8"
-        )
-        complete_env_hub_job(job_a1, output_dir, exit_code=CertifierExitCode.CERTIFIED)
-    finally:
-        for item in output_dir.glob("*"):
-            item.unlink()
-        output_dir.rmdir()
+    output_dir = tmp_path / "cert-a1"
+    _write_certified_output(output_dir, version_a1)
+    settled_a1 = complete_env_hub_job(
+        job_a1, output_dir, exit_code=CertifierExitCode.CERTIFIED
+    )
+    assert settled_a1.state == HostedHarnessJob.State.COMPLETED
 
     job_a2 = start_certification_job(version_a2, dispatch=False)
     version_a2.refresh_from_db()
@@ -885,10 +1096,13 @@ def test_one_certification_at_a_time_per_publisher(
 @override_settings(
     ENV_HUB_PRIVATE_PUBLISH=True,
     HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+    ALK_E2B_TEMPLATE_REFERENCE=SANDBOX_TEMPLATE_NAME,
+    ALK_E2B_TEMPLATE_BUILD_ID=SANDBOX_TEMPLATE_BUILD_ID,
 )
 def test_exit_0_with_certificate_completes_and_certifies_via_gateway(
     org_and_workspace,
     release_archives,
+    tmp_path: Path,
     monkeypatch,
 ) -> None:
     organization, workspace = org_and_workspace
@@ -903,8 +1117,15 @@ def test_exit_0_with_certificate_completes_and_certifies_via_gateway(
     gateway, client = _gateway_with_sandbox(monkeypatch, exit_code=0)
     attempt = gateway.launch(job, endpoint_base_url=PLATFORM_CALLBACK_URL)
 
-    certificate = _certificate_document(version, status="certified")
-    tarball = _result_tarball(certificate)
+    output_dir = tmp_path / "result"
+    env_manifest, suite_manifest, public_manifest = _write_certified_output(
+        output_dir,
+        version,
+        build_id=attempt.snapshot_digest,
+        template=attempt.snapshot_name,
+    )
+    assert public_manifest is not None
+    tarball = _tar_directory(output_dir)
     client.sandbox.fs.serve_file = lambda path, _timeout: (
         tarball if path == "/tmp/env-hub-result.tar.gz" else b""
     )
@@ -918,15 +1139,19 @@ def test_exit_0_with_certificate_completes_and_certifies_via_gateway(
     assert job_result["schema_version"] == ENV_HUB_JOB_RESULT_SCHEMA
     assert job_result["outcome"] == CertificationOutcome.CERTIFIED.value
     assert job_result["exit_code"] == CertifierExitCode.CERTIFIED.value
-    assert job_result["environment_digest"] == SAMPLE_ENV_DIGEST
-    assert job_result["suite_digest"] == SAMPLE_SUITE_DIGEST
+    assert job_result["environment_digest"] == env_manifest["digest"]
+    assert job_result["suite_digest"] == suite_manifest["digest"]
+    assert job_result["public_suite_digest"] == public_manifest["digest"]
     assert client.deleted is True
 
     version.refresh_from_db()
     assert version.certification_status == EnvHubCertification.CERTIFIED.value
     assert version.certified_at is not None
-    assert version.environment_digest == SAMPLE_ENV_DIGEST
-    assert version.suite_digest == SAMPLE_SUITE_DIGEST
+    assert version.environment_digest == env_manifest["digest"]
+    assert version.suite_digest == suite_manifest["digest"]
+    assert version.environment_release is not None
+    assert version.suite_release is not None
+    assert version.public_suite_release is not None
     assert version.certification_report["static_checks"][0]["id"] == "S1"
     assert version.certification_report["checks"][0]["id"] == "C1"
 
@@ -1352,6 +1577,8 @@ def test_dispatch_failure_reverts_version_to_pending_and_releases_publisher_slot
 @override_settings(
     ENV_HUB_PRIVATE_PUBLISH=True,
     HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+    ALK_E2B_TEMPLATE_REFERENCE=SANDBOX_TEMPLATE_NAME,
+    ALK_E2B_TEMPLATE_BUILD_ID=SANDBOX_TEMPLATE_BUILD_ID,
 )
 def test_complete_env_hub_job_schedules_sandbox_key_retirement(
     org_and_workspace,
@@ -1373,10 +1600,7 @@ def test_complete_env_hub_job_schedules_sandbox_key_retirement(
         "simulate.services.env_hub.certification.schedule_job_sandbox_key_retirement",
         lambda job_id: retired_job_ids.append(job_id),
     )
-    (tmp_path / "certificate.json").write_text(
-        json.dumps(_certificate_document(version, status="certified")),
-        encoding="utf-8",
-    )
+    _write_certified_output(tmp_path, version)
 
     settled = complete_env_hub_job(
         job, tmp_path, exit_code=CertifierExitCode.CERTIFIED
