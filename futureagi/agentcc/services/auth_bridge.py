@@ -1024,9 +1024,10 @@ def retire_key(api_key):
     """
     if api_key.gateway_key_id:
         _revoke_for_retirement(get_gateway_client(), api_key)
-    with transaction.atomic():
-        _mark_revoked(api_key)
-        api_key.delete()
+    # Committed before the delete: the gateway has already revoked the key, so a
+    # delete that fails must not bring it or its grants back.
+    _mark_revoked(api_key)
+    api_key.delete()
     return api_key
 
 

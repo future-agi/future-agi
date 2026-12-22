@@ -21,11 +21,12 @@ only by EE's per-org service credential (never a person's session).
 
 Known limits:
 
-- A Django admin status edit, and any bulk ``QuerySet.update()`` of a key, a
-  grant or a workspace, bypass the signals and the cascade in this module. The
-  key sync does not look at a grant key's parent, so the grants of a parent
-  revoked that way stay live until they expire. Callers that bulk-update call
-  ``revoke_org_grants`` / ``revoke_workspace_grants`` themselves.
+- These bypass the cascade in this module, so the grants of the parent stay live
+  until they expire: a status edit or a delete in Django admin, a revoke that
+  starts on the gateway and arrives through the key sync, the console's "rotate
+  secret" of a parent, and any bulk ``QuerySet.update()`` of a key, a grant or a
+  workspace. Callers that bulk-update call ``revoke_org_grants`` /
+  ``revoke_workspace_grants`` themselves.
 - ``spend_cap_micros`` is optional: absent, it is the workspace's cap, and a
   larger value is lowered to that cap.
 - The views do not use ``@validated_request``; ``parse_request`` and
@@ -58,9 +59,9 @@ takes 2, then 4, then 5. The parent revoke and rotation take 3, then 4, then 5
 (through ``revoke_grants_of``), and so does an expiry edit of the parent
 (``key_expiry_changed``; an edit of a grant key takes 4 then 5). EE's DELETE (``revoke``), the credential
 revoke and retire cascades (``revoke_org_grants``, 1, 4, 5) and the console
-revoke of a grant key (``lock_grant_of`` first, then the key's row; also
-``auth_bridge.revoke_key`` and ``delete_key``) take 4 then 5. ``tests/test_deployment_grant_r3_locks.py`` asserts the mint's, the
-workspace cascade's and the console revoke's order.
+revoke of a grant key (``lock_grant_of`` first, then the key's row:
+``auth_bridge.revoke_key`` and ``retire_key``, and ``retirement_733``) take 4
+then 5.
 """
 
 import hashlib
@@ -73,6 +74,7 @@ from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
+import httpx
 import structlog
 from django.db import router, transaction
 from django.db.models import Count, Q, Sum
@@ -982,8 +984,7 @@ def lock_grant_of(key: AgentccAPIKey, using=None) -> None:
 
 def is_grant_key(key: AgentccAPIKey) -> bool:
     """Whether ``key`` is a deployment grant's gateway key: fixed, like an EE
-    agent key (its expiry cannot be moved later and the console cannot rotate
-    it)."""
+    agent key: its expiry cannot be moved later."""
     return AgentccDeploymentGrant.objects.filter(api_key_id=key.pk).exists()
 
 
@@ -998,6 +999,15 @@ def _revoke_on_gateway(gateway_key_id: str) -> bool:
             "ee_deployment_grant_revoke_not_synced",
             key_id=gateway_key_id,
             status_code=exc.status_code,
+        )
+        return False
+    except httpx.HTTPError as exc:
+        # The client passes on a connection that breaks during the answer. The
+        # caller's next grant key must still be sent.
+        logger.warning(
+            "ee_deployment_grant_revoke_not_synced",
+            key_id=gateway_key_id,
+            error_class=type(exc).__name__,
         )
         return False
     return True

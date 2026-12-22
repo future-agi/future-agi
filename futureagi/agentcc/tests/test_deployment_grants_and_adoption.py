@@ -5,9 +5,14 @@ from __future__ import annotations
 import secrets
 import time
 import uuid
+from unittest.mock import MagicMock
 
+import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
+from django.core.cache import cache
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import include, path
 from django.utils import timezone
 
@@ -19,9 +24,15 @@ from accounts.omega_session import (
 )
 from agentcc.models import AgentccAPIKey, AgentccDeploymentGrant
 from agentcc.models.mcp_service_provisioning import AgentccEEAgentKey
+from agentcc.services import (
+    auth_bridge,
+    ee_host_assertion,
+    key_notices,
+    retirement_733,
+)
 from agentcc.services import deployment_grants as grants
-from agentcc.services import ee_host_assertion
 from agentcc.services import mcp_service_provisioning as provisioning
+from agentcc.services.gateway_client import GatewayClientError
 from agentcc.tests.test_mcp_service_provisioning import (
     FakeGateway,
     _bearer,
@@ -359,3 +370,81 @@ def test_console_revoke_or_delete_of_a_grant_key_ends_only_that_grant(
     assert _is_live(sibling)
     parent.refresh_from_db()
     assert parent.status == AgentccAPIKey.ACTIVE
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "error",
+    [
+        GatewayClientError("unavailable", status_code=503),
+        httpx.ReadError("the connection broke"),
+    ],
+    ids=["503", "broken connection"],
+)
+def test_a_grant_key_the_gateway_did_not_revoke_is_sent_again(
+    gateway, console_grants, monkeypatch, error
+):
+    owner, make = console_grants
+    parent, made = make("dep_one", "dep_two")
+    grant_keys = {grant.api_key.gateway_key_id for grant in made}
+    tried = []
+
+    def revoke_key(key_id):
+        tried.append(key_id)
+        if key_id in grant_keys:
+            raise error
+        return {}
+
+    monkeypatch.setattr(gateway, "revoke_key", revoke_key)
+
+    response = _bearer(owner).post(f"/agentcc/api-keys/{parent.pk}/revoke/", {})
+
+    assert response.status_code == 200, response.json()
+    assert [_is_live(grant) for grant in made] == [False, False]
+    # The first failure does not stop the second call.
+    assert set(tried) == {parent.gateway_key_id, *grant_keys}
+
+    # The gateway is back: the scheduled sweep sends both again.
+    cache.delete(key_notices.NOTICE_SWEEP_FAILED_RUNS_KEY)
+    back = MagicMock()
+    key_notices.sweep(back)
+    sent_again = {call.args[0] for call in back.revoke_key.call_args_list}
+    assert grant_keys <= sent_again
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_delete_that_fails_leaves_the_key_and_its_grants_revoked(
+    console_grants, monkeypatch
+):
+    _, make = console_grants
+    parent, (grant,) = make("dep_one")
+    monkeypatch.setattr(
+        AgentccAPIKey, "delete", MagicMock(side_effect=RuntimeError("no database"))
+    )
+
+    with pytest.raises(RuntimeError):
+        auth_bridge.retire_key(parent)
+
+    parent.refresh_from_db()
+    assert parent.status == AgentccAPIKey.REVOKED
+    assert not _is_live(grant)
+
+
+def test_retirement_locks_a_grant_before_its_key(gateway, console_grants, monkeypatch):
+    monkeypatch.setattr(gateway, "list_keys", lambda: {"data": []}, raising=False)
+    _, make = console_grants
+    _, (grant,) = make("dep_one")
+    AgentccAPIKey._base_manager.filter(pk=grant.api_key_id).update(owner="playground")
+
+    with CaptureQueriesContext(
+        connection,
+    ) as queries:
+        retirement_733.retire_selected_keys(MagicMock(issuance_is_off=lambda: True))
+
+    locked = [
+        "grant" if f'FROM "{AgentccDeploymentGrant._meta.db_table}"' in sql else "key"
+        for sql in (query["sql"] for query in queries)
+        if "FOR UPDATE" in sql and grant.api_key_id.hex in sql
+    ]
+    assert locked[:2] == ["grant", "key"]
+    assert not _is_live(grant)
