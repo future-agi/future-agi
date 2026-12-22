@@ -212,6 +212,7 @@ describe("Org Config opened before its config loads, admission caps active", () 
       await save(onClose);
       expectNoEnforcementOffPost();
       expect(post).toHaveBeenCalledTimes(1);
+      // No version: the draft was not made from the config that arrived.
       expect(post).toHaveBeenCalledWith(
         UPDATE_URL,
         { cost_tracking: { enabled: true } },
@@ -296,7 +297,7 @@ describe("Org Config opened before its config loads, admission caps active", () 
       await save(onClose);
       expect(post).toHaveBeenLastCalledWith(
         UPDATE_URL,
-        { budgets: { enabled: false } },
+        { budgets: { enabled: false }, expected_version: 5 },
         expect.anything(),
       );
     },

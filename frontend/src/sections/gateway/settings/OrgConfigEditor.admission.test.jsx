@@ -304,9 +304,10 @@ describe("Org Config admission activation", () => {
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     expect(post.mock.calls[0][1].budgets).toMatchObject({
       policy_revision: 7,
-      enabled: true,
       admission_caps_enabled: false,
     });
+    // Left out of the patch, so budgets stay on.
+    expect(post.mock.calls[0][1].budgets).not.toHaveProperty("enabled");
     await screen.findByText("Daily caps inactive");
   });
   it.each(["Member", "Viewer"])("keeps %s read-only", async () => {

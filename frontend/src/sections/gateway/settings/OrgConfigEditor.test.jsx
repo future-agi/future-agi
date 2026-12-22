@@ -288,7 +288,7 @@ describe("OrgConfigEditor", () => {
     expect(post).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenCalledWith(
       "/agentcc/gateways/gw-1/update-config/",
-      { rate_limiting: { global_rpm: 120 } },
+      { rate_limiting: { global_rpm: 120 }, expected_version: 5 },
       expect.any(Object),
     );
     post.mock.calls.forEach(([url]) => expect(url).not.toMatch(/org-configs/));
@@ -329,7 +329,7 @@ describe("OrgConfigEditor", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(post).toHaveBeenCalledTimes(1);
     const [, body] = post.mock.calls[0];
-    expect(Object.keys(body)).toEqual(["guardrails"]);
+    expect(Object.keys(body)).toEqual(["guardrails", "expected_version"]);
     expect(body.guardrails.rules).toEqual([
       expect.objectContaining({
         name: "openai-moderation",
@@ -380,6 +380,7 @@ describe("OrgConfigEditor", () => {
     // section, and the check keeps its policy and everything else as stored.
     expect(body).toEqual({
       guardrails: { checks: { "openai-moderation": { enabled: false } } },
+      expected_version: 5,
     });
   });
 
@@ -428,7 +429,7 @@ describe("OrgConfigEditor", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(post).toHaveBeenCalledTimes(1);
     const [, body] = post.mock.calls[0];
-    expect(Object.keys(body)).toEqual(["rate_limiting"]);
+    expect(Object.keys(body)).toEqual(["rate_limiting", "expected_version"]);
   });
 
   it.each([
@@ -1183,6 +1184,7 @@ describe("stored and applied config receipts", () => {
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
     expect(post.mock.calls[1][1]).toEqual({
       rate_limiting: { global_rpm: 180 },
+      expected_version: 6,
     });
   });
 

@@ -255,7 +255,7 @@ describe("a newer read with active caps reaches an editor opened on an inactive 
       expect(post).toHaveBeenCalledTimes(1);
       expect(post).toHaveBeenCalledWith(
         UPDATE_URL,
-        { cost_tracking: { enabled: true } },
+        { cost_tracking: { enabled: true }, expected_version: 4 },
         expect.anything(),
       );
     },
@@ -305,7 +305,7 @@ describe("gateway save-path rules with the newer active read", () => {
     expect(post).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenCalledWith(
       UPDATE_URL,
-      { cost_tracking: { enabled: true } },
+      { cost_tracking: { enabled: true }, expected_version: 4 },
       expect.anything(),
     );
   });
@@ -351,14 +351,14 @@ describe("gateway save-path rules with the newer active read", () => {
     expect(post).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenLastCalledWith(
       UPDATE_URL,
-      { cost_tracking: { enabled: true } },
+      { cost_tracking: { enabled: true }, expected_version: 4 },
       expect.anything(),
     );
     await save(onClose);
     expect(post).toHaveBeenCalledTimes(2);
     expect(post).toHaveBeenLastCalledWith(
       UPDATE_URL,
-      { budgets: { org_limit: 7 } },
+      { budgets: { org_limit: 7 }, expected_version: 6 },
       expect.anything(),
     );
     expectNoEnforcementOffPost();

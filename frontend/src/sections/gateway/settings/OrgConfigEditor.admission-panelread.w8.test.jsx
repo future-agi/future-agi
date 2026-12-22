@@ -193,7 +193,7 @@ function expectOnlyTheOtherEditSaved() {
   expect(post).toHaveBeenCalledTimes(1);
   expect(post).toHaveBeenCalledWith(
     UPDATE_URL,
-    { cost_tracking: { enabled: true } },
+    { cost_tracking: { enabled: true }, expected_version: 4 },
     expect.anything(),
   );
 }
@@ -317,7 +317,7 @@ describe("the newest read decides", () => {
     expect(post).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenCalledWith(
       UPDATE_URL,
-      { budgets: { enabled: false } },
+      { budgets: { enabled: false }, expected_version: 4 },
       expect.anything(),
     );
   });
@@ -348,7 +348,7 @@ describe("the newest read decides", () => {
     expect(post).toHaveBeenCalledTimes(2);
     expect(post).toHaveBeenLastCalledWith(
       UPDATE_URL,
-      { budgets: { enabled: false } },
+      { budgets: { enabled: false }, expected_version: 6 },
       expect.anything(),
     );
   });
@@ -367,7 +367,7 @@ describe("the newest read decides", () => {
       expect(post).toHaveBeenCalledTimes(1);
       expect(post).toHaveBeenCalledWith(
         UPDATE_URL,
-        { budgets: { enabled: false } },
+        { budgets: { enabled: false }, expected_version: 4 },
         expect.anything(),
       );
     },

@@ -51,9 +51,9 @@ vi.mock("../providers/hooks/useGatewayConfig", () => ({
     data: { org_sections_enforced: ["budgets", "routing"] },
   }),
 }));
-vi.mock("../hooks/useConfigPatch", () => ({
+vi.mock("../hooks/useConfigPatch", async (importOriginal) => ({
+  ...(await importOriginal()),
   useConfigPatch: () => ({ mutate: legacySave, isPending: false }),
-  buildConfigPatch: (_saved, draft) => draft,
   guardrailsForSave: (value) => value,
 }));
 vi.mock("./ProviderConfigTab", stub);

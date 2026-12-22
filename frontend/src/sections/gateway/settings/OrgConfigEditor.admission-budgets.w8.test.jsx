@@ -194,7 +194,7 @@ describe("Org Config enforcement-off dependency", () => {
       expect(post).toHaveBeenCalledTimes(1);
       expect(post).toHaveBeenCalledWith(
         UPDATE_URL,
-        { cost_tracking: { enabled: true } },
+        { cost_tracking: { enabled: true }, expected_version: 4 },
         expect.anything(),
       );
     },
@@ -232,7 +232,7 @@ describe("Org Config enforcement-off dependency", () => {
       await save(onClose);
       expect(post).toHaveBeenLastCalledWith(
         UPDATE_URL,
-        { budgets: { enabled: false } },
+        { budgets: { enabled: false }, expected_version: 5 },
         expect.anything(),
       );
     },
@@ -265,7 +265,7 @@ describe("Org Config enforcement-off dependency", () => {
       expect(post).toHaveBeenCalledTimes(1);
       expect(post).toHaveBeenCalledWith(
         UPDATE_URL,
-        { budgets: { enabled: false } },
+        { budgets: { enabled: false }, expected_version: 4 },
         expect.anything(),
       );
     },
@@ -281,7 +281,7 @@ describe("Org Config enforcement-off dependency", () => {
     await save(onClose);
     expect(post).toHaveBeenCalledWith(
       UPDATE_URL,
-      { budgets: { enabled: true } },
+      { budgets: { enabled: true }, expected_version: 4 },
       expect.anything(),
     );
   });
