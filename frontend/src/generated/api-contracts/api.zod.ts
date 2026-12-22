@@ -36952,24 +36952,70 @@ export const ModelHubDevelopsCreateDatasetFromLocalFileCreateResponse =
     }),
   });
 
-export const modelHubDevelopsCreateDatasetManuallyCreateBodyNumberOfRowsDefault = 1;
+export const modelHubDevelopsCreateDatasetManuallyCreateBodyDatasetNameMax = 2000;
 
-export const modelHubDevelopsCreateDatasetManuallyCreateBodyNumberOfColumnsDefault = 1;
+export const modelHubDevelopsCreateDatasetManuallyCreateBodyNumberOfRowsDefault = 1;
+export const modelHubDevelopsCreateDatasetManuallyCreateBodyNumberOfRowsMin = 0;
+export const modelHubDevelopsCreateDatasetManuallyCreateBodyNumberOfRowsMax = 100;
+
+export const modelHubDevelopsCreateDatasetManuallyCreateBodyNumberOfColumnsMax = 100;
+
+export const modelHubDevelopsCreateDatasetManuallyCreateBodyColumnsItemNameMax = 2000;
+
+export const modelHubDevelopsCreateDatasetManuallyCreateBodyColumnsItemTypeDefault = `text`;
+export const modelHubDevelopsCreateDatasetManuallyCreateBodyColumnsItemRoleDefault = `metadata`;
 
 export const ModelHubDevelopsCreateDatasetManuallyCreateBody = zod.object({
-  dataset_name: zod.string().min(1),
+  dataset_name: zod
+    .string()
+    .min(1)
+    .max(modelHubDevelopsCreateDatasetManuallyCreateBodyDatasetNameMax),
   number_of_rows: zod
     .number()
-    .min(1)
+    .min(modelHubDevelopsCreateDatasetManuallyCreateBodyNumberOfRowsMin)
+    .max(modelHubDevelopsCreateDatasetManuallyCreateBodyNumberOfRowsMax)
     .default(
       modelHubDevelopsCreateDatasetManuallyCreateBodyNumberOfRowsDefault,
     ),
   number_of_columns: zod
     .number()
     .min(1)
-    .default(
-      modelHubDevelopsCreateDatasetManuallyCreateBodyNumberOfColumnsDefault,
-    ),
+    .max(modelHubDevelopsCreateDatasetManuallyCreateBodyNumberOfColumnsMax)
+    .optional(),
+  columns: zod
+    .array(
+      zod.object({
+        name: zod
+          .string()
+          .min(1)
+          .max(
+            modelHubDevelopsCreateDatasetManuallyCreateBodyColumnsItemNameMax,
+          ),
+        type: zod
+          .enum([
+            "text",
+            "integer",
+            "float",
+            "boolean",
+            "json",
+            "array",
+            "datetime",
+          ])
+          .default(
+            modelHubDevelopsCreateDatasetManuallyCreateBodyColumnsItemTypeDefault,
+          ),
+        role: zod
+          .enum(["input", "expected", "metadata"])
+          .default(
+            modelHubDevelopsCreateDatasetManuallyCreateBodyColumnsItemRoleDefault,
+          ),
+      }),
+    )
+    .optional(),
+  kind: zod.enum(["rows", "task_suite"]).optional(),
+  environment: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
 });
 
 export const ModelHubDevelopsCreateDatasetManuallyCreateResponse = zod.object({

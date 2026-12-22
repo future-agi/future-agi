@@ -232950,6 +232950,44 @@
                 }
             }
         },
+        "ManualDatasetColumn": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 2000,
+                    "minLength": 1
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "text",
+                        "integer",
+                        "float",
+                        "boolean",
+                        "json",
+                        "array",
+                        "datetime"
+                    ],
+                    "default": "text"
+                },
+                "role": {
+                    "title": "Role",
+                    "type": "string",
+                    "enum": [
+                        "input",
+                        "expected",
+                        "metadata"
+                    ],
+                    "default": "metadata"
+                }
+            }
+        },
         "ManualDatasetCreateRequest": {
             "required": [
                 "dataset_name"
@@ -232959,19 +232997,46 @@
                 "dataset_name": {
                     "title": "Dataset name",
                     "type": "string",
+                    "maxLength": 2000,
                     "minLength": 1
                 },
                 "number_of_rows": {
                     "title": "Number of rows",
                     "type": "integer",
                     "default": 1,
-                    "minimum": 1
+                    "maximum": 100,
+                    "minimum": 0
                 },
                 "number_of_columns": {
                     "title": "Number of columns",
                     "type": "integer",
-                    "default": 1,
+                    "maximum": 100,
                     "minimum": 1
+                },
+                "columns": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ManualDatasetColumn"
+                    }
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "rows",
+                        "task_suite"
+                    ]
+                },
+                "environment": {
+                    "title": "Environment",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
                 }
             }
         },
