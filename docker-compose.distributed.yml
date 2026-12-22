@@ -447,7 +447,7 @@ services:
     image: futureagi/frontend:${FRONTEND_VERSION:-v1.68.0}
     # x-release-please-end
     ports:
-      - "${FI_UI_BIND:-127.0.0.1}:${FRONTEND_PORT:-3000}:8080"
+      - "${FI_UI_BIND-127.0.0.1}:${FRONTEND_PORT:-3000}:8080"
     environment:
       # The API as browsers reach it: the backend's published port unless set.
       # Override per deployment (e.g. https://api.example.com for split-domain).
@@ -763,7 +763,7 @@ services:
     image: futureagi/agentcc-gateway:${AGENTCC_GATEWAY_VERSION:-v1.68.0}
     # x-release-please-end
     ports:
-      - "${FI_GATEWAY_BIND:-127.0.0.1}:${AGENTCC_GATEWAY_PORT:-8090}:8080"
+      - "${FI_GATEWAY_BIND-127.0.0.1}:${AGENTCC_GATEWAY_PORT:-8090}:8080"
     env_file:
       - path: .env
         required: false

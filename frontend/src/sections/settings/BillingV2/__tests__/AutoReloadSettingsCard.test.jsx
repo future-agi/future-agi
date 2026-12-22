@@ -228,4 +228,50 @@ describe("AutoReloadSettingsCard", () => {
       screen.getByRole("button", { name: /Save auto-reload settings/i }),
     ).toBeDisabled();
   });
+
+  it("scrolls to payment methods when clicking the default payment method warning link", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          auto_reload_enabled: false,
+          auto_reload_threshold_usd: 10,
+          auto_reload_amount_usd: 50,
+          has_payment_method: false,
+          min_threshold_usd: 5,
+          min_amount_usd: 10,
+          max_amount_usd: 1000,
+        },
+      },
+    });
+
+    const scrollIntoView = vi.fn();
+    const anchor = document.createElement("div");
+    anchor.id = "billing-payment-methods";
+    anchor.scrollIntoView = scrollIntoView;
+    document.body.appendChild(anchor);
+
+    try {
+      const { default: AutoReloadSettingsCard } = await import(
+        "../AutoReloadSettingsCard"
+      );
+      renderWithQuery(<AutoReloadSettingsCard />);
+
+      await waitFor(() =>
+        expect(screen.getByText("Automatic Credit Reload")).toBeInTheDocument(),
+      );
+
+      fireEvent.click(screen.getByLabelText("Enable automatic credit reload"));
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /Add a default payment method below/i,
+        }),
+      );
+      expect(scrollIntoView).toHaveBeenCalledWith({
+        behavior: "smooth",
+        block: "start",
+      });
+    } finally {
+      anchor.remove();
+    }
+  });
 });

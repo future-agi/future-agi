@@ -25,10 +25,31 @@ spec:
       port: {{ $c.service.httpPort }}
       targetPort: otlp-http
       protocol: TCP
+    {{- if not $c.service.separateAdminService }}
     - name: admin
       port: 9464
       targetPort: admin
       protocol: TCP
+    {{- end }}
+{{- if $c.service.separateAdminService }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "futureagi.component" $ctx }}-admin
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "futureagi.componentLabels" $ctx | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "futureagi.selectorLabels" $ctx | nindent 4 }}
+  ports:
+    - name: admin
+      port: 9464
+      targetPort: admin
+      protocol: TCP
+{{- end }}
 {{- if $c.autoscaling.enabled }}
 ---
 {{ include "futureagi.hpa" (dict "root" . "component" "fi-collector" "name" (include "futureagi.component" $ctx) "autoscaling" $c.autoscaling) }}
