@@ -9,7 +9,9 @@ from decimal import Decimal, InvalidOperation
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Q, Sum
+from django.utils import timezone
 
+from accounts.models import Organization
 from tracer.constants.grouping_versions import SAMPLED_GROUPING_POLICY_VERSIONS
 from tracer.models.trace_grouping import (
     TraceGroupingAttempt,
@@ -207,6 +209,12 @@ def reserve_call(
         budget = _money(
             getattr(settings, "ERROR_FEED_GROUPING_PROJECT_BUDGET_USD", "0")
         )
+        daily_budget_raw = getattr(
+            settings, "ERROR_FEED_GROUPING_DAILY_BUDGET_USD", None
+        )
+        daily_budget = (
+            _money(daily_budget_raw) if daily_budget_raw not in (None, "") else None
+        )
         work_budget = _money(
             getattr(settings, "ERROR_FEED_GROUPING_WORK_BUDGET_USD", "0")
         )
@@ -230,11 +238,30 @@ def reserve_call(
         tenant_committed = (tenant_totals["spent"] or Decimal(0)) + (
             tenant_totals["reserved"] or Decimal(0)
         )
+        daily_committed = Decimal(0)
+        if daily_budget is not None and daily_budget > 0:
+            day_start = timezone.now().replace(
+                hour=0, minute=0, second=0, microsecond=0
+            )
+            daily_calls = TraceGroupingCall.no_workspace_objects.filter(
+                scope=scope, created_at__gte=day_start
+            ).only("cost_usd", "max_cost_usd")
+            daily_committed = sum(
+                (
+                    (item.cost_usd if item.cost_usd is not None else item.max_cost_usd)
+                    for item in daily_calls
+                ),
+                Decimal(0),
+            )
+        daily_exceeded = daily_budget is not None and (
+            daily_budget <= 0 or daily_committed + amount > daily_budget
+        )
         if getattr(settings, "ERROR_FEED_GROUPING_BUDGET_ENFORCED", True) and (
             budget <= 0
             or work_budget <= 0
             or tenant_budget <= 0
             or scope.spent_usd + scope.reserved_usd + amount > budget
+            or daily_exceeded
             or work_committed + amount > work_budget
             or tenant_committed + amount > tenant_budget
         ):
@@ -246,6 +273,7 @@ def reserve_call(
                         budget <= 0
                         or scope.spent_usd + scope.reserved_usd + amount > budget,
                     ),
+                    ("daily", daily_exceeded),
                     (
                         "work",
                         work_budget <= 0 or work_committed + amount > work_budget,
@@ -422,3 +450,77 @@ def settle_call(
         # Unknown outcomes retain their reservation until a matching final
         # receipt or audited manual reconciliation; never silently refund.
         return _receipt(call)
+
+
+def reconcile_unknown_call(
+    *,
+    call_id: uuid.UUID,
+    cost_usd: object,
+    gateway_request_id: str | None = None,
+    apply: bool = False,
+) -> dict:
+    """Audited reconciliation for a grouping call stuck in status=unknown.
+
+    Transitions the call to ``settled`` with the verified ``cost_usd``,
+    releasing its ``max_cost_usd`` reservation and adding ``cost_usd`` to
+    ``scope.spent_usd`` atomically under the standard organization -> scope
+    lock order. Defaults to dry-run (``apply=False``).
+    """
+    actual = _money(cost_usd)
+    with transaction.atomic():
+        call_stub = (
+            TraceGroupingCall.no_workspace_objects.select_related("scope")
+            .filter(pk=call_id)
+            .first()
+        )
+        if call_stub is None:
+            raise GroupingNotFound("grouping call was not found")
+        Organization.objects.select_for_update(no_key=True).get(
+            pk=call_stub.scope.organization_id
+        )
+        scope = TraceGroupingScope.no_workspace_objects.select_for_update().get(
+            pk=call_stub.scope_id
+        )
+        call = (
+            TraceGroupingCall.no_workspace_objects.select_for_update()
+            .filter(pk=call_id, scope=scope)
+            .first()
+        )
+        if call is None:
+            raise GroupingNotFound("grouping call was not found")
+        if call.status != "unknown":
+            raise GroupingConflict(
+                f"only unknown-status calls can be reconciled (current: {call.status})"
+            )
+        reserved_release = call.max_cost_usd
+        new_reserved = max(Decimal(0), scope.reserved_usd - reserved_release)
+        new_spent = scope.spent_usd + actual
+        if apply:
+            call.status = "settled"
+            call.cost_usd = actual
+            call.save(update_fields=["status", "cost_usd", "updated_at"])
+            scope.reserved_usd = new_reserved
+            scope.spent_usd = new_spent
+            scope.save(update_fields=["reserved_usd", "spent_usd", "updated_at"])
+            details = {
+                "event": "grouping_unknown_call_reconciled",
+                "call_id": str(call.id),
+                "project_id": str(scope.project_id),
+                "gateway_request_id": gateway_request_id or "",
+                "released_reserved_usd": str(reserved_release),
+                "actual_cost_usd": str(actual),
+            }
+            logger.info(json.dumps(details, sort_keys=True), extra=details)
+        return {
+            "call_id": str(call.id),
+            "project_id": str(scope.project_id),
+            "request_key": call.request_key,
+            "gateway_request_id": gateway_request_id,
+            "apply": apply,
+            "previous_status": "unknown",
+            "status": "settled" if apply else "unknown",
+            "released_reserved_usd": str(reserved_release),
+            "actual_cost_usd": str(actual),
+            "scope_reserved_usd": str(new_reserved if apply else scope.reserved_usd),
+            "scope_spent_usd": str(new_spent if apply else scope.spent_usd),
+        }

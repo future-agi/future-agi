@@ -111,7 +111,6 @@ func (h *Handlers) OCR(w http.ResponseWriter, r *http.Request) {
 				provider = orgP
 				rc.Provider = providerID
 				rc.Metadata["org_provider"] = "true"
-				rc.Metadata["billing_mode"] = billingBYOK // the org's own key
 				req.Model = upstream
 				err = nil
 			}
@@ -123,7 +122,7 @@ func (h *Handlers) OCR(w http.ResponseWriter, r *http.Request) {
 	} else {
 		req.Model = upstreamModel
 		if shouldApplyOrgProviderOverride(rc) {
-			provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
+			provider = h.overrideWithOrgKey(rc, orgID, orgCfg, provider)
 		}
 	}
 	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {

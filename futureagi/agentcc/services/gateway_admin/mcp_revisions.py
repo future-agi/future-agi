@@ -2,6 +2,7 @@
 
 from typing import cast
 
+import httpx
 from pydantic import ValidationError
 
 from agentcc.contracts.gateway_admin import MCPRevision
@@ -22,7 +23,12 @@ def _call(
         base_url=gateway_client.AGENTCC_GATEWAY_INTERNAL_URL,
         admin_token=gateway_client.AGENTCC_ADMIN_TOKEN,
     )
-    return client._request(method, path, params=params)
+    try:
+        return client._request(method, path, params=params)
+    except httpx.HTTPError as exc:
+        raise GatewayClientError(f"{path} transport error: {exc}") from exc
+    except ValueError as exc:
+        raise GatewayClientError(f"{path} returned a body that is not JSON") from exc
 
 
 def list_revisions(org_id: str) -> list[dict[str, object]]:

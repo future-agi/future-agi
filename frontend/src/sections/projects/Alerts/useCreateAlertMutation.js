@@ -97,6 +97,9 @@ const SERVER_TO_FORM_FIELD = Object.freeze({
   notification_emails: "notification.emails",
   slack_webhook_url: "notification.slack.webhookUrl",
   webhook_url: "notification.webhook.url",
+  pagerduty_routing_key: "notification.pagerduty.routingKey",
+  dynatrace_environment_url: "notification.dynatrace.environmentUrl",
+  dynatrace_api_token: "notification.dynatrace.apiToken",
 });
 
 function formatErrorValue(value) {

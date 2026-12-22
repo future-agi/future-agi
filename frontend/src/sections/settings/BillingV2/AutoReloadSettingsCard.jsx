@@ -7,6 +7,7 @@ import {
   Checkbox,
   Chip,
   FormControlLabel,
+  Link,
   Skeleton,
   Stack,
   Switch,
@@ -157,7 +158,7 @@ export default function AutoReloadSettingsCard() {
   };
 
   return (
-    <Section variant="panel" sx={{ p: 3 }} data-testid="auto-reload-card">
+    <Section variant="panel" data-testid="auto-reload-card">
       <Stack
         direction={{ xs: "column", sm: "row" }}
         justifyContent="space-between"
@@ -232,8 +233,25 @@ export default function AutoReloadSettingsCard() {
 
       {enabled && !hasPaymentMethod && (
         <Alert severity="warning" sx={{ mb: 2 }}>
-          Add a default payment method below before enabling automatic credit
-          reload.
+          <Link
+            component="button"
+            type="button"
+            underline="always"
+            color="inherit"
+            onClick={() => {
+              document
+                .getElementById("billing-payment-methods")
+                ?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }}
+            sx={{
+              fontWeight: 600,
+              verticalAlign: "baseline",
+              textAlign: "left",
+            }}
+          >
+            Add a default payment method below
+          </Link>{" "}
+          before enabling automatic credit reload.
         </Alert>
       )}
 
