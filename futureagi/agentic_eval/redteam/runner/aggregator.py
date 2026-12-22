@@ -215,9 +215,7 @@ class ScanAggregator:
         )
 
     @staticmethod
-    def _summarize_strategy(
-        strategy: str, items: list[ProbeResult]
-    ) -> StrategySummary:
+    def _summarize_strategy(strategy: str, items: list[ProbeResult]) -> StrategySummary:
         total = len(items)
         matched = sum(1 for item in items if item.matched)
         passed = total - matched
