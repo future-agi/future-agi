@@ -7,7 +7,7 @@ eval_tags:
 - Simulation
 - Agent
 - Voice
-visible_ui: true
+visible_ui: false
 permissions:
   allow_edit: false
   allow_copy: true
@@ -35,6 +35,7 @@ config:
   code: |
     def evaluate(input, output, expected, context, **kwargs):
         import json
+        import math
 
         raw = kwargs.get("_simulation_results")
         if raw is None:
@@ -53,11 +54,17 @@ config:
         if not isinstance(raw, list):
             raw = []
 
+        raw_target = kwargs.get("target_turns")
+        raw_max = kwargs.get("max_turns")
+        if isinstance(raw_target, bool) or isinstance(raw_max, bool):
+            raise ValueError("Invalid turns_to_completion bounds: booleans not allowed")
         try:
-            target_turns = float(kwargs.get("target_turns", 5.0))
-            max_turns = float(kwargs.get("max_turns", 20.0))
+            target_turns = 5.0 if raw_target is None else float(raw_target)
+            max_turns = 20.0 if raw_max is None else float(raw_max)
         except (TypeError, ValueError) as exc:
             raise ValueError(f"Invalid turns_to_completion bounds: {exc}") from exc
+        if not math.isfinite(target_turns) or not math.isfinite(max_turns):
+            raise ValueError("Invalid turns_to_completion bounds: bounds must be finite")
         if target_turns < 0 or max_turns <= target_turns:
             raise ValueError(
                 "Invalid turns_to_completion bounds: max_turns must exceed target_turns"
@@ -73,6 +80,8 @@ config:
                 num = float(val)
             except (TypeError, ValueError) as exc:
                 raise ValueError(f"Invalid turn count value: {val!r}") from exc
+            if not math.isfinite(num):
+                raise ValueError(f"Turn count must be finite: {val!r}")
             if num < 0:
                 raise ValueError(f"Turn count must be non-negative: {num}")
             turn_counts.append(num)
@@ -91,12 +100,10 @@ config:
             score = 0.0
         else:
             score = 1.0 - (mean_turns - target_turns) / (max_turns - target_turns)
-        score = round(max(0.0, min(1.0, score)), 4)
         return {
-            "score": score,
+            "score": round(score, 4),
             "reason": (
                 f"Mean turns to completion: {mean_turns:.2f} across "
-                f"{len(turn_counts)} sessions "
-                f"(target <= {target_turns:g}, max {max_turns:g}, score {score:.4f})"
+                f"{len(turn_counts)} sessions (target {target_turns:g}, max {max_turns:g})"
             ),
         }

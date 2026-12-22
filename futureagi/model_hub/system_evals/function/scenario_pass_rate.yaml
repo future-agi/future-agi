@@ -7,7 +7,7 @@ eval_tags:
 - Simulation
 - Agent
 - Voice
-visible_ui: true
+visible_ui: false
 permissions:
   allow_edit: false
   allow_copy: true
@@ -24,6 +24,19 @@ config:
   code: |
     def evaluate(input, output, expected, context, **kwargs):
         import json
+
+        def _parse_bool(value, field_name):
+            if isinstance(value, bool):
+                return value
+            if isinstance(value, (int, float)) and value in (0, 1):
+                return bool(value)
+            if isinstance(value, str):
+                norm = value.strip().lower()
+                if norm in ("true", "yes", "1"):
+                    return True
+                if norm in ("false", "no", "0"):
+                    return False
+            raise ValueError(f"Invalid boolean value for {field_name!r}: {value!r}")
 
         raw = kwargs.get("_simulation_results")
         if raw is None:
@@ -42,15 +55,19 @@ config:
         if not isinstance(raw, list):
             raw = []
 
-        rows = [row for row in raw if isinstance(row, dict)]
+        rows = [
+            row
+            for row in raw
+            if isinstance(row, dict) and row.get("passed") is not None
+        ]
         if not rows:
             return {
                 "score": None,
                 "status": "skipped",
-                "reason": "Skipped (N/A): no simulation results provided",
+                "reason": "Skipped (N/A): no simulation scenario outcomes provided",
             }
 
-        passed = sum(1 for row in rows if bool(row.get("passed")))
+        passed = sum(1 for row in rows if _parse_bool(row["passed"], "passed"))
         total = len(rows)
         rate = passed / total
         return {

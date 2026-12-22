@@ -7,7 +7,7 @@ eval_tags:
 - Simulation
 - Agent
 - Voice
-visible_ui: true
+visible_ui: false
 permissions:
   allow_edit: false
   allow_copy: true
@@ -24,6 +24,23 @@ config:
   code: |
     def evaluate(input, output, expected, context, **kwargs):
         import json
+        import re
+
+        def _parse_bool(value, field_name):
+            if isinstance(value, bool):
+                return value
+            if isinstance(value, (int, float)) and value in (0, 1):
+                return bool(value)
+            if isinstance(value, str):
+                norm = value.strip().lower()
+                if norm in ("true", "yes", "1"):
+                    return True
+                if norm in ("false", "no", "0"):
+                    return False
+            raise ValueError(f"Invalid boolean value for {field_name!r}: {value!r}")
+
+        def _has_token(text, token):
+            return token in re.split(r"[^a-z0-9]+", text.lower())
 
         raw = kwargs.get("_simulation_results")
         if raw is None:
@@ -51,31 +68,38 @@ config:
             }
 
         def _is_edge_case(row):
-            if row.get("is_edge_case") is True or row.get("edge_case") is True:
-                return True
+            for flag in ("is_edge_case", "edge_case"):
+                if row.get(flag) is not None and _parse_bool(row[flag], flag):
+                    return True
             for field in ("category", "scenario_type", "scenario"):
                 val = row.get(field)
-                if isinstance(val, str) and "edge" in val.lower():
+                if isinstance(val, str) and _has_token(val, "edge"):
                     return True
             tags = row.get("tags")
             if isinstance(tags, list):
                 for tag in tags:
-                    if isinstance(tag, str) and "edge" in tag.lower():
+                    if isinstance(tag, str) and _has_token(tag, "edge"):
                         return True
             return False
 
-        edge_rows = [row for row in rows if _is_edge_case(row)]
+        edge_rows = []
+        for row in rows:
+            if not _is_edge_case(row):
+                continue
+            outcome_key = "recovered" if row.get("recovered") is not None else "passed"
+            if row.get(outcome_key) is None:
+                continue
+            edge_rows.append((row, outcome_key))
+
         if not edge_rows:
             return {
                 "score": None,
                 "status": "skipped",
-                "reason": "Skipped (N/A): no edge-case scenarios in simulation results",
+                "reason": "Skipped (N/A): no edge-case outcomes in simulation results",
             }
 
         resolved = sum(
-            1
-            for row in edge_rows
-            if bool(row["recovered"] if "recovered" in row else row.get("passed"))
+            1 for row, key in edge_rows if _parse_bool(row[key], key)
         )
         total = len(edge_rows)
         rate = resolved / total
