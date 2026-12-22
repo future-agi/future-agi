@@ -108,6 +108,20 @@ const capabilities = (allowed) => ({
       oss_baseline: false,
     },
   },
+  experiment_run_sources: {
+    workspace_id: null,
+    sources: Object.fromEntries(
+      ["prompt", "agent", "http", "a2a", "mcp_tool", "traces", "voice"].map(
+        (kind) => [
+          kind,
+          {
+            available: false,
+            reason: "Select a workspace to create an experiment.",
+          },
+        ],
+      ),
+    ),
+  },
 });
 // The server's refusal once Instant eval is off the plan: the shared 402
 // envelope, its `error` an object.
