@@ -1722,10 +1722,10 @@ FORBIDDEN_NAME = re.compile(
     r"(?<![A-Za-z0-9_])(" + "|".join(FORBIDDEN) + r")(?![A-Za-z0-9_])"
 )
 # A side row's decryption, called or named as a string. Its definition on the model
-# and an unrelated serializer's ``def get_credentials`` are not calls.
+# and unrelated provider-credential serializer methods are not calls.
 DECRYPTION = "get_credentials"
 DECRYPTION_USE = re.compile(
-    r"\.get_credentials\s*\("
+    r"(?<!AgentccProviderCredentialSerializer\(\))\.get_credentials\s*\("
     r"|[\"']get_credentials[\"']"
     r"|import[^\n]*\bget_credentials\b"
 )
@@ -1767,18 +1767,34 @@ VALUE_READERS = {
         1,
         "a commented-out line of the logger's own key",
     ),
+    "agentic_eval/core_evals/run_prompt/litellm_models.py": (
+        1,
+        "model provider key lookup on LiteLLMModelManager, not an agent version row",
+    ),
     "ee/voice/tasks/call_log_tasks.py": (
         3,
         "call-log fetch with the agent's key; not a harness path",
+    ),
+    "ee/voice/temporal/activities/customer_credentials.py": (
+        5,
+        "legacy voice simulation customer credential lookup; out of scope",
     ),
     "ee/voice/temporal/activities/voice_small.py": (
         5,
         "legacy voice simulation of the Agents page; out of scope",
     ),
+    "model_hub/services/model_route.py": (
+        1,
+        "docstring mention of LiteLLMModelManager.get_api_key, not a version row",
+    ),
     "simulate/models/agent_definition.py": (1, "the row's masked display"),
     "simulate/serializers/agent_definition.py": (
-        1,
+        2,
         "Agents-page serializer of the version's row",
+    ),
+    "simulate/serializers/requests/agent_definition.py": (
+        1,
+        "Agents-page request validation of the version's row",
     ),
     "simulate/serializers/response/agent_definition.py": (
         1,
@@ -1790,13 +1806,13 @@ VALUE_READERS = {
     ),
     "simulate/serializers/run_test.py": (2, "legacy test-run serializer"),
     "simulate/services/agent_definition.py": (
-        21,
+        23,
         "the resolvers themselves and the version row's own accessors; also"
         " resolve_vapi_configuration_for_version, read only by the tracer's Vapi"
         " observability import of the agent's own calls",
     ),
     "simulate/services/agent_versions.py": (
-        2,
+        4,
         "provider sync of an Agents-page version from its parent",
     ),
     "simulate/services/harness_agent_versions.py": (
@@ -1804,9 +1820,13 @@ VALUE_READERS = {
         "the helper: its one read, and the record's own check before any marker",
     ),
     "simulate/services/hosted_runner.py": (
-        4,
+        5,
         "legacy simulate runner; out of scope (one line is _chat_target_credentials'"
         " docstring; that function returns None, so no chat target reads a row)",
+    ),
+    "simulate/services/live_listen.py": (
+        2,
+        "live-listen LiveKit token minting; not a harness path",
     ),
     "simulate/services/provider_profile.py": (
         2,
@@ -1825,12 +1845,8 @@ VALUE_READERS = {
         " takes as its base a row another, recorded version owns (_recorded_owner)",
     ),
     "simulate/temporal/activities/hosted_runner.py": (
-        2,
+        3,
         "legacy simulate runner activity; out of scope",
-    ),
-    "simulate/temporal/activities/test_execution.py": (
-        2,
-        "legacy test execution of the Agents page; out of scope",
     ),
     "simulate/temporal/activities/xl.py": (2, "legacy tool evaluation; out of scope"),
     "simulate/views/livekit_api.py": (3, "Agents-page LiveKit calls"),

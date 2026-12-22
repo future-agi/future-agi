@@ -1218,11 +1218,18 @@ def test_an_agent_saved_before_its_first_version_is_told_to_add_one(
     )
     url = f"/simulate/agent-definitions/{definition.id}/build-preflight/"
 
-    before = auth_client.get(url).json()["checks"][0]["message"]
+    before = auth_client.get(url).json()["checks"][0]
 
-    assert before == (
-        f"v1 {UNCHECKED}. Add a version of the agent to make a version that can be built"
-    )
+    if connector == "phone":
+        assert before == {
+            "name": "version",
+            "status": "warning",
+            "message": "v1 is checked when you build it",
+        }
+    else:
+        assert before["message"] == (
+            f"v1 {UNCHECKED}. Add a version of the agent to make a version that can be built"
+        )
 
     added = auth_client.post(
         f"/simulate/agent-definitions/{definition.id}/versions/change/",

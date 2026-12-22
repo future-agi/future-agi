@@ -1025,6 +1025,43 @@ def values_row(
     )
 
 
+def chat_endpoint_adaptation_key(
+    organization_id: Any, agent_version: AgentVersion, target_api_key_env: str
+) -> str:
+    """Stored API key for adapting a chat-endpoint version, reading through
+    ``version_values_for`` so a build-recorded row yields nothing."""
+    stored = (
+        version_values_for(
+            values_row(organization_id, agent_version.id), agent_version.id, job=None
+        )
+        or {}
+    )
+    api_key = str(
+        stored.get(target_api_key_env)
+        or stored.get("API_KEY")
+        or stored.get("api_key")
+        or ""
+    ).strip()
+    if not api_key:
+        snapshot = getattr(agent_version, "configuration_snapshot", None) or {}
+        row = (
+            ProviderCredentials.objects.filter(agent_version_id=agent_version.id)
+            .only("provider_type", "assistant_id", "agent_name", "server_url")
+            .first()
+        )
+        if (
+            row is not None
+            and not snapshot.get(MARKER)
+            and str(getattr(row, "provider_type", "") or "").lower()
+            in ("", "others", "vapi")
+            and not str(getattr(row, "assistant_id", "") or "").strip()
+            and not str(getattr(row, "agent_name", "") or "").strip()
+            and not str(getattr(row, "server_url", "") or "").strip()
+        ):
+            api_key = str(stored.get("VAPI_API_KEY") or "").strip()
+    return api_key
+
+
 def _version_values(
     organization_id: Any, version_id: Any, *, job: HostedHarnessJob | None = None
 ) -> dict[str, str] | None:
@@ -2122,7 +2159,7 @@ def create_agent_version(
             and connector in CONFIGURED_CONNECTORS
             and env is None
             and not is_code
-            and built_from not in {"github", "archive", "remote"}
+            and built_kind not in {"github", "archive", "remote"}
             and not payload.get("mode")
         ):
             payload["mode"] = "connect_only"
@@ -5427,6 +5464,16 @@ def record_version_at_build(
         return _recorded_or_none(existing)
     if connected_agent(definition.id) or environment_owned(definition.id):
         return None
+    if HostedHarnessJob.no_workspace_objects.filter(
+        environment__isnull=True,
+        deleted=False,
+        recorded_build_runtime_id__isnull=True,
+        payload__metadata__agent_definition_id=str(definition.id),
+        payload__metadata__agent_definition_owner=CONNECTED_OWNER,
+    ).exists():
+        # An environment already built this agent as a connected agent (its
+        # runtime row was removed since); never record it as an older form.
+        return None
     recording = _recording(definition, version, user)
     if recording is None:
         return None
@@ -7045,17 +7092,19 @@ def _repository_agent_compatible(
     required_aliases = CONNECTOR_ALIASES.get(normalized, ())
     if not required_aliases:
         return True
-    present = set(_row_values(_own_provider_row(version.id)))
-    if runtime.credential_blob:
-        try:
-            present.update(
-                alias for alias, value in _decoded_set(runtime).env.items() if value
-            )
-        except Exception:  # noqa: BLE001 - unreadable credentials fail closed
-            logger.warning(
-                "harness_repository_agent_credentials_unreadable version=%s",
-                version.id,
-            )
+    try:
+        stored = version_values_for(
+            values_row(definition.organization_id, version.id),
+            version.id,
+            job=None,
+        )
+        present = {alias for alias, value in stored.items() if value}
+    except Exception:  # noqa: BLE001 - unreadable credentials fail closed
+        logger.warning(
+            "harness_repository_agent_credentials_unreadable version=%s",
+            version.id,
+        )
+        return False
     return all(alias in present for alias in required_aliases)
 
 
@@ -7643,9 +7692,9 @@ def reused_credentials_differ(
             resolved_secrets = PlatformSecretResolver().resolve(probe_job)
         except Exception:  # noqa: BLE001 - nothing of a value may reach logs
             resolved_secrets = {}
-    if not has_blob and not _recorded_row_hidden(version_id):
+    if not has_blob:
         try:
-            provider_stored = _row_values(_own_provider_row(version_id))
+            provider_stored = version_values_for(None, version_id, job=None)
         except Exception:  # noqa: BLE001 - nothing of a value may reach logs
             provider_stored = {}
         for alias, provider_val in provider_stored.items():
@@ -7889,7 +7938,14 @@ def ensure_environment_agent(
     if raw_id:
         found, reason = _requested_definition(job, raw_id, connector)
         if found is not None:
-            if connected_agent(found.id):
+            recorded_for_found = (
+                job.recorded_build_runtime_id is not None
+                and HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                    id=job.recorded_build_runtime_id,
+                    agent_definition_id=found.id,
+                ).exists()
+            )
+            if connected_agent(found.id) or recorded_for_found:
                 # The version admission read, when it read this agent's.
                 version_id = (
                     admitted.version_id

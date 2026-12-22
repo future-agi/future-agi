@@ -2217,9 +2217,7 @@ def connected_agent_connection(
     secret only once a job is made. A chat endpoint is reached with `chat_endpoint_config`;
     Retell and Vapi agents by the definition's provider agent id (contract §7.5)."""
     from simulate.services.harness_agent_versions import (
-        _own_provider_row,
-        _row_values,
-        _version_values,
+        chat_endpoint_adaptation_key,
         values_row,
         version_values_for,
     )
@@ -2236,35 +2234,9 @@ def connected_agent_connection(
                 409,
             )
         secret_values: dict[str, str] = {}
-        stored = _version_values(organization.id, agent_version.id) or {}
-        api_key = str(
-            stored.get(TARGET_API_KEY_ENV)
-            or stored.get("API_KEY")
-            or stored.get("api_key")
-            or ""
-        ).strip()
-        if not api_key:
-            from simulate.services.voice_binding import MARKER
-
-            row = _own_provider_row(agent_version.id)
-            snapshot = getattr(agent_version, "configuration_snapshot", None) or {}
-            if (
-                row is not None
-                and not snapshot.get(MARKER)
-                and str(getattr(row, "provider_type", "") or "").lower()
-                in ("", "others", "vapi")
-                and not str(getattr(row, "assistant_id", "") or "").strip()
-                and not str(getattr(row, "agent_name", "") or "").strip()
-                and not str(getattr(row, "server_url", "") or "").strip()
-            ):
-                row_values = _row_values(row)
-                api_key = str(
-                    row_values.get(TARGET_API_KEY_ENV)
-                    or row_values.get("API_KEY")
-                    or row_values.get("api_key")
-                    or row_values.get("VAPI_API_KEY")
-                    or ""
-                ).strip()
+        api_key = chat_endpoint_adaptation_key(
+            organization.id, agent_version, TARGET_API_KEY_ENV
+        )
         if not api_key:
             api_key = str(getattr(definition, "api_key", "") or "").strip()
         if api_key:

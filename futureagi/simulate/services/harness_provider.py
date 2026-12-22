@@ -5895,8 +5895,15 @@ class HostedHarnessProvider:
                 return Response(exc.as_dict(), status=exc.status_code)
             if recorded is not None:
                 payload["source"] = _connected_build_source(recorded, payload)
+                if configured_runtime(recorded):
+                    from simulate.services.harness_agent_versions import (
+                        apply_agent_version,
+                    )
+
+                    apply_agent_version(payload, recorded)
                 connected_runtime = recorded
                 recorded_build = recorded
+                version_bound = True
                 admitted = named_match(recorded)
         connected_build = connected_runtime is not None
         source = payload.get("source") or {}
