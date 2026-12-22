@@ -1,5 +1,6 @@
 import { getRandomId } from "src/utils/getRandomId";
 import {
+  CONDITIONAL_TEMPLATE_FORMAT_VALUES,
   DEFAULT_CODE_SNIPPETS,
   DEFAULT_CONDITIONAL_BRANCHES,
   NODE_TYPES,
@@ -237,11 +238,21 @@ export function getDefaultValues(nodeData) {
             id: branch.id || (idx === 0 ? "if" : `else_if_${idx}`),
             label: branch.label ?? (idx === 0 ? "If" : `Else if ${idx}`),
             logical_operator: branch.logical_operator === "or" ? "or" : "and",
+            ...(CONDITIONAL_TEMPLATE_FORMAT_VALUES.includes(
+              branch.template_format,
+            )
+              ? { template_format: branch.template_format }
+              : {}),
             conditions: Array.isArray(branch.conditions)
               ? branch.conditions.map((cond) => ({
                   left: cond?.left ?? "",
                   operator: cond?.operator || "==",
                   right: cond?.right ?? "",
+                  ...(CONDITIONAL_TEMPLATE_FORMAT_VALUES.includes(
+                    cond?.template_format,
+                  )
+                    ? { template_format: cond.template_format }
+                    : {}),
                 }))
               : [],
           }))

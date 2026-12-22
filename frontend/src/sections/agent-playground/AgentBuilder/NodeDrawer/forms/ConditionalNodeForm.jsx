@@ -36,6 +36,8 @@ import {
   CONDITIONAL_MAX_BRANCHES,
   CONDITIONAL_MAX_CONDITIONS_PER_BRANCH,
   CONDITIONAL_OPERATORS,
+  CONDITIONAL_TEMPLATE_FORMATS,
+  CONDITIONAL_TEMPLATE_FORMAT_VALUES,
   CONDITIONAL_UNARY_OPERATORS,
 } from "../../../utils/constants";
 
@@ -52,7 +54,7 @@ function nextBranchId(existingBranches) {
 export function buildConditionalConfig(data) {
   const branches = (data.branches || []).map((branch, idx) => {
     const fallbackLabel = idx === 0 ? "If" : `Else if ${idx}`;
-    return {
+    const builtBranch = {
       id: branch.id,
       label: (branch.label || "").trim() || fallbackLabel,
       logical_operator: branch.logical_operator === "or" ? "or" : "and",
@@ -65,9 +67,16 @@ export function buildConditionalConfig(data) {
         if (!CONDITIONAL_UNARY_OPERATORS.includes(operator)) {
           base.right = cond.right ?? "";
         }
+        if (CONDITIONAL_TEMPLATE_FORMAT_VALUES.includes(cond.template_format)) {
+          base.template_format = cond.template_format;
+        }
         return base;
       }),
     };
+    if (CONDITIONAL_TEMPLATE_FORMAT_VALUES.includes(branch.template_format)) {
+      builtBranch.template_format = branch.template_format;
+    }
+    return builtBranch;
   });
 
   return { branches };
@@ -84,6 +93,9 @@ function BranchConditionsList({ branchIndex, isReadOnly }) {
   });
   const watchedConditions =
     useWatch({ control, name: `branches.${branchIndex}.conditions` }) || [];
+  const branchTemplateFormat =
+    useWatch({ control, name: `branches.${branchIndex}.template_format` }) ||
+    "";
 
   const branchErrors = errors?.branches?.[branchIndex]?.conditions;
 
@@ -97,6 +109,15 @@ function BranchConditionsList({ branchIndex, isReadOnly }) {
         fields.map((condField, condIndex) => {
           const operator = watchedConditions[condIndex]?.operator || "==";
           const isUnary = CONDITIONAL_UNARY_OPERATORS.includes(operator);
+          const condTemplateFormat =
+            watchedConditions[condIndex]?.template_format || "";
+          const effectiveFormat = condTemplateFormat || branchTemplateFormat;
+          const leftPlaceholder =
+            effectiveFormat === "jinja2"
+              ? "{{ node.value | lower }}"
+              : effectiveFormat === "mustache"
+                ? "{{node.first}} {{node.last}}"
+                : "{{node.output}}";
           const leftError = branchErrors?.[condIndex]?.left?.message;
 
           return (
@@ -121,7 +142,7 @@ function BranchConditionsList({ branchIndex, isReadOnly }) {
                       size="small"
                       fullWidth
                       disabled={isReadOnly}
-                      placeholder="{{node.output}}"
+                      placeholder={leftPlaceholder}
                       error={Boolean(leftError)}
                       helperText={leftError}
                       inputProps={{
@@ -425,9 +446,44 @@ export default function ConditionalNodeForm({ nodeId }) {
                     )}
                   </Stack>
 
-                  <Typography typography="s2_1" color="text.secondary">
-                    Output reference: <code>{`{{${nodeName}.${branchId}}}`}</code>
-                  </Typography>
+                  <Stack
+                    direction="row"
+                    spacing={1}
+                    alignItems="center"
+                    justifyContent="space-between"
+                  >
+                    <Typography typography="s2_1" color="text.secondary">
+                      Output reference:{" "}
+                      <code>{`{{${nodeName}.${branchId}}}`}</code>
+                    </Typography>
+                    <Controller
+                      control={control}
+                      name={`branches.${branchIndex}.template_format`}
+                      render={({ field }) => (
+                        <Select
+                          value={field.value || ""}
+                          onChange={(e) =>
+                            field.onChange(e.target.value || undefined)
+                          }
+                          onBlur={field.onBlur}
+                          name={field.name}
+                          displayEmpty
+                          size="small"
+                          disabled={isReadOnly}
+                          sx={{ minWidth: 132, flexShrink: 0 }}
+                          inputProps={{
+                            "aria-label": `Branch ${branchIndex + 1} template format`,
+                          }}
+                        >
+                          {CONDITIONAL_TEMPLATE_FORMATS.map((fmt) => (
+                            <MenuItem key={fmt.value || "plain"} value={fmt.value}>
+                              {fmt.label}
+                            </MenuItem>
+                          ))}
+                        </Select>
+                      )}
+                    />
+                  </Stack>
 
                   <BranchConditionsList
                     branchIndex={branchIndex}

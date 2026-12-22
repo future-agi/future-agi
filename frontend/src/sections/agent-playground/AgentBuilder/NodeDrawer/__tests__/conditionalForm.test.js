@@ -262,3 +262,184 @@ describe("buildConditionalConfig", () => {
     });
   });
 });
+
+describe("conditional template_format support (Mustache / Jinja2)", () => {
+  it("preserves branch-level and condition-level template_format in getDefaultValues", () => {
+    const values = getDefaultValues({
+      type: NODE_TYPES.CONDITIONAL,
+      data: {
+        label: "route_templated",
+        config: {
+          branches: [
+            {
+              id: "if",
+              label: "Full name match",
+              logical_operator: "and",
+              template_format: "mustache",
+              conditions: [
+                {
+                  left: "{{A.first}} {{A.last}}",
+                  operator: "==",
+                  right: "{{B.expected}}",
+                },
+                {
+                  left: "{{ A.score | int }}",
+                  operator: ">=",
+                  right: "10",
+                  template_format: "jinja2",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+    expect(values.branches).toEqual([
+      {
+        id: "if",
+        label: "Full name match",
+        logical_operator: "and",
+        template_format: "mustache",
+        conditions: [
+          {
+            left: "{{A.first}} {{A.last}}",
+            operator: "==",
+            right: "{{B.expected}}",
+          },
+          {
+            left: "{{ A.score | int }}",
+            operator: ">=",
+            right: "10",
+            template_format: "jinja2",
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("allows multi-reference left templates when template_format is set on branch or condition", () => {
+    const branchTemplated = conditionalNodeFormSchema.safeParse({
+      name: "route_ticket",
+      branches: [
+        {
+          id: "if",
+          label: "If",
+          logical_operator: "and",
+          template_format: "mustache",
+          conditions: [
+            {
+              left: "{{A.first}} {{A.last}}",
+              operator: "==",
+              right: "{{B.expected}}",
+            },
+          ],
+        },
+      ],
+    });
+    expect(branchTemplated.success).toBe(true);
+    expect(branchTemplated.data.branches[0].template_format).toBe("mustache");
+
+    const condTemplated = conditionalNodeFormSchema.safeParse({
+      name: "route_ticket",
+      branches: [
+        {
+          id: "if",
+          label: "If",
+          logical_operator: "and",
+          conditions: [
+            {
+              left: "{{ A.score | int }}",
+              operator: ">=",
+              right: "10",
+              template_format: "jinja2",
+            },
+          ],
+        },
+      ],
+    });
+    expect(condTemplated.success).toBe(true);
+    expect(condTemplated.data.branches[0].conditions[0].template_format).toBe(
+      "jinja2",
+    );
+  });
+
+  it("rejects multi-reference left when template_format is unset and rejects invalid template_format", () => {
+    const plainMulti = conditionalNodeFormSchema.safeParse({
+      name: "route_ticket",
+      branches: [
+        {
+          id: "if",
+          label: "If",
+          logical_operator: "and",
+          conditions: [
+            { left: "{{A.first}} {{A.last}}", operator: "==", right: "Ada Lovelace" },
+          ],
+        },
+      ],
+    });
+    expect(plainMulti.success).toBe(false);
+
+    const badFormat = conditionalNodeFormSchema.safeParse({
+      name: "route_ticket",
+      branches: [
+        {
+          id: "if",
+          label: "If",
+          logical_operator: "and",
+          template_format: "liquid",
+          conditions: [{ left: "{{A.x}}", operator: "==", right: "1" }],
+        },
+      ],
+    });
+    expect(badFormat.success).toBe(false);
+  });
+
+  it("preserves branch and condition template_format in buildConditionalConfig", () => {
+    const config = buildConditionalConfig({
+      branches: [
+        {
+          id: "if",
+          label: "Templated",
+          logical_operator: "and",
+          template_format: "mustache",
+          conditions: [
+            {
+              left: " {{A.first}} {{A.last}} ",
+              operator: "==",
+              right: "{{B.expected}}",
+            },
+            {
+              left: "{{ A.code | upper }}",
+              operator: "==",
+              right: "VIP",
+              template_format: "jinja2",
+            },
+          ],
+        },
+      ],
+    });
+    expect(config).toEqual({
+      branches: [
+        {
+          id: "if",
+          label: "Templated",
+          logical_operator: "and",
+          template_format: "mustache",
+          conditions: [
+            {
+              left: "{{A.first}} {{A.last}}",
+              operator: "==",
+              right: "{{B.expected}}",
+            },
+            {
+              left: "{{ A.code | upper }}",
+              operator: "==",
+              right: "VIP",
+              template_format: "jinja2",
+            },
+          ],
+        },
+      ],
+    });
+  });
+});

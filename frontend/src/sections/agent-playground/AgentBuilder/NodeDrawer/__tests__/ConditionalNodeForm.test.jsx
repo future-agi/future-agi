@@ -213,4 +213,62 @@ describe("ConditionalNodeForm", () => {
       screen.queryByLabelText("Branch 1 condition 1 value"),
     ).not.toBeInTheDocument();
   });
+
+  it("preserves and saves templated branches and conditions with multi-reference operands", async () => {
+    const user = userEvent.setup();
+    renderConditionalForm({
+      branches: [
+        {
+          id: "if",
+          label: "Full name",
+          logical_operator: "and",
+          template_format: "mustache",
+          conditions: [
+            {
+              left: "{{A.first}} {{A.last}}",
+              operator: "==",
+              right: "{{B.expected}}",
+            },
+            {
+              left: "{{ A.score | int }}",
+              operator: ">=",
+              right: "10",
+              template_format: "jinja2",
+            },
+          ],
+        },
+      ],
+    });
+
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+
+    await waitFor(() => {
+      expect(mockPartialUpdate).toHaveBeenCalledWith("cond-1", {
+        label: "route_ticket",
+        config: {
+          branches: [
+            {
+              id: "if",
+              label: "Full name",
+              logical_operator: "and",
+              template_format: "mustache",
+              conditions: [
+                {
+                  left: "{{A.first}} {{A.last}}",
+                  operator: "==",
+                  right: "{{B.expected}}",
+                },
+                {
+                  left: "{{ A.score | int }}",
+                  operator: ">=",
+                  right: "10",
+                  template_format: "jinja2",
+                },
+              ],
+            },
+          ],
+        },
+      });
+    });
+  });
 });

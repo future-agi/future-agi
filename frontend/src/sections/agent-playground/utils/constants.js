@@ -65,7 +65,16 @@ export const CONDITIONAL_ELSE_BRANCH_ID = "else";
 export const CONDITIONAL_MAX_BRANCHES = 10;
 export const CONDITIONAL_MAX_CONDITIONS_PER_BRANCH = 20;
 export const CONDITIONAL_MAX_LABEL_CHARS = 100;
+export const CONDITIONAL_MAX_TEMPLATE_CHARS = 2000;
 export const CONDITIONAL_BRANCH_ID_RE = /^[a-z][a-z0-9_]{0,39}$/;
+
+export const CONDITIONAL_TEMPLATE_FORMATS = [
+  { value: "", label: "Plain variable" },
+  { value: "mustache", label: "Mustache" },
+  { value: "jinja2", label: "Jinja2" },
+];
+
+export const CONDITIONAL_TEMPLATE_FORMAT_VALUES = ["mustache", "jinja2"];
 
 export const CONDITIONAL_OPERATORS = [
   { value: "==", label: "Equals (==)" },

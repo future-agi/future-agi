@@ -6,7 +6,9 @@ import {
   CONDITIONAL_MAX_BRANCHES,
   CONDITIONAL_MAX_CONDITIONS_PER_BRANCH,
   CONDITIONAL_MAX_LABEL_CHARS,
+  CONDITIONAL_MAX_TEMPLATE_CHARS,
   CONDITIONAL_OPERATORS,
+  CONDITIONAL_TEMPLATE_FORMAT_VALUES,
 } from "../../../utils/constants";
 import {
   TextContent,
@@ -244,47 +246,89 @@ export function isSingleVariableReference(value) {
   return inner.trim().length > 0;
 }
 
+const conditionalTemplateFormatSchema = z
+  .union([z.enum(CONDITIONAL_TEMPLATE_FORMAT_VALUES), z.literal("")])
+  .nullable()
+  .optional();
+
 const conditionalConditionSchema = z.object({
-  left: z
-    .string()
-    .refine(
-      isSingleVariableReference,
-      "Left operand must be a variable reference like {{node.output}}",
-    )
-    .default(""),
+  left: z.string().default(""),
   operator: z.enum(CONDITIONAL_OPERATOR_VALUES).default("=="),
   right: z.union([z.string(), z.number(), z.boolean()]).optional().default(""),
+  template_format: conditionalTemplateFormatSchema,
 });
 
-const conditionalBranchSchema = z.object({
-  id: z
-    .string()
-    .min(1, "Branch ID is required")
-    .regex(
-      CONDITIONAL_BRANCH_ID_RE,
-      "Branch ID must be lowercase letters, numbers, and underscores only",
+const conditionalBranchSchema = z
+  .object({
+    id: z
+      .string()
+      .min(1, "Branch ID is required")
+      .regex(
+        CONDITIONAL_BRANCH_ID_RE,
+        "Branch ID must be lowercase letters, numbers, and underscores only",
+      )
+      .refine(
+        (val) => val !== CONDITIONAL_ELSE_BRANCH_ID,
+        `'${CONDITIONAL_ELSE_BRANCH_ID}' is reserved for the fallback branch`,
+      ),
+    label: z
+      .string()
+      .max(
+        CONDITIONAL_MAX_LABEL_CHARS,
+        `Branch label must be at most ${CONDITIONAL_MAX_LABEL_CHARS} characters`,
+      )
+      .optional()
+      .default(""),
+    logical_operator: z.enum(["and", "or"]).optional().default("and"),
+    template_format: conditionalTemplateFormatSchema,
+    conditions: z
+      .array(conditionalConditionSchema)
+      .max(
+        CONDITIONAL_MAX_CONDITIONS_PER_BRANCH,
+        `At most ${CONDITIONAL_MAX_CONDITIONS_PER_BRANCH} conditions per branch`,
+      )
+      .default([]),
+  })
+  .superRefine((branch, ctx) => {
+    const branchFormat = CONDITIONAL_TEMPLATE_FORMAT_VALUES.includes(
+      branch.template_format,
     )
-    .refine(
-      (val) => val !== CONDITIONAL_ELSE_BRANCH_ID,
-      `'${CONDITIONAL_ELSE_BRANCH_ID}' is reserved for the fallback branch`,
-    ),
-  label: z
-    .string()
-    .max(
-      CONDITIONAL_MAX_LABEL_CHARS,
-      `Branch label must be at most ${CONDITIONAL_MAX_LABEL_CHARS} characters`,
-    )
-    .optional()
-    .default(""),
-  logical_operator: z.enum(["and", "or"]).optional().default("and"),
-  conditions: z
-    .array(conditionalConditionSchema)
-    .max(
-      CONDITIONAL_MAX_CONDITIONS_PER_BRANCH,
-      `At most ${CONDITIONAL_MAX_CONDITIONS_PER_BRANCH} conditions per branch`,
-    )
-    .default([]),
-});
+      ? branch.template_format
+      : null;
+    (branch.conditions || []).forEach((cond, condIndex) => {
+      const effectiveFormat = CONDITIONAL_TEMPLATE_FORMAT_VALUES.includes(
+        cond.template_format,
+      )
+        ? cond.template_format
+        : branchFormat;
+      if (effectiveFormat) {
+        if (cond.left.length > CONDITIONAL_MAX_TEMPLATE_CHARS) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: `Template must be at most ${CONDITIONAL_MAX_TEMPLATE_CHARS} characters`,
+            path: ["conditions", condIndex, "left"],
+          });
+        }
+        if (
+          typeof cond.right === "string" &&
+          cond.right.length > CONDITIONAL_MAX_TEMPLATE_CHARS
+        ) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: `Template must be at most ${CONDITIONAL_MAX_TEMPLATE_CHARS} characters`,
+            path: ["conditions", condIndex, "right"],
+          });
+        }
+      } else if (!isSingleVariableReference(cond.left)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            "Left operand must be a variable reference like {{node.output}}",
+          path: ["conditions", condIndex, "left"],
+        });
+      }
+    });
+  });
 
 /**
  * Schema for Conditional (If/Else) Node Form
