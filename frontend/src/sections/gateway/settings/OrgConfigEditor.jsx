@@ -57,8 +57,7 @@ import SecurityConfigTab from "./SecurityConfigTab";
 import AlertingConfigTab from "./AlertingConfigTab";
 import ModelDatabaseConfigTab from "./ModelDatabaseConfigTab";
 import ModelMapConfigTab from "./ModelMapConfigTab";
-import A2AConfigTab from "./A2AConfigTab";
-import AuditConfigTab from "./AuditConfigTab";
+import ReadOnlyOrgConfigTab from "./ReadOnlyOrgConfigTab";
 import {
   gatewayCacheEnabled as gatewayCacheOn,
   notEnforcedReason,
@@ -670,17 +669,8 @@ const ScopedOrgConfigEditor = ({
               sx={{ mb: 2 }}
             />
           )}
-          {shownTab === "a2a" && (
-            <A2AConfigTab
-              a2a={draft.a2a}
-              onChange={(a2a) => setDraft((d) => ({ ...d, a2a }))}
-            />
-          )}
-          {shownTab === "audit" && (
-            <AuditConfigTab
-              audit={draft.audit}
-              onChange={(audit) => setDraft((d) => ({ ...d, audit }))}
-            />
+          {(shownTab === "a2a" || shownTab === "audit") && (
+            <ReadOnlyOrgConfigTab section={shownTab} config={saved[shownTab]} />
           )}
           {shownTab === "providers" && <ProviderConfigTab />}
           {shownTab === "guardrails" &&
@@ -842,23 +832,19 @@ const ScopedOrgConfigEditor = ({
               : "Turn budgets back on to fix the alert threshold."}
           </Typography>
         )}
-        {canEdit &&
-          !budgetAlert.blocksSave &&
-          guardrailCredentialsInvalid && (
-            <Alert
-              severity="error"
-              data-testid="org-config-guardrail-missing-credentials"
-              sx={{ mx: 3, mb: 1.5 }}
-            >
-              Configure required credentials before saving:{" "}
-              {missingGuardrailCredentials
-                .map(
-                  (item) => `${item.label} (${item.missingLabels.join(", ")})`,
-                )
-                .join("; ")}
-              .
-            </Alert>
-          )}
+        {canEdit && !budgetAlert.blocksSave && guardrailCredentialsInvalid && (
+          <Alert
+            severity="error"
+            data-testid="org-config-guardrail-missing-credentials"
+            sx={{ mx: 3, mb: 1.5 }}
+          >
+            Configure required credentials before saving:{" "}
+            {missingGuardrailCredentials
+              .map((item) => `${item.label} (${item.missingLabels.join(", ")})`)
+              .join("; ")}
+            .
+          </Alert>
+        )}
         {canEdit && !budgetAlert.blocksSave && cacheThresholdInvalid && (
           <Typography
             variant="caption"
