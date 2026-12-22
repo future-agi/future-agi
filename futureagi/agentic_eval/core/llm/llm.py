@@ -1295,7 +1295,8 @@ class LLM:
         its counters, was sent with the caller's own key. False with no call."""
         with self._accounting()[1]:
             counts = self.__dict__["_call_counts"]
-            return counts["calls"] > 0 and counts["own_key"] == counts["calls"]
+            calls, own_key = int(counts["calls"]), int(counts["own_key"])
+            return calls > 0 and own_key == calls
 
     def _sends_callers_key(self) -> bool:
         """Whether ``api_key`` is the caller's: passed in, and no part of it is
@@ -1318,20 +1319,20 @@ class LLM:
     def _count_usage(self, response: Any) -> None:
         if hasattr(response, "usage") and response.usage:
             usage = response.usage
-            prompt = billable_count(usage.prompt_tokens)
+            prompt = int(billable_count(usage.prompt_tokens))
             self.token_usage.update(
                 {
                     "total_tokens": self.token_usage["total_tokens"]
-                    + billable_count(usage.total_tokens),
+                    + int(billable_count(usage.total_tokens)),
                     "prompt_tokens": self.token_usage["prompt_tokens"] + prompt,
                     "completion_tokens": self.token_usage["completion_tokens"]
-                    + billable_count(usage.completion_tokens),
+                    + int(billable_count(usage.completion_tokens)),
                 }
             )
             # Track cache tokens if available. Providers report cache reads
             # under different names; prompt_tokens includes them.
-            cache_create = billable_count(
-                getattr(usage, "cache_creation_input_tokens", 0)
+            cache_create = int(
+                billable_count(getattr(usage, "cache_creation_input_tokens", 0))
             )
             cache_read = min(cached_prompt_tokens(usage), prompt)
             if cache_create or cache_read:
