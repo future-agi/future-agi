@@ -59,7 +59,7 @@ def generation_config(column):
     """Return the execution settings that decide a Run Prompt row's output."""
     prompt = RunPrompter.objects.get(id=column.source_id, dataset_id=column.dataset_id)
     settings = prompt.run_prompt_config or {}
-    config = {
+    config: dict[str, object] = {
         "model": prompt.model,
         "messages": prompt.messages,
         "tool_choice": prompt.tool_choice,
@@ -117,7 +117,9 @@ def _referenced_columns(column, messages):
 def input_fingerprints(column, row_ids):
     """Hash inputs before execution; never infer changes from bulk-write timestamps."""
     config = generation_config(column)
-    inputs = {str(row_id): [] for row_id in row_ids}
+    inputs: dict[str, list[list[object]]] = {
+        str(row_id): [] for row_id in row_ids
+    }
     cells = (
         Cell.objects.filter(
             dataset_id=column.dataset_id,
