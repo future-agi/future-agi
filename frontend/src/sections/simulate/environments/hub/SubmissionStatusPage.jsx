@@ -23,6 +23,7 @@ import {
   ENV_HUB_ANSWER_EXPOSURE,
   ENV_HUB_COMMUNITY_MODERATION_ACTION,
   ENV_HUB_ENTRY_STATUS,
+  ENV_HUB_REVIEW_STATUS,
 } from "src/api/env-hub/moderation";
 import {
   ENV_HUB_CERTIFICATION_STATUS,
@@ -108,8 +109,11 @@ const ENTRY_STATUS_META = Object.freeze({
   }),
 });
 
-const DEFAULT_ENTRY_STATUS_META =
-  ENTRY_STATUS_META[ENV_HUB_ENTRY_STATUS.LISTED];
+const NOT_PUBLIC_ENTRY_STATUS_META = Object.freeze({
+  label: "Not public",
+  badgeStatus: "inactive",
+  role: "neutral",
+});
 
 function safeHttpsUrl(rawUrl) {
   if (typeof rawUrl !== "string") return null;
@@ -354,21 +358,39 @@ export default function SubmissionStatusPage({
   const communityHubEnabled = data.features?.community_hub === true;
   const canReview = communityHubEnabled && data.can_review === true;
   const canModerate = communityHubEnabled && data.can_moderate === true;
-  const entryStatus = data.entry_status || ENV_HUB_ENTRY_STATUS.LISTED;
-  const entryStatusMeta =
-    ENTRY_STATUS_META[entryStatus] || DEFAULT_ENTRY_STATUS_META;
-  const isQuarantined = entryStatus === ENV_HUB_ENTRY_STATUS.QUARANTINED;
-  const isRemoved = entryStatus === ENV_HUB_ENTRY_STATUS.REMOVED;
+  const rawEntryStatus = data.entry_status || "";
+  const isRemoved = rawEntryStatus === ENV_HUB_ENTRY_STATUS.REMOVED;
+  const isQuarantined = rawEntryStatus === ENV_HUB_ENTRY_STATUS.QUARANTINED;
+  const isVersionPublic =
+    data.review_status === ENV_HUB_REVIEW_STATUS.APPROVED ||
+    Boolean(data.published_at);
+  const knownEntryStatusMeta = Object.hasOwn(ENTRY_STATUS_META, rawEntryStatus)
+    ? ENTRY_STATUS_META[rawEntryStatus]
+    : null;
+  const isPubliclyModeratable =
+    isQuarantined ||
+    isRemoved ||
+    (isVersionPublic && Boolean(knownEntryStatusMeta));
+  const entryStatusMeta = isPubliclyModeratable
+    ? knownEntryStatusMeta
+    : NOT_PUBLIC_ENTRY_STATUS_META;
   const canQuarantine =
-    entryStatus === ENV_HUB_ENTRY_STATUS.LISTED ||
-    entryStatus === ENV_HUB_ENTRY_STATUS.UNLISTED;
+    isPubliclyModeratable &&
+    (rawEntryStatus === ENV_HUB_ENTRY_STATUS.LISTED ||
+      rawEntryStatus === ENV_HUB_ENTRY_STATUS.UNLISTED);
   const canRestore =
-    entryStatus === ENV_HUB_ENTRY_STATUS.QUARANTINED ||
-    entryStatus === ENV_HUB_ENTRY_STATUS.UNLISTED;
+    isPubliclyModeratable &&
+    (rawEntryStatus === ENV_HUB_ENTRY_STATUS.QUARANTINED ||
+      rawEntryStatus === ENV_HUB_ENTRY_STATUS.UNLISTED);
   const canRemove =
-    entryStatus === ENV_HUB_ENTRY_STATUS.LISTED ||
-    entryStatus === ENV_HUB_ENTRY_STATUS.UNLISTED ||
-    entryStatus === ENV_HUB_ENTRY_STATUS.QUARANTINED;
+    isPubliclyModeratable &&
+    (rawEntryStatus === ENV_HUB_ENTRY_STATUS.LISTED ||
+      rawEntryStatus === ENV_HUB_ENTRY_STATUS.UNLISTED ||
+      rawEntryStatus === ENV_HUB_ENTRY_STATUS.QUARANTINED);
+  const notPublicModerationNote =
+    data.review_status === ENV_HUB_REVIEW_STATUS.REJECTED
+      ? "This submission was rejected and is not publicly listed."
+      : "This submission is not publicly listed yet. Moderation actions become available after approval.";
   const answerExposureText =
     ANSWER_EXPOSURE_LABEL[data.answer_exposure] ||
     data.answer_exposure ||
@@ -728,14 +750,24 @@ export default function SubmissionStatusPage({
                 label={entryStatusMeta.label}
                 variant="badge"
                 data-testid="submission-entry-status-badge"
+                data-status-role={entryStatusMeta.role}
               />
             }
           >
-            {isRemoved ? (
+            {isRemoved && (
               <Typography sx={{ typography: "s3", color: "text.secondary" }}>
                 This entry has been permanently removed and cannot be restored.
               </Typography>
-            ) : (
+            )}
+            {!isRemoved && !isPubliclyModeratable && (
+              <Typography
+                data-testid="submission-moderation-not-public-note"
+                sx={{ typography: "s3", color: "text.secondary" }}
+              >
+                {notPublicModerationNote}
+              </Typography>
+            )}
+            {!isRemoved && isPubliclyModeratable && (
               <Stack
                 direction="row"
                 spacing={1}
@@ -820,7 +852,7 @@ export default function SubmissionStatusPage({
         </Section>
       </Stack>
 
-      {canModerate && (
+      {canModerate && isPubliclyModeratable && !isRemoved && (
         <ModerateDialog
           open={Boolean(moderateDialogAction)}
           onClose={() => setModerateDialogAction(null)}
@@ -828,7 +860,7 @@ export default function SubmissionStatusPage({
           name={data.name}
           entryRef={data.ref}
           title={data.title}
-          entryStatus={entryStatus}
+          entryStatus={rawEntryStatus}
           initialAction={moderateDialogAction || ""}
         />
       )}

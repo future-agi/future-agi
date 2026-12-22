@@ -564,6 +564,200 @@ describe("PF-33 Moderation API client, maintainer UI, and report dialog", () => 
     );
   });
 
+  it("shows neutral Not public badge and zero moderation actions for a pending community submission", async () => {
+    axiosGet.mockResolvedValueOnce({
+      data: makeCommunitySubmission({
+        review_status: ENV_HUB_REVIEW_STATUS.PENDING,
+        published_at: null,
+        entry_status: ENV_HUB_ENTRY_STATUS.LISTED,
+      }),
+    });
+
+    renderSubmissionRoute();
+
+    const moderationSection = await screen.findByTestId(
+      "submission-moderation-section",
+    );
+    const entryStatusBadge = within(moderationSection).getByTestId(
+      "submission-entry-status-badge",
+    );
+    expect(entryStatusBadge).toHaveTextContent("Not public");
+    expect(entryStatusBadge).toHaveAttribute("data-status-role", "neutral");
+    expect(entryStatusBadge).not.toHaveTextContent("Listed");
+    expect(
+      within(moderationSection).getByTestId(
+        "submission-moderation-not-public-note",
+      ),
+    ).toHaveTextContent(
+      "This submission is not publicly listed yet. Moderation actions become available after approval.",
+    );
+    expect(
+      within(moderationSection).queryByTestId("submission-quarantine-button"),
+    ).toBeNull();
+    expect(
+      within(moderationSection).queryByTestId("submission-restore-button"),
+    ).toBeNull();
+    expect(
+      within(moderationSection).queryByTestId("submission-remove-button"),
+    ).toBeNull();
+    expect(screen.queryByTestId("moderate-dialog")).toBeNull();
+  });
+
+  it("shows neutral Not public badge and zero moderation actions for a rejected community submission", async () => {
+    axiosGet.mockResolvedValueOnce({
+      data: makeCommunitySubmission({
+        review_status: ENV_HUB_REVIEW_STATUS.REJECTED,
+        published_at: null,
+        entry_status: ENV_HUB_ENTRY_STATUS.LISTED,
+        reviewed_at: "2026-12-22T12:20:00Z",
+        review_note: "Missing data licence attribution URL.",
+      }),
+    });
+
+    renderSubmissionRoute();
+
+    const moderationSection = await screen.findByTestId(
+      "submission-moderation-section",
+    );
+    const entryStatusBadge = within(moderationSection).getByTestId(
+      "submission-entry-status-badge",
+    );
+    expect(entryStatusBadge).toHaveTextContent("Not public");
+    expect(entryStatusBadge).toHaveAttribute("data-status-role", "neutral");
+    expect(
+      within(moderationSection).getByTestId(
+        "submission-moderation-not-public-note",
+      ),
+    ).toHaveTextContent(
+      "This submission was rejected and is not publicly listed.",
+    );
+    expect(
+      within(moderationSection).queryByTestId("submission-quarantine-button"),
+    ).toBeNull();
+    expect(
+      within(moderationSection).queryByTestId("submission-restore-button"),
+    ).toBeNull();
+    expect(
+      within(moderationSection).queryByTestId("submission-remove-button"),
+    ).toBeNull();
+    expect(screen.queryByTestId("moderate-dialog")).toBeNull();
+  });
+
+  it("shows neutral Not public badge and never defaults to Listed when entry_status is missing on an unpublished submission", async () => {
+    axiosGet.mockResolvedValueOnce({
+      data: makeCommunitySubmission({
+        review_status: ENV_HUB_REVIEW_STATUS.NONE,
+        published_at: null,
+        entry_status: undefined,
+      }),
+    });
+
+    renderSubmissionRoute();
+
+    const moderationSection = await screen.findByTestId(
+      "submission-moderation-section",
+    );
+    const entryStatusBadge = within(moderationSection).getByTestId(
+      "submission-entry-status-badge",
+    );
+    expect(entryStatusBadge).toHaveTextContent("Not public");
+    expect(entryStatusBadge).toHaveAttribute("data-status-role", "neutral");
+    expect(entryStatusBadge).not.toHaveTextContent("Listed");
+    expect(
+      within(moderationSection).queryByTestId("submission-quarantine-button"),
+    ).toBeNull();
+    expect(
+      within(moderationSection).queryByTestId("submission-restore-button"),
+    ).toBeNull();
+    expect(
+      within(moderationSection).queryByTestId("submission-remove-button"),
+    ).toBeNull();
+    expect(screen.queryByTestId("moderate-dialog")).toBeNull();
+  });
+
+  it("transitions Entry moderation from Not public with no actions to Listed with Quarantine and Remove after approving a pending submission", async () => {
+    const pendingSubmission = makeCommunitySubmission({
+      review_status: ENV_HUB_REVIEW_STATUS.PENDING,
+      published_at: null,
+      entry_status: ENV_HUB_ENTRY_STATUS.LISTED,
+    });
+    const approvedSubmission = makeCommunitySubmission({
+      review_status: ENV_HUB_REVIEW_STATUS.APPROVED,
+      reviewed_at: "2026-12-22T12:15:00Z",
+      published_at: "2026-12-22T12:15:00Z",
+      entry_status: ENV_HUB_ENTRY_STATUS.LISTED,
+    });
+
+    axiosGet
+      .mockResolvedValueOnce({ data: pendingSubmission })
+      .mockResolvedValueOnce({ data: approvedSubmission });
+    axiosPost.mockResolvedValueOnce({
+      data: {
+        id: SUBMISSION_ID,
+        ref: "@community-lab/billing-bench",
+        handle: "community-lab",
+        name: "billing-bench",
+        version: "1.0.0",
+        decision: "approve",
+        review_status: "approved",
+        reviewed_at: "2026-12-22T12:15:00Z",
+        review_note: "",
+        published_at: "2026-12-22T12:15:00Z",
+        entry_status: "listed",
+      },
+    });
+
+    renderSubmissionRoute();
+
+    const moderationSection = await screen.findByTestId(
+      "submission-moderation-section",
+    );
+    expect(
+      within(moderationSection).getByTestId("submission-entry-status-badge"),
+    ).toHaveTextContent("Not public");
+    expect(
+      within(moderationSection).getByTestId("submission-entry-status-badge"),
+    ).toHaveAttribute("data-status-role", "neutral");
+    expect(
+      within(moderationSection).queryByTestId("submission-quarantine-button"),
+    ).toBeNull();
+    expect(
+      within(moderationSection).queryByTestId("submission-restore-button"),
+    ).toBeNull();
+    expect(
+      within(moderationSection).queryByTestId("submission-remove-button"),
+    ).toBeNull();
+
+    fireEvent.click(screen.getByTestId("review-approve-button"));
+
+    await waitFor(() => {
+      const updatedSection = screen.getByTestId(
+        "submission-moderation-section",
+      );
+      const badge = within(updatedSection).getByTestId(
+        "submission-entry-status-badge",
+      );
+      expect(badge).toHaveTextContent("Listed");
+      expect(badge).toHaveAttribute("data-status-role", "success");
+    });
+
+    const updatedSection = screen.getByTestId("submission-moderation-section");
+    expect(
+      within(updatedSection).getByTestId("submission-quarantine-button"),
+    ).toBeInTheDocument();
+    expect(
+      within(updatedSection).getByTestId("submission-remove-button"),
+    ).toBeInTheDocument();
+    expect(
+      within(updatedSection).queryByTestId("submission-restore-button"),
+    ).toBeNull();
+    expect(
+      within(updatedSection).queryByTestId(
+        "submission-moderation-not-public-note",
+      ),
+    ).toBeNull();
+  });
+
   it("Flow B13: Remove requires category, non-empty note, and completing the second confirmation step before calling API, and shows public category only in notice", async () => {
     const privateNote = "Confidential DMCA ticket #9912 — never show publicly";
     const listedSubmission = makeCommunitySubmission({
