@@ -11,9 +11,12 @@ from huggingface_hub.errors import GatedRepoError
 
 from model_hub.models.api_key import ApiKey
 
+# The Hub answers a gated, private or misspelled dataset the same way to a call
+# without a token, so the message covers both.
 ACCESS_TOKEN_NEEDED_MESSAGE = (
-    "This dataset needs a Hugging Face access token. "
-    "Save your own Hugging Face token in Settings, then try again."
+    "Hugging Face did not give access to this dataset without a token. "
+    "Check the dataset name; if the dataset is gated or private, save your "
+    "own Hugging Face token in Settings, then try again."
 )
 
 # The Hub's answers for a dataset that needs a token the call did not carry.

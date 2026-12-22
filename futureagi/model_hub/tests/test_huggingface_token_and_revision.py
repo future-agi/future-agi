@@ -637,3 +637,66 @@ def test_import_loads_rows_at_the_commit(monkeypatch):
     )
 
     assert loads[0][1] == {"revision": COMMIT}
+
+
+@pytest.mark.django_db
+def test_add_rows_with_a_commit_the_hub_cannot_read_is_a_client_error(
+    auth_client, organization, workspace, user, hub, import_boundary
+):
+    dataset = Dataset.no_workspace_objects.create(
+        name="Unknown commit add rows",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        column_order=[],
+        column_config={},
+    )
+    hub.state["fail"] = RuntimeError("revision not found")
+
+    response = auth_client.post(
+        _add_url(dataset),
+        {
+            "num_rows": 3,
+            "huggingface_dataset_name": REPO,
+            "huggingface_dataset_config": "default",
+            "huggingface_dataset_split": "train",
+            "revision": "f" * 40,
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert import_boundary["usage"] == []
+    assert import_boundary["activity"] == []
+    assert Row.no_workspace_objects.filter(dataset=dataset).count() == 0
+
+
+@pytest.mark.django_db
+def test_add_rows_refuses_a_split_missing_at_the_commit(
+    auth_client, organization, workspace, user, hub, import_boundary
+):
+    dataset = Dataset.no_workspace_objects.create(
+        name="Missing split add rows",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        column_order=[],
+        column_config={},
+    )
+
+    response = auth_client.post(
+        _add_url(dataset),
+        {
+            "num_rows": 3,
+            "huggingface_dataset_name": REPO,
+            "huggingface_dataset_config": "default",
+            "huggingface_dataset_split": "validation",
+            "revision": COMMIT,
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "does not exist at this revision" in str(response.json())
+    assert import_boundary["activity"] == []
+    assert Row.no_workspace_objects.filter(dataset=dataset).count() == 0

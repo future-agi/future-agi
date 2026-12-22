@@ -115,12 +115,13 @@ class AddRowsFromHuggingFaceView(APIView):
                 return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
             organization = _request_organization(request)
 
-            if revision:
-                # Check the subset and split, and size the import, at the
-                # commit the configuration answer pinned.
-                if not huggingface_import_available():
-                    return self._gm.bad_request(HUGGINGFACE_IMPORT_UNAVAILABLE)
-                try:
+            if revision and not huggingface_import_available():
+                return self._gm.bad_request(HUGGINGFACE_IMPORT_UNAVAILABLE)
+
+            try:
+                if revision:
+                    # Check the subset and split, and size the import, at the
+                    # commit the configuration answer pinned.
                     revision, config_name, num_rows = import_revision(
                         dataset_name,
                         config_name,
@@ -129,10 +130,6 @@ class AddRowsFromHuggingFaceView(APIView):
                         revision,
                         num_rows,
                     )
-                except RevisionImportError as e:
-                    return self._gm.bad_request(str(e))
-
-            try:
                 first_row = load_hf_dataset_with_retries(
                     dataset_name,
                     config_name,
@@ -145,7 +142,7 @@ class AddRowsFromHuggingFaceView(APIView):
                     return self._gm.bad_request(
                         get_error_message("FAILED_TO_PREVIEW_DATASET")
                     )
-            except HubAccessTokenNeeded as e:
+            except (HubAccessTokenNeeded, RevisionImportError) as e:
                 return self._gm.bad_request(str(e))
             except Exception as e:
                 logger.exception(
