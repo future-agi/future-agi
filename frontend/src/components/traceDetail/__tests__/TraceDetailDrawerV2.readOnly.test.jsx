@@ -139,7 +139,7 @@ describe("TraceDetailDrawerV2 read-only", () => {
     const display = mocks.displayProps.mock.lastCall[0];
     expect(display.hideSetDefault).toBe(true);
 
-    display.onSetDefaultView();
+    display.onSaveAsNewView();
     expect(mocks.createView).not.toHaveBeenCalled();
     expect(mocks.updateView).not.toHaveBeenCalled();
   });
