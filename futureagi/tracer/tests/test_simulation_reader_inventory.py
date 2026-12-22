@@ -3903,6 +3903,10 @@ BY_ID_WITHOUT_AN_ID = {
         "wraps the root-cause agent's reads, which name the trace ids or the "
         "session they were given in the where clause the caller passes"
     ),
+    "tracer.services.clickhouse.cluster_rca_spans:_rca_text_search": (
+        "builds the root-cause agent's text search SQL and readers, whose "
+        "callers bind the trace ids they were given via %(tids)s"
+    ),
     "ee.agenthub.insights.evidence:EvidenceQueryBuilder.content_query": (
         "reads the physical span identities (trace, span and version) that "
         "identity_query returned for the trace ids it was given"
