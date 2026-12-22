@@ -84,6 +84,11 @@ describe("Providers (G24d)", () => {
       screen.getByLabelText('Type "OpenAI (prod)" to confirm'),
     ).toBeInTheDocument();
     expect(dialog.textContent).not.toMatch(/"openai"/);
-    expect(screen.getByText(/cannot be undone/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /disables and hides the provider so its models stop routing once the gateway reloads/i,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/cannot be undone/i)).toBeNull();
   });
 });
