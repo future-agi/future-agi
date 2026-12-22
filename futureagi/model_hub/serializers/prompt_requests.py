@@ -61,10 +61,16 @@ class PromptRunRequestSerializer(serializers.Serializer):
             return False
         if value is True:
             return "prompt"
-        if isinstance(value, str) and value in ("prompt", "eval"):
-            return value
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized in ("", "false", "draft"):
+                return False
+            if normalized == "true":
+                return "prompt"
+            if normalized in ("prompt", "eval", "evaluation"):
+                return normalized
         raise serializers.ValidationError(
-            'is_run must be "prompt", "eval", true, or false.'
+            'is_run must be "prompt", "eval", "evaluation", "draft", true, or false.'
         )
 
     def validate(self, data):
