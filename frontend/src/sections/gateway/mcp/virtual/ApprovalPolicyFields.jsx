@@ -8,6 +8,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { InfoHint } from "../../components/frame";
 import SectionTitle from "../components/SectionTitle";
 import {
   approvalForm,
@@ -198,10 +199,12 @@ export default function ApprovalPolicyFields({
             </Box>
           )}
           <Typography typography="s2" color="text.secondary">
-            The agent receives a pending refusal. An Owner or Admin decides,
-            then the agent retries the same tool, arguments, key and run.
-            Once-only approvals allow at most one dispatch, even across
-            gateways.
+            The agent gets a pending refusal and retries once an Owner or Admin
+            decides.
+            <InfoHint
+              label="About approvals"
+              title="It retries with the same tool, arguments, key and run. Once-only approvals allow at most 1 dispatch, even across gateways."
+            />
           </Typography>
         </>
       )}

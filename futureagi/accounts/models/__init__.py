@@ -19,6 +19,7 @@ from accounts.models.omega_purge_receipt import OmegaPurgeOutcome, OmegaPurgeRec
 from accounts.models.organization import Organization
 from accounts.models.organization_invite import OrganizationInvite
 from accounts.models.recovery_code import RecoveryCode
+from accounts.models.retirement_manifest import RetirementManifest
 from accounts.models.service_grant import (
     BatchCancellationIntent,
     BatchSubmissionIntent,

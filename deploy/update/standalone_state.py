@@ -57,40 +57,54 @@ def _private_env(directory, name, raw):
 
 
 def _render(installation, env_path, files):
-    args = [*installation.compose, "--project-directory", str(installation.root), "--env-file", str(env_path)]
-    for path in files:
-        args += ["-f", str(path)]
-    result = installation.run([*args, "config", "--no-env-resolution", "--format", "json"], check=False)
-    require(result.returncode == 0, ReasonCode.CONFIGURATION_CHANGED)
-    model = decode_document(result.stdout.encode(), 4 * 1024 * 1024)
-    for service in model.get("services", {}).values():
-        for entry in service.get("env_file", []):
-            require(isinstance(entry, dict) and isinstance(entry.get("path"), str))
-            # All other env files would be untracked config inputs. Do not
-            # substitute a different file, or silently keep live .env reads.
-            require(Path(entry["path"]).resolve() == installation.env_target, ReasonCode.CONFIGURATION_CHANGED)
-            entry["path"] = str(env_path)
-    # Compose's normalized config serializer already escapes literal dollars
-    # for round-tripping. Double-escaping them changes the effective model.
-    payload = json.dumps(model, separators=(",", ":"))
-    final = [*installation.compose, "--project-directory", str(installation.root),
-             "--env-file", str(env_path), "-f", "-", "config"]
-    def call(*options):
-        response = installation.runner([*final, *options], cwd=str(installation.root),
-                                       env=installation.subprocess_env(), input=payload, text=True, capture_output=True)
-        require(response.returncode == 0, ReasonCode.CONFIGURATION_CHANGED)
-        return response.stdout
-    config = decode_document(call("--format", "json").encode(), 4 * 1024 * 1024)
-    active = set(call("--services").splitlines())
+    """The model `docker compose config` prints once .env holds the bytes of `env_path`.
+
+    Compose reads .env twice: for ${...} (--env-file) and for a service's
+    `env_file: .env`, which it looks up in the project directory. Compose v2
+    resolves env_file and drops it from every `config` output, even with
+    --no-env-resolution (v5 keeps it, v2.32 has no such flag), so swapping its
+    path in a rendered model leaves values read from the live .env. Render from
+    a private copy of the checkout's path that holds these bytes as .env, then
+    cut the private prefix off the paths Compose resolved. The whole path is
+    recreated so that `../x` (AGENTCC_CONFIG_PATH can name one) maps back too.
+    """
+    with tempfile.TemporaryDirectory(prefix="project-", dir=str(env_path.parent)) as base:
+        project = Path(base + str(installation.root))
+        project.mkdir(mode=0o700, parents=True)
+        _private_env(project, ".env", env_path.read_bytes())
+        args = [*installation.compose, "--project-directory", str(project), "--env-file", str(env_path)]
+        for path in files:
+            args += ["-f", str(path)]
+
+        def call(*options):
+            result = installation.run([*args, "config", *options], check=False)
+            require(result.returncode == 0, ReasonCode.CONFIGURATION_CHANGED)
+            return result.stdout
+
+        config = decode_document(call("--format", "json").encode(), 4 * 1024 * 1024)
+        active = set(call("--services").splitlines())
     require(active <= set(config.get("services", {})) and bool(active))
     config["services"] = {key: value for key, value in config["services"].items() if key in active}
+
+    def restore(value):
+        if isinstance(value, dict):
+            return {key: restore(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [restore(item) for item in value]
+        if isinstance(value, str) and (value == base or value.startswith(base + os.sep)):
+            return value[len(base):] or os.sep
+        return value
+
+    config = restore(config)
+    # A path Compose resolved in some other form would name a directory that no longer exists.
+    require(base not in json.dumps(config, ensure_ascii=False), ReasonCode.CONFIGURATION_CHANGED)
     return config
 
 
 def fingerprint_for_env(installation, raw_env_bytes, *, extra_env_changes=None) -> str:
     """Exact orchestrator.fingerprints config hash for current or pin-only bytes.
 
-    Private temporary env, two Compose CONFIG passes, no live-env writes, start,
+    Private temporary env, Compose CONFIG calls only, no live-env writes, start,
     pull, or source builds. The current-byte reconstruction must equal the real
     current Compose model on EVERY call before a future fingerprint is trusted.
     Non-pin changes, removals, interpolation overrides and env overlays refuse.

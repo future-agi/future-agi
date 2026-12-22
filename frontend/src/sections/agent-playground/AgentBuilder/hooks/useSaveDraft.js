@@ -103,7 +103,10 @@ export default function useSaveDraft({ onCreateDraft } = {}) {
         return;
       }
       isCreatingDraftRef.current = true;
-      const payload = buildVersionPayload(nodes, edges);
+      const payload = {
+        ...buildVersionPayload(nodes, edges),
+        base_version_id: versionId,
+      };
       createVersionMutation(
         { graphId, payload },
         {
@@ -156,8 +159,14 @@ export default function useSaveDraft({ onCreateDraft } = {}) {
         .getState()
         .remapNodeIds();
 
-      // Build API payload from the remapped state and fire POST
-      const payload = buildVersionPayload(remappedNodes, remappedEdges);
+      // Build API payload from the remapped state and fire POST. The draft's
+      // base is the version being edited (still `version_id` until the
+      // draft is created).
+      const payload = {
+        ...buildVersionPayload(remappedNodes, remappedEdges),
+        base_version_id:
+          useAgentPlaygroundStore.getState().currentAgent?.version_id ?? null,
+      };
 
       createVersionMutation(
         { graphId, payload },
@@ -175,6 +184,11 @@ export default function useSaveDraft({ onCreateDraft } = {}) {
                   .getState()
                   .syncEdgeIdsFromResponse(nodeConnections);
               }
+              // loadVersion is skipped for this response, so generic nodes
+              // take their server-derived ports from it here.
+              useAgentPlaygroundStore
+                .getState()
+                .syncGenericPortsFromResponse(newVersionData?.nodes);
               onCreateDraft?.(newVersionData);
               wasDirtyRef.current = false;
               draftResolveRef.current?.("created");

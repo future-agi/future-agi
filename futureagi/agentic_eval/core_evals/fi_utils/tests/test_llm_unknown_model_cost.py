@@ -1,4 +1,4 @@
-"""Unit tests for LLM._update_cost behavior on unknown models."""
+"""Unit tests for how LLM._record_call prices calls on unknown models."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def _make_stub_llm(model_name: str, initial_total_cost=0):
 @pytest.mark.unit
 def test_llm_update_cost_unknown_model_without_response_cost_sets_none():
     llm = _make_stub_llm("unknown-vendor/custom-unlisted-model-999")
-    llm._update_cost(response=SimpleNamespace(_hidden_params={}))
+    llm._record_call(SimpleNamespace(_hidden_params={}))
     assert llm.cost["total_cost"] is None
     assert llm.cost["prompt_cost"] is None
     assert llm.cost["completion_cost"] is None
@@ -40,6 +40,6 @@ def test_llm_update_cost_unknown_model_uses_response_cost_even_after_none():
     llm = _make_stub_llm(
         "unknown-vendor/custom-unlisted-model-999", initial_total_cost=None
     )
-    llm._update_cost(response=SimpleNamespace(_hidden_params={"response_cost": 0.0125}))
+    llm._record_call(SimpleNamespace(_hidden_params={"response_cost": 0.0125}))
     assert llm.cost["total_cost"] == pytest.approx(0.0125)
     assert llm.cost["pricing_source"] == "response"

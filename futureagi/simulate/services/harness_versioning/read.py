@@ -35,6 +35,7 @@ from simulate.services.harness_versioning.versions import (
     actors_enabled,
     default_agent_version_id,
     default_pair,
+    pins_runs,
     versioning_enabled,
     with_actor_digests,
 )
@@ -81,10 +82,13 @@ _PROMPT_KINDS = ("provider", "phone", "livekit")
 SUITE_MEMBERS_PAGE = 50
 
 
-def versioning_flags(job: HostedHarnessJob | None = None) -> dict[str, bool]:
-    """The deployment's flags, or for `job` whether it shows versions. A design or a
-    customize copy has none; a Build from scratch environment gains release-backed
-    versions once an agent is connected onto it (`connect_target`)."""
+def versioning_flags(
+    job: HostedHarnessJob | None = None,
+) -> dict[str, bool | str]:
+    """The deployment's flags, or for `job` whether it shows versions and its
+    persisted readiness state. A design or a customize copy has none; a Build
+    from scratch environment gains release-backed versions once an agent is
+    connected onto it (`connect_target`)."""
     metadata = ((job.payload or {}).get("metadata") or {}) if job is not None else {}
     unversioned = (
         job is not None
@@ -93,7 +97,16 @@ def versioning_flags(job: HostedHarnessJob | None = None) -> dict[str, bool]:
     )
     enabled = versioning_enabled() and not unversioned
     nudges = bool(getattr(settings, "HARNESS_VERSIONING_NUDGES_ENABLED", False))
-    return {"enabled": enabled, "nudges_enabled": enabled and nudges}
+    flags: dict[str, bool | str] = {
+        "enabled": enabled,
+        "nudges_enabled": enabled and nudges,
+    }
+    if job is not None:
+        if not enabled:
+            flags["state"] = "off"
+        else:
+            flags["state"] = "ready" if pins_runs(job) else "enabling"
+    return flags
 
 
 def require_versioning() -> None:
