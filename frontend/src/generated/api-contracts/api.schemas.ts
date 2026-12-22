@@ -3489,6 +3489,12 @@ export interface AgentccRequestLogApi {
   readonly is_error?: boolean;
   /** @minLength 1 */
   readonly error_message?: string;
+  /** @minLength 1 */
+  readonly error_code?: string;
+  /** @minLength 1 */
+  readonly error_source?: string;
+  /** @minLength 1 */
+  readonly error_category?: string;
   readonly cache_hit?: boolean;
   readonly cache_status?: string;
   readonly cache_similarity?: number;
@@ -3506,6 +3512,37 @@ export interface AgentccRequestLogApi {
   readonly organization?: string;
   readonly workspace?: string;
   readonly created_at?: string;
+  /** @minLength 1 */
+  readonly generation_id?: string;
+  readonly attempt_count?: number;
+  /** @minLength 1 */
+  readonly billing_mode?: string;
+  /** @minLength 1 */
+  readonly credential_type?: string;
+  /** @minLength 1 */
+  readonly cost_source?: string;
+  readonly usage_estimated?: boolean;
+  /** @minLength 1 */
+  readonly agent_framework?: string;
+  /** @minLength 1 */
+  readonly agent_id?: string;
+  /** @minLength 1 */
+  readonly agent_run_id?: string;
+  /** @minLength 1 */
+  readonly agent_parent_run_id?: string;
+  /** @minLength 1 */
+  readonly agent_root_run_id?: string;
+  /** @minLength 1 */
+  readonly agent_workflow?: string;
+  /** @minLength 1 */
+  readonly agent_step?: string;
+  /** @minLength 1 */
+  readonly agent_env?: string;
+  /** @minLength 1 */
+  readonly policy_version?: string;
+  /** @minLength 1 */
+  readonly policy_variant?: string;
+  readonly auto_routed?: boolean;
 }
 
 export type AgentccAPIKeyListItemApiStatus =
@@ -8800,6 +8837,59 @@ export type AgentccRequestLogDetailApiGuardrailResults = {
   [key: string]: unknown;
 };
 
+export type AgentccRequestLogDetailApiTags = { [key: string]: unknown };
+
+export interface AgentccRequestBillingApi {
+  /** @minLength 1 */
+  mode: string;
+  /** @minLength 1 */
+  credential_type: string;
+  billed: string;
+  /** @minLength 1 */
+  cost_source: string;
+  usage_estimated: boolean;
+}
+
+export interface AgentccRequestAgentApi {
+  /** @minLength 1 */
+  framework: string;
+  /** @minLength 1 */
+  agent_id: string;
+  /** @minLength 1 */
+  agent_version: string;
+  /** @minLength 1 */
+  run_id: string;
+  /** @minLength 1 */
+  parent_run_id: string;
+  /** @minLength 1 */
+  root_run_id: string;
+  /** @minLength 1 */
+  task_id: string;
+  /** @minLength 1 */
+  workflow: string;
+  /** @minLength 1 */
+  step: string;
+  /** @minLength 1 */
+  step_source: string;
+  turn: number;
+  /** @minLength 1 */
+  env: string;
+  /** @minLength 1 */
+  budget_scope: string;
+  /** @minLength 1 */
+  identity_source: string;
+}
+
+export interface AgentccRequestRoutingApi {
+  /** @minLength 1 */
+  policy_version: string;
+  /** @minLength 1 */
+  policy_variant: string;
+  /** @minLength 1 */
+  catalog_snapshot_id: string;
+  auto_routed: boolean;
+}
+
 export interface AgentccRequestLogDetailApi {
   readonly id?: string;
   /** @minLength 1 */
@@ -8821,6 +8911,12 @@ export interface AgentccRequestLogDetailApi {
   readonly is_error?: boolean;
   /** @minLength 1 */
   readonly error_message?: string;
+  /** @minLength 1 */
+  readonly error_code?: string;
+  /** @minLength 1 */
+  readonly error_source?: string;
+  /** @minLength 1 */
+  readonly error_category?: string;
   readonly cache_hit?: boolean;
   readonly cache_status?: string;
   readonly cache_similarity?: number;
@@ -8843,6 +8939,54 @@ export interface AgentccRequestLogDetailApi {
   readonly organization?: string;
   readonly workspace?: string;
   readonly created_at?: string;
+  /** @minLength 1 */
+  readonly generation_id?: string;
+  readonly attempt_count?: number;
+  /** @minLength 1 */
+  readonly billing_mode?: string;
+  /** @minLength 1 */
+  readonly credential_type?: string;
+  /** @minLength 1 */
+  readonly cost_source?: string;
+  readonly usage_estimated?: boolean;
+  /** @minLength 1 */
+  readonly agent_framework?: string;
+  /** @minLength 1 */
+  readonly agent_id?: string;
+  /** @minLength 1 */
+  readonly agent_run_id?: string;
+  /** @minLength 1 */
+  readonly agent_parent_run_id?: string;
+  /** @minLength 1 */
+  readonly agent_root_run_id?: string;
+  /** @minLength 1 */
+  readonly agent_workflow?: string;
+  /** @minLength 1 */
+  readonly agent_step?: string;
+  /** @minLength 1 */
+  readonly agent_env?: string;
+  /** @minLength 1 */
+  readonly policy_version?: string;
+  /** @minLength 1 */
+  readonly policy_variant?: string;
+  readonly auto_routed?: boolean;
+  readonly cached_tokens?: number;
+  readonly cache_write_tokens?: number;
+  readonly reasoning_tokens?: number;
+  /** @minLength 1 */
+  readonly served_upstream_provider?: string;
+  /** @minLength 1 */
+  readonly content_mode?: string;
+  /** @minLength 1 */
+  readonly app_title?: string;
+  /** @minLength 1 */
+  readonly app_referer?: string;
+  /** @minLength 1 */
+  readonly end_user?: string;
+  readonly tags?: AgentccRequestLogDetailApiTags;
+  billing?: AgentccRequestBillingApi;
+  agent?: AgentccRequestAgentApi;
+  routing?: AgentccRequestRoutingApi;
 }
 
 export type AgentccRoutingPolicyApiConfig = { [key: string]: unknown };
@@ -50926,6 +51070,8 @@ export interface HarnessEnvironmentRenameApi {
    * @maxLength 255
    */
   session_id?: string;
+  /** Public hostnames allowed for outbound network access during agent runs. */
+  allowed_egress_domains?: string[];
 }
 
 export interface HarnessLockRefusalApi {
@@ -96591,6 +96737,41 @@ export type AgentccRequestLogsListParams = {
    * Comma-separated billing modes (managed, byok).
    */
   billing_mode?: string;
+  /**
+   * Comma-separated error categories (denied, budget, rate_limit, provider).
+   * @minLength 1
+   */
+  error_category?: string;
+  /**
+   * Comma-separated credential types (managed, byok).
+   * @minLength 1
+   */
+  credential_type?: string;
+  /**
+   * Comma-separated agent ids.
+   * @minLength 1
+   */
+  agent_id?: string;
+  /**
+   * Comma-separated agent run ids.
+   * @minLength 1
+   */
+  run_id?: string;
+  /**
+   * Comma-separated agent steps.
+   * @minLength 1
+   */
+  step?: string;
+  /**
+   * Comma-separated routing policy variants (stable, candidate).
+   * @minLength 1
+   */
+  policy_variant?: string;
+  /**
+   * Comma-separated agent environments.
+   * @minLength 1
+   */
+  env?: string;
   request_id?: string;
   /**
    * Comma-separated model names.
@@ -96737,6 +96918,41 @@ export type AgentccRequestLogsVolumeParams = {
    * Comma-separated billing modes (managed, byok).
    */
   billing_mode?: string;
+  /**
+   * Comma-separated error categories to count, as in the Errors view.
+   * @minLength 1
+   */
+  error_category?: string;
+  /**
+   * Comma-separated credential types (managed, byok).
+   * @minLength 1
+   */
+  credential_type?: string;
+  /**
+   * Comma-separated agent ids.
+   * @minLength 1
+   */
+  agent_id?: string;
+  /**
+   * Comma-separated agent run ids.
+   * @minLength 1
+   */
+  run_id?: string;
+  /**
+   * Comma-separated agent steps.
+   * @minLength 1
+   */
+  step?: string;
+  /**
+   * Comma-separated routing policy variants (stable, candidate).
+   * @minLength 1
+   */
+  policy_variant?: string;
+  /**
+   * Comma-separated agent environments.
+   * @minLength 1
+   */
+  env?: string;
   request_id?: string;
   /**
    * Comma-separated model names.
@@ -96769,11 +96985,6 @@ export type AgentccRequestLogsVolumeParams = {
    * @minLength 1
    */
   ordering?: string;
-  /**
-   * Comma-separated error categories to count, as in the Errors view.
-   * @minLength 1
-   */
-  error_category?: string;
   /**
    * Window start; 24 hours before end by default.
    */

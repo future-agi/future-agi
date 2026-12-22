@@ -22563,6 +22563,41 @@
             "type": "string",
             "description": "Comma-separated billing modes (managed, byok)."
           },
+          "error_category": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Comma-separated error categories (denied, budget, rate_limit, provider)."
+          },
+          "credential_type": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Comma-separated credential types (managed, byok)."
+          },
+          "agent_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Comma-separated agent ids."
+          },
+          "run_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Comma-separated agent run ids."
+          },
+          "step": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Comma-separated agent steps."
+          },
+          "policy_variant": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Comma-separated routing policy variants (stable, candidate)."
+          },
+          "env": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Comma-separated agent environments."
+          },
           "request_id": {
             "type": "string"
           },
@@ -22657,6 +22692,13 @@
             "api_key_id",
             "account_pool_id",
             "billing_mode",
+            "error_category",
+            "credential_type",
+            "agent_id",
+            "run_id",
+            "step",
+            "policy_variant",
+            "env",
             "request_id",
             "model",
             "provider",
