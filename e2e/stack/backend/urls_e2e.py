@@ -159,3 +159,22 @@ if find_spec("tracer.views.public_query") is not None:
     urlpatterns.append(
         path("tracer/e2e/public-projects/", PublicProjectListView.as_view())
     )
+
+if find_spec("simulate.views.e2e_reading_route") is not None:
+    from simulate.views.e2e_reading_route import (
+        E2EReadingRouteLogsView,
+        E2EReadingRouteOverrideView,
+    )
+
+    urlpatterns.extend(
+        [
+            path(
+                "simulate/e2e/reading-route/",
+                E2EReadingRouteOverrideView.as_view(),
+            ),
+            path(
+                "simulate/e2e/reading-route/logs/",
+                E2EReadingRouteLogsView.as_view(),
+            ),
+        ]
+    )

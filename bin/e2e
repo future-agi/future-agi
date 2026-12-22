@@ -24,7 +24,7 @@ COMPOSE=(docker compose --env-file "$ENV_FILE"
 # recreates failed jobs.
 SERVICES=(frontend backend worker worker-reading worker-exact-aggregation worker-sql-workbench code-executor link-canary link-worker-canary
   postgres clickhouse redis minio
-  temporal agentcc-gateway fi-collector fi-property-catalog-consumer mock-llm mock-slack mock-daytona mock-google skills-fakes
+  temporal agentcc-gateway fi-collector fi-property-catalog-consumer mock-llm mock-slack mock-daytona reading-route mock-google skills-fakes
   peerdb-server peerdb-flow-worker peerdb-flow-snapshot-worker peerdb-minio
   attachments-s3 attachments-origin)
 # E2E_STACK=standalone: the same suite against the Standalone setup
@@ -56,7 +56,7 @@ if [[ "${E2E_STACK:-distributed}" == error-feed ]]; then
   # Attachments are off in this profile (docker-compose.error-feed-e2e.yml), and
   # its standard backend image has no attachment fixtures: no S3 double or origin.
   for i in "${!SERVICES[@]}"; do
-    case ${SERVICES[i]} in attachments-s3|attachments-origin) unset 'SERVICES[i]' ;; esac
+    case ${SERVICES[i]} in attachments-s3|attachments-origin|reading-route) unset 'SERVICES[i]' ;; esac
   done
 fi
 

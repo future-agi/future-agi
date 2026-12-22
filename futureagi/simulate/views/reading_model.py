@@ -164,6 +164,17 @@ class AgentReadingModelView(AsyncAPIView):
         payload, model = await sync_to_async(
             credentials.checked_body, thread_sensitive=False
         )(grant, request.body)
+        if await sync_to_async(
+            credentials.claim_direct_route_backend_log, thread_sensitive=False
+        )(grant):
+            logger.info(
+                "reading_model_used_backend_route",
+                detail="used the backend route",
+                label=grant.label,
+                organization_id=grant.organization_id,
+                model=model,
+                endpoint=endpoint,
+            )
         gateway_url, gateway_key = platform_model_gateway(for_sandbox=True)
         reservation = None
         if endpoint not in _UNMETERED:

@@ -349,3 +349,165 @@ test('Daytona serves environment_sources prepare and accept operations over proc
   assert.equal(missingHead.exitCode, 1);
   assert.match(missingHead.result, /futureagi-path-absent/);
 });
+
+test('mock-daytona records redacted reading inspections, replays direct keys, and hands held readings to reading-route', async (t) => {
+  const http = await import('node:http');
+  const gatewayCalls = [];
+  const gateway = http.createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    gatewayCalls.push({ path: req.url, auth: req.headers.authorization, body: JSON.parse(body) });
+    const status = gatewayCalls.length === 1 ? 200 : 401;
+    res.writeHead(status, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(
+      status === 200
+        ? { content: [{ type: 'text', text: 'echo: e2e reading sandbox model probe' }] }
+        : { type: 'error', error: { type: 'authentication_error', code: 'invalid_api_key', message: 'revoked' } },
+    ));
+  });
+  gateway.listen(0, '127.0.0.1');
+  await once(gateway, 'listening');
+  t.after(() => gateway.close());
+
+  const routeSessions = [];
+  const routeDeletes = [];
+  const readingRoute = http.createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    if (req.method === 'POST' && req.url === '/sessions') {
+      const parsed = JSON.parse(body);
+      routeSessions.push(parsed);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({
+        sandboxId: parsed.sandboxId,
+        ready: true,
+        routeActive: true,
+        directEnvAbsent: true,
+        commandHasFourNames: true,
+        commandHasDirectNames: false,
+      }));
+    }
+    if (req.method === 'DELETE' && req.url.startsWith('/sessions/')) {
+      routeDeletes.push(req.url.slice('/sessions/'.length));
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ closed: true }));
+    }
+    res.writeHead(404);
+    res.end('{}');
+  });
+  readingRoute.listen(0, '127.0.0.1');
+  await once(readingRoute, 'listening');
+  t.after(() => readingRoute.close());
+
+  const platform = http.createServer(async (req, res) => {
+    for await (const _chunk of req) { /* drain */ }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ content: [{ type: 'text', text: 'echo: e2e reading sandbox model probe' }] }));
+  });
+  platform.listen(0, '127.0.0.1');
+  await once(platform, 'listening');
+  t.after(() => platform.close());
+
+  const listener = net.createServer();
+  listener.listen(0, '127.0.0.1');
+  await once(listener, 'listening');
+  const port = listener.address().port;
+  await new Promise((resolve) => listener.close(resolve));
+  const child = spawn(process.execPath, ['e2e/stack/mock-daytona/server.mjs'], {
+    cwd: new URL('../../', import.meta.url),
+    stdio: 'pipe',
+    env: {
+      ...process.env,
+      PORT: String(port),
+      PLATFORM_URL: `http://127.0.0.1:${platform.address().port}`,
+      GATEWAY_URL: `http://127.0.0.1:${gateway.address().port}`,
+      READING_ROUTE_URL: `http://127.0.0.1:${readingRoute.address().port}`,
+    },
+  });
+  t.after(async () => { const ended = once(child, 'exit'); child.kill(); await ended; });
+  const base = `http://127.0.0.1:${port}`;
+  for (let attempt = 0; ; attempt++) {
+    try { await fetch(`${base}/health`); break; } catch { assert.ok(attempt < 100); await delay(25); }
+  }
+  const post = async (path, data) => (await fetch(base + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+  })).json();
+
+  const runToken = 'fagi_ep_rd_unit-run-token';
+  const directKey = 'fagi_direct_unit-ephemeral-key';
+  const sharedKey = 'shared-platform-key-never-uploaded';
+  const sharedHash = createHash('sha256').update(sharedKey).digest('hex');
+
+  // 1. Unheld reading with direct key: live call hits gateway, replay returns 401, no secret served.
+  const box1 = await post('/api/sandbox', { labels: { 'futureagi.agent_scan': 'scan-d-1' } });
+  const form1 = new FormData();
+  form1.append('files[0].path', '/run/futureagi/simulator-secrets.json');
+  form1.append('files[0].file', new Blob([JSON.stringify({
+    AGENTCC_BASE_URL: 'https://platform.e2e.invalid/simulate/api/agent-reading-model',
+    AGENTCC_API_KEY: runToken,
+    ALK_CLAUDE_GATEWAY_URL: 'https://platform.e2e.invalid/simulate/api/agent-reading-model',
+    ALK_CLAUDE_GATEWAY_API_KEY: runToken,
+    ALK_HARNESS_MODEL: 'gpt-4o',
+    ALK_READING_DIRECT_GATEWAY_URL: 'http://agentcc-gateway:8080',
+    ALK_READING_DIRECT_GATEWAY_API_KEY: directKey,
+  })]), 'simulator-secrets.json');
+  form1.append('files[1].path', '/work/job.json');
+  form1.append('files[1].file', new Blob([JSON.stringify({ metadata: { name: 'unheld-scan' } })]), 'job.json');
+  await fetch(`${base}/toolbox/${box1.id}/files/bulk-upload`, { method: 'POST', body: form1 });
+  await post(`/toolbox/${box1.id}/process/session`, { sessionId: 'agent-reading' });
+  const daytonaCmd = `export AGENTCC_API_KEY='${runToken}' AGENTCC_BASE_URL='https://platform.e2e.invalid/simulate/api/agent-reading-model' ALK_CLAUDE_GATEWAY_API_KEY='${runToken}' ALK_CLAUDE_GATEWAY_URL='https://platform.e2e.invalid/simulate/api/agent-reading-model' && python -m fi.alk.harness.hosted_authoring_entrypoint`;
+  await post(`/toolbox/${box1.id}/process/session/agent-reading/exec`, { command: daytonaCmd });
+
+  const { inspections } = await (await fetch(`${base}/reading-inspections`)).json();
+  assert.equal(inspections.length, 1);
+  assert.equal(inspections[0].sandboxId, box1.id);
+  assert.ok(inspections[0].secretsKeys.includes('ALK_READING_DIRECT_GATEWAY_URL'));
+  assert.ok(inspections[0].secretsKeys.includes('ALK_READING_DIRECT_GATEWAY_API_KEY'));
+  assert.deepEqual(inspections[0].commandExportNames, [
+    'AGENTCC_API_KEY', 'AGENTCC_BASE_URL', 'ALK_CLAUDE_GATEWAY_API_KEY', 'ALK_CLAUDE_GATEWAY_URL',
+  ]);
+  assert.equal(inspections[0].commandContainsDirectNames, false);
+  assert.equal(inspections[0].commandContainsDirectKeyValue, false);
+  assert.equal(inspections[0].keyKind, 'run-token');
+  assert.equal(inspections[0].directKeyKind, 'gateway-key');
+  assert.equal(inspections[0].directLiveCall.status, 200);
+  assert.ok(!inspections[0].uploadedValueHashes.includes(sharedHash));
+
+  const replayDirect = await post('/model-calls/replay-direct', { sandboxId: box1.id });
+  assert.equal(replayDirect.status, 401);
+  assert.equal(JSON.parse(replayDirect.reply).error.code, 'invalid_api_key');
+
+  const safeText = JSON.stringify([inspections, replayDirect]);
+  assert.ok(!safeText.includes(runToken), 'run token must never appear in inspection/replay output');
+  assert.ok(!safeText.includes(directKey), 'direct gateway key must never appear in inspection/replay output');
+
+  // 2. Held reading: hands secrets + command to reading-route and stays pending until released.
+  await post('/reading-route/hold', { name: 'held-scan-1', swapDeadDirectGateway: true });
+  const box2 = await post('/api/sandbox', { labels: { 'futureagi.agent_scan': 'scan-c-1' } });
+  const form2 = new FormData();
+  form2.append('files[0].path', '/run/futureagi/simulator-secrets.json');
+  form2.append('files[0].file', new Blob([JSON.stringify({
+    AGENTCC_BASE_URL: 'https://platform.e2e.invalid/simulate/api/agent-reading-model',
+    AGENTCC_API_KEY: runToken,
+    ALK_READING_DIRECT_GATEWAY_URL: 'http://agentcc-gateway:8080',
+    ALK_READING_DIRECT_GATEWAY_API_KEY: directKey,
+  })]), 'simulator-secrets.json');
+  form2.append('files[1].path', '/work/job.json');
+  form2.append('files[1].file', new Blob([JSON.stringify({ metadata: { name: 'held-scan-1' } })]), 'job.json');
+  await fetch(`${base}/toolbox/${box2.id}/files/bulk-upload`, { method: 'POST', body: form2 });
+  await post(`/toolbox/${box2.id}/process/session`, { sessionId: 'agent-reading' });
+  const exec2 = await post(`/toolbox/${box2.id}/process/session/agent-reading/exec`, { command: daytonaCmd });
+  assert.equal(routeSessions.length, 1);
+  assert.equal(routeSessions[0].sandboxId, box2.id);
+  assert.equal(routeSessions[0].swapDeadDirectGateway, true);
+  assert.equal(routeSessions[0].secrets.ALK_READING_DIRECT_GATEWAY_API_KEY, directKey);
+  assert.equal(routeSessions[0].command, daytonaCmd);
+
+  const pendingStatus = await (await fetch(`${base}/toolbox/${box2.id}/process/session/agent-reading/command/${exec2.cmdId}`)).json();
+  assert.equal(pendingStatus.exitCode, undefined);
+
+  await post('/reading-route/release', { sandboxId: box2.id });
+  assert.deepEqual(routeDeletes, [box2.id]);
+  const doneStatus = await (await fetch(`${base}/toolbox/${box2.id}/process/session/agent-reading/command/${exec2.cmdId}`)).json();
+  assert.equal(doneStatus.exitCode, 0);
+});

@@ -83,13 +83,107 @@ const bundleSandboxes = new Set();
 // platform's model endpoint and the run's token. Kept in memory for the reading session's
 // one model call below, never journaled or served.
 const SIMULATOR_FILE = '/run/futureagi/simulator-secrets.json';
+const SECRETS_FILE = '/run/futureagi/secrets.json';
+const DIRECT_URL_ENV = 'ALK_READING_DIRECT_GATEWAY_URL';
+const DIRECT_KEY_ENV = 'ALK_READING_DIRECT_GATEWAY_API_KEY';
 const modelGrants = new Map();
+const directModelGrants = new Map();
+const readingSecrets = new Map();
+const readingJobNames = new Map();
+const uploadedValueHashesBySandbox = new Map();
+// Redacted reading launch metadata (GET /reading-inspections, loopback only; never raw secrets).
+const readingInspections = [];
+// One-shot holds armed by Tests C before starting a scan, keyed by /work/job.json metadata.name.
+const readingRouteHolds = new Map();
+const heldCommands = new Map();
 // Each reading sandbox's model call, by sandbox: its labels, the kind of key it was handed,
 // the HTTP status and the start of the reply (GET /model-calls, loopback only).
 const modelCalls = [];
 // The backend as the compose network reaches it; the material names the public base URL.
 const PLATFORM_URL = process.env.PLATFORM_URL || '';
+const READING_ROUTE_URL = process.env.READING_ROUTE_URL || '';
+const GATEWAY_URL = process.env.GATEWAY_URL || '';
+const HOLD_TIMEOUT_MS = Number(process.env.HOLD_TIMEOUT_MS || 120_000);
 const MODEL_PROBE = 'e2e reading sandbox model probe';
+
+const sha256 = (value) => createHash('sha256').update(String(value)).digest('hex');
+
+function addValueHashes(sandboxId, value) {
+  let set = uploadedValueHashesBySandbox.get(sandboxId);
+  if (!set) {
+    set = new Set();
+    uploadedValueHashesBySandbox.set(sandboxId, set);
+  }
+  const visit = (item) => {
+    if (typeof item === 'string' && item.length > 0) {
+      set.add(sha256(item));
+      return;
+    }
+    if (Array.isArray(item)) {
+      for (const child of item) visit(child);
+      return;
+    }
+    if (item && typeof item === 'object') {
+      for (const child of Object.values(item)) visit(child);
+    }
+  };
+  visit(value);
+}
+
+function tokenizeShell(text) {
+  const tokens = [];
+  let cur = '';
+  let quote = null;
+  let started = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      else cur += ch;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '"') quote = null;
+      else if (ch === '\\' && i + 1 < text.length) cur += text[++i];
+      else cur += ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"') { quote = ch; started = true; continue; }
+    if (ch === '\\' && i + 1 < text.length) { cur += text[++i]; started = true; continue; }
+    if (/\s/.test(ch)) {
+      if (started) { tokens.push(cur); cur = ''; started = false; }
+      continue;
+    }
+    if (ch === ';') {
+      if (started) { tokens.push(cur); cur = ''; started = false; }
+      tokens.push(';');
+      continue;
+    }
+    cur += ch;
+    started = true;
+  }
+  if (started) tokens.push(cur);
+  return tokens;
+}
+
+function parseCommandExports(command) {
+  const raw = typeof command === 'string' ? command : '';
+  const cut = raw.indexOf('&&');
+  if (cut < 0) return {};
+  const tokens = tokenizeShell(raw.slice(0, cut));
+  const out = {};
+  let inExport = false;
+  for (const token of tokens) {
+    if (token === ';') { inExport = false; continue; }
+    if (token === 'export') { inExport = true; continue; }
+    if (!inExport) continue;
+    const eq = token.indexOf('=');
+    if (eq <= 0) continue;
+    const name = token.slice(0, eq);
+    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) out[name] = token.slice(eq + 1);
+  }
+  return out;
+}
 
 // One Anthropic Messages call on the run's token, as the reading harness makes. Never throws.
 async function callModel(grant) {
@@ -108,6 +202,60 @@ async function callModel(grant) {
     result.error = error?.name || 'error';
   }
   return result;
+}
+
+// One Anthropic Messages call on the temporary gateway key directly against the gateway. Never throws.
+async function callDirectModel(grant) {
+  const result = { status: null, reply: '' };
+  try {
+    const base = (GATEWAY_URL || grant.url || '').replace(/\/$/, '');
+    const response = await fetch(`${base}/v1/messages`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${grant.token}`, 'content-type': 'application/json', 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({ model: grant.model, max_tokens: 16, messages: [{ role: 'user', content: MODEL_PROBE }] }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    result.status = response.status;
+    result.reply = (await response.text()).replaceAll(grant.token, '[redacted]').slice(0, 400);
+  } catch (error) {
+    result.error = error?.name || 'error';
+  }
+  return result;
+}
+
+async function startReadingRouteSession(sandboxId, secrets, command, swapDeadDirectGateway) {
+  try {
+    const response = await fetch(`${READING_ROUTE_URL.replace(/\/$/, '')}/sessions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sandboxId, secrets, command, swapDeadDirectGateway }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    const text = await response.text();
+    try { return { httpStatus: response.status, ...JSON.parse(text) }; }
+    catch { return { httpStatus: response.status, error: text.slice(0, 300) }; }
+  } catch (error) {
+    return { httpStatus: null, error: error?.name || 'error' };
+  }
+}
+
+async function releaseHeldSandbox(sandboxId) {
+  const held = heldCommands.get(sandboxId);
+  if (held) {
+    heldCommands.delete(sandboxId);
+    clearTimeout(held.timer);
+    const list = sessions.get(held.sessionKey);
+    const cmd = list?.find((one) => one.id === held.cmdId);
+    if (cmd && cmd.exitCode === undefined) cmd.exitCode = 0;
+  }
+  if (READING_ROUTE_URL) {
+    try {
+      await fetch(`${READING_ROUTE_URL.replace(/\/$/, '')}/sessions/${encodeURIComponent(sandboxId)}`, {
+        method: 'DELETE', signal: AbortSignal.timeout(10_000),
+      });
+    } catch { /* best-effort teardown */ }
+  }
+  return Boolean(held);
 }
 
 function reply(res, status, body) {
@@ -353,12 +501,35 @@ const server = http.createServer(async (req, res) => {
   if (path === '/journal' && req.method === 'GET') return reply(res, 200, { journal });
   if (path === '/calls' && req.method === 'GET') return reply(res, 200, { calls });
   if (path === '/model-calls' && req.method === 'GET') return reply(res, 200, { modelCalls });
+  if (path === '/reading-inspections' && req.method === 'GET') {
+    return reply(res, 200, { inspections: readingInspections });
+  }
   // The same call again on a reading sandbox's token, e.g. after its run ended.
   if (path === '/model-calls/replay' && req.method === 'POST') {
     const { sandboxId } = JSON.parse((await readBody(req)).toString() || '{}');
     const grant = modelGrants.get(sandboxId);
     if (!grant) return reply(res, 404, { message: 'no model call for that sandbox' });
     return reply(res, 200, await callModel(grant));
+  }
+  if (path === '/model-calls/replay-direct' && req.method === 'POST') {
+    const { sandboxId } = JSON.parse((await readBody(req)).toString() || '{}');
+    const grant = directModelGrants.get(sandboxId);
+    if (!grant) return reply(res, 404, { message: 'no direct gateway key for that sandbox' });
+    return reply(res, 200, await callDirectModel(grant));
+  }
+  if (path === '/reading-route/hold' && req.method === 'POST') {
+    const body = JSON.parse((await readBody(req)).toString() || '{}');
+    const name = String(body.name || '').trim();
+    if (!name) return reply(res, 400, { message: 'name is required' });
+    const swapDeadDirectGateway = Boolean(body.swapDeadDirectGateway);
+    readingRouteHolds.set(name, { swapDeadDirectGateway });
+    return reply(res, 200, { armed: true, name, swapDeadDirectGateway });
+  }
+  if (path === '/reading-route/release' && req.method === 'POST') {
+    const { sandboxId } = JSON.parse((await readBody(req)).toString() || '{}');
+    if (!sandboxId) return reply(res, 400, { message: 'sandboxId is required' });
+    const released = await releaseHeldSandbox(String(sandboxId));
+    return reply(res, 200, { released, sandboxId: String(sandboxId) });
   }
 
   if (path === '/api/sandbox' && req.method === 'POST') {
@@ -372,6 +543,7 @@ const server = http.createServer(async (req, res) => {
     const [, id, proxy] = control;
     if (proxy) return reply(res, 200, { url: TOOLBOX });
     if (req.method === 'DELETE') {
+      if (heldCommands.has(id)) await releaseHeldSandbox(id);
       sandboxes.delete(id);
       return reply(res, 200, sandbox(id, {}, 'destroyed'));
     }
@@ -410,19 +582,63 @@ const server = http.createServer(async (req, res) => {
         record(body);
         const cmdId = randomUUID();
         const isReading = sessionId === READING_SESSION;
-        // The reading harness reaches its model on the run's token; make one such call
-        // before the command reports done, while the run (and so the token) is live.
-        const grant = isReading && PLATFORM_URL ? modelGrants.get(sandboxId) : undefined;
-        if (grant && !grant.called) {
-          grant.called = true;
-          modelCalls.push({
-            sandboxId, labels: box?.labels ?? {},
-            keyKind: grant.token.startsWith('fagi_ep_rd_') ? 'run-token' : 'other',
-            ...(await callModel(grant)),
-          });
+        let holdActive = false;
+        if (isReading) {
+          const secrets = readingSecrets.get(sandboxId) ?? {};
+          const directGrant = directModelGrants.get(sandboxId);
+          const grant = modelGrants.get(sandboxId);
+          const cmdExports = parseCommandExports(body.command);
+          addValueHashes(sandboxId, cmdExports);
+          const rawCmd = String(body.command || '');
+          const jobName = readingJobNames.get(sandboxId) ?? null;
+          const hold = jobName ? readingRouteHolds.get(jobName) : undefined;
+          const existingInspection = readingInspections.find((one) => one.sandboxId === sandboxId);
+          const inspection = existingInspection ?? {
+            sandboxId,
+            labels: box?.labels ?? {},
+            jobName,
+            secretsKeys: Object.keys(secrets).sort(),
+            commandExportNames: Object.keys(cmdExports).sort(),
+            commandContainsDirectNames: rawCmd.includes(DIRECT_URL_ENV) || rawCmd.includes(DIRECT_KEY_ENV),
+            commandContainsDirectKeyValue: Boolean(directGrant?.token && rawCmd.includes(directGrant.token)),
+            keyKind: grant?.token ? (grant.token.startsWith('fagi_ep_rd_') ? 'run-token' : 'other') : 'none',
+            directKeyKind: directGrant?.token ? 'gateway-key' : 'none',
+            uploadedValueHashes: [...(uploadedValueHashesBySandbox.get(sandboxId) ?? [])].sort(),
+            directLiveCall: null,
+            held: false,
+            routeSession: null,
+          };
+          if (!existingInspection) readingInspections.push(inspection);
+
+          if (hold && READING_ROUTE_URL) {
+            readingRouteHolds.delete(jobName);
+            holdActive = true;
+            inspection.held = true;
+            inspection.routeSession = await startReadingRouteSession(
+              sandboxId, secrets, rawCmd, hold.swapDeadDirectGateway,
+            );
+            const timer = setTimeout(() => { releaseHeldSandbox(sandboxId); }, HOLD_TIMEOUT_MS);
+            timer.unref?.();
+            heldCommands.set(sandboxId, { sessionKey: key, cmdId, timer });
+          } else {
+            // The reading harness reaches its model on the run's token; make one such call
+            // before the command reports done, while the run (and so the token) is live.
+            if (PLATFORM_URL && grant && !grant.called) {
+              grant.called = true;
+              modelCalls.push({
+                sandboxId, labels: box?.labels ?? {},
+                keyKind: grant.token.startsWith('fagi_ep_rd_') ? 'run-token' : 'other',
+                ...(await callModel(grant)),
+              });
+            }
+            if ((GATEWAY_URL || directGrant?.url) && directGrant && !directGrant.called) {
+              directGrant.called = true;
+              inspection.directLiveCall = await callDirectModel(directGrant);
+            }
+          }
         }
         sessions.get(key).push(
-          isReading
+          isReading && !holdActive
             ? { id: cmdId, command: body.command, exitCode: 0 }
             : { id: cmdId, command: body.command }
         );
@@ -480,20 +696,41 @@ const server = http.createServer(async (req, res) => {
         for (const [key, value] of form) {
           const index = key.match(/^files\[(\d+)\]\.path$/)?.[1];
           if (index !== undefined && value === COMMAND_ID_FILE) {
-            uploads.set(`${sandboxId}:${value}`, await form.get(`files[${index}].file`).text());
+            const text = await form.get(`files[${index}].file`).text();
+            uploads.set(`${sandboxId}:${value}`, text);
+            addValueHashes(sandboxId, text);
+          }
+          if (index !== undefined && value === SECRETS_FILE) {
+            try {
+              addValueHashes(sandboxId, JSON.parse(await form.get(`files[${index}].file`).text()));
+            } catch { /* not JSON */ }
           }
           if (index !== undefined && value === SIMULATOR_FILE) {
             try {
               const material = JSON.parse(await form.get(`files[${index}].file`).text());
+              readingSecrets.set(sandboxId, material);
+              addValueHashes(sandboxId, material);
               modelGrants.set(sandboxId, {
                 url: String(material.AGENTCC_BASE_URL ?? ''), token: String(material.AGENTCC_API_KEY ?? ''),
                 model: String(material.ALK_HARNESS_MODEL ?? ''),
               });
+              if (material[DIRECT_URL_ENV] && material[DIRECT_KEY_ENV]) {
+                directModelGrants.set(sandboxId, {
+                  url: String(material[DIRECT_URL_ENV]),
+                  token: String(material[DIRECT_KEY_ENV]),
+                  model: String(material.ALK_HARNESS_MODEL ?? ''),
+                });
+              }
             } catch { /* not the model material */ }
           }
           if (index !== undefined && value === '/work/job.json') {
             try {
-              if (JSON.parse(await form.get(`files[${index}].file`).text())?.metadata?.provided_bundle === true) bundleSandboxes.add(sandboxId);
+              const job = JSON.parse(await form.get(`files[${index}].file`).text());
+              addValueHashes(sandboxId, job);
+              if (job?.metadata?.provided_bundle === true) bundleSandboxes.add(sandboxId);
+              if (typeof job?.metadata?.name === 'string' && job.metadata.name) {
+                readingJobNames.set(sandboxId, job.metadata.name);
+              }
             } catch { /* not a job document */ }
           }
           if (box && index !== undefined && value === SOURCE_REQUEST_FILE) {

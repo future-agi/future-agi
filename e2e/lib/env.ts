@@ -17,6 +17,7 @@ export const E2E = {
   googleMockUrl: process.env.E2E_GOOGLE_MOCK_URL ?? 'https://localhost:28443',
   slackMockUrl: process.env.E2E_SLACK_MOCK_URL ?? 'http://localhost:28081',
   daytonaMockUrl: process.env.E2E_DAYTONA_MOCK_URL ?? 'http://localhost:28084',
+  readingRouteUrl: process.env.E2E_READING_ROUTE_URL ?? 'http://localhost:28086',
   chUrl: process.env.E2E_CH_URL ?? 'http://localhost:28123',
   chDatabase: process.env.E2E_CH_DB ?? 'default',
   // The managed stacks' CH_PASSWORD (e2e/stack/*.env), for user `default`.

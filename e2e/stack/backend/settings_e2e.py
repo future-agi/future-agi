@@ -317,6 +317,22 @@ class E2EFakeGuestRoutingConfig(AppConfig):
 if str(os.environ.get("HARNESS_GUEST_DRIVER", "")).strip().lower() != "fake":
     INSTALLED_APPS.append(f"{__name__}.E2EFakeGuestRoutingConfig")
 
+
+class E2EReadingRouteConfig(AppConfig):
+    name = __name__
+    label = "e2e_reading_route"
+
+    def ready(self) -> None:
+        if importlib.util.find_spec("simulate.views.e2e_reading_route") is not None:
+            from simulate.views.e2e_reading_route import (
+                install_e2e_reading_route_hooks,
+            )
+
+            install_e2e_reading_route_hooks()
+
+
+INSTALLED_APPS.append(f"{__name__}.E2EReadingRouteConfig")
+
 # Per-run Live View E2E log capture for T17 leak audits (configured by stack launcher).
 LIVE_VIEW_BACKEND_LOG_PATH = os.environ.get("LIVE_VIEW_BACKEND_LOG_PATH", "").strip()
 LIVE_VIEW_WORKER_LOG_PATH = os.environ.get("LIVE_VIEW_WORKER_LOG_PATH", "").strip()
