@@ -99,6 +99,18 @@ const capabilities = (allowed) => ({
   deployment_flavor: "cloud_image",
   display_mode: "cloud",
   license_state: "not_applicable",
+  experiment_run_sources: {
+    workspace_id: "00000000-0000-4000-8000-000000000001",
+    sources: {
+      prompt: { available: true, reason: "Available" },
+      agent: { available: true, reason: "Available" },
+      http: { available: true, reason: "Available" },
+      a2a: { available: true, reason: "Available" },
+      mcp_tool: { available: true, reason: "Available" },
+      traces: { available: true, reason: "Available" },
+      voice: { available: true, reason: "Available" },
+    },
+  },
   features: {
     instant_eval: {
       display_name: "Instant eval",
