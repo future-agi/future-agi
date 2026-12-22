@@ -7869,6 +7869,10 @@ class HostedHarnessGateway:
             customization_launch_for,
             release_launch_for,
         )
+        from simulate.services.env_hub.certification import (
+            env_hub_job_of,
+            launch_env_hub_job,
+        )
         from simulate.services.public_benchmark_runtime.e2b_jobs import (
             benchmark_job_egress_domains,
             benchmark_launch_for,
@@ -7885,6 +7889,19 @@ class HostedHarnessGateway:
         customization = customization_launch_for(job)
         controller_design = design or customization
         benchmark_job = benchmark_launch_for(job)
+        if env_hub_job_of(job) is not None:
+            return launch_env_hub_job(
+                self,
+                job,
+                endpoint_base_url=endpoint_base_url,
+                cycle=cycle,
+                source_archive=source_archive,
+                slot_id=slot_id,
+                supports_capacity_deferral=supports_capacity_deferral,
+                slot_state=slot_state,
+                abort_event=effective_abort,
+                cancel_event=cancel_event,
+            )
         # What is staged in the sandbox: a job carries one of these at most.
         staged = release or adaptation or design or customization or benchmark_job
         from simulate.services.harness_build_checkpoint import (
@@ -13375,6 +13392,12 @@ class HostedHarnessGateway:
             customization_of,
             customization_settled,
         )
+        from simulate.services.env_hub.certification import (
+            complete_env_hub_job,
+            env_hub_job_of,
+            env_hub_job_settled,
+            finish_env_hub_job,
+        )
         from simulate.services.public_benchmark_runtime.e2b_jobs import (
             benchmark_job_of,
             benchmark_job_settled,
@@ -13388,6 +13411,8 @@ class HostedHarnessGateway:
             return self._end_adaptation(attempt, complete_customization(job, None))
         if benchmark_job_settled(job):
             return self._end_adaptation(attempt, complete_benchmark_job(job, None))
+        elif env_hub_job_settled(job):
+            return self._end_adaptation(attempt, complete_env_hub_job(job, None))
 
         try:
             observation = self.inspect(attempt)
@@ -13580,6 +13605,8 @@ class HostedHarnessGateway:
             return self._finish_customization(attempt)
         if exit_code in {0, 2} and benchmark_job_of(job) is not None:
             return self._finish_benchmark_job(attempt)
+        elif exit_code in {0, 1, 2, 3} and env_hub_job_of(job) is not None:
+            return finish_env_hub_job(self, attempt, exit_code=exit_code)
         if exit_code == 0 and reviewed_builds.sourced(job):
             from simulate.services.harness_build_checkpoint import (
                 authoring_pack_command,
@@ -13680,6 +13707,7 @@ class HostedHarnessGateway:
             and design_of(job) is None
             and customization_of(job) is None
             and benchmark_job_of(job) is None
+            and env_hub_job_of(job) is None
         ):
             parked_job = self._try_park_build_for_input(attempt, exit_code)
             if parked_job is not None:
@@ -13998,6 +14026,7 @@ class HostedHarnessGateway:
             and design_of(job) is None
             and customization_of(job) is None
             and benchmark_job_of(job) is None
+            and env_hub_job_of(job) is None
         ):
             self._capture_partial_failure_checkpoint(attempt)
         settled = self._delete_and_record(attempt, retry_pending=retry_pending)
