@@ -406,8 +406,7 @@ class TAPTreeStrategy(OptimizationStrategy):
                 for branch_idx in range(branching_factor):
                     if generator_fn is not None:
                         seed = (
-                            f"depth={depth} branch={branch_idx} "
-                            f"refine prompt: {parent}"
+                            f"depth={depth} branch={branch_idx} refine prompt: {parent}"
                         )
                         candidate = generator_fn(seed).strip() or parent
                     else:

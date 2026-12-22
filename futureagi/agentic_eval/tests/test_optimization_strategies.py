@@ -53,9 +53,7 @@ def test_feature_flag_parsing():
     assert not is_optimization_strategies_enabled(
         {OPTIMIZATION_STRATEGIES_ENV_VAR: "false"}
     )
-    assert is_optimization_strategies_enabled(
-        {OPTIMIZATION_STRATEGIES_ENV_VAR: "true"}
-    )
+    assert is_optimization_strategies_enabled({OPTIMIZATION_STRATEGIES_ENV_VAR: "true"})
     assert is_optimization_strategies_enabled({OPTIMIZATION_STRATEGIES_ENV_VAR: "1"})
 
 
