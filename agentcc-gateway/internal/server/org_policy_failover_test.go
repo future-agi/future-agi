@@ -28,11 +28,15 @@ type orgPolicyTarget struct {
 	status   int
 }
 
-// Keys of the org that use its own providers only; the second is in an access
-// group that holds orgPolicyModel alone.
+// Keys of the org. The first three use its own providers only: the second is
+// in an access group that holds orgPolicyModel alone, and the third may use no
+// provider but "allowed-a". The last is an internal key that may use every
+// provider but "allowed-b".
 const (
 	orgPolicyCustomerKey = "fixture-customer-key"
 	orgPolicyGroupKey    = "fixture-customer-group-key"
+	orgPolicyListKey     = "fixture-customer-list-key"
+	orgPolicyWithoutBKey = "fixture-without-b-key"
 )
 
 func orgRuleRefuses(provider string) bool { return strings.HasPrefix(provider, "refused-") }
@@ -117,7 +121,8 @@ func newOrgPolicyFailoverGateway(t *testing.T, rules *tenant.RoutingConfig, targ
 	}
 	grouped := key(orgPolicyGroupKey, "byok")
 	grouped.Metadata["access_groups"] = "team"
-	cfg.Auth.Keys = []config.AuthKeyConfig{key(orgPolicyKey, "internal"), key(orgPolicyCustomerKey, "byok"), grouped}
+	cfg.Auth.Keys = []config.AuthKeyConfig{key(orgPolicyKey, "internal"), key(orgPolicyCustomerKey, "byok"), grouped,
+		key(orgPolicyListKey, "byok", "allowed-a"), key(orgPolicyWithoutBKey, "internal", "allowed-routed", "allowed-c", "refused-a")}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("no gateway can load this config: %v", err)
 	}
@@ -221,6 +226,35 @@ func TestFailoverTargetsAreHeldToTheOrgRules(t *testing.T) {
 	}
 }
 
+// A target that the org's rules refuse and one that the key's provider list
+// leaves out give the rule's 403 in either order, and "unavailable" while a
+// target that both allow is down.
+func TestFailoverAnswersMixedRefusalsInAnyOrder(t *testing.T) {
+	const ok = http.StatusOK
+	rule := orgPolicyFailoverRules[0]
+	for name, tc := range map[string]struct {
+		targets []orgPolicyTarget
+		want    string
+	}{
+		"rule_first": {[]orgPolicyTarget{{"refused-a", ok}, {"allowed-b", ok}}, "403 model_not_permitted "},
+		"key_first":  {[]orgPolicyTarget{{"allowed-b", ok}, {"refused-a", ok}}, "403 model_not_permitted "},
+		"one_down":   {[]orgPolicyTarget{{"refused-a", ok}, {"allowed-b", ok}, {"allowed-c", 0}}, "503 all_providers_unavailable "},
+	} {
+		for _, route := range failoverRoutes {
+			t.Run(name+"/"+route.name, func(t *testing.T) {
+				srv, hosts, _ := newOrgPolicyFailoverGateway(t, &rule.routing, tc.targets, "")
+				w := orgPolicyPost(srv, orgPolicyWithoutBKey, route.path, fmt.Sprintf(route.body, orgPolicyModel, false))
+				if got := failoverAnswer(w); !strings.HasPrefix(got, tc.want) {
+					t.Errorf("answer %s, want %s", got, tc.want)
+				}
+				if a, b := len(hosts["refused-a"].calls()), len(hosts["allowed-b"].calls()); a+b != 0 {
+					t.Errorf("the refused targets got %d and %d calls", a, b)
+				}
+			})
+		}
+	}
+}
+
 // When the org's rules refuse every target of the requested model, chat still
 // moves on to a fallback model that they allow: the request's own models[],
 // or the operator's model fallback.
@@ -307,6 +341,28 @@ func TestOrgFailoverPassesOverTargetsTheOrgRulesRefuse(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// The failover over the org's own providers passes over a provider that the
+// key's own list leaves out, for an org with no rule too: every request is
+// served by the listed one, wherever the strategy starts.
+func TestOrgFailoverPassesOverProvidersTheKeyMayNotUse(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {
+			srv, hosts, _ := newOrgPolicyFailoverGateway(t, customerFailoverRouting(tenant.RoutingConfig{}, 1),
+				[]orgPolicyTarget{{"allowed-a", http.StatusOK}, {"allowed-b", http.StatusOK}, {"allowed-c", http.StatusOK}}, "")
+			listOrgModels(srv, "allowed-routed")
+			for i := 1; i <= 6; i++ {
+				w := orgPolicyPost(srv, orgPolicyListKey, "/v1/chat/completions", fmt.Sprintf(failoverRoutes[0].body, orgPolicyModel, stream))
+				if w.Code != http.StatusOK || len(hosts["allowed-a"].calls()) != i {
+					t.Errorf("request %d: answer %s after %d calls to the listed provider", i, failoverAnswer(w), len(hosts["allowed-a"].calls()))
+				}
+			}
+			if b, c := len(hosts["allowed-b"].calls()), len(hosts["allowed-c"].calls()); b+c != 0 {
+				t.Errorf("the providers outside the key's list got %d and %d calls", b, c)
+			}
+		})
 	}
 }
 

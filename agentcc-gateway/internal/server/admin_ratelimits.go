@@ -96,14 +96,14 @@ func (h *Handlers) executeOrgFailover(
 		if modelOverride != "" {
 			model = modelOverride
 		}
-		if h.orgTargetRefused(rc, of, targetID, model) {
+		if !h.requestedKeyProviderAllowed(rc, of.recorded(targetID)) || h.orgTargetRefused(rc, of, targetID, model) {
 			kind := models.AttemptPrimary
 			if dispatched {
 				kind = models.AttemptFailover
 			}
 			h.recordSkippedHop(rc, kind, models.ReasonPolicy, of.recorded(targetID), model)
-			// The provider routing judged is a target too, and the rules allow
-			// it: when no target runs, it is down for now.
+			// The provider routing judged is a target too, and the key and the
+			// rules allow it: when no target runs, it is down for now.
 			return nil, routing.ExcludeTarget(routing.ProvidersUnavailableError(fmt.Sprintf("all providers for model %q are unavailable", rc.Model)))
 		}
 		targetModel := key

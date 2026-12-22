@@ -154,6 +154,9 @@ func orgPolicyGateway(t *testing.T, format string, setUp func(*tenant.RoutingCon
 		Models: []string{"operator-only-model"}, AutoDiscover: &off, Local: &off}
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "policy", Key: orgPolicyKey, Owner: "fixture", KeyType: "byok", Metadata: map[string]string{"org_id": orgPolicyOrg}}}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("no gateway can load this config: %v", err)
+	}
 	registry, err := providers.NewRegistry(cfg)
 	if err != nil {
 		t.Fatalf("registry: %v", err)

@@ -235,19 +235,27 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 			h.recordProviderRateLimitFallback(ex.providerID, ex.err, ex.orgOwned)
 		}
 	}
-	if router := h.registry.Router(); router != nil && lastRefusal != nil && errors.Is(err, lastRefusal) {
+	// A run that called no target ends with the reason of the last one it
+	// excluded, which hides an earlier refusal.
+	refused := lastRefusal != nil && (errors.Is(err, lastRefusal) || !dispatched && routing.IsAdmissionRefusal(err))
+	if router := h.registry.Router(); router != nil && refused {
 		// The refusal is the reason only when no target may serve the
 		// request. One that may, and is down for now, can serve the next
 		// try. The run does not judge every target: selection passes over
 		// an open circuit or an unhealthy provider.
+		unavailable := err
+		if errors.Is(err, lastRefusal) {
+			unavailable = routing.ProvidersUnavailableError(fmt.Sprintf("all providers for model %q are unavailable", rc.Model))
+		}
+		err = lastRefusal
 		for _, target := range router.Snapshot(rc.Model).Targets() {
 			id := target.ProviderID
 			if _, judged := permitted[id]; !judged {
-				_, refusal, refused := permit(ctx, id, target.ModelOverride)
-				permitted[id] = refusal == nil && refused == nil
+				_, refusal, excluded := permit(ctx, id, target.ModelOverride)
+				permitted[id] = refusal == nil && excluded == nil
 			}
 			if permitted[id] {
-				err = routing.ProvidersUnavailableError(fmt.Sprintf("all providers for model %q are unavailable", rc.Model))
+				err = unavailable
 				break
 			}
 		}
