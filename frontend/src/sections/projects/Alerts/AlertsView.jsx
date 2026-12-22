@@ -1,7 +1,8 @@
-import React, { lazy, Suspense, useEffect } from "react";
+import React, { lazy, Suspense, useEffect, useRef } from "react";
 import { Box } from "@mui/material";
 import { useAlertStore } from "./store/useAlertStore";
 import { useParams } from "react-router";
+import { useSearchParams } from "react-router-dom";
 import {
   AlertTableSkeleton,
   EmptyAlertsSkeleton,
@@ -36,8 +37,13 @@ export default function AlertsView() {
     setCurrentTab,
     setHasData,
     initializeWithObserveId,
+    handleChangeAlertType,
+    prefillMetric,
+    setPrefillMetric,
   } = useAlertStore();
   const { observeId } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const handledPrefillRef = useRef(null);
 
   useEffect(() => {
     if (observeId) {
@@ -47,6 +53,45 @@ export default function AlertsView() {
       setHasData(true);
     };
   }, [initializeWithObserveId, observeId, selectedProject, setHasData]);
+
+  useEffect(() => {
+    if (searchParams.get("create") !== "1") return;
+    const metricTypeParam = searchParams.get("metric_type") || "";
+    const metricParam = searchParams.get("metric") || "";
+    const signature = `${metricTypeParam}|${metricParam}`;
+    if (handledPrefillRef.current === signature) return;
+    handledPrefillRef.current = signature;
+
+    if (metricTypeParam) {
+      handleChangeAlertType(metricTypeParam);
+    }
+    if (metricParam) {
+      setPrefillMetric(metricParam);
+    }
+    setCurrentTab(metricTypeParam ? 1 : 0);
+    if (mainPage && !selectedProject && !observeId) {
+      handleOpenProjectModal();
+    } else {
+      handleStartCreatingAlerts();
+    }
+
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete("create");
+    nextParams.delete("metric_type");
+    nextParams.delete("metric");
+    setSearchParams(nextParams, { replace: true });
+  }, [
+    searchParams,
+    setSearchParams,
+    handleChangeAlertType,
+    setPrefillMetric,
+    setCurrentTab,
+    mainPage,
+    selectedProject,
+    observeId,
+    handleOpenProjectModal,
+    handleStartCreatingAlerts,
+  ]);
 
   return (
     <Box
@@ -103,7 +148,7 @@ export default function AlertsView() {
           value={selectedProject}
           onClose={handleCloseProjectModal}
           onAction={() => {
-            setCurrentTab(0);
+            setCurrentTab(prefillMetric ? 1 : 0);
             setTimeout(() => {
               handleCloseProjectModal();
               handleStartCreatingAlerts();
