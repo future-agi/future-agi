@@ -9,6 +9,7 @@ from accounts.models import Organization
 from agentcc.models import AgentccGuardrailPolicy, AgentccOrgConfig
 from agentcc.services.guardrail_sync import (
     UI_GUARDRAILS_POLICY_NAME,
+    policy_owner_for_check,
     sync_guardrail_policies,
 )
 
@@ -184,3 +185,33 @@ def test_unowned_and_ui_guardrails_checks_remain_editable(
     assert resp_unowned_toggle.status_code == 200, resp_unowned_toggle.json()
     assert resp_unowned_update.status_code == 200, resp_unowned_update.json()
     assert resp_ui_toggle.status_code == 200, resp_ui_toggle.json()
+
+
+def test_policy_owner_for_check_returns_policy_id_and_name(
+    organization: Organization,
+) -> None:
+    _seed_active_config(organization, {"checks": []})
+    policy = AgentccGuardrailPolicy.no_workspace_objects.create(
+        organization=organization,
+        name="Named Global Policy",
+        scope=AgentccGuardrailPolicy.SCOPE_GLOBAL,
+        is_active=True,
+        checks=[
+            {
+                "name": "pii-detection",
+                "enabled": True,
+                "action": "block",
+                "confidence_threshold": 0.8,
+                "config": {},
+            }
+        ],
+    )
+    sync_guardrail_policies(organization, push=False)
+    active = AgentccOrgConfig.no_workspace_objects.get(
+        organization=organization, is_active=True
+    )
+
+    assert policy_owner_for_check(organization, active.guardrails, "pii-detection") == (
+        str(policy.id),
+        "Named Global Policy",
+    )

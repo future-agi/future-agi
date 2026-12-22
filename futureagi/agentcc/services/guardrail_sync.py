@@ -653,7 +653,7 @@ def policy_owner_for_check(
         resolved_name = str(
             owner.metadata.get("_policy_name") or owner.policy.name or ""
         ).strip()
-        return owner.policy_id, resolved_name
+        return str(owner.policy.id), resolved_name
     policy_name = raw_name.strip() if isinstance(raw_name, str) else ""
     return pid, policy_name
 
