@@ -256,8 +256,10 @@ def test_retrieve_attachment_enabled_observe_project_keeps_trace_grid_mode(
     probe.assert_not_called()
 
     # Disabled attachment scope keeps SDK voice-call grid detection active.
-    scope.enabled = False
-    scope.save(update_fields=["enabled"])
+    AttachmentScope.objects.filter(pk=scope.pk).update(
+        enabled=False,
+        policy_version=scope.policy_version + 1,
+    )
     with (
         patch("tracer.views.project._project_has_traces", return_value=True),
         patch(
