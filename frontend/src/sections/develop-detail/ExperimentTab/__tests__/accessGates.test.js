@@ -18,7 +18,8 @@ import {
 
 const reasons = {
   run: "You have Edit access to this dataset. You need run access. Ask Asha Rao.",
-  download: "Viewers can download only when an admin grants it. Ask Asha Rao.",
+  download:
+    "You have View access to this dataset. You need download access. Ask Asha Rao.",
 };
 const accessOf = (perms, me = {}) => ({
   can: { view: true, download: true, edit: true, run: true, ...perms },

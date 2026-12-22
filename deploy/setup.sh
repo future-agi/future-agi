@@ -339,6 +339,32 @@ if (( ! CONFIRM_INITIALIZED )); then
   exit 1
 fi
 
+# Docker starts code-executor only under the AppArmor profile its security_opt
+# names (default fa-code-executor), and only ./bin/install loads that profile:
+# stop before anything restarts while this Linux host visibly has not loaded it.
+# Only the profile name leaves the resolved configuration.
+executor_profile=$("${COMPOSE[@]}" config --format json 2>/dev/null | python3 -I -c '
+import json, re, sys
+service = (json.load(sys.stdin).get("services") or {}).get("code-executor") or {}
+names = [m.group(1).strip() for m in (re.match(r"apparmor[:=](.+)$", str(o).strip()) for o in service.get("security_opt") or []) if m]
+print(names[-1] if names else "")
+' 2>/dev/null) || executor_profile=""
+if [[ -n "$executor_profile" && "$executor_profile" != unconfined && "$(uname -s 2>/dev/null || true)" == Linux ]]; then
+  # shellcheck source=../bin/lib/sandbox-host.sh
+  . "${REPO_ROOT}/bin/lib/sandbox-host.sh"
+  executor_loaded=0
+  sandbox_apparmor_loaded "$executor_profile" || executor_loaded=$?
+  if (( executor_loaded == 1 )); then
+    if [[ "$executor_profile" == fa-code-executor ]]; then
+      printf -v executor_load 'cd %q && sudo bash bin/lib/sandbox-profile.sh --no-recreate' "$REPO_ROOT"
+    else
+      executor_load="load it on this host with apparmor_parser"
+    fi
+    err "code-executor runs under the AppArmor profile ${executor_profile}, which this host has not loaded, so Docker cannot start it and code evals would not run. Load it first (${executor_load}), or set CODE_EXECUTOR_APPARMOR_PROFILE in $ENV_FILE to fa-code-executor-relaxed (once loaded) or unconfined; see INSTALLATION.md › Code evals and the sandbox. Nothing was started."
+    exit 1
+  fi
+fi
+
 say ""
 say "${BOLD}== Pulling images ==${RESET}"
 "${COMPOSE[@]}" pull
