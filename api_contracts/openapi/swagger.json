@@ -294602,6 +294602,12 @@
                 },
                 "verdict": {
                     "$ref": "#/definitions/AgentFixVerdict"
+                },
+                "pr_title": {
+                    "title": "Pr title",
+                    "type": "string",
+                    "maxLength": 200,
+                    "x-nullable": true
                 }
             }
         },
@@ -294783,6 +294789,12 @@
                 "checkpoint": {
                     "title": "Checkpoint",
                     "type": "object",
+                    "x-nullable": true
+                },
+                "pr_title": {
+                    "title": "Pr title",
+                    "type": "string",
+                    "maxLength": 200,
                     "x-nullable": true
                 }
             }

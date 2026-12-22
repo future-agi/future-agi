@@ -90711,6 +90711,8 @@ export const simulateApiAgentFixEngineReportBodyCandidatesItemVerdictTiersItemPa
   [];
 export const simulateApiAgentFixEngineReportBodyCandidatesItemVerdictTiersDefault =
   [];
+export const simulateApiAgentFixEngineReportBodyCandidatesItemPrTitleMax = 200;
+
 export const simulateApiAgentFixEngineReportBodyCandidatesDefault = [];
 export const simulateApiAgentFixEngineReportBodySummaryDefault = ``;
 export const simulateApiAgentFixEngineReportBodyFailureOneCodeMax = 64;
@@ -90728,6 +90730,8 @@ export const simulateApiAgentFixEngineReportBodyLostModelsMax = 50;
 export const simulateApiAgentFixEngineReportBodyStoppedAtBudgetOneTriedMin = 0;
 
 export const simulateApiAgentFixEngineReportBodyStoppedAtBudgetOneOfMin = 0;
+
+export const simulateApiAgentFixEngineReportBodyPrTitleOneMax = 200;
 
 export const SimulateApiAgentFixEngineReportBody = zod.object({
   stage: zod.string().min(1).max(simulateApiAgentFixEngineReportBodyStageMax),
@@ -90852,6 +90856,10 @@ export const SimulateApiAgentFixEngineReportBody = zod.object({
               ),
           })
           .optional(),
+        pr_title: zod
+          .string()
+          .max(simulateApiAgentFixEngineReportBodyCandidatesItemPrTitleMax)
+          .optional(),
       }),
     )
     .default(simulateApiAgentFixEngineReportBodyCandidatesDefault),
@@ -90924,6 +90932,12 @@ export const SimulateApiAgentFixEngineReportBody = zod.object({
     ])
     .optional(),
   checkpoint: zod.union([zod.looseObject({}), zod.null()]).optional(),
+  pr_title: zod
+    .union([
+      zod.string().max(simulateApiAgentFixEngineReportBodyPrTitleOneMax),
+      zod.null(),
+    ])
+    .optional(),
 });
 
 export const SimulateApiAgentFixEngineReportResponse = zod.object({
