@@ -874,7 +874,11 @@ def _comparison_in_request_scope(request: Any, metadata: object) -> bool:
     stored_ids = metadata.get("comparison_datasets")
     if not isinstance(stored_ids, list) or not stored_ids:
         return False
-    return _datasets_in_request_scope(request, stored_ids)
+    ids = list(stored_ids)
+    base_dataset_id = metadata.get("base_dataset_id")
+    if base_dataset_id:
+        ids.append(base_dataset_id)
+    return _datasets_in_request_scope(request, ids)
 
 
 # =============================================================================
@@ -16174,6 +16178,22 @@ class CompareDatasetsView(APIView):
                 else None
             )
 
+            # Authorize every referenced dataset before touching disk or reading
+            # cached comparison metadata.
+            preflight_ids: list[str] = [str(dataset_id)]
+            raw_dataset_info = validated_data.get("dataset_info")
+            raw_common_columns = validated_data.get("common_column_names")
+            if raw_dataset_info and raw_common_columns:
+                for base_val_dict in raw_dataset_info.values():
+                    if isinstance(base_val_dict, dict):
+                        preflight_ids.extend(str(did) for did in base_val_dict.keys())
+            else:
+                preflight_ids.extend(
+                    str(did) for did in validated_data.get("dataset_ids", [])
+                )
+            if not _datasets_in_request_scope(request, preflight_ids):
+                return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
+
             # Stored pages are served only for the selection they were built
             # for. Any other compare_id, or one with no stored comparison on
             # this server, is built again under a new compare_id.
@@ -17151,6 +17171,9 @@ class CompareDatasetsStartEvalsProcess(APIView):
             if str(dataset_id) not in dataset_ids:
                 dataset_ids.append(str(dataset_id))
 
+            if not _datasets_in_request_scope(request, dataset_ids):
+                return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
+
             # Fetch all UserEvalMetrics in one query
             user_eval_metrics = UserEvalMetric.objects.filter(
                 name__in=user_eval_names,
@@ -17259,6 +17282,8 @@ class GetCompareEvalsListView(APIView):
             if eval_type == "user":
                 if not dataset_ids:
                     return self._gm.bad_request(get_error_message("MISSING_DATASET_ID"))
+                if not _datasets_in_request_scope(request, dataset_ids):
+                    return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
                 return self._get_user_evals(
                     request, dataset_ids, search_text=search_text
                 )

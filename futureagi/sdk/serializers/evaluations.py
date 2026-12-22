@@ -5,6 +5,7 @@ from rest_framework import serializers
 
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
+from model_hub.utils.eval_template_visibility import visible_eval_template_q
 from model_hub.utils.function_eval_params import normalize_eval_runtime_config
 
 
@@ -131,13 +132,15 @@ class ConfigureEvaluationsSerializer(serializers.Serializer):
         # the context so both use the same row and organization scope.
         eval_template = self.context.get("eval_template")
         if eval_template is None:
+            org_id = getattr(organization, "id", None)
+            scope_q = visible_eval_template_q(org_id, workspace)
+            if workspace is None and org_id is not None:
+                scope_q |= Q(organization_id=org_id, workspace__isnull=True)
             try:
                 eval_template = EvalTemplate.no_workspace_objects.get(
-                    Q(name=eval_templates)
-                    & (
-                        Q(organization=organization, workspace=workspace)
-                        | Q(organization__isnull=True)
-                    )
+                    scope_q,
+                    name=eval_templates,
+                    deleted=False,
                 )
             except EvalTemplate.DoesNotExist:
                 raise serializers.ValidationError(  # noqa: B904
