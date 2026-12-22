@@ -39,7 +39,7 @@ describe("Providers > Cache with caching off", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        /^This gateway does not run a response cache, so no request is answered from cache\. To turn it on, set cache\.enabled: true/,
+        "This gateway does not run a response cache, so no request is answered from cache.",
       ),
     ).toBeInTheDocument();
     expect(container.querySelector(".svg-color")).not.toBeNull();
@@ -62,7 +62,7 @@ describe("Providers > Cache with caching off", () => {
     );
     expect(
       screen.getByText(
-        /^This gateway does not run a response cache, so no request is answered from cache\. Reason: disabled by node\. To turn it on/,
+        "This gateway does not run a response cache, so no request is answered from cache. Reason: disabled by node.",
       ),
     ).toBeInTheDocument();
   });

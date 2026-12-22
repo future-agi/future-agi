@@ -260,6 +260,7 @@ function IdentityLinks({ href, linkLabel, value, noun }) {
       <Box component="span" sx={{ whiteSpace: "nowrap" }}>
         <Link
           color="text.link"
+          underline="hover"
           component={RouterLink}
           href={href}
           typography="s2"
@@ -362,6 +363,7 @@ function RefusalSettingsLink({ link }) {
     <Box>
       <Link
         color="text.link"
+        underline="hover"
         component={RouterLink}
         href={link.href}
         typography="s2"
@@ -530,6 +532,7 @@ function OverviewTab({ log }) {
                 <Box component="span" sx={{ display: "block" }}>
                   <Link
                     color="text.link"
+                    underline="hover"
                     component={RouterLink}
                     href={logsLink({ api_key_id: log.api_key_id })}
                     typography="s2"

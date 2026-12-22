@@ -303,6 +303,7 @@ const PlaygroundRunner = ({
         to={connectorHref(knownReturn?.id, readConnectorFilters(searchParams))}
         typography="s2"
         color="text.link"
+        underline="hover"
         sx={{
           display: "inline-flex",
           alignItems: "center",

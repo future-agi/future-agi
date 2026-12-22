@@ -180,6 +180,7 @@ export default function ModelCompareDrawer({ data }) {
                         {row && modelPath(id) ? (
                           <Link
                             color="text.link"
+                            underline="hover"
                             component={RouterLink}
                             href={modelPath(id)}
                             state={browseState}

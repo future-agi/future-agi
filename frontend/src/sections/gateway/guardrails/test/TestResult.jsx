@@ -107,6 +107,7 @@ export default function TestResult({ result }) {
       {result.requestId && (
         <Link
           color="text.link"
+          underline="hover"
           component={RouterLink}
           href={`${paths.dashboard.gateway.logs}?request_id=${encodeURIComponent(result.requestId)}`}
           typography="s2"

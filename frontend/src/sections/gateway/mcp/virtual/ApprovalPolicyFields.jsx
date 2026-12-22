@@ -203,7 +203,7 @@ export default function ApprovalPolicyFields({
             decides.
             <InfoHint
               label="About approvals"
-              title="The retry must use the same tool, arguments, key and run. Once-only approvals allow at most 1 dispatch, even across gateways."
+              title="It retries with the same tool, arguments, key and run. Once-only approvals allow at most 1 dispatch, even across gateways."
             />
           </Typography>
         </>

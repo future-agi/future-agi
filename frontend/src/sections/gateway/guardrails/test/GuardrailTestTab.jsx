@@ -372,6 +372,7 @@ export default function GuardrailTestTab({
               update providers.{" "}
               <Link
                 color="text.link"
+                underline="hover"
                 component={RouterLink}
                 href={paths.dashboard.gateway.providers}
               >
@@ -498,6 +499,7 @@ export default function GuardrailTestTab({
               )}
               <Link
                 color="text.link"
+                underline="hover"
                 component={RouterLink}
                 href={
                   failure.requestId

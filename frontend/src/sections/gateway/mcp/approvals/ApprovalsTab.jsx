@@ -267,6 +267,7 @@ function CallSummary({
     <Link
       component={RouterLink}
       color="text.link"
+      underline="hover"
       to={buildMcpCallLogsHref({ callId: call.call_id })}
     >
       See the full arguments in Tool calls
@@ -343,7 +344,12 @@ function UsedCall({ used, toolCalls = false }) {
         : "the tool answered with an error"}
       ). {detail && `${detail} `}
       {toolCalls && used.call_id != null && (
-        <Link color="text.link" component={RouterLink} to={href}>
+        <Link
+          color="text.link"
+          underline="hover"
+          component={RouterLink}
+          to={href}
+        >
           Open in Tool calls
         </Link>
       )}
@@ -964,6 +970,7 @@ export default function ApprovalsTab({ gatewayId }) {
                 <Link
                   component={RouterLink}
                   color="text.link"
+                  underline="hover"
                   to={`${paths.dashboard.gateway.mcp}?tab=virtual`}
                 >
                   Virtual servers

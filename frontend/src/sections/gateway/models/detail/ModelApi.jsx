@@ -262,6 +262,7 @@ function ModelApiContent({
             <Mono>sk-agentcc-</Mono>).{" "}
             <Link
               color="text.link"
+              underline="hover"
               component={RouterLink}
               href={CREATE_KEY_PATH}
             >

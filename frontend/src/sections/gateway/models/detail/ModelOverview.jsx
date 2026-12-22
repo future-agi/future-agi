@@ -398,6 +398,7 @@ function Routes({ row, routes }) {
           own key under{" "}
           <Link
             color="text.link"
+            underline="hover"
             component={RouterLink}
             href={paths.dashboard.gateway.providers}
           >

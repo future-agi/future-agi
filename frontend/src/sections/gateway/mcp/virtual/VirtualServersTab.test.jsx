@@ -540,7 +540,7 @@ describe("virtual server audit regressions", () => {
       within(drawer).getByText("support-tools/search"),
     ).toBeInTheDocument();
     expect(
-      within(drawer).getByText(/not the served tool set/i),
+      within(drawer).getByText(/before the gateway normalizes names/i),
     ).toBeInTheDocument();
     expect(within(drawer).queryByText(/Exposes/)).toBeNull();
   });

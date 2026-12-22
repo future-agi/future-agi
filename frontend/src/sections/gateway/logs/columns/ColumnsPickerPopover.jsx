@@ -433,6 +433,7 @@ const ColumnsPickerPopover = ({
                   : "No custom properties declared."}{" "}
                 <Link
                   color="text.link"
+                  underline="hover"
                   component={RouterLink}
                   to={paths.dashboard.gateway.customProperties}
                 >
