@@ -3,6 +3,8 @@ package models
 import (
 	"context"
 	"errors"
+	"net/http"
+	"sync/atomic"
 	"time"
 )
 
@@ -12,24 +14,95 @@ import (
 // it, so the gateway can tell that limit from its own timeouts for a model. It
 // is a context.DeadlineExceeded to errors.Is and reads the same, so a caller
 // that sees it where it saw the bare deadline error decides as before.
+// RequestTimeLimit is the same cause with the limit the request asked for.
 var ErrRequestTimeLimit error = requestTimeLimit{}
 
-type requestTimeLimit struct{}
+type requestTimeLimit struct{ limit time.Duration }
+
+// RequestTimeLimit is ErrRequestTimeLimit (errors.Is matches it) for a request
+// that asked to be ended after limit.
+func RequestTimeLimit(limit time.Duration) error { return requestTimeLimit{limit} }
 
 func (requestTimeLimit) Error() string   { return context.DeadlineExceeded.Error() }
 func (requestTimeLimit) Unwrap() error   { return context.DeadlineExceeded }
 func (requestTimeLimit) Timeout() bool   { return true }
 func (requestTimeLimit) Temporary() bool { return true }
+func (requestTimeLimit) Is(target error) bool {
+	_, ok := target.(requestTimeLimit)
+	return ok
+}
+
+type gatewayTimeoutKey struct{}
+
+// WithGatewayTimeout gives ctx a place for the gateway's own timeout for the
+// request, which is known only once the model is: SetGatewayTimeout fills it.
+func WithGatewayTimeout(ctx context.Context) context.Context {
+	return context.WithValue(ctx, gatewayTimeoutKey{}, new(atomic.Int64))
+}
+
+// SetGatewayTimeout records the timeout the gateway would have given the
+// request had its caller set none. A ctx without WithGatewayTimeout ignores it.
+func SetGatewayTimeout(ctx context.Context, d time.Duration) {
+	if own, ok := ctx.Value(gatewayTimeoutKey{}).(*atomic.Int64); ok {
+		own.Store(int64(d))
+	}
+}
+
+// GatewayTimeout is the timeout SetGatewayTimeout recorded, 0 when none is known.
+func GatewayTimeout(ctx context.Context) time.Duration {
+	if own, ok := ctx.Value(gatewayTimeoutKey{}).(*atomic.Int64); ok {
+		return time.Duration(own.Load())
+	}
+	return 0
+}
 
 // EndedByCaller reports whether the caller ended ctx: its client went away, or
-// its own time limit passed (ErrRequestTimeLimit). Neither says anything about
-// the provider, so neither counts toward its circuit, health or latency. The
-// gateway's own timeouts for a call carry no such cause and do count.
+// its own time limit passed (ErrRequestTimeLimit) before the gateway's own
+// timeout for the request would have. Neither says anything about the
+// provider, so neither counts toward its circuit, health or latency. The
+// gateway's own timeouts do count, and so does a caller's limit that is no
+// shorter: a provider silent for that long has failed by the gateway's rule.
 func EndedByCaller(ctx context.Context) bool {
+	return EndedByCallerWithin(ctx, GatewayTimeout(ctx))
+}
+
+// EndedByCallerWithin is EndedByCaller for a call the gateway gives a timeout
+// of its own, gateway; 0 when it is not known, and then any caller limit is
+// the caller's.
+func EndedByCallerWithin(ctx context.Context, gateway time.Duration) bool {
 	// Contexts with one deadline each have a timer of their own: an attempt's
 	// can end a moment before ctx's does. Wait for ctx to say why it ended.
 	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
 		<-ctx.Done()
 	}
-	return errors.Is(ctx.Err(), context.Canceled) || errors.Is(context.Cause(ctx), ErrRequestTimeLimit)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return true
+	}
+	var own requestTimeLimit
+	return errors.As(context.Cause(ctx), &own) && (gateway <= 0 || own.limit < gateway)
+}
+
+// CallEndedByCaller is EndedByCaller for a call that returned err. A 429 or 5xx
+// the provider answered before the caller's time ran out, in the wait before a
+// retry, is still the provider's.
+func CallEndedByCaller(ctx context.Context, err error) bool {
+	if !EndedByCaller(ctx) {
+		return false
+	}
+	return errors.Is(ctx.Err(), context.Canceled) || !ProviderFailureAnswer(err)
+}
+
+// ProviderFailureAnswer reports whether err is a 429 or 5xx the provider
+// itself answered. A bare 502 does not count: the adapters also give that
+// status to a provider that closed the call without an answer.
+func ProviderFailureAnswer(err error) bool {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	status := apiErr.ProviderStatus
+	if status == 0 && apiErr.UpstreamStatus != http.StatusBadGateway {
+		status = apiErr.UpstreamStatus
+	}
+	return status == http.StatusTooManyRequests || status >= http.StatusInternalServerError
 }

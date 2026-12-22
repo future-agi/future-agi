@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -13,99 +14,158 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
 )
+
+// slowProvider is a provider that, while stall names how, never finishes a
+// call: it holds its "answer", its "stream start" or its "stream middle", or
+// answers a 503 ("refusal").
+type slowProvider struct {
+	*httptest.Server
+	stall atomic.Value // string; "" serves
+	calls atomic.Int64
+}
+
+func newSlowProvider(t *testing.T) *slowProvider {
+	p := &slowProvider{}
+	p.stall.Store("")
+	p.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			fmt.Fprint(w, `{"object":"list","data":[]}`)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		p.calls.Add(1)
+		switch p.stall.Load() {
+		case "":
+			writeProbeResponse(w, strings.Contains(string(body), `"stream":true`), "ok")
+			return
+		case "refusal":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			fmt.Fprint(w, `{"error":{"message":"overloaded","type":"server_error"}}`)
+			return
+		case "stream middle":
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: {\"id\":\"s\",\"object\":\"chat.completion.chunk\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"},\"finish_reason\":null}]}\n\n")
+			w.(http.Flusher).Flush()
+		}
+		<-r.Context().Done()
+	}))
+	t.Cleanup(p.Close)
+	return p
+}
+
+// cutAfterDispatch sends a request with a growing time limit until one is cut
+// after the provider got the call, and returns its status. A limit that passes
+// sooner, on a busy machine, is another case (408).
+func (p *slowProvider) cutAfterDispatch(t *testing.T, send func(limit time.Duration) int) int {
+	t.Helper()
+	for limit := 80 * time.Millisecond; limit < 10*time.Second; limit *= 2 {
+		before := p.calls.Load()
+		if status := send(limit); p.calls.Load() > before {
+			return status
+		}
+	}
+	t.Fatal("no request reached the provider")
+	return 0
+}
+
+const timeLimitThreshold = 2
+
+func timeLimitConfig(p *slowProvider) *config.Config {
+	cfg := config.DefaultConfig()
+	cfg.Providers = map[string]config.ProviderConfig{"p": {BaseURL: p.URL, APIFormat: "openai", Models: []string{"m", "other"}}}
+	cfg.Routing.Retry = config.RetryConfig{Enabled: true, MaxRetries: 2, InitialDelay: time.Millisecond}
+	cfg.Routing.CircuitBreaker = config.CircuitBreakerConfig{Enabled: true, GateDirectCalls: true, FailureThreshold: timeLimitThreshold, Cooldown: time.Hour}
+	return cfg
+}
+
+func timeLimitSend(t *testing.T, gateway *httptest.Server, path, body, header, value string) int {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, gateway.URL+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if header != "" {
+		req.Header.Set(header, value)
+	}
+	resp, err := gateway.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode
+}
 
 // A time limit the caller set says nothing about the provider: requests it
 // cuts leave the circuit closed for everyone else, record no health sample and
 // start no second attempt. The gateway's own timeout for the same slow
-// provider still opens the circuit.
+// provider still opens the circuit, and so does a caller's limit that is
+// longer than it: that provider was silent past the gateway's own timeout.
 func TestCallerTimeLimitIsNotAProviderFailure(t *testing.T) {
-	const threshold = 2
+	millis := func(d time.Duration) string { return strconv.FormatInt(d.Milliseconds(), 10) }
 	surfaces := []struct{ name, path, input string }{
 		{"chat", "/v1/chat/completions", `"messages":[{"role":"user","content":"hi"}]`},
 		{"completions", "/v1/completions", `"prompt":"hi"`},
+		{"messages", "/v1/messages", `"max_tokens":5,"messages":[{"role":"user","content":"hi"}]`},
 	}
 	limits := []struct {
-		name, header, value string
-		caller              bool
+		name, header string
+		value        func(time.Duration) string
+		own          time.Duration // the gateway's own timeout; 0 keeps its default, far longer
+		caller       bool
 	}{
-		{"request-timeout", "x-agentcc-request-timeout", "80", true},
-		{"timeout", "x-agentcc-timeout", "80ms", true},
-		{"deadline-ms", "x-agentcc-deadline-ms", "80", true},
-		{"gateway", "", "", false},
+		{"request-timeout", "x-agentcc-request-timeout", millis, 0, true},
+		{"timeout", "x-agentcc-timeout", time.Duration.String, 0, true},
+		{"deadline-ms", "x-agentcc-deadline-ms", millis, 0, true},
+		{"gateway", "", nil, 80 * time.Millisecond, false},
+		{"timeout longer than the gateway's", "x-agentcc-timeout", time.Duration.String, 20 * time.Millisecond, false},
 	}
 	for _, surface := range surfaces {
 		for _, stall := range []string{"answer", "stream start", "stream middle"} {
 			for _, limit := range limits {
-				if surface.name == "completions" && limit.name == "deadline-ms" {
-					continue // deadline-ms bounds chat attempts only
+				if surface.name != "chat" && limit.header == "x-agentcc-deadline-ms" {
+					continue // only chat attempts are bounded by deadline-ms
+				}
+				if surface.name == "messages" && (stall != "stream middle" || !limit.caller) {
+					continue // the rest of the route shares chat's stream start
 				}
 				t.Run(surface.name+"/"+stall+"/"+limit.name, func(t *testing.T) {
-					stream := stall != "answer"
-					var slow atomic.Bool
-					var calls atomic.Int64
-					upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-						if r.Method == http.MethodGet {
-							fmt.Fprint(w, `{"object":"list","data":[]}`)
-							return
-						}
-						_, _ = io.Copy(io.Discard, r.Body)
-						calls.Add(1)
-						if !slow.Load() {
-							writeProbeResponse(w, stream, "ok")
-							return
-						}
-						if stall == "stream middle" {
-							w.Header().Set("Content-Type", "text/event-stream")
-							fmt.Fprint(w, "data: {\"id\":\"s\",\"object\":\"chat.completion.chunk\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"},\"finish_reason\":null}]}\n\n")
-							w.(http.Flusher).Flush()
-						}
-						<-r.Context().Done()
-					}))
-					t.Cleanup(upstream.Close)
-
-					cfg := config.DefaultConfig()
-					cfg.Providers = map[string]config.ProviderConfig{"p": {BaseURL: upstream.URL, APIFormat: "openai", Models: []string{"m", "other"}}}
-					cfg.Routing.Retry = config.RetryConfig{Enabled: true, MaxRetries: 2, InitialDelay: time.Millisecond, OnTimeout: limit.caller}
-					cfg.Routing.ModelFallbacks = map[string][]string{"m": {"other"}}
-					cfg.Routing.CircuitBreaker = config.CircuitBreakerConfig{Enabled: true, GateDirectCalls: true, FailureThreshold: threshold, Cooldown: time.Hour}
-					if !limit.caller {
-						cfg.Server.DefaultRequestTimeout = 80 * time.Millisecond
-						cfg.Routing.ModelFallbacks = nil
+					t.Parallel()
+					provider := newSlowProvider(t)
+					cfg := timeLimitConfig(provider)
+					cfg.Routing.Retry.OnTimeout = limit.caller
+					if limit.caller {
+						cfg.Routing.ModelFallbacks = map[string][]string{"m": {"other"}}
+					}
+					if limit.own > 0 {
+						cfg.Server.DefaultRequestTimeout = limit.own
 					}
 					srv, gateway := adaptiveServer(t, cfg)
-					send := func(header, value string) int {
-						req, err := http.NewRequest(http.MethodPost, gateway.URL+surface.path, strings.NewReader(fmt.Sprintf(`{"model":"m","stream":%t,%s}`, stream, surface.input)))
-						if err != nil {
-							t.Fatal(err)
+					body := fmt.Sprintf(`{"model":"m","stream":%t,%s}`, stall != "answer", surface.input)
+					send := func(d time.Duration) int {
+						value := ""
+						if limit.value != nil {
+							value = limit.value(d)
 						}
-						req.Header.Set("Content-Type", "application/json")
-						if header != "" {
-							req.Header.Set(header, value)
-						}
-						resp, err := gateway.Client().Do(req)
-						if err != nil {
-							t.Fatal(err)
-						}
-						defer resp.Body.Close()
-						_, _ = io.Copy(io.Discard, resp.Body)
-						return resp.StatusCode
+						return timeLimitSend(t, gateway, surface.path, body, limit.header, value)
 					}
 
-					slow.Store(true)
-					cut := http.StatusGatewayTimeout
-					if stall == "stream middle" {
-						cut = http.StatusOK // its headers were sent; the stream ends with an error event
-					}
-					for i := 0; i < threshold; i++ {
-						if got := send(limit.header, limit.value); got != cut {
-							t.Fatalf("request %d cut by its time limit = %d, want %d", i+1, got, cut)
+					provider.stall.Store(stall)
+					for i := 0; i < timeLimitThreshold; i++ {
+						got := provider.cutAfterDispatch(t, send)
+						// A stream whose headers were sent ends with an error event.
+						if got != http.StatusGatewayTimeout && (stall != "stream middle" || got != http.StatusOK) {
+							t.Fatalf("request %d cut by its time limit = %d", i+1, got)
 						}
 					}
-					sent := calls.Load()
+					sent := provider.calls.Load()
 					health := srv.handlers.healthMonitor.GetHealth("p")
-					slow.Store(false)
-					next := send("", "")
+					provider.stall.Store("")
+					next := timeLimitSend(t, gateway, surface.path, body, "", "")
 
 					if !limit.caller {
 						if next != http.StatusServiceUnavailable || health.ErrorCount == 0 {
@@ -116,8 +176,8 @@ func TestCallerTimeLimitIsNotAProviderFailure(t *testing.T) {
 					if next != http.StatusOK {
 						t.Fatalf("the next caller got %d, want 200: the time limits opened the circuit", next)
 					}
-					if sent != threshold {
-						t.Fatalf("upstream calls = %d, want %d: a request past its time limit was sent again", sent, threshold)
+					if sent != timeLimitThreshold {
+						t.Fatalf("upstream calls = %d, want %d: a request past its time limit was sent again", sent, timeLimitThreshold)
 					}
 					if health.RequestCount != 0 || health.ErrorCount != 0 {
 						t.Fatalf("health samples = %d, errors = %d, want none", health.RequestCount, health.ErrorCount)
@@ -125,6 +185,81 @@ func TestCallerTimeLimitIsNotAProviderFailure(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// A 503 the provider answered is its failure even when the caller's time runs
+// out in the wait before the retry.
+func TestProviderRefusalCountsWhenTheCallerLeavesTheBackoff(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {
+			t.Parallel()
+			provider := newSlowProvider(t)
+			cfg := timeLimitConfig(provider)
+			cfg.Routing.Retry = config.RetryConfig{Enabled: true, MaxRetries: 2, InitialDelay: time.Minute, MaxDelay: time.Minute, Multiplier: 1,
+				OnStatusCodes: []int{http.StatusServiceUnavailable}}
+			// A failover target keeps its admission through its retries.
+			cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 1}
+			cfg.Providers["spare"] = cfg.Providers["p"]
+			cfg.Routing.DefaultStrategy = "least-latency" // p, the first listed, while neither has served
+			cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{"m": {{Provider: "p", Weight: 1}, {Provider: "spare", Weight: 1}}}
+			srv, gateway := adaptiveServer(t, cfg)
+			body := fmt.Sprintf(`{"model":"m","stream":%t,"messages":[{"role":"user","content":"hi"}]}`, stream)
+			provider.stall.Store("refusal")
+			for i := 0; i < timeLimitThreshold; i++ {
+				provider.cutAfterDispatch(t, func(d time.Duration) int {
+					started := time.Now()
+					status := timeLimitSend(t, gateway, "/v1/chat/completions", body, "x-agentcc-timeout", d.String())
+					if waited := time.Since(started); waited < d {
+						t.Fatalf("answered after %v, before the time limit of %v: there was no backoff to cut", waited, d)
+					}
+					return status
+				})
+			}
+			circuit := srv.handlers.healthMonitor.CircuitBreakerRegistry().Get(routing.BreakerKey("p", "m", ""))
+			if got := circuit.State(); got != routing.StateOpen {
+				t.Fatalf("circuit = %v, want open: the provider answered %d times with a 503", got, timeLimitThreshold)
+			}
+		})
+	}
+}
+
+// An async job keeps the rule of the request that queued it.
+func TestAsyncJobCallerTimeLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		own  time.Duration
+		next int
+	}{
+		{"shorter than the gateway's", 0, http.StatusOK},
+		{"longer than the gateway's", 20 * time.Millisecond, http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := newSlowProvider(t)
+			srv := newShareServer(t, provider.URL, func(cfg *config.Config) {
+				cfg.Routing.CircuitBreaker = timeLimitConfig(provider).Routing.CircuitBreaker
+				if tc.own > 0 {
+					cfg.Server.DefaultRequestTimeout = tc.own
+				}
+			})
+			provider.stall.Store("answer")
+			for i := 0; i < timeLimitThreshold; i++ {
+				provider.cutAfterDispatch(t, func(d time.Duration) int {
+					w := submitAsync(t, srv, shareKeyOps, map[string]string{"x-agentcc-timeout": d.String()})
+					if w.Code == http.StatusAccepted {
+						if job := waitAsyncJob(t, srv, shareKeyOps, mediaDecode(t, w)["job_id"].(string)); job["status"] != "failed" {
+							t.Fatalf("job = %v, want failed", job)
+						}
+					}
+					return w.Code
+				})
+			}
+			provider.stall.Store("")
+			next := objCall(t, srv, "POST", "/v1/chat/completions", shareKeyOps, chatBody("gpt-4o"), map[string]string{"x-agentcc-timeout": "10s"})
+			if next.Code != tc.next {
+				t.Fatalf("the next caller got %d, want %d: %s", next.Code, tc.next, next.Body.String())
+			}
+		})
 	}
 }
 

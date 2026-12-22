@@ -32,11 +32,23 @@ func TestEndedByCaller(t *testing.T) {
 	timer, stopTimer := context.WithTimeoutCause(background, 20*time.Millisecond, ErrRequestTimeLimit)
 	defer stopTimer()
 
+	askedFor := func(limit, gateway time.Duration) context.Context {
+		ctx := WithGatewayTimeout(background)
+		SetGatewayTimeout(ctx, gateway)
+		ctx, stop := context.WithDeadlineCause(ctx, past, RequestTimeLimit(limit))
+		t.Cleanup(stop)
+		return ctx
+	}
+
 	for _, tc := range []struct {
 		name string
 		ctx  context.Context
 		want bool
 	}{
+		{"a limit shorter than the gateway's timeout", askedFor(time.Second, time.Minute), true},
+		{"a limit as long as the gateway's timeout", askedFor(time.Minute, time.Minute), false},
+		{"a limit longer than the gateway's timeout", askedFor(time.Hour, time.Minute), false},
+		{"a limit on a route with no timeout of the gateway's", askedFor(time.Hour, 0), true},
 		{"still running", callerLimitAhead, false},
 		{"the client left", cancelled, true},
 		{"the request's own time limit", callerLimit, true},
@@ -48,6 +60,33 @@ func TestEndedByCaller(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := EndedByCaller(tc.ctx); got != tc.want {
 				t.Fatalf("EndedByCaller = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCallEndedByCallerKeepsTheProvidersAnswer(t *testing.T) {
+	past := time.Now().Add(-time.Second)
+	limit, stop := context.WithDeadlineCause(context.Background(), past, ErrRequestTimeLimit)
+	defer stop()
+	left, leave := context.WithCancel(context.Background())
+	leave()
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		err  error
+		want bool
+	}{
+		{"cut while the provider was silent", limit, ErrGatewayTimeout("timed out"), true},
+		{"cut after a parsed 429", limit, &APIError{Status: 429, ProviderStatus: 429}, false},
+		{"cut after a raw 503", limit, ErrUpstreamProvider(503, "overloaded"), false},
+		{"cut after a 502 that may be the gateway's own", limit, ErrUpstreamProvider(502, "no stream"), true},
+		{"cut after a 400", limit, &APIError{Status: 400, ProviderStatus: 400}, true},
+		{"the client left after a 503", left, ErrUpstreamProvider(503, "overloaded"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := CallEndedByCaller(tc.ctx, tc.err); got != tc.want {
+				t.Fatalf("CallEndedByCaller = %v, want %v", got, tc.want)
 			}
 		})
 	}

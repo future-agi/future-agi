@@ -59,17 +59,17 @@ func (l *ProbeLease) Abandon() {
 // conversion to a client-facing error. The context belongs to the call lifetime.
 // A gateway tool refusal made no upstream call, so it releases the lease
 // without recording an outcome, like a dispatch rejection. So does a call its
-// caller ended, by leaving or by its own time limit (models.EndedByCaller).
+// caller ended, by leaving or by its own time limit (models.CallEndedByCaller).
 func (l *ProbeLease) Complete(ctx context.Context, err error) {
 	if l == nil {
 		return
 	}
 	if DispatchRejection(err) != nil || IsGatewayToolRefusal(err) ||
-		models.EndedByCaller(ctx) || (ctx.Err() == nil && errors.Is(err, context.Canceled)) {
+		models.CallEndedByCaller(ctx, err) || (ctx.Err() == nil && errors.Is(err, context.Canceled)) {
 		l.Abandon()
 		return
 	}
-	if ctx.Err() != nil {
+	if ctx.Err() != nil && !models.ProviderFailureAnswer(err) {
 		err = ctx.Err()
 	}
 	l.once.Do(func() {

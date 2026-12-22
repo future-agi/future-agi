@@ -86,12 +86,12 @@ func TimeoutSkipping(maxTimeout time.Duration, exact []string, prefixes []string
 			var cause error
 			if d, ok := RequestTimeoutHeader(r); ok && d < timeout {
 				timeout = d
-				cause = ErrRequestTimeLimit
+				cause = models.RequestTimeLimit(d)
 			}
 
 			setWriteDeadline(w, timeout)
 
-			ctx, cancel := context.WithTimeoutCause(r.Context(), timeout, cause)
+			ctx, cancel := context.WithTimeoutCause(models.WithGatewayTimeout(r.Context()), timeout, cause)
 			defer cancel()
 
 			next.ServeHTTP(w, r.WithContext(ctx))

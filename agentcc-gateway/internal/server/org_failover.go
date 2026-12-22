@@ -279,7 +279,7 @@ func (of *orgFailover) target(h *Handlers, targetID, model string) (providers.Pr
 // attempt's latency and success, or a failure. An attempt its caller ended
 // (ctx) records nothing.
 func (of *orgFailover) record(ctx context.Context, targetID string, started time.Time, err error) {
-	if models.EndedByCaller(ctx) {
+	if models.CallEndedByCaller(ctx, err) {
 		return
 	}
 	if err != nil {
