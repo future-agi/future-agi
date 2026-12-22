@@ -848,8 +848,22 @@ class _RolloverCache:
         self._peer_wins = peer_wins
         self._phase = "stale"
         self.counts: dict[str, int] = {}
+        self._meta: dict[str, object] = {}
         self.add_calls = 0
         self.incr_calls = 0
+
+    def get(self, key: str, default: object = None) -> object:
+        if key in self.counts:
+            return self.counts[key]
+        return self._meta.get(key, default)
+
+    def set(self, key: str, value: object, timeout: int | None = None) -> None:
+        self._meta[key] = value
+
+    def delete_many(self, keys) -> None:
+        for key in keys:
+            self.counts.pop(key, None)
+            self._meta.pop(key, None)
 
     def add(self, key: str, value: int, timeout: int | None = None) -> bool:
         self.add_calls += 1
@@ -879,6 +893,15 @@ class _AlwaysEvictingCache:
     def __init__(self) -> None:
         self.add_calls = 0
         self.incr_calls = 0
+
+    def get(self, key: str, default: object = None) -> object:
+        return default
+
+    def set(self, key: str, value: object, timeout: int | None = None) -> None:
+        return None
+
+    def delete_many(self, keys) -> None:
+        return None
 
     def add(self, key: str, value: int, timeout: int | None = None) -> bool:
         self.add_calls += 1
