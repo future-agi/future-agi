@@ -81,3 +81,36 @@ func TestOperatorPriceComesBeforeAStatedCost(t *testing.T) {
 		}
 	}
 }
+
+// A stated cost of 0 is a price: the org is not debited its reservation as
+// for an unpriced call, even when an earlier attempt that failed has no price.
+func TestStatedZeroIsNotAnUnpricedCall(t *testing.T) {
+	for _, failedFirst := range []bool{false, true} {
+		store := testTenantStore("org-1", &tenant.BudgetsConfig{Enabled: true, DefaultPeriod: "total", OrgLimit: 1, HardLimit: true})
+		budget := New(nil, NewPricingLookup(nil), true, store)
+		budget.SetAdmissionEstimator(fixedEstimate(0.6)) // a debited reservation leaves no room for a second call
+		db := modeldb.New(modeldb.BundledModels, nil)
+		cost := costplugin.New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+		cost.SetStatedCostProviders(func(*models.RequestContext) bool { return true })
+		for call := range 2 {
+			rc := makeRC("nobody-lists-this", "acme", map[string]string{tenant.MetadataKeyOrgID: "org-1"})
+			if res := budget.ProcessRequest(context.Background(), rc); res.Error != nil {
+				t.Fatalf("failed attempt first %t: call %d is refused: %v", failedFirst, call, res.Error)
+			}
+			if failedFirst {
+				rc.AddAttempt(models.Attempt{Model: rc.Model, Provider: "acme", CredentialType: models.CredentialBYOK, Kind: models.AttemptPrimary, Outcome: models.OutcomeError, PromptTokens: 1000})
+				rc.AddAttempt(models.Attempt{Model: rc.Model, Provider: "acme", CredentialType: models.CredentialBYOK, Kind: models.AttemptRetry, Outcome: models.OutcomeSuccess})
+			}
+			var usage models.Usage
+			if err := json.Unmarshal([]byte(`{"prompt_tokens":1000,"completion_tokens":0,"cost":0}`), &usage); err != nil {
+				t.Fatal(err)
+			}
+			rc.Response = &models.ChatCompletionResponse{Usage: &usage}
+			cost.ProcessResponse(context.Background(), rc)
+			budget.ProcessResponse(context.Background(), rc)
+			if rc.Metadata["budget_unpriced_warning"] != "" {
+				t.Errorf("failed attempt first %t: call %d is taken for unpriced: %v", failedFirst, call, rc.Metadata)
+			}
+		}
+	}
+}

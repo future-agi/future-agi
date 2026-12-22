@@ -920,8 +920,9 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 
 // isUnpricedBillableUsage reports whether rc completed a non-cached billable
 // model response whose cost could not be priced (cost_source == "unpriced").
+// A cost the response states, 0 included, prices it (cost_fallback).
 func isUnpricedBillableUsage(rc *models.RequestContext) bool {
-	if rc == nil || rc.Response == nil || rc.Response.Usage == nil {
+	if rc == nil || rc.Response == nil || rc.Response.Usage == nil || rc.Metadata["cost_fallback"] == "response" {
 		return false
 	}
 	if rc.Response.Usage.PromptTokens+rc.Response.Usage.CompletionTokens <= 0 {
