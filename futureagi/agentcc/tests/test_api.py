@@ -34,6 +34,7 @@ from agentcc.models import (
 from agentcc.services import analytics as analytics_service
 from agentcc.services.config_push import _transform_budgets
 from agentcc.services.gateway_client import GatewayClientError
+from agentcc.services.provider_key_hint import strip_key_hint
 from agentcc.views.request_log import AgentccRequestLogViewSet
 from integrations.services.credentials import CredentialManager
 
@@ -238,7 +239,7 @@ class TestAgentccGatewayAPI:
         assert credential.display_name == "Gateway Action Provider"
         assert credential.models_list == ["gpt-4o-mini"]
         assert credential.default_timeout_seconds == 17
-        assert credential.extra_config == {"api_path_prefix": ""}
+        assert strip_key_hint(credential.extra_config) == {"api_path_prefix": ""}
         assert CredentialManager.decrypt(credential.encrypted_credentials) == {
             "api_key": "sk-gateway-action-secret"
         }

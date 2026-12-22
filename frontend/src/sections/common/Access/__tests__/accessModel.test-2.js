@@ -116,8 +116,8 @@ describe("accessModel", () => {
     expect(reasonFor("run", viewOf("edit", "grant", "view"))).toBe(
       "You have Edit access to this dataset. You need run access. Ask Asha Rao or Ravi Menon.",
     );
-    expect(reasonFor("download", viewOf("view", "ceiling"))).toBe(
-      "Viewers can download only when an admin grants it. Ask Asha Rao or Ravi Menon.",
+    expect(reasonFor("download", viewOf("view", "grant", "view"))).toBe(
+      "You have View access to this dataset. You need download access. Ask Asha Rao or Ravi Menon.",
     );
     expect(reasonFor("edit", viewOf("view_download", "ceiling"))).toBe(
       "Workspace viewers can't edit datasets. Ask Asha Rao or Ravi Menon.",
