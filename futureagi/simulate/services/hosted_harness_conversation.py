@@ -2411,26 +2411,44 @@ def _project_question(
     validated = _validate_question_payload(conversation, payload, kind=kind)
     if validated is None:
         return False
-    HostedHarnessConversationMessage.no_workspace_objects.get_or_create(
-        id=message_id,
-        defaults={
-            "conversation": conversation,
-            "sequence": conversation.next_message_sequence,
-            "role": HostedHarnessConversationMessage.Role.ASSISTANT,
-            "kind": (
-                HostedHarnessConversationMessage.Kind.QUESTION
-                if kind == "question_requested"
-                else HostedHarnessConversationMessage.Kind.CONFIRMATION
-            ),
-            "state": HostedHarnessConversationMessage.State.COMPLETED,
-            "stage": event.get("stage") or conversation.current_stage,
-            "content": str(validated.get("prompt") or ""),
-            "payload": validated,
-            "invocation_id": event.get("invocation_id") or None,
-            "function_call_id": event.get("function_call_id") or None,
-        },
+    clean_payload = {k: v for k, v in validated.items() if k != "closed_reason"}
+    expected_kind = (
+        HostedHarnessConversationMessage.Kind.QUESTION
+        if kind == "question_requested"
+        else HostedHarnessConversationMessage.Kind.CONFIRMATION
     )
-    conversation.next_message_sequence += 1
+    stage = event.get("stage") or conversation.current_stage
+    content = str(clean_payload.get("prompt") or "")
+    invocation_id = event.get("invocation_id") or None
+    function_call_id = event.get("function_call_id") or None
+    question_msg, created = (
+        HostedHarnessConversationMessage.no_workspace_objects.get_or_create(
+            id=message_id,
+            defaults={
+                "conversation": conversation,
+                "sequence": conversation.next_message_sequence,
+                "role": HostedHarnessConversationMessage.Role.ASSISTANT,
+                "kind": expected_kind,
+                "state": HostedHarnessConversationMessage.State.COMPLETED,
+                "stage": stage,
+                "content": content,
+                "payload": clean_payload,
+                "invocation_id": invocation_id,
+                "function_call_id": function_call_id,
+            },
+        )
+    )
+    if created:
+        conversation.next_message_sequence += 1
+    elif (
+        question_msg.conversation_id != conversation.id
+        or question_msg.role != HostedHarnessConversationMessage.Role.ASSISTANT
+        or question_msg.kind != expected_kind
+        or (question_msg.payload or {}).get("source") == "build"
+        or (question_msg.payload or {}).get("kind") == "build_question"
+    ):
+        _reject_question_payload(conversation, "message_id_conflict", kind=kind)
+        return False
     if conversation.messages.filter(
         role=HostedHarnessConversationMessage.Role.USER, reply_to=message_id
     ).exists():
@@ -2440,7 +2458,7 @@ def _project_question(
             answer = conversation.messages.filter(
                 role=HostedHarnessConversationMessage.Role.USER, reply_to=message_id
             ).order_by("sequence")[0]
-            record_approval(conversation.job, validated, answer.content)
+            record_approval(conversation.job, clean_payload, answer.content)
         return True
     asked_this_turn = _questions_asked_this_turn(conversation, event["sequence"])
     for stale in conversation.messages.filter(
@@ -2458,9 +2476,27 @@ def _project_question(
     # Never let a stray chat question overwrite an open typed build question.
     if (conversation.blocking_input or {}).get("source") == "build":
         return True
+    if not created:
+        # Re-asked with the same message_id (e.g., after continuing a parked copy):
+        # clear any stale closed_reason from the previous ended turn and refresh the card.
+        question_msg.stage = stage
+        question_msg.content = content
+        question_msg.payload = clean_payload
+        question_msg.invocation_id = invocation_id
+        question_msg.function_call_id = function_call_id
+        question_msg.save(
+            update_fields=[
+                "stage",
+                "content",
+                "payload",
+                "invocation_id",
+                "function_call_id",
+                "updated_at",
+            ]
+        )
     conversation.state = HostedHarnessConversation.State.WAITING_FOR_USER
     conversation.blocking_input = {
-        **validated,
+        **clean_payload,
         "message_id": str(message_id),
         "kind": kind,
         "source": "chat",

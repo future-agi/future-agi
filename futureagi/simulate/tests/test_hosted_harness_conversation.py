@@ -5599,3 +5599,147 @@ def test_project_question_rejects_design_proposal_over_elevated_caps(
     assert projected is False
     assert conversation.blocking_input is None
     assert "conversation_question_payload_rejected" in caplog.text
+
+
+@pytest.mark.django_db
+def test_reemitted_question_clears_stale_closed_reason_and_accepts_reply(organization):
+    """When a resumed runtime (e.g., after continuing a parked customization) re-emits
+    question_requested with the same message_id that was closed on turn_completed,
+    _project_question must clear stale closed_reason so replying succeeds while a
+    genuinely closed question remains rejected."""
+    from simulate.services.hosted_harness_conversation import (
+        QUESTION_CLOSED,
+        _project_event,
+        _project_question,
+        ensure_conversation,
+    )
+
+    payload_in = _payload()
+    payload_in["metadata"] = {
+        "customization": {"from_release_id": str(uuid.uuid4())},
+        "design": {"kind": "customize"},
+    }
+    job, _ = create_hosted_job(
+        organization, payload_in, idempotency_key="reopen-question-after-continue"
+    )
+    conversation = ensure_conversation(job)
+    question_id = uuid.uuid4()
+    proposal_payload = {
+        "prompt": "Approve the customized banking environment?",
+        "options": ["Build this", "Change something"],
+        "design_proposal": {"name": "Retail Banking Desk"},
+    }
+
+    # Phase A: question asked, then turn ends without an answer -> closed_reason set.
+    _project_event(
+        conversation,
+        {
+            "sequence": 1,
+            "kind": "question_requested",
+            "message_id": str(question_id),
+            "stage": "designing",
+            "payload": proposal_payload,
+        },
+    )
+    conversation.save()
+    _project_event(
+        conversation,
+        {"sequence": 2, "kind": "turn_completed", "payload": {}},
+    )
+    conversation.save()
+
+    closed_msg = conversation.messages.get(id=question_id)
+    assert closed_msg.payload.get("closed_reason") == QUESTION_CLOSED
+    assert conversation.blocking_input is None
+
+    # Replying while genuinely closed still raises 409 conversation_question_closed.
+    with pytest.raises(HostedHarnessError) as closed_err:
+        enqueue_message(
+            job,
+            content="Build this",
+            client_request_id="reply-while-closed",
+            kind="user_response",
+            reply_to=question_id,
+        )
+    assert (closed_err.value.code, closed_err.value.status_code) == (
+        "conversation_question_closed",
+        409,
+    )
+
+    # Mismatched kind (confirmation_requested targeting a QUESTION row) and build-origin
+    # question rows must be rejected rather than overwritten.
+    assert (
+        _project_question(
+            conversation,
+            event={"sequence": 3, "stage": "designing"},
+            message_id=question_id,
+            kind="confirmation_requested",
+            payload={"prompt": "Attempt to overwrite question as confirmation"},
+        )
+        is False
+    )
+    build_question_id = uuid.uuid4()
+    HostedHarnessConversationMessage.no_workspace_objects.create(
+        id=build_question_id,
+        conversation=conversation,
+        sequence=conversation.next_message_sequence,
+        role=HostedHarnessConversationMessage.Role.ASSISTANT,
+        kind=HostedHarnessConversationMessage.Kind.QUESTION,
+        state=HostedHarnessConversationMessage.State.COMPLETED,
+        stage="validating_environment",
+        content="Pick entrypoint",
+        payload={
+            "question_id": "q-build-1",
+            "source": "build",
+            "kind": "build_question",
+            "title": "Pick entrypoint",
+        },
+    )
+    conversation.next_message_sequence += 1
+    conversation.save(update_fields=["next_message_sequence"])
+    assert (
+        _project_question(
+            conversation,
+            event={"sequence": 3, "stage": "designing"},
+            message_id=build_question_id,
+            kind="question_requested",
+            payload={"prompt": "Attempt to overwrite build question"},
+        )
+        is False
+    )
+    assert conversation.messages.get(id=build_question_id).payload["source"] == "build"
+
+    # Phase B: resumed runtime re-emits question_requested with the same message_id.
+    updated_payload = {
+        **proposal_payload,
+        "prompt": "Approve the resumed banking environment?",
+    }
+    _project_event(
+        conversation,
+        {
+            "sequence": 3,
+            "kind": "question_requested",
+            "message_id": str(question_id),
+            "stage": "designing",
+            "payload": updated_payload,
+        },
+    )
+    conversation.save()
+
+    reopened_msg = conversation.messages.get(id=question_id)
+    assert "closed_reason" not in (reopened_msg.payload or {})
+    assert reopened_msg.content == "Approve the resumed banking environment?"
+    assert conversation.state == HostedHarnessConversation.State.WAITING_FOR_USER
+    assert (conversation.blocking_input or {}).get("message_id") == str(question_id)
+
+    # Reply now succeeds without raising conversation_question_closed.
+    _conv, reply_msg, created = enqueue_message(
+        job,
+        content="Build this",
+        client_request_id="reply-after-reopen",
+        kind="user_response",
+        reply_to=question_id,
+    )
+    assert created is True
+    assert reply_msg.reply_to == question_id
+    assert reply_msg.content == "Build this"
