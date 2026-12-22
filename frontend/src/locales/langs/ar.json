@@ -62,7 +62,7 @@
     "fullNamePlaceholder": "الاسم الكامل",
     "emailLabel": "البريد الإلكتروني",
     "emailPlaceholder": "you@company.com",
-    "emailPasswordHelp": "سنرسل لك كلمة مرور عبر البريد الإلكتروني لإكمال التسجيل.",
+    "emailPasswordHelp": "سنرسل إليك رابطًا عبر البريد الإلكتروني لتعيين كلمة المرور.",
     "passwordLabel": "كلمة المرور",
     "passwordPlaceholder": "أدخل كلمة المرور",
     "setPasswordLabel": "تعيين كلمة المرور",

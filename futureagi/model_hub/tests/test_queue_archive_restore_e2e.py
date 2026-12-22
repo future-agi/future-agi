@@ -34,6 +34,7 @@ from accounts.models.workspace import Workspace
 from model_hub.models.annotation_queues import (
     AnnotationQueue,
     AnnotationQueueAnnotator,
+    AnnotationQueueLabel,
     AutomationRule,
     QueueItem,
 )
@@ -42,6 +43,7 @@ from model_hub.models.choices import (
     QueueItemSourceType,
     QueueItemStatus,
 )
+from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.tests.annotation_queue_auth import (
     create_workspace_member,
     create_workspace_viewer,
@@ -997,3 +999,155 @@ def test_resolve_default_queue_creator_of_new_queue_is_manager(organization, wor
     )
     assert membership.role == AnnotatorRole.MANAGER.value
     assert AnnotatorRole.MANAGER.value in membership.normalized_roles
+
+
+def _create_label(organization, workspace, name):
+    return AnnotationsLabels.objects.create(
+        name=name,
+        type="categorical",
+        settings={
+            "options": [{"label": "A"}, {"label": "B"}],
+            "multi_choice": False,
+            "rule_prompt": "",
+            "auto_annotate": False,
+            "strategy": None,
+        },
+        organization=organization,
+        workspace=workspace,
+    )
+
+
+@pytest.mark.django_db
+def test_writer_can_pick_default_queue_labels_without_promotion(
+    organization, workspace, lifecycle_actors
+):
+    qid = lifecycle_actors.qid
+    writer = lifecycle_actors.writer
+    project_id = str(AnnotationQueue.all_objects.get(pk=qid).project_id)
+    label = _create_label(organization, workspace, "Inline pick")
+    payload = {"label_id": str(label.pk)}
+    binding = AnnotationQueueLabel.objects.filter(
+        queue_id=qid, label=label, deleted=False
+    )
+
+    # A writer with no role on the queue yet is refused.
+    resp = _call_view(
+        "post", f"{QUEUE_URL}{qid}/add-label/", writer, workspace, organization, payload
+    )
+    assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.data
+    assert not binding.exists()
+
+    # The Add-label drawer joins the default queue first, as an annotator.
+    with _no_quota():
+        resp = _call_view(
+            "post",
+            _default_url(),
+            writer,
+            workspace,
+            organization,
+            {"project_id": project_id},
+        )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+
+    resp = _call_view(
+        "post", f"{QUEUE_URL}{qid}/add-label/", writer, workspace, organization, payload
+    )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    assert binding.get().required is False
+
+    resp = _call_view(
+        "post",
+        f"{QUEUE_URL}{qid}/remove-label/",
+        writer,
+        workspace,
+        organization,
+        payload,
+    )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    assert not binding.exists()
+
+    membership = AnnotationQueueAnnotator.objects.get(
+        queue_id=qid, user=writer, deleted=False
+    )
+    assert membership.role == AnnotatorRole.ANNOTATOR.value
+    assert AnnotatorRole.MANAGER.value not in membership.normalized_roles
+
+    # Label picking grants nothing else on the queue.
+    resp = _call_view("delete", f"{QUEUE_URL}{qid}/", writer, workspace, organization)
+    assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.data
+    assert AnnotationQueue.all_objects.get(pk=qid).deleted is False
+
+
+@pytest.mark.django_db
+def test_viewer_cannot_pick_default_queue_labels(
+    organization, workspace, lifecycle_actors
+):
+    qid = lifecycle_actors.qid
+    label = _create_label(organization, workspace, "Viewer pick")
+    payload = {"label_id": str(label.pk)}
+    _add_membership(qid, lifecycle_actors.viewer, AnnotatorRole.ANNOTATOR.value)
+
+    for actor in (lifecycle_actors.viewer, lifecycle_actors.viewer_manager):
+        resp = _call_view(
+            "post",
+            f"{QUEUE_URL}{qid}/add-label/",
+            actor,
+            workspace,
+            organization,
+            payload,
+        )
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.data
+    assert not AnnotationQueueLabel.objects.filter(queue_id=qid, label=label).exists()
+
+
+@pytest.mark.django_db
+def test_writer_cannot_change_required_default_queue_labels(
+    organization, workspace, lifecycle_actors
+):
+    qid = lifecycle_actors.qid
+    writer = lifecycle_actors.writer
+    _add_membership(qid, writer, AnnotatorRole.ANNOTATOR.value)
+    required_label = _create_label(organization, workspace, "Required pick")
+    binding = AnnotationQueueLabel.objects.create(
+        queue_id=qid, label=required_label, required=True
+    )
+    optional_label = _create_label(organization, workspace, "Optional pick")
+
+    # Marking a label required stays with queue managers.
+    resp = _call_view(
+        "post",
+        f"{QUEUE_URL}{qid}/add-label/",
+        writer,
+        workspace,
+        organization,
+        {"label_id": str(optional_label.pk), "required": True},
+    )
+    assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.data
+    assert not AnnotationQueueLabel.objects.filter(
+        queue_id=qid, label=optional_label
+    ).exists()
+
+    # Re-adding a required label does not clear its required flag.
+    resp = _call_view(
+        "post",
+        f"{QUEUE_URL}{qid}/add-label/",
+        writer,
+        workspace,
+        organization,
+        {"label_id": str(required_label.pk)},
+    )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    binding.refresh_from_db()
+    assert binding.required is True
+
+    resp = _call_view(
+        "post",
+        f"{QUEUE_URL}{qid}/remove-label/",
+        writer,
+        workspace,
+        organization,
+        {"label_id": str(required_label.pk)},
+    )
+    assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.data
+    binding.refresh_from_db()
+    assert binding.deleted is False

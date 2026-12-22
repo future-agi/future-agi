@@ -573,6 +573,57 @@ _PRICING_MODELS = [
             "output_per_1M_tokens": 15.0,
         },
     },
+    # Retired Groq models kept for historical usage pricing only.
+    {
+        "model_name": "groq/llama3-8b-8192",
+        "providers": "groq",
+        "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 0.5},
+    },
+    {
+        "model_name": "groq/llama3-70b-8192",
+        "providers": "groq",
+        "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 0.5},
+    },
+    {
+        "model_name": "groq/gemma2-9b-it",
+        "providers": "groq",
+        "pricing": {"input_per_1M_tokens": 0.2, "output_per_1M_tokens": 0.2},
+    },
+    {
+        "model_name": "groq/distil-whisper-large-v3-en",
+        "providers": "groq",
+        "pricing": {"input_per_1M_tokens": 0.4, "output_per_1M_tokens": 0.4},
+    },
+    {
+        "model_name": "groq/meta-llama/llama-4-maverick-17b-128e-instruct",
+        "providers": "groq",
+        "pricing": {"input_per_1M_tokens": 0.2, "output_per_1M_tokens": 0.6},
+    },
+    {
+        "model_name": "groq/compound-beta",
+        "providers": "groq",
+        "pricing": {"input_per_1M_tokens": 1.0, "output_per_1M_tokens": 1.0},
+    },
+    {
+        "model_name": "groq/playai-tts-arabic",
+        "providers": "groq",
+        "pricing": {"input_per_1M_tokens": 0.6, "output_per_1M_tokens": 0.6},
+    },
+    {
+        "model_name": "groq/compound-beta-mini",
+        "providers": "groq",
+        "pricing": {"input_per_1M_tokens": 0.4, "output_per_1M_tokens": 0.4},
+    },
+    {
+        "model_name": "groq/playai-tts",
+        "providers": "groq",
+        "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 0.5},
+    },
+    {
+        "model_name": "groq/deepseek-r1-distill-llama-70b",
+        "providers": "groq",
+        "pricing": {"input_per_1M_tokens": 1.5, "output_per_1M_tokens": 1.5},
+    },
 ]
 
 
