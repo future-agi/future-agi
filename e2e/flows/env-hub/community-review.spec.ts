@@ -74,6 +74,11 @@ const AUDIT_TARGET = {
   VERSION: 'env_hub_version',
 } as const;
 
+const STATUS_ROLE = {
+  NEUTRAL: 'neutral',
+  SUCCESS: 'success',
+} as const;
+
 // Pinned from frontend/src/sections/simulate/environments/hub/SubmissionStatusPage.jsx and ReviewPanel.jsx.
 const TEST_ID = {
   STATUS_PAGE: 'submission-status-page',
@@ -93,6 +98,12 @@ const TEST_ID = {
   REVIEW_NOTE_INPUT: 'review-note-input',
   REVIEW_APPROVE_BUTTON: 'review-approve-button',
   REVIEW_REJECT_BUTTON: 'review-reject-button',
+  MODERATION_SECTION: 'submission-moderation-section',
+  ENTRY_STATUS_BADGE: 'submission-entry-status-badge',
+  MODERATION_NOT_PUBLIC_NOTE: 'submission-moderation-not-public-note',
+  RESTORE_BUTTON: 'submission-restore-button',
+  QUARANTINE_BUTTON: 'submission-quarantine-button',
+  REMOVE_BUTTON: 'submission-remove-button',
 } as const;
 
 const VERSION_NUMBER = '1.0.0';
@@ -521,9 +532,9 @@ test(
         'verify simulate_env_hub_version review columns, published_at, latest_version_id, and omega_hub_audit_event rows in Postgres',
       ],
       browserChecks: [
-        'pending community submission renders Certified badge, passed S1-S10 and C1-C8 checks, Licences & attribution details, and Maintainer review panel with Pending review badge',
-        'approving transitions ReviewPanel to Approved with success alert, recorded note, timestamp, and hides Approve/Reject buttons',
-        'rejecting without a note blocks submission with inline validation; rejecting with a note transitions ReviewPanel to Rejected with recorded note and hides decision buttons',
+        'pending community submission renders Certified badge, passed S1-S10 and C1-C8 checks, Licences & attribution details, Maintainer review panel with Pending review badge, and Entry moderation in neutral Not public state with zero moderation buttons',
+        'approving transitions ReviewPanel to Approved with success alert, recorded note, timestamp, hides Approve/Reject buttons, and transitions Entry moderation to Listed (success) with Quarantine and Remove buttons',
+        'rejecting without a note blocks submission with inline validation; rejecting with a note transitions ReviewPanel to Rejected with recorded note, hides decision buttons, and keeps Entry moderation in neutral Not public state with rejected note and zero moderation buttons',
         'page layout has zero horizontal overflow at 390 px in light and dark themes',
       ],
       backendChecks: [
@@ -624,6 +635,7 @@ test(
 
       const statusPage = page.getByTestId(TEST_ID.STATUS_PAGE);
       const reviewPanel = page.getByTestId(TEST_ID.REVIEW_PANEL);
+      const moderationSection = page.getByTestId(TEST_ID.MODERATION_SECTION);
 
       await test.step(
         'open first certified community submission, inspect checks and licences, and approve it',
@@ -705,6 +717,23 @@ test(
             timeout: UI_READY,
           });
 
+          await expect(moderationSection).toBeVisible({ timeout: UI_READY });
+          await expect(moderationSection.getByTestId(TEST_ID.ENTRY_STATUS_BADGE)).toHaveText(
+            'Not public',
+            { timeout: UI_READY },
+          );
+          await expect(moderationSection.getByTestId(TEST_ID.ENTRY_STATUS_BADGE)).toHaveAttribute(
+            'data-status-role',
+            STATUS_ROLE.NEUTRAL,
+            { timeout: UI_READY },
+          );
+          await expect(
+            moderationSection.getByTestId(TEST_ID.MODERATION_NOT_PUBLIC_NOTE),
+          ).toContainText('This submission is not publicly listed yet.', { timeout: UI_READY });
+          await expect(moderationSection.getByTestId(TEST_ID.QUARANTINE_BUTTON)).toHaveCount(0);
+          await expect(moderationSection.getByTestId(TEST_ID.RESTORE_BUTTON)).toHaveCount(0);
+          await expect(moderationSection.getByTestId(TEST_ID.REMOVE_BUTTON)).toHaveCount(0);
+
           await assertNoMobileHorizontalOverflow(page, statusPage);
           await captureResponsiveThemes(page, testInfo, 'B12-01-pending-submission');
           await captureResponsiveThemes(page, testInfo, 'B12-02-review-panel-ready', reviewPanel);
@@ -755,6 +784,26 @@ test(
           await expect(reviewPanel.getByTestId(TEST_ID.REVIEW_APPROVE_BUTTON)).toHaveCount(0);
           await expect(reviewPanel.getByTestId(TEST_ID.REVIEW_REJECT_BUTTON)).toHaveCount(0);
 
+          await expect(moderationSection.getByTestId(TEST_ID.ENTRY_STATUS_BADGE)).toHaveText(
+            'Listed',
+            { timeout: UI_READY },
+          );
+          await expect(moderationSection.getByTestId(TEST_ID.ENTRY_STATUS_BADGE)).toHaveAttribute(
+            'data-status-role',
+            STATUS_ROLE.SUCCESS,
+            { timeout: UI_READY },
+          );
+          await expect(
+            moderationSection.getByTestId(TEST_ID.MODERATION_NOT_PUBLIC_NOTE),
+          ).toHaveCount(0, { timeout: UI_READY });
+          await expect(moderationSection.getByTestId(TEST_ID.QUARANTINE_BUTTON)).toBeVisible({
+            timeout: UI_READY,
+          });
+          await expect(moderationSection.getByTestId(TEST_ID.REMOVE_BUTTON)).toBeVisible({
+            timeout: UI_READY,
+          });
+          await expect(moderationSection.getByTestId(TEST_ID.RESTORE_BUTTON)).toHaveCount(0);
+
           await captureResponsiveThemes(page, testInfo, 'B12-03-submission-approved', reviewPanel);
         },
         { timeout: 2 * UI_READY },
@@ -789,6 +838,22 @@ test(
             'Pending review',
             { timeout: UI_READY },
           );
+          await expect(moderationSection).toBeVisible({ timeout: UI_READY });
+          await expect(moderationSection.getByTestId(TEST_ID.ENTRY_STATUS_BADGE)).toHaveText(
+            'Not public',
+            { timeout: UI_READY },
+          );
+          await expect(moderationSection.getByTestId(TEST_ID.ENTRY_STATUS_BADGE)).toHaveAttribute(
+            'data-status-role',
+            STATUS_ROLE.NEUTRAL,
+            { timeout: UI_READY },
+          );
+          await expect(
+            moderationSection.getByTestId(TEST_ID.MODERATION_NOT_PUBLIC_NOTE),
+          ).toContainText('This submission is not publicly listed yet.', { timeout: UI_READY });
+          await expect(moderationSection.getByTestId(TEST_ID.QUARANTINE_BUTTON)).toHaveCount(0);
+          await expect(moderationSection.getByTestId(TEST_ID.RESTORE_BUTTON)).toHaveCount(0);
+          await expect(moderationSection.getByTestId(TEST_ID.REMOVE_BUTTON)).toHaveCount(0);
 
           // Rejecting with an empty note must fail client-side validation before posting.
           await reviewPanel.getByTestId(TEST_ID.REVIEW_REJECT_BUTTON).click();
@@ -842,6 +907,24 @@ test(
           });
           await expect(reviewPanel.getByTestId(TEST_ID.REVIEW_APPROVE_BUTTON)).toHaveCount(0);
           await expect(reviewPanel.getByTestId(TEST_ID.REVIEW_REJECT_BUTTON)).toHaveCount(0);
+
+          await expect(
+            moderationSection.getByTestId(TEST_ID.MODERATION_NOT_PUBLIC_NOTE),
+          ).toHaveText('This submission was rejected and is not publicly listed.', {
+            timeout: UI_READY,
+          });
+          await expect(moderationSection.getByTestId(TEST_ID.ENTRY_STATUS_BADGE)).toHaveText(
+            'Not public',
+            { timeout: UI_READY },
+          );
+          await expect(moderationSection.getByTestId(TEST_ID.ENTRY_STATUS_BADGE)).toHaveAttribute(
+            'data-status-role',
+            STATUS_ROLE.NEUTRAL,
+            { timeout: UI_READY },
+          );
+          await expect(moderationSection.getByTestId(TEST_ID.QUARANTINE_BUTTON)).toHaveCount(0);
+          await expect(moderationSection.getByTestId(TEST_ID.RESTORE_BUTTON)).toHaveCount(0);
+          await expect(moderationSection.getByTestId(TEST_ID.REMOVE_BUTTON)).toHaveCount(0);
 
           await assertNoMobileHorizontalOverflow(page, statusPage);
           await captureResponsiveThemes(page, testInfo, 'B12-04-submission-rejected', reviewPanel);
