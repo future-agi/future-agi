@@ -1,10 +1,10 @@
 import ast
 
-from django.db.models import Q
 from rest_framework import serializers
 
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
+from model_hub.utils.eval_template_visibility import visible_eval_template_q
 from model_hub.utils.function_eval_params import normalize_eval_runtime_config
 
 
@@ -133,11 +133,12 @@ class ConfigureEvaluationsSerializer(serializers.Serializer):
         if eval_template is None:
             try:
                 eval_template = EvalTemplate.no_workspace_objects.get(
-                    Q(name=eval_templates)
-                    & (
-                        Q(organization=organization, workspace=workspace)
-                        | Q(organization__isnull=True)
-                    )
+                    visible_eval_template_q(
+                        getattr(organization, "id", None),
+                        workspace,
+                    ),
+                    name=eval_templates,
+                    deleted=False,
                 )
             except EvalTemplate.DoesNotExist:
                 raise serializers.ValidationError(  # noqa: B904
