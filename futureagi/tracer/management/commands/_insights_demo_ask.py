@@ -520,6 +520,14 @@ def seed_live(plan: Plan, timeline: seed.Timeline, user) -> str:
     config = CustomEvalConfig.objects.get(id=asked)
     end = timeline.end
     since = end - LIVE_FOR
+    # The live answerer finds new rows by their ClickHouse ``_version``, the
+    # time they were written. The seed wrote every span of this project's copy
+    # after ``end`` and before this runs, and this task has answered them. Its
+    # cursor starts now, past those rows: at ``end`` it would read them all
+    # again. At full scale they were written in a few minutes, tens of
+    # thousands of rows to a version, too dense for any window of the live
+    # answerer to prove, so the cursor would never move.
+    cursor = max(end, timezone.now())
     task = EvalTask.objects.create(
         id=seed.ask_id(project.id, LIVE_KEY, "task"),
         project=project,
@@ -531,7 +539,7 @@ def seed_live(plan: Plan, timeline: seed.Timeline, user) -> str:
         status=EvalTaskStatus.RUNNING,
         start_time=since,
         last_run=end,
-        continuous_cursor=end,
+        continuous_cursor=cursor,
     )
     task.evals.set([config])
     entries = sorted(
