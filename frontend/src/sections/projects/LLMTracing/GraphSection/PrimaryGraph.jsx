@@ -1571,7 +1571,7 @@ const PrimaryGraph = ({
       </Box>
 
       {/* Chart */}
-      {graphStatusMessage && displaySnapshot ? (
+      {!skillFilterBlocked && graphStatusMessage && displaySnapshot ? (
         <Typography
           role="status"
           sx={{ px: 1, fontSize: 11, color: "text.secondary" }}
@@ -1591,7 +1591,7 @@ const PrimaryGraph = ({
             justifyContent: "center",
           }}
         >
-          <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
+          <Typography variant="caption" color="text.disabled">
             {OBSERVE_SKILL_COPY.skillsUnavailable}
           </Typography>
         </Box>

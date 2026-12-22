@@ -1147,7 +1147,7 @@ const GraphSection = ({
                   color: "text.secondary",
                 }}
               >
-                <Typography fontSize="11px">
+                <Typography variant="caption">
                   {OBSERVE_SKILL_COPY.skillsUnavailable}
                 </Typography>
               </Box>
@@ -1190,7 +1190,10 @@ const GraphSection = ({
 
             <ShowComponent
               condition={
-                !isColdGraphLoading && apiGraphReadMessage && !exactSnapshot
+                !skillFilterBlocked &&
+                !isColdGraphLoading &&
+                apiGraphReadMessage &&
+                !exactSnapshot
               }
             >
               <Box
