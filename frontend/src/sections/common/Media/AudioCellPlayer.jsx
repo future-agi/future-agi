@@ -274,7 +274,6 @@ export default function AudioCellPlayer({
       data-audio-cell={playing ? "playing" : "paused"}
       sx={{
         minWidth: 0,
-        "&:hover .fa-audio-play": { color: "text.primary" },
       }}
     >
       <CustomTooltip show size="small" title={label}>
@@ -287,7 +286,7 @@ export default function AudioCellPlayer({
           sx={{
             p: 0.25,
             flexShrink: 0,
-            color: playing ? "text.primary" : "text.secondary",
+            color: "text.primary",
           }}
         >
           <Iconify
@@ -316,11 +315,10 @@ export default function AudioCellPlayer({
         >
           <MiniWaveform
             peaks={peaks}
-            restColor={
-              hasPeaks ? undefined : alpha(theme.palette.text.secondary, 0.3)
-            }
+            restColor={alpha(theme.palette.primary.main, 0.3)}
             width={width}
-            height={20}
+            height={18}
+            gap={2}
             progress={progress}
           />
         </Box>
