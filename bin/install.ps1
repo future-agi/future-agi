@@ -703,6 +703,9 @@ if ($WipeVolumes) {
 # what each kind of install gets).
 $freshInstall = ($existingVolumes.Count -eq 0) -or $wipe
 Write-Secrets $freshInstall $IsDistributed $projectName
+# An upgraded install keeps the UI and LLM gateway on every interface when
+# they listen there now (bin/lib/ports.ps1).
+if (-not $freshInstall) { Set-UpgradeWideBinds $projectName }
 
 # The code sandbox security profile is an AppArmor profile, which bin/install
 # loads on a Linux host; Windows has none to load.
