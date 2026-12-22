@@ -21,6 +21,7 @@ label, status and limit.
 """
 
 import hashlib
+from argparse import ArgumentTypeError
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -31,18 +32,25 @@ from accounts.models import Organization
 from agentcc.services import managed_upstream_keys as keys
 from agentcc.services import openrouter_provisioning as provisioning
 
+# The largest value the limit_usd column holds.
+_MAX_LIMIT_USD = Decimal("9999999999.99")
+
 
 def _usd(value: str) -> Decimal:
     try:
         amount = Decimal(value)
+        # quantize raises InvalidOperation for a value too large to round.
+        valid = (
+            amount.is_finite()
+            and 0 <= amount <= _MAX_LIMIT_USD
+            and amount == amount.quantize(Decimal("0.01"))
+        )
     except InvalidOperation:
-        raise ValueError("not a number") from None
-    if (
-        not amount.is_finite()
-        or amount < 0
-        or amount != amount.quantize(Decimal("0.01"))
-    ):
-        raise ValueError("must be a non-negative USD amount with at most 2 decimals")
+        valid = False
+    if not valid:
+        raise ArgumentTypeError(
+            f"must be a USD amount from 0 to {_MAX_LIMIT_USD} with at most 2 decimals"
+        )
     return amount
 
 

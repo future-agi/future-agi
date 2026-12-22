@@ -8,6 +8,7 @@ is never sent, and an entry outside the push contract is dropped and logged
 by provider id and reason only, so a key never reaches a log.
 """
 
+import copy
 import hashlib
 import io
 import json
@@ -25,12 +26,14 @@ from structlog.testing import capture_logs
 
 from agentcc.models.managed_upstream_key import AgentccManagedUpstreamKey
 from agentcc.models.org_config import AgentccOrgConfig
+from agentcc.serializers.org_config import AgentccOrgConfigWriteSerializer
 from agentcc.services import config_push
 from agentcc.services import managed_upstream_keys as keys
 from agentcc.services import openrouter_provisioning as provisioning
 from agentcc.services.config_push import clear_last_bulk_sync
 from agentcc.services.credential_manager import decrypt_token
 from agentcc.services.gateway_client import GatewayClientError
+from agentcc.services.org_config_writer import write_config_version
 
 ASSEMBLE = "agentcc.services.managed_upstream_keys.assemble_for_push"
 # A random token: the admin-token check refuses a short or placeholder one.
@@ -123,6 +126,18 @@ def no_network():
 def no_provisioning_env(monkeypatch):
     for name in PROVISIONING_ENV:
         monkeypatch.delenv(name, raising=False)
+
+
+def _rollout_routing(managed_models):
+    return {
+        "rollout": {
+            "version": "candidate-1",
+            "percent": 10,
+            "sticky_by": "key",
+            "routing": {"strategy": "round_robin"},
+            "managed_models": managed_models,
+        }
+    }
 
 
 def _pushed_payloads(gateway):
@@ -306,27 +321,81 @@ class TestManagedModelsSection:
         assert payload["managed_models"] == {"enabled": False, "allow_free": True}
         spy.assert_not_called()
 
-    def test_rollout_candidate_opt_in_gets_keys(self, organization):
+    # {} is the model's default: the org itself never touched managed models.
+    @pytest.mark.parametrize("stored", [{"enabled": False}, {}])
+    def test_rollout_candidate_opt_in_gets_keys(self, organization, stored):
         config = AgentccOrgConfig.no_workspace_objects.create(
             organization=organization,
             version=1,
             is_active=True,
-            managed_models={"enabled": False},
-            routing={
-                "rollout": {
-                    "version": "candidate-1",
-                    "percent": 10,
-                    "sticky_by": "key",
-                    "routing": {"strategy": "round_robin"},
-                    "managed_models": {"enabled": True},
-                }
-            },
+            managed_models=stored,
+            routing=_rollout_routing({"enabled": True}),
         )
 
         with patch(ASSEMBLE, return_value=VALID):
             payload = config_push._build_payload(str(organization.id), config)
 
+        assert payload["managed_models"] == {**stored, "upstream_keys": VALID}
+
+    @pytest.mark.parametrize("field", ["upstream_keys", "upstreamKeys"])
+    def test_a_key_stored_in_a_rollout_is_never_pushed(
+        self, organization, field, caplog
+    ):
+        stored = {"openrouter": {"api_key": "stored-key-test-value", "key_hash": "s"}}
+        config = AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            version=1,
+            is_active=True,
+            routing=_rollout_routing(
+                {
+                    "enabled": True,
+                    field: stored,
+                    "default_max_tokens_estimate": 256,
+                }
+            ),
+        )
+        before = copy.deepcopy(config.routing)
+
+        with patch(ASSEMBLE, return_value=VALID):
+            with capture_logs() as logs:
+                payload = config_push._build_payload(str(organization.id), config)
+
+        # The gateway prefers a candidate's own keys, so the overlay holds none
+        # and the candidate falls back to the org's vault keys.
+        assert payload["routing"]["rollout"]["managed_models"] == {
+            "enabled": True,
+            "default_max_tokens_estimate": config_push.MANAGED_ESTIMATE_FLOOR,
+        }
         assert payload["managed_models"]["upstream_keys"] == VALID
+        ignored = [
+            log["fields"]
+            for log in logs
+            if log["event"] == "managed_upstream_keys_in_config_ignored"
+        ]
+        assert ignored == [[f"routing.rollout.managed_models.{field}"]]
+        for text in (json.dumps(payload), repr(logs), caplog.text):
+            assert "stored-key-test-value" not in text
+        assert config.routing == before
+
+    @pytest.mark.parametrize("field", ["upstream_keys", "upstreamKeys"])
+    def test_saving_a_key_in_a_rollout_is_refused(self, organization, field):
+        key = {"openrouter": {"api_key": "stored-key-test-value", "key_hash": "s"}}
+        serializer = AgentccOrgConfigWriteSerializer(
+            data={"routing": _rollout_routing({"enabled": True, field: key})},
+            context={"organization": organization},
+        )
+
+        assert not serializer.is_valid()
+        (error,) = serializer.errors["routing"]
+        assert error.code == "secret_in_config"
+        assert f"routing.rollout.managed_models.{field}" in error
+        assert "stored-key-test-value" not in error
+        # The same rollout without a key still saves.
+        serializer = AgentccOrgConfigWriteSerializer(
+            data={"routing": _rollout_routing({"enabled": True})},
+            context={"organization": organization},
+        )
+        assert serializer.is_valid(), serializer.errors
 
     @pytest.mark.parametrize("field", ["upstream_keys", "upstreamKeys"])
     def test_a_key_stored_in_the_config_is_never_pushed(
@@ -355,9 +424,30 @@ class TestManagedModelsSection:
             for log in logs
             if log["event"] == "managed_upstream_keys_in_config_ignored"
         ]
-        assert ignored and ignored[0]["fields"] == [field]
+        assert ignored and ignored[0]["fields"] == [f"managed_models.{field}"]
         assert "stored-key-test-value" not in repr(logs)
         assert "stored-key-test-value" not in caplog.text
+
+    def test_config_write_refuses_a_new_rollout_key_not_a_stored_one(
+        self, organization, gateway
+    ):
+        key = {"openrouter": {"api_key": "stored-key-test-value", "key_hash": "s"}}
+        with_key = _rollout_routing({"enabled": True, "upstream_keys": key})
+
+        with pytest.raises(config_push.SecretInConfig) as refused:
+            write_config_version(organization, {"routing": with_key})
+        assert refused.value.paths == ("routing.rollout.managed_models.upstream_keys",)
+        assert "stored-key-test-value" not in str(refused.value)
+
+        # One stored before this check does not block saving another section.
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization, version=1, is_active=True, routing=with_key
+        )
+        config, _ = write_config_version(
+            organization, {"cache": {"enabled": True, "default_ttl": 60}}
+        )
+        assert config.version == 2
+        assert "stored-key-test-value" not in repr(_pushed_payloads(gateway))
 
     def test_estimate_below_the_floor_is_pushed_at_the_floor(self, organization):
         config = AgentccOrgConfig.no_workspace_objects.create(
@@ -499,6 +589,19 @@ class TestCommand:
 
         assert "Dry run, nothing sent" in out
         assert f"Would send: POST {provisioning.LIVE_BASE_URL}/keys" in out
+        assert _active(organization) == []
+        gateway.set_org_config.assert_not_called()
+        no_network.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "limit", ["abc", "-1", "1.001", "NaN", "Infinity", "1e30", "10000000000"]
+    )
+    def test_an_unusable_limit_is_refused_before_anything_runs(
+        self, organization, managed_config, gateway, no_network, limit
+    ):
+        with pytest.raises(CommandError, match="must be a USD amount"):
+            _call(str(organization.id), "--provision", f"--limit-usd={limit}")
+
         assert _active(organization) == []
         gateway.set_org_config.assert_not_called()
         no_network.assert_not_called()

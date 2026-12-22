@@ -2030,8 +2030,10 @@ def _build_payload(org_id, config, *, refuse_collisions=False, with_upstream_key
         "providers": _assemble_providers(org_id),
         "guardrails": guardrails,
         # config.routing stays as saved; active policies apply only here.
-        "routing": apply_routing_policies(
-            config.routing, _load_routing_policies(org_id)
+        "routing": _pushed_rollout_managed_models(
+            org_id,
+            apply_routing_policies(config.routing, _load_routing_policies(org_id)),
+            floor_estimate=with_upstream_keys,
         ),
         "cache": normalize_cache_config(config.cache),
         "rate_limiting": config.rate_limiting,
@@ -3042,6 +3044,46 @@ def _floored_estimate(managed_models):
     return floored if floored is not None else managed_models
 
 
+def _pushed_rollout_managed_models(org_id, routing, *, floor_estimate):
+    """``routing`` as pushed, with its rollout candidate's managed_models
+    overlay cleaned as the org's own section is.
+
+    An upstream key stored in the overlay is never sent: the gateway would use
+    it for the candidate instead of the org's vault key. ``floor_estimate``
+    (a push, never a save-time validation, which refuses the value) raises a
+    stored estimate to the contract's floor. New dicts on the changed path
+    only, so the stored routing is never changed.
+    """
+    if not isinstance(routing, dict):
+        return routing
+    pushed = routing
+    for rollout_key in _section_present(routing, _ROLLOUT_INPUTS):
+        rollout = routing[rollout_key]
+        for managed_key in _section_present(rollout, _ROLLOUT_MANAGED_INPUTS):
+            overlay = rollout[managed_key]
+            if not isinstance(overlay, dict):
+                continue
+            stored_keys = _section_present(overlay, _UPSTREAM_KEYS_INPUTS)
+            cleaned = overlay
+            if stored_keys:
+                cleaned = {k: v for k, v in overlay.items() if k not in stored_keys}
+                logger.warning(
+                    "managed_upstream_keys_in_config_ignored",
+                    org_id=str(org_id),
+                    fields=[
+                        f"routing.{rollout_key}.{managed_key}.{k}" for k in stored_keys
+                    ],
+                )
+            if floor_estimate:
+                cleaned = _floored_estimate(cleaned)
+            if cleaned is not overlay:
+                pushed = {
+                    **pushed,
+                    rollout_key: {**pushed[rollout_key], managed_key: cleaned},
+                }
+    return pushed
+
+
 def _managed_models_payload(org_id, config, *, with_upstream_keys=True):
     """The managed_models section a push of ``config`` sends, or None.
 
@@ -3057,6 +3099,8 @@ def _managed_models_payload(org_id, config, *, with_upstream_keys=True):
     save is refused and names the field.
     """
     stored = getattr(config, "managed_models", None)
+    if stored is None:
+        stored = {}
     if not isinstance(stored, dict):
         return None
     stored_keys = _section_present(stored, _UPSTREAM_KEYS_INPUTS)
@@ -3065,13 +3109,11 @@ def _managed_models_payload(org_id, config, *, with_upstream_keys=True):
         logger.warning(
             "managed_upstream_keys_in_config_ignored",
             org_id=str(org_id),
-            fields=stored_keys,
+            fields=[f"managed_models.{key}" for key in stored_keys],
         )
     section = _floored_estimate(section)
-    if not section:
-        return None
     if not with_upstream_keys:
-        return section
+        return section or None
     try:
         GatewayManagedModelsConfig.model_validate(section)
     except ValidationError as e:
@@ -3083,11 +3125,13 @@ def _managed_models_payload(org_id, config, *, with_upstream_keys=True):
             ),
         )
         return None
+    # The section can be empty here and still need keys: a rollout candidate
+    # that opts in reads the org's own upstream keys.
     if not _managed_models_enabled(config):
-        return section
+        return section or None
     upstream_keys = _assemble_managed_upstream_keys(org_id)
     if not upstream_keys:
-        return section
+        return section or None
     # A new dict: the keys must never reach the model instance that is saved.
     return {**section, "upstream_keys": upstream_keys}
 
