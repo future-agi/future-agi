@@ -618,11 +618,7 @@ _PROVIDER_CALL_ID_ATTR_KEYS = (
     "twilio.call_sid",
     "elevenlabs.conversation_id",
     "provider_call_id",
-    "call_id",
-    "conversation.id",
-    "conversation_id",
 )
-_RAW_LOG_CALL_ID_KEYS = ("id", "call_id", "c_id", "conversation_id", "sid")
 
 
 def _parse_json_mapping(raw: Any) -> dict[str, Any]:
@@ -642,11 +638,6 @@ def _provider_call_ids_from_attrs(attrs: Mapping[str, Any]) -> list[str]:
     ids: list[str] = []
     for key in _PROVIDER_CALL_ID_ATTR_KEYS:
         val = attrs.get(key)
-        if isinstance(val, str) and val.strip():
-            ids.append(val.strip())
-    raw_log = _parse_json_mapping(attrs.get("raw_log"))
-    for key in _RAW_LOG_CALL_ID_KEYS:
-        val = raw_log.get(key)
         if isinstance(val, str) and val.strip():
             ids.append(val.strip())
     return list(dict.fromkeys(ids))

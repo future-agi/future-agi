@@ -355,46 +355,6 @@ def is_call_simulated(
     return False
 
 
-def call_simulated_map(
-    evidence_import: EvidenceImport,
-    cases: Iterable[EvidenceImportCase],
-    evidence: Mapping[str, SourceEvidence | None] | None = None,
-) -> dict[str, bool]:
-    """Return ``{source_id: simulated}`` for each case in ``cases``."""
-    case_list = list(cases)
-    if not case_list:
-        return {}
-    if is_simulated(evidence_import):
-        return {case.source_id: True for case in case_list}
-    if evidence is not None:
-        return {
-            case.source_id: is_call_simulated(
-                evidence_import, evidence.get(case.source_id)
-            )
-            for case in case_list
-        }
-    project = getattr(evidence_import, "project", None)
-    if (
-        evidence_import.source_kind != EvidenceImport.SourceKind.CALL
-        or project is None
-    ):
-        return {case.source_id: False for case in case_list}
-    source_ids = list(dict.fromkeys(case.source_id for case in case_list))
-    try:
-        found = observe_evidence(project, "call", source_ids)
-    except Exception as exc:  # noqa: BLE001 - review stays readable on CH errors
-        logger.warning(
-            "evidence_import_call_provenance_failed",
-            import_id=str(evidence_import.id),
-            error_type=type(exc).__name__,
-        )
-        return dict.fromkeys(source_ids, False)
-    return {
-        sid: bool(ev.simulated) if (ev := found.get(sid)) is not None else False
-        for sid in source_ids
-    }
-
-
 def environment_evidence_import(
     environment: HostedHarnessJob, import_id
 ) -> EvidenceImport | None:
@@ -2492,10 +2452,15 @@ def _document_head(
         and has_simulated
         and has_production
     )
-    if all_simulated:
+    if is_simulated(evidence_import):
         provenance_line = (
             f"# These {kind}s come from a Simulator project: simulated, not "
             "production. Never write a case as something a customer did."
+        )
+    elif all_simulated:
+        provenance_line = (
+            f"# These {kind}s are simulated runs, not production. Never write "
+            "a case as something a customer did."
         )
     elif mixed_calls:
         provenance_line = (

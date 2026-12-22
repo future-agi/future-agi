@@ -169,8 +169,14 @@ class TestVoiceProviderCallProvenance:
             ),
         ):
             bundle = import_bundle(imp)
-            review = import_review(imp, epoch_blocker=None)
             doc = evidence_document(imp, [sim_case.id, prod_case.id])
+
+        # import_review stays strictly database-only with no Observe read.
+        with patch(
+            "tracer.selectors.observe_evidence.observe_evidence",
+            side_effect=AssertionError("import_review must not read Observe"),
+        ):
+            review = import_review(imp, epoch_blocker=None)
 
         # Bundle marks each call individually.
         bundle_by_id = {c.source_id: c for c in bundle.cases}
@@ -179,10 +185,7 @@ class TestVoiceProviderCallProvenance:
         assert bundle.simulated is False
         assert bundle.production is True
 
-        # Review payload exposes per-call simulated flags for badges.
-        review_by_id = {c["source_id"]: c for c in review["cases"]}
-        assert review_by_id[sim_trace_id]["simulated"] is True
-        assert review_by_id[prod_trace_id]["simulated"] is False
+        # Review stays DB-only and keeps import-level provenance.
         assert review["simulated"] is False
         assert review["production"] is True
 
@@ -244,10 +247,10 @@ class TestVoiceProviderCallProvenance:
                 side_effect=lambda _pid, spans: spans,
             ),
         ):
-            review = import_review(imp, epoch_blocker=None)
+            bundle = import_bundle(imp)
             doc = evidence_document(imp, [sim_case.id])
 
-        assert review["simulated"] is True
-        assert review["production"] is False
-        assert review["cases"][0]["simulated"] is True
-        assert "simulated, not production" in doc
+        assert bundle.simulated is True
+        assert bundle.production is False
+        assert bundle.cases[0].simulated is True
+        assert "These calls are simulated runs, not production." in doc
