@@ -53,11 +53,13 @@ def existing_user_invite_token(request):
     from accounts.invite_tokens import make_existing_user_invite_token
     from accounts.models.organization_invite import OrganizationInvite
 
-    raw_org_id = (request.query_params.get("organization_id") or "").strip()
+    raw_org_id = (request.query_params.get("target_organization_id") or "").strip()
     try:
         org_uuid = UUID(raw_org_id)
     except ValueError:
-        return Response({"error": "Valid organization_id is required"}, status=400)
+        return Response(
+            {"error": "Valid target_organization_id is required"}, status=400
+        )
 
     invite = (
         OrganizationInvite.pending_for(request.user)
