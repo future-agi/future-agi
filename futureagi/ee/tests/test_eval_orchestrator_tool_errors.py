@@ -129,6 +129,10 @@ def test_mcp_tool_exception_sends_fixed_message_to_model_and_logs_detail():
             return_value=True,
         ),
         patch(
+            "ee.falcon_ai.mcp_tools._caller_may_run_tool",
+            return_value=True,
+        ),
+        patch(
             "ee.falcon_ai.mcp_proxy.MCPConnectorProxy.execute_tool_sync",
             side_effect=RuntimeError(f"internal upstream failure: {marker}"),
         ),

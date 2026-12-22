@@ -25,7 +25,10 @@ _SNAPSHOT_SUFFIX_RE = re.compile(
     r"|-\d{8}-v\d+:\d+"
     r"|-v\d+(?::\d+)?"
     r"|@\d{3}"
-    r"|-(?:preview(?:-[a-z0-9-]+)?|exp(?:-[a-z0-9-]+)?|beta)"
+    # Preview/exp suffixes allow optional date stamps only, so modality suffixes
+    # such as -preview-tts never hijack a base chat model.
+    r"|-(?:preview|exp)(?:-(?:\d{4}-\d{2}-\d{2}|\d{2}-\d{4}|\d{2}-\d{2}|\d{4}|\d{8}))?"
+    r"|-beta"
     r"|:(?:free|beta|exacto|nitro|floor|thinking|extended)"
     r")$"
 )
@@ -417,11 +420,20 @@ def _resolve_model_info(model_name: str, models: list[Any]) -> dict | None:
     return _find_best_match(models, requested_norm=requested_norm, provider_hint=None)
 
 
+try:
+    from ee.prompts.additional_models import EE_ONLY_PRICING_MODELS
+except ImportError:
+    _EE_ONLY_PRICING_MODELS: list[dict[str, Any]] = []
+else:
+    _EE_ONLY_PRICING_MODELS = EE_ONLY_PRICING_MODELS
+
+
 # A known price does not add a model to the list available for inference.
 # Historical/retired models kept here still price saved references and logs
 # without appearing in new-choice pickers.
 _PRICING_MODELS = [
     *AVAILABLE_MODELS,
+    *_EE_ONLY_PRICING_MODELS,
     # The Fast variant is its own, dearer price, not a version of the standard.
     {
         "model_name": "azure_ai/claude-opus-5-5-fast",
@@ -471,6 +483,48 @@ _PRICING_MODELS = [
         "model_name": "vertex_ai/gemini-2.5-flash-preview-05-20",
         "providers": "vertex_ai",
         "pricing": {"input_per_1M_tokens": 0.35, "output_per_1M_tokens": 1.05},
+    },
+    # Platform-configured models priced per token without adding them to pickers.
+    {
+        "model_name": "perplexity/sonar-pro",
+        "providers": "perplexity",
+        "pricing": {"input_per_1M_tokens": 3.0, "output_per_1M_tokens": 15.0},
+    },
+    {
+        "model_name": "vertex_ai/gemini-3-pro-preview",
+        "providers": "vertex_ai",
+        "pricing": {
+            "input_per_1M_tokens": 2.0,
+            "cached_input_per_1M_tokens": 0.2,
+            "output_per_1M_tokens": 12.0,
+        },
+    },
+    {
+        "model_name": "vertex_ai/gemini-2.5-pro",
+        "providers": "vertex_ai",
+        "pricing": {
+            "input_per_1M_tokens": 1.25,
+            "cached_input_per_1M_tokens": 0.125,
+            "output_per_1M_tokens": 10.0,
+        },
+    },
+    {
+        "model_name": "vertex_ai/gemini-2.5-flash",
+        "providers": "vertex_ai",
+        "pricing": {
+            "input_per_1M_tokens": 0.3,
+            "cached_input_per_1M_tokens": 0.03,
+            "output_per_1M_tokens": 2.5,
+        },
+    },
+    {
+        "model_name": "vertex_ai/gemini-2.5-flash-lite",
+        "providers": "vertex_ai",
+        "pricing": {
+            "input_per_1M_tokens": 0.1,
+            "cached_input_per_1M_tokens": 0.01,
+            "output_per_1M_tokens": 0.4,
+        },
     },
     # Retired catalog models retained for historical pricing only (not selectable in pickers).
     {

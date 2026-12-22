@@ -55410,14 +55410,69 @@ export const ModelHubPromptTemplatesBulkDeleteBody = zod.object({
 /**
  * Create a draft version of the PromptTemplate and return its details.
  */
-export const modelHubPromptTemplatesCreateDraftBodyNameMax = 2000;
+export const modelHubPromptTemplatesCreateDraftBodyNameDefault = ``;
+export const modelHubPromptTemplatesCreateDraftBodyIsDraftDefault = true;
+export const modelHubPromptTemplatesCreateDraftBodyVariableNamesDefault = {};
+export const modelHubPromptTemplatesCreateDraftBodyDescriptionDefault = ``;
+export const modelHubPromptTemplatesCreateDraftBodyMetadataDefault = {};
 
 export const ModelHubPromptTemplatesCreateDraftBody = zod.object({
-  name: zod.string().min(1).max(modelHubPromptTemplatesCreateDraftBodyNameMax),
-  description: zod.string().optional(),
-  variable_names: zod.looseObject({}).optional(),
+  prompt_config: zod.array(
+    zod.looseObject({}).describe("Any valid JSON value."),
+  ),
+  name: zod.string().default(modelHubPromptTemplatesCreateDraftBodyNameDefault),
+  is_draft: zod
+    .boolean()
+    .default(modelHubPromptTemplatesCreateDraftBodyIsDraftDefault),
+  variable_names: zod
+    .looseObject({})
+    .default(modelHubPromptTemplatesCreateDraftBodyVariableNamesDefault),
+  description: zod
+    .string()
+    .default(modelHubPromptTemplatesCreateDraftBodyDescriptionDefault),
+  metadata: zod
+    .looseObject({})
+    .default(modelHubPromptTemplatesCreateDraftBodyMetadataDefault),
+  prompt_base_template: zod.guid().optional(),
   prompt_folder: zod.guid().optional(),
-  placeholders: zod.looseObject({}).optional(),
+});
+
+export const modelHubPromptTemplatesCreateDraftResponseResultTemplateVersionMax = 50;
+
+export const ModelHubPromptTemplatesCreateDraftResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid().optional(),
+    template_version: zod
+      .string()
+      .min(1)
+      .max(modelHubPromptTemplatesCreateDraftResponseResultTemplateVersionMax),
+    output: zod.looseObject({}).optional(),
+    prompt_config_snapshot: zod
+      .looseObject({})
+      .optional()
+      .describe(
+        "\nGet prompt_config_snapshot with backward compatibility for modelDetail.\nIf modelDetail is missing from configuration, generate it from the model name.\n",
+      ),
+    template_name: zod.string().min(1).optional(),
+    original_template: zod.guid().optional(),
+    metadata: zod.looseObject({}).optional(),
+    variable_names: zod.looseObject({}).optional(),
+    evaluation_results: zod.looseObject({}).optional(),
+    evaluation_configs: zod.looseObject({}).optional(),
+    created_at: zod.iso.datetime({ offset: true }).optional(),
+    is_default: zod.boolean().optional(),
+    commit_message: zod.string().optional(),
+    updated_at: zod.iso.datetime({ offset: true }).optional(),
+    is_draft: zod.boolean().optional(),
+    labels: zod.looseObject({}).optional(),
+    placeholders: zod.looseObject({}).optional(),
+    prompt_base_template: zod.guid().optional(),
+    created_version: zod.string().min(1),
+    name: zod.string().min(1),
+    description: zod.string(),
+    root_template: zod.guid(),
+  }),
 });
 
 /**

@@ -284,16 +284,22 @@ def _runs_as_another_agent(conversation: HostedHarnessConversation) -> bool:
     )
 
 
-def holds_conversation(conversation: HostedHarnessConversation) -> bool:
-    """A rebuild's command waits in this conversation, or its result is landing: the
-    conversation's messages are not abandoned meanwhile. A fix's message is held
-    the same way."""
+def holds_conversation(
+    conversation: HostedHarnessConversation, *, now: datetime | None = None
+) -> bool:
+    """A rebuild's command waits in this conversation, or its result or a post-build
+    check's files are landing: the conversation's messages are not abandoned meanwhile.
+    A fix's message is held the same way."""
     from simulate.services.harness_readiness import fix_driver
+    from simulate.services.hosted_harness_conversation import platform_landing_pending
 
     if conversation.job.environment_id is not None:
         return False
     return (
         landing_pending(conversation.job)
+        or platform_landing_pending(
+            job=conversation.job, conversation=conversation, now=now
+        )
         or HarnessNudge.no_workspace_objects.filter(
             job_id=conversation.job_id,
             state__in=OPEN,
@@ -304,10 +310,15 @@ def holds_conversation(conversation: HostedHarnessConversation) -> bool:
 
 
 def waiting_since(conversation: HostedHarnessConversation, message: Message):
-    """When a message started waiting: a rebuild or fix command it queued behind
-    restarts the clock."""
+    """When a message started waiting: a rebuild, fix, or post-build check command it
+    queued behind restarts the clock."""
     from simulate.services.harness_readiness import fix_driver
+    from simulate.services.hosted_harness_conversation import (
+        last_post_build_check_finished_at,
+    )
 
+    if conversation.job.environment_id is not None:
+        return message.created_at
     closed = (
         HarnessNudge.no_workspace_objects.filter(
             job_id=conversation.job_id, closed_at__isnull=False
@@ -317,7 +328,8 @@ def waiting_since(conversation: HostedHarnessConversation, message: Message):
         .first()
     )
     settled = fix_driver.last_settled_at(conversation.job_id)
-    return max(one for one in (message.created_at, closed, settled) if one)
+    checked = last_post_build_check_finished_at(conversation)
+    return max(one for one in (message.created_at, closed, settled, checked) if one)
 
 
 # --- answer and stop -------------------------------------------------------------------

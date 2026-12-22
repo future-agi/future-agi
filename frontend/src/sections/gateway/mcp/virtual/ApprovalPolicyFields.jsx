@@ -84,6 +84,9 @@ export default function ApprovalPolicyFields({
       >
         <MenuItem value="none">No tools</MenuItem>
         <MenuItem value="listed">Selected tools</MenuItem>
+        <MenuItem value="write">
+          Write and destructive tools, and every tool on an unreviewed server
+        </MenuItem>
         <MenuItem value="destructive">
           Destructive tools, and every tool on an unreviewed server
         </MenuItem>
