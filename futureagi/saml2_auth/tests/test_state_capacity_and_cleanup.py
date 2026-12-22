@@ -14,7 +14,7 @@ from django.utils import timezone
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
-from saml2_auth.models import SAMLMetadataModel, SamlLoginAttempt, SamlResponseCandidate
+from saml2_auth.models import SamlLoginAttempt, SAMLMetadataModel, SamlResponseCandidate
 from saml2_auth.services import SamlDenied, admit_attempt, store_candidate
 from saml2_auth.tasks import purge_login_state
 
