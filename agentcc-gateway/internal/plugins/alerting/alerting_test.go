@@ -85,6 +85,18 @@ func TestPlugin_ProcessRequest_NoOp(t *testing.T) {
 	}
 }
 
+// settle waits for every alert p is sending, so a test can read what its
+// channels got, and gives p a new sender for the next request.
+func settle(t *testing.T, p *Plugin) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if n := p.Close(ctx); n != 0 {
+		t.Fatalf("%d alerts are still being sent", n)
+	}
+	p.sender = alertpkg.NewSender()
+}
+
 func TestPlugin_RecordsRequestCount(t *testing.T) {
 	ch := &captureChannel{}
 	rule := alertpkg.NewRule("many-requests", "request_count", ">=", 3, time.Minute, 0, []string{"test"})
@@ -95,6 +107,7 @@ func TestPlugin_RecordsRequestCount(t *testing.T) {
 		p.ProcessResponse(context.Background(), newTestRC())
 	}
 
+	settle(t, p)
 	alerts := ch.Alerts()
 	if len(alerts) == 0 {
 		t.Fatal("should fire after 3 requests")
@@ -114,6 +127,7 @@ func TestPlugin_RecordsErrorCount(t *testing.T) {
 	rc.Errors = append(rc.Errors, errors.New("provider timeout"))
 	p.ProcessResponse(context.Background(), rc)
 
+	settle(t, p)
 	if len(ch.Alerts()) == 0 {
 		t.Fatal("should fire on error")
 	}
@@ -129,6 +143,7 @@ func TestPlugin_RecordsCost(t *testing.T) {
 	rc.Metadata["cost"] = "1.000000"
 	p.ProcessResponse(context.Background(), rc)
 
+	settle(t, p)
 	if len(ch.Alerts()) == 0 {
 		t.Fatal("should fire on high cost")
 	}
@@ -142,6 +157,7 @@ func TestPlugin_RecordsTokens(t *testing.T) {
 
 	p.ProcessResponse(context.Background(), newTestRC()) // 150 + 50 = 200 tokens
 
+	settle(t, p)
 	if len(ch.Alerts()) == 0 {
 		t.Fatal("should fire on token count")
 	}
@@ -157,6 +173,7 @@ func TestPlugin_RecordsLatency(t *testing.T) {
 	rc.StartTime = time.Now().Add(-200 * time.Millisecond) // 200ms latency
 	p.ProcessResponse(context.Background(), rc)
 
+	settle(t, p)
 	if len(ch.Alerts()) == 0 {
 		t.Fatal("should fire on high latency")
 	}
@@ -172,6 +189,7 @@ func TestPlugin_NilResponse(t *testing.T) {
 	rc.Response = nil
 	p.ProcessResponse(context.Background(), rc)
 
+	settle(t, p)
 	// Should still count request.
 	if len(ch.Alerts()) == 0 {
 		t.Fatal("should fire on request count even with nil response")
@@ -187,6 +205,7 @@ func TestPlugin_RespectsCooldown(t *testing.T) {
 	p.ProcessResponse(context.Background(), newTestRC())
 	p.ProcessResponse(context.Background(), newTestRC())
 
+	settle(t, p)
 	alerts := ch.Alerts()
 	if len(alerts) != 1 {
 		t.Fatalf("expected 1 alert (cooldown should block second), got %d", len(alerts))
