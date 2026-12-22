@@ -1414,6 +1414,26 @@
         "review": "https://github.com/future-agi/future-agi/pull/13916#discussion_r4997949791",
         "large_volume_rehearsal": true
       }
+    },
+    {
+      "path": "futureagi/tracer/queries/error_clustering.py",
+      "before_sha256": "5d7c5f805e0641450e447037da9d1a1849e5e7158f1e2bfceb471b159f939074",
+      "after_sha256": "fcaa8b06b37cbbcb783a39896fcc152e07f0151eff5170e6ba401df2caf54848",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change",
+          "clickhouse_mutation"
+        ],
+        "tables": [
+          "clickhouse:error_embeddings",
+          "clickhouse:cluster_centroids"
+        ],
+        "mitigation": "No ClickHouse statement is added, removed or edited: the pre-existing ALTER TABLE error_embeddings UPDATE deleted = 1 and INSERT INTO error_embeddings in mark_embeddings_as_clustered, and the INSERT INTO cluster_centroids upserts, are untouched. The change writes ErrorClusterTraces.trace_id directly instead of a loaded Trace and drops the Postgres analysis__trace join, so analyses of traces with no Postgres row are clustered. No stored data or ClickHouse behavior change; rollback is code-only.",
+        "reviewer": "nik13",
+        "review": "https://github.com/future-agi/future-agi/pull/14454#discussion_r5011126431",
+        "large_volume_rehearsal": true
+      }
     }
   ]
 }
