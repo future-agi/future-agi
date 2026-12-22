@@ -490,7 +490,7 @@ def _schema_accepts(tool_name: str, key: str, value: object) -> bool:
         return False
     try:
         # A dangling $ref raises Unresolvable during validation; fail closed.
-        return validator.is_valid({key: value})
+        return bool(validator.is_valid({key: value}))
     except Unresolvable:
         return False
 
