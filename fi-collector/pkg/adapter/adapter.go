@@ -2,11 +2,11 @@
 // columns of the CH 25.3 spans table: attrs_string / attrs_number /
 // attrs_bool typed Maps, plus an attributes_extra JSON overflow tier.
 //
-// This is the GO port of pg_to_ch_adapter.py:split_attributes() that powers
-// the one-shot historical backfill — same rules, same overflow-key prefix
-// list, same bool-vs-int discrimination. We keep both implementations in
-// lockstep so backfilled rows and live-ingested rows look identical to
-// downstream queries.
+// This is the GO port of futureagi/tracer/services/clickhouse/v2/adapter.py:
+// split_attributes() that powers the one-shot historical backfill — same rules,
+// same overflow-key prefix list, same bool-vs-int discrimination. We keep both
+// implementations in lockstep so backfilled rows and live-ingested rows look
+// identical to downstream queries.
 //
 // The function is intentionally allocator-light: it writes into caller-
 // provided maps and a strings.Builder for the JSON overflow. At 1B
@@ -28,7 +28,8 @@ import (
 // usually nested objects whose shape varies per row, so leaving them in
 // overflow keeps the typed Maps' cardinality bounded.
 //
-// Must match _OVERFLOW_KEY_PREFIXES in pg_to_ch_adapter.py.
+// Must match _OVERFLOW_KEY_PREFIXES in
+// futureagi/tracer/services/clickhouse/v2/adapter.py.
 var overflowKeyPrefixes = []string{
 	"llm.prompt",
 	"llm.completion",
@@ -37,6 +38,7 @@ var overflowKeyPrefixes = []string{
 	"output.value",
 	"retrieval.documents",
 	"embedding.embeddings",
+	"raw_log",
 }
 
 // Float64-safe integer range. Larger ints get demoted to overflow rather
@@ -201,7 +203,13 @@ func OverflowToJSON(overflow map[string]any) string {
 // hasOverflowPrefix walks the prefix list with explicit early-exit. Hot path
 // per attribute — keep it allocation-free.
 func hasOverflowPrefix(key string) bool {
+	if key == "raw_log" || strings.HasPrefix(key, "raw_log.") {
+		return true
+	}
 	for _, p := range overflowKeyPrefixes {
+		if p == "raw_log" {
+			continue
+		}
 		if strings.HasPrefix(key, p) {
 			return true
 		}

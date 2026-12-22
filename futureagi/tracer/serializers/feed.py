@@ -169,6 +169,9 @@ class FeedListRowSerializer(serializers.Serializer):
     cluster_id = serializers.CharField()
     source = serializers.CharField()
     modality = serializers.CharField()
+    voice_provider = serializers.CharField(
+        allow_null=True, required=False, default=None
+    )
     error = ErrorNameSerializer()
     status = serializers.CharField()
     severity = serializers.CharField()
@@ -393,6 +396,9 @@ class OverviewResponseSerializer(serializers.Serializer):
     pattern_summary = PatternSummarySerializer()
     representative_traces = RepresentativeTraceSerializer(many=True)
     representative_total = serializers.IntegerField(default=0)
+    voice_provider = serializers.CharField(
+        allow_null=True, required=False, default=None
+    )
 
 
 class OverviewApiResponseSerializer(serializers.Serializer):
