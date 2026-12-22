@@ -320141,12 +320141,6 @@
                     "type": "string",
                     "minLength": 1
                 },
-                "simulated": {
-                    "title": "Simulated",
-                    "description": "True when this case came from a simulated conversation rather than production traffic.",
-                    "type": "boolean",
-                    "default": false
-                },
                 "source_ref": {
                     "title": "Source ref",
                     "description": "What a person knows the source by: a transcript's own id or its name. Blank for Observe and dataset sources, whose source_id is their real id.",

@@ -116914,8 +116914,6 @@ export const simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseEpochDefaul
 export const simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseEpochDefaultsAgentConstraintsReplyLatencyMarginPctMin = 0;
 export const simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseEpochDefaultsAgentConstraintsReplyLatencyMarginPctMax = 1000;
 
-export const simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseCasesItemSimulatedDefault =
-  false;
 export const simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseCasesItemReproductionTrialsMin = 0;
 
 export const simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseCasesItemReproductionPassedMin = 0;
@@ -117208,14 +117206,6 @@ export const SimulateApiHarnessEnvironmentsMergeEvidenceCasesResponse =
       zod.object({
         id: zod.guid(),
         source_id: zod.string().min(1),
-        simulated: zod
-          .boolean()
-          .default(
-            simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseCasesItemSimulatedDefault,
-          )
-          .describe(
-            "True when this case came from a simulated conversation rather than production traffic.",
-          ),
         source_ref: zod
           .string()
           .describe(
@@ -117403,8 +117393,6 @@ export const simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseEpochDefau
 export const simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseEpochDefaultsAgentConstraintsReplyLatencyMarginPctMin = 0;
 export const simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseEpochDefaultsAgentConstraintsReplyLatencyMarginPctMax = 1000;
 
-export const simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseCasesItemSimulatedDefault =
-  false;
 export const simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseCasesItemReproductionTrialsMin = 0;
 
 export const simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseCasesItemReproductionPassedMin = 0;
@@ -117697,14 +117685,6 @@ export const SimulateApiHarnessEnvironmentsRejectEvidenceCasesResponse =
       zod.object({
         id: zod.guid(),
         source_id: zod.string().min(1),
-        simulated: zod
-          .boolean()
-          .default(
-            simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseCasesItemSimulatedDefault,
-          )
-          .describe(
-            "True when this case came from a simulated conversation rather than production traffic.",
-          ),
         source_ref: zod
           .string()
           .describe(
@@ -117875,8 +117855,6 @@ export const simulateApiHarnessEnvironmentsEvidenceImportReviewResponseEpochDefa
 export const simulateApiHarnessEnvironmentsEvidenceImportReviewResponseEpochDefaultsAgentConstraintsReplyLatencyMarginPctMin = 0;
 export const simulateApiHarnessEnvironmentsEvidenceImportReviewResponseEpochDefaultsAgentConstraintsReplyLatencyMarginPctMax = 1000;
 
-export const simulateApiHarnessEnvironmentsEvidenceImportReviewResponseCasesItemSimulatedDefault =
-  false;
 export const simulateApiHarnessEnvironmentsEvidenceImportReviewResponseCasesItemReproductionTrialsMin = 0;
 
 export const simulateApiHarnessEnvironmentsEvidenceImportReviewResponseCasesItemReproductionPassedMin = 0;
@@ -118169,14 +118147,6 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportReviewResponse =
       zod.object({
         id: zod.guid(),
         source_id: zod.string().min(1),
-        simulated: zod
-          .boolean()
-          .default(
-            simulateApiHarnessEnvironmentsEvidenceImportReviewResponseCasesItemSimulatedDefault,
-          )
-          .describe(
-            "True when this case came from a simulated conversation rather than production traffic.",
-          ),
         source_ref: zod
           .string()
           .describe(
@@ -118455,8 +118425,6 @@ export const simulateApiHarnessEnvironmentsRunEvidenceEpochResponseEpochDefaults
 export const simulateApiHarnessEnvironmentsRunEvidenceEpochResponseEpochDefaultsAgentConstraintsReplyLatencyMarginPctMin = 0;
 export const simulateApiHarnessEnvironmentsRunEvidenceEpochResponseEpochDefaultsAgentConstraintsReplyLatencyMarginPctMax = 1000;
 
-export const simulateApiHarnessEnvironmentsRunEvidenceEpochResponseCasesItemSimulatedDefault =
-  false;
 export const simulateApiHarnessEnvironmentsRunEvidenceEpochResponseCasesItemReproductionTrialsMin = 0;
 
 export const simulateApiHarnessEnvironmentsRunEvidenceEpochResponseCasesItemReproductionPassedMin = 0;
@@ -118749,14 +118717,6 @@ export const SimulateApiHarnessEnvironmentsRunEvidenceEpochResponse =
       zod.object({
         id: zod.guid(),
         source_id: zod.string().min(1),
-        simulated: zod
-          .boolean()
-          .default(
-            simulateApiHarnessEnvironmentsRunEvidenceEpochResponseCasesItemSimulatedDefault,
-          )
-          .describe(
-            "True when this case came from a simulated conversation rather than production traffic.",
-          ),
         source_ref: zod
           .string()
           .describe(
@@ -118938,8 +118898,6 @@ export const simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseEpochDef
 export const simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseEpochDefaultsAgentConstraintsReplyLatencyMarginPctMin = 0;
 export const simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseEpochDefaultsAgentConstraintsReplyLatencyMarginPctMax = 1000;
 
-export const simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseCasesItemSimulatedDefault =
-  false;
 export const simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseCasesItemReproductionTrialsMin = 0;
 
 export const simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseCasesItemReproductionPassedMin = 0;
@@ -119232,14 +119190,6 @@ export const SimulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse =
       zod.object({
         id: zod.guid(),
         source_id: zod.string().min(1),
-        simulated: zod
-          .boolean()
-          .default(
-            simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseCasesItemSimulatedDefault,
-          )
-          .describe(
-            "True when this case came from a simulated conversation rather than production traffic.",
-          ),
         source_ref: zod
           .string()
           .describe(

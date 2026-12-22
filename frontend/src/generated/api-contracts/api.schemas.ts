@@ -55249,8 +55249,6 @@ export interface EvidenceReviewCaseApi {
   id: string;
   /** @minLength 1 */
   source_id: string;
-  /** True when this case came from a simulated conversation rather than production traffic. */
-  simulated?: boolean;
   /** What a person knows the source by: a transcript's own id or its name. Blank for Observe and dataset sources, whose source_id is their real id. */
   source_ref: string;
   source_unit?: string;
