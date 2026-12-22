@@ -897,7 +897,8 @@ describe("Viewer personal-key lifecycle", () => {
       screen.getByRole("button", { name: "View details for support-bot" }),
     );
     expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Rotate key" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Rotate key" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Rotate secret" })).toBeNull();
     expect(screen.getByRole("button", { name: "Revoke" })).toBeDisabled();
     expect(state.revoke).not.toHaveBeenCalled();
   });
