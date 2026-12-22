@@ -181,10 +181,13 @@ export const PIPELINE_PHASES = [
 // and every step after it stays pending — a failure halts the pipeline.
 export const pipelineStatus = (done = [], running = false, currentPhase = "setup", failure = null) => {
   const doneSet = new Set(done);
+  const failedIndex = failure?.stepId
+    ? BUILD_PIPELINE.findIndex((s) => s.id === failure.stepId)
+    : -1;
   let seenPending = false;
   let halted = false;
 
-  return BUILD_PIPELINE.map((step) => {
+  return BUILD_PIPELINE.map((step, index) => {
     if (failure && failure.stepId === step.id) {
       halted = true;
       return { ...step, status: "failed", failure };
@@ -192,7 +195,9 @@ export const pipelineStatus = (done = [], running = false, currentPhase = "setup
     // Steps in the "run" phase only start once we actually kick off a run;
     // until then they stay pending regardless of milestone completion.
     const skip = step.phase === "run" && currentPhase !== "run";
-    const complete = !skip && doneSet.has(step.milestone);
+    const completedBeforeFailure =
+      failedIndex > 0 && index < failedIndex && step.phase === "setup";
+    const complete = !skip && (doneSet.has(step.milestone) || completedBeforeFailure);
     let status = complete ? "done" : "pending";
 
     if (halted) return { ...step, status: "pending" };
@@ -207,8 +212,7 @@ export const pipelineStatus = (done = [], running = false, currentPhase = "setup
   });
 };
 
-// The backend stages that make up each build milestone — the same grouping as
-// harnessShared's EVENT_STAGE_GROUPS.
+// Maps each backend build stage to its exact step id in BUILD_PIPELINE.
 const STAGE_TO_STEP_ID = {
   acquiring_source: "understand",
   understanding_agent: "understand",
@@ -233,27 +237,34 @@ const sanitizeFailureDetail = (raw) => {
   return trimmed.replace(TRAILING_BARE_ERROR_CLASS_RE, "").trim();
 };
 
-export const formatBuildFailureDetail = (rawFailure, stageLabel = "") => {
+export const formatBuildFailureDetail = (
+  rawFailure,
+  stageLabel = "",
+  { retryable = true } = {},
+) => {
   const candidates = [
     rawFailure?.person_message,
     rawFailure?.public_failure?.message,
-    rawFailure?.diagnosis?.message,
     rawFailure?.message,
   ];
   for (const candidate of candidates) {
     const cleaned = sanitizeFailureDetail(candidate);
     if (cleaned) return cleaned;
   }
+  const nextStep = retryable
+    ? "Retry the build or review your agent configuration."
+    : "Review your agent configuration.";
   const normalizedStage = String(stageLabel || "").trim();
   if (normalizedStage && normalizedStage.toLowerCase() !== "build") {
-    return `Stopped during ${normalizedStage.toLowerCase()}. Retry the build or review your agent configuration.`;
+    return `Stopped during ${normalizedStage.toLowerCase()}. ${nextStep}`;
   }
-  return "The build stopped before finishing. Retry the build or review your agent configuration.";
+  return `The build stopped before finishing. ${nextStep}`;
 };
 
 export const buildFailureHeadline = (failure, timeline = [], fallbackLabel = "") => {
   if (!failure) return "";
   if (failure.canceled) return "";
+  if (!failure.stageKnown) return fallbackLabel;
   const failedStep =
     timeline.find((s) => s.status === "failed") ||
     (failure.stepId ? BUILD_PIPELINE.find((s) => s.id === failure.stepId) : null);
@@ -263,6 +274,8 @@ export const buildFailureHeadline = (failure, timeline = [], fallbackLabel = "")
   return fallbackLabel;
 };
 
+// The backend stages that make up each build milestone — the same grouping as
+// harnessShared's EVENT_STAGE_GROUPS.
 const MILESTONE_STAGES = {
   understand: [
     "acquiring_source",
@@ -318,17 +331,36 @@ export const jobToBuildProgress = (job) => {
     const failCode = status.failure?.code;
     const captureCopy = failCode ? CAPTURE_FAILURE_COPY[failCode] : null;
     const directStepId = failStage ? STAGE_TO_STEP_ID[failStage] : null;
+    const milestoneFromStage = failStage
+      ? Object.keys(MILESTONE_STAGES).find((m) =>
+          MILESTONE_STAGES[m].includes(failStage),
+        )
+      : null;
+    const stageKnown = Boolean(directStepId || milestoneFromStage);
     const milestone =
-      Object.keys(MILESTONE_STAGES).find((m) =>
-        MILESTONE_STAGES[m].includes(failStage),
-      ) || BUILD_PIPELINE.find((s) => !done.includes(s.milestone))?.milestone;
+      milestoneFromStage ||
+      BUILD_PIPELINE.find((s) => !done.includes(s.milestone))?.milestone;
     const step =
       (directStepId && BUILD_PIPELINE.find((s) => s.id === directStepId)) ||
       BUILD_PIPELINE.find((s) => s.milestone === milestone);
-    const stageLabel = step?.label || readable(failStage || "build");
+    const stageLabel = stageKnown
+      ? step?.label || readable(failStage || "build")
+      : readable(failStage || "build");
+    const retryable =
+      typeof status.failure?.retryable === "boolean"
+        ? status.failure.retryable
+        : status.failure?.domain === "infrastructure";
+    const failureDetailInput =
+      status.failure || status.public_failure
+        ? {
+            ...(status.failure || {}),
+            public_failure: status.public_failure || status.failure?.public_failure,
+          }
+        : null;
     failure = captureCopy
       ? {
           stepId: step?.id || BUILD_PIPELINE[0].id,
+          stageKnown,
           code: failCode,
           title: captureCopy.title,
           detail: captureCopy.detail,
@@ -336,14 +368,16 @@ export const jobToBuildProgress = (job) => {
         }
       : {
           stepId: step?.id || BUILD_PIPELINE[0].id,
+          stageKnown,
           title: stageLabel,
           // A named cause, or our infrastructure, reads in plain words; never
           // surface a bare exception class name without an explanation.
-          detail: formatBuildFailureDetail(status.failure, stageLabel),
-          retryable:
-            typeof status.failure?.retryable === "boolean"
-              ? status.failure.retryable
-              : status.failure?.domain === "infrastructure",
+          detail: formatBuildFailureDetail(
+            failureDetailInput,
+            stageKnown ? stageLabel : "",
+            { retryable },
+          ),
+          retryable,
         };
   }
 
