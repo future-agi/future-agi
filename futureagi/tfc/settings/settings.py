@@ -2907,6 +2907,13 @@ SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES = os.getenv(
     "SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES", "false"
 ).strip().lower() in ("true", "1", "yes", "on")
 
+# Slice 1 has no bound-job admission path. Keep V1 off on every deployment.
+# TODO: Before enabling, on the non-production prompt-delivery staging
+# stack, verify the chosen deadline leaves headroom for Generate and Improve
+# queue-to-outcome p99 and longest successes, including retries and fallback.
+# Cross-pod publisher admission, renewal and frame p99 must be < half the TTL.
+PROMPT_JOB_DELIVERY_V1 = False
+
 # Django Channels layer. CHANNEL_LAYER_BACKEND: auto (default) | memory | redis |
 # rabbitmq. With one web process the layer lives in memory and needs no broker;
 # tfc/channel_layers.py explains how auto chooses.
