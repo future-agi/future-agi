@@ -39,7 +39,7 @@ vi.mock("src/sections/projects/UsersView/common", () => ({
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("src/components/svg-color", () => ({ default: () => null }));
 vi.mock("../CellRenderer", () => ({ ProcessingStatusCell: () => null }));
-vi.mock("../UseInEnvironmentDialog", () => ({ default: () => null }));
+vi.mock("../../UseInEnvironmentDialog", () => ({ default: () => null }));
 
 vi.mock("@mui/x-data-grid", () => {
   function DataGrid({

@@ -417,7 +417,15 @@ const ProjectWrapperView = () => {
           )}
           <ConfirmDialog
             open={canDelete && deleteModalOpen}
-            onClose={() => setDeleteModalOpen(false)}
+            onClose={() => {
+              setDeleteModalOpen(false);
+              setDeleteTarget({
+                ids: [],
+                projects: [],
+                type: null,
+                wrapperQueryKey: [],
+              });
+            }}
             title="Delete Project"
             content={
               <Box>
