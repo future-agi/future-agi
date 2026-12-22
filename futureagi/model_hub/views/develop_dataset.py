@@ -9598,6 +9598,31 @@ class EditAndRunUserEvalView(APIView):
                                 get_error_message("EVAL_NAME_EXISTS")
                             )
 
+                from model_hub.services.dataset_eval_version_selection import (
+                    selected_dataset_eval_version,
+                )
+
+                has_selection = "pinned_version_id" in request_data
+                selected_version = None
+                if has_selection:
+                    accessible_template = (
+                        _request_eval_template_queryset(request)
+                        .filter(id=eval_metric.template_id)
+                        .first()
+                    )
+                    if not accessible_template:
+                        return self._gm.not_found("Eval template not found")
+                    try:
+                        selected_version = selected_dataset_eval_version(
+                            accessible_template, request_data["pinned_version_id"]
+                        )
+                    except ValueError as exc:
+                        return self._gm.bad_request(str(exc))
+                    if save_as_template and selected_version is not None:
+                        return self._gm.bad_request(
+                            "Save a new template separately before selecting its version"
+                        )
+
                 if save_as_template:
                     template = eval_metric.template
 
@@ -9709,25 +9734,14 @@ class EditAndRunUserEvalView(APIView):
                 # in lockstep (the invariant).
                 # On save-as, any pinned_version_id in the request belongs to
                 # the source template and must not be applied to the new one.
-                explicit_version_id = request_data.get("pinned_version_id")
-                version_switched = (
-                    not save_as_template
-                    and explicit_version_id
-                    and str(explicit_version_id)
-                    != str(eval_metric.pinned_version_id or "")
-                )
-                if version_switched:
-                    from model_hub.models.evals_metric import EvalTemplateVersion as ETV
-
-                    selected_ver = ETV.objects.filter(
-                        id=explicit_version_id,
-                        eval_template=eval_metric.template,
-                    ).first()
-                    if not selected_ver:
-                        # Raise so the template copy above rolls back.
-                        raise ValueError("Selected version not found")
-                    # Use the selected version as the dedup baseline.
-                    eval_metric.pinned_version = selected_ver
+                if not save_as_template and has_selection:
+                    if selected_version is None:
+                        eval_metric.pinned_version = None
+                    elif str(selected_version.id) != str(
+                        eval_metric.pinned_version_id or ""
+                    ):
+                        # Use the selected version as the dedup baseline.
+                        eval_metric.pinned_version = selected_version
 
                 # Version creation on edit — business logic lives in the service.
                 # Runs whether or not the user switched versions: if config
@@ -10129,6 +10143,22 @@ class AddUserEvalView(CreateAPIView):
             is_composite_eval = (
                 getattr(template, "template_type", "single") == "composite"
             )
+            selected_version = None
+            if not is_composite_eval:
+                from model_hub.services.dataset_eval_version_selection import (
+                    selected_dataset_eval_version,
+                )
+
+                try:
+                    selected_version = selected_dataset_eval_version(
+                        template, request_data.get("pinned_version_id")
+                    )
+                except ValueError as exc:
+                    return self._gm.bad_request(str(exc))
+                if save_as_template and selected_version is not None:
+                    return self._gm.bad_request(
+                        "Save a new template separately before selecting its version"
+                    )
             if is_composite_eval:
                 # Validate a jury binding's mapping and version before any
                 # write (including the save-as-template copy below).
@@ -10281,6 +10311,7 @@ class AddUserEvalView(CreateAPIView):
                 workspace=getattr(request, "workspace", None),
                 dataset_id=id1,
                 template_id=template_id,
+                pinned_version=selected_version,
                 config=validated_data.get("config"),
                 status=(
                     StatusType.EXPERIMENT_EVALUATION.value
