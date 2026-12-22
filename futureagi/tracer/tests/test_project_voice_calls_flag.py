@@ -97,9 +97,7 @@ def test_retrieve_text_project_and_probe_error_fail_open_to_false(
         "SDK Text Project",
         source=ProjectSourceChoices.PROTOTYPE.value,
     )
-    with patch(
-        "tracer.views.trace._has_voice_conversation_roots", return_value=False
-    ):
+    with patch("tracer.views.trace._has_voice_conversation_roots", return_value=False):
         resp_text = auth_client.get(
             f"/tracer/project/{project.id}/",
             {"include_has_voice_calls": "true"},
