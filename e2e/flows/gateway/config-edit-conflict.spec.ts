@@ -98,7 +98,8 @@ test('GW-E2E-073: An admin who edits a deny list that was changed meanwhile is t
   expect(refused.status()).toBe(409);
   expect((await refused.json()).message).toBe(REFUSAL);
   await expect(page.getByText(REFUSAL, { exact: true })).toBeVisible({ timeout: UI_READY });
-  await expect(page.getByText(SAVED, { exact: true })).toHaveCount(0);
+  // Read once: a retried check would pass as soon as a success message had closed.
+  expect(await page.getByText(SAVED, { exact: true }).count()).toBe(0);
   await expect(list(page).getByLabel('Edit tool name')).toHaveCount(0, { timeout: UI_READY });
   await expect(chips(page)).toHaveText([kept, edited, added], { timeout: UI_READY });
   expect(await stored()).toEqual(afterAdd);

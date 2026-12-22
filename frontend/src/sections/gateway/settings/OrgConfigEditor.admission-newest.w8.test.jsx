@@ -356,9 +356,10 @@ describe("gateway save-path rules with the newer active read", () => {
     );
     await save(onClose);
     expect(post).toHaveBeenCalledTimes(2);
+    // No read of version 6 shows that budgets are still those of version 4.
     expect(post).toHaveBeenLastCalledWith(
       UPDATE_URL,
-      { budgets: { org_limit: 7 }, expected_version: 6 },
+      { budgets: { org_limit: 7 }, expected_version: 4 },
       expect.anything(),
     );
     expectNoEnforcementOffPost();

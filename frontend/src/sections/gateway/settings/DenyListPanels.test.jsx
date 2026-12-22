@@ -303,7 +303,7 @@ describe("Deny list panels", () => {
         .map((chip) => chip.textContent);
     const type = async (user, entry, text) => {
       await user.click(tools().getByRole("button", { name: `Edit ${entry}` }));
-      const field = tools().getByLabelText(/^Edit /);
+      const field = tools().getByLabelText(/^Edit tool/);
       await user.clear(field);
       await user.type(field, text);
     };
@@ -318,7 +318,7 @@ describe("Deny list panels", () => {
       renderPanels();
       await user.click(tools().getByRole("button", { name: "Edit fs_write" }));
       h.config = listed(4, ["fs_write", "send_mail"]);
-      await user.type(tools().getByLabelText(/^Edit /), "_all");
+      await user.type(tools().getByLabelText(/^Edit tool/), "_all");
       await user.click(tools().getByRole("button", { name: "Save" }));
 
       await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
@@ -375,7 +375,7 @@ describe("Deny list panels", () => {
       await type(user, "fs_write", "fs_all");
       await user.click(tools().getByRole("button", { name: "Save" }));
       await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
-      expect(tools().getByLabelText(/^Edit /)).toHaveValue("fs_all");
+      expect(tools().getByLabelText(/^Edit tool/)).toHaveValue("fs_all");
     });
   });
 
