@@ -1725,6 +1725,24 @@ describe("An empty list", () => {
     );
   });
 
+  it("does not call the week quiet when a part of a lane was not checked", async () => {
+    listed([]);
+    server.eventsReply = {
+      data: {
+        status: true,
+        result: { sources: SOURCES, events: [], unchecked: ["speech"] },
+      },
+    };
+    renderPage();
+    expect(await screen.findByTestId("why-list-partial")).toHaveTextContent(
+      /^Speech changes not checked: too much data$/,
+    );
+    expect(
+      screen.getByRole("heading", { name: "No explanations saved yet" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No changes found this week")).toBeNull();
+  });
+
   it("says nothing about the week's changes when they cannot be read", async () => {
     listed([]);
     server.eventsError = { statusCode: 503 };

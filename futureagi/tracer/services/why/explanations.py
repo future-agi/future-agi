@@ -87,6 +87,9 @@ METRIC_NAMES = {
 # nearest the onset first. Each comparison is one bounded read.
 MAX_COMPARED = 3
 COMPARED_KINDS = ("prompt", "model")
+# The one lane an events read can answer without a part of
+# (``model_lane.SPEECH_PART``).
+MODEL_LANE = "model"
 # A comparison reads from the change's own fit window to this long after the
 # onset, inside the explanation's window.
 COMPARE_AFTER = timedelta(days=7)
@@ -819,11 +822,21 @@ def collect_events(explanation_id: str) -> None:
     _keep(
         explanation,
         EVENTS,
-        lanes=found["sources"],
+        lanes=_lane_rows(found),
         events=found["events"],
         events_window={"start": since, "end": until},
         **chart,
     )
+
+
+def _lane_rows(found: dict) -> list[dict]:
+    """The lanes' states an events read found, as a snapshot keeps them: the
+    lane it read without one of its parts says which (``unchecked``)."""
+    parts = found.get("unchecked") or []
+    return [
+        {**row, "unchecked": parts} if parts and row["source"] == MODEL_LANE else row
+        for row in found["sources"]
+    ]
 
 
 def _with_recorded(found: dict, earlier: dict) -> dict:
@@ -2149,7 +2162,7 @@ def _gained_lanes(rows, saved, live) -> tuple[list[dict], list[dict], list[dict]
     """``(rows, events, added)``: each lane the snapshot read as not connected
     or unavailable that the live read connects takes the read's row and its
     changes; every other lane keeps the snapshot's."""
-    fresh = {row["source"]: row for row in live["sources"]}
+    fresh = {row["source"]: row for row in _lane_rows(live)}
     gained, kept = set(), []
     for row in rows:
         now = fresh.get(row.get("source"))

@@ -1024,6 +1024,19 @@ def test_with_no_change_in_time_the_sentence_says_what_was_not_seen():
     missing = explain.explain(change(), sources("kb"), [])
     assert states(missing)["kb"] == explain.NOT_CONNECTED
     assert missing["verdict"]["sentence"] == f"{head}1 source is not connected."
+    # A lane read without one of its parts is no lane read whole: its own
+    # word says what was not checked.
+    in_part = [
+        {**row, "unchecked": ["speech"]} if row["source"] == "model" else row
+        for row in sources()
+    ]
+    partly = explain.explain(change(), in_part, [])
+    assert partly["verdict"]["sentence"] == (
+        f"{head}1 source could only be read in part."
+    )
+    [model_row] = [r for r in partly["sources"] if r["source"] == "model"]
+    assert model_row["state"] == explain.NO_CHANGE
+    assert model_row["word"] == "No change · speech models not checked"
     # A change after the onset counts even when its comparison rules it out,
     # and many changes and lanes read as the first and counts.
     ruled_out = event("model", ONSET + DAY, "Model A/B")

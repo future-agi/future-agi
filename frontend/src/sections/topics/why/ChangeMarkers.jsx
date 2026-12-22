@@ -11,6 +11,7 @@ import {
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
+import PartialNote from "./PartialNote";
 import { ALL_CHANGES_DAYS, changeDetails } from "./whatChanged";
 import {
   LANES,
@@ -704,7 +705,7 @@ ChangeRow.propTypes = {
 // counts), or, until that is read, every change the explanation collected,
 // in a popover. A change with a row on the page opens it (`onOpenRow`).
 const AllChangesButton = React.forwardRef(function AllChangesButton(
-  { changes, right = 0, days = "", counted = true, onOpenRow },
+  { changes, right = 0, days = "", counted = true, partial = [], onOpenRow },
   ref,
 ) {
   const [anchor, setAnchor] = useState(null);
@@ -788,6 +789,7 @@ const AllChangesButton = React.forwardRef(function AllChangesButton(
               {days}
             </Typography>
           )}
+          <PartialNote parts={partial} data-testid="why-all-changes-partial" />
         </Box>
         <Box
           component="ul"
@@ -823,6 +825,8 @@ AllChangesButton.propTypes = {
   days: PropTypes.string,
   /** False while the two weeks are read: the button gives no count yet. */
   counted: PropTypes.bool,
+  /** The parts of a lane the two weeks were read without ("Speech"). */
+  partial: PropTypes.arrayOf(PropTypes.string),
   /** (eventId) opens the change's row on the page. */
   onOpenRow: PropTypes.func.isRequired,
 };
@@ -998,6 +1002,7 @@ export default function ChangeMarkers({
             right={right}
             days={days}
             counted={counted}
+            partial={listed ? recent?.partial : []}
             onOpenRow={openRow}
           />
         )}
@@ -1025,11 +1030,12 @@ ChangeMarkers.propTypes = {
     outer: PropTypes.number,
   }),
   /**
-   * The project's changes of the last two weeks, `{ events, range }`
+   * The project's changes of the last two weeks, `{ events, partial, range }`
    * (useRecentChanges), which "All changes (N)" lists; null until read.
    */
   recent: PropTypes.shape({
     events: PropTypes.array,
+    partial: PropTypes.arrayOf(PropTypes.string),
     range: PropTypes.object,
     loading: PropTypes.bool,
   }),

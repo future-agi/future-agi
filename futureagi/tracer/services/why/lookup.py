@@ -12,7 +12,7 @@ with no analytics cluster: the ref is then not clickable. Callers import this
 module lazily and make one batched call per request, never one per row.
 
 A ref (``WhyRef``) is ``{explanation_id, cause, confidence, direction,
-clickable, create, fits}``:
+clickable, create, fits, unchecked}``:
 
 - a saved explanation that covers the number: its id, its cause in a few
   words and how sure it is;
@@ -28,8 +28,9 @@ import hashlib
 import json
 import math
 import uuid
+from collections.abc import Iterable, Sequence
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
 import structlog
 from django.core.cache import cache
@@ -55,9 +56,14 @@ MAX_QUERIES = 50
 MAX_SERIES = 6
 LOOKUP_CACHE_S = 600
 SUMMARY_CACHE_S = 300
-# A summary whose events read left a part of a lane unchecked may count too
-# few changes, so it is kept only this long before the part is tried again.
+# An answer whose events read left a lane, or a part of one, unchecked may
+# hold too few changes, so it is kept only this long before the part is tried
+# again (``_kept_s``).
 UNCHECKED_CACHE_S = 60
+# When that try leaves it unchecked too, the project is taken as one that
+# always does (its voice spans are past the read's size cap), and until this
+# long after the first miss its answers are kept as long as whole ones.
+UNCHECKED_SEEN_S = 3600
 # Saved explanations a lookup reads: the newest of the last 30 days.
 SAVED_SINCE = timedelta(days=30)
 SAVED_LIMIT = 200
@@ -180,6 +186,7 @@ def _ref(
     clickable: bool = False,
     create: dict | None = None,
     fits: int = 0,
+    unchecked: Iterable[str] = (),
 ) -> dict:
     return {
         "explanation_id": explanation_id,
@@ -189,6 +196,7 @@ def _ref(
         "clickable": clickable,
         "create": create,
         "fits": fits,
+        "unchecked": list(unchecked),
     }
 
 
@@ -603,17 +611,51 @@ def _onset(points, query: dict, plan: dict) -> dict | None:
     return {"t": at, "direction": onset.get("direction"), "bucket": bucket}
 
 
-def _collect(project, start: datetime, end: datetime) -> list[dict]:
+class _Changes(NamedTuple):
+    """Change events read for an answer: the parts of a lane the read left
+    unchecked (``events.collect``), and whether every lane was read whole."""
+
+    events: list[dict]
+    unchecked: Sequence[str] = ()
+    whole: bool = True
+
+
+def _collect(project, start: datetime, end: datetime) -> _Changes:
     """The change events in a window; none when they can't be read."""
     try:
-        return list(events.collect(project, start, end).get("events") or [])
+        read = events.collect(project, start, end)
     except events.NotConnected:
-        return []
+        return _Changes([])
     except Exception as exc:
         if not is_clickhouse_api_read_unavailable_error(exc):
             raise
         logger.info("why_lookup_events_unavailable", project_id=str(project.pk))
-        return []
+        return _Changes([], whole=False)
+    unchecked = list(read.get("unchecked") or [])
+    unread = any(
+        row.get("state") == lanes.UNAVAILABLE for row in _rows(read, "sources")
+    )
+    return _Changes(
+        list(read.get("events") or []), unchecked, not unchecked and not unread
+    )
+
+
+def _kept_s(project, whole: bool, whole_s: int, now: datetime) -> int:
+    """How long an answer that rests on an events read is kept: ``whole_s``,
+    or UNCHECKED_CACHE_S when the read left something unchecked. A project
+    that leaves it unchecked again on a later read always will, so from then
+    on, until UNCHECKED_SEEN_S after the first, its answers are kept
+    ``whole_s`` too: each says what it could not check, and reading
+    everything again every minute would not change it."""
+    if whole:
+        return whole_s
+    key = f"why-unchecked:v1:{project.pk}"
+    first = cache.get(key)
+    if not isinstance(first, float):
+        cache.set(key, now.timestamp(), UNCHECKED_SEEN_S)
+        return UNCHECKED_CACHE_S
+    again = now.timestamp() - first >= UNCHECKED_CACHE_S
+    return whole_s if again else UNCHECKED_CACHE_S
 
 
 def _fit_window(onset: dict) -> tuple[datetime, datetime]:
@@ -624,10 +666,10 @@ def _fit_window(onset: dict) -> tuple[datetime, datetime]:
     )
 
 
-def _fits(project, onsets: list) -> list[list[dict]]:
+def _fits(project, onsets: list) -> list[_Changes]:
     """For each onset, the changes that fit it, with one events read per
     group of onsets within EVENTS_GROUP."""
-    out: list[list[dict]] = [[] for _ in onsets]
+    out = [_Changes([]) for _ in onsets]
     order = sorted((onset["t"], i) for i, onset in enumerate(onsets) if onset)
     groups: list[list[int]] = []
     first: datetime | None = None
@@ -643,11 +685,12 @@ def _fits(project, onsets: list) -> list[list[dict]]:
         found = _collect(project, start, end)
         for i in group:
             early, late = _fit_window(onsets[i])
-            out[i] = [
+            fit = [
                 event
-                for event in found
+                for event in found.events
                 if event.get("id") and early <= lanes.utc(event["at"]) < late
             ]
+            out[i] = found._replace(events=fit)
     return out
 
 
@@ -671,11 +714,19 @@ def _create(project, query: dict, plan: dict, topics: dict) -> dict:
     return body
 
 
-def _by_timing(
-    project, queries: list[dict], topics: dict
-) -> list[tuple[dict, list[str]]]:
-    """``(ref, ids of the changes that fit)`` per query, from the move in
-    its series and the changes around it."""
+class _Found(NamedTuple):
+    """A query's answer: its ref, the ids of the changes that fit its move,
+    and whether the changes it rests on were read whole."""
+
+    ref: dict
+    fit_ids: Sequence[str] = ()
+    whole: bool = True
+
+
+def _by_timing(project, queries: list[dict], topics: dict) -> list[_Found]:
+    """An answer per query, from the move in its series and the changes
+    around it. A move whose changes were not all read says which parts were
+    not (the ref's ``unchecked``), whether or not a change fits it."""
     plans = [_plan(query) for query in queries]
     points = _series(project, queries, plans, topics)
     onsets = [
@@ -683,21 +734,21 @@ def _by_timing(
         for found, query, plan in zip(points, queries, plans, strict=True)
     ]
     fits = _fits(project, onsets)
-    out: list[tuple[dict, list[str]]] = []
+    out: list[_Found] = []
     for query, plan, onset, fit in zip(queries, plans, onsets, fits, strict=True):
         if onset is None:
-            out.append((_ref(), []))
-        elif not fit:
-            out.append((_ref(direction=onset["direction"]), []))
-        else:
-            ref = _ref(
+            out.append(_Found(_ref()))
+            continue
+        ref = _ref(direction=onset["direction"], unchecked=fit.unchecked)
+        if fit.events:
+            ref.update(
                 confidence=explain.TIMING_ONLY,
-                direction=onset["direction"],
                 clickable=True,
                 create=_create(project, query, plan, topics),
-                fits=len(fit),
+                fits=len(fit.events),
             )
-            out.append((ref, [str(event["id"]) for event in fit]))
+        ids = [str(event["id"]) for event in fit.events]
+        out.append(_Found(ref, ids, fit.whole))
     return out
 
 
@@ -746,12 +797,10 @@ def _cache_key(project, query: dict) -> str:
     digest = hashlib.sha256(
         json.dumps(asked, sort_keys=True).encode("utf-8")
     ).hexdigest()
-    return f"why-lookup:v1:{project.pk}:{digest}"
+    return f"why-lookup:v2:{project.pk}:{digest}"
 
 
-def _answer(
-    project, queries: list[dict], now: datetime
-) -> list[tuple[dict, list[str]]]:
+def _answer(project, queries: list[dict], now: datetime) -> list[_Found]:
     """Uncached answers, in order: a saved explanation first, else a fit by
     timing (never for a saved-only query, which reads no series). A topic
     id that is not one of the project's topics is never clickable."""
@@ -759,28 +808,28 @@ def _answer(
     topics = _topics(
         project, [query["topic_id"] for query in queries if query["topic_id"]]
     )
-    answers: list[tuple[dict, list[str]] | None] = [None] * len(queries)
+    answers: list[_Found | None] = [None] * len(queries)
     timed: list[int] = []
     for index, query in enumerate(queries):
         topic_ids: set[str] = set()
         if query["topic_id"]:
             topic = topics.get(query["topic_id"])
             if topic is None or (query["lens"] and query["lens"] != topic.lens):
-                answers[index] = (_ref(), [])
+                answers[index] = _Found(_ref())
                 continue
             topic_ids = {query["topic_id"], str(topic.pk)}
         found = _from_saved(query, saved, topic_ids)
         if found is not None:
-            answers[index] = (found, [])
+            answers[index] = _Found(found)
         elif query.get("saved_only"):
-            answers[index] = (_ref(), [])
+            answers[index] = _Found(_ref())
         else:
             timed.append(index)
     if timed:
         by_timing = _by_timing(project, [queries[i] for i in timed], topics)
         for index, answer in zip(timed, by_timing, strict=True):
             answers[index] = answer
-    return [answer or (_ref(), []) for answer in answers]
+    return [answer or _Found(_ref()) for answer in answers]
 
 
 def lookup(
@@ -793,7 +842,10 @@ def lookup(
     "saved_only"}]``, times as datetimes or ISO strings; ``saved_only`` True
     answers from saved explanations alone. More than MAX_QUERIES raise
     ValueError. Never calls a model; a read out of budget, or no analytics
-    cluster, leaves a ref not clickable.
+    cluster, leaves a ref not clickable. A ref whose changes were read
+    without a part of a lane names it (``unchecked``), so "nothing fits" or
+    "2 changes fit" is not read as every change checked, and is kept for less
+    time (``_kept_s``).
     """
     queries = list(queries or [])
     if len(queries) > MAX_QUERIES:
@@ -810,8 +862,9 @@ def lookup(
             out[key] = _ref()
             continue
         asked.append((query, _cache_key(project, query)))
-    # One cache read for every number asked and one write for the answers:
-    # the Topics list asks for up to MAX_QUERIES rows at once.
+    # One cache read for every number asked and one write for the answers
+    # (one more for those not read whole): the Topics list asks for up to
+    # MAX_QUERIES rows at once.
     kept = cache.get_many([cache_key for _, cache_key in asked]) if asked else {}
     pending: list[tuple[dict, str]] = []
     for query, cache_key in asked:
@@ -823,11 +876,12 @@ def lookup(
     if not pending:
         return out
     answers = _answer(project, [query for query, _ in pending], now)
-    fresh: dict[str, dict] = {}
-    for (query, cache_key), (ref, _fit_ids) in zip(pending, answers, strict=True):
-        fresh[cache_key] = ref
-        out[query["key"]] = dict(ref)
-    cache.set_many(fresh, LOOKUP_CACHE_S)
+    fresh: dict[bool, dict[str, dict]] = {}
+    for (query, cache_key), answer in zip(pending, answers, strict=True):
+        fresh.setdefault(answer.whole, {})[cache_key] = answer.ref
+        out[query["key"]] = dict(answer.ref)
+    for whole, refs in fresh.items():
+        cache.set_many(refs, _kept_s(project, whole, LOOKUP_CACHE_S, now))
     return out
 
 
@@ -888,11 +942,10 @@ def _moved(
             }
         )
         if query is not None:
-            timed = _by_timing(project, [query], {})
-            fit_ids = timed[0][1] if timed else []
-            for event_id in fit_ids:
-                if event_id in ids:
-                    moved.setdefault(event_id, None)
+            for found in _by_timing(project, [query], {}):
+                for event_id in found.fit_ids:
+                    if event_id in ids:
+                        moved.setdefault(event_id, None)
     return moved
 
 
@@ -1067,10 +1120,12 @@ def changes_summary(
     include_events: bool = False,
     now: datetime | None = None,
 ) -> dict:
-    """``{changes, moved, new_since_last_visit, text, tooltip}`` for the
-    change events in ``[start, end)``, plus ``events`` (newest first, at most
-    MAX_EVENTS_LISTED, each with ``moved`` and ``explanation_id``) with
-    ``include_events``. Without ``seen_at`` every change is new.
+    """``{changes, moved, new_since_last_visit, text, tooltip, unchecked}``
+    for the change events in ``[start, end)``, plus ``events`` (newest first,
+    at most MAX_EVENTS_LISTED, each with ``moved`` and ``explanation_id``)
+    with ``include_events``. Without ``seen_at`` every change is new.
+    ``unchecked`` names the parts of a lane the count leaves out, and the
+    tooltip says so.
 
     ``moved`` is the count What changed this week shows beside the changes:
     the numbers that moved this week (``moved_numbers``), the cards its
@@ -1079,7 +1134,7 @@ def changes_summary(
     explanation named it, or it fits the overall move by timing.
 
     The events read is cached by the window's hours for SUMMARY_CACHE_S, or
-    for UNCHECKED_CACHE_S when it left a part of a lane unchecked;
+    for less when it left a part of a lane unchecked (``_kept_s``);
     ``seen_at`` and ``include_events`` apply after. Which listed events moved
     a number is read only with ``include_events`` (``_listed_moved``): the
     counts do not use it. A read out of budget, or no analytics cluster at
@@ -1088,17 +1143,21 @@ def changes_summary(
     if start is None or end is None:
         raise ValueError("A window needs a start and an end.")
     now = lanes.utc(now) if now is not None else datetime.now(UTC)
-    key = f"why-changes:v2:{project.pk}:{_iso(_hour_floor(start))}:{_iso(_hour_floor(end))}"
-    listed = cache.get(key)
-    if not isinstance(listed, list):
+    key = f"why-changes:v3:{project.pk}:{_iso(_hour_floor(start))}:{_iso(_hour_floor(end))}"
+    week = cache.get(key)
+    if not isinstance(week, dict):
         read = events.collect(project, start, end)
         if any(row.get("state") == lanes.UNAVAILABLE for row in _rows(read, "sources")):
             # A lane that could not be read would make the count too low: it
             # answers as a read out of budget, and nothing is cached.
             raise ReadDeadlineExceeded("A change lane could not be read.")
-        listed = _listed(read.get("events") or [], start, end)
-        whole = not read.get("unchecked")
-        cache.set(key, listed, SUMMARY_CACHE_S if whole else UNCHECKED_CACHE_S)
+        week = {
+            "events": _listed(read.get("events") or [], start, end),
+            "unchecked": list(read.get("unchecked") or []),
+        }
+        whole = not week["unchecked"]
+        cache.set(key, week, _kept_s(project, whole, SUMMARY_CACHE_S, now))
+    listed, unchecked = week["events"], week["unchecked"]
     changes = len(listed)
     # Read apart from the cached events, so a run that just finished counts.
     # The numbers that moved in the same days as the changes counted.
@@ -1112,12 +1171,16 @@ def changes_summary(
             if at is not None and at > seen:
                 fresh += 1
     text = f"{changes} change" if changes == 1 else f"{changes} changes"
+    tooltip = f"{text} detected · {moved_count} moved your numbers"
+    if unchecked:
+        tooltip += f" · {' and '.join(unchecked)} changes not checked"
     summary: dict = {
         "changes": changes,
         "moved": moved_count,
         "new_since_last_visit": fresh,
         "text": text,
-        "tooltip": f"{text} detected · {moved_count} moved your numbers",
+        "tooltip": tooltip,
+        "unchecked": unchecked,
     }
     if include_events:
         moved = _listed_moved(project, start, end, listed, now, key)

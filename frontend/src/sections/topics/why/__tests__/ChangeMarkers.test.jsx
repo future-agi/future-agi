@@ -928,6 +928,30 @@ describe("All changes from the project's two weeks", () => {
     }
   });
 
+  it("says what the two weeks' list leaves out", () => {
+    const draw = (recent) => (
+      <ThemeProvider theme={theme}>
+        <ChangeMarkers
+          result={explanation().result}
+          from={FROM}
+          to={TO}
+          recent={recent}
+        />
+      </ThemeProvider>
+    );
+    const { rerender } = render(draw({ ...RECENT, partial: ["Speech"] }));
+    fireEvent.click(screen.getByRole("button", { name: "All changes (4)" }));
+    expect(screen.getByTestId("why-all-changes-partial")).toHaveTextContent(
+      /^Speech changes not checked: too much data$/,
+    );
+    // Nothing to say when all of it was checked, or while the list is the
+    // run's own changes.
+    rerender(draw({ ...RECENT, partial: [] }));
+    expect(screen.queryByTestId("why-all-changes-partial")).toBeNull();
+    rerender(draw({ events: null, range: null, partial: ["Speech"] }));
+    expect(screen.queryByTestId("why-all-changes-partial")).toBeNull();
+  });
+
   it("opens the dot's row through the page, so it expands", () => {
     const onOpenRow = vi.fn();
     const row = document.createElement("div");

@@ -14,6 +14,7 @@ import FactorBars from "./FactorBars";
 import ForkChart from "./ForkChart";
 import MixBar from "./MixBar";
 import NumberTiles from "./NumberTiles";
+import PartialNote from "./PartialNote";
 import { RulersLegend } from "./Rescore";
 import { useRecentChanges } from "./whatChanged";
 import { rescoreModel, rescoredResult } from "./whyRescore";
@@ -261,6 +262,13 @@ export default function Hero({
             onFocusLead ? (eventId) => onFocusLead({ eventId }) : undefined
           }
           rulers={rulers}
+        />
+        {/* Under "All changes (N)", at the marker row's right end: what its
+            count leaves out. */}
+        <PartialNote
+          parts={recent.events ? recent.partial : []}
+          data-testid="why-hero-partial"
+          sx={{ textAlign: "right" }}
         />
         {rulers && <RulersLegend model={rulers} result={result} />}
         {/* A users verdict: the move split into new and same requests. */}

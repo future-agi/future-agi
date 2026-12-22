@@ -203,6 +203,9 @@ class TopicWhyRefSerializer(serializers.Serializer):
     confidence = serializers.CharField(allow_null=True)
     clickable = serializers.BooleanField()
     create = JsonObjectField(allow_null=True, required=False)  # type: ignore[assignment]  # the API field is named create, as BaseSerializer's own method
+    # Additive: the parts of a change lane left unchecked, as the why lookup
+    # names them ("speech").
+    unchecked = serializers.ListField(child=serializers.CharField(), required=False)
 
 
 class TopicOutcomesSerializer(serializers.Serializer):

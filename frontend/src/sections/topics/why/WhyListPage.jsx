@@ -44,6 +44,7 @@ import {
   useCanStartRuns,
 } from "src/sections/projects/runPermission";
 import AllChangesPopover from "./AllChangesPopover";
+import PartialNote from "./PartialNote";
 import ReleaseMarkerDrawer from "./ReleaseMarkerDrawer";
 import WhyDelta from "./WhyDelta";
 import WhySaveDialog from "./WhySaveDialog";
@@ -86,7 +87,6 @@ import {
   countLine,
   eventRoles,
   noEffectChanges,
-  partialNote,
   sparkModel,
   unnamedChanges,
   useRecentChanges,
@@ -1089,26 +1089,6 @@ function CapNote() {
   );
 }
 
-// The week's changes were read without a part of a lane whose read was too
-// big ("Speech changes not checked: too much data"), so the list may lack
-// changes there.
-function PartialNote({ parts }) {
-  const note = partialNote(parts);
-  if (!note) return null;
-  return (
-    <Typography
-      variant="s3"
-      component="p"
-      data-testid="why-list-partial"
-      sx={{ m: 0, mb: 2, color: "text.tertiary" }}
-    >
-      {note}
-    </Typography>
-  );
-}
-
-PartialNote.propTypes = { parts: PropTypes.arrayOf(PropTypes.string) };
-
 export default function WhyListPage() {
   const { observeId } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -1346,7 +1326,11 @@ export default function WhyListPage() {
   const stale = (
     <>
       {query.isError ? <StaleNote onRetry={retry} /> : null}
-      <PartialNote parts={recent.partial} />
+      <PartialNote
+        parts={recent.partial}
+        data-testid="why-list-partial"
+        sx={{ mb: 2 }}
+      />
     </>
   );
   const sizeOf = (group) => {
@@ -1356,9 +1340,12 @@ export default function WhyListPage() {
   };
   const shown = GROUP_ORDER.filter((group) => sizeOf(group) > 0);
   if (shown.length === 0) {
-    // "No changes" only when the week's changes were read and there were
-    // none.
-    const quiet = recent.events !== null && weekChanges.length === 0;
+    // "No changes" only when the week's changes were all read and there were
+    // none: not when a part of a lane was left unchecked.
+    const quiet =
+      recent.events !== null &&
+      recent.partial.length === 0 &&
+      weekChanges.length === 0;
     return frame(
       <>
         {stale}

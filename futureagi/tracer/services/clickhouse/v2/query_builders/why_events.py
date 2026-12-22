@@ -216,9 +216,11 @@ def eval_hash_query(config_ids, start, end, table=None) -> tuple[str, dict]:
     reach the merge, so the bloom index on the config, which ``FINAL`` leaves
     unused unless told to, cannot skip a row's newest version and leave an
     older one. The live and completed predicates see the winner through the
-    ARRAY JOIN, so a row whose newest version is deleted, pending, skipped or
-    errored does not count. The table must have every column of
-    ``EVAL_HASH_COLUMNS``.
+    ARRAY JOIN, so a row whose newest version is deleted in the app, pending,
+    skipped or errored does not count. A row removed outright leaves a sync
+    tombstone that names its id alone: with no config it is outside the
+    bounds, and the version before it still counts. The table must have every
+    column of ``EVAL_HASH_COLUMNS``.
     """
     if not config_ids:
         raise ValueError("an eval hash read needs at least one eval config")

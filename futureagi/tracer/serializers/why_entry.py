@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from rest_framework import serializers
 
 from tracer.services.clickhouse.v2.query_builders.why_series import SYSTEM_METRICS
+from tracer.services.why.collectors.model import SPEECH_PART
 from tracer.services.why.lanes import LANES
 from tracer.services.why.lookup import (
     CONFIDENCES,
@@ -108,6 +109,13 @@ class WhyLookupRequestSerializer(serializers.Serializer):
         return value
 
 
+class UncheckedPartsField(serializers.ListField):
+    """The parts of a lane an events read left unchecked, as the events API
+    names them."""
+
+    child = serializers.ChoiceField(choices=[SPEECH_PART])
+
+
 class WhyRefSerializer(serializers.Serializer):
     # A saved explanation that covers the move, or null.
     explanation_id = serializers.UUIDField(allow_null=True)
@@ -121,6 +129,9 @@ class WhyRefSerializer(serializers.Serializer):
     create = serializers.JSONField(allow_null=True)  # type: ignore[assignment]  # the API field is named create, as Serializer's own method
     # How many changes fit the move by timing (0 with a saved explanation).
     fits = serializers.IntegerField(min_value=0)
+    # The parts of a lane that count leaves out, as the events read names
+    # them ("speech"): their read ran out of budget.
+    unchecked = UncheckedPartsField()
 
 
 class WhyLookupResultSerializer(serializers.Serializer):
@@ -166,8 +177,10 @@ class WhyChangesSummarySerializer(serializers.Serializer):
     new_since_last_visit = serializers.IntegerField(min_value=0)
     # "4 changes"
     text = serializers.CharField()
-    # "4 changes detected · 2 moved your numbers"
+    # "4 changes detected · 2 moved your numbers", and "· speech changes not
+    # checked" when the count leaves them out.
     tooltip = serializers.CharField()
+    unchecked = UncheckedPartsField()
     events = WhyChangeEventSerializer(many=True, required=False)
 
 
