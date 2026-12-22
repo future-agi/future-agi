@@ -24,6 +24,7 @@ from agentcc.services.credential_manager import (
     secret_keys_in,
 )
 from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL
+from agentcc.services.provider_key_hint import strip_key_hint
 from integrations.services.credentials import CredentialManager
 from model_hub.utils.custom_model_credentials import (
     valid_google_service_account_endpoints,
@@ -104,7 +105,7 @@ class AgentccProviderCredentialSerializer(serializers.ModelSerializer):
         # A row saved before secrets were refused there can hold one in
         # extra_config; it is never shown.
         data["extra_config"] = mask_secret_keys(
-            data.get("extra_config"), MASKED_PLACEHOLDER
+            strip_key_hint(data.get("extra_config")), MASKED_PLACEHOLDER
         )
         return data
 
@@ -188,14 +189,12 @@ class AgentccProviderCredentialCreateSerializer(serializers.Serializer):
         return value
 
     def validate(self, attrs):
-        if _normalized_api_format(
-            attrs.get("api_format")
-        ).lower() == "cohere" and _is_cohere_compat_url(attrs.get("base_url")):
-            raise serializers.ValidationError(
-                {"api_format": COHERE_COMPAT_FORMAT_ERROR}
-            )
         # Checked as sent: the field trims each value, and an older mask can
         # end in a space or line break that the trimmed value has lost.
+        if format_reason := cohere_compatibility_format_error(
+            attrs.get("api_format"), attrs.get("base_url")
+        ):
+            raise serializers.ValidationError({"api_format": format_reason})
         reason = new_credentials_error(
             sent_credentials(self.initial_data, attrs),
             attrs["provider_name"],
@@ -813,28 +812,34 @@ _FIXED_PREFIX_LISTING_PROVIDERS = frozenset(
 )
 
 
-COHERE_COMPAT_FORMAT_ERROR = (
-    "Cohere's /compatibility/v1 endpoint uses the 'openai' API format, not 'cohere'."
+COHERE_COMPATIBILITY_FORMAT_ERROR = (
+    "Cohere's /compatibility/v1 endpoint uses the OpenAI-compatible API; "
+    "set api_format to 'openai' or use Cohere's native base URL."
 )
 
 
-def _is_cohere_compat_url(base_url):
-    """Whether ``base_url`` targets Cohere's OpenAI compatibility API path."""
-    raw = (base_url or "").strip()
-    if not raw:
+def _is_cohere_compatibility_url(base_url):
+    """Whether ``base_url`` targets Cohere's OpenAI-compatible endpoint.
+
+    Host-agnostic matching is intentional so proxies fronting Cohere's
+    ``/compatibility/v1`` path are validated the same way.
+    """
+    if not base_url:
         return False
     try:
-        path = urlsplit(raw).path.rstrip("/").lower()
+        path = (urlsplit(str(base_url).strip()).path or "").rstrip("/").lower()
     except ValueError:
         return False
     return path == "/compatibility/v1" or path.endswith("/compatibility/v1")
 
 
-def _infer_api_format(provider_name, base_url=""):
-    """Infer the gateway API format when ``api_format`` is blank."""
-    if _is_cohere_compat_url(base_url):
-        return "openai"
-    return _INFERRED_API_FORMATS.get(provider_name or "", "openai")
+def cohere_compatibility_format_error(api_format, base_url):
+    """Refuse pairing native ``cohere`` format with ``/compatibility/v1``."""
+    if _normalized_api_format(api_format) == "cohere" and _is_cohere_compatibility_url(
+        base_url
+    ):
+        return COHERE_COMPATIBILITY_FORMAT_ERROR
+    return None
 
 
 def _gateway_api_format(instance):
@@ -846,12 +851,12 @@ def _gateway_api_format(instance):
     """
     api_format = _normalized_api_format(instance.api_format)
     base_url = getattr(instance, "base_url", None) or ""
+    if _is_cohere_compatibility_url(base_url) and api_format.lower() in ("", "cohere"):
+        return "openai"
     if api_format:
-        if api_format.lower() == "cohere" and _is_cohere_compat_url(base_url):
-            return "openai"
         return api_format
     provider_name = getattr(instance, "provider_name", None) or ""
-    return _infer_api_format(provider_name, base_url)
+    return _INFERRED_API_FORMATS.get(provider_name, "openai")
 
 
 def _gateway_api_path_prefix(instance, extra_config):
@@ -1150,12 +1155,10 @@ class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
                 "base_url",
                 self.instance.base_url if self.instance is not None else "",
             )
-            if _normalized_api_format(
-                effective_format
-            ).lower() == "cohere" and _is_cohere_compat_url(effective_base_url):
-                raise serializers.ValidationError(
-                    {"api_format": COHERE_COMPAT_FORMAT_ERROR}
-                )
+            if format_reason := cohere_compatibility_format_error(
+                effective_format, effective_base_url
+            ):
+                raise serializers.ValidationError({"api_format": format_reason})
         # A masked value a read returned (this one or an older one) is not
         # saved as a key, whatever else the dict carries. Bedrock and Vertex
         # keys count as a new key, as they do in update-provider. The check is

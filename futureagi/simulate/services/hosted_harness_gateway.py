@@ -684,6 +684,69 @@ def _authoring_ttl_seconds(provider_name: str | None = None) -> int:
     return max(60, int(getattr(settings, "ALK_HOSTED_AUTHORING_TIMEOUT", 3900)))
 
 
+_NON_RETRYABLE_AUTHORING_MARKERS = (
+    "automatic run stopped: environment failed",
+    "No world was saved.",
+    "bundle_secret_material_detected",
+    "bundle_secret_file_forbidden",
+    "generated_runtime_secret_material_detected",
+)
+_AUTHORING_TIMEOUT_MARKERS = (
+    "alk_hosted_authoring_max_duration_seconds",
+    "authoring_timed_out",
+    "build_timed_out",
+)
+
+
+def _has_non_retryable_authoring_marker(output: str | None) -> bool:
+    cleaned = (output or "").replace("\x01", "")
+    return any(marker in cleaned for marker in _NON_RETRYABLE_AUTHORING_MARKERS)
+
+
+def _has_authoring_timeout_marker(output: str | None) -> bool:
+    lowered = (output or "").replace("\x01", "").lower()
+    return any(marker in lowered for marker in _AUTHORING_TIMEOUT_MARKERS)
+
+
+def _authoring_budget_exhausted(
+    *,
+    elapsed_seconds: float | None,
+    max_duration_seconds: int,
+    exit_code: int | None,
+    output: str | None,
+) -> bool:
+    """Return True when an authoring attempt exhausted its time budget."""
+    if exit_code == 124:
+        return True
+    if (
+        elapsed_seconds is not None
+        and max_duration_seconds > 0
+        and elapsed_seconds >= max_duration_seconds
+    ):
+        return True
+    return _has_authoring_timeout_marker(output)
+
+
+def _should_stop_authoring_retry(
+    exit_code: int | None,
+    output: str | None,
+    *,
+    elapsed_seconds: float | None,
+    max_duration_seconds: int,
+) -> bool:
+    """Return True when retrying authoring cannot clear the failure."""
+    return (
+        exit_code == 78
+        or _has_non_retryable_authoring_marker(output)
+        or _authoring_budget_exhausted(
+            elapsed_seconds=elapsed_seconds,
+            max_duration_seconds=max_duration_seconds,
+            exit_code=exit_code,
+            output=output,
+        )
+    )
+
+
 def _current_chat_workspace(job: HostedHarnessJob, checkpoint: bytes) -> bytes | None:
     """The environment's current files, with the chat's own state from its checkpoint.
 
@@ -4635,8 +4698,34 @@ class _BoundedWriteStream:
         return self.written
 
 
+def _fetched_ref_kind(checkout: Path, ref: str, pinned_commit: str) -> str:
+    if pinned_commit:
+        return "commit"
+    if ref == "HEAD":
+        return "branch"
+    # FETCH_HEAD describes the ref selected by this fetch, even for a short
+    # name. Ignore any additional tags fetched as not-for-merge.
+    fetch_head = checkout / ".git" / "FETCH_HEAD"
+    if not fetch_head.exists():
+        return "revision"
+    with fetch_head.open("rb") as fetched:
+        for line in fetched:
+            fields = line.split(b"\t", 2)
+            if len(fields) == 3 and not fields[1]:
+                if fields[2].startswith(b"branch '"):
+                    return "branch"
+                if fields[2].startswith(b"tag '"):
+                    return "tag"
+                break
+    return "revision"
+
+
 def _build_bounded_checkout_archive(
-    checkout: Path, *, max_bytes: int, temp_dir: str
+    checkout: Path,
+    *,
+    max_bytes: int,
+    temp_dir: str,
+    source_ref_kind: str = "",
 ) -> tuple[bytes, TreeSize]:
     """Compress a checkout directory into a spooled temp file, aborting at max_bytes."""
     spool_limit = min(8 * 1024 * 1024, max_bytes) if max_bytes > 0 else 0
@@ -4644,14 +4733,21 @@ def _build_bounded_checkout_archive(
         bounded = _BoundedWriteStream(spool, max_bytes=max_bytes)
         try:
             with tarfile.open(fileobj=cast(IO[bytes], bounded), mode="w:gz") as tar:
-                tar.add(checkout, arcname="source", recursive=True)
+                tar.add(
+                    checkout,
+                    arcname="source",
+                    recursive=True,
+                    filter=lambda entry: None if entry.name == "source/.git" else entry,
+                )
                 counts = TreeSize.from_members(tar.getmembers(), stop_at_limit=False)
         except _ArchiveSizeLimitExceeded as exc:
+            details = {"source_ref_kind": source_ref_kind} if source_ref_kind else None
             raise HostedHarnessError(
                 "source_archive_too_large",
                 "The GitHub repository exceeds the hosted source size limit."
                 " Upload only the agent's folder as an archive.",
                 status_code=413,
+                details=details,
             ) from exc
         spool.seek(0)
         return spool.read(), counts
@@ -4743,10 +4839,13 @@ def acquire_source_archive(
                 "resolved checkout does not match commit_sha",
                 status_code=409,
             )
-        shutil.rmtree(checkout / ".git", ignore_errors=True)
+        source_ref_kind = _fetched_ref_kind(checkout, ref, pinned_commit)
         max_bytes = getattr(settings, "ALK_HOSTED_SOURCE_MAX_BYTES", 256 * 1024 * 1024)
         body, counts = _build_bounded_checkout_archive(
-            checkout, max_bytes=max_bytes, temp_dir=temp
+            checkout,
+            max_bytes=max_bytes,
+            temp_dir=temp,
+            source_ref_kind=source_ref_kind,
         )
         keep_size(
             checkout_size_key(
@@ -7480,16 +7579,16 @@ class HostedHarnessGateway:
             attempts = max(
                 1, int(getattr(settings, "ALK_HOSTED_AUTHORING_ATTEMPTS", 3))
             )
+            max_duration = int(
+                getattr(settings, "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS", 3600)
+            )
             # Settings derives this from the authoring budget.
             run_timeout = int(
                 getattr(settings, "ALK_HOSTED_AUTHORING_TIMEOUT", 0)
-                or int(
-                    getattr(settings, "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS", 3600)
-                )
-                + 300
+                or max_duration + 300
             )
             detail = "authoring produced no scenarios"
-            for _ in range(attempts):
+            for attempt_idx in range(1, attempts + 1):
                 if authoring_target_secrets:
                     # The guest consumes and deletes this credential before invoking the model.
                     # If inspection itself fails, authoring retries need a fresh one-shot copy.
@@ -7517,6 +7616,7 @@ class HostedHarnessGateway:
                                 status_code=502,
                                 retryable=True,
                             )
+                attempt_started = time.monotonic()
                 run = sandbox.process.exec(
                     "rm -rf /work/authoring && "
                     "python -m fi.alk.harness.authoring_entrypoint /work/job.json "
@@ -7525,6 +7625,7 @@ class HostedHarnessGateway:
                     env=authoring_env,
                     timeout=run_timeout,
                 )
+                elapsed_seconds = time.monotonic() - attempt_started
                 check = sandbox.process.exec(
                     _SCENARIO_DIRECTORY_COUNT_COMMAND,
                     timeout=30,
@@ -7578,6 +7679,32 @@ class HostedHarnessGateway:
                     )
                 else:
                     detail = str(run.result or detail)[-1000:]
+                    # Only early session drops are cheap to retry. Stop immediately on
+                    # deterministic refusals (for example secret-sealing failures) or
+                    # when the attempt already exhausted the authoring time budget.
+                    # Markers are checked in the 1000-char tail (`detail`); a refusal
+                    # printed earlier in a very long log safely falls back to retrying.
+                    if _should_stop_authoring_retry(
+                        run.exit_code,
+                        detail,
+                        elapsed_seconds=elapsed_seconds,
+                        max_duration_seconds=max_duration,
+                    ):
+                        logger.info(
+                            "hosted authoring stopping retries job=%s attempt=%s/%s "
+                            "exit=%s elapsed=%.1fs",
+                            job.id,
+                            attempt_idx,
+                            attempts,
+                            run.exit_code,
+                            elapsed_seconds,
+                        )
+                        raise HostedHarnessError(
+                            "authoring_failed",
+                            detail,
+                            status_code=422,
+                            retryable=False,
+                        )
             else:
                 raise HostedHarnessError(
                     "authoring_failed", detail, status_code=422, retryable=False
@@ -12857,7 +12984,11 @@ class HostedHarnessGateway:
             for offset in range(events_offset, len(events), 100):
                 if should_pause(f"{events_name}@{offset}"):
                     return False
-                ingest_event_batch(attempt, events[offset : offset + 100])
+                event_slice = events[offset : offset + 100]
+                if "live_delivery" in inspect.signature(ingest_event_batch).parameters:
+                    ingest_event_batch(attempt, event_slice, live_delivery=False)
+                else:
+                    ingest_event_batch(attempt, event_slice)
                 cursor["events_offset"] = min(offset + 100, len(events))
                 mark_progress("events", offset=cursor["events_offset"])
 
@@ -14095,21 +14226,28 @@ class HostedHarnessGateway:
             # retried as an infrastructure crash even when the log explicitly said that no
             # world was saved. Preserve exit 78 for runtime validation and recognize the durable
             # authoring marker for backward-compatible snapshots.
-            authoring_failed = any(
-                marker in (guest_logs or "").replace("\x01", "")
-                for marker in (
-                    "automatic run stopped: environment failed",
-                    "No world was saved.",
-                )
+            authoring_failed = _has_non_retryable_authoring_marker(guest_logs)
+            # In reconcile_completed, attempt age covers sandbox startup, compile,
+            # certify, and run stages in addition to authoring (and exit 124 can
+            # come from a run-stage timeout wrapper), so classify an authoring time
+            # limit here only from explicit guest authoring timeout markers.
+            authoring_budget_hit = (
+                job.environment_id is None and _has_authoring_timeout_marker(guest_logs)
             )
-            authoring_invalid = exit_code == 78 or authoring_failed
+            authoring_invalid = (
+                exit_code == 78 or authoring_failed or authoring_budget_hit
+            )
             label = (
                 RUNTIME_VALIDATION_FAILED
                 if exit_code == 78
                 else (
                     AUTHORING_FAILED
                     if authoring_failed
-                    else f"guest entrypoint exited {exit_code}"
+                    else (
+                        "environment build reached the authoring time limit"
+                        if authoring_budget_hit
+                        else f"guest entrypoint exited {exit_code}"
+                    )
                 )
             )
             # Kept as a diagnostic: the tested agent runs as the same OS user and can
@@ -14125,7 +14263,7 @@ class HostedHarnessGateway:
                     "validating_environment"
                     if exit_code == 78
                     else "generating_environment"
-                    if authoring_failed
+                    if (authoring_failed or authoring_budget_hit)
                     else "running"
                 ),
                 "code": (
@@ -14133,6 +14271,8 @@ class HostedHarnessGateway:
                     if exit_code == 78
                     else "authoring_failed"
                     if authoring_failed
+                    else "build_timed_out"
+                    if authoring_budget_hit
                     else "guest_crashed"
                 ),
                 "message": f"{label}: {cause}" if cause else label,

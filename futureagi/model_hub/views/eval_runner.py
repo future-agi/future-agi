@@ -97,6 +97,7 @@ from model_hub.utils.json_path_resolver import (  # noqa: E402
     parse_json_safely,
     resolve_json_path,
 )
+from model_hub.utils.workspace_scope import request_organization
 from sdk.utils.helpers import (
     _ROUTABLE_TURING_MODELS,
     _emit_jev_usage,
@@ -287,7 +288,7 @@ def _holds_usage_limit_error(value_infos):
 
 
 def _request_organization(request):
-    return getattr(request, "organization", None) or request.user.organization
+    return request_organization(request)
 
 
 def _request_workspace_filter(request, field_name="workspace"):
@@ -312,15 +313,23 @@ def _request_workspace_filter(request, field_name="workspace"):
 
 
 def _request_dataset_queryset(request):
+    organization = _request_organization(request)
+    if organization is None:
+        return Dataset.objects.none()
     return Dataset.objects.filter(
         _request_workspace_filter(request),
-        organization=_request_organization(request),
+        organization=organization,
         deleted=False,
     )
 
 
 def _request_eval_template_queryset(request):
     organization = _request_organization(request)
+    if organization is None:
+        return EvalTemplate.no_workspace_objects.filter(
+            deleted=False,
+            owner=OwnerChoices.SYSTEM.value,
+        )
     return EvalTemplate.no_workspace_objects.filter(deleted=False).filter(
         models.Q(owner=OwnerChoices.SYSTEM.value)
         | (
@@ -5562,15 +5571,14 @@ class CustomEvalTemplateCreateView(CreateAPIView):
     )
     def post(self, request):
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             validated_data = request.validated_data
             if (
                 EvalTemplate.objects.filter(
                     name=validated_data.get("name"),
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=organization,
                     deleted=False,
                 ).exists()
                 or EvalTemplate.no_workspace_objects.filter(
@@ -5685,9 +5693,9 @@ class EvalTemplateCreateView(CreateAPIView):
     )
     def post(self, request):
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             workspace = getattr(request, "workspace", None)
             validated_data = request.validated_data
             owner = validated_data.get("owner", OwnerChoices.USER.value)

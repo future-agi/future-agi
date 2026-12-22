@@ -47,10 +47,12 @@ logger = structlog.get_logger(__name__)
 # run_evaluation lists, soft-deletes and dispatches inside the HTTP request,
 # one blocking Temporal start per span, so a version with millions of spans
 # would time out mid-run. Above the cap the re-run is refused before anything
-# is deleted; settings can override both numbers. The cap is near the one
-# fan-out size on record (769 spans, tracer/utils/eval.py), not derived from
-# a measured start latency.
-RUN_EVALUATION_MAX_SPANS = 1_000
+# is deleted; settings can override both numbers (the cap from the
+# RUN_EVALUATION_MAX_SPANS environment variable). The default keeps re-runs of
+# experiment-sized versions (thousands of spans) working, as they did before
+# the cap; it is not derived from a measured start latency. This value is the
+# fallback when settings define no cap and must match the settings default.
+RUN_EVALUATION_MAX_SPANS = 10_000
 RUN_EVALUATION_BATCH_SIZE = 500
 # Each Temporal start waits at most this long; outside an activity a start
 # otherwise has no deadline and could hold the request for ever.

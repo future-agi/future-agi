@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from agentcc.serializers.provider_credential import (
-    COHERE_COMPAT_FORMAT_ERROR,
+    COHERE_COMPATIBILITY_FORMAT_ERROR,
     AgentccProviderCredentialCreateSerializer,
     AgentccProviderCredentialUpdateSerializer,
     _gateway_api_format,
@@ -85,7 +85,7 @@ def test_create_serializer_rejects_cohere_format_with_compatibility_url(base_url
         }
     )
     assert not serializer.is_valid()
-    assert COHERE_COMPAT_FORMAT_ERROR in str(serializer.errors["api_format"])
+    assert COHERE_COMPATIBILITY_FORMAT_ERROR in str(serializer.errors["api_format"])
 
 
 def test_create_serializer_accepts_valid_cohere_combinations():
@@ -122,7 +122,7 @@ def test_update_serializer_rejects_mismatched_cohere_compat_and_allows_unrelated
         partial=True,
     )
     assert not bad_format.is_valid()
-    assert COHERE_COMPAT_FORMAT_ERROR in str(bad_format.errors["api_format"])
+    assert COHERE_COMPATIBILITY_FORMAT_ERROR in str(bad_format.errors["api_format"])
 
     native_instance = _row(
         provider_name="cohere",
@@ -135,7 +135,7 @@ def test_update_serializer_rejects_mismatched_cohere_compat_and_allows_unrelated
         partial=True,
     )
     assert not bad_url.is_valid()
-    assert COHERE_COMPAT_FORMAT_ERROR in str(bad_url.errors["api_format"])
+    assert COHERE_COMPATIBILITY_FORMAT_ERROR in str(bad_url.errors["api_format"])
 
     fixed_together = AgentccProviderCredentialUpdateSerializer(
         instance=native_instance,

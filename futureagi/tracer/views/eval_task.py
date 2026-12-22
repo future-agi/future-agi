@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from functools import wraps
 from itertools import islice
+from typing import Any
 
 import structlog
 from django.conf import settings
@@ -36,6 +37,7 @@ from rest_framework.response import Response
 from rest_framework.utils.urls import replace_query_param
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
 from accounts.models.organization_membership import (
     OrganizationMembership,
     org_admin_q,
@@ -533,7 +535,7 @@ def _build_usage_chart(aggregate_rows, start_date, end_date, bucket_delta):
     last_bucket = _floor_usage_bucket(
         end_date - timedelta(microseconds=1), bucket_delta
     )
-    chart_data = []
+    chart_data: list[dict[str, Any]] = []
     while current_bucket <= last_bucket:
         if len(chart_data) >= _USAGE_MAX_CHART_POINTS:
             raise ValueError("Evaluation usage chart exceeds its bounded point limit")
@@ -955,7 +957,7 @@ def _bounded_usage_logs_queryset(queryset):
 def _bounded_usage_span_projection(span_ids, mapping_paths, *, project_id=None):
     """Fetch finite span identity plus only the JSON paths this page needs."""
 
-    annotations = {}
+    annotations: dict[str, Any] = {}
     input_preview, input_length = _usage_json_text_annotation(
         "span_attributes", "input"
     )
@@ -1043,7 +1045,7 @@ def _bounded_usage_span_context(logs_page, *, project_id=None):
     config_mappings = _bounded_usage_config_mappings(config_ids)
     bounded_entries_by_config = {}
     invalid_entries_by_config = {}
-    ordered_paths = []
+    ordered_paths: list[str] = []
     for config_id in sorted(config_ids):
         mapping_record = config_mappings.get(config_id, {})
         mapping = mapping_record.get("mapping") or {}
@@ -1102,7 +1104,7 @@ def _bounded_usage_span_context(logs_page, *, project_id=None):
             )
             if resolved is not None:
                 mappings[str(variable)] = resolved
-        omitted_fields = []
+        omitted_fields: list[str] = []
         if config_record.get("oversized"):
             _append_usage_omission(omitted_fields, "input_variables.mapping_oversized")
         elif len(config_mapping) > _USAGE_MAPPING_ENTRY_LIMIT:
@@ -1139,7 +1141,7 @@ def _bounded_usage_span_context(logs_page, *, project_id=None):
 def _aggregate_usage_chart_rows(rows, bucket_delta):
     """Aggregate one finite usage page into chart buckets in memory."""
 
-    buckets = defaultdict(
+    buckets: defaultdict[datetime, dict[str, float]] = defaultdict(
         lambda: {
             "calls": 0,
             "pass_count": 0,
@@ -1279,7 +1281,7 @@ def _compute_span_aggregation(rows):
     When the same ``(span, eval_config)`` has multiple rows (re-runs),
     the latest by ``created_at`` wins via the ORDER BY + first-seen set.
     """
-    result = defaultdict(dict)
+    result: defaultdict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
     seen = set()
     for row in rows:
         if row.get("status") != EvalEntryStatus.COMPLETED or row.get("error") is True:
@@ -1650,7 +1652,7 @@ def _eval_task_progress_by_id(tasks):
     if not historical_ids:
         return {}
 
-    counts_by_task = defaultdict(Counter)
+    counts_by_task: defaultdict[str, Counter[str]] = defaultdict(Counter)
     rows = (
         EvalLogger.objects.filter(eval_task_id__in=historical_ids)
         .values("eval_task_id", "status")
@@ -2325,10 +2327,44 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 {"evals": "Evaluators must belong to the task project."}
             )
 
+    def _record_sampling_audit(self, eval_task, before_rate, before_policy):
+        if (
+            before_rate == eval_task.sampling_rate
+            and before_policy == eval_task.sampling_policy
+        ):
+            return
+        project = getattr(eval_task, "project", None)
+        org_id = getattr(project, "organization_id", None)
+        if not org_id:
+            return
+        user = getattr(self.request, "user", None)
+        actor = user if getattr(user, "is_authenticated", False) else None
+        AuditLog.objects.create(
+            organization_id=org_id,
+            actor=actor,
+            action=AuditAction.EVAL_TASK_SAMPLING_UPDATED,
+            scope=AuditScope.WORKSPACE,
+            target_id=eval_task.id,
+            metadata={
+                "task_id": str(eval_task.id),
+                "task_name": eval_task.name,
+                "project_id": (
+                    str(eval_task.project_id) if eval_task.project_id else None
+                ),
+                "old_sampling_rate": before_rate,
+                "new_sampling_rate": eval_task.sampling_rate,
+                "old_sampling_policy": before_policy,
+                "new_sampling_policy": eval_task.sampling_policy,
+            },
+        )
+
     def perform_update(self, serializer):
         # Runs under the task row lock taken by _locked_detail_edit.
         self._require_evals_in_task_project(serializer)
+        before_rate = serializer.instance.sampling_rate
+        before_policy = serializer.instance.sampling_policy
         super().perform_update(serializer)
+        self._record_sampling_audit(serializer.instance, before_rate, before_policy)
         # The detail edit answers with the evaluators the detail read shows:
         # those visible in the caller's workspace. An edit that does not send
         # evaluators keeps every stored link, including links to evaluators of
@@ -3769,7 +3805,10 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                     # Keep the legacy action/row-limit errors ahead of model
                     # validation on percentage-only tasks, as before.
                     task_serializer.is_valid(raise_exception=True)
+                before_rate = eval_task.sampling_rate
+                before_policy = eval_task.sampling_policy
                 eval_task = task_serializer.save()
+                self._record_sampling_audit(eval_task, before_rate, before_policy)
                 if requested_evals is not None:
                     if preserved_hidden_evals and eval_task.sampling_policy:
                         # A sampling task may link only its own project's
