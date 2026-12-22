@@ -1866,16 +1866,21 @@ def _check_eval_completion(
         if not run_test:
             run_test = call_execution.test_execution.run_test
 
+        from simulate.services.harness_evals import filter_configs_for_recordings
+
         if eval_config_ids is not None:
-            expected_eval_configs = SimulateEvalConfig.objects.filter(
+            raw_expected = SimulateEvalConfig.objects.filter(
                 id__in=eval_config_ids, deleted=False
             )
         else:
-            expected_eval_configs = SimulateEvalConfig.objects.filter(
+            raw_expected = SimulateEvalConfig.objects.filter(
                 run_test=run_test, deleted=False
             )
+        expected_eval_configs = filter_configs_for_recordings(
+            raw_expected, getattr(run_test, "id", None)
+        )
 
-        if not expected_eval_configs.exists():
+        if not expected_eval_configs:
             with transaction.atomic():
                 locked = CallExecution.objects.select_for_update().get(
                     id=call_execution.id
@@ -2065,7 +2070,11 @@ def _run_evaluations_standalone(
                 run_test=run_test, deleted=False
             ).select_related("eval_template")
 
-        configs = list(eval_configs)
+        from simulate.services.harness_evals import filter_configs_for_recordings
+
+        configs = filter_configs_for_recordings(
+            eval_configs, getattr(run_test, "id", None)
+        )
         if not configs:
             logger.info(f"No evaluation configs found for run test {run_test.id}")
             with transaction.atomic():
@@ -2338,26 +2347,31 @@ def _run_evaluations_standalone(
             close_old_connections()
             target_configs: list[Any] | None = configs
             if target_configs is None:
+                from simulate.services.harness_evals import (
+                    filter_configs_for_recordings,
+                )
+
+                run_test_id = (
+                    run_test.id
+                    if run_test is not None
+                    else CallExecution.objects.filter(id=call_execution.id)
+                    .values_list("test_execution__run_test_id", flat=True)
+                    .first()
+                )
                 if eval_config_ids is not None:
-                    target_configs = list(
+                    target_configs = filter_configs_for_recordings(
                         SimulateEvalConfig.objects.filter(
                             id__in=eval_config_ids, deleted=False
-                        ).select_related("eval_template")
+                        ).select_related("eval_template"),
+                        run_test_id,
                     )
-                else:
-                    run_test_id = (
-                        run_test.id
-                        if run_test is not None
-                        else CallExecution.objects.filter(id=call_execution.id)
-                        .values_list("test_execution__run_test_id", flat=True)
-                        .first()
+                elif run_test_id is not None:
+                    target_configs = filter_configs_for_recordings(
+                        SimulateEvalConfig.objects.filter(
+                            run_test_id=run_test_id, deleted=False
+                        ).select_related("eval_template"),
+                        run_test_id,
                     )
-                    if run_test_id is not None:
-                        target_configs = list(
-                            SimulateEvalConfig.objects.filter(
-                                run_test_id=run_test_id, deleted=False
-                            ).select_related("eval_template")
-                        )
 
             if target_configs is not None:
                 with transaction.atomic():

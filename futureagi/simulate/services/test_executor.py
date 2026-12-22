@@ -803,6 +803,16 @@ def _persist_tool_outputs(call_execution: Any, expected_reset: Any) -> bool:
     return True
 
 
+def _strip_legacy_provider_key(call_data: dict[str, Any]) -> dict[str, Any]:
+    """Return a shallow copy with any legacy per-call metadata provider key removed."""
+    extra_metadata = call_data.get("metadata")
+    if not isinstance(extra_metadata, dict) or "user_api_key" not in extra_metadata:
+        return call_data
+    cleaned_metadata = extra_metadata.copy()
+    cleaned_metadata.pop("user_api_key", None)
+    return {**call_data, "metadata": cleaned_metadata}
+
+
 class TestExecutor:
     """DEPRECATED: Legacy test executor. Do not add new tasks here.
 
@@ -3135,6 +3145,7 @@ class TestExecutor:
                 logger.info(
                     f"Using dynamic prompt for row {call_data['row_id']}: {system_prompt[:100]}..."
                 )
+            call_data = _strip_legacy_provider_key(call_data)
             logger.info(f"Call data received: {call_data}")
 
             call_execution_phone_number = phone_number if inbound else ""

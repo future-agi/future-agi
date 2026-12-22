@@ -32,7 +32,7 @@ function ManualReference({ value, onHide, sx }) {
         id={descriptionId}
         role="alert"
         typography="s2"
-        color="error.icon"
+        color="status.danger.fg"
       >
         Couldn&apos;t copy. Select the reference below and copy it.
       </Typography>
@@ -58,8 +58,9 @@ function ManualReference({ value, onHide, sx }) {
       />
       <Button
         size="small"
+        variant="outlined"
         onClick={onHide}
-        sx={{ justifySelf: "start", px: 0 }}
+        sx={{ justifySelf: "start" }}
       >
         Hide reference
       </Button>

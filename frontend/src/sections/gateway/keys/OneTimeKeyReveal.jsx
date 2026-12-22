@@ -9,6 +9,7 @@ import DialogTitle from "@mui/material/DialogTitle";
 import IconButton from "@mui/material/IconButton";
 import Link from "@mui/material/Link";
 import MenuItem from "@mui/material/MenuItem";
+import Skeleton from "@mui/material/Skeleton";
 import Stack from "@mui/material/Stack";
 import Tab from "@mui/material/Tab";
 import TextField from "@mui/material/TextField";
@@ -284,7 +285,14 @@ function FirstRequest({ reveal, gatewayId, baseUrl, onNavigate, keyVisible }) {
   const code = codeWith(exportCommand);
 
   if (query.isLoading) {
-    return <Typography typography="s2">Loading configured models…</Typography>;
+    return (
+      <Skeleton
+        variant="rounded"
+        height={120}
+        role="status"
+        aria-label="Loading configured models…"
+      />
+    );
   }
   if (failed) {
     return (
@@ -317,6 +325,7 @@ function FirstRequest({ reveal, gatewayId, baseUrl, onNavigate, keyVisible }) {
               : "Your organization has no own-provider models ready yet. Add and apply a provider, or discover models before sending a request."}
         </Typography>
         <Link
+          color="text.link"
           component={RouterLink}
           href={paths.dashboard.gateway.models}
           onClick={onNavigate}
@@ -572,8 +581,7 @@ export default function OneTimeKeyReveal({
             ) : (
               <Typography typography="s2" color="text.secondary">
                 A copy-ready request needs a confirmed gateway URL and an
-                allowed model. Open request setup for endpoint and SDK
-                instructions.
+                allowed model; see request setup.
               </Typography>
             )}
             <Typography typography="s2" color="text.secondary">
@@ -582,6 +590,7 @@ export default function OneTimeKeyReveal({
             </Typography>
             <Stack direction="row" spacing={2} useFlexGap flexWrap="wrap">
               <Link
+                color="text.link"
                 component={RouterLink}
                 href={paths.dashboard.gateway.overview}
                 onClick={onNavigate}
@@ -591,6 +600,7 @@ export default function OneTimeKeyReveal({
                 Open request setup
               </Link>
               <Link
+                color="text.link"
                 component={RouterLink}
                 href={logsHref}
                 onClick={onNavigate}

@@ -17177,6 +17177,7 @@ export const apiCapabilitiesListResponseCodingAgentAttemptsEnabledDefault =
   false;
 export const apiCapabilitiesListResponseVoiceProviderImportEnabledDefault =
   false;
+
 export const apiCapabilitiesListResponseLicenseFeaturesCountMin = 0;
 
 export const ApiCapabilitiesListResponse = zod.object({
@@ -17240,6 +17241,39 @@ export const ApiCapabilitiesListResponse = zod.object({
   voice_provider_import_enabled: zod
     .boolean()
     .default(apiCapabilitiesListResponseVoiceProviderImportEnabledDefault),
+  experiment_run_sources: zod.object({
+    workspace_id: zod.guid(),
+    sources: zod.object({
+      prompt: zod.object({
+        available: zod.boolean(),
+        reason: zod.string().min(1),
+      }),
+      agent: zod.object({
+        available: zod.boolean(),
+        reason: zod.string().min(1),
+      }),
+      http: zod.object({
+        available: zod.boolean(),
+        reason: zod.string().min(1),
+      }),
+      a2a: zod.object({
+        available: zod.boolean(),
+        reason: zod.string().min(1),
+      }),
+      mcp_tool: zod.object({
+        available: zod.boolean(),
+        reason: zod.string().min(1),
+      }),
+      traces: zod.object({
+        available: zod.boolean(),
+        reason: zod.string().min(1),
+      }),
+      voice: zod.object({
+        available: zod.boolean(),
+        reason: zod.string().min(1),
+      }),
+    }),
+  }),
   license: zod
     .object({
       issued_to: zod.string(),
@@ -29648,6 +29682,21 @@ export const ModelHubDatasetColumnsReadResponse = zod.object({
 
 export const ModelHubDatasetAnnotationSummaryListParams = zod.object({
   dataset_id: zod.string(),
+});
+
+export const ModelHubDatasetAnnotationSummaryListQueryParams = zod.object({
+  split_ids: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Comma-separated split ids. Only rows in these splits are summarized.",
+    ),
+  version: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("Saved dataset version, by id or number."),
 });
 
 export const modelHubDatasetAnnotationSummaryListResponseStatusDefault = true;
@@ -90731,6 +90780,8 @@ export const simulateApiAgentFixEngineReportBodyCandidatesItemVerdictTiersItemPa
   [];
 export const simulateApiAgentFixEngineReportBodyCandidatesItemVerdictTiersDefault =
   [];
+export const simulateApiAgentFixEngineReportBodyCandidatesItemPrTitleMax = 200;
+
 export const simulateApiAgentFixEngineReportBodyCandidatesDefault = [];
 export const simulateApiAgentFixEngineReportBodySummaryDefault = ``;
 export const simulateApiAgentFixEngineReportBodyFailureOneCodeMax = 64;
@@ -90748,6 +90799,8 @@ export const simulateApiAgentFixEngineReportBodyLostModelsMax = 50;
 export const simulateApiAgentFixEngineReportBodyStoppedAtBudgetOneTriedMin = 0;
 
 export const simulateApiAgentFixEngineReportBodyStoppedAtBudgetOneOfMin = 0;
+
+export const simulateApiAgentFixEngineReportBodyPrTitleOneMax = 200;
 
 export const SimulateApiAgentFixEngineReportBody = zod.object({
   stage: zod.string().min(1).max(simulateApiAgentFixEngineReportBodyStageMax),
@@ -90872,6 +90925,10 @@ export const SimulateApiAgentFixEngineReportBody = zod.object({
               ),
           })
           .optional(),
+        pr_title: zod
+          .string()
+          .max(simulateApiAgentFixEngineReportBodyCandidatesItemPrTitleMax)
+          .optional(),
       }),
     )
     .default(simulateApiAgentFixEngineReportBodyCandidatesDefault),
@@ -90944,6 +91001,12 @@ export const SimulateApiAgentFixEngineReportBody = zod.object({
     ])
     .optional(),
   checkpoint: zod.union([zod.looseObject({}), zod.null()]).optional(),
+  pr_title: zod
+    .union([
+      zod.string().max(simulateApiAgentFixEngineReportBodyPrTitleOneMax),
+      zod.null(),
+    ])
+    .optional(),
 });
 
 export const SimulateApiAgentFixEngineReportResponse = zod.object({

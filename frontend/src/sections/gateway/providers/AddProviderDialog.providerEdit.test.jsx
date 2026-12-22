@@ -5,7 +5,9 @@ import { fireEvent, render, screen, userEvent } from "src/utils/test-utils";
 import AddProviderDialog from "./AddProviderDialog";
 import { PROVIDER_PRESETS } from "./byok-presets";
 
-vi.mock("./providerDiscovery", () => ({ PROVIDER_MODEL_DISCOVERY_ENABLED: false }));
+vi.mock("./providerDiscovery", () => ({
+  PROVIDER_MODEL_DISCOVERY_ENABLED: false,
+}));
 const { updateMutate, updatePending, savedModels } = vi.hoisted(() => ({
   updateMutate: vi.fn(),
   updatePending: { value: false },
@@ -68,14 +70,22 @@ beforeEach(() => {
 it("R3-KEYS-ONBOARDING-04 blocks partial replacement after failed hydration and retries only the saved projection", () => {
   savedModels.fail = true;
   savedModels.value = ["saved-one", "saved-two"];
-  renderDialog({ provider: { name: "openai", config: {
-    base_url: "https://api.openai.com", models: ["saved-one", "saved-two"],
-  } } });
+  renderDialog({
+    provider: {
+      name: "openai",
+      config: {
+        base_url: "https://api.openai.com",
+        models: ["saved-one", "saved-two"],
+      },
+    },
+  });
   addModel();
   expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
   expect(updateMutate).not.toHaveBeenCalled();
-  expect(screen.getByText(/Saving is blocked to avoid replacing/)).toBeInTheDocument();
+  expect(
+    screen.getByText(/saving is blocked to avoid replacing/i),
+  ).toBeInTheDocument();
   savedModels.fail = false;
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(savedModels.calls).toEqual([
@@ -83,20 +93,32 @@ it("R3-KEYS-ONBOARDING-04 blocks partial replacement after failed hydration and 
     { providerName: "openai", savedModelsOnly: true },
   ]);
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-  expect(save("Save changes").models).toEqual(["manual-model", "saved-one", "saved-two"]);
+  expect(save("Save changes").models).toEqual([
+    "manual-model",
+    "saved-one",
+    "saved-two",
+  ]);
 });
 
 it("R3-KEYS-ONBOARDING-05 preserves saved label and pool size without echoing opaque config", () => {
-  renderDialog({ provider: { name: "openai", config: {
-    base_url: "https://api.openai.com",
-    display_name: "Production OpenAI",
-    conn_pool_size: 20,
-    extra_config: { unrelated: "do-not-echo" },
-    api_key: "synthetic-redacted-key",
-  } } });
+  renderDialog({
+    provider: {
+      name: "openai",
+      config: {
+        base_url: "https://api.openai.com",
+        display_name: "Production OpenAI",
+        conn_pool_size: 20,
+        extra_config: { unrelated: "do-not-echo" },
+        api_key: "synthetic-redacted-key",
+      },
+    },
+  });
   addModel();
   const config = save("Save changes");
-  expect(config).toMatchObject({ display_name: "Production OpenAI", conn_pool_size: 20 });
+  expect(config).toMatchObject({
+    display_name: "Production OpenAI",
+    conn_pool_size: 20,
+  });
   expect(config).not.toHaveProperty("extra_config");
   expect(config).not.toHaveProperty("api_key");
 });
@@ -117,20 +139,26 @@ describe("WALK3 provider protocol selection", () => {
     expect(config).not.toHaveProperty("api_path_prefix");
   });
 
-  it.each(["openai", "google"])("uses a complete Google endpoint tuple when switching to %s", async (format) => {
-    renderDialog();
-    await select(/^Provider/, "Google (Gemini)");
-    await select("API format", "OpenAI");
-    expect(screen.getByLabelText("API path prefix")).toHaveValue("/v1beta/openai");
-    if (format === "google") await select("API format", "Google");
-    change(/^API key/, "fixture-google-key");
-    addModel();
-    const config = save();
-    expect(config.base_url).toBe("https://generativelanguage.googleapis.com");
-    expect(config.api_format).toBe(format);
-    if (format === "openai") expect(config.api_path_prefix).toBe("/v1beta/openai");
-    else expect(config).not.toHaveProperty("api_path_prefix");
-  });
+  it.each(["openai", "google"])(
+    "uses a complete Google endpoint tuple when switching to %s",
+    async (format) => {
+      renderDialog();
+      await select(/^Provider/, "Google (Gemini)");
+      await select("API format", "OpenAI");
+      expect(screen.getByLabelText("API path prefix")).toHaveValue(
+        "/v1beta/openai",
+      );
+      if (format === "google") await select("API format", "Google");
+      change(/^API key/, "fixture-google-key");
+      addModel();
+      const config = save();
+      expect(config.base_url).toBe("https://generativelanguage.googleapis.com");
+      expect(config.api_format).toBe(format);
+      if (format === "openai")
+        expect(config.api_path_prefix).toBe("/v1beta/openai");
+      else expect(config).not.toHaveProperty("api_path_prefix");
+    },
+  );
 
   it("does not carry Anthropic's protocol into the SigV4 Bedrock adapter", async () => {
     renderDialog();
@@ -139,8 +167,8 @@ describe("WALK3 provider protocol selection", () => {
     await select(/^Provider/, "AWS Bedrock");
     expect(PROVIDER_PRESETS.bedrock.supportedFormats).toEqual(["bedrock"]);
     expect(screen.getByLabelText("API format")).toHaveTextContent("Bedrock");
-    change(/^AWS Access Key ID/, "fixture-access");
-    change(/^AWS Secret Access Key/, "fixture-secret");
+    change(/^Access key ID/, "fixture-access");
+    change(/^Secret access key/, "fixture-secret");
     addModel();
     expect(save()).toMatchObject({
       api_format: "bedrock",
@@ -174,41 +202,67 @@ describe("WALK3 provider protocol selection", () => {
 
 describe("WALK3 Bedrock edit preservation", () => {
   it("repairs a legacy Bedrock connection saved with the Anthropic adapter", () => {
-    renderDialog({ provider: {
-      name: "bedrock",
-      config: { api_format: "anthropic", base_url: "https://bedrock-runtime.eu-west-1.amazonaws.com" },
-    } });
+    renderDialog({
+      provider: {
+        name: "bedrock",
+        config: {
+          api_format: "anthropic",
+          base_url: "https://bedrock-runtime.eu-west-1.amazonaws.com",
+        },
+      },
+    });
     expect(screen.getByLabelText("API format")).toHaveTextContent("Bedrock");
     // Repairing the adapter moves the saved key, so the AWS keys are re-entered.
-    change(/^AWS Access Key ID/, "fixture-access-id");
-    change(/^AWS Secret Access Key/, "fixture-secret");
-    expect(save("Save changes")).toMatchObject({ api_format: "bedrock", aws_region: "eu-west-1" });
+    change(/^Access key ID/, "fixture-access-id");
+    change(/^Secret access key/, "fixture-secret");
+    expect(save("Save changes")).toMatchObject({
+      api_format: "bedrock",
+      aws_region: "eu-west-1",
+    });
   });
 
   it.each([
     ["eu-west-1", "https://bedrock-runtime.eu-west-1.amazonaws.com"],
     ["cn-north-1", "https://bedrock-runtime.cn-north-1.amazonaws.com.cn"],
-  ])("preserves %s after closing, reopening and changing only timeout", (region, baseUrl) => {
-    const provider = { name: "bedrock", config: { api_format: "bedrock", base_url: baseUrl } };
-    const view = renderDialog({ provider });
-    view.reopen({ open: false, provider });
-    view.reopen({ open: true, provider });
-    expect(screen.getByLabelText(/^AWS Region/)).toHaveTextContent(region);
-    change("Timeout", "45");
-    expect(save("Save changes")).toMatchObject({
-      api_format: "bedrock", base_url: baseUrl, aws_region: region, default_timeout: 45,
-    });
-  });
+  ])(
+    "preserves %s after closing, reopening and changing only timeout",
+    (region, baseUrl) => {
+      const provider = {
+        name: "bedrock",
+        config: { api_format: "bedrock", base_url: baseUrl },
+      };
+      const view = renderDialog({ provider });
+      view.reopen({ open: false, provider });
+      view.reopen({ open: true, provider });
+      expect(screen.getByLabelText(/^AWS region/)).toHaveTextContent(region);
+      change("Timeout", "45");
+      expect(save("Save changes")).toMatchObject({
+        api_format: "bedrock",
+        base_url: baseUrl,
+        aws_region: region,
+        default_timeout: 45,
+      });
+    },
+  );
 
   it("explains complete AWS key-pair replacement and omits a blank optional token", () => {
-    renderDialog({ provider: {
-      name: "bedrock",
-      config: { api_format: "bedrock", base_url: "https://bedrock-runtime.eu-west-1.amazonaws.com" },
-    } });
-    expect(screen.getByText(/leave all credential fields blank to keep/i)).toBeInTheDocument();
-    change(/^AWS Access Key ID/, "fixture-replacement-access");
-    change(/^AWS Secret Access Key/, "fixture-replacement-secret");
-    expect(screen.getByText(/blank session token removes the stored token/i)).toBeInTheDocument();
+    renderDialog({
+      provider: {
+        name: "bedrock",
+        config: {
+          api_format: "bedrock",
+          base_url: "https://bedrock-runtime.eu-west-1.amazonaws.com",
+        },
+      },
+    });
+    expect(
+      screen.getByText(/leave all credential fields blank to keep/i),
+    ).toBeInTheDocument();
+    change(/^Access key ID/, "fixture-replacement-access");
+    change(/^Secret access key/, "fixture-replacement-secret");
+    expect(
+      screen.getByText(/blank session token removes the stored token/i),
+    ).toBeInTheDocument();
     const config = save("Save changes");
     expect(config).toMatchObject({
       aws_access_key_id: "fixture-replacement-access",

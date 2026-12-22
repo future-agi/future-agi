@@ -4,15 +4,18 @@ import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Chip from "@mui/material/Chip";
 import IconButton from "@mui/material/IconButton";
 import Stack from "@mui/material/Stack";
 import Switch from "@mui/material/Switch";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { enqueueSnackbar } from "notistack";
+import ContentSkeleton from "src/components/content-skeleton";
 import CustomTooltip from "src/components/tooltip";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 
+import ConfirmDialog from "../components/ConfirmDialog";
 import EventTime from "../components/EventTime";
 import { GatewayEmptyState, GatewayGrid } from "../components/frame";
 import EmailAlertDialog from "./EmailAlertDialog";
@@ -44,7 +47,7 @@ function NameCell({ data }) {
   return (
     <Stack justifyContent="center" sx={{ height: 1, minWidth: 0 }}>
       <OverflowTooltip title={data.name}>
-        <Typography typography="s2" fontWeight="fontWeightMedium" noWrap>
+        <Typography typography="s1" fontWeight="fontWeightMedium" noWrap>
           {data.name}
         </Typography>
       </OverflowTooltip>
@@ -98,23 +101,12 @@ function RecipientsCell({ value }) {
     >
       {shown.map((email) => (
         <OverflowTooltip key={email} title={email}>
-          <Box
-            component="span"
-            sx={{
-              px: 0.75,
-              py: 0.125,
-              borderRadius: "4px",
-              border: 1,
-              borderColor: "divider",
-              typography: "s3",
-              whiteSpace: "nowrap",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              minWidth: 0,
-            }}
-          >
-            {email}
-          </Box>
+          <Chip
+            size="small"
+            variant="outlined"
+            label={email}
+            sx={{ minWidth: 0 }}
+          />
         </OverflowTooltip>
       ))}
       {hidden.length > 0 && (
@@ -200,7 +192,8 @@ function ActiveCell({ data, context }) {
 ActiveCell.propTypes = { data: PropTypes.object, context: PropTypes.object };
 
 // Send test delivers one email to the alert's recipients through its stored
-// provider now, without spending its cooldown; Edit and Delete change it.
+// provider now, without spending its cooldown; Edit and Delete change it
+// (Delete asks first).
 function RowActions({ data, context }) {
   return (
     <Stack direction="row" gap={0.5} alignItems="center" sx={{ height: 1 }}>
@@ -292,12 +285,19 @@ const COLUMNS = [
 // events to its recipients through its email provider, at most once per
 // cooldown. Add one, switch it on or off, edit it, send a test or delete it.
 export default function EmailAlertsCard() {
-  const { data: alerts = [], isLoading } = useEmailAlerts();
+  const {
+    data: alerts = [],
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useEmailAlerts();
   const { mutate: updateAlert } = useUpdateEmailAlert();
   const { mutate: deleteAlert } = useDeleteEmailAlert();
   const { mutate: testAlert, isPending: testing } = useTestEmailAlert();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingAlert, setEditingAlert] = useState(null);
+  const [deleting, setDeleting] = useState(null);
   // The list says whether a Temporal worker is there to send event emails;
   // without one, events are queued but no email goes out.
   const noWorker = alerts.some(
@@ -332,11 +332,12 @@ export default function EmailAlertsCard() {
   return (
     <>
       <SettingsPanel
-        sx={{ borderRadius: "8px", p: 2 }}
+        flat
         title="Email alerts"
         description="Emails your team gets when budgets, errors, guardrails or thresholds fire on this gateway."
         testId="gateway-email-alerts"
         actions={
+          !isError &&
           (isLoading || alerts.length > 0) && (
             <Button
               size="small"
@@ -356,17 +357,31 @@ export default function EmailAlertsCard() {
             sx={{ mb: 1.5 }}
             data-testid="gateway-email-alerts-no-worker"
           >
-            No Temporal worker is sending alert emails, so events do not send
-            emails. Send test still works. Check that Temporal and a worker for
-            the default queue are running.
+            No Temporal worker is sending alert emails, so events send none
+            (Send test still works). Start Temporal and a worker for the default
+            queue.
           </Alert>
         )}
-        {isLoading && (
-          <Typography typography="s2" color="text.secondary">
-            Loading...
-          </Typography>
+        {isLoading && <ContentSkeleton rows={3} label="Loading email alerts" />}
+        {!isLoading && isError && (
+          <Alert
+            severity="error"
+            action={
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                onClick={() => refetch?.()}
+              >
+                Try again
+              </Button>
+            }
+          >
+            {getGatewayAuthenticationErrorMessage(error) ||
+              "Couldn't load email alerts."}
+          </Alert>
         )}
-        {!isLoading && alerts.length === 0 && (
+        {!isLoading && !isError && alerts.length === 0 && (
           <GatewayEmptyState
             icon="settings"
             actionLabel="Add alert"
@@ -375,7 +390,7 @@ export default function EmailAlertsCard() {
             description="Set up email alerts to get notified about budget overages, errors, guardrail triggers, and more."
           />
         )}
-        {!isLoading && alerts.length > 0 && (
+        {!isLoading && !isError && alerts.length > 0 && (
           <GatewayGrid
             rowData={alerts}
             columnDefs={COLUMNS}
@@ -398,11 +413,24 @@ export default function EmailAlertsCard() {
                     },
                   },
                 ),
-              onDelete: (alert) => deleteAlert(alert.id),
+              onDelete: setDeleting,
             }}
           />
         )}
       </SettingsPanel>
+
+      <ConfirmDialog
+        open={Boolean(deleting)}
+        onClose={() => setDeleting(null)}
+        onConfirm={() => {
+          deleteAlert(deleting.id);
+          setDeleting(null);
+        }}
+        title="Delete email alert?"
+        message={`"${deleting?.name || ""}" stops sending emails. This can't be undone.`}
+        confirmLabel="Delete"
+        confirmColor="error"
+      />
 
       <EmailAlertDialog
         open={dialogOpen}

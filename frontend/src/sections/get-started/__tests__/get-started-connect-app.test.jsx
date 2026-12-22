@@ -20,6 +20,12 @@ vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => mockWorkspaceState,
 }));
 
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({
+    currentOrganizationRole: mockAuthState.user?.organization_role,
+  }),
+}));
+
 vi.mock("src/utils/PostHog/posthog", () => ({
   trackPostHogEvent: (...args) => mockTrackPostHog(...args),
 }));
@@ -196,6 +202,41 @@ describe("SetupObsabilityInApplication (Connect your app)", () => {
     expect(
       screen.getByText("Ask an admin for an API key."),
     ).toBeInTheDocument();
+  });
+
+  it("renders only one Create API key CTA for Owner and one ask-admin notice for Member after NewObserve loads", async () => {
+    const { unmount } = renderWithProviders(
+      <SetupObsabilityInApplication setCurrentLabel={vi.fn()} />,
+    );
+
+    expect(await screen.findByText("pip install fi")).toBeInTheDocument();
+    expect(
+      screen.getAllByRole("button", { name: "Create API key" }),
+    ).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Manage keys" })).toBeNull();
+    expect(
+      screen.queryByText(
+        "Ask an organization admin to create an API key for you.",
+      ),
+    ).toBeNull();
+
+    unmount();
+
+    mockAuthState.user = { organization_role: "Member" };
+    mockWorkspaceState.currentWorkspaceRole = "member";
+    renderWithProviders(
+      <SetupObsabilityInApplication setCurrentLabel={vi.fn()} />,
+    );
+
+    expect(await screen.findByText("pip install fi")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create API key" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Manage keys" })).toBeNull();
+    expect(screen.getAllByText("Ask an admin for an API key.")).toHaveLength(1);
+    expect(
+      screen.queryByText(
+        "Ask an organization admin to create an API key for you.",
+      ),
+    ).toBeNull();
   });
 
   it("polls first-checks every 10s and stops when tab hidden, after 10 min, or when observe completes", () => {
