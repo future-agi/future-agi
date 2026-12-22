@@ -691,11 +691,21 @@ _NON_RETRYABLE_AUTHORING_MARKERS = (
     "bundle_secret_file_forbidden",
     "generated_runtime_secret_material_detected",
 )
+_AUTHORING_TIMEOUT_MARKERS = (
+    "alk_hosted_authoring_max_duration_seconds",
+    "authoring_timed_out",
+    "build_timed_out",
+)
 
 
 def _has_non_retryable_authoring_marker(output: str | None) -> bool:
     cleaned = (output or "").replace("\x01", "")
     return any(marker in cleaned for marker in _NON_RETRYABLE_AUTHORING_MARKERS)
+
+
+def _has_authoring_timeout_marker(output: str | None) -> bool:
+    lowered = (output or "").replace("\x01", "").lower()
+    return any(marker in lowered for marker in _AUTHORING_TIMEOUT_MARKERS)
 
 
 def _authoring_budget_exhausted(
@@ -714,12 +724,7 @@ def _authoring_budget_exhausted(
         and elapsed_seconds >= max_duration_seconds
     ):
         return True
-    lowered = (output or "").lower()
-    return (
-        "alk_hosted_authoring_max_duration_seconds" in lowered
-        or "authoring_timed_out" in lowered
-        or "build_timed_out" in lowered
-    )
+    return _has_authoring_timeout_marker(output)
 
 
 def _should_stop_authoring_retry(
@@ -7641,6 +7646,8 @@ class HostedHarnessGateway:
                     # Only early session drops are cheap to retry. Stop immediately on
                     # deterministic refusals (for example secret-sealing failures) or
                     # when the attempt already exhausted the authoring time budget.
+                    # Markers are checked in the 1000-char tail (`detail`); a refusal
+                    # printed earlier in a very long log safely falls back to retrying.
                     if _should_stop_authoring_retry(
                         run.exit_code,
                         detail,
@@ -14180,24 +14187,12 @@ class HostedHarnessGateway:
             # world was saved. Preserve exit 78 for runtime validation and recognize the durable
             # authoring marker for backward-compatible snapshots.
             authoring_failed = _has_non_retryable_authoring_marker(guest_logs)
+            # In reconcile_completed, attempt age covers sandbox startup, compile,
+            # certify, and run stages in addition to authoring (and exit 124 can
+            # come from a run-stage timeout wrapper), so classify an authoring time
+            # limit here only from explicit guest authoring timeout markers.
             authoring_budget_hit = (
-                job.environment_id is None
-                and _authoring_budget_exhausted(
-                    elapsed_seconds=(
-                        (timezone.now() - attempt.created_at).total_seconds()
-                        if attempt.created_at is not None
-                        else None
-                    ),
-                    max_duration_seconds=int(
-                        getattr(
-                            settings,
-                            "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS",
-                            3600,
-                        )
-                    ),
-                    exit_code=exit_code,
-                    output=guest_logs,
-                )
+                job.environment_id is None and _has_authoring_timeout_marker(guest_logs)
             )
             authoring_invalid = (
                 exit_code == 78 or authoring_failed or authoring_budget_hit
