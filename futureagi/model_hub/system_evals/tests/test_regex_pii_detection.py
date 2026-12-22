@@ -28,6 +28,29 @@ def _load_eval(name: str):
 
 
 @pytest.fixture(params=["yaml", "python"])
+def run_pii(request):
+    """Return a (text, detect_types=None) -> (passed, reason) callable."""
+    if request.param == "python":
+        from agentic_eval.core_evals.fi_evals.function.functions import (
+            regex_pii_detection,
+        )
+
+        def _py(text, detect_types=None):
+            res = regex_pii_detection(text, detect_types=detect_types)
+            return res["result"], res["reason"]
+
+        return _py
+
+    ev = _load_eval("regex_pii_detection")
+
+    def _yaml(text, detect_types=None):
+        res = ev(None, text, None, None, detect_types=detect_types)
+        return res["score"] == 1.0, res["reason"]
+
+    return _yaml
+
+
+@pytest.fixture(params=["yaml", "python"])
 def has_pii(request):
     """Return a has_pii(text) callable for one regex_pii_detection path."""
     if request.param == "python":
@@ -74,3 +97,57 @@ def test_pii_is_detected(has_pii, text):
 )
 def test_non_pii_is_not_flagged(has_pii, text):
     assert not has_pii(text)
+
+
+@pytest.mark.parametrize("detect_types", ["SSN", "SSN,email", ["SSN"], " ssn , EMAIL "])
+def test_detect_types_are_case_insensitive(run_pii, detect_types):
+    passed, reason = run_pii("SSN is 123-45-6789", detect_types)
+    assert passed is False
+    assert "SSN" in reason
+
+
+@pytest.mark.parametrize(
+    "detect_types",
+    [
+        "bogus",
+        "ssn,bogus",
+        ["bogus"],
+        ["ssn", "bogus"],
+        ", ,",
+        [],
+        "[]",
+        123,
+    ],
+)
+def test_unsupported_detect_types_fail_closed(run_pii, detect_types):
+    passed, reason = run_pii("SSN is 123-45-6789", detect_types)
+    assert passed is False
+    assert reason.startswith("Unsupported detect_types: ")
+
+
+def test_json_scalar_detect_types_is_not_iterated_per_character(run_pii):
+    passed, reason = run_pii("SSN is 123-45-6789", '"ssn"')
+    assert passed is False
+    assert "SSN" in reason
+
+
+@pytest.mark.parametrize("detect_types", [None, "", "   "])
+def test_default_detect_types_scans_all(run_pii, detect_types):
+    passed, reason = run_pii("SSN is 123-45-6789", detect_types)
+    assert passed is False
+    assert "SSN" in reason
+
+
+def test_python_null_json_selector_scans_all():
+    from agentic_eval.core_evals.fi_evals.function.functions import (
+        regex_pii_detection,
+    )
+
+    res = regex_pii_detection("SSN is 123-45-6789", detect_types="null")
+    assert res["result"] is False
+    assert "SSN" in res["reason"]
+
+
+def test_clean_text_with_valid_detect_types_passes(run_pii):
+    passed, _ = run_pii("Clean message", "ssn,email")
+    assert passed is True
