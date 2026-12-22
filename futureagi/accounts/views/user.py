@@ -64,6 +64,7 @@ from accounts.services.organization_access import (
 )
 from accounts.services.signin_unlock import (
     consume_owner_signin_pass,
+    has_owner_signin_pass,
     request_signin_unlock,
 )
 from accounts.services.simulate_access import restrict_simulate_to_environments
@@ -225,20 +226,15 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # Check if user is blocked: for this peer, or for every peer.
             # A verified mailbox owner who redeemed a one-time unlock link gets
             # a single-use pass for this peer while the account-wide block
-            # remains in force for all other peers.
+            # remains in force for all other peers. Peek before reCAPTCHA so a
+            # failed reCAPTCHA check never burns the single-use pass.
             attempts_key, block_key = login_attempt_keys(email, client_ip)
             account_attempts_key, account_block_key = account_attempt_keys(email)
             blocks = [cache.get(key) for key in (block_key, account_block_key)]
             block_expiry = max((b.get("expiry", 0) for b in blocks if b), default=0)
-            used_owner_pass = False
-            if block_expiry:
-                current_time = time.time()
-
-                if current_time < block_expiry:
-                    if consume_owner_signin_pass(email, client_ip):
-                        used_owner_pass = True
-                    else:
-                        return self._account_blocked(block_expiry - current_time)
+            block_active = bool(block_expiry and time.time() < block_expiry)
+            if block_active and not has_owner_signin_pass(email, client_ip):
+                return self._account_blocked(block_expiry - time.time())
 
             # Recaptcha verification
             recaptcha_token = validated_data.get("recaptcha_response", "")
@@ -251,13 +247,21 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                     }
                 )
 
+            used_owner_pass = False
+            if block_active:
+                if consume_owner_signin_pass(email, client_ip):
+                    used_owner_pass = True
+                else:
+                    return self._account_blocked(block_expiry - time.time())
+
             # One attempt from the account count of the email, every peer's
             # together, reserved before the lookup and the password check.
             # Past the account's limit the sign-in is answered as blocked and
             # no password is checked (unless this peer claimed an owner pass).
             account_failures = reserve_account_attempt(email)
             if account_failures is None:
-                if used_owner_pass:
+                if used_owner_pass or consume_owner_signin_pass(email, client_ip):
+                    used_owner_pass = True
                     account_failures = account_failure_limit()
                 else:
                     try:

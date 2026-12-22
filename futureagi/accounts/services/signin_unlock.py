@@ -90,12 +90,25 @@ def _unlock_pass_key(email: str, client_ip: str) -> str:
 def grant_owner_signin_pass(email: str, client_ip: str) -> None:
     """Grant a short-lived single-use sign-in pass for ``(email, client_ip)``.
 
-    Lets the verified mailbox owner sign in from ``client_ip`` while an
-    account-wide block remains active for all other peers.
+    Stores a fresh random nonce so a subsequent unlock link can immediately
+    grant a new single-use pass for the same ``(email, client_ip)`` pair while
+    an account-wide block remains active for all other peers.
     """
     if not email or not client_ip:
         return
-    cache.set(_unlock_pass_key(email, client_ip), 1, _pass_ttl_seconds())
+    pass_id = secrets.token_urlsafe(16)
+    cache.set(_unlock_pass_key(email, client_ip), pass_id, _pass_ttl_seconds())
+
+
+def has_owner_signin_pass(email: str, client_ip: str) -> bool:
+    """Return True if an active owner sign-in pass exists for ``(email, client_ip)``."""
+    if not email or not client_ip:
+        return False
+    try:
+        pass_id = cache.get(_unlock_pass_key(email, client_ip))
+    except Exception:
+        return False
+    return isinstance(pass_id, str) and bool(pass_id)
 
 
 def consume_owner_signin_pass(email: str, client_ip: str) -> bool:
@@ -103,12 +116,16 @@ def consume_owner_signin_pass(email: str, client_ip: str) -> bool:
     if not email or not client_ip:
         return False
     pass_key = _unlock_pass_key(email, client_ip)
-    if not cache.get(pass_key):
+    try:
+        pass_id = cache.get(pass_key)
+        if not isinstance(pass_id, str) or not pass_id:
+            return False
+        used_key = f"{SIGNIN_UNLOCK_USED_PREFIX}pass:{pass_id}"
+        if not cache.add(used_key, 1, _pass_ttl_seconds()):
+            return False
+        cache.delete(pass_key)
+    except Exception:
         return False
-    used_key = f"{SIGNIN_UNLOCK_USED_PREFIX}pass:{pass_key}"
-    if not cache.add(used_key, 1, _pass_ttl_seconds()):
-        return False
-    cache.delete(pass_key)
     return True
 
 

@@ -18,6 +18,8 @@ from accounts.services.signin_unlock import (
     build_signin_unlock_url,
     consume_owner_signin_pass,
     consume_signin_unlock_token,
+    grant_owner_signin_pass,
+    has_owner_signin_pass,
     is_account_signin_blocked,
     issue_signin_unlock_token,
     request_signin_unlock,
@@ -252,4 +254,97 @@ class TestSigninUnlockService:
                 format="json",
             )
         assert owner_resp.status_code == 200
+
+    def test_regrant_owner_pass_after_consume_succeeds_for_same_peer(self):
+        email = "regrant-owner@example.com"
+        owner_ip = "198.51.100.77"
+
+        grant_owner_signin_pass(email, owner_ip)
+        assert has_owner_signin_pass(email, owner_ip) is True
+        assert consume_owner_signin_pass(email, owner_ip) is True
+        assert consume_owner_signin_pass(email, owner_ip) is False
+
+        # Re-granting immediately (e.g. second unlock link) uses a fresh nonce.
+        grant_owner_signin_pass(email, owner_ip)
+        assert has_owner_signin_pass(email, owner_ip) is True
+        assert consume_owner_signin_pass(email, owner_ip) is True
+        assert consume_owner_signin_pass(email, owner_ip) is False
+
+    def test_failed_recaptcha_does_not_burn_owner_signin_pass(
+        self, organization
+    ):
+        from rest_framework.test import APIClient
+
+        owner_ip = "198.51.100.66"
+        password = "Strong-Password-123!"
+        user = User.objects.create_user(
+            email="recaptcha-pass@example.com",
+            password=password,
+            name="Recaptcha Pass",
+            organization=organization,
+        )
+        _block_account(user.email, client_ip="203.0.113.11")
+        grant_owner_signin_pass(user.email, owner_ip)
+
+        client = APIClient()
+        with (
+            patch("accounts.views.user.verify_recaptcha", return_value=False),
+            patch("accounts.views.user.get_auth_peer", return_value=owner_ip),
+        ):
+            bad_cap = client.post(
+                "/accounts/login/",
+                {"email": user.email, "password": password},
+                format="json",
+            )
+        assert bad_cap.status_code == 400
+        assert bad_cap.json()["result"]["error_code"] == "LOGIN_RECAPTCHA_FAILED"
+        assert has_owner_signin_pass(user.email, owner_ip) is True
+
+        with (
+            patch("accounts.views.user.verify_recaptcha", return_value=True),
+            patch("accounts.views.user.get_auth_peer", return_value=owner_ip),
+        ):
+            ok_resp = client.post(
+                "/accounts/login/",
+                {"email": user.email, "password": password},
+                format="json",
+            )
+        assert ok_resp.status_code == 200
+
+    def test_counter_at_limit_without_block_expiry_honors_owner_pass(
+        self, organization
+    ):
+        from rest_framework.test import APIClient
+
+        owner_ip = "198.51.100.67"
+        password = "Strong-Password-123!"
+        user = User.objects.create_user(
+            email="counter-cap-pass@example.com",
+            password=password,
+            name="Counter Cap Pass",
+            organization=organization,
+        )
+        attempts_key, _ = account_attempt_keys(user.email)
+        cache.set(attempts_key, account_failure_limit(), 3600)
+        grant_owner_signin_pass(user.email, owner_ip)
+
+        client = APIClient()
+        with (
+            patch("accounts.views.user.verify_recaptcha", return_value=True),
+            patch("accounts.views.user.get_auth_peer", return_value=owner_ip),
+        ):
+            resp = client.post(
+                "/accounts/login/",
+                {"email": user.email, "password": password},
+                format="json",
+            )
+        assert resp.status_code == 200
+
+    def test_owner_pass_helpers_fail_closed_on_cache_error(self):
+        with patch(
+            "accounts.services.signin_unlock.cache.get",
+            side_effect=RuntimeError("cache down"),
+        ):
+            assert has_owner_signin_pass("err@example.com", "198.51.100.1") is False
+            assert consume_owner_signin_pass("err@example.com", "198.51.100.1") is False
 
