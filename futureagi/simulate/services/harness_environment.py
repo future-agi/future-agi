@@ -82,6 +82,7 @@ from simulate.models import (
 )
 from simulate.models.harness_versioning import VersionStatus
 from simulate.selectors.agent_environments import (
+    AGENT_VERSION_PATHS,
     AUTO_FAILED,
     UNSTARTED_AUTO,
     deduplicate_environment_rows,
@@ -1452,18 +1453,9 @@ def _parse_uuid(value: Any) -> uuid.UUID | None:
         return None
 
 
-_AGENT_VERSION_PATHS = (
-    "build_agent_version_id",
-    "agent_version_id",
-    "admitted_agent_version_id",
-    "design_review__agent_version_id",
-    "adaptation__agent_version_id",
-)
-
-
 def _metadata_agent_version_id(job: HostedHarnessJob) -> uuid.UUID | None:
     metadata = (job.payload or {}).get("metadata") or {}
-    for path in _AGENT_VERSION_PATHS:
+    for path in AGENT_VERSION_PATHS:
         raw = metadata
         for key in path.split("__"):
             raw = raw.get(key) if isinstance(raw, dict) else None
@@ -1516,7 +1508,7 @@ def _with_list_agent_name(
         raw_name=F("run_test__agent_definition__agent_name"),
         meta_name=KT("payload__metadata__agent_name"),
         list_version_id=Coalesce(
-            "agent_version_id", *(metadata_uuid(path) for path in _AGENT_VERSION_PATHS)
+            "agent_version_id", *(metadata_uuid(path) for path in AGENT_VERSION_PATHS)
         ),
         list_definition_id=metadata_uuid("agent_definition_id"),
     ).alias(

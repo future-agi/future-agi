@@ -7,6 +7,7 @@ import {
   deleteResultMessage,
   filtersToRows,
   isPlatformSource,
+  isTestedByEnvironment,
   isProviderSource,
   modalityIcon,
   humanize,
@@ -326,5 +327,27 @@ describe("tracingProjectLabel", () => {
       (f) => f.id === "observe",
     );
     expect(observeField?.label).toBe("Tracing project");
+  });
+});
+
+describe("isTestedByEnvironment", () => {
+  it("lets an agent go whose listed build tests nothing", () => {
+    expect(
+      isTestedByEnvironment({
+        environmentCount: 1,
+        testedByEnvironment: false,
+      }),
+    ).toBe(false);
+  });
+
+  it("keeps an agent the server says is tested, even with nothing listed", () => {
+    expect(
+      isTestedByEnvironment({ environmentCount: 0, testedByEnvironment: true }),
+    ).toBe(true);
+  });
+
+  it("falls back to the count when the row carries no flag", () => {
+    expect(isTestedByEnvironment({ environmentCount: 2 })).toBe(true);
+    expect(isTestedByEnvironment({ environmentCount: 0 })).toBe(false);
   });
 });

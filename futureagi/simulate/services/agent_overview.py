@@ -44,8 +44,8 @@ from simulate.selectors.agent_environments import (
     listed_environment_jobs,
     listed_under_any,
     listed_under_outer_agent,
-    metadata_uuid,
     pending_adaptation_parent,
+    with_metadata_agent,
 )
 from simulate.selectors.runs import user_executions
 from simulate.services.harness_environment import (
@@ -83,11 +83,11 @@ def _environment_jobs(
 ) -> "QuerySet[WithAnnotations[HostedHarnessJob, _JobOwner]]":
     # The environments the list shows the viewer in ``workspace``, each with the agent it
     # tests: an agent counts exactly the rows its Environments tab lists.
-    return (
-        deduplicate_environment_rows(listed_environment_jobs())
-        .filter(in_scope(workspace))
-        .annotate(_owner=LIST_OWNER)
-    )
+    return with_metadata_agent(
+        deduplicate_environment_rows(listed_environment_jobs()).filter(
+            in_scope(workspace)
+        )
+    ).annotate(_owner=LIST_OWNER)
 
 
 def _environments(
@@ -411,8 +411,8 @@ def _owned_environment_rows(
         return {}, {}
 
     rows = (
-        environment_jobs()
-        .annotate(_metadata_agent=metadata_uuid("agent_definition_id"))
+        with_metadata_agent(environment_jobs())
+        .annotate(_metadata_agent=F("list_metadata_agent"))
         .filter(branch)
         .annotate(
             _is_listed=Case(

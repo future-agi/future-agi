@@ -16,6 +16,7 @@ from django.db.models import (
     OuterRef,
     Q,
     QuerySet,
+    Subquery,
     TextField,
     UUIDField,
     Value,
@@ -24,7 +25,7 @@ from django.db.models import (
 from django.db.models.fields.json import KT
 from django.db.models.functions import Cast, Coalesce
 
-from simulate.models import AgentDefinition, HostedHarnessJob
+from simulate.models import AgentDefinition, AgentVersion, HostedHarnessJob
 from tfc.utils.base_viewset import no_rows_q, withholds_workspace_rows
 
 _Jobs = TypeVar("_Jobs", bound=QuerySet[Any])
@@ -80,13 +81,20 @@ def workspace_scope(field: Any) -> Coalesce:
     return Coalesce(Cast(field, TextField()), Value(""), output_field=TextField())
 
 
+AGENT_VERSION_PATHS = (
+    "build_agent_version_id",
+    "agent_version_id",
+    "admitted_agent_version_id",
+    "design_review__agent_version_id",
+    "adaptation__agent_version_id",
+)
 UNVERSIONED_BUILD = Q(run_test__isnull=True, agent_version__isnull=True)
 LIST_OWNER = Case(
     When(
         run_test__isnull=True,
         then=Coalesce(
             F("agent_version__agent_definition_id"),
-            metadata_uuid("agent_definition_id"),
+            F("list_metadata_agent"),
         ),
     ),
     When(run_test__deleted=False, then=F("run_test__agent_definition_id")),
@@ -116,17 +124,37 @@ def owned_by_any(agent_ids: Iterable[Any]) -> Q:
     )
 
 
-def _with_metadata_agent(queryset: _Jobs) -> _Jobs:
+def with_metadata_agent(queryset: _Jobs) -> _Jobs:
+    """Alias ``list_metadata_agent``: the agent of the metadata agent version when it is
+    live in the build's own organization and workspace, else the metadata agent id."""
+    if "list_metadata_agent" in queryset.query.annotations:
+        return queryset
+    version_agent = AgentVersion._base_manager.alias(
+        scope=workspace_scope("agent_definition__workspace_id")
+    ).filter(
+        pk=OuterRef("list_metadata_version"),
+        agent_definition__deleted=False,
+        agent_definition__organization_id=OuterRef("organization_id"),
+        scope=OuterRef("list_workspace_scope"),
+    )
     return queryset.alias(
-        list_metadata_agent=metadata_uuid("agent_definition_id"),
+        list_metadata_version=Coalesce(
+            *(metadata_uuid(path) for path in AGENT_VERSION_PATHS)
+        ),
         list_workspace_scope=workspace_scope("workspace_id"),
+    ).alias(
+        list_metadata_agent=Coalesce(
+            Subquery(version_agent.values("agent_definition_id")[:1]),
+            metadata_uuid("agent_definition_id"),
+            output_field=UUIDField(),
+        ),
     )
 
 
 def listed_under_any(queryset: _Jobs, agent_ids: Iterable[Any]) -> _Jobs:
     """The rows of ``queryset`` the list shows under any of ``agent_ids``: ``owned_by_any``,
-    and a build with no test and no version whose metadata names a live one of them in its
-    own organization and workspace."""
+    and a build with no test and no version whose ``list_metadata_agent`` is a live one of
+    them in its own organization and workspace."""
     ids = list(agent_ids)
     if not ids:
         return queryset.none()
@@ -139,14 +167,14 @@ def listed_under_any(queryset: _Jobs, agent_ids: Iterable[Any]) -> _Jobs:
         organization_id=OuterRef("organization_id"),
         scope=OuterRef("list_workspace_scope"),
     )
-    return _with_metadata_agent(queryset).filter(
+    return with_metadata_agent(queryset).filter(
         owned_by_any(ids) | (UNVERSIONED_BUILD & Exists(named))
     )
 
 
 def listed_under_outer_agent(queryset: _Jobs) -> _Jobs:
     """``listed_under_any`` for the agent row an outer query correlates on."""
-    return _with_metadata_agent(queryset).filter(
+    return with_metadata_agent(queryset).filter(
         owned_by(OuterRef("pk"))
         | (
             UNVERSIONED_BUILD
