@@ -130,6 +130,7 @@ from simulate.services.hosted_harness import (
     LaunchStopped,
     NothingToLaunch,
     activate_attempt_capability,
+    attempt_displaced,
     authored_contract_data,
     build_lost,
     claim_dispatch,
@@ -1131,6 +1132,14 @@ def _lock_job_and_attempt(attempt: HostedHarnessAttempt) -> HostedHarnessAttempt
         id=current.job_id
     )
     return current
+
+
+def _publication_job(attempt: HostedHarnessAttempt) -> HostedHarnessJob | None:
+    """Return the job a poll can publish to in the caller's transaction."""
+    job: HostedHarnessJob = (
+        HostedHarnessJob.no_workspace_objects.select_for_update().get(pk=attempt.job_id)
+    )
+    return None if attempt_displaced(attempt, job) else job
 
 
 def _superseded(attempt: HostedHarnessAttempt) -> bool:
@@ -12507,22 +12516,27 @@ class HostedHarnessGateway:
                 body = read_archive_bytes(
                     sandbox, "/tmp/authoring-rerun.tar.gz", timeout=300
                 )
-                freeze_authoring_archive(
-                    job,
-                    body,
-                    extending=bool(metadata.get("scenario_extend")),
-                    proved_since=getattr(attempt, "created_at", None),
-                )
-                if evidence:
-                    _note_frozen_evidence(job, evidence)
-                if (
-                    resumed_build_freeze
-                    or metadata.get("resume_point") == "checks"
-                    or metadata.get(_AUTHORING_UNCERTIFIED_KEY)
-                ):
-                    _clear_resume_point(job)
-                job.refresh_from_db()
-                store_build_contract(job, archive=body)
+                with transaction.atomic():
+                    locked = _publication_job(attempt)
+                    if locked is None:
+                        return changed
+                    freeze_authoring_archive(
+                        locked,
+                        body,
+                        extending=bool(metadata.get("scenario_extend")),
+                        proved_since=getattr(attempt, "created_at", None),
+                    )
+                    if evidence:
+                        _note_frozen_evidence(locked, evidence)
+                    if (
+                        resumed_build_freeze
+                        or metadata.get("resume_point") == "checks"
+                        or metadata.get(_AUTHORING_UNCERTIFIED_KEY)
+                    ):
+                        _clear_resume_point(locked)
+                    locked.refresh_from_db()
+                    store_build_contract(locked, archive=body)
+                job = locked
                 changed = True
             except Exception:  # noqa: BLE001 - retry on the next poll; do not abort calls
                 logger.exception(
@@ -12530,7 +12544,11 @@ class HostedHarnessGateway:
                     job.id,
                     attempt.id,
                 )
-                _note_freeze_failure(job, attempt_number)
+                with transaction.atomic():
+                    locked = _publication_job(attempt)
+                    if locked is None:
+                        return changed
+                    _note_freeze_failure(locked, attempt_number)
                 job.refresh_from_db()
         indexed_scenarios: list[dict[str, Any]] | None = (
             scenarios if isinstance(scenarios, list) and not scenarios else None
@@ -12540,8 +12558,11 @@ class HostedHarnessGateway:
 
             try:
                 with transaction.atomic():
+                    locked = _publication_job(attempt)
+                    if locked is None:
+                        return changed
                     index_scenarios(
-                        job,
+                        locked,
                         scenarios,
                         prune=authoring_complete
                         or isinstance(invariants, dict)
@@ -12608,48 +12629,55 @@ class HostedHarnessGateway:
         )
         if not outputs:
             return changed
-        previous_stage = job.current_stage
-        previous_outputs = job.stage_outputs
-        # Once the guest event channel advances into runtime stages it is authoritative.
-        if job.current_stage in {
-            "queued",
-            "admitted",
-            "acquiring_source",
-            "understanding_agent",
-            "capturing_site",
-            "classifying_site",
-            "compiling_replay",
-            "generating_environment",
-            "generating_scenarios",
-        }:
-            job.current_stage = stage
-        # Authoring archives use per-scenario files rather than a top-level
-        # scenarios.json.  ``freeze_authoring_archive`` has already materialized
-        # that snapshot, so a later heartbeat must enrich the visible stages
-        # instead of deleting stages whose source file is not present here.
-        merged = {
-            item.get("kind"): item
-            for item in (job.stage_outputs or [])
-            if isinstance(item, dict) and item.get("kind")
-        }
-        merged.update({item["kind"]: item for item in outputs})
-        order = {"contract": 0, "environment": 1, "scenarios": 2}
-        job.stage_outputs = sorted(
-            merged.values(), key=lambda item: order.get(item.get("kind"), 99)
-        )
-        # This runs on every poll tick and re-reads the same files, so the common
-        # case is that nothing moved. Skip the DB save when nothing changed.
-        if job.current_stage != previous_stage or job.stage_outputs != previous_outputs:
-            job.content_updated_at = timezone.now()
-            job.save(
-                update_fields=[
-                    "current_stage",
-                    "stage_outputs",
-                    "content_updated_at",
-                    "updated_at",
-                ]
+        with transaction.atomic():
+            locked = _publication_job(attempt)
+            if locked is None:
+                return changed
+            previous_stage = locked.current_stage
+            previous_outputs = locked.stage_outputs
+            # Once the guest event channel advances into runtime stages it is authoritative.
+            if locked.current_stage in {
+                "queued",
+                "admitted",
+                "acquiring_source",
+                "understanding_agent",
+                "capturing_site",
+                "classifying_site",
+                "compiling_replay",
+                "generating_environment",
+                "generating_scenarios",
+            }:
+                locked.current_stage = stage
+            # Authoring archives use per-scenario files rather than a top-level
+            # scenarios.json.  ``freeze_authoring_archive`` has already materialized
+            # that snapshot, so a later heartbeat must enrich the visible stages
+            # instead of deleting stages whose source file is not present here.
+            merged = {
+                item.get("kind"): item
+                for item in (locked.stage_outputs or [])
+                if isinstance(item, dict) and item.get("kind")
+            }
+            merged.update({item["kind"]: item for item in outputs})
+            order = {"contract": 0, "environment": 1, "scenarios": 2}
+            locked.stage_outputs = sorted(
+                merged.values(), key=lambda item: order.get(item.get("kind"), 99)
             )
-            changed = True
+            # This runs on every poll tick and re-reads the same files, so the common
+            # case is that nothing moved. Skip the DB save when nothing changed.
+            if (
+                locked.current_stage != previous_stage
+                or locked.stage_outputs != previous_outputs
+            ):
+                locked.content_updated_at = timezone.now()
+                locked.save(
+                    update_fields=[
+                        "current_stage",
+                        "stage_outputs",
+                        "content_updated_at",
+                        "updated_at",
+                    ]
+                )
+                changed = True
         return changed
 
     @staticmethod

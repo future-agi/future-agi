@@ -33,7 +33,7 @@ def test_artifact_upload_and_receipt_after_cancel_keep_the_transcript() -> None:
     # expiry, so the sealed transcript and the receipt naming it are still accepted.
     attempt = SimpleNamespace(
         attempt_number=1,
-        job=SimpleNamespace(current_attempt_number=1),
+        job=SimpleNamespace(current_attempt_number=1, credentials_revoked_through=0),
         expires_at=timezone.now() + timedelta(minutes=5),
         terminal_stage="canceled",
     )
