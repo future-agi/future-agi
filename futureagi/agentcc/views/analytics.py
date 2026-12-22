@@ -123,8 +123,14 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
             period_start, period_end, _ = parse_time_range(request.query_params)
             group_by = request.query_params.get("group_by", "model")
             top_n = _parse_int(request.query_params.get("top_n"), 10)
+            org_id = getattr(getattr(request, "organization", None), "id", None)
             result = get_cost_breakdown(
-                self.get_queryset(), period_start, period_end, group_by, top_n
+                self.get_queryset(),
+                period_start,
+                period_end,
+                group_by,
+                top_n,
+                organization_id=org_id,
             )
             return self._gm.success_response(result)
         except Exception as e:
