@@ -4031,10 +4031,14 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
 
                 def system_value_options(raw_values):
                     if metric_name == "session":
+                        from tracer.services.attachments import session_deletion
                         from tracer.services.clickhouse.v2.trace_session_dict_reader import (
                             resolve_session_fields,
                         )
 
+                        deleted_ids = session_deletion.deleted_survivor_ids(
+                            project_ids, raw_values, deadline=filter_value_deadline
+                        )
                         session_fields = resolve_session_fields(
                             raw_values,
                             project_ids=project_ids,
@@ -4042,6 +4046,8 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                         )
                         options = []
                         for value in raw_values:
+                            if value in deleted_ids:
+                                continue
                             fields = session_fields.get(value, {})
                             display_name = fields.get("display_name")
                             external_id = fields.get("external_session_id")
