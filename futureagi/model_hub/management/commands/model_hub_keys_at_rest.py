@@ -149,7 +149,7 @@ def _to_legacy_value(value):
     if isinstance(value, str):
         if value.startswith(key_at_rest.ENCRYPTED_PREFIX):
             status, clear = key_at_rest.read(value)
-            if status == key_at_rest.CIPHERTEXT:
+            if status == key_at_rest.CIPHERTEXT and clear is not None:
                 return _encode_legacy_secret(clear), True
         return value, False
     if isinstance(value, dict):
