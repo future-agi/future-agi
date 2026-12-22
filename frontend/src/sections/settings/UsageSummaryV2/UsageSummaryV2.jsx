@@ -107,7 +107,7 @@ export const DIMENSION_CONFIG = {
   },
   mcp_managed_calls: {
     icon: "solar:plug-circle-linear",
-    colorIndex: 0,
+    colorIndex: 7,
     label: "MCP Managed Calls",
   },
   trigger_events: {
@@ -142,12 +142,12 @@ export const DIMENSION_CONFIG = {
   },
   sandbox_vcpu_hours: {
     icon: "solar:cpu-linear",
-    colorIndex: 5,
+    colorIndex: 0,
     label: "Sandbox vCPU",
   },
   sandbox_ram_gib_hours: {
     icon: "solar:server-linear",
-    colorIndex: 5,
+    colorIndex: 1,
     label: "Sandbox RAM",
   },
   deployment_vcpu_hours: {
@@ -211,8 +211,8 @@ export const DIMENSION_CONFIG = {
     label: "Observe Trace Ingest",
   },
   retention_extended_gb_month: {
-    icon: "solar:database-linear",
-    colorIndex: 4,
+    icon: "solar:history-linear",
+    colorIndex: 5,
     label: "Extended Retention",
   },
   error_feed_traces: {
@@ -227,12 +227,12 @@ export const DIMENSION_CONFIG = {
   },
   eval_code_checks: {
     icon: "solar:code-linear",
-    colorIndex: 4,
+    colorIndex: 6,
     label: "Eval Code Checks",
   },
   eval_judge_runs: {
     icon: "solar:widget-linear",
-    colorIndex: 4,
+    colorIndex: 3,
     label: "Eval Judge Runs",
   },
 };
@@ -1590,6 +1590,13 @@ export default function UsageSummaryV2() {
 
 // ── Dimension Detail (chart + workspace table) ────────────────────────────
 
+const SELECTED_CHIP_SX = {
+  bgcolor: "primary.main",
+  color: "primary.contrastText",
+  "&:hover, &.Mui-focusVisible": { bgcolor: "primary.dark" },
+  "& .MuiChip-icon": { color: "inherit" },
+};
+
 DimensionDetail.propTypes = {
   dimensions: PropTypes.arrayOf(dimensionPropType).isRequired,
   period: PropTypes.string,
@@ -1641,9 +1648,7 @@ function DimensionDetail({ dimensions, period, periodEnd }) {
                   icon={dc.icon || "solar:pie-chart-2-linear"}
                   width={14}
                   sx={{
-                    color: isActive
-                      ? "primary.contrastText"
-                      : dimensionColor(theme, dc),
+                    color: isActive ? "inherit" : dimensionColor(theme, dc),
                   }}
                 />
               }
@@ -1654,15 +1659,8 @@ function DimensionDetail({ dimensions, period, periodEnd }) {
                 setSelectedSourceKey(dim.source_key || "");
               }}
               size="small"
-              sx={{
-                cursor: "pointer",
-                ...(isActive && {
-                  bgcolor: "primary.main",
-                  color: "primary.contrastText",
-                  "& .MuiChip-icon": { color: "primary.contrastText" },
-                  "&:hover": { bgcolor: "primary.dark" },
-                }),
-              }}
+              aria-pressed={isActive}
+              sx={isActive ? SELECTED_CHIP_SX : undefined}
             />
           );
         })}
@@ -1691,7 +1689,8 @@ function DimensionDetail({ dimensions, period, periodEnd }) {
                 variant={isSourceActive ? "filled" : "outlined"}
                 onClick={() => setSelectedSourceKey(src.key)}
                 data-testid={`simulation-source-chip-${src.key}`}
-                sx={{ cursor: "pointer" }}
+                aria-pressed={isSourceActive}
+                sx={isSourceActive ? SELECTED_CHIP_SX : undefined}
               />
             );
           })}
