@@ -1157,8 +1157,11 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 		return
 	}
 	defer func() {
-		if opened != nil && opened.cancel != nil {
-			opened.cancel()
+		if opened != nil {
+			opened.lease.Abandon()
+			if opened.cancel != nil {
+				opened.cancel()
+			}
 		}
 	}()
 
@@ -1278,7 +1281,10 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 	var upstreamErr error
 	defer func() {
 		if !callerStoppedStream(ctx, clientWriteFailed) {
+			opened.lease.Complete(ctx, upstreamErr)
 			h.recordProviderOutcome(ctx, opened.provider, opened.firstChunkLatency, upstreamErr)
+		} else {
+			opened.lease.Abandon()
 		}
 	}()
 	// Every terminal exit below must drain -> finalize -> cancel. Canceling
