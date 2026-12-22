@@ -276,6 +276,7 @@ from model_hub.services.derived_variable_service import (
 )
 from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.services.eval_template_scope import scoped_eval_template
+from model_hub.services.huggingface_access import hub_headers, organization_hub_token
 from model_hub.services.row_activity_writes import row_activity_requests
 from model_hub.services.run_prompt_cost import run_prompt_cells_cost
 from model_hub.tasks.develop_dataset import ingest_files_to_s3, remove_kb_files
@@ -372,7 +373,6 @@ from tfc.constants.api_calls import (
 # Define a Temporal activity for running the evaluation
 from tfc.ee_gates import strip_turing_from_config_options
 from tfc.routers import primary_required, uses_db
-from tfc.settings.settings import HUGGINGFACE_API_TOKEN
 from tfc.telemetry import wrap_for_thread
 from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
@@ -11214,7 +11214,13 @@ class GetHuggingFaceDatasetDetailView(APIView):
                 # Search for datasets
                 API_URL = f"https://huggingface.co/api/datasets?id={dataset_id}"
 
-                headers = {"Authorization": f"Bearer {HUGGINGFACE_API_TOKEN}"}
+                # The organization's own saved Hugging Face key, or no token.
+                organization = (
+                    getattr(request, "organization", None) or request.user.organization
+                )
+                headers = hub_headers(
+                    organization_hub_token(organization.id) if organization else None
+                )
 
                 response = requests.get(API_URL, headers=headers, timeout=30)
                 if response.status_code != 200:

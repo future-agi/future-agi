@@ -62,6 +62,9 @@ CONDITIONAL_TEMPLATE: TemplateDefinition = {
             }
         },
     },
+    "ui": {
+        "presentation": {"icon": "branch", "color": "info", "palette_order": 30},
+    },
 }
 
 register_template(CONDITIONAL_TEMPLATE)

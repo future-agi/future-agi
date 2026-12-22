@@ -10,6 +10,7 @@ import NodeOutputListView from "../AgentBuilder/RunAgentPanel/NodeOutputListView
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
 import { useGetExecutionDetail } from "src/api/agent-playground/agent-playground";
 import useResolvedExecution from "../hooks/useResolvedExecution";
+import useLoadNodeTemplates from "../nodeKit/useLoadNodeTemplates";
 import { latestStepId } from "../hooks/useResolvedExecution";
 import {
   EXECUTION_STATUS,
@@ -18,6 +19,8 @@ import {
 
 export default function ExecutionDetailView({ graphId, executionId }) {
   const queryClient = useQueryClient();
+  // The step detail picks its run-output renderer from the node templates.
+  useLoadNodeTemplates();
   const {
     data: executionData,
     isLoading,

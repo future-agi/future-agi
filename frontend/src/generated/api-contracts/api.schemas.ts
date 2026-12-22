@@ -2409,6 +2409,8 @@ export interface NodeExecutionDataApi {
   /** @minLength 1 */
   readonly port_key?: string;
   /** @minLength 1 */
+  readonly port_display_name?: string;
+  /** @minLength 1 */
   readonly port_direction?: string;
   readonly payload?: NodeExecutionDataApiPayload;
   readonly is_valid?: boolean;
@@ -2422,6 +2424,8 @@ export interface NodeExecutionDetailResultApi {
   readonly node_name?: string;
   /** @minLength 1 */
   readonly node_type?: string;
+  /** @minLength 1 */
+  readonly node_template_name?: string;
   /** @minLength 1 */
   readonly status?: string;
   readonly started_at?: string;
@@ -2812,9 +2816,9 @@ export interface CreateNodeApi {
   node_template_id?: string;
   ref_graph_version_id?: string;
   position?: CreateNodeApiPosition;
+  config?: CreateNodeApiConfig;
   source_node_id?: string;
   prompt_template?: PromptTemplateDataApi;
-  config?: CreateNodeApiConfig;
   ports?: PortCreateApi[];
   /** List of input mappings from port display_name to source reference */
   input_mappings?: InputMappingApi[];
@@ -2916,8 +2920,8 @@ export interface UpdateNodeApi {
    */
   name?: string;
   position?: UpdateNodeApiPosition;
-  prompt_template?: PromptTemplateDataApi;
   config?: UpdateNodeApiConfig;
+  prompt_template?: PromptTemplateDataApi;
   ref_graph_version_id?: string;
   /** List of input mappings from port display_name to source reference */
   input_mappings?: InputMappingApi[];
@@ -2958,6 +2962,51 @@ export interface UpdatePortApi {
   display_name: string;
 }
 
+export type NodeTemplatePresentationApiOutputHandles =
+  (typeof NodeTemplatePresentationApiOutputHandles)[keyof typeof NodeTemplatePresentationApiOutputHandles];
+
+export const NodeTemplatePresentationApiOutputHandles = {
+  single: "single",
+  per_port: "per_port",
+} as const;
+
+export type NodeTemplatePresentationApiRunOutput = { [key: string]: unknown };
+
+export interface NodeTemplatePresentationApi {
+  /** @minLength 1 */
+  icon: string;
+  /** @minLength 1 */
+  color: string;
+  palette_order: number;
+  output_handles: NodeTemplatePresentationApiOutputHandles;
+  /** @minLength 1 */
+  port_label: string;
+  run_output: NodeTemplatePresentationApiRunOutput;
+}
+
+export type NodeTemplateFormApiConfigSchema = { [key: string]: unknown };
+
+export type NodeTemplateFormApiUiSchema = { [key: string]: unknown };
+
+export type NodeTemplateFormApiDefaultConfig = { [key: string]: unknown };
+
+export interface NodeTemplateFormApi {
+  config_schema: NodeTemplateFormApiConfigSchema;
+  ui_schema: NodeTemplateFormApiUiSchema;
+  default_config: NodeTemplateFormApiDefaultConfig;
+}
+
+export interface NodeTemplatePortsApi {
+  derives_ports: boolean;
+}
+
+export interface NodeTemplateAvailabilityApi {
+  palette: boolean;
+  editable: boolean;
+  /** @minLength 1 */
+  reason: string;
+}
+
 export type NodeTemplateListApiCategories = { [key: string]: unknown };
 
 export interface NodeTemplateListApi {
@@ -2971,6 +3020,20 @@ export interface NodeTemplateListApi {
   /** @minLength 1 */
   readonly icon?: string;
   readonly categories?: NodeTemplateListApiCategories;
+  readonly contract_version?: number;
+  presentation?: NodeTemplatePresentationApi;
+  form?: NodeTemplateFormApi;
+  ports?: NodeTemplatePortsApi;
+  availability?: NodeTemplateAvailabilityApi;
+}
+
+export interface NodeTemplateListResultApi {
+  node_templates: NodeTemplateListApi[];
+}
+
+export interface NodeTemplateListResponseApi {
+  status?: boolean;
+  result: NodeTemplateListResultApi;
 }
 
 export type NodeTemplateDetailApiCategories = { [key: string]: unknown };
@@ -3019,6 +3082,37 @@ export interface NodeTemplateDetailApi {
   readonly output_mode?: NodeTemplateDetailApiOutputMode;
   /** JSON Schema for Node.config validation */
   readonly config_schema?: NodeTemplateDetailApiConfigSchema;
+}
+
+export type DerivePortsRequestApiConfig = { [key: string]: unknown };
+
+export interface DerivePortsRequestApi {
+  config: DerivePortsRequestApiConfig;
+}
+
+export interface DerivedInputPortApi {
+  /** @minLength 1 */
+  name: string;
+}
+
+export type DerivedOutputPortApiMetadata = { [key: string]: unknown };
+
+export interface DerivedOutputPortApi {
+  /** @minLength 1 */
+  name: string;
+  metadata: DerivedOutputPortApiMetadata;
+}
+
+export interface DerivePortsResultApi {
+  derives_ports: boolean;
+  inputs: DerivedInputPortApi[];
+  outputs: DerivedOutputPortApi[];
+  errors: string[];
+}
+
+export interface DerivePortsResponseApi {
+  status?: boolean;
+  result: DerivePortsResultApi;
 }
 
 export interface AccountPoolItemApi {
@@ -5574,6 +5668,10 @@ export type GatewayConfigPatchRequestApiModelMap = {
   [key: string]: { [key: string]: unknown };
 };
 
+export type GatewayConfigPatchRequestApiManagedModels = {
+  [key: string]: { [key: string]: unknown };
+};
+
 export interface GatewayConfigPatchRequestApi {
   guardrails?: GatewayConfigPatchRequestApiGuardrails;
   routing?: GatewayConfigPatchRequestApiRouting;
@@ -5590,6 +5688,7 @@ export interface GatewayConfigPatchRequestApi {
   audit?: GatewayConfigPatchRequestApiAudit;
   model_database?: GatewayConfigPatchRequestApiModelDatabase;
   model_map?: GatewayConfigPatchRequestApiModelMap;
+  managed_models?: GatewayConfigPatchRequestApiManagedModels;
   /** @maxLength 500 */
   change_description?: string;
 }
@@ -12317,6 +12416,7 @@ export interface MCPConnectionResultApi {
   readonly id?: string;
   connection_mode?: MCPConnectionResultApiConnectionMode;
   is_active?: boolean;
+  readonly reconnect_required?: boolean;
   /** @maxLength 100 */
   client_name?: string;
   /** @maxLength 50 */
@@ -20697,6 +20797,11 @@ export interface HuggingFaceDatasetCreateRequestApi {
   huggingface_dataset_config?: string;
   /** @minLength 1 */
   huggingface_dataset_split: string;
+  /**
+   * Hub branch, tag or commit to read; send the resolved commit.
+   * @maxLength 200
+   */
+  revision?: string;
 }
 
 export interface DatasetCreateStartedResultApi {
@@ -20974,6 +21079,11 @@ export interface DatasetListResponseApi {
 export interface HuggingFaceDatasetConfigRequestApi {
   /** @minLength 1 */
   dataset_path: string;
+  /**
+   * Hub branch, tag or commit to read; send the resolved commit.
+   * @maxLength 200
+   */
+  revision?: string;
 }
 
 export type HuggingFaceDatasetConfigResultApiDatasetInfo = {
@@ -21396,6 +21506,11 @@ export interface HuggingFaceAddRowsRequestApi {
   huggingface_dataset_config: string;
   /** @minLength 1 */
   huggingface_dataset_split: string;
+  /**
+   * Hub branch, tag or commit to read; send the resolved commit.
+   * @maxLength 200
+   */
+  revision?: string;
 }
 
 export interface DatasetRowsImportMessageResultApi {
@@ -74330,6 +74445,7 @@ export interface EvalTaskUsageLogDetailApi {
   error_message: string;
   /** Any valid JSON value. */
   input_variables: EvalTaskUsageLogDetailApiInputVariables;
+  ran_on_label?: string;
 }
 
 /**
@@ -94840,13 +94956,6 @@ export type AgentPlaygroundNodeTemplatesListParams = {
    * Number of results to return per page.
    */
   limit?: number;
-};
-
-export type AgentPlaygroundNodeTemplatesList200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: NodeTemplateListApi[];
 };
 
 export type AgentccAccountPoolsAnalyticsListParams = {

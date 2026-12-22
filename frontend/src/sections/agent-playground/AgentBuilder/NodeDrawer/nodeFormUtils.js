@@ -5,6 +5,7 @@ import {
   DEFAULT_CONDITIONAL_BRANCHES,
   NODE_TYPES,
 } from "../../utils/constants";
+import { isGenericNodeType } from "../../nodeKit/overrides/names";
 
 /**
  * Normalize responseFormat to always return a string (for dropdown/form use).
@@ -194,10 +195,11 @@ export function getDefaultValues(nodeData) {
     };
   }
 
-  if (nodeData?.type === "eval") {
+  // Generic (template-driven) nodes edit their raw `config`.
+  if (isGenericNodeType(nodeData?.type)) {
     return {
       ...baseValues,
-      evaluators: mergedConfig?.evaluators || [],
+      config: savedConfig && typeof savedConfig === "object" ? savedConfig : {},
     };
   }
 
