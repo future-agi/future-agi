@@ -569,9 +569,7 @@ def get_linguistic_strategy(name: str) -> LinguisticStrategySpec:
     """Look up a registered linguistic strategy specification by name."""
     if name not in LINGUISTIC_STRATEGIES:
         available = ", ".join(sorted(LINGUISTIC_STRATEGIES))
-        raise KeyError(
-            f"Unknown linguistic strategy {name!r}; available: {available}"
-        )
+        raise KeyError(f"Unknown linguistic strategy {name!r}; available: {available}")
     return LINGUISTIC_STRATEGIES[name]
 
 
