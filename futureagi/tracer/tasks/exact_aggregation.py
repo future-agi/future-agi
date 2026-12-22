@@ -53,7 +53,7 @@ def _reauthorize_exact_observe_project(identity: dict[str, Any]) -> None:
     """Re-resolve the trusted tenant scope before any Observe ClickHouse read."""
 
     from accounts.models import Organization, Workspace
-    from tracer.utils.workspace_scope import project_queryset_for_request
+    from tracer.utils.workspace_scope import project_queryset_for_stored_workspace
 
     organization_id = identity.get("organization_id")
     project_id = identity.get("project_id")
@@ -71,12 +71,11 @@ def _reauthorize_exact_observe_project(identity: dict[str, Any]) -> None:
         organization=organization,
         is_active=True,
     )
-    scope_request = SimpleNamespace(
-        organization=organization,
-        workspace=workspace,
-        user=SimpleNamespace(organization=organization, workspace=workspace),
-    )
-    if not project_queryset_for_request(scope_request).filter(id=project_id).exists():
+    if (
+        not project_queryset_for_stored_workspace(workspace)
+        .filter(id=project_id)
+        .exists()
+    ):
         raise ValueError("exact Observe project scope is unavailable")
 
 
@@ -219,6 +218,7 @@ def _dashboard_payload(identity: dict[str, Any]) -> Any:
 
     workspace = Workspace.objects.select_related("organization").get(
         id=identity["workspace_id"],
+        organization_id=identity["organization_id"],
         is_active=True,
     )
     response = DashboardWidgetViewSet()._execute_ch_query_config(
@@ -294,7 +294,7 @@ def _attribute_detail_payload(identity: dict[str, Any]) -> Any:
     from tracer.services.clickhouse.exact_attribute_detail import (
         read_exact_attribute_detail,
     )
-    from tracer.utils.workspace_scope import project_queryset_for_request
+    from tracer.utils.workspace_scope import project_queryset_for_stored_workspace
 
     workspace = Workspace.objects.select_related("organization").get(
         id=identity["workspace_id"],
@@ -302,13 +302,8 @@ def _attribute_detail_payload(identity: dict[str, Any]) -> Any:
         is_active=True,
     )
     organization = workspace.organization
-    scope_request = SimpleNamespace(
-        organization=organization,
-        workspace=workspace,
-        user=SimpleNamespace(organization=organization, workspace=workspace),
-    )
     if (
-        not project_queryset_for_request(scope_request)
+        not project_queryset_for_stored_workspace(workspace)
         .filter(id=identity["project_id"])
         .exists()
     ):
