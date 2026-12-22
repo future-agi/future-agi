@@ -510,6 +510,47 @@ export const AccountsConfigListResponse = zod.object({
   }),
 });
 
+/**
+ * GET /accounts/credentials-since-invite/
+ */
+
+export const AccountsCredentialsSinceInviteListResponse = zod.object({
+  since: zod.iso.datetime({ offset: true }),
+  mailbox_confirmed: zod.boolean(),
+  items: zod.array(
+    zod.object({
+      id: zod.guid(),
+      kind: zod.enum(["api_key", "mcp_grant"]),
+      name: zod.string().min(1),
+      label: zod.string().min(1),
+      created_at: zod.iso.datetime({ offset: true }),
+    }),
+  ),
+});
+
+/**
+ * POST /accounts/credentials-since-invite/revoke-all/
+ */
+export const AccountsCredentialsSinceInviteRevokeAllCreateBody = zod.object({});
+
+export const AccountsCredentialsSinceInviteRevokeAllCreateResponse = zod.object(
+  {
+    revoked: zod.number(),
+  },
+);
+
+/**
+ * POST /accounts/credentials-since-invite/revoke/
+ */
+export const AccountsCredentialsSinceInviteRevokeCreateBody = zod.object({
+  kind: zod.enum(["api_key", "mcp_grant"]),
+  id: zod.guid(),
+});
+
+export const AccountsCredentialsSinceInviteRevokeCreateResponse = zod.object({
+  revoked: zod.number(),
+});
+
 export const AccountsDeleteUsersDeleteBody = zod.object({
   user_ids: zod.array(zod.guid()),
 });
@@ -202654,6 +202695,15 @@ export const TracerTraceListTracesResponse = zod.object({
       query_exact: zod.boolean().optional(),
       ordering_exact: zod.boolean().optional(),
     }),
+    aggregates: zod
+      .object({
+        total_traces: zod.number(),
+        total_cost: zod.number(),
+        avg_cost: zod.number(),
+        avg_tokens: zod.number(),
+        avg_latency: zod.number(),
+      })
+      .optional(),
     table: zod.array(
       zod.record(
         zod.string(),

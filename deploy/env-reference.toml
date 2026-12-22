@@ -956,6 +956,12 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "`true` records agent, environment and scenario versions for new and edited environments and pins each run to them. `false` disables versioning for new environments; existing versions are retained. `bin/install`, `bin/install.ps1` and manual `bin/update apply` start `harness_versions_backfill --auto` after readiness, and Helm install/upgrade starts it after schema bootstrap (scheduled automatic apply does not invoke it). Invocation is not completion: `off` and `already_running` are not `complete`. A failed backfill warns and can be retried with the operator command documented in INSTALLATION.md, Upgrading."
 
     [[part.section.row]]
+    keys = ["HARNESS_RECORD_VERSION_AT_BUILD"]
+    default = "`true`"
+    setups = ["S", "D", "H"]
+    text = "`true` lets a build name an agent version made by the older agent forms, which has no version record yet: the build checks the version's stored settings and keys once and records it. Takes effect only while `HARNESS_VERSIONING_ENABLED` is `true`. `false` refuses those builds as before, including versions recorded meanwhile, until it is `true` again."
+
+    [[part.section.row]]
     keys = ["HARNESS_VERSIONING_NUDGES_ENABLED"]
     default = "`false`"
     setups = ["S", "D", "H"]
