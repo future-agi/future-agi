@@ -1,12 +1,12 @@
 {
   "durations": [
-    {"reported_duration_ms": 7000, "duration_seconds": 7},
-    {"reported_duration_ms": 400, "duration_seconds": 0},
-    {"reported_duration_ms": 0, "duration_seconds": 0}
+    {"reported_duration_ms": 7000, "duration_seconds": 10},
+    {"reported_duration_ms": 400, "duration_seconds": 10},
+    {"reported_duration_ms": 0, "duration_seconds": 10}
   ],
   "directAlk": {
     "simulation_call_type": "text",
-    "harness_outcome_status": "passed",
+    "harness_outcome_status": null,
     "text_timeline_source": "alk_result",
     "duration": 10,
     "duration_seconds": 11,

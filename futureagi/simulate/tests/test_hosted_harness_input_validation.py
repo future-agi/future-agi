@@ -531,8 +531,9 @@ def test_text_receipt_turns_before_the_call_start_stay_inside_the_call(
     assert (call.started_at, call.ended_at, call.duration_seconds) == (
         start,
         end,
-        7,
+        10,
     )
+    assert call.call_metadata["hosted_harness_receipt"]["call"]["duration_ms"] == 7000
     stored = _stored_chat_times(call)
     times = [created_at for _role, created_at in stored]
     assert [role for role, _created_at in stored] == [
@@ -728,7 +729,11 @@ def test_text_receipt_bounds_tools_world_actions_and_chat_on_one_clock(
     assert response.status_code == 200, response.content
     call = job.scenario_registrations.get().call_execution
     call.refresh_from_db()
-    assert call.duration_seconds == round(duration_ms / 1000)
+    assert call.duration_seconds == 10
+    assert (
+        call.call_metadata["hosted_harness_receipt"]["call"]["duration_ms"]
+        == duration_ms
+    )
     # Bounded for display, but a bounded row keeps when it ran: the worker
     # record's clock and the drawer's order read it.
     tools = call.provider_call_data["livekit"]["tool_calls"]

@@ -3534,6 +3534,7 @@ class TestTextModeIngestion:
     ):
         from datetime import UTC, datetime
 
+        from simulate.models.chat_message import ChatMessageModel
         from simulate.services.alk_simulate_ingestion import (
             PREALLOCATED_CALL_METADATA_KEYS,
         )
@@ -3555,19 +3556,48 @@ class TestTextModeIngestion:
         assert detail["text_timeline_source"] == "alk_result"
         assert [turn["start_time_ms"] for turn in detail["transcript"]] == [0, 10000]
         call = CallExecution.objects.get(pk=call_id)
+        prior_messages = [
+            {
+                "role": row.role,
+                "messages": row.messages,
+                "content": row.content,
+                "session_id": row.session_id,
+                "organization_id": row.organization_id,
+                "workspace_id": row.workspace_id,
+                "receipt_ordinal": row.receipt_ordinal,
+                "created_at": row.created_at,
+            }
+            for row in call.chat_messages.order_by("receipt_ordinal", "pk")
+        ]
+        assert len(prior_messages) == 2
         clear_call_for_rerun(call, keep_metadata_keys=PREALLOCATED_CALL_METADATA_KEYS)
         call.refresh_from_db()
-        # The call keeps its runner marker and earlier chat rows, but has no
+        # The call keeps its runner marker and clears earlier chat rows, with no
         # result, receipt or times until the new attempt reports.
         assert call.call_metadata.get("external_runner") == "alk"
         assert call.ended_at is None
-        assert call.chat_messages.count() == 2
+        assert call.chat_messages.count() == 0
         response = auth_client.get(f"/simulate/v3/call-executions/{call_id}/")
         assert response.status_code == 200, response.content
         data = response.json()
         detail = data.get("result", data)
         assert detail["text_timeline_source"] is None
-        # Read as stored, not projected again over an open-ended window.
+        assert detail["transcript"] == []
+        # Even if stored chat rows are present while ended_at is None, the open
+        # call is read as stored and not projected again over an open-ended window.
+        for saved in prior_messages:
+            created_at = saved.pop("created_at")
+            row = ChatMessageModel.no_workspace_objects.create(
+                call_execution=call, **saved
+            )
+            ChatMessageModel.no_workspace_objects.filter(pk=row.pk).update(
+                created_at=created_at
+            )
+        response = auth_client.get(f"/simulate/v3/call-executions/{call_id}/")
+        assert response.status_code == 200, response.content
+        data = response.json()
+        detail = data.get("result", data)
+        assert detail["text_timeline_source"] is None
         assert [turn["start_time_ms"] for turn in detail["transcript"]] == [0, 10000]
         # An older finished result with only the runner marker is still direct.
         finished = SimpleNamespace(
