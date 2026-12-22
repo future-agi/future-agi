@@ -767,7 +767,7 @@ def test_replay_set_null_on_session_and_published_by_and_cascade_on_version(
 def test_evidence_migration_has_no_runpython_and_single_leaf():
     loader = MigrationLoader(None, ignore_no_migrations=True)
     assert loader.graph.leaf_nodes("simulate") == [
-        ("simulate", "0204_env_hub_evidence")
+        ("simulate", "0205_env_hub_review")
     ]
 
     migration = loader.disk_migrations[("simulate", "0204_env_hub_evidence")]
