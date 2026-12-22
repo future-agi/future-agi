@@ -2709,7 +2709,7 @@ def _published_ports(compose: Path, profile: str) -> set[str]:
             continue
         for mapping in service.get("ports", []):
             found = re.fullmatch(
-                r"(?:(?:127\.0\.0\.1|\$\{[A-Z_]+:-127\.0\.0\.1\}):)?\$\{([A-Z_]+):-(\d+)\}:\d+",
+                r"(?:(?:127\.0\.0\.1|\$\{[A-Z_]+:?-127\.0\.0\.1\}):)?\$\{([A-Z_]+):-(\d+)\}:\d+",
                 mapping,
             )
             assert found, (
