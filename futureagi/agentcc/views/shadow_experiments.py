@@ -1,5 +1,6 @@
 import structlog
 from django.db.models import Avg, Count, Sum
+from django.http import Http404
 from django.utils import timezone
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -282,6 +283,8 @@ class AgentccShadowExperimentViewSet(
                 stats["token_delta_pct"] = 0
 
             return self._gm.success_response(stats)
+        except Http404:
+            return self._gm.not_found("Experiment not found")
         except Exception as e:
             logger.exception("shadow_experiment_stats_error", error=str(e))
             return self._gm.bad_request(str(e))

@@ -576,6 +576,9 @@ def builtin_config_error(name, config, threshold=None):
             if not _string_array(patterns):
                 return f"{field} must be an array of strings"
             for pattern in patterns:
+                if not pattern:
+                    # It matches every message.
+                    return f"{field} must not contain an empty pattern"
                 if reason := bounded_go_pattern_error(pattern):
                     return f"{field}: {reason}; Go runtime validates remaining syntax"
         return _length_error(config)

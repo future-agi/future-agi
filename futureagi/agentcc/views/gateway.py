@@ -54,6 +54,8 @@ from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.models.request_log import AgentccRequestLog
 from agentcc.models.request_metric_bucket import AgentccRequestMetricBucket
 from agentcc.org_config_defaults import (
+    cache_default_ttl_error,
+    cache_semantic_threshold_error,
     default_cost_tracking_config,
     normalize_cost_tracking_config,
 )
@@ -124,6 +126,7 @@ from agentcc.serializers.provider_credential import (
     REENTER_KEY_FOR_DESTINATION,
     ProviderBaseURLField,
     allows_keyless_system_one,
+    api_key_text_error,
     aws_key_id_error,
     aws_key_pair_error,
     changes_destination,
@@ -147,7 +150,10 @@ from agentcc.services.alert_channels import (
     edit_alert_channel,
     send_stored_channel_test,
 )
-from agentcc.services.budget_validation import budget_keys_validation_error
+from agentcc.services.budget_validation import (
+    budget_keys_validation_error,
+    budget_limits_error,
+)
 from agentcc.services.config_push import (
     _RULE_TO_REGISTRY,
     GATEWAY_SYNC_WARNING,
@@ -1564,7 +1570,16 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     elif field == "alerting":
                         reason = alerting_settings_error(value, lookups=lookups)
                     elif field == "budgets":
-                        reason = budget_keys_validation_error(org, value)
+                        # The limits this request sends: a bad one already
+                        # stored does not block another change.
+                        reason = budget_limits_error(
+                            submitted
+                        ) or budget_keys_validation_error(org, value)
+                    elif field == "cache":
+                        # Also as sent, for the same reason.
+                        reason = cache_default_ttl_error(
+                            submitted
+                        ) or cache_semantic_threshold_error(submitted)
                     elif field == "mcp":
                         reason = (
                             mcp_server_id_error(value, stored_mcp=existing)
@@ -1765,6 +1780,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 k: v.strip() if isinstance(v, str) else v
                 for k, v in new_cred_values.items()
             }
+            if reason := api_key_text_error(new_cred_values):
+                return self._gm.bad_request(reason)
             # Whether the provider is turned on, only when the request says
             # so: a save that leaves it out keeps the saved state, so an edit
             # cannot turn a provider that was turned off back on with its
@@ -2852,9 +2869,11 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     level,
                     budget_config,
                 )
-                key_error = budget_keys_validation_error(org, updated_budgets)
-                if key_error:
-                    raise SettingsRefused(key_error)
+                reason = budget_limits_error(
+                    _set_budget_level_config({}, level, budget_config)
+                ) or budget_keys_validation_error(org, updated_budgets)
+                if reason:
+                    raise SettingsRefused(reason)
                 cfg.budgets = updated_budgets
 
             new_config, synced = self._update_org_config(

@@ -1,4 +1,5 @@
 import structlog
+from django.db import IntegrityError, transaction
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
@@ -12,6 +13,9 @@ from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
+
+_NAME_TAKEN = {"name": ["A property with this name already exists."]}
+_FAILED = "The request could not be completed. Check the values and retry."
 
 
 class AgentccCustomPropertySchemaViewSet(
@@ -38,7 +42,7 @@ class AgentccCustomPropertySchemaViewSet(
             return self._gm.success_response(serializer.data)
         except Exception as e:
             logger.exception("custom_property_list_error", error=str(e))
-            return self._gm.bad_request(str(e))
+            return self._gm.bad_request(_FAILED)
 
     def retrieve(self, request, *args, **kwargs):
         try:
@@ -59,13 +63,20 @@ class AgentccCustomPropertySchemaViewSet(
             if org is None:
                 return self._gm.bad_request("Organization context is required")
             get_or_create_org_config(org)
-            schema = serializer.save(organization=org)
+            with transaction.atomic():
+                schema = serializer.save(organization=org)
             return self._gm.success_response(
                 AgentccCustomPropertySchemaSerializer(schema).data
             )
+        except IntegrityError as e:
+            # Its text names the constraint and quotes the row.
+            if "unique_agentcc_custom_property_name" not in str(e):
+                logger.exception("custom_property_create_error")
+                return self._gm.bad_request(_FAILED)
+            return self._gm.bad_request(_NAME_TAKEN)
         except Exception as e:
             logger.exception("custom_property_create_error", error=str(e))
-            return self._gm.bad_request(str(e))
+            return self._gm.bad_request(_FAILED)
 
     def update(self, request, *args, **kwargs):
         try:
@@ -75,13 +86,20 @@ class AgentccCustomPropertySchemaViewSet(
             )
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
-            schema = serializer.save()
+            with transaction.atomic():
+                schema = serializer.save()
             return self._gm.success_response(
                 AgentccCustomPropertySchemaSerializer(schema).data
             )
+        except IntegrityError as e:
+            # Its text names the constraint and quotes the row.
+            if "unique_agentcc_custom_property_name" not in str(e):
+                logger.exception("custom_property_update_error")
+                return self._gm.bad_request(_FAILED)
+            return self._gm.bad_request(_NAME_TAKEN)
         except Exception as e:
             logger.exception("custom_property_update_error", error=str(e))
-            return self._gm.bad_request(str(e))
+            return self._gm.bad_request(_FAILED)
 
     def partial_update(self, request, *args, **kwargs):
         kwargs["partial"] = True
@@ -94,7 +112,7 @@ class AgentccCustomPropertySchemaViewSet(
             return self._gm.success_response({"deleted": True})
         except Exception as e:
             logger.exception("custom_property_delete_error", error=str(e))
-            return self._gm.bad_request(str(e))
+            return self._gm.bad_request(_FAILED)
 
     @action(detail=False, methods=["post"])
     def validate(self, request):
@@ -119,4 +137,4 @@ class AgentccCustomPropertySchemaViewSet(
             )
         except Exception as e:
             logger.exception("custom_property_validate_error", error=str(e))
-            return self._gm.bad_request(str(e))
+            return self._gm.bad_request(_FAILED)

@@ -35,6 +35,7 @@ from agentcc.guardrail_settings import (
 from agentcc.mcp_settings import masked_mcp_settings
 from agentcc.models import AgentccAPIKey, AgentccGuardrailPolicy, AgentccOrgConfig
 from agentcc.org_config_defaults import (
+    cache_default_ttl_error,
     cache_semantic_threshold_error,
     default_cache_config,
     default_cost_tracking_config,
@@ -45,6 +46,7 @@ from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerialize
 from agentcc.services import guardrail_urls
 from agentcc.services.budget_validation import (
     budget_keys_validation_error,
+    budget_limits_error,
     match_budget_keys,
 )
 from agentcc.services.config_push import (
@@ -1075,6 +1077,8 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 "cache.semantic.enabled must be a boolean"
             )
+        if reason := cache_default_ttl_error(value):
+            raise serializers.ValidationError(reason)
         if reason := cache_semantic_threshold_error(value):
             raise serializers.ValidationError(reason)
         return normalize_cache_config(value)
@@ -1131,6 +1135,8 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
                             raise serializers.ValidationError(
                                 f"budgets.{level_key}.{name}.per_model.{model_name} must be a number"
                             ) from None
+        if reason := budget_limits_error(value):
+            raise serializers.ValidationError(reason)
         org = self.context.get("organization")
         if org is not None:
             key_error = budget_keys_validation_error(org, value)

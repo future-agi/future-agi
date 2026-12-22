@@ -125,6 +125,7 @@ def _validate_header_api_key(api_key: object) -> None:
         not isinstance(api_key, str)
         or not api_key
         or api_key != api_key.strip()
+        or not api_key.isascii()
         or _HEADER_CONTROL_CHARS_RE.search(api_key) is not None
     ):
         raise ValueError(_INVALID_CREDENTIAL_FORMAT_ERROR)
@@ -139,8 +140,8 @@ PROVIDER_REDIRECT_MESSAGE = (
     "and redirects are not followed. Check the Base URL and API Path Prefix."
 )
 _MALFORMED_SAVED_KEY = (
-    "The saved provider credential is malformed (it has surrounding whitespace "
-    "or a line break); rotate it."
+    "The saved provider credential is malformed (it has surrounding whitespace, "
+    "a line break or a character that is not plain ASCII); rotate it."
 )
 
 
@@ -156,7 +157,9 @@ def _refuse_provider_redirect(response):
 
 def _malformed_key(api_key):
     """Whether api_key would be refused as (part of) an HTTP header value."""
-    return api_key != api_key.strip() or not api_key.isprintable()
+    return (
+        api_key != api_key.strip() or not api_key.isascii() or not api_key.isprintable()
+    )
 
 
 def _provider_url_auth_values(base_url):
