@@ -1,0 +1,526 @@
+"""What the map build reads at volume, and that it draws the same map.
+
+- A group's links are counted from the drawn units (each weighted by the
+  units its dot stands for), not by a grouped join over the whole week: where
+  every unit is drawn they are the grouped join's exact shares.
+- Every cluster's dots, both weeks, come from one ranked read
+  (``_sample_all``): the same rows ``_sample`` gives each cluster and week.
+- Every lobed topic's counted parts come from one read per paired grouping:
+  the counts each topic's own read gave.
+- A build that has lapsed is served while one rebuild runs in the
+  background.
+"""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from datetime import timedelta
+
+import pytest
+from django.core.cache import cache
+from django.db.models import Count
+
+from tracer.services.topics import map_read
+from tracer.tests import test_topics_map_1_read as maps
+from tracer.tests._topics import topic
+from tracer.tests.test_topics_map_1_read import live_project as live_project
+from tracer.tests.test_topics_map_1_read import no_map_lobes as no_map_lobes
+
+pytestmark = pytest.mark.django_db
+
+NOW = maps.NOW
+THIS_START = NOW - timedelta(days=7)
+DAY0 = NOW - timedelta(days=14)
+NONE = object()
+OUTCOMES = (
+    "resolved",
+    "unresolved",
+    "escalated",
+    "partially_resolved",
+    "abandoned",
+    "unclear",
+)
+
+
+@pytest.fixture(autouse=True)
+def empty_cache():
+    cache.clear()
+    yield
+    cache.clear()
+
+
+# ─── Links: the drawn units against the old grouped join ─────────────────────
+def _old_links(project, lens, other_lens):
+    """The links as the build counted them before: one grouped read joining
+    each of the week's assignments to its assignment in ``other_lens``, the
+    units with none there counted as Other (none in Where it falls short)."""
+    from tracer.models.topics import Topic, TopicStatus
+    from tracer.services.topics import store
+
+    every = list(Topic.objects.filter(project=project, lens=lens))
+    by_id = {str(t.id): t for t in every}
+    shown = {
+        str(s) for s in (TopicStatus.ACTIVE, TopicStatus.CANDIDATE, TopicStatus.HIDDEN)
+    }
+    tops = [t for t in every if t.parent_id is None and str(t.status) in shown]
+    removed = {str(t.id) for t in tops if map_read._removed(t)}
+    catch_all = {str(t.id) for t in tops if map_read._catch_all(t)} | removed
+    resolve = map_read._folding(map_read._resolver(by_id), catch_all)
+
+    base = store.assignments(project, lens, window=(DAY0, NOW), include_other=True)
+    if lens == "short":
+        base = base.filter(topic_id__isnull=False)
+    week = base.filter(started_at__gte=THIS_START, started_at__lt=NOW)
+    totals: Counter = Counter()
+    for row in week.order_by().values("topic_id").annotate(n=Count("id")):
+        own = resolve(str(row["topic_id"])) if row["topic_id"] else map_read.OTHER
+        totals[own] += row["n"]
+    rows = (
+        week.filter(
+            fact__assignments__lens=other_lens, fact__assignments__deleted=False
+        )
+        .order_by()
+        .values("topic_id", "fact__assignments__topic_id")
+        .annotate(n=Count("id"))
+    )
+    table: dict[str, Counter] = defaultdict(Counter)
+    matched: Counter = Counter()
+    for row in rows:
+        own = resolve(str(row["topic_id"])) if row["topic_id"] else map_read.OTHER
+        paired = row["fact__assignments__topic_id"]
+        matched[own] += row["n"]
+        if paired is None and other_lens == "short":
+            continue
+        table[own][str(paired) if paired else map_read.OTHER] += row["n"]
+    if other_lens != "short":
+        for own, total in totals.items():
+            if total - matched[own] > 0:
+                table[own][map_read.OTHER] += total - matched[own]
+    names = {
+        str(k): v
+        for k, v in Topic.objects.filter(project=project).values_list("id", "name")
+    }
+    found = {}
+    for own, counter in table.items():
+        # The fixture keeps every group's counts apart, so the order of the
+        # top links never rests on a tie.
+        assert len(set(counter.values())) == len(counter), (own, counter)
+        whole = sum(counter.values())
+        found[own] = [
+            {
+                "lens": other_lens,
+                "cluster_id": target,
+                "name": names.get(target, "Other"),
+                "share": round(n / whole, 4),
+            }
+            for target, n in counter.most_common(map_read.LINKS_TOP)
+        ]
+    return found
+
+
+def _unit(project, uid, days_ago, want, *, short=NONE, did=NONE, i=0):
+    """One unit: its want assignment (a topic or None) placed on the want
+    and What the AI did maps, and its short and did assignments when given
+    (None: an assignment with no topic; NONE: no assignment)."""
+    f = maps.fact(
+        project,
+        uid,
+        NOW - timedelta(days=days_ago, minutes=i),
+        outcome=OUTCOMES[i % len(OUTCOMES)],
+    )
+    maps.assign(project, "want", f, want)
+    maps.place(project, "want", f, (i % 7) * 0.3, (i // 7) * 0.3)
+    if short is not NONE:
+        maps.assign(project, "short", f, short)
+    if did is not NONE:
+        maps.assign(project, "did", f, did)
+        maps.place(project, "did", f, (i % 5) * 0.4, (i // 5) * 0.4)
+    return f
+
+
+def _units(project, prefix, want, days_ago, shorts, dids, start=0):
+    for n, (short, did) in enumerate(zip(shorts, dids, strict=True)):
+        _unit(
+            project,
+            f"{prefix}-{n:03d}",
+            days_ago,
+            want,
+            short=short,
+            did=did,
+            i=start + n,
+        )
+
+
+def _links_world(project):
+    refunds = topic(project, "Refunds")
+    delivery = topic(project, "Delivery")
+    login = topic(project, "Login", status="merged", merged_into=refunds)
+    catch_all = topic(project, "Other")
+    s1 = topic(project, "Said done while pending", lens="short")
+    s2 = topic(project, "Wrong order number", lens="short")
+    d1 = topic(project, "Looked up the order", lens="did")
+    d2 = topic(project, "Issued a refund", lens="did")
+    d3 = topic(project, "Handed to a person", lens="did")
+    for lens in ("want", "did"):
+        maps.layout(project, lens)
+    # Refunds: S1 6, S2 2 (+3 Login), no shortfall 2; D1 7, D2 1, none 2
+    # (Other), Login's D3 3.
+    _units(
+        project,
+        "r",
+        refunds,
+        1,
+        [s1] * 6 + [s2] * 2 + [None, NONE],
+        [d1] * 7 + [d2] + [NONE] * 2,
+    )
+    _units(project, "l", login, 2, [s2] * 3, [d3] * 3, start=10)
+    # Delivery: S2 4, S1 1, none 3; D2 5, D1 2, D3 1.
+    _units(
+        project,
+        "d",
+        delivery,
+        3,
+        [s2] * 4 + [s1] + [NONE] * 3,
+        [d2] * 5 + [d1] * 2 + [d3],
+        start=20,
+    )
+    # Other: units with no topic and the catch-all's. S1 3, none 4; D3 4,
+    # none 2, D1 1.
+    _units(project, "o", None, 4, [s1] * 3 + [NONE], [d3] * 4, start=30)
+    _units(project, "c", catch_all, 5, [NONE] * 3, [d1] + [NONE] * 2, start=40)
+    # Last week's units never count in this week's links.
+    _units(project, "past", delivery, 10, [s1] * 5, [d1] * 5, start=50)
+    return refunds, delivery
+
+
+@pytest.mark.parametrize("lens", ["want", "did"])
+def test_links_from_the_drawn_units_are_the_grouped_joins_exact_shares(
+    live_project, no_map_lobes, lens
+):
+    _links_world(live_project)
+
+    result = maps.model_for(live_project, lens)
+
+    assert result["meta"]["state"] == "ok"
+    # What the build keeps for topic pages is never sent.
+    assert map_read.SUBTOPIC_COUNTS not in result
+    # One dot a unit: every unit of the week is drawn.
+    assert result["meta"]["sessions_per_point"] == 1
+    pairs = [map_read.LINK_LENS[lens], *map_read.EXTRA_LINK_LENS.get(lens, ())]
+    old = {pair: _old_links(live_project, lens, pair) for pair in pairs}
+    linked = 0
+    for cluster in result["clusters"]:
+        if not cluster["size"]:
+            continue
+        expected = [link for pair in pairs for link in old[pair].get(cluster["id"], [])]
+        assert cluster["links"] == expected, cluster["name"]
+        linked += bool(expected)
+    assert linked >= 3
+
+
+def test_links_are_weighted_by_the_units_each_dot_stands_for():
+    refunds, other = "t-refunds", map_read.OTHER
+    # Topic ids that sort as named (a tie in share goes to the lower id).
+    s1, s2, d1, d2 = (f"00000000-0000-0000-0000-00000000000{n}" for n in range(1, 5))
+    drawn = [
+        (refunds, {"short": s1, "did": d1}, 10.0),
+        (refunds, {"short": s2}, 10.0),
+        (refunds, {"short": None, "did": d1}, 10.0),
+        (other, {"did": d2}, 2.5),
+        (other, {"did": d1}, 7.5),
+    ]
+
+    short = map_read._links_to(drawn, "short")
+    did = map_read._links_to(drawn, "did")
+
+    # A unit with no shortfall has no link; one with no did assignment is
+    # Other there.
+    assert [(link["cluster_id"], link["share"]) for link in short[refunds]] == [
+        (s1, 0.5),
+        (s2, 0.5),
+    ]
+    assert [(link["cluster_id"], link["share"]) for link in did[refunds]] == [
+        (d1, round(2 / 3, 4)),
+        (other, round(1 / 3, 4)),
+    ]
+    assert [(link["cluster_id"], link["share"]) for link in did[other]] == [
+        (d1, 0.75),
+        (d2, 0.25),
+    ]
+    # No topic of these ids: the names fall back to Other's.
+    assert {link["name"] for link in did[other]} == {"Other"}
+
+
+# ─── Sampling: one ranked read, the rows _sample gives ───────────────────────
+def test_one_ranked_read_draws_what_sampling_each_cluster_draws(live_project):
+    from tracer.services.topics import store
+
+    refunds = topic(live_project, "Refund status")
+    delivery = topic(live_project, "Delivery")
+    catch_all = topic(live_project, "Other")
+    maps.layout(live_project, "want")
+    for n in range(40):
+        f = maps.fact(
+            live_project,
+            f"r-{n:03d}",
+            NOW - timedelta(days=1 + n % 5, minutes=n),
+            outcome=("resolved", "resolved", "resolved", "unresolved")[n % 4],
+        )
+        maps.assign(live_project, "want", f, refunds)
+        if n % 3:
+            # A third of the group has no place on the map.
+            maps.place(live_project, "want", f, n * 0.1, 0.0)
+    maps.group(
+        live_project,
+        "want",
+        refunds,
+        10,
+        prefix="r-last",
+        days_ago=9,
+        outcomes=("resolved", "unresolved"),
+    )
+    maps.group(live_project, "want", delivery, 12, prefix="d", centre=(3.0, 0.0))
+    maps.group(live_project, "want", None, 9, prefix="o", centre=(-3.0, 0.0))
+    maps.group(live_project, "want", catch_all, 4, prefix="c", centre=(-4.0, 0.0))
+    base = store.assignments(live_project, "want", window=(DAY0, NOW))
+    members = {str(refunds.id): [str(refunds.id)], str(delivery.id): [str(delivery.id)]}
+    other_ids = [str(catch_all.id)]
+    weeks = {"this": (THIS_START, NOW), "last": (DAY0, THIS_START)}
+    plan = [
+        # Outcome quotas of 6 and 2 within the mapped units.
+        (str(refunds.id), "this", 8, {"resolved": 300, "unresolved": 100}),
+        # An outcome with no mapped units leaves its dots to the rest.
+        (str(refunds.id), "last", 3, {"resolved": 1, "unresolved": 1, "escalated": 5}),
+        # No outcome counts: the first units in md5 order.
+        (str(delivery.id), "this", 5, {"resolved": 0}),
+        # Other: no topic, or the catch-all's.
+        (map_read.OTHER, "this", 6, {"resolved": 4, "unresolved": 9}),
+        (map_read.OTHER, "last", 0, {"resolved": 1}),
+    ]
+    fields = map_read.POINT_FIELDS
+
+    batched = map_read._sample_all(
+        base,
+        live_project,
+        "want",
+        "v1",
+        plan,
+        members,
+        THIS_START,
+        fields,
+        other_ids=other_ids,
+    )
+
+    for key, week, limit, mix in plan:
+        one = map_read._sample(
+            base,
+            live_project,
+            "want",
+            "v1",
+            None if key == map_read.OTHER else members[key],
+            weeks[week],
+            limit,
+            fields,
+            other_ids=other_ids,
+            mix=mix,
+        )
+        expected = [{name: row[name] for name in fields} for row in one]
+        assert batched.get((key, week), []) == expected, (key, week)
+    assert len(batched[(str(refunds.id), "this")]) == 8
+    assert len(batched[(str(refunds.id), "last")]) == 3
+    assert len(batched[(map_read.OTHER, "this")]) == 6
+
+
+# ─── Counted parts: every lobed topic in one read ────────────────────────────
+def _old_counted(project, lens, topic_id, key, value, window):
+    """The count as each topic read it before: its units of the week (as
+    topic or subtopic, with what merged into it) the paired topic holds."""
+    from tracer.services.topics import store
+
+    mine = (
+        store.assignments(
+            project, lens, window=window, topic_ids=[topic_id], include_other=False
+        )
+        .order_by()
+        .values("fact_id")
+    )
+    return (
+        store.assignments(project, key, window=window, include_other=False)
+        .filter(topic_id=value, fact_id__in=mine)
+        .count()
+    )
+
+
+def test_every_lobed_topics_parts_are_counted_as_each_topic_counted_them(
+    live_project,
+):
+    refunds = topic(live_project, "Refunds")
+    late = topic(live_project, "Refund late", parent=refunds)
+    login = topic(live_project, "Login", status="merged", merged_into=refunds)
+    delivery = topic(live_project, "Delivery")
+    s1 = topic(live_project, "Said done while pending", lens="short")
+    s2 = topic(live_project, "Wrong order number", lens="short")
+    f1 = topic(live_project, "Frustrated", lens="feel")
+    plan = [
+        # (prefix, want topic, its subtopic, short, feel, days ago, units)
+        ("r", refunds, None, s1, f1, 1, 7),
+        ("rl", refunds, late, s2, None, 2, 4),
+        ("m", login, None, s1, f1, 3, 3),
+        ("d", delivery, None, s2, f1, 2, 5),
+        ("d2", delivery, None, s1, None, 4, 2),
+        ("x", refunds, None, s1, f1, 9, 6),
+    ]
+    for prefix, want, sub, short, feel, days_ago, n in plan:
+        for i in range(n):
+            f = maps.fact(
+                live_project,
+                f"{prefix}-{i:03d}",
+                NOW - timedelta(days=days_ago, minutes=i),
+            )
+            maps.assign(live_project, "want", f, want, sub_topic=sub)
+            maps.assign(live_project, "short", f, short)
+            if feel is not None:
+                maps.assign(live_project, "feel", f, feel)
+
+    def lobe(cid, key, value):
+        return {
+            "id": f"{cid}:{key}:{value}",
+            "rule": {"source": "link", "key": key, "v": str(value)},
+            "outcome_mix": {"resolved": 3, "unresolved": 1},
+            "size": 99,
+        }
+
+    pairs = {
+        str(refunds.id): [("short", s1.id), ("short", s2.id), ("feel", f1.id)],
+        str(delivery.id): [("short", s1.id), ("short", s2.id), ("feel", f1.id)],
+    }
+    clusters = {
+        cid: {"id": cid, "lobes": [lobe(cid, k, v) for k, v in rules]}
+        for cid, rules in pairs.items()
+    }
+    window = (THIS_START, NOW)
+
+    map_read._count_parts(
+        live_project, "want", [(c, cid) for cid, c in clusters.items()], window
+    )
+
+    seen = []
+    for cid, rules in pairs.items():
+        sizes = [part["size"] for part in clusters[cid]["lobes"]]
+        expected = [
+            _old_counted(live_project, "want", cid, k, v, window) for k, v in rules
+        ]
+        assert sizes == expected, cid
+        seen.extend(sizes)
+    # Refunds holds its subtopic's and Login's units: S1 7 + 3, S2 4, F1 10.
+    lobes = clusters[str(refunds.id)]["lobes"]
+    assert [part["size"] for part in lobes] == [10, 4, 10]
+    # Each part's outcome mix is scaled to its counted size.
+    assert [sum(part["outcome_mix"].values()) for part in lobes] == [10, 4, 10]
+    assert all(seen)
+
+
+# ─── A lapsed build: served while one rebuild runs ───────────────────────────
+def _key(project, lens="want"):
+    fresh = (
+        f"{map_read._open_suggestions(project, lens)}:"
+        f"{map_read._topics_changed(project, lens)}"
+    )
+    return f"{map_read._cache_key(project, lens, 'v1', NOW)}:{fresh}"
+
+
+def _lapse(project):
+    """The hour's build outlives its time: its fresh stamp is gone."""
+    cache.delete(f"{_key(project)}:{map_read.FRESH_STAMP}")
+
+
+def test_a_lapsed_build_is_served_while_one_rebuild_runs(
+    live_project, no_map_lobes, monkeypatch
+):
+    refunds = topic(live_project, "Refund status")
+    maps.layout(live_project, "want")
+    maps.group(live_project, "want", refunds, 6, prefix="r")
+    started = []
+    monkeypatch.setattr(
+        map_read, "_start_rebuild", lambda work: started.append(work) or True
+    )
+
+    def size(result):
+        cluster = next(c for c in result["clusters"] if c["id"] == str(refunds.id))
+        return cluster["size"]
+
+    assert size(maps.model_for(live_project)) == 6
+    assert started == []
+    # Within its time the build is served without a rebuild.
+    assert size(maps.model_for(live_project)) == 6
+    assert started == []
+    # The hour's build lapses, and a unit is read since.
+    _lapse(live_project)
+    maps.group(live_project, "want", refunds, 1, prefix="new", days_ago=2)
+
+    # Served the last build at once, with one rebuild asked for ...
+    assert size(maps.model_for(live_project)) == 6
+    assert len(started) == 1
+    # ... and only one while it runs.
+    assert size(maps.model_for(live_project)) == 6
+    assert len(started) == 1
+
+    started[0]()
+    assert size(maps.model_for(live_project)) == 7
+    assert len(started) == 1
+    # The rebuild gave its slot back: the next lapse rebuilds again.
+    _lapse(live_project)
+    assert size(maps.model_for(live_project)) == 7
+    assert len(started) == 2
+    # With no build kept at all, the read builds it itself.
+    cache.delete(_key(live_project))
+    assert size(maps.model_for(live_project)) == 7
+    assert len(started) == 2
+
+
+def test_a_read_after_an_edit_never_gets_the_last_build(
+    live_project, no_map_lobes, monkeypatch
+):
+    refunds = topic(live_project, "Refund status")
+    maps.layout(live_project, "want")
+    maps.group(live_project, "want", refunds, 6, prefix="r")
+    started = []
+    monkeypatch.setattr(
+        map_read, "_start_rebuild", lambda work: started.append(work) or True
+    )
+    maps.model_for(live_project)
+
+    refunds.name = "Refunds and returns"
+    refunds.save()
+    result = maps.model_for(live_project)
+
+    cluster = next(c for c in result["clusters"] if c["id"] == str(refunds.id))
+    assert cluster["name"] == "Refunds and returns"
+    assert started == []
+
+
+def test_a_map_that_cannot_be_drawn_drops_the_last_build(
+    live_project, no_map_lobes, monkeypatch
+):
+    refunds = topic(live_project, "Refund status")
+    maps.layout(live_project, "want")
+    maps.group(live_project, "want", refunds, 6, prefix="r")
+    monkeypatch.setattr(map_read, "_start_rebuild", lambda work: work() or True)
+    key = _key(live_project)
+    maps.model_for(live_project)
+    assert cache.get(key) is not None
+
+    # The same key built again while the grouping is sorting: not drawable.
+    real_build = map_read._build
+
+    def sorting(*args, **kwargs):
+        result = real_build(*args, **kwargs)
+        result["meta"]["state"] = "sorting"
+        return result
+
+    monkeypatch.setattr(map_read, "_build", sorting)
+    _lapse(live_project)
+    # The lapsed build is served once; its rebuild is not drawable.
+    assert maps.model_for(live_project)["meta"]["state"] == "ok"
+    assert cache.get(key) is None
+    assert maps.model_for(live_project)["meta"]["state"] == "sorting"

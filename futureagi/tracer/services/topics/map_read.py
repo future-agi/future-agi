@@ -23,8 +23,10 @@ parts and regions (``map_lobes``), release markers
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import math
+import threading
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
@@ -39,6 +41,7 @@ from django.db.models import (
     Exists,
     F,
     IntegerField,
+    Lookup,
     OuterRef,
     Q,
     Subquery,
@@ -47,7 +50,7 @@ from django.db.models import (
     Window,
 )
 from django.db.models.fields.json import KeyTransform
-from django.db.models.functions import MD5, RowNumber
+from django.db.models.functions import MD5, Cast, RowNumber
 from django.utils import timezone
 
 from tracer.services.topics import pg_memory
@@ -101,7 +104,8 @@ KIND_OF_LENS = {
     "feel": "feeling",
     "did": "behaviour",
 }
-# The lens each cluster's links pair with (exact aggregate).
+# The lens each cluster's links pair with (counted over the drawn units,
+# ``_links_to``).
 LINK_LENS = {"want": "short", "short": "want", "feel": "want", "did": "want"}
 # Groupings a lens also links to, after its paired one: a want topic's panel
 # lists What the AI did.
@@ -120,6 +124,19 @@ WARM_TTL_S = 600
 # is never older than this. Until then it keeps the build it made.
 WARM_REBUILD_S = 900
 WARM_STAMP = "warm-build"
+# A build is kept this long, and is fresh while its stamp lasts
+# (CACHE_SECONDS, or WARM_TTL_S for a warm's). Once lapsed it is still
+# served (its key holds the hour, the topics and the open suggestions, so
+# only units read since are missing) while one rebuild runs in the
+# background; the rebuild's slot is freed after REBUILD_SLOT_S should its
+# process die.
+KEPT_S = 3600
+FRESH_STAMP = "fresh"
+# This week's units by topic and subtopic, kept with a build for a topic
+# page's subtopics (``_focus``) and taken off every answer (``map_model``).
+SUBTOPIC_COUNTS = "_subtopic_counts"
+REBUILD_STAMP = "rebuild"
+REBUILD_SLOT_S = 300
 # The built-in groupings the hub can map, then the map's own.
 MAPPED_LENSES = ("want", "short", "feel")
 MAP_ONLY_LENS = "did"
@@ -421,16 +438,16 @@ def _catch_all_ids(project, lens: str) -> set[str]:
 def _positions(project, lens: str, layout_version: str, fact_ids: list) -> dict:
     from tracer.models.topics import TopicMapPoint
 
-    found = {}
-    for start in range(0, len(fact_ids), 2000):
-        rows = TopicMapPoint.no_workspace_objects.filter(
-            project=project,
-            lens=lens,
-            layout_version=layout_version,
-            fact_id__in=fact_ids[start : start + 2000],
-        ).values("fact_id", "x", "y", "z", "placed")
-        found.update({str(row["fact_id"]): row for row in rows})
-    return found
+    if not fact_ids:
+        return {}
+    rows = (
+        TopicMapPoint.no_workspace_objects.filter(
+            project=project, lens=lens, layout_version=layout_version
+        )
+        .filter(_AnyFact(F("fact_id"), fact_ids))
+        .values("fact_id", "x", "y", "z", "placed")
+    )
+    return {str(row["fact_id"]): row for row in rows}
 
 
 # ─── The model ───────────────────────────────────────────────────────────────
@@ -570,26 +587,67 @@ def _sorting_pct(project) -> float | None:
     return None
 
 
-def _week_counts(base, this_start, resolve) -> dict[str, dict]:
-    """Exact per-cluster counts: this week, last week, this week's outcome
-    buckets and units without a tool call."""
-    this = Q(started_at__gte=this_start)
-    last = Q(started_at__lt=this_start)
+def _week_counts(
+    project, lens, unit, window, this_start, resolve
+) -> tuple[dict[str, dict], int, list[list]]:
+    """``(counts, total_all, subs)``: exact per-cluster counts (this week,
+    last week, this week's outcome buckets and units without a tool call),
+    the units of ``unit`` this week, held by the grouping or not, and this
+    week's units by ``[topic id, subtopic id, units]`` (a topic page's
+    subtopics, ``_focus``).
+
+    One grouped read of the window's facts (as ``store.facts`` reads them),
+    each joined to its assignment in the grouping when it has one (Where it
+    falls short: one with a topic): the facts are read once for all of it,
+    and the assignments from their covering index alone
+    (``topic_asg_window_cover_idx``), with the units counted by fact."""
+    from django.db.models import FilteredRelation
+
+    from tracer.services.topics import store
+
+    held = Q(
+        assignments__project_id=project.pk,
+        assignments__lens=lens,
+        assignments__deleted=False,
+        assignments__started_at__gte=window[0],
+        assignments__started_at__lt=window[1],
+    )
+    if lens == "short":
+        held &= Q(assignments__topic__isnull=False)
+    this = Q(held__started_at__gte=this_start)
+    last = Q(held__started_at__lt=this_start)
     aggregates = {
-        "this": Count("id", filter=this),
-        "last": Count("id", filter=last),
-        "no_tool": Count("id", filter=this & Q(fact__no_tool=True)),
+        "this": Count("held__fact_id", filter=this),
+        "last": Count("held__fact_id", filter=last),
+        "no_tool": Count("held__fact_id", filter=this & Q(no_tool=True)),
+        "units": Count("id", filter=Q(started_at__gte=this_start, unit=unit)),
     }
     for bucket, outcomes in FACT_OUTCOMES.items():
         aggregates[f"o_{bucket}"] = Count(
-            "id", filter=this & Q(fact__outcome__in=outcomes)
+            "held__fact_id", filter=this & Q(outcome__in=outcomes)
         )
         aggregates[f"l_{bucket}"] = Count(
-            "id", filter=last & Q(fact__outcome__in=outcomes)
+            "held__fact_id", filter=last & Q(outcome__in=outcomes)
         )
+    rows = (
+        store.facts(project, window=window)
+        .annotate(held=FilteredRelation("assignments", condition=held))
+        .order_by()
+        .values("held__topic_id", "held__sub_topic_id")
+        .annotate(**aggregates)
+    )
     counts: dict[str, dict] = {}
-    for row in base.order_by().values("topic_id").annotate(**aggregates):
-        topic_id = str(row["topic_id"]) if row["topic_id"] else None
+    total_all = 0
+    subs: list[list] = []
+    for row in rows:
+        total_all += row["units"]
+        if not row["this"] and not row["last"]:
+            # The facts the grouping doesn't hold count in total_all only.
+            continue
+        held_topic = row["held__topic_id"]
+        topic_id = str(held_topic) if held_topic else None
+        if topic_id and row["held__sub_topic_id"] and row["this"]:
+            subs.append([topic_id, str(row["held__sub_topic_id"]), row["this"]])
         key = resolve(topic_id) if topic_id else OTHER
         entry = counts.setdefault(key, _no_counts())
         entry["this"] += row["this"]
@@ -598,7 +656,7 @@ def _week_counts(base, this_start, resolve) -> dict[str, dict]:
         for bucket in BUCKETS:
             entry["mix"][bucket] += row[f"o_{bucket}"]
             entry["mix_last"][bucket] += row[f"l_{bucket}"]
-    return counts
+    return counts, total_all, subs
 
 
 def _no_counts() -> dict:
@@ -642,7 +700,8 @@ def _sample(
 ):
     """Up to ``limit`` assignments of the cluster (``members`` topic ids, or
     None for Other: no topic, or one of ``other_ids``) in ``week`` that have a
-    map position, in md5 order.
+    map position, in md5 order. The build draws every cluster at once
+    (``_sample_all``); this one-cluster read is what it is held to.
 
     With ``mix`` (the cluster's exact outcome counts in ``week``) the dots
     are drawn per outcome, as many of each as its share of ``limit``, so the
@@ -713,6 +772,173 @@ def _sample(
         picked.extend(more.order_by("order_hash", "unit_id").values(*names)[:short])
         picked.sort(key=lambda row: (row["order_hash"], row["unit_id"]))
     return picked
+
+
+def _outcome_stratum():
+    """A unit's outcome bucket as ``_sample`` draws dots per outcome."""
+    return Case(
+        *(
+            When(fact__outcome__in=outcomes, then=Value(bucket))
+            for bucket, outcomes in FACT_OUTCOMES.items()
+        ),
+        default=Value("unclear"),
+        output_field=CharField(),
+    )
+
+
+def _sample_all(
+    base,
+    project,
+    lens,
+    layout_version,
+    plan,
+    members,
+    this_start,
+    fields,
+    other_ids=(),
+) -> dict[tuple[str, str], list[dict]]:
+    """``{(cluster id, week): rows}``: for each ``(cluster id, week, limit,
+    mix)`` of ``plan`` the rows ``_sample`` gives that cluster (``members``
+    of a topic, or Other) in that week ("this" from ``this_start``, else
+    "last"), in two reads instead of one per cluster and week.
+
+    The first read ranks each cluster's mapped units per week and outcome
+    in md5 order and keeps those ranked within the cluster's limit: they
+    hold every unit ``_sample`` can pick, its outcome quotas and the fill
+    after them alike (a unit among the first ``limit`` of its cluster is
+    among the first ``limit`` of its outcome). The picks are made here as
+    ``_sample`` makes them, and the second read fetches their fields."""
+    from tracer.models.topics import TopicMapPoint
+
+    wanted = [(key, week, limit, mix) for key, week, limit, mix in plan if limit > 0]
+    if not wanted:
+        return {}
+    keys = {key for key, *_ in wanted}
+    whens = []
+    parts = []
+    if OTHER in keys:
+        other = Q(topic_id__isnull=True)
+        if other_ids:
+            other |= Q(topic_id__in=list(other_ids))
+        whens.append(When(other, then=Value(OTHER)))
+        parts.append(other)
+    for key in sorted(keys - {OTHER}):
+        ids = list(members.get(key) or [])
+        if ids:
+            whens.append(When(topic_id__in=ids, then=Value(key)))
+            parts.append(Q(topic_id__in=ids))
+    if not whens:
+        return {}
+    scope = parts[0]
+    for part in parts[1:]:
+        scope |= part
+    has_point = TopicMapPoint.no_workspace_objects.filter(
+        project=project,
+        lens=lens,
+        layout_version=layout_version,
+        fact_id=OuterRef("fact_id"),
+    )
+    rows = (
+        base.filter(scope)
+        .filter(Exists(has_point))
+        .annotate(
+            order_hash=MD5("unit_id"),
+            cluster=Case(*whens, default=Value(None), output_field=CharField()),
+            week=Case(
+                When(started_at__gte=this_start, then=Value("this")),
+                default=Value("last"),
+                output_field=CharField(),
+            ),
+            stratum=_outcome_stratum(),
+        )
+    )
+    limit_of = Case(
+        *(
+            When(Q(cluster=key, week=week), then=Value(limit))
+            for key, week, limit, _ in wanted
+        ),
+        default=Value(0),
+        output_field=IntegerField(),
+    )
+    ranked = rows.annotate(
+        rank=Window(
+            RowNumber(),
+            partition_by=[F("cluster"), F("week"), F("stratum")],
+            order_by=[F("order_hash").asc(), F("unit_id").asc()],
+        ),
+        within=limit_of,
+    )
+    grouped: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    kept = (
+        ranked.filter(rank__lte=F("within"))
+        .order_by("order_hash", "unit_id")
+        .values(
+            "fact_id", "unit_id", "order_hash", "cluster", "week", "stratum", "rank"
+        )
+    )
+    for row in kept:
+        grouped[(row["cluster"], row["week"])].append(row)
+
+    picks: dict[tuple[str, str], list[dict]] = {}
+    for key, week, limit, mix in wanted:
+        ranks = grouped.get((key, week), [])
+        quotas = largest_remainder(limit, mix) if mix and sum(mix.values()) else None
+        if not quotas:
+            picks[(key, week)] = ranks[:limit]
+            continue
+        picked = [row for row in ranks if row["rank"] <= quotas.get(row["stratum"], 0)]
+        short = limit - len(picked)
+        if short > 0:
+            # As _sample: the rest of the cluster's units in md5 order fill
+            # an outcome short of mapped units.
+            have = {row["unit_id"] for row in picked}
+            picked.extend([row for row in ranks if row["unit_id"] not in have][:short])
+            picked.sort(key=lambda row: (row["order_hash"], row["unit_id"]))
+        picks[(key, week)] = picked
+
+    fact_ids = [row["fact_id"] for picked in picks.values() for row in picked]
+    if not fact_ids:
+        return {pair: [] for pair in picks}
+    names = list(fields)
+    read = names if "fact_id" in names else ["fact_id", *names]
+    found = {
+        row["fact_id"]: row
+        for row in base.filter(_AnyFact(F("fact_id"), fact_ids)).values(*read)
+    }
+    return {
+        pair: [
+            {name: found[row["fact_id"]][name] for name in names}
+            for row in picked
+            if row["fact_id"] in found
+        ]
+        for pair, picked in picks.items()
+    }
+
+
+class _AnyFact(Lookup):
+    """``<column> = ANY(...)`` over fact ids, as one parameter (the ids
+    newline-joined and split on the server), not one per id: a build's
+    thousands of ids are not each bound and parsed into the statement."""
+
+    lookup_name = "topics_map_any_fact"
+    prepare_rhs = False
+
+    def as_sql(self, compiler, connection):
+        lhs, lhs_params = self.process_lhs(compiler, connection)
+        ids = "\n".join(str(fact_id) for fact_id in self.rhs)
+        return f"{lhs} = ANY(string_to_array(%s, %s)::uuid[])", (*lhs_params, ids, "\n")
+
+
+def _vectors(base, lens: str, fact_ids: list) -> dict:
+    """{fact id: its vector for the lens} of the given assignments."""
+    if not fact_ids:
+        return {}
+    rows = (
+        base.filter(_AnyFact(F("fact_id"), fact_ids))
+        .annotate(vector=KeyTransform(lens, "fact__embeddings"))
+        .values("fact_id", "vector")
+    )
+    return {row["fact_id"]: row["vector"] for row in rows}
 
 
 def _open_suggestions(project, lens: str) -> str:
@@ -1258,17 +1484,28 @@ def map_model(
         result = _focus(project, lens, result, str(topic_id), this_start, end)
     if unit_ids is not None:
         result = _matched(project, lens, result, unit_ids, (day0, end), this_start)
-    return result
+    return {key: value for key, value in result.items() if key != SUBTOPIC_COUNTS}
 
 
 def _hour_build(
-    project, config, lens, unit, layout, meta, end, *, warm: bool = False
+    project,
+    config,
+    lens,
+    unit,
+    layout,
+    meta,
+    end,
+    *,
+    warm: bool = False,
+    rebuild: bool = False,
 ) -> dict:
     """The grouping's one build for the hour ``end`` falls in (14 days to
     ``end``), kept so every read in the hour draws from it. A warm keeps it
     past the next warm (WARM_TTL_S), and builds it again unless its own last
     build rests on the same newest read and is younger than WARM_REBUILD_S
-    (``_warm_kept``)."""
+    (``_warm_kept``). Once the build has lapsed, a read is served the last
+    one of the same key (``KEPT_S``) while one rebuild runs in the
+    background (``_revalidate``); ``rebuild`` is that rebuild."""
     # A suggestion added, merged or ignored is no longer an island, and a
     # renamed, hidden or merged topic reads as it is now: a read after an
     # edit or a decision is never served the map from before it.
@@ -1282,7 +1519,13 @@ def _hour_build(
         kept = None if read is None else _warm_kept(key, read)
         if kept is not None:
             return kept
-    result: dict | None = None if warm else cache.get(key)
+    result: dict | None = None if warm or rebuild else cache.get(key)
+    if result is not None and not _fresh(key):
+        # Lapsed. The same key holds the same hour, topics and suggestions,
+        # so only units read since are missing from it: served as it is
+        # while one rebuild runs.
+        _revalidate(project, config, lens, unit, layout, end, key)
+        return result
     if result is None:
         result = _build(
             project,
@@ -1303,11 +1546,106 @@ def _hour_build(
         # briefly, so its sorted dots follow soon after.
         if result["meta"]["state"] == "ok":
             sorting = any(c["flags"].get("sorting") for c in result["clusters"])
-            ttl = WARM_TTL_S if warm else CACHE_SECONDS
-            cache.set(key, result, timeout=60 if sorting else ttl)
+            ttl = 60 if sorting else (WARM_TTL_S if warm else CACHE_SECONDS)
+            # Kept for KEPT_S, fresh for ttl (its stamp): one copy serves both.
+            cache.set(key, result, timeout=60 if sorting else KEPT_S)
+            _mark_fresh(key, ttl)
             if warm and not sorting:
                 _note_warm_build(key, read)
+        else:
+            # Not drawable now: the last build is not served in its place.
+            _drop_build(key)
     return result
+
+
+def _fresh(key: str) -> bool:
+    """Whether the build of ``key`` is still within its time (CACHE_SECONDS,
+    or WARM_TTL_S for a warm's). A cache that can't tell counts as fresh."""
+    try:
+        return cache.get(f"{key}:{FRESH_STAMP}") is not None
+    except Exception:  # noqa: BLE001 - the build is served as it is
+        logger.warning("topics_map_fresh_stamp_unreadable", exc_info=True)
+        return True
+
+
+def _mark_fresh(key: str, ttl: int) -> None:
+    try:
+        cache.set(f"{key}:{FRESH_STAMP}", 1, timeout=ttl)
+    except Exception:  # noqa: BLE001 - the next read only builds again
+        logger.warning("topics_map_fresh_stamp_unwritable", exc_info=True)
+
+
+def _drop_build(key: str) -> None:
+    try:
+        cache.delete_many([key, f"{key}:{FRESH_STAMP}"])
+    except Exception:  # noqa: BLE001 - it lapses on its own
+        logger.warning("topics_map_build_undropped", exc_info=True)
+
+
+def _revalidate(project, config, lens, unit, layout, end, key: str) -> None:
+    """Builds ``key`` again in the background, once at a time across
+    processes (a single-flight slot); a read meanwhile is served the last
+    build."""
+    from tracer.services.exact_aggregation_cache import (
+        claim_single_flight_slot,
+        release_single_flight_slot,
+    )
+
+    slot = f"{key}:{REBUILD_STAMP}"
+    try:
+        token = claim_single_flight_slot(slot, timeout_seconds=REBUILD_SLOT_S)
+    except Exception:  # noqa: BLE001 - the next read asks again
+        logger.warning("topics_map_rebuild_slot_unclaimed", exc_info=True)
+        return
+    if token is None:
+        return
+
+    def rebuild() -> None:
+        try:
+            with pg_memory.parallel_fallback():
+                days = day_names(end - timedelta(days=DAYS))
+                meta = _meta(project, lens, unit, days)
+                _hour_build(
+                    project, config, lens, unit, layout, meta, end, rebuild=True
+                )
+        except Exception:  # noqa: BLE001 - the last build is served meanwhile
+            logger.warning(
+                "topics_map_rebuild_failed",
+                project_id=str(project.id),
+                lens=lens,
+                exc_info=True,
+            )
+        finally:
+            release_single_flight_slot(slot, token)
+
+    if not _start_rebuild(rebuild):
+        release_single_flight_slot(slot, token)
+
+
+def _start_rebuild(work: Callable[[], None]) -> bool:
+    """Runs ``work`` on a thread of its own, with its own database
+    connections; False when no thread could be started."""
+
+    def run(context) -> None:
+        from django.db import connections
+
+        try:
+            context.run(work)
+        finally:
+            connections.close_all()
+
+    thread = threading.Thread(
+        target=run,
+        args=(contextvars.copy_context(),),
+        name="topics-map-rebuild",
+        daemon=True,
+    )
+    try:
+        thread.start()
+    except RuntimeError:  # no thread to be had: the next read asks again
+        logger.warning("topics_map_rebuild_thread_unstarted", exc_info=True)
+        return False
+    return True
 
 
 def _newest_read(project) -> str | None:
@@ -1350,7 +1688,8 @@ def _warm_kept(key: str, read: str) -> dict | None:
         if (timezone.now() - built).total_seconds() >= WARM_REBUILD_S:
             return None
         result = cache.get(key)
-        if not isinstance(result, dict) or not cache.touch(key, WARM_TTL_S):
+        fresh = f"{key}:{FRESH_STAMP}"
+        if not isinstance(result, dict) or not cache.touch(fresh, WARM_TTL_S):
             return None
         cache.touch(stamp_key, WARM_TTL_S)
     except Exception:  # noqa: BLE001 - the warm builds again
@@ -1646,8 +1985,19 @@ def _focus(project, lens, model: dict, topic_id: str, this_start, end) -> dict:
     base = store.assignments(
         project, lens, window=(this_start, end), include_other=True
     )
-    _subtopics(base, by_id, clusters, members, topic_id, this_start, end)
-    _counted_parts(project, lens, focus, topic_id, (this_start, end))
+    _subtopics(
+        base,
+        by_id,
+        clusters,
+        members,
+        topic_id,
+        this_start,
+        end,
+        counted=model.get(SUBTOPIC_COUNTS),
+    )
+    if focus["kind"] != "topic":
+        # A topic's parts were counted with the build, on the same week.
+        _counted_parts(project, lens, focus, topic_id, (this_start, end))
     keep = {topic_id, *(focus.get("neighbors") or [])[:FOCUS_NEIGHBOURS]}
     return {
         **model,
@@ -1680,56 +2030,96 @@ def _counted_parts(project, lens, focus: dict, topic_id: str, window) -> None:
     grouping carry the count the page's Breakdown gives that pair: the
     topic's units of the week that the paired topic also holds, counted
     rather than added up from the dots' weights. At most MAX_LOBES counts."""
+    _count_parts(project, lens, [(focus, topic_id)], window)
+
+
+def _count_parts(project, lens, groups, window) -> None:
+    """``_counted_parts`` for each ``(cluster, topic id)`` of ``groups`` at
+    once: one grouped read per paired grouping for all of them (not one per
+    topic), joining the two groupings' assignments of the week on the unit's
+    fact, each side read from its covering index alone."""
+    from django.db import connections
+
     from tracer.services.topics import store
 
-    lobes = list(focus.get("lobes") or [])
-    linked = [
-        lobe for lobe in lobes if (lobe.get("rule") or {}).get("source") == "link"
-    ]
-    if not linked:
-        return
-    mine = (
-        store.assignments(
-            project, lens, window=window, topic_ids=[topic_id], include_other=False
-        )
-        .order_by()
-        .values("fact_id")
-    )
-    # One grouped count per paired grouping (not one per part), so a cold
-    # build of the hub adds a query per topic with such parts at most.
+    parts = []
     wanted: dict[str, set[str]] = defaultdict(set)
-    for lobe in linked:
-        rule = lobe["rule"]
-        wanted[str(rule.get("key"))].add(str(rule.get("v")))
-    found: dict[tuple[str, str], int] = {}
-    for key, values in wanted.items():
-        rows = (
-            store.assignments(project, key, window=window, include_other=False)
-            .filter(topic_id__in=sorted(values), fact_id__in=mine)
-            .order_by()
-            .values("topic_id")
-            .annotate(n=Count("id"))
-        )
-        for row in rows:
-            found[(key, str(row["topic_id"]))] = int(row["n"])
-    counted = {}
-    for lobe in linked:
-        rule = lobe["rule"]
-        pair = (str(rule.get("key")), str(rule.get("v")))
-        counted[lobe.get("id")] = found.get(pair, 0)
-    # New dicts: the build these came from may be the hour's kept one. The
-    # part's outcome mix is scaled to the counted size, so its "N% failed"
-    # is taken on the same sessions as its count.
-    for index, lobe in enumerate(lobes):
-        if lobe.get("id") not in counted:
+    for focus, topic_id in groups:
+        lobes = list(focus.get("lobes") or [])
+        linked = [
+            lobe for lobe in lobes if (lobe.get("rule") or {}).get("source") == "link"
+        ]
+        if not linked:
             continue
-        size = counted[lobe.get("id")]
-        part = {**lobe, "size": size}
-        mix = lobe.get("outcome_mix")
-        if isinstance(mix, dict) and sum(mix.values()):
-            part["outcome_mix"] = largest_remainder(size, mix)
-        lobes[index] = part
-    focus["lobes"] = lobes
+        parts.append((focus, topic_id, lobes, linked))
+        for lobe in linked:
+            rule = lobe["rule"]
+            wanted[str(rule.get("key"))].add(str(rule.get("v")))
+    if not parts:
+        return
+    # Each topic's units as store.assignments(topic_ids=[topic]) reads them:
+    # as topic or subtopic, with every topic merged into it.
+    merges = store.merge_map(project, lens)
+    ids_of: dict[str, set[str]] = {}
+    for _, topic_id, _, _ in parts:
+        ids = {str(topic_id)}
+        for merged, target in merges.items():
+            if target in ids:
+                ids.add(merged)
+        ids_of[topic_id] = ids
+    every = sorted({tid for ids in ids_of.values() for tid in ids})
+    mine = (
+        store.assignments(project, lens, window=window, include_other=False)
+        .filter(Q(topic_id__in=every) | Q(sub_topic_id__in=every))
+        .order_by()
+        .values(c_fact=F("fact_id"), c_topic=F("topic_id"), c_sub=F("sub_topic_id"))
+    )
+    mine_sql, mine_params = store.sql_of(mine)
+    found: Counter = Counter()
+    for key, values in wanted.items():
+        # Every paired topic of the week is counted (the ones not asked for
+        # are left out below): a read by topic would leave the covering
+        # index for the rows.
+        paired = (
+            store.assignments(project, key, window=window, include_other=False)
+            .order_by()
+            .values(p_fact=F("fact_id"), p_topic=F("topic_id"))
+        )
+        paired_sql, paired_params = store.sql_of(paired)
+        with connections[paired.db].cursor() as cursor:
+            cursor.execute(
+                f'SELECT p."p_topic", m."c_topic", m."c_sub", COUNT(*) '
+                f"FROM ({paired_sql}) AS p "
+                f'JOIN ({mine_sql}) AS m ON m."c_fact" = p."p_fact" '
+                "GROUP BY 1, 2, 3",
+                (*paired_params, *mine_params),
+            )
+            rows = cursor.fetchall()
+        for paired_topic, own_topic, own_sub, n in rows:
+            if str(paired_topic) not in values:
+                continue
+            for topic_id, ids in ids_of.items():
+                if str(own_topic) in ids or (own_sub and str(own_sub) in ids):
+                    found[(topic_id, key, str(paired_topic))] += int(n)
+    for focus, topic_id, lobes, linked in parts:
+        counted = {}
+        for lobe in linked:
+            rule = lobe["rule"]
+            pair = (topic_id, str(rule.get("key")), str(rule.get("v")))
+            counted[lobe.get("id")] = found.get(pair, 0)
+        # New dicts: the build these came from may be the hour's kept one.
+        # The part's outcome mix is scaled to the counted size, so its "N%
+        # failed" is taken on the same sessions as its count.
+        for index, lobe in enumerate(lobes):
+            if lobe.get("id") not in counted:
+                continue
+            size = counted[lobe.get("id")]
+            part = {**lobe, "size": size}
+            mix = lobe.get("outcome_mix")
+            if isinstance(mix, dict) and sum(mix.values()):
+                part["outcome_mix"] = largest_remainder(size, mix)
+            lobes[index] = part
+        focus["lobes"] = lobes
 
 
 def _matched(project, lens, model: dict, unit_ids, window, this_start) -> dict:
@@ -1816,7 +2206,9 @@ def _build(
     base = store.assignments(project, lens, window=(day0, end), include_other=True)
     if lens == "short":
         base = base.filter(topic_id__isnull=False)
-    counts = _week_counts(base, this_start, resolve)
+    counts, total_all, subs = _week_counts(
+        project, lens, unit, (day0, end), this_start, resolve
+    )
     for t in tops:
         counts.setdefault(str(t.id), _no_counts())
     if lens != "short":
@@ -1835,72 +2227,78 @@ def _build(
         for island in islands:
             sizes_this[island["id"]] = island["size"]
     total = sum(v["this"] for v in counts.values())
-    total_all = store.facts(project, unit=unit, window=(this_start, end)).count()
     spp, q_this, q_last = plan_dots(sizes_this, sizes_last, max_points)
 
     fields = POINT_FIELDS + (DID_FIELDS if lens == "did" else ())
-    weeks = {"this": (this_start, end), "last": (day0, this_start)}
     sampled: list[tuple[str, str, dict]] = []  # (cluster id, week, row)
     # A suggestion just added holds the units it was found in (they move in
     # when it is added): those are its dots first, and only the rest of its
     # quota is carved out of Other until the sort run fills it.
     own_dots: Counter = Counter()
-    for key in counts:
+    plan = [
+        (
+            key,
+            week,
+            quotas.get(key, 0),
+            counts[key]["mix" if week == "this" else "mix_last"],
+        )
+        for key in counts
+        if not (key == OTHER and islands)
+        for week, quotas in (("this", q_this), ("last", q_last))
+    ]
+    if islands:
+        # Other's last week is drawn as any group's. This week's is carved
+        # into the islands below, from its first units in md5 order: as many
+        # as the islands and Other could ask for, read with the rest.
+        plan.append(
+            (
+                OTHER,
+                "last",
+                q_last.get(OTHER, 0),
+                counts.get(OTHER, _no_counts())["mix_last"],
+            )
+        )
+        most = q_this.get(OTHER, 0) + sum(
+            q_this.get(island["id"], 0) for island in islands
+        )
+        plan.append((OTHER, "this", 2 * most, None))
+    drawn = _sample_all(
+        base,
+        project,
+        lens,
+        layout.layout_version,
+        plan,
+        members,
+        this_start,
+        fields,
+        other_ids=other_ids,
+    )
+    for key, week, _, _ in plan:
         if key == OTHER and islands:
             continue
-        ids = None if key == OTHER else members[key]
-        for week, quotas in (("this", q_this), ("last", q_last)):
-            rows = _sample(
-                base,
-                project,
-                lens,
-                layout.layout_version,
-                ids,
-                weeks[week],
-                quotas.get(key, 0),
-                fields,
-                other_ids=other_ids,
-                mix=counts[key]["mix" if week == "this" else "mix_last"],
-            )
-            sampled.extend((key, week, row) for row in rows)
-            if week == "this":
-                own_dots[key] = len(rows)
+        rows = drawn.get((key, week), [])
+        sampled.extend((key, week, row) for row in rows)
+        if week == "this":
+            own_dots[key] = len(rows)
     if islands:
         island_quota = {
             island["id"]: max(0, q_this.get(island["id"], 0) - own_dots[island["id"]])
             for island in islands
         }
         island_quota[OTHER] = q_this.get(OTHER, 0)
-        candidates = _sample(
-            base,
-            project,
-            lens,
-            layout.layout_version,
-            None,
-            weeks["this"],
-            2 * sum(island_quota.values()),
-            fields,
-            vector_lens=lens,
-            other_ids=other_ids,
-        )
+        # As _sample(vector_lens=lens) gives them: Other's first units this
+        # week in md5 order, each with its vector for the lens.
+        candidates = drawn.get((OTHER, "this"), [])[: 2 * sum(island_quota.values())]
+        vectors = _vectors(base, lens, [row["fact_id"] for row in candidates])
+        candidates = [
+            {**row, "vector": vectors.get(row["fact_id"])} for row in candidates
+        ]
         carved = _carve_other(
             candidates, islands, island_quota, _min_sim(config.embed_model)
         )
         for key, rows in carved.items():
             sampled.extend((key, "this", row) for row in rows)
-        rows = _sample(
-            base,
-            project,
-            lens,
-            layout.layout_version,
-            None,
-            weeks["last"],
-            q_last.get(OTHER, 0),
-            fields,
-            other_ids=other_ids,
-            mix=counts.get(OTHER, _no_counts())["mix_last"],
-        )
-        sampled.extend((OTHER, "last", row) for row in rows)
+        sampled.extend((OTHER, "last", row) for row in drawn.get((OTHER, "last"), []))
 
     fact_ids = [str(row["fact_id"]) for _, _, row in sampled]
     where = _positions(project, lens, layout.layout_version, fact_ids)
@@ -1910,6 +2308,10 @@ def _build(
     )
     pts: list[dict] = []
     private: dict[str, dict] = {}
+    # This week's drawn units, each with the group its own assignment counts
+    # under, its links and the units its dot stands for: what the groups'
+    # links are counted from (_cluster_links).
+    drawn_links: list[tuple[str, dict, float]] = []
     for key, week, row in sampled:
         position = where.get(str(row["fact_id"]))
         if position is None:
@@ -1950,6 +2352,10 @@ def _build(
         if lens == "short" and point["links"].get("short") == OTHER:
             point["links"]["short"] = None
         pts.append(point)
+        if week == "this":
+            topic = row.get("topic_id")
+            own = resolve(str(topic)) if topic else OTHER
+            drawn_links.append((own, point["links"], size / dots))
         if lens == "did" and week == "this":
             _collect_did(private, key, row)
 
@@ -1983,8 +2389,7 @@ def _build(
     _flag_since_layout(clusters, by_id, layout)
     _neighbours(clusters)
     color_indexes(clusters)
-    totals = {key: entry["this"] for key, entry in counts.items()}
-    _cluster_links(project, lens, base, clusters, totals, resolve, this_start, end)
+    _cluster_links(lens, clusters, drawn_links)
     if lens == "feel":
         _feel_parts(project, clusters, pts)
     if topic_id:
@@ -1994,12 +2399,13 @@ def _build(
     # A failing part named after a topic of the paired grouping carries its
     # counted size on the hub as on the topic page (and its Breakdown), not
     # its dots' weights added up: one count per such part, kept with the
-    # hour's build.
-    for cluster in clusters:
-        if cluster["kind"] == "topic" and cluster.get("lobes"):
-            _counted_parts(
-                project, lens, cluster, str(cluster["id"]), (this_start, end)
-            )
+    # hour's build, read for every such topic at once.
+    lobed = [
+        (cluster, str(cluster["id"]))
+        for cluster in clusters
+        if cluster["kind"] == "topic" and cluster.get("lobes")
+    ]
+    _count_parts(project, lens, lobed, (this_start, end))
     if lens == "did":
         _hook_regions(clusters, private)
     meta["releases"] = _releases(project, day0, end)
@@ -2040,27 +2446,42 @@ def _build(
         "clusters": clusters,
     }
     meta["highlights"] = _hook_highlights(model)
+    # Kept with the build for a topic page's subtopics; never sent.
+    model[SUBTOPIC_COUNTS] = subs
     return model
 
 
 def _point_links(project, lens: str, unit_ids: list[str]) -> dict[str, dict]:
+    from tracer.models.topics import TopicAssignment
     from tracer.services.topics import store
 
     if not unit_ids:
         return {}
-    wanted = set(unit_ids)
-    links: dict[str, dict] = defaultdict(dict)
-    for other in MAPPED:
-        if other == lens:
-            continue
-        rows = (
-            store.assignments(project, other, unit_ids=wanted, include_other=True)
-            .order_by()
-            .values("unit_id", "topic_id")
+    others = [other for other in MAPPED if other != lens]
+    # The other groupings' assignments of the units in one read, as
+    # store.assignments(unit_ids=...) reads each grouping's.
+    rows = (
+        store.of_units(
+            TopicAssignment.no_workspace_objects.filter(
+                project_id=project.pk, lens__in=others
+            ),
+            set(unit_ids),
         )
-        for row in rows:
-            topic = row["topic_id"]
-            links[str(row["unit_id"])][other] = (
+        .order_by()
+        # The topic as text: the ids are only ever compared and sent.
+        .annotate(topic_text=Cast("topic_id", output_field=CharField()))
+        .values_list("lens", "unit_id", "topic_text")
+    )
+    held: dict[tuple[str, str], Any] = {}
+    for other, unit_id, topic in rows:
+        held[(str(unit_id), other)] = topic
+    links: dict[str, dict] = defaultdict(dict)
+    for unit_id in dict.fromkeys(str(u) for u in unit_ids):
+        for other in others:
+            if (unit_id, other) not in held:
+                continue
+            topic = held[(unit_id, other)]
+            links[unit_id][other] = (
                 str(topic) if topic else (None if other == "short" else OTHER)
             )
     return links
@@ -2475,12 +2896,12 @@ def _stories(
     return keys[:STORY_KEYS_MAX], values
 
 
-def _cluster_links(project, lens, base, clusters, totals, resolve, this_start, end):
+def _cluster_links(lens, clusters, drawn) -> None:
     """Each cluster's top 3 groups in the paired lens, by share of its units
-    this week (exact). What users want also pairs with What the AI did (its
-    links follow, marked ``lens: "did"``), counted the same way as What the
-    AI did's own links back, so both directions agree. ``totals`` holds each
-    cluster's units this week."""
+    this week. What users want also pairs with What the AI did (its links
+    follow, marked ``lens: "did"``), counted the same way as What the AI
+    did's own links back, so both directions agree. ``drawn`` holds this
+    week's drawn units (``_links_to``)."""
     other_lens = LINK_LENS.get(lens)
     if not other_lens:
         return
@@ -2488,41 +2909,31 @@ def _cluster_links(project, lens, base, clusters, totals, resolve, this_start, e
     for cluster in clusters:
         cluster["links"] = []
     for paired_lens in pairs:
-        links = _links_to(base, resolve, paired_lens, this_start, end, totals)
+        links = _links_to(drawn, paired_lens)
         for cluster in clusters:
             if cluster["size"]:
                 cluster["links"].extend(links.get(cluster["id"], []))
 
 
-def _links_to(base, resolve, other_lens, this_start, end, totals) -> dict:
-    """{cluster id: its top links in ``other_lens``}. One grouped read that
-    joins each unit's assignment in the other grouping (one per unit); the
-    units with none there are Other, except in Where it falls short, where
-    a unit with no shortfall has no link."""
+def _links_to(drawn, other_lens) -> dict:
+    """{cluster id: its top links in ``other_lens``}, counted over this
+    week's drawn units (``(group its own assignment counts under, its links,
+    the units its dot stands for)``), each weighted by the units its dot
+    stands for. A unit with no assignment in the other grouping is Other
+    there, except in Where it falls short, where a unit with no shortfall
+    has no link. Where every unit of the week is drawn (one dot a unit) the
+    shares are the exact counts; past that they are the dots' estimate,
+    which reads no more than the build has already read."""
     from tracer.models.topics import Topic
 
-    rows = (
-        base.filter(started_at__gte=this_start, started_at__lt=end)
-        .filter(fact__assignments__lens=other_lens, fact__assignments__deleted=False)
-        .order_by()
-        .values("topic_id", "fact__assignments__topic_id")
-        .annotate(n=Count("id"))
-    )
     table: dict[str, Counter] = defaultdict(Counter)
-    matched: Counter = Counter()
-    for row in rows:
-        own = resolve(str(row["topic_id"])) if row["topic_id"] else OTHER
-        paired = row["fact__assignments__topic_id"]
-        matched[own] += row["n"]
-        target = str(paired) if paired else None
-        if target is None and other_lens == "short":
-            continue
-        table[own][target or OTHER] += row["n"]
-    if other_lens != "short":
-        for own, total in (totals or {}).items():
-            unpaired = total - matched[own]
-            if unpaired > 0:
-                table[own][OTHER] += unpaired
+    for own, links, weight in drawn:
+        target = links.get(other_lens)
+        if not target:
+            if other_lens == "short":
+                continue
+            target = OTHER
+        table[own][str(target)] += weight
     ids = {tid for counter in table.values() for tid in counter if tid != OTHER}
     names = {
         str(k): v
@@ -2533,6 +2944,7 @@ def _links_to(base, resolve, other_lens, this_start, end, totals) -> dict:
     found: dict[str, list[dict]] = {}
     for own, counter in table.items():
         whole = sum(counter.values()) or 1
+        top = sorted(counter.items(), key=lambda pair: (-pair[1], pair[0]))
         found[own] = [
             {
                 "lens": other_lens,
@@ -2540,7 +2952,7 @@ def _links_to(base, resolve, other_lens, this_start, end, totals) -> dict:
                 "name": names.get(target, "Other"),
                 "share": round(n / whole, 4),
             }
-            for target, n in counter.most_common(LINKS_TOP)
+            for target, n in top[:LINKS_TOP]
         ]
     return found
 
@@ -2595,21 +3007,35 @@ def _feel_parts(project, clusters, pts) -> None:
         cluster["parts"] = parts
 
 
-def _subtopics(base, by_id, clusters, members, topic_id, this_start, end) -> None:
+def _subtopics(
+    base, by_id, clusters, members, topic_id, this_start, end, counted=None
+) -> None:
+    """The topic's subtopics with this week's units each: from the build's
+    own counts (``counted``, ``[topic id, subtopic id, units]``), or read."""
     focus = next((c for c in clusters if c["id"] == topic_id), None)
     if focus is None:
         return
-    rows = (
-        base.filter(
-            started_at__gte=this_start,
-            started_at__lt=end,
-            topic_id__in=members.get(topic_id, [topic_id]),
-            sub_topic_id__isnull=False,
+    ids = members.get(topic_id, [topic_id])
+    rows: Any
+    if counted is not None:
+        held = set(ids)
+        per_sub: Counter = Counter()
+        for topic, sub, n in counted:
+            if topic in held:
+                per_sub[sub] += n
+        rows = [{"sub_topic_id": sub, "n": n} for sub, n in per_sub.items()]
+    else:
+        rows = (
+            base.filter(
+                started_at__gte=this_start,
+                started_at__lt=end,
+                topic_id__in=ids,
+                sub_topic_id__isnull=False,
+            )
+            .order_by()
+            .values("sub_topic_id")
+            .annotate(n=Count("id"))
         )
-        .order_by()
-        .values("sub_topic_id")
-        .annotate(n=Count("id"))
-    )
     subtopics = []
     for row in rows:
         sub = by_id.get(str(row["sub_topic_id"]))
