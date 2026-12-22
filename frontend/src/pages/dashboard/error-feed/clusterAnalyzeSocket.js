@@ -14,6 +14,7 @@
 // the client. A page reload starts fresh (the synthesis is cached server-side on
 // the cluster, so the headline still shows the last result).
 
+import { notifyAccountSwitchedClose } from "src/components/websocket/socket-auth";
 import { requestWebSocketUrl } from "src/components/websocket/use-socket";
 import { createConversation } from "src/sections/falcon-ai/hooks/useFalconAPI";
 import { useErrorFeedStore } from "./store";
@@ -113,7 +114,7 @@ function ensureSocket(token, workspaceId) {
           resolve(ws);
         };
         ws.onerror = () => reject(new Error("Connection error"));
-        ws.onclose = () => {
+        ws.onclose = (event) => {
           clearInterval(pingTimer);
           if (socket === ws) {
             socket = null;
@@ -124,7 +125,10 @@ function ensureSocket(token, workspaceId) {
           // dies mid-run left the thread STREAMING forever with Re-run disabled,
           // the only escape being a reload. The backend survives the disconnect
           // and finishes the run, but its frames go to a closed connection.
-          if (!ws._deliberateClose) failAllRuns();
+          if (!ws._deliberateClose) {
+            notifyAccountSwitchedClose(event);
+            failAllRuns();
+          }
         };
         ws.onmessage = (event) => {
           let parsed;
