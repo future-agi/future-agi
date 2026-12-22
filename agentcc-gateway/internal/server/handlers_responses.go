@@ -532,10 +532,10 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		// A failed response's error is the upstream's text, and a 200 body
 		// that is not a response is the upstream's error: it is stored and
 		// served with its URL credentials removed.
-		respBody = redactResponsesBodyWithSecrets(respBody, rc.ProviderSecrets()...)
+		respBody = h.echoKeptResponse(redactResponsesBodyWithSecrets(respBody, rc.ProviderSecrets()...), continuation)
 		stored = h.rememberResponseErr(ctx, respBody, ownerOrgID, continuation, true, false) == nil
 		if !stored {
-			respBody = markResponseNotStored(respBody)
+			respBody = setResponseStore(respBody, false)
 		}
 		return nil
 	}
@@ -567,7 +567,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 	if !committed {
 		// The commit runs only for a response no plugin recorded an error
 		// on; one served without it is still redacted, and not stored.
-		respBody = markResponseNotStored(redactResponsesBodyWithSecrets(respBody, rc.ProviderSecrets()...))
+		respBody = setResponseStore(redactResponsesBodyWithSecrets(respBody, rc.ProviderSecrets()...), false)
 	}
 	if !stored {
 		w.Header().Set("X-AgentCC-Response-Stored", "false")
@@ -803,6 +803,7 @@ relay:
 			// credentials in its failure text removed, the request's own
 			// provider credentials and every registered value included.
 			ev = redactResponsesStreamEvent(ev, isFailure, providerSecrets...)
+			ev = h.echoKeptResponseEvent(ev, continuation)
 			answer.Write(ev.Raw)
 			usage.Write(ev.Raw)
 			ttft.Write(ev.Raw)

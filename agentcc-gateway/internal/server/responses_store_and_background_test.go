@@ -106,6 +106,10 @@ func TestResponses_StoresEvenWhenUpstreamEchoesStoreFalseAndRespectsCallerOptOut
 		t.Fatalf("create status = %d, want 200; body=%s", createRec.Code, createRec.Body.String())
 	}
 
+	if !strings.Contains(createRec.Body.String(), `"store": true`) {
+		t.Errorf("create body = %s, want store true: the gateway keeps the response", createRec.Body.String())
+	}
+
 	// 2. GET by same org returns 200.
 	getReq := httptest.NewRequest(http.MethodGet, "/v1/responses/resp-or-123?id=resp-or-123", nil)
 	getReq.Header.Set("Authorization", "Bearer "+orgAKey)
@@ -237,4 +241,21 @@ func TestResponses_BackgroundTrueRefusedWhenUnsupported(t *testing.T) {
 			t.Fatalf("unexpected response body: %v", out)
 		}
 	})
+}
+
+// Only the value of store changes: every other byte of the upstream's answer,
+// its spacing and its nested store fields included, is what the client gets.
+func TestSetResponseStoreKeepsEveryOtherByte(t *testing.T) {
+	for _, c := range []struct{ body, want string }{
+		{`{"id":"r","store" : false , "n":1e3}`, `{"id":"r","store" : true , "n":1e3}`},
+		{`{"id":"r","a":{"store":false},"t":"<b>","store":false}`, `{"id":"r","a":{"store":false},"t":"<b>","store":true}`},
+		{`{"id":"r"}`, `{"store":true,"id":"r"}`},
+		{`{}`, `{"store":true}`},
+		{`[1]`, `[1]`},
+		{`{"id":`, `{"id":`},
+	} {
+		if got := string(setResponseStore([]byte(c.body), true)); got != c.want {
+			t.Errorf("setResponseStore(%s) = %s, want %s", c.body, got, c.want)
+		}
+	}
 }
