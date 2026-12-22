@@ -7,7 +7,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from django.db.models import Sum
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
@@ -21,7 +20,7 @@ from agentcc.models import (
     AgentccRequestMetricBucket,
 )
 from agentcc.views.gateway import (
-    _metric_buckets_in_scope,
+    _provider_bucket_stats_rows,
     _summarize_provider_stats,
 )
 from tfc.constants.levels import Level
@@ -248,17 +247,17 @@ class TestProvider24hUnstoredBuckets:
             latency_ms_sum=9000,
         )
 
-        req = SimpleNamespace(workspace=None)
-        rows = list(
-            _metric_buckets_in_scope(req, organization, since)
-            .values("provider", "workspace_id")
-            .annotate(
-                request_count=Sum("request_count"),
-                latency_sum=Sum("latency_ms_sum"),
-                latency_count=Sum("request_count"),
-                error_count=Sum("error_count"),
-            )
+        admin = _make_org_user(
+            organization,
+            role=OrganizationRoles.ADMIN,
+            level=Level.ADMIN,
         )
+        req = SimpleNamespace(
+            user=admin,
+            organization=organization,
+            workspace=None,
+        )
+        rows = _provider_bucket_stats_rows(req, organization, since)
         summary = _summarize_provider_stats(rows, None, set())
         assert summary["request_count"] == 5
         assert summary["avg_latency_ms"] == pytest.approx(200.0)

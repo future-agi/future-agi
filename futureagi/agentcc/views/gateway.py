@@ -763,6 +763,31 @@ def _metric_buckets_in_scope(request, org, since):
     return queryset
 
 
+def _provider_bucket_stats_rows(request, org, since) -> list[dict[str, Any]]:
+    """Aggregate 24h unstored metric buckets into provider summary rows."""
+    # Alias names must not shadow AgentccRequestMetricBucket fields.
+    rows = (
+        _metric_buckets_in_scope(request, org, since)
+        .values("provider", "workspace_id")
+        .annotate(
+            bucket_request_count=Sum("request_count"),
+            bucket_latency_sum=Sum("latency_ms_sum"),
+            bucket_error_count=Sum("error_count"),
+        )
+    )
+    return [
+        {
+            "provider": row["provider"],
+            "workspace_id": row["workspace_id"],
+            "request_count": row["bucket_request_count"] or 0,
+            "latency_sum": row["bucket_latency_sum"] or 0,
+            "latency_count": row["bucket_request_count"] or 0,
+            "error_count": row["bucket_error_count"] or 0,
+        }
+        for row in rows
+    ]
+
+
 def _default_workspace_ids_for_org(org) -> set[Any]:
     from accounts.models.workspace import Workspace
 
@@ -3134,17 +3159,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 )
                 for row in stats_qs:
                     stats_by_provider.setdefault(row["provider"], []).append(row)
-                bucket_stats_qs = (
-                    _metric_buckets_in_scope(request, org, since)
-                    .values("provider", "workspace_id")
-                    .annotate(
-                        request_count=Sum("request_count"),
-                        latency_sum=Sum("latency_ms_sum"),
-                        latency_count=Sum("request_count"),
-                        error_count=Sum("error_count"),
-                    )
-                )
-                for row in bucket_stats_qs:
+                for row in _provider_bucket_stats_rows(request, org, since):
                     stats_by_provider.setdefault(row["provider"], []).append(row)
 
             merged = []
