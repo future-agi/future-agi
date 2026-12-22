@@ -88,9 +88,12 @@ type APIKey struct {
 	mintedAt time.Time
 
 	// createdExpiresAt is the expiry the admin API set when it created this
-	// key (CreateExpiring); nil for other keys. A key sync that rebuilds the
-	// key keeps it: a list that carries no expiry for the key, or a later
-	// one, never lengthens the key's life past it. Guarded by KeyStore.mu.
+	// key (CreateExpiring); nil for other keys. An unversioned key sync that
+	// rebuilds the key keeps it: such a list that carries no expiry for the
+	// key, or a later one, never lengthens the key's life past it. A versioned
+	// row is the control plane's own record of the key, which an admin may have
+	// given a later expiry or none, so its expiry replaces this one. Guarded by
+	// KeyStore.mu.
 	createdExpiresAt *time.Time
 }
 
@@ -1246,9 +1249,10 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 // comes back: the control plane never re-activates a key, so a set that still
 // lists it was read before the revoke reached it (Django revokes a key here
 // before it drops the key from the set). A key the admin API created with an
-// expiry keeps that expiry when the set lists it with none or a later one. A
-// set fetched before the last one applied is older than what the store holds
-// and is ignored. An empty set loads
+// expiry keeps that expiry when the set lists it unversioned with none or a
+// later one; a versioned row's expiry applies as listed. A set fetched before
+// the last one applied is older than what the store holds and is ignored. An
+// empty set loads
 // nothing and keeps the keys in both indexes (it still counts as an applied
 // list); under the 733 latch it drops synced keys without user_id. Returns the
 // number of keys loaded from the incoming set. A key sync pull applies its
@@ -1497,8 +1501,8 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 	// store holds for its key puts the key back instead of loading.
 	removedByID := make(map[string]*APIKey)
 	prevCreatedAt := make(map[string]time.Time)
-	// The expiry the admin API set on a key it created: the reloaded key keeps
-	// it whatever the list says (see APIKey.createdExpiresAt).
+	// The expiry the admin API set on a key it created: a key reloaded from an
+	// unversioned row keeps it (see APIKey.createdExpiresAt).
 	createdExpiry := make(map[string]time.Time)
 	// Ephemeral keys made here are never listed: they stay until they expire.
 	ks.pruneExpiredEphemeralLocked(fetchedAt)
@@ -1585,7 +1589,7 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 		if (sk.CreatedAt == nil || sk.CreatedAt.IsZero()) && !prevCreatedAt[sk.KeyHash].IsZero() {
 			key.CreatedAt = prevCreatedAt[sk.KeyHash]
 		}
-		if expires, held := createdExpiry[sk.KeyHash]; held {
+		if expires, held := createdExpiry[sk.KeyHash]; held && sk.Version == 0 {
 			key.createdExpiresAt = &expires
 			if key.ExpiresAt == nil || expires.Before(*key.ExpiresAt) {
 				key.ExpiresAt = &expires

@@ -15,15 +15,11 @@ export function buildMcpClientConfigs(mcpUrl) {
       2,
     ),
     vscode: JSON.stringify(
-      { "mcp.servers": { futureagi: { type: "http", url: mcpUrl } } },
+      { servers: { futureagi: { type: "http", url: mcpUrl } } },
       null,
       2,
     ),
-    claudeDesktop: JSON.stringify(
-      { mcpServers: { futureagi: { url: mcpUrl } } },
-      null,
-      2,
-    ),
+    claudeDesktop: mcpUrl,
     windsurf: JSON.stringify(
       { mcpServers: { futureagi: { serverUrl: mcpUrl } } },
       null,

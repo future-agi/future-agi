@@ -1,5 +1,5 @@
 import React from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, userEvent, waitFor } from "src/utils/test-utils";
 
 const { enqueueSnackbarMock, getMock, gridState, sessionStoreState } =
@@ -88,6 +88,7 @@ vi.mock("../ReplaySessions/store", () => {
 import SessionGrid from "../Session-grid";
 import * as listCursorPagination from "../../LLMTracing/listCursorPagination";
 import { OBSERVE_LIST_REFRESH_EVENT } from "../../observeEvents";
+import { useTopicFilterMeta } from "../../../topics/explore/topicFilterStore";
 
 const sessionResponse = ({
   rows = [],
@@ -1542,5 +1543,58 @@ describe("SessionGrid cursor continuation", () => {
     expect(params.success).not.toHaveBeenCalled();
     expect(params.fail).toHaveBeenCalledOnce();
     expect(enqueueSnackbarMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("SessionGrid opened from a topic", () => {
+  const TOPIC_ID = "8f3a51c2-0000-4000-8000-0000000000a1";
+  const TOPIC = `want:${TOPIC_ID}`;
+  beforeEach(() => {
+    getMock.mockReset();
+    enqueueSnackbarMock.mockReset();
+    gridState.props = null;
+    gridState.api = null;
+    useTopicFilterMeta.setState({ sessions: null, traces: null });
+  });
+  afterEach(() => {
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("reads only the topic's sessions and keeps what the server says of it", async () => {
+    window.history.replaceState(null, "", `/?topic=${TOPIC}`);
+    const response = sessionResponse({
+      rows: [row(1)],
+      hasMore: false,
+      nextCursor: null,
+    });
+    response.data.result.metadata.topic_filter = {
+      topic_id: TOPIC_ID,
+      lens: "want",
+      name: "Refund status",
+      matched: 1,
+      share: 0.1,
+      total_sorted: 10,
+      sorting: false,
+    };
+    getMock.mockResolvedValueOnce(response);
+    renderGrid();
+    await getRows(makeParams());
+    expect(getMock.mock.calls[0][1].params.topic).toBe(TOPIC);
+    expect(useTopicFilterMeta.getState().sessions).toMatchObject({
+      topicId: TOPIC_ID,
+      name: "Refund status",
+      matched: 1,
+      share: 0.1,
+    });
+  });
+
+  it("reads every session when the address names no topic", async () => {
+    getMock.mockResolvedValueOnce(
+      sessionResponse({ rows: [row(1)], hasMore: false, nextCursor: null }),
+    );
+    renderGrid();
+    await getRows(makeParams());
+    expect(getMock.mock.calls[0][1].params).not.toHaveProperty("topic");
+    expect(useTopicFilterMeta.getState().sessions).toBeNull();
   });
 });

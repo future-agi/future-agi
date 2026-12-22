@@ -5,11 +5,13 @@ module imports no workflow code; each takes one plain dict as input.
 | Starter             | Workflow id                     | Queue    | Already running |
 |---------------------|---------------------------------|----------|-----------------|
 | start_enable        | topics-enable-{project}         | tasks_s  | use it          |
-| start_lens_backfill | topics-lens-{project}-{lens}    | tasks_s  | use it          |
-| start_resort        | topics-resort-{project}-{lens}  | tasks_s  | use it          |
+| start_lens_backfill | topics-lens-{project}-{lens}    | tasks_s  | use it (1)      |
+| start_resort      | topics-resort-{project}-{lens}  | tasks_s  | use it          |
 | start_refit         | topics-refit-{project}          | tasks_xl | use it          |
 | start_layout        | topics-layout-{project}-{lens}  | tasks_xl | use it          |
 | start_drain         | topics-drain-{project}          | tasks_s  | use it          |
+
+(1) A grouping switched back on restarts its sort: the running one ends.
 
 Each starter returns the workflow id. ``stop_project`` cancels a project's
 running drain, first sort, re-sorts, new-grouping sorts and map layouts
@@ -120,8 +122,12 @@ def start_enable(project_id: str, organization_id: str, preview_id: str | None) 
     )
 
 
-def start_lens_backfill(project_id: str, organization_id: str, lens: str) -> str:
-    """A new grouping's first sort on a live project (E30)."""
+def start_lens_backfill(
+    project_id: str, organization_id: str, lens: str, restart: bool = False
+) -> str:
+    """A new grouping's first sort on a live project (E30). ``restart``
+    (a grouping switched back on) ends a sort still running, which pages a
+    window that no longer holds, so the new one starts from the top."""
     return _start(
         LENS_BACKFILL_WORKFLOW,
         {
@@ -131,7 +137,7 @@ def start_lens_backfill(project_id: str, organization_id: str, lens: str) -> str
         },
         lens_backfill_id(project_id, lens),
         QUEUE_S,
-        USE_EXISTING,
+        TERMINATE_EXISTING if restart else USE_EXISTING,
         ENABLE_TIMEOUT,
     )
 

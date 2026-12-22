@@ -346,8 +346,17 @@ def test_suggestions_are_cached(auth_client, observe_project, monkeypatch):
     second = suggest(auth_client, observe_project, **body)
 
     assert first.status_code == status.HTTP_200_OK, first.content
-    assert first.json()["result"] == {"suggested": [item]}
-    assert second.json()["result"] == {"suggested": [item]}
+    # Beside them, New grouping's picks found in the project's data and the
+    # attributes its units hold: none here, as no unit has been read, which
+    # is every key they hold (kept with the cached answer too).
+    shown = {
+        "suggested": [item],
+        "groupings": [],
+        "attributes": [],
+        "attributes_whole": True,
+    }
+    assert first.json()["result"] == shown
+    assert second.json()["result"] == shown
     assert len(calls) == 1
     assert calls[0]["measure_id"] == "resolution_rate"
     assert calls[0]["topic_id"] is None

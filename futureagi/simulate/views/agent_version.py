@@ -10,6 +10,7 @@ from accounts.authentication import viewer_denied
 from model_hub.selectors.error_localizer import (
     list_error_localizer_tasks_for_call_executions,
 )
+from model_hub.utils.workspace_scope import request_organization
 from simulate.models import AgentDefinition, AgentVersion, CallExecution
 from simulate.models.agent_version import AgentVersionRestoreError
 from simulate.serializers.requests.agent_definition import (
@@ -134,8 +135,7 @@ class AgentVersionListView(APIView):
             agents = limit_without_workspace(AgentDefinition.objects.all(), request)
             agent = agents.get(
                 id=agent_id,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=request_organization(request),
                 deleted=False,
             )
 
@@ -295,8 +295,7 @@ class CreateAgentVersionView(APIView):
                     agent_definition=agent,
                     enabled=observability_enabled,
                     user_id=str(request.user.id),
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=request_organization(request),
                     workspace=agent.workspace,
                 )
 
@@ -357,8 +356,7 @@ class AgentVersionDetailView(APIView):
             agents = limit_without_workspace(AgentDefinition.objects.all(), request)
             agent = agents.get(
                 id=agent_id,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=request_organization(request),
                 deleted=False,
             )
 
@@ -517,8 +515,7 @@ class AgentVersionEvalSummaryView(APIView):
             version = candidates.get(
                 id=version_id,
                 agent_definition__id=agent_id,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=request_organization(request),
                 deleted=False,
             )
 
@@ -565,8 +562,7 @@ class AgentVersionCallExecutionView(APIView):
             version = candidates.get(
                 id=version_id,
                 agent_definition__id=agent_id,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=request_organization(request),
                 deleted=False,
             )
 

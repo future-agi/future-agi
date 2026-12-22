@@ -11,6 +11,7 @@ from agentcc.request_log_scope import OrganizationRequestLogScopeMixin
 from agentcc.serializers.request_log import AgentccRequestLogSerializer
 from agentcc.serializers.request_queries import GatewayOverviewQuerySerializer
 from agentcc.services.analytics import (
+    ChartWindowTooLarge,
     InvalidGroupBy,
     get_cost_breakdown,
     get_error_breakdown,
@@ -109,7 +110,7 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
                 metric_buckets=self.get_metric_buckets(),
             )
             return self._gm.success_response(result)
-        except InvalidGroupBy as e:
+        except (ChartWindowTooLarge, InvalidGroupBy) as e:
             return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception("analytics_usage_error", error=str(e))
@@ -154,6 +155,8 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
                 metric_buckets=self.get_metric_buckets(),
             )
             return self._gm.success_response(result)
+        except ChartWindowTooLarge as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception("analytics_latency_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -177,7 +180,7 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
                 metric_buckets=self.get_metric_buckets(),
             )
             return self._gm.success_response(result)
-        except InvalidGroupBy as e:
+        except (ChartWindowTooLarge, InvalidGroupBy) as e:
             return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception("analytics_error_error", error=str(e))
@@ -240,6 +243,8 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
                 self.get_queryset(), period_start, period_end, granularity
             )
             return self._gm.success_response(result)
+        except ChartWindowTooLarge as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception("analytics_guardrail_trends_error", error=str(e))
             return self._gm.bad_request(str(e))

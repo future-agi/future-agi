@@ -799,48 +799,58 @@ def pending_eval_hold_usd(
 
 def check_harness_usage(attempt: HostedHarnessAttempt, action: str) -> dict:
     decision = check_harness_action(str(attempt.job.organization_id), action)
+    # Read the job and scan receipts without holding FOR UPDATE on the shared
+    # HostedHarnessJob row so concurrent eval cost accruals do not stall behind
+    # receipt scans. Acquire FOR UPDATE only when metadata or limit_reached_at
+    # actually needs to be written.
+    job = HostedHarnessJob.no_workspace_objects.get(id=attempt.job_id)
+    max_credits = job_dollar_cap(job)
+    limit_hit = False
+    if decision["allowed"] and max_credits is not None and is_cloud_billing_active():
+        try:
+            # Savepoint isolates any DatabaseError when called inside an outer
+            # transaction so the fail-closed 402 refusal can still be persisted.
+            with transaction.atomic():
+                sim_usd, _ = provisional_sim_usd(job)
+                eval_usd = (job.fix_eval_cost_usd or Decimal(0)).quantize(
+                    Decimal("0.0001")
+                )
+                spent_credits = credits_of(sim_usd + eval_usd)
+                hold_usd = pending_eval_hold_usd(job)
+                projected_credits = credits_of(sim_usd + eval_usd + hold_usd)
+        except Exception:
+            # Fail closed with a 402 body rather than a 5xx: ALK retries 5xx six times.
+            logger.exception("harness_usage_check_pricing_failed job_id=%s", job.id)
+            decision = {
+                "allowed": False,
+                "error_code": "usage_check_failed",
+                "reason": "Unable to verify run credit limit right now.",
+            }
+        else:
+            if projected_credits >= max_credits:
+                limit_hit = True
+                decision = {
+                    "allowed": False,
+                    "error_code": "RUN_CREDIT_LIMIT",
+                    "reason": f"This run reached its limit of {max_credits} credits.",
+                    "current_usage": spent_credits,
+                    "limit": float(max_credits),
+                }
+    initial_metadata = job.payload.get("metadata") or {}
+    initial_usage_limit = initial_metadata.get("usage_limit")
+    initial_limit_reached_at = job.limit_reached_at
+    initial_eval_cost_usd = job.fix_eval_cost_usd or Decimal(0)
+    needs_write = (
+        not decision["allowed"]
+        or "usage_limit" in initial_metadata
+        or initial_limit_reached_at is not None
+    )
+    if not needs_write:
+        return decision
     with transaction.atomic():
         job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=attempt.job_id
         )
-        max_credits = job_dollar_cap(job)
-        limit_hit = False
-        if (
-            decision["allowed"]
-            and max_credits is not None
-            and is_cloud_billing_active()
-        ):
-            try:
-                # Savepoint isolates any DatabaseError so job.save() still commits the
-                # fail-closed 402 refusal instead of aborting the outer transaction.
-                with transaction.atomic():
-                    sim_usd, _ = provisional_sim_usd(job)
-                    eval_usd = (job.fix_eval_cost_usd or Decimal(0)).quantize(
-                        Decimal("0.0001")
-                    )
-                    spent_credits = credits_of(sim_usd + eval_usd)
-                    hold_usd = pending_eval_hold_usd(job)
-                    projected_credits = credits_of(sim_usd + eval_usd + hold_usd)
-            except Exception:
-                # Fail closed with a 402 body rather than a 5xx: ALK retries 5xx six times.
-                logger.exception("harness_usage_check_pricing_failed job_id=%s", job.id)
-                decision = {
-                    "allowed": False,
-                    "error_code": "usage_check_failed",
-                    "reason": "Unable to verify run credit limit right now.",
-                }
-            else:
-                if projected_credits >= max_credits:
-                    limit_hit = True
-                    decision = {
-                        "allowed": False,
-                        "error_code": "RUN_CREDIT_LIMIT",
-                        "reason": (
-                            f"This run reached its limit of {max_credits} credits."
-                        ),
-                        "current_usage": spent_credits,
-                        "limit": float(max_credits),
-                    }
         metadata = dict(job.payload.get("metadata") or {})
         update_fields: list[str] = []
         if not decision["allowed"]:
@@ -851,13 +861,21 @@ def check_harness_usage(attempt: HostedHarnessAttempt, action: str) -> dict:
                 job.limit_reached_at = timezone.now()
                 update_fields.append("limit_reached_at")
         else:
-            if "usage_limit" in metadata:
-                metadata.pop("usage_limit")
-                job.payload = {**job.payload, "metadata": metadata}
-                update_fields.append("payload")
-            if job.limit_reached_at is not None:
-                job.limit_reached_at = None
-                update_fields.append("limit_reached_at")
+            # Avoid clearing a newer limit written concurrently between the
+            # unlocked read and FOR UPDATE.
+            locked_eval_cost_usd = job.fix_eval_cost_usd or Decimal(0)
+            if (
+                job.limit_reached_at == initial_limit_reached_at
+                and metadata.get("usage_limit") == initial_usage_limit
+                and locked_eval_cost_usd <= initial_eval_cost_usd
+            ):
+                if "usage_limit" in metadata:
+                    metadata.pop("usage_limit")
+                    job.payload = {**job.payload, "metadata": metadata}
+                    update_fields.append("payload")
+                if job.limit_reached_at is not None:
+                    job.limit_reached_at = None
+                    update_fields.append("limit_reached_at")
         if update_fields:
             update_fields.append("updated_at")
             job.save(update_fields=update_fields)
@@ -1031,67 +1049,92 @@ def check_native_run_usage(
     """Per-call credit limit admission check for native voice runs."""
     if not test_execution_id or not is_cloud_billing_active():
         return {"allowed": True}
-    with transaction.atomic():
-        execution = (
-            TestExecution.no_workspace_objects.select_for_update()
-            .filter(id=test_execution_id)
-            .first()
+    # Read the execution and scan call receipts without holding FOR UPDATE on
+    # TestExecution so concurrent eval cost accruals never stall behind receipt
+    # scans. Acquire FOR UPDATE only when run_budget metadata needs to change.
+    execution = TestExecution.no_workspace_objects.filter(id=test_execution_id).first()
+    if execution is None:
+        return {"allowed": True}
+    metadata = dict(execution.execution_metadata or {})
+    budget = dict(metadata.get(NATIVE_RUN_BUDGET_KEY) or {})
+    max_credits = budget.get("max_credits")
+    if max_credits is None:
+        return {"allowed": True}
+    initial_usage_limit = budget.get("usage_limit")
+    initial_limit_reached_at = budget.get("limit_reached_at")
+    initial_eval_cost_usd = Decimal(str(budget.get("eval_cost_usd") or "0"))
+    limit_hit = False
+    decision: dict[str, Any] = {"allowed": True}
+    try:
+        with transaction.atomic():
+            sim_usd, _ = native_sim_usd(execution.id)
+            eval_usd = initial_eval_cost_usd.quantize(Decimal("0.0001"))
+            spent_credits = credits_of(sim_usd + eval_usd)
+            hold_usd = native_pending_eval_hold_usd(execution)
+            projected_credits = credits_of(sim_usd + eval_usd + hold_usd)
+    except Exception:
+        logger.exception(
+            "native_run_usage_check_pricing_failed test_execution_id=%s",
+            execution.id,
         )
-        if execution is None:
-            return {"allowed": True}
-        metadata = dict(execution.execution_metadata or {})
-        budget = dict(metadata.get(NATIVE_RUN_BUDGET_KEY) or {})
-        max_credits = budget.get("max_credits")
-        if max_credits is None:
-            return {"allowed": True}
-        limit_hit = False
-        decision: dict[str, Any] = {"allowed": True}
-        try:
-            with transaction.atomic():
-                sim_usd, _ = native_sim_usd(execution.id)
-                eval_usd = Decimal(str(budget.get("eval_cost_usd") or "0")).quantize(
-                    Decimal("0.0001")
-                )
-                spent_credits = credits_of(sim_usd + eval_usd)
-                hold_usd = native_pending_eval_hold_usd(execution)
-                projected_credits = credits_of(sim_usd + eval_usd + hold_usd)
-        except Exception:
-            logger.exception(
-                "native_run_usage_check_pricing_failed test_execution_id=%s",
-                execution.id,
-            )
+        decision = {
+            "allowed": False,
+            "error_code": "usage_check_failed",
+            "reason": "Unable to verify run credit limit right now.",
+        }
+    else:
+        if projected_credits >= max_credits:
+            limit_hit = True
             decision = {
                 "allowed": False,
-                "error_code": "usage_check_failed",
-                "reason": "Unable to verify run credit limit right now.",
+                "error_code": "RUN_CREDIT_LIMIT",
+                "reason": f"This run reached its limit of {max_credits} credits.",
+                "current_usage": spent_credits,
+                "limit": float(max_credits),
             }
-        else:
-            if projected_credits >= max_credits:
-                limit_hit = True
-                decision = {
-                    "allowed": False,
-                    "error_code": "RUN_CREDIT_LIMIT",
-                    "reason": f"This run reached its limit of {max_credits} credits.",
-                    "current_usage": spent_credits,
-                    "limit": float(max_credits),
-                }
-        changed = False
-        if not decision["allowed"]:
-            budget["usage_limit"] = decision
-            if limit_hit and not budget.get("limit_reached_at"):
-                budget["limit_reached_at"] = timezone.now().isoformat()
-            changed = True
-        else:
-            if "usage_limit" in budget:
-                budget.pop("usage_limit", None)
-                changed = True
-            if budget.get("limit_reached_at"):
-                budget["limit_reached_at"] = None
-                changed = True
-        if changed:
-            metadata[NATIVE_RUN_BUDGET_KEY] = budget
-            execution.execution_metadata = metadata
-            execution.save(update_fields=["execution_metadata", "updated_at"])
+    needs_write = (
+        not decision["allowed"]
+        or "usage_limit" in budget
+        or bool(initial_limit_reached_at)
+    )
+    if needs_write:
+        with transaction.atomic():
+            locked = (
+                TestExecution.no_workspace_objects.select_for_update()
+                .filter(id=test_execution_id)
+                .first()
+            )
+            if locked is not None:
+                locked_metadata = dict(locked.execution_metadata or {})
+                locked_budget = dict(locked_metadata.get(NATIVE_RUN_BUDGET_KEY) or {})
+                changed = False
+                if not decision["allowed"]:
+                    locked_budget["usage_limit"] = decision
+                    if limit_hit and not locked_budget.get("limit_reached_at"):
+                        locked_budget["limit_reached_at"] = timezone.now().isoformat()
+                    changed = True
+                else:
+                    # Avoid clearing a newer limit written concurrently between
+                    # the unlocked read and FOR UPDATE.
+                    locked_eval_cost_usd = Decimal(
+                        str(locked_budget.get("eval_cost_usd") or "0")
+                    )
+                    if (
+                        locked_budget.get("limit_reached_at")
+                        == initial_limit_reached_at
+                        and locked_budget.get("usage_limit") == initial_usage_limit
+                        and locked_eval_cost_usd <= initial_eval_cost_usd
+                    ):
+                        if "usage_limit" in locked_budget:
+                            locked_budget.pop("usage_limit", None)
+                            changed = True
+                        if locked_budget.get("limit_reached_at"):
+                            locked_budget["limit_reached_at"] = None
+                            changed = True
+                if changed:
+                    locked_metadata[NATIVE_RUN_BUDGET_KEY] = locked_budget
+                    locked.execution_metadata = locked_metadata
+                    locked.save(update_fields=["execution_metadata", "updated_at"])
 
     if not decision["allowed"] and call_id:
         _mark_native_call_usage_exhausted(call_id)

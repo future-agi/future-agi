@@ -23,7 +23,6 @@ import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import Section from "src/components/section";
 import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
-import { paths } from "src/routes/paths";
 import { isRunActive } from "src/sections/projects/Insights/insightsLenses";
 import {
   formatCount,
@@ -35,8 +34,9 @@ import { useTopicsLiveEnabled } from "../topicsLiveFlag";
 import OutcomeBar, { OutcomeLegend } from "./OutcomeBars";
 import TopicRowMenu, { ROW_MENU_CLASS } from "./TopicRowMenu";
 import { FindTopic, MoreMenu, SortButton } from "./TopicsToolbar";
-import TopicTrend, { hasTrend } from "./TopicTrend";
-import { useTopicHandoffs } from "./topicHandoffs";
+import TopicTrend from "./TopicTrend";
+import { hasTrend } from "./topicTrendModel";
+import { reportTopicPath, useTopicHandoffs } from "./topicHandoffs";
 import { useTopicSources, useTopicsOverview } from "./topicsApi";
 import { saveCsv, topicsCsv, topicsCsvName } from "./topicsCsv";
 import {
@@ -67,7 +67,17 @@ const TopicsExplore = lazy(() => import("./TopicsExplore"));
 // changes the router location.
 // Find belongs to one project. A link from when its text was kept as ?q=
 // still opens with it, and drops ?q=.
-// ?state=loading|error|empty previews those states.
+// ?state=loading|error|empty previews those states, and ?state=running and
+// ?state=failed a lens whose report is running or whose last one failed.
+
+// The states live Topics previews itself (live/LiveBoundary.jsx).
+const LIVE_PREVIEWS = ["loading", "error", "empty"];
+
+// The report a ?state= preview shows the lens with.
+const PREVIEW_RUNS = {
+  running: { status: "running", sample_size: 1000 },
+  failed: { status: "failed" },
+};
 
 // Topic, sessions, bar and share; then the resolution rate when the lens
 // records outcomes, and the trend when the report has daily counts.
@@ -177,7 +187,7 @@ SampleLabel.propTypes = {
 
 // With no finished report there is no N or date yet; the label still says
 // the tab shows a sampled report, never all sessions.
-export const noSampleText = (latestRun) =>
+const noSampleText = (latestRun) =>
   isRunActive(latestRun?.status) && latestRun?.sample_size
     ? `From report · sample of ${formatCount(latestRun.sample_size)} · running`
     : "From report · no sample yet";
@@ -289,7 +299,11 @@ function ProjectTopics({ observeId }) {
 
   const projects = useObserveProjectList();
   const explore = useTopicsExploreEnabled();
+  const liveOn = useTopicsLiveEnabled();
   const preview = searchParams.get("state");
+  const previewSource = PREVIEW_RUNS[preview]
+    ? { config: { latest_run: PREVIEW_RUNS[preview] } }
+    : null;
   const { sources } = useTopicSources(observeId);
   const lens =
     topicLens(searchParams.get("lens")) ??
@@ -312,7 +326,7 @@ function ProjectTopics({ observeId }) {
   const measured = topics.some((t) => t.measure.value != null);
   const layout = { measured, trended: topics.some(hasTrend) };
   const topicPath = (topic) =>
-    paths.dashboard.insightsHub.topic(observeId, lens.id, topic.id);
+    reportTopicPath(observeId, lens.id, topic.id, liveOn);
   const openTopic = (topic) => navigate(topicPath(topic));
   const loading = preview === "loading" || (!preview && query.isLoading);
   const failed = preview === "error" || (!preview && query.isError);
@@ -429,7 +443,7 @@ function ProjectTopics({ observeId }) {
       <NoTopics
         projectId={observeId}
         lens={lens}
-        source={preview ? null : query.source}
+        source={preview ? previewSource : query.source}
       />
     );
   } else {
@@ -561,7 +575,11 @@ function ProjectTopics({ observeId }) {
   } else {
     label = (
       <NoSampleLabel
-        latestRun={preview ? null : query.source?.config.latest_run}
+        latestRun={
+          preview
+            ? previewSource?.config.latest_run ?? null
+            : query.source?.config.latest_run
+        }
       />
     );
   }
@@ -647,12 +665,16 @@ export default function TopicsOverview() {
   ) : (
     <ProjectTopics key={observeId} observeId={observeId} />
   );
-  if (!live || params.has("state")) return fallback;
+  // With live Topics on, ?state=loading|error|empty previews live Topics'
+  // own states; ?state=running|failed preview a report lens, as before.
+  const state = params.get("state");
+  const livePreview = LIVE_PREVIEWS.includes(state) ? state : null;
+  if (!live || (state && !livePreview)) return fallback;
   return (
     <Suspense
       fallback={<Skeleton variant="rounded" height={280} sx={{ m: 3 }} />}
     >
-      <LiveBoundary projectId={observeId} key={observeId}>
+      <LiveBoundary projectId={observeId} key={observeId} preview={livePreview}>
         {fallback}
       </LiveBoundary>
     </Suspense>

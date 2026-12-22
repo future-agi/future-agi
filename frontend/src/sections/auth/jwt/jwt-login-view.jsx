@@ -366,8 +366,12 @@ export default function JwtLoginView() {
       // trackEvent(Events.loginCompleted);
 
       if (response.status === 200) {
+        const isExistingInviteReturn = returnTo?.startsWith(
+          "/auth/jwt/invitation/accept-existing/",
+        );
         // User was removed from their org — redirect to org-removed page
-        if (response.data.requires_org_setup) {
+        // unless they signed in to accept an existing-user organization invite.
+        if (response.data.requires_org_setup && !isExistingInviteReturn) {
           setSession(response.data.access, null);
           // The API keeps the refresh token in its HttpOnly cookie.
           if (!response.data.refresh) adoptRefreshCookie();
@@ -389,7 +393,7 @@ export default function JwtLoginView() {
         }
         await login(response);
         clearTwoFactorChallenge();
-        if (response.data.new_org) {
+        if (response.data.new_org && !isExistingInviteReturn) {
           localStorage.setItem("signupProvider", "email");
           navigateAfterSignIn(paths.auth.jwt.setup_org);
         } else {

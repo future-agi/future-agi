@@ -199,6 +199,12 @@ export default function ScopeFilterBar({
           attributeSource={config.attributeSource}
           aiPlaceholder={config.aiPlaceholder}
           projectId={projectId}
+          // The hub's panels keep one Basic or Query choice, read value
+          // lists as "is" / "is one of" and pick properties as the design
+          // draws it.
+          modeMemoryKey="insights-hub"
+          valueListWords
+          designedPicker
         />
       )}
     </Box>

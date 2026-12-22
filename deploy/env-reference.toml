@@ -161,7 +161,7 @@ what breaks.
     keys = ["MINIO_ROOT_PASSWORD"]
     default = "`futureagi` (`.env.example` ships the placeholder `CHANGEME-set-by-bin-install`, which the installer replaces)"
     setups = ["S", "D", "H"]
-    text = "Object storage password: datasets, exports, media. Compose derives `S3_SECRET_KEY` from it. A `CHANGEME-` value next to existing volumes makes the installer stop and ask."
+    text = "Object storage password: datasets, exports, media. Compose derives `S3_SECRET_KEY` from it. A `CHANGEME-` value next to existing volumes makes the installer stop and ask. Standalone: when this and `MINIO_ROOT_USER` are each the default or a `CHANGEME-` placeholder (as in an `.env.example` copied without the installer), the bundled object storage and the app use a random key pair made on the first start and kept in `/data/secrets/object-storage` (root and the app's user only)."
 
     [[part.section.row]]
     keys = ["AGENTCC_INTERNAL_API_KEY"]
@@ -2567,6 +2567,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "`true` in both compose files; Helm: `true` with `objectStorage.mode=bundled`, else `false`; unset: `false`"
     setups = ["S", "D", "H"]
     text = "`true` says the MinIO is the bundled one, so the app owns its upload bucket's policy and keeps it current: agent source archives stay private to the app's own credentials. With `false`, the app adds nothing to an existing bucket's policy (on MinIO it still cuts anonymous writes and listings back to reads, as before); see [Object storage](repo:deploy/helm/futureagi/README.md#object-storage) for the statement to add yourself. A compose override that points `S3_*` at your own MinIO sets it `false`."
+
+    [[part.section.row]]
+    keys = ["STORAGE_BUNDLED_SERVER"]
+    default = "S: `versitygw` (set by the image); unset elsewhere"
+    setups = ["S"]
+    text = "Which server the bundled object storage is. Standalone bundles VersityGW, whose bucket policies take no principal-type condition, so the app writes the private-prefix denial without one there. Read only with `STORAGE_BUNDLED=true`, `STORAGE_BACKEND=minio` and the app's endpoint on the bundled store; do not change. The denial applies to every key but the store's root keys, which the app uses: a VersityGW IAM key you add reads no private-prefix object."
 
     [[part.section.row]]
     keys = ["PRIVATE_STORAGE_BUCKET"]

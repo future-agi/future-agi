@@ -35,7 +35,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	rc.RequestHeaders = cloneRequestHeaders(r)
 	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
 	if err != nil {
-		models.WriteError(w, models.ErrBadRequest("read_error", "Failed to read request body"))
+		models.WriteError(w, bodyReadRefusal(err, "read_error", "Failed to read request body"))
 		return
 	}
 	if int64(len(body)) > h.maxBodySize {
@@ -768,6 +768,9 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	// response.incomplete or response.failed) waits for the post-plugins, so
 	// it can carry their cost, and what follows it waits behind it. Without
 	// the header nothing is held: the stream goes out as the upstream sent it.
+	// The request's own provider credentials, removed exactly from every
+	// upstream error text the relay passes on.
+	providerSecrets := rc.ProviderSecrets()
 	events := streaming.NewEventReader(stream)
 	wantsMetadata := wantsStreamMetadata(rc)
 	var terminal *streaming.Event // the terminal event the metadata waits on
@@ -793,8 +796,9 @@ relay:
 		if len(ev.Raw) > 0 {
 			isTerminal, isFailure := responsesStreamEvent(ev)
 			// Relayed, held and read as the upstream sent it, with the
-			// URL credentials in its failure text removed.
-			ev = redactResponsesStreamEvent(ev, isFailure)
+			// credentials in its failure text removed, the request's own
+			// provider credentials and every registered value included.
+			ev = redactResponsesStreamEvent(ev, isFailure, providerSecrets...)
 			answer.Write(ev.Raw)
 			usage.Write(ev.Raw)
 			ttft.Write(ev.Raw)
@@ -945,7 +949,11 @@ relay:
 // object is what makes the OpenAI SDKs raise; without it they hand the event
 // to code that may read only text deltas, and the failure goes unseen.
 func responsesStreamErrorEvent(apiErr *models.APIError) []byte {
+	// The message, type and code can be the provider's text, and lose every
+	// registered value and URL credential, as models.WriteError's do; so do
+	// the metadata's strings (models.RedactErrorMetadata), as WriteError's do.
 	msg := models.RedactForCaller(apiErr.Message)
+	errType, code := models.RedactForCaller(apiErr.Type), models.RedactForCaller(apiErr.Code)
 	data, _ := json.Marshal(struct {
 		Type    string             `json:"type"`
 		Code    string             `json:"code"`
@@ -954,15 +962,15 @@ func responsesStreamErrorEvent(apiErr *models.APIError) []byte {
 		Error   models.ErrorDetail `json:"error"`
 	}{
 		Type:    "error",
-		Code:    apiErr.Code,
+		Code:    code,
 		Message: msg,
 		Param:   apiErr.Param,
 		Error: models.ErrorDetail{
 			Message:  msg,
-			Type:     apiErr.Type,
+			Type:     errType,
 			Param:    apiErr.Param,
-			Code:     apiErr.Code,
-			Metadata: apiErr.Metadata,
+			Code:     code,
+			Metadata: models.RedactErrorMetadata(apiErr.Metadata),
 		},
 	})
 	return []byte("event: error\ndata: " + string(data) + "\n\n")

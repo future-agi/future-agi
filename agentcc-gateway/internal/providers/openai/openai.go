@@ -18,7 +18,6 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
@@ -188,6 +187,18 @@ func (p *Provider) SupportsNativeTextCompletion() bool {
 	return !p.isChatOnlyCompat()
 }
 
+// acceptsMessagePrefix reports whether the upstream documents `prefix` on a
+// message: Mistral, and DeepSeek on its beta base URL only.
+func (p *Provider) acceptsMessagePrefix() bool {
+	switch p.baseURLHost {
+	case "api.mistral.ai":
+		return true
+	case "api.deepseek.com":
+		return strings.Contains(p.endpoint("/v1/chat/completions"), "/beta/")
+	}
+	return strings.EqualFold(strings.TrimSpace(p.configType), "mistral")
+}
+
 // prepareChatRequest builds the per-dispatch outbound request copy without
 // mutating the caller's request (which may be reused across retries/fallbacks).
 func (p *Provider) prepareChatRequest(req *models.ChatCompletionRequest, stream bool) models.ChatCompletionRequest {
@@ -195,6 +206,11 @@ func (p *Provider) prepareChatRequest(req *models.ChatCompletionRequest, stream 
 	reqCopy.Model = resolveModelName(req.Model)
 	reqCopy.Stream = stream
 	p.normalizeMaxTokens(&reqCopy)
+	if p.acceptsMessagePrefix() {
+		for i := range reqCopy.Messages {
+			reqCopy.Messages[i].Prefix = req.Messages[i].Prefix
+		}
+	}
 	if p.isChatOnlyCompat() {
 		if _, hasMeta := reqCopy.Extra["metadata"]; hasMeta {
 			extra := make(map[string]json.RawMessage, len(reqCopy.Extra)-1)
@@ -309,7 +325,7 @@ func (p *Provider) OCR(ctx context.Context, req *models.OCRRequest) (*models.OCR
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	var out models.OCRResponse
@@ -361,7 +377,7 @@ func (p *Provider) TextCompletion(ctx context.Context, req *models.CompletionReq
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	var result models.CompletionResponse
@@ -428,7 +444,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, p.chatProviderError(actualModel, resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+		return nil, p.chatProviderError(actualModel, resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	var result models.ChatCompletionResponse
@@ -520,7 +536,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					fmt.Sprintf("provider error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 				return
 			}
-			errs <- p.chatProviderError(actualModel, resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+			errs <- p.chatProviderError(actualModel, resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 			return
 		}
 
@@ -545,7 +561,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				return
 			}
 
-			if failure, evidence := streamErrorEnvelope([]byte(data)); failure != nil {
+			if failure, evidence := streamErrorEnvelope([]byte(data), p.apiKey, p.credential(ctx)); failure != nil {
 				if evidence.Usage != nil || evidence.UpstreamProvider != "" || evidence.ID != "" || evidence.Model != "" {
 					select {
 					case chunks <- evidence:
@@ -655,7 +671,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	var result models.ImageResponse
@@ -713,7 +729,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 			return nil, "", models.ErrUpstreamProvider(resp.StatusCode,
 				fmt.Sprintf("speech error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 		}
-		return nil, "", p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+		return nil, "", p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	contentType := resp.Header.Get("Content-Type")
@@ -810,7 +826,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	result, err := models.NewTranscriptionResponse(respBody, resp.Header.Get("Content-Type"))
@@ -852,7 +868,7 @@ func (p *Provider) CreateResponse(ctx context.Context, reqBody []byte) ([]byte, 
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, resp.StatusCode, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+		return nil, resp.StatusCode, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	return respBody, resp.StatusCode, nil
@@ -897,7 +913,7 @@ func (p *Provider) StreamResponse(ctx context.Context, reqBody []byte) (io.ReadC
 			return nil, resp.StatusCode, models.ErrUpstreamProvider(resp.StatusCode,
 				fmt.Sprintf("responses error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 		}
-		return nil, resp.StatusCode, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+		return nil, resp.StatusCode, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, nil
@@ -970,7 +986,7 @@ func (p *Provider) CreateTranslation(ctx context.Context, req *models.Translatio
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	result, err := models.NewTranscriptionResponse(respBody, resp.Header.Get("Content-Type"))
@@ -1020,7 +1036,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	var result models.EmbeddingResponse
@@ -1180,7 +1196,7 @@ func (p *Provider) ProxyAssistantsRequest(ctx context.Context, method string, pa
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, resp.StatusCode, nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+		return nil, resp.StatusCode, nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	return respBody, resp.StatusCode, assistantsResponseHeaders(resp.Header), nil
@@ -1255,7 +1271,7 @@ func (p *Provider) StreamAssistantsRequest(ctx context.Context, method string, p
 			return nil, resp.StatusCode, nil, models.ErrUpstreamProvider(resp.StatusCode,
 				fmt.Sprintf("assistants error (HTTP %d), failed to read body: %s", resp.StatusCode, common.RelayReadFailure(readErr)))
 		}
-		return nil, resp.StatusCode, nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+		return nil, resp.StatusCode, nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, assistantsResponseHeaders(resp.Header), nil
@@ -1303,7 +1319,7 @@ func (p *Provider) ProxyVectorStoresRequest(ctx context.Context, method string, 
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, resp.StatusCode, nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+		return nil, resp.StatusCode, nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	return respBody, resp.StatusCode, assistantsResponseHeaders(resp.Header), nil
@@ -1385,7 +1401,7 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 		if errResp.Error.Status != "" && (codeStr == "" || codeStr == fmt.Sprintf("%d", status)) {
 			codeStr = errResp.Error.Status
 		}
-		errType := privacy.RedactCredentials(errResp.Error.Type, common.ProviderRedacted)
+		errType := common.RedactProviderText(errResp.Error.Type, secrets...)
 		synthesizedType := false
 		if errType == "" {
 			switch status {
@@ -1397,7 +1413,7 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 				synthesizedType = true
 			}
 		}
-		errCode := privacy.RedactCredentials(codeStr, common.ProviderRedacted)
+		errCode := common.RedactProviderText(codeStr, secrets...)
 		synthesizedCode := false
 		if errCode == "" && status == http.StatusForbidden {
 			errCode = "permission_denied"
@@ -1411,7 +1427,7 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 			Code:            errCode,
 			SynthesizedType: synthesizedType,
 			SynthesizedCode: synthesizedCode,
-			Message:         privacy.RedactCredentials(errResp.Error.Message, common.ProviderRedacted),
+			Message:         common.RedactProviderText(errResp.Error.Message, secrets...),
 			UpstreamStatus:  status,
 			ProviderStatus:  status,
 		}

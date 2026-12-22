@@ -13,6 +13,13 @@ cost nothing.
 With ``lenses`` given (a new grouping on a live project), only those lenses'
 answers and vectors are merged into the stored readings; units without a
 reading are left to the sweep.
+
+A unit with no text to read is skipped, never read from nothing or from a
+preview, and counted under its reason (``SKIP_REASONS``): ``content_unavailable``
+when a root's full content could not be read (lost or corrupt trajectory
+items, the kill switch; the loader then gives it no text at all), and
+``no_text`` when the loader found no readable input or output. A skipped unit
+is not a failure: it does not hold the sweep's watermark.
 """
 
 from __future__ import annotations
@@ -28,7 +35,7 @@ import structlog
 from django.db import transaction
 
 from ee.agenthub.insights.llm import InsightModelError, Spend
-from ee.agenthub.topics import assign, basic, embed, read, summarise
+from ee.agenthub.topics import assign, attribute_lens, basic, embed, read, summarise
 
 logger = structlog.get_logger(__name__)
 
@@ -48,6 +55,8 @@ VECTOR_DECIMALS = 4
 DATA_WINDOW = timedelta(days=31)
 _NONE_WORDS = ("", "none", "null")
 _TURN = re.compile(r"\[Turn (\d+)\]")
+CONTENT_UNAVAILABLE, NO_TEXT = "content_unavailable", "no_text"
+SKIP_REASONS = (CONTENT_UNAVAILABLE, NO_TEXT)
 
 
 def _now() -> datetime:
@@ -78,14 +87,18 @@ def enabled_lenses(stored) -> list:
 
 def lens_specs(stored, lens_ids) -> list:
     """The stored spec of each named lens (a bare id for a built-in or the
-    map-only lens); unknown ids are left out."""
+    map-only lens); unknown ids are left out, and so is a grouping switched
+    off, so a new grouping's sort reads nothing more once it is off."""
     by_id = {lens_id_of(entry): entry for entry in stored or []}
     specs: list[str | dict] = []
     for lens_id in lens_ids or []:
         lens_id = str(lens_id)
         if lens_id in BUILTIN_LENS_IDS or lens_id == MAP_ONLY_LENS:
             specs.append(lens_id)
-        elif isinstance(by_id.get(lens_id), dict):
+        elif (
+            isinstance(by_id.get(lens_id), dict)
+            and by_id[lens_id].get("enabled") is not False
+        ):
             specs.append(dict(by_id[lens_id]))
     return specs
 
@@ -389,6 +402,34 @@ def _ready(unit_id, numbers, existing, config, now, reason) -> bool:
     return True
 
 
+def skip_reason(unit_text) -> str | None:
+    """Why a unit is not read: ``content_unavailable`` when a root's full
+    content could not be read, ``no_text`` when it has no readable text (or
+    the loader gave it none); None when it has text to read."""
+    if unit_text is None:
+        return NO_TEXT
+    if getattr(unit_text, "content_unavailable", False):
+        return CONTENT_UNAVAILABLE
+    if not str(getattr(unit_text, "content", "") or "").strip():
+        return NO_TEXT
+    return None
+
+
+def _count_skipped(totals: dict, skipped: dict[str, int], project, reason) -> None:
+    """Adds a batch's skipped units to the totals, by reason, and logs the
+    counts (never any unit text)."""
+    totals["skipped"] += sum(skipped.values())
+    by_reason = totals["skipped_reasons"]
+    for why, n in skipped.items():
+        by_reason[why] = by_reason.get(why, 0) + n
+    logger.info(
+        "topics_drain_units_skipped",
+        project_id=str(project.pk),
+        reason=reason,
+        **skipped,
+    )
+
+
 def _unit_data(project_id, unit, unit_ids, window):
     try:
         from tracer.services.topics import unit_data
@@ -404,6 +445,25 @@ def _unit_data(project_id, unit, unit_ids, window):
             logger.warning("topics_drain_unit_data_unread", part=name)
             found.append({})
     return tuple(found)
+
+
+def _sort_by_attribute(project, config, unit, batch, lenses, existing, totals):
+    """A new grouping split by an attribute, sorted over units already read:
+    each fact gains the grouping's reading from its stored attributes and is
+    sorted by it. Nothing is loaded, read with a model or charged."""
+    from tracer.services.topics import store
+
+    with transaction.atomic():
+        store.lock_for_write(project, config)
+        for unit_id in batch:
+            before = existing[unit_id]
+            merged = {**(before.lens_readings or {})}
+            for lens in lenses:
+                merged[lens["id"]] = attribute_lens.answer(lens, before.attrs)
+            fact = store.upsert_fact(project, unit, unit_id, lens_readings=merged)
+            assign.assign_fact(project, fact, lenses)
+            totals["read"] += 1
+            totals["basic"] += 1
 
 
 def _drain_batch(
@@ -432,6 +492,11 @@ def _drain_batch(
         ]
         if not batch:
             return
+        if attribute_lens.only(lenses):
+            # A grouping split by an attribute: its labels are the stored
+            # values, so nothing is loaded or read.
+            _sort_by_attribute(project, config, unit, batch, lenses, existing, totals)
+            return
     numbers, attrs, evals = ({}, {}, {})
     if not restricted:
         numbers, attrs, evals = _unit_data(project.pk, unit, batch, window)
@@ -444,13 +509,21 @@ def _drain_batch(
     from ee.agenthub.topics.discover import _retained, _retention_cutoff
 
     cutoff = _retention_cutoff(str(project.id))
-    ready = [
-        texts[unit_id]
-        for unit_id in batch
-        if unit_id in texts
-        and _retained(texts[unit_id], cutoff)
-        and _ready(unit_id, numbers.get(unit_id), existing, config, now, reason)
-    ]
+    ready: list = []
+    skipped: dict[str, int] = {}
+    for unit_id in batch:
+        if not _ready(unit_id, numbers.get(unit_id), existing, config, now, reason):
+            continue
+        unit_text = texts.get(unit_id)
+        # Before the retention check: a unit with no text has no arrival
+        # either, and would otherwise drop out as expired with no reason.
+        why = skip_reason(unit_text)
+        if why is not None:
+            skipped[why] = skipped.get(why, 0) + 1
+        elif _retained(unit_text, cutoff):
+            ready.append(unit_text)
+    if skipped:
+        _count_skipped(totals, skipped, project, reason)
     if not ready:
         return
     spend = Spend()
@@ -471,6 +544,18 @@ def _drain_batch(
         readings[store.canonical_unit_id(unit_text.unit_id)] = (reading, mode)
     if not readings:
         return
+    if attribute_lens.of(lenses):
+        # A grouping split by an attribute labels each unit by its value.
+        stored = (
+            {uid: existing[uid].attrs for uid in readings if uid in existing}
+            if restricted
+            else attrs
+        )
+        attribute_lens.apply(
+            {unit_id: reading for unit_id, (reading, _) in readings.items()},
+            lenses,
+            stored,
+        )
     pinned = (getattr(config, "embed_model", "") or "") or None
     vectors, embed_model = _embed_all(
         {unit_id: reading for unit_id, (reading, _) in readings.items()},
@@ -564,10 +649,12 @@ def drain_units(
     heartbeat=None,
 ) -> dict:
     """Reads, stores and sorts the units, BATCH at a time. Returns ``{read,
-    summarised, basic, failed, billed_credits, paused}``. A project whose
-    credits ran out is paused before the next batch (``paused``: True).
-    ``billing.CreditCheckUnavailable`` is raised for the caller to retry:
-    nothing is read unchecked."""
+    summarised, basic, failed, skipped, skipped_reasons, billed_credits,
+    paused}``: ``skipped`` counts the units with no text to read, and
+    ``skipped_reasons`` how many for each reason that occurred
+    (``SKIP_REASONS``). A project whose credits ran out is paused before the
+    next batch (``paused``: True). ``billing.CreditCheckUnavailable`` is
+    raised for the caller to retry: nothing is read unchecked."""
     from tracer.models.project import Project
     from tracer.models.topics import TopicConfig
     from tracer.services.topics import store
@@ -577,6 +664,8 @@ def drain_units(
         "summarised": 0,
         "basic": 0,
         "failed": 0,
+        "skipped": 0,
+        "skipped_reasons": {},
         "billed_credits": 0.0,
         "paused": False,
     }
@@ -609,7 +698,12 @@ def drain_units(
     ids = list(dict.fromkeys(store.canonical_unit_id(u) for u in unit_ids or [] if u))
     gate_denied = config.basic_only or _gate_denied(project.organization_id)
     billing = None if gate_denied else _billing()
-    billed = billing is not None and billing.applies(organization)
+    # Sorting a grouping split by an attribute reads nothing: never billed.
+    billed = (
+        billing is not None
+        and billing.applies(organization)
+        and not (restricted and attribute_lens.only(resolved))
+    )
     totals["_billing"] = billing if billed else None
     for start in range(0, len(ids), BATCH):
         if (
@@ -647,6 +741,7 @@ def drain_units(
         read=totals["read"],
         basic=totals["basic"],
         failed=totals["failed"],
+        skipped=totals["skipped"],
         paused=totals["paused"],
     )
     return totals

@@ -135,6 +135,25 @@ func TestR7AlertRuleCooldownAndSeverity(t *testing.T) {
 		}
 	})
 
+	t.Run("a rule after one that does not run keeps its own cooldown", func(t *testing.T) {
+		hook, chat := newBodyRecorder(t), newBodyRecorder(t)
+		store := tenant.NewStore()
+		runs := `{"name":"runs","metric":"request_count","condition":">=","threshold":1,"cooldown":"1h"}`
+		cfg := r7OrgAlerting(t, runs, hook.srv.URL+"/hook", chat.srv.URL+"/slack")
+		cfg.Alerting.Rules = append([]*tenant.AlertRuleConfig{{Name: "unusable", Window: "1ns"}}, cfg.Alerting.Rules...)
+		store.Set("org-a", cfg)
+		p := New(nil, false, store, egressGuard(t, hook.hostPort(), chat.hostPort()))
+
+		r7Requests(p, "org-a", 2)
+		store.Set("org-a", r7OrgAlerting(t, runs, hook.srv.URL+"/hook", chat.srv.URL+"/slack"))
+		p.InvalidateOrg("org-a")
+		r7Requests(p, "org-a", 2)
+
+		if n := len(hook.Bodies()); n != 1 {
+			t.Fatalf("the rule fired %d times inside its 1h cooldown after the unusable rule was removed; want 1", n)
+		}
+	})
+
 	t.Run("an explicit 0s cooldown is honoured: fires on every request past the threshold", func(t *testing.T) {
 		hook, chat := newBodyRecorder(t), newBodyRecorder(t)
 		store := tenant.NewStore()
