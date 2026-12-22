@@ -3953,6 +3953,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             "filters",
             "sampling_rate",
             "sampling_policy",
+            "weekly_spend_limit_usd",
             "spans_limit",
             "evals",
             "run_type",
@@ -3961,7 +3962,8 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
         for field in allowed_fields:
             value = validated_data.get(field)
             if value is not None or (
-                field == "sampling_policy" and field in validated_data
+                field in ("sampling_policy", "weekly_spend_limit_usd")
+                and field in validated_data
             ):
                 update_fields[field] = value
 

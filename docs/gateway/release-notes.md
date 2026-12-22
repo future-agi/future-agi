@@ -7,6 +7,21 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### Analytics charts: at most 2,000 time buckets, and 50 model or provider series
+
+- `usage-timeseries`, `latency-stats`, `error-breakdown` and
+  `guardrail-trends` answer 400 when the window has more than 2,000 buckets,
+  as the request log volume chart does. The message gives the bucket count.
+- `usage-timeseries` grouped by `model` or `provider` lists the 50 with the
+  most requests and sums the rest into `Other`.
+
+Proof: `agentcc/tests/test_analytics_chart_window.py`,
+`agentcc/tests/test_api.py` `test_usage_grouped_by_model_sums_the_tail_into_other`.
+
+**Who notices:** a script that calls these endpoints over a long window. With
+no `granularity` a bucket is one hour, so the longest window is about 83
+days. **What to do:** pass `granularity=day` for a longer window.
+
 ### Org rate limits: embeddings counted, the user header everywhere, token limits admit by estimate
 
 These changes to the org config's `rate_limiting` (Org Config > Rate

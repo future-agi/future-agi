@@ -1426,6 +1426,7 @@ ERROR_FEED_ESCALATION_SOURCES = tuple(
 OMEGA_EE_INTERNAL_URL = os.getenv("OMEGA_EE_INTERNAL_URL", "").strip()
 OMEGA_EE_INTERNAL_TOKEN = os.getenv("OMEGA_EE_INTERNAL_TOKEN", "").strip()
 OMEGA_OS_API_KEY = os.getenv("OMEGA_OS_API_KEY", "").strip()
+OMEGA_TRIGGER_ASSERTION_SECRET = os.getenv("OMEGA_TRIGGER_ASSERTION_SECRET", "").strip()
 ERROR_FEED_OMEGA_DELAY_SECONDS = _env_int("ERROR_FEED_OMEGA_DELAY_SECONDS", 60)
 ERROR_FEED_OMEGA_LEASE_SECONDS = _env_int("ERROR_FEED_OMEGA_LEASE_SECONDS", 120)
 ERROR_FEED_OMEGA_PROJECT_CONCURRENCY = int(
@@ -2826,6 +2827,13 @@ USAGE_EVENTS_MAX_LEN = env_int("USAGE_EVENTS_MAX_LEN", 1_000_000, minimum=1)
 RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF = env_datetime(
     "RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF", "2026-10-28T00:00:00Z"
 )
+
+# While this is false, a call site of the shared usage-check helper
+# (tfc/temporal/simulate/usage_precheck.py) that passes `observe=` logs
+# `usage_precheck_would_refuse` instead of refusing. Set it true to refuse there.
+SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES = os.getenv(
+    "SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES", "false"
+).strip().lower() in ("true", "1", "yes", "on")
 
 # Django Channels layer. CHANNEL_LAYER_BACKEND: auto (default) | memory | redis |
 # rabbitmq. With one web process the layer lives in memory and needs no broker;
