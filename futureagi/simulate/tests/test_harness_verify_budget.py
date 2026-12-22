@@ -24,6 +24,11 @@ def _make_verify_job(state: str = HostedHarnessJob.State.QUEUED):
     )
 
 
+def _make_env():
+    env_id = uuid.uuid4()
+    return SimpleNamespace(id=env_id, pk=env_id, refresh_from_db=MagicMock())
+
+
 def _chosen():
     return SimpleNamespace(
         scenario_keys=["scn-1", "scn-2"],
@@ -33,21 +38,29 @@ def _chosen():
     )
 
 
+def _select_for_update_manager(env):
+    manager = MagicMock()
+    manager.select_for_update.return_value.get.return_value = env
+    return manager
+
+
 @pytest.mark.unit
 class TestStartVerifyDailyBudget:
     def test_refuses_new_verify_when_daily_budget_exhausted(self, settings) -> None:
         settings.HARNESS_VERIFY_DAILY_LIMIT = 3
-        env = SimpleNamespace(id=uuid.uuid4())
+        env = _make_env()
         agent_version_id = uuid.uuid4()
         create_mock = MagicMock()
         lock_calls: list[str] = []
 
         with (
-            patch.object(harness_verify, "ensure_held_back", return_value=_chosen()),
-            patch.object(harness_verify, "version_verify", return_value=None),
+            patch.object(harness_verify, "force_primary", return_value=nullcontext()),
             patch.object(
-                harness_verify, "_suite_keys", return_value={"scn-1", "scn-2"}
+                harness_verify,
+                "_unread_selection",
+                return_value=(_chosen(), ["scn-1", "scn-2"]),
             ),
+            patch.object(harness_verify, "version_verify", return_value=None),
             patch.object(harness_verify, "max_executions_per_run", return_value=20),
             patch.object(harness_verify, "require_harness_call_usage"),
             patch.object(
@@ -74,17 +87,24 @@ class TestStartVerifyDailyBudget:
 
     def test_records_verify_budget_metadata_when_within_limit(self, settings) -> None:
         settings.HARNESS_VERIFY_DAILY_LIMIT = 5
-        env = SimpleNamespace(id=uuid.uuid4())
+        env = _make_env()
         agent_version_id = uuid.uuid4()
         new_run = _make_verify_job()
         create_mock = MagicMock(return_value=(new_run, True))
 
         with (
-            patch.object(harness_verify, "ensure_held_back", return_value=_chosen()),
-            patch.object(harness_verify, "version_verify", return_value=None),
+            patch.object(harness_verify, "force_primary", return_value=nullcontext()),
             patch.object(
-                harness_verify, "_suite_keys", return_value={"scn-1", "scn-2"}
+                harness_verify,
+                "_unread_selection",
+                return_value=(_chosen(), ["scn-1", "scn-2"]),
             ),
+            patch.object(
+                harness_verify.HostedHarnessJob,
+                "no_workspace_objects",
+                _select_for_update_manager(env),
+            ),
+            patch.object(harness_verify, "version_verify", return_value=None),
             patch.object(harness_verify, "max_executions_per_run", return_value=20),
             patch.object(harness_verify, "require_harness_call_usage"),
             patch.object(harness_verify, "advisory_xact_lock"),
@@ -108,13 +128,13 @@ class TestStartVerifyDailyBudget:
         self, settings
     ) -> None:
         settings.HARNESS_VERIFY_DAILY_LIMIT = 1
-        env = SimpleNamespace(id=uuid.uuid4())
+        env = _make_env()
         agent_version_id = uuid.uuid4()
         existing = _make_verify_job(HostedHarnessJob.State.RUNNING)
         create_mock = MagicMock()
 
         with (
-            patch.object(harness_verify, "ensure_held_back", return_value=_chosen()),
+            patch.object(harness_verify, "force_primary", return_value=nullcontext()),
             patch.object(harness_verify, "version_verify", return_value=existing),
             patch.object(harness_verify, "_verify_budget_used", return_value=1),
             patch.object(harness_verify, "create_selected_harness_run", create_mock),
@@ -128,18 +148,25 @@ class TestStartVerifyDailyBudget:
 
     def test_zero_limit_disables_verify_budget_cap(self, settings) -> None:
         settings.HARNESS_VERIFY_DAILY_LIMIT = 0
-        env = SimpleNamespace(id=uuid.uuid4())
+        env = _make_env()
         agent_version_id = uuid.uuid4()
         new_run = _make_verify_job()
         create_mock = MagicMock(return_value=(new_run, True))
         budget_used_mock = MagicMock(return_value=999)
 
         with (
-            patch.object(harness_verify, "ensure_held_back", return_value=_chosen()),
-            patch.object(harness_verify, "version_verify", return_value=None),
+            patch.object(harness_verify, "force_primary", return_value=nullcontext()),
             patch.object(
-                harness_verify, "_suite_keys", return_value={"scn-1", "scn-2"}
+                harness_verify,
+                "_unread_selection",
+                return_value=(_chosen(), ["scn-1", "scn-2"]),
             ),
+            patch.object(
+                harness_verify.HostedHarnessJob,
+                "no_workspace_objects",
+                _select_for_update_manager(env),
+            ),
+            patch.object(harness_verify, "version_verify", return_value=None),
             patch.object(harness_verify, "max_executions_per_run", return_value=20),
             patch.object(harness_verify, "require_harness_call_usage"),
             patch.object(harness_verify, "advisory_xact_lock"),

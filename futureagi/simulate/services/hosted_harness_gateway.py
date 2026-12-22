@@ -65,6 +65,7 @@ from simulate.constants.hosted_harness import (
 )
 from simulate.constants.remote_browser import remote_browser_egress_domains
 from simulate.credential_validation import is_sensitive_environment_name
+from simulate.held_back_metadata import FULL_SCOPE_READ_AT, HELD_BACK_METADATA_KEY
 from simulate.models import (
     CallExecution,
     HostedHarnessAttempt,
@@ -5031,6 +5032,8 @@ class PlatformSecretResolver:
                 or {}
             )
         resolved_secrets: dict[str, str] = {}
+        # The names read from the environment's version's set (an unpinned job).
+        from_environment: set[str] = set()
         for alias, reference in secret_refs.items():
             if pinned_secrets is not None:
                 _check_secret_reference(alias, reference)
@@ -5052,11 +5055,115 @@ class PlatformSecretResolver:
                         status_code=422,
                     )
                 resolved_secrets[alias] = environment_secrets[alias]
+                from_environment.add(alias)
                 continue
             resolved_secrets[alias] = resolve_secret_reference(
                 job.organization, alias, reference, workspace=job.workspace
             )
+        version_id = agent_version_id or job.agent_version_id
+        if pending_version is not None:
+            version_id = pending_version.id
+        _refuse_misdirected_endpoint_key(
+            job,
+            resolved_secrets,
+            version_id=version_id,
+            from_environment=from_environment,
+        )
         return resolved_secrets
+
+
+def _refuse_misdirected_endpoint_key(
+    job: HostedHarnessJob,
+    resolved_secrets: Mapping[str, str],
+    *,
+    version_id: Any,
+    from_environment: AbstractSet[str],
+) -> None:
+    """Refuse an HTTP chat target's stored endpoint key unless it goes over https
+    to the agent's own endpoint.
+
+    The job's own ``config.url`` names where the key would go. It must be https,
+    and it must be every endpoint (scheme, host and port) the key is bound to in
+    the agent version it was read from: the definition's endpoint URL, only for a
+    non-voice agent whose set ``serves_endpoint_key`` names (a voice agent's URL,
+    or a set a move doesn't clear, changes freely), and the version's own
+    ``config.url``, each one that is set. A version with neither has no endpoint
+    for the key, so it is refused.
+
+    The version is the pending child or the pin (``version_id``). A job pinned to
+    none takes its environment's version, as ``environment_credential_values``
+    does, but only for a value read from that version (``from_environment``); a
+    job's own vault ref is its author's secret and has the https check alone, as
+    does any value when there is no version. The error is static: it names
+    neither the key nor a URL.
+    """
+    from simulate.models import AgentVersion, HarnessAgentVersionRuntime
+    from simulate.services.agent_definition import (
+        ENDPOINT_CONNECTORS,
+        ENDPOINT_KEY_ENV_NAMES,
+        config_endpoint,
+        same_endpoint,
+        serves_endpoint_key,
+    )
+    from simulate.services.voice_binding import STORAGE, logical
+
+    agent = job.payload.get("agent") or {}
+    connector = str(agent.get("connector") or "").strip().lower()
+    if connector not in ENDPOINT_CONNECTORS:
+        return
+    sent = [name for name in ENDPOINT_KEY_ENV_NAMES if resolved_secrets.get(name)]
+    if not sent:
+        return
+    url = config_endpoint(agent)
+    if (
+        version_id is None
+        and job.environment_id is not None
+        and any(name in from_environment for name in sent)
+    ):
+        # As environment_credential_values finds it, after the checks above, so
+        # a job that sends no endpoint key costs no query.
+        version_id = (
+            HostedHarnessJob.no_workspace_objects.filter(
+                id=job.environment_id, organization_id=job.organization_id
+            )
+            .values_list("agent_version_id", flat=True)
+            .first()
+        )
+    misdirected = False
+    if version_id is not None:
+        definition = (
+            AgentVersion.no_workspace_objects.filter(id=version_id)
+            .values_list(
+                "agent_definition__websocket_url", "agent_definition__provider"
+            )
+            .first()
+        )
+        stored, provider = definition if definition is not None else ("", "")
+        runtime = (
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                agent_version_id=version_id
+            )
+            .only("id", "agent_payload")
+            .first()
+        )
+        # The endpoint URL binds a key only where its moves clear the key: a
+        # non-voice agent's set that ``serves_endpoint_key`` names.
+        if logical(provider) in STORAGE or not serves_endpoint_key(
+            (provider,), runtime
+        ):
+            stored = ""
+        own = config_endpoint(getattr(runtime, "agent_payload", None))
+        expected = [one for one in (str(stored or "").strip(), own) if one]
+        misdirected = not expected or any(
+            not same_endpoint(url, one) for one in expected
+        )
+    if not url.startswith("https://") or misdirected:
+        raise HostedHarnessError(
+            "endpoint_key_refused",
+            "A stored endpoint key is sent only over https to the agent's own "
+            "endpoint.",
+            status_code=409,
+        )
 
 
 def resolve_platform_simulator_secrets() -> dict[str, str]:
@@ -15931,6 +16038,8 @@ def _provider_import_authoring_material(
 
 # Builder-chat state the server keeps on the job; ALK rejects its basis ``token``.
 _SERVER_ONLY_METADATA = (
+    FULL_SCOPE_READ_AT,
+    HELD_BACK_METADATA_KEY,
     "test_focus",
     "conversation_checkpoints",
     "draft_saves",
