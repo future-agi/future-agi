@@ -6,7 +6,7 @@ import uuid
 from dataclasses import dataclass, field
 from functools import cached_property
 from io import BytesIO
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict
 
 import structlog
 from PIL import Image
@@ -36,12 +36,33 @@ from tfc.utils.storage import (
 logger = structlog.get_logger(__name__)
 
 
+class LocalizerCost(TypedDict, total=False):
+    """What a localizer run cost, in the form of an LLM object's cost dict.
+
+    ``total_cost`` is ``None`` when a stage's model has no known price (then
+    ``pricing_source`` is ``"unknown"``). The last three keys are set only by
+    the Claude-agent localizer, from what the gateway saw.
+    """
+
+    total_cost: float | None
+    prompt_cost: float | None
+    completion_cost: float | None
+    pricing_source: str
+    model: str
+    token_usage: dict[str, int]
+    requests: int
+
+
+def _zero_cost() -> LocalizerCost:
+    return {"total_cost": 0.0}
+
+
 @dataclass(frozen=True)
 class LocalizerResult:
     analysis: dict[str, Any]
     selected_key: str | None
     skip_reason: str | None = None
-    cost: dict[str, Any] = field(default_factory=lambda: {"total_cost": 0.0})
+    cost: LocalizerCost = field(default_factory=_zero_cost)
 
 
 Modality = Literal["text", "image", "audio"]
@@ -420,7 +441,7 @@ class ErrorLocalizer:
         self.evaluation_explanation = evaluation_explanation
         self.choices = choices
         self.organization_id = organization_id
-        self.cost: dict[str, Any] = {"total_cost": 0.0}
+        self.cost: LocalizerCost = {"total_cost": 0.0}
 
     @cached_property
     def _llm(self) -> LLM:

@@ -5,7 +5,7 @@ import {
   useAgentPlaygroundStore,
   useAgentPlaygroundStoreShallow,
 } from "../../../store";
-import { NODE_X_OFFSET } from "../../../utils/constants";
+import { NODE_X_GAP, NODE_X_OFFSET } from "../../../utils/constants";
 import useAddNodeOptimistic from "../../hooks/useAddNodeOptimistic";
 import { useSaveDraftContext } from "../../saveDraftContext";
 import { deleteNodeApi } from "src/api/agent-playground/agent-playground";
@@ -62,8 +62,11 @@ export default function useBaseNodeActions({
         setPopperOpen(false);
         return;
       }
+      // Wider cards (React Flow's measured width) push the next node out.
+      const cardWidth = currentNode.measured?.width ?? 0;
+      const xOffset = Math.max(NODE_X_OFFSET, cardWidth + NODE_X_GAP);
       const position = {
-        x: currentNode.position.x + NODE_X_OFFSET,
+        x: currentNode.position.x + xOffset,
         y: currentNode.position.y,
       };
 

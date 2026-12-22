@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
 
-from agent_playground.templates._registry import TemplateDefinition, register_template
+from agent_playground.templates._registry import (
+    TemplateDefinition,
+    palette_hidden,
+    register_template,
+)
 
 if TYPE_CHECKING:
     from agent_playground.models.node import Node
@@ -48,6 +52,8 @@ EVAL_TEMPLATE: TemplateDefinition = {
             }
         },
     },
+    # No builder form yet: kept off the palette.
+    "ui": {"available": palette_hidden},
 }
 
 register_template(EVAL_TEMPLATE)

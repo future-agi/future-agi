@@ -123,9 +123,9 @@ test(
   },
   async ({ actor, page, probe }, info) => {
     // Scenario setup 60 s + four SDK emits of up to 90 s each + trace wait
-    // 45 s + attribution wait 60 s, then sign-in and five UI steps of up to
+    // 45 s + attribution wait 60 s, then sign-in and six UI steps of up to
     // UI_READY each.
-    test.setTimeout(900_000);
+    test.setTimeout(960_000);
     // Seeding runs over an API request context as the page-sign-in actor, in
     // the workspace the actor signs in to; the browser gets no session from it.
     const http = await newBackendRequest();
@@ -284,15 +284,24 @@ test(
         // the attribution section data-section="attribution".
         const card = page.locator('[data-card="move"]');
         const section = card.locator('[data-section="attribution"]');
+        // Scoped to the nav landmarks, as hub.spec.ts opens its item, so a
+        // link in page content named Skills cannot match.
+        const navSkills = page
+          .getByRole("navigation")
+          .getByRole("link", { name: NAV_SKILLS, exact: true });
+        // signInThroughPage returns as soon as the URL leaves /auth/; the app
+        // shell's first paint is its own UI_READY step (e2e/README.md).
+        await test.step(
+          "the app opens after sign-in with the sidebar Skills link",
+          async () => {
+            await expect(navSkills).toBeVisible({ timeout: UI_READY });
+          },
+          { timeout: UI_READY },
+        );
         await test.step(
           "open the Skills library from the sidebar",
           async () => {
-            // Scoped to the nav landmarks, as hub.spec.ts opens its item, so a
-            // link in page content named Skills cannot match.
-            await page
-              .getByRole("navigation")
-              .getByRole("link", { name: NAV_SKILLS, exact: true })
-              .click({ timeout: UI_READY });
+            await navSkills.click({ timeout: UI_READY });
             await expect(
               page.getByRole("heading", { name: LIBRARY_TITLE, exact: true }),
             ).toBeVisible({ timeout: UI_READY });

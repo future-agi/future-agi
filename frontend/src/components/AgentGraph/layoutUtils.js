@@ -1,5 +1,6 @@
 import Dagre from "@dagrejs/dagre";
 import { EXECUTION_STATUS } from "src/sections/agent-playground/utils/workflowExecution";
+import { nodeTypeOfApiNode } from "src/sections/agent-playground/nodeKit/constants";
 
 const NODE_WIDTH = 220;
 const NODE_HEIGHT = 50;
@@ -19,12 +20,6 @@ const MAIN_NODE_SEP = 60;
 
 const START_ID = "__start__";
 const END_ID = "__end__";
-
-// Map API node type → frontend node type for icon/color config lookup
-const API_TYPE_MAP = {
-  atomic: "llm_prompt",
-  subgraph: "agent",
-};
 
 const GREEN_COLOR = "var(--green-500, #22c55e)";
 
@@ -177,7 +172,7 @@ function layoutSubgraph(subGraphData, parentNodeId) {
         label: node.name,
         originalId: node.id,
         apiNodeType: node.type,
-        frontendNodeType: API_TYPE_MAP[node.type] || "llm_prompt",
+        frontendNodeType: nodeTypeOfApiNode(node),
         nodeExecution: exec,
         hasSubGraph: !!node.subGraph || !!node.sub_graph,
       },
@@ -326,7 +321,7 @@ function assembleRFGraph(executionData, g, allMainEdges, subgraphLayouts) {
         data: {
           label: node.name,
           apiNodeType: node.type,
-          frontendNodeType: API_TYPE_MAP[node.type] || "agent",
+          frontendNodeType: nodeTypeOfApiNode(node),
           nodeExecution: exec,
         },
         style: { width: groupWidth, height: groupHeight },
@@ -342,7 +337,7 @@ function assembleRFGraph(executionData, g, allMainEdges, subgraphLayouts) {
         data: {
           label: node.name,
           apiNodeType: node.type,
-          frontendNodeType: API_TYPE_MAP[node.type] || "llm_prompt",
+          frontendNodeType: nodeTypeOfApiNode(node),
           nodeExecution: exec,
           hasSubGraph: false,
         },

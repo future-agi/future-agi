@@ -17,7 +17,10 @@ UPGRADING = CHART / "UPGRADING.md"
 
 # helm template cannot read a generated FI_API_SECRET_PEPPER back, so the
 # chart refuses to render without one ("API key pepper" in the chart README).
-RENDER_ONLY_PEPPER = ["--set-string", "secrets.apiSecretPepper=render-only-test-pepper-never-applied-00"]
+RENDER_ONLY_PEPPER = [
+    "--set-string",
+    "secrets.apiSecretPepper=render-only-test-pepper-never-applied-00",
+]
 
 
 def _render(*args: str) -> list[dict[str, Any]]:
@@ -77,7 +80,13 @@ class HelmPostUpgradeHookTests(unittest.TestCase):
                     and "post-upgrade"
                     in d["metadata"].get("annotations", {}).get("helm.sh/hook", "")
                 ]
-                self.assertEqual(len(all_post_hooks), 1)
+                self.assertEqual(
+                    {
+                        d["metadata"]["labels"]["app.kubernetes.io/component"]
+                        for d in all_post_hooks
+                    },
+                    {"post-upgrade", "harness-backfill"},
+                )
 
                 bootstrap_job = next(
                     d
@@ -100,7 +109,9 @@ class HelmPostUpgradeHookTests(unittest.TestCase):
                 self.assertEqual(container.get("command"), ["sh", "-eu", "-c"])
                 args = container.get("args") or []
                 self.assertEqual(len(args), 1)
-                script_lines = [line.strip() for line in args[0].splitlines() if line.strip()]
+                script_lines = [
+                    line.strip() for line in args[0].splitlines() if line.strip()
+                ]
                 self.assertEqual(
                     script_lines,
                     [
