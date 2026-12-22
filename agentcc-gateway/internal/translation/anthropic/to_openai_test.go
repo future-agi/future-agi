@@ -2,6 +2,7 @@ package anthropic_test
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -717,5 +718,61 @@ func TestRequestToCanonical_RejectsNonBooleanDisableParallelToolUse(t *testing.T
 				t.Errorf("parallel_tool_calls = %v, want %v", req.ParallelToolCalls, tc.wantParallel)
 			}
 		})
+	}
+}
+
+// A text document reaches the model as a text part of its own, whether or not
+// the turn has other content.
+func TestRequestToCanonical_TextDocumentBecomesTextPart(t *testing.T) {
+	const doc = `{"type":"document","source":{"type":"text","media_type":"text/plain","data":"The code is 4417."}}`
+	for _, tc := range []struct {
+		name, content string
+		want          []string
+	}{
+		{"with a question", doc + `,{"type":"text","text":"What is the code?"}`, []string{"The code is 4417.", "What is the code?"}},
+		{"alone", doc, []string{"The code is 4417."}},
+		{"with a title and context", `{"type":"document","title":"Door codes","context":"From the 2026 handbook","source":{"type":"text","media_type":"text/plain","data":"The code is 4417."}}`,
+			[]string{"Title: Door codes\nContext: From the 2026 handbook\n\nThe code is 4417."}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, _, err := tr.RequestToCanonical([]byte(`{"model":"m","max_tokens":64,"messages":[{"role":"user","content":[` + tc.content + `]}]}`))
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			var parts []struct{ Type, Text string }
+			if err := json.Unmarshal(req.Messages[0].Content, &parts); err != nil {
+				t.Fatalf("content is not a parts array: %s", req.Messages[0].Content)
+			}
+			var got []string
+			for _, p := range parts {
+				if p.Type != "text" {
+					t.Fatalf("part type %q, want text", p.Type)
+				}
+				got = append(got, p.Text)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("text parts = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// Citations cannot be asked for in the OpenAI format, so the loss is reported.
+func TestRequestToCanonical_ReportsLostCitations(t *testing.T) {
+	for _, tc := range []struct {
+		citations string
+		want      []string
+	}{
+		{`{"enabled":true}`, []string{"citations_unsupported"}},
+		{`{"enabled":false}`, nil},
+		{`null`, nil},
+	} {
+		_, drops, err := tr.RequestToCanonical([]byte(`{"model":"m","max_tokens":64,"messages":[{"role":"user","content":[{"type":"document","citations":` + tc.citations + `,"source":{"type":"text","media_type":"text/plain","data":"The code is 4417."}}]}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(drops, tc.want) {
+			t.Errorf("citations %s: drops = %v, want %v", tc.citations, drops, tc.want)
+		}
 	}
 }

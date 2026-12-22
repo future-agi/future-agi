@@ -576,6 +576,7 @@ def test_member_cannot_lift_the_limits_of_their_own_key(
         {"allowed_models": []},
         {"allowed_providers": []},
         {"metadata_enforcement": "off"},
+        {"expires_at": None},
         {"name": "renamed", "allowed_models": ["openai/gpt-4o"]},
     ):
         for method in (client.patch, client.put):

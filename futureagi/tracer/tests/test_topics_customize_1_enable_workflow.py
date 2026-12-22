@@ -265,6 +265,88 @@ def test_a_lens_with_topics_already_is_skipped(
     assert not Topic.objects.filter(project=observe_project).exists()
 
 
+@needs_buildout
+def test_a_new_attribute_grouping_is_sorted_with_no_model(
+    observe_project, config, store, monkeypatch
+):
+    """A grouping split by an attribute: its first sort reads locally, never
+    checks or charges credits, writes one topic per value and sorts each unit
+    into its value's topic; how the project reads stays as it was."""
+    plan = {
+        "id": "plan",
+        "name": "Plan",
+        "question": "Which Plan is it?",
+        "mode": "list",
+        "labels": ["pro", "free"],
+        "attribute": "plan",
+    }
+    TopicConfig.objects.filter(pk=config.pk).update(
+        lenses=["want", plan], reading_mode="model"
+    )
+    for unit_id in ("u1", "u2"):
+        store.upsert_fact(observe_project, "sessions", unit_id)
+    values = {"u1": "pro", "u2": "free"}
+    calls = []
+
+    def discover(project_id, **kwargs):
+        calls.append(kwargs)
+        return {
+            "population": 2,
+            "sampled": 2,
+            "summarised": 2,
+            "unit": "sessions",
+            "embed_model": "",
+            "topics": [
+                {
+                    "lens": "plan",
+                    "name": value,
+                    "description": "",
+                    "sessions": 1,
+                    "outcomes": {"resolved": 1},
+                    "session_ids": [unit_id],
+                    "subtopics": [],
+                }
+                for unit_id, value in values.items()
+            ],
+            "readings": {
+                unit_id: {
+                    **_reading(unit_id, "track"),
+                    "lenses": {"plan": {"answer": value, "label": value}},
+                }
+                for unit_id, value in values.items()
+            },
+            "vectors": {"plan": {}},
+        }
+
+    def never(*args, **kwargs):
+        raise AssertionError("credits are neither checked nor charged")
+
+    monkeypatch.setattr(
+        enable,
+        "_discover",
+        lambda: SimpleNamespace(
+            discover=discover,
+            EmbeddingsUnavailable=FakeDiscover.EmbeddingsUnavailable,
+        ),
+    )
+    monkeypatch.setattr(enable, "_cap_reached", never)
+    monkeypatch.setattr(enable, "_charge", never)
+
+    result = enable.run_enable_discover(
+        {"project_id": str(observe_project.id), "preview_id": None, "lenses": ["plan"]}
+    )
+
+    assert result == {"topics": 2, "sampled": 2}
+    assert calls[0]["basic_only"] is True
+    topics = Topic.objects.filter(project=observe_project, lens="plan")
+    by_name = {topic.name: str(topic.id) for topic in topics}
+    assert set(by_name) == {"pro", "free"}
+    placed = {u: t for lens, u, t, _ in store.assigned if lens == "plan"}
+    assert placed == {"u1": by_name["pro"], "u2": by_name["free"]}
+    assert store.rows["u1"].lens_readings["plan"] == {"answer": "pro", "label": "pro"}
+    assert TopicConfig.objects.get(pk=config.pk).reading_mode == "model"
+
+
 def test_a_preview_gives_the_sample(observe_project, organization):
     from tracer.services.topics import setup_preview
 
@@ -360,6 +442,129 @@ def test_a_page_keeps_the_share_and_leaves_out_read_units(
     ]
 
 
+def test_a_page_cancelled_mid_sort_resumes_where_it_stopped(
+    observe_project, config, store, monkeypatch
+):
+    """A start cancelled after some of a page's units were sorted reads the
+    page again from the same cursor and hands out only the units still
+    unsorted: the retry resumes instead of sorting them twice."""
+    Rows(monkeypatch, [("u1", 1), ("u2", 2), ("u3", 3), ("u4", 4)], population=4)
+    page_input = {
+        "project_id": str(observe_project.id),
+        "window": "recent",
+        "after": None,
+        "limit": 4,
+        "lens": None,
+        "queued": 0,
+        "cap": 20000,
+    }
+
+    first = enable.run_backfill_ids(page_input)
+    assert first["unit_ids"] == ["u1", "u2", "u3", "u4"]
+    # The cancelled attempt had sorted two of them before it stopped.
+    store.upsert_fact(observe_project, "sessions", "u1")
+    store.upsert_fact(observe_project, "sessions", "u2")
+
+    retried = enable.run_backfill_ids(page_input)
+
+    assert retried["unit_ids"] == ["u3", "u4"]
+    assert retried["next_after"] == first["next_after"]
+    assert retried["total"] == first["total"]
+
+
+def _page_error(name):
+    from temporalio.exceptions import ActivityError, TimeoutType
+    from temporalio.exceptions import TimeoutError as ActivityTimeoutError
+
+    exc = ActivityError(
+        "page failed",
+        scheduled_event_id=1,
+        started_event_id=2,
+        identity="worker",
+        activity_type=name,
+        activity_id="1",
+        retry_state=None,
+    )
+    exc.__cause__ = ActivityTimeoutError(
+        "activity StartToClose timeout",
+        type=TimeoutType.START_TO_CLOSE,
+        last_heartbeat_details=[],
+    )
+    return exc
+
+
+def test_a_slow_page_gets_its_time_and_a_failed_start_is_recorded_patiently(
+    monkeypatch,
+):
+    """A page reads for up to half an hour while it heartbeats (five minutes
+    cancelled every attempt on a busy stack), and when the start fails
+    anyway, the step that records it retries for minutes, not three
+    30-second tries, so the project is left off and can be turned on again."""
+    from asgiref.sync import async_to_sync
+    from temporalio.exceptions import ActivityError
+
+    calls = []
+
+    async def execute(name, arg, **kwargs):
+        calls.append((name, arg, kwargs))
+        if name == "topics_enable_discover":
+            return {"sampled": 0}
+        if name == "topics_enable_backfill_ids":
+            raise _page_error(name)
+        return {}
+
+    monkeypatch.setattr(enable.workflow, "execute_activity", execute)
+
+    with pytest.raises(ActivityError):
+        async_to_sync(enable._sort)({"project_id": "p"}, None)
+
+    assert [name for name, _, _ in calls] == [
+        "topics_enable_discover",
+        "topics_enable_backfill_ids",
+        "topics_enable_fail",
+    ]
+    page = calls[1][2]
+    assert page["start_to_close_timeout"] == timedelta(minutes=30)
+    assert page["heartbeat_timeout"] == enable.HEARTBEAT_TIMEOUT
+    assert page["retry_policy"].maximum_attempts == 3
+    assert page["retry_policy"].initial_interval >= timedelta(seconds=10)
+    failed, fail = calls[2][1], calls[2][2]
+    assert failed["reason"] == "start_failed"
+    assert fail["start_to_close_timeout"] >= timedelta(minutes=5)
+    assert fail["heartbeat_timeout"] == enable.HEARTBEAT_TIMEOUT
+    assert fail["retry_policy"].maximum_attempts >= 10
+
+
+def test_progress_and_finish_wait_out_a_busy_database(monkeypatch):
+    from asgiref.sync import async_to_sync
+
+    calls = []
+
+    async def execute(name, arg, **kwargs):
+        calls.append((name, kwargs))
+        if name == "topics_enable_discover":
+            return {"sampled": 0}
+        if name == "topics_enable_backfill_ids":
+            return {"unit_ids": [], "next_after": None, "total": 0}
+        return {}
+
+    monkeypatch.setattr(enable.workflow, "execute_activity", execute)
+
+    assert async_to_sync(enable._sort)({"project_id": "p"}, None)["status"] == "live"
+
+    steps = [
+        kw
+        for name, kw in calls
+        if name in ("topics_enable_progress", "topics_enable_finish")
+    ]
+    # One progress write per window (this week, then the rest), then finish.
+    assert len(steps) == 3
+    for kw in steps:
+        assert kw["start_to_close_timeout"] >= timedelta(minutes=5)
+        assert kw["heartbeat_timeout"] == enable.HEARTBEAT_TIMEOUT
+        assert kw["retry_policy"].maximum_attempts >= 5
+
+
 def test_the_older_window_is_days_8_to_30(observe_project, config, store, monkeypatch):
     found = Rows(monkeypatch, [])
 
@@ -414,6 +619,246 @@ def test_a_new_lens_pages_the_facts_without_it(
     assert page["unit_ids"] == ["u0", "u2"]
     assert page["total"] == 2
     assert page["next_after"] is None
+
+
+def _plan_sort(config, *, enabled=True):
+    now = timezone.now()
+    plan = {"id": "plan", "question": "Which plan?", "enabled": enabled}
+    config.lenses = ["want", plan]
+    progress = dict(config.backfill_progress)
+    progress["lenses"] = {"plan": {"done": 0, "started_at": now.isoformat()}}
+    config.backfill_progress = progress
+    config.save(update_fields=["lenses", "backfill_progress"])
+    return now
+
+
+def test_a_new_lens_counts_its_whole_30_days_on_the_first_page(
+    observe_project, config, store
+):
+    now = _plan_sort(config)
+    for unit_id, age, readings in [
+        ("u0", timedelta(hours=1), {"want": {}}),
+        ("u1", timedelta(days=10), {"want": {}}),
+        ("u2", timedelta(hours=2), {"want": {}, "plan": {}}),
+        ("u3", timedelta(days=12), {"want": {}}),
+    ]:
+        fact = store.upsert_fact(observe_project, "sessions", unit_id)
+        fact.lens_readings = readings
+        fact.started_at = now - age
+    ask = {"project_id": str(observe_project.id), "lens": "plan"}
+
+    recent = enable.run_backfill_ids({**ask, "window": "recent"})
+    older = enable.run_backfill_ids({**ask, "window": "older"})
+
+    # This week's page counts days 8-30 too, so the progress never reaches
+    # 100% on this week and then falls back as the older days are counted.
+    assert recent["unit_ids"] == ["u0"]
+    assert recent["total"] == 3
+    assert older["unit_ids"] == ["u1", "u3"]
+    assert older["total"] == 0
+
+
+def test_a_grouping_switched_off_gets_no_more_pages(observe_project, config, store):
+    """No units, and the page keeps its place: if the grouping is back on
+    before the progress step stops the sort, the page is read again rather
+    than the rest of the window skipped."""
+    now = _plan_sort(config, enabled=False)
+    fact = store.upsert_fact(observe_project, "sessions", "u0")
+    fact.lens_readings = {"want": {}}
+    fact.started_at = now - timedelta(hours=1)
+    ask = {"project_id": str(observe_project.id), "window": "recent", "lens": "plan"}
+
+    first = enable.run_backfill_ids(ask)
+    later = enable.run_backfill_ids({**ask, "after": 200})
+
+    assert first == {"unit_ids": [], "next_after": 0, "total": 1}
+    assert later["unit_ids"] == []
+    assert later["next_after"] == 200
+
+
+# ─── A grouping's sort, driven end to end ────────────────────────────────────
+class SortRun:
+    """Runs a grouping's sort (``_sort``) with the real page and progress
+    steps over the real facts store, a unit to a page; the drain writes the
+    grouping's reading and finishing is recorded. ``before``/``after`` map a
+    page number to what happens just before or just after it is read."""
+
+    def __init__(self, project, monkeypatch):
+        self.project = project
+        self.pages = 0
+        self.before: dict = {}
+        self.after: dict = {}
+        self.seen: list[tuple[int, int]] = []
+        self.finished = False
+        monkeypatch.setattr(enable, "PAGE_LIMIT", 1)
+        monkeypatch.setattr(enable.workflow, "execute_activity", self.execute)
+
+    def _drain(self, unit_ids):
+        from tracer.services.topics import store as facts
+
+        for unit_id in unit_ids:
+            fact = facts.facts(self.project, unit_ids={unit_id}).first()
+            readings = {**(fact.lens_readings or {}), "plan": {"answer": "y"}}
+            facts.upsert_fact(self.project, "sessions", unit_id, lens_readings=readings)
+
+    def _progress(self, step):
+        result = enable.run_progress(step)
+        config = TopicConfig.objects.get(project=self.project)
+        entry = config.backfill_progress["lenses"]["plan"]
+        self.seen.append((entry["done"], entry.get("total")))
+        return result
+
+    async def execute(self, name, arg, **kwargs):
+        from asgiref.sync import sync_to_async
+
+        if name == "topics_enable_discover":
+            return {"sampled": 0}
+        if name == "topics_enable_backfill_ids":
+            self.pages += 1
+            if self.pages in self.before:
+                await sync_to_async(self.before[self.pages])()
+            page = await sync_to_async(enable.run_backfill_ids)(arg)
+            if self.pages in self.after:
+                await sync_to_async(self.after[self.pages])()
+            return page
+        if name == "topics_drain_batch":
+            await sync_to_async(self._drain)(arg["unit_ids"])
+            return {}
+        if name == "topics_enable_progress":
+            return await sync_to_async(self._progress)(arg)
+        if name == "topics_enable_finish":
+            self.finished = True
+            return {}
+        raise AssertionError(name)
+
+    def run(self) -> dict:
+        from asgiref.sync import async_to_sync
+
+        return async_to_sync(enable._sort)({"project_id": str(self.project.id)}, "plan")
+
+    def unread(self) -> list[str]:
+        from tracer.services.topics import store as facts
+
+        return sorted(
+            facts.facts(self.project, unit="sessions")
+            .exclude(lens_readings__has_key="plan")
+            .values_list("unit_id", flat=True)
+        )
+
+
+def _read(project, now, ages: dict, plan=()):
+    from tracer.services.topics import store as facts
+
+    for unit_id, age in ages.items():
+        readings = {"want": {"answer": "x"}}
+        if unit_id in plan:
+            readings["plan"] = {"answer": "y"}
+        facts.upsert_fact(
+            project,
+            "sessions",
+            unit_id,
+            started_at=now - age,
+            lens_readings=readings,
+        )
+
+
+def _switch_plan(project, enabled: bool):
+    def switch():
+        config = TopicConfig.objects.get(project=project)
+        config.lenses = [
+            "want",
+            {"id": "plan", "question": "Which plan?", "enabled": enabled},
+        ]
+        config.save(update_fields=["lenses"])
+
+    return switch
+
+
+def test_a_grouping_sort_progress_never_goes_backwards(
+    observe_project, config, monkeypatch
+):
+    """Over both windows, with a unit that already has the reading: the
+    total is the whole 30 days from the first step, so the progress only
+    rises and reaches 100% only once every unit is read."""
+    now = _plan_sort(config)
+    hour, day = timedelta(hours=1), timedelta(days=1)
+    ages = {
+        "u0": hour,
+        "u1": 2 * hour,
+        "u2": 3 * hour,
+        "u5": 4 * hour,
+        "u3": 10 * day,
+        "u4": 12 * day,
+    }
+    _read(observe_project, now, ages, plan={"u5"})
+    run = SortRun(observe_project, monkeypatch)
+
+    assert run.run()["status"] == "live"
+
+    assert run.finished
+    assert run.unread() == []
+    assert run.seen[0] == (1, 5)
+    shares = [done / total for done, total in run.seen]
+    assert shares == sorted(shares)
+    first_full = shares.index(1.0)
+    assert all(done == 5 for done, _ in run.seen[first_full:])
+
+
+def test_a_grouping_switched_off_and_on_between_steps_sorts_the_rest(
+    observe_project, config, monkeypatch
+):
+    """Switched off as a page is read and back on before its progress step:
+    the sort goes on from that page, so no unit of the window is skipped."""
+    now = _plan_sort(config)
+    hour = timedelta(hours=1)
+    _read(observe_project, now, {"u0": hour, "u1": 2 * hour, "u2": 3 * hour})
+    run = SortRun(observe_project, monkeypatch)
+    run.before[2] = _switch_plan(observe_project, False)
+    run.after[2] = _switch_plan(observe_project, True)
+
+    assert run.run()["status"] == "live"
+
+    assert run.unread() == []
+    assert run.seen[-1] == (3, 3)
+
+
+def test_a_grouping_switched_off_mid_sort_stops_there(
+    observe_project, config, monkeypatch
+):
+    now = _plan_sort(config)
+    hour = timedelta(hours=1)
+    _read(observe_project, now, {"u0": hour, "u1": 2 * hour, "u2": 3 * hour})
+    run = SortRun(observe_project, monkeypatch)
+    run.before[2] = _switch_plan(observe_project, False)
+
+    assert run.run()["status"] == "stopped"
+
+    assert not run.finished
+    assert run.unread() == ["u1", "u2"]
+
+
+def test_progress_stops_a_grouping_switched_off_meanwhile(observe_project, config):
+    _plan_sort(config, enabled=False)
+
+    result = enable.run_progress(
+        {"project_id": str(observe_project.id), "done": 50, "total": 80, "lens": "plan"}
+    )
+
+    assert result == {"paused": False, "stopped": True}
+    config.refresh_from_db()
+    assert config.backfill_progress["lenses"]["plan"]["done"] == 0
+
+
+def test_a_grouping_switched_off_before_its_first_topics_finds_none(
+    observe_project, config, store
+):
+    _plan_sort(config, enabled=False)
+
+    found = enable.run_enable_discover(
+        {"project_id": str(observe_project.id), "lenses": ["plan"]}
+    )
+
+    assert found == {"topics": 0, "sampled": 0}
 
 
 # ─── Progress, finish, fail ──────────────────────────────────────────────────
@@ -500,6 +945,60 @@ def test_a_failed_start_turns_topics_off(observe_project, config):
     assert config.status == TopicConfigStatus.OFF
     assert config.enabled is False
     assert config.backfill_progress == {}
+
+
+def test_recording_a_failed_start_outlasts_a_busy_worker():
+    """A start whose failure is never recorded stays "backfilling" with
+    nothing running, and the setup page waits for ever: recording it has
+    minutes per try and keeps trying for well over ten minutes. A page of
+    unit ids heartbeats, so a slow read has room and a lost worker is not
+    waited out."""
+    policy = enable.FAIL_RETRY
+    assert enable.FAIL_TIMEOUT >= timedelta(minutes=2)
+    assert policy.maximum_attempts >= 10
+    waits = timedelta(0)
+    interval = policy.initial_interval
+    for _ in range(policy.maximum_attempts - 1):
+        waits += enable.FAIL_TIMEOUT + interval
+        interval = min(interval * policy.backoff_coefficient, policy.maximum_interval)
+    assert waits >= timedelta(minutes=10)
+    assert enable.PAGE_TIMEOUT > enable.HEARTBEAT_TIMEOUT
+    assert enable.PAGE_TIMEOUT >= timedelta(minutes=10)
+
+
+def test_a_failed_start_keeps_why_for_the_setup_page(observe_project, config):
+    """AI-assisted reading the managed models refuse (no Enterprise
+    license) fails for good, and Topics goes back off saying so; any other
+    failure says it could not start. A new start clears it."""
+    from temporalio.exceptions import ApplicationError
+
+    from ee.licensing.activation_client import ManagedServiceError
+
+    refused = ManagedServiceError("NO_ENTERPRISE_LICENSE", "needs a license")
+    try:
+        try:
+            raise refused
+        except ManagedServiceError as exc:
+            raise RuntimeError("summarising failed") from exc
+    except RuntimeError as wrapped:
+        assert enable._model_setup_failed(wrapped)
+    assert not enable._model_setup_failed(RuntimeError("timeout"))
+
+    def failed_with(code):
+        return SimpleNamespace(cause=ApplicationError(code, code))
+
+    assert enable.fail_reason(failed_with(enable.MODEL_CODE)) == "no_model"
+    assert enable.fail_reason(failed_with("failed")) == "start_failed"
+    assert enable.fail_reason(SimpleNamespace(cause=None)) == "start_failed"
+
+    project_id = str(observe_project.id)
+    enable.run_fail({"project_id": project_id, "lens": None, "reason": "no_model"})
+    config.refresh_from_db()
+    assert config.status == TopicConfigStatus.OFF
+    assert config.paused_reason == "no_model"
+    enable.run_fail({"project_id": project_id, "lens": None, "reason": "odd"})
+    config.refresh_from_db()
+    assert config.paused_reason == "start_failed"
 
 
 def test_a_failed_lens_is_marked_and_kept(observe_project, config):

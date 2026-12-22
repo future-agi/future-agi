@@ -483,7 +483,10 @@ configured key is not the one that sealed them. The Pod keeps the release's
 NetworkPolicy admits it to the bundled datastores, and its own component label
 keeps it out of the backend Service and ReplicaSet. To also reverse `accounts`
 migration `0044_orgapikey_seal_secret_key`, run step 2 again with the command
-`["python", "manage.py", "migrate", "accounts", "0043_merge_0041_authtoken_refresh_family_and_0042"]`;
+`["python", "manage.py", "migrate", "accounts", "0043_merge_0041_authtoken_refresh_family_and_0042"]`
+(when `postgres.pooler.enabled=true`, pass `PG_DIRECT_HOST` / `PG_DIRECT_PORT`
+— or `--database=default_direct` — and optional `PG_MIGRATION_LOCK_TIMEOUT_MS`
+so the manual migration bypasses PgBouncer with a bounded `lock_timeout`);
 with the operator environment its post-migrate reconciliation runs only the
 expand step.
 

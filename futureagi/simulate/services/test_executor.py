@@ -75,6 +75,12 @@ _TEXT_CALL_NO_START_MARKER = "no-started-at"
 # via TEXT_CALL usage events for this call.
 TEXT_CALL_BILLED_TOKENS_KEY = "billed_text_tokens"
 
+# A run whose saved dataset rows are all gone is refused with this sentence.
+SAVED_ROWS_NONE_LEFT = (
+    "None of the dataset rows saved for this test are available any more. "
+    "Clear the row selection or pick rows again."
+)
+
 # The call ids whose TEXT_CALL usage event was emitted inside the current
 # ``text_call_emission_scope`` (one prompt-chat attempt); None outside a scope.
 _text_call_emitted: contextvars.ContextVar[set[str] | None] = contextvars.ContextVar(
@@ -1179,6 +1185,21 @@ class TestExecutor:
                     "run_test_id": run_test_id,
                 }
 
+            selected_row_ids, skipped_row_count = self._saved_row_selection(run_test)
+            if skipped_row_count:
+                logger.warning(
+                    "saved_dataset_rows_skipped",
+                    run_test_id=str(run_test.id),
+                    skipped_row_count=skipped_row_count,
+                    remaining_row_count=len(selected_row_ids),
+                )
+                if not selected_row_ids:
+                    return {
+                        "success": False,
+                        "error": SAVED_ROWS_NONE_LEFT,
+                        "run_test_id": run_test_id,
+                    }
+
             # Create TestExecution record in a separate transaction
             try:
                 # Get simulator agent and agent definition
@@ -1225,6 +1246,8 @@ class TestExecutor:
                 exec_meta: dict[str, Any] = {
                     GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
                 }
+                if selected_row_ids:
+                    exec_meta["skipped_dataset_row_count"] = skipped_row_count
                 if should_track_budget and (
                     max_credits is not None or is_cloud_billing_active()
                 ):
@@ -1284,6 +1307,10 @@ class TestExecutor:
                     scenario_objects[scenario_id] = scenario
 
                     row_ids = self._parse_dataset_scenario(scenario)
+                    if selected_row_ids:
+                        row_ids = [
+                            row_id for row_id in row_ids if row_id in selected_row_ids
+                        ]
                     # Convert row IDs to call data format
                     calls_to_make = [
                         {"row_id": row_id, "metadata": {}} for row_id in row_ids
@@ -1407,6 +1434,7 @@ class TestExecutor:
                 "status": "started",
                 "total_scenarios": len(scenario_ids),
                 "total_calls": total_calls,
+                "skipped_dataset_row_count": skipped_row_count,
             }
 
         except ObjectDoesNotExist:
@@ -1540,6 +1568,35 @@ class TestExecutor:
                     len(calls_to_make) if "calls_to_make" in locals() else 0
                 ),
             }
+
+    def _saved_row_selection(self, run_test: RunTest) -> tuple[set[str], int]:
+        """The saved dataset rows a run can still run, and how many it skips."""
+        raw_saved = run_test.dataset_row_ids or []
+        if not raw_saved:
+            return set(), 0
+        saved_row_ids = {
+            str(UUID(str(row_id))) if _is_uuid(row_id) else str(row_id)
+            for row_id in raw_saved
+        }
+        row_ids = {row_id for row_id in saved_row_ids if _is_uuid(row_id)}
+        if not row_ids:
+            return set(), len(saved_row_ids)
+        from simulate.models.scenarios import run_test_column_scope
+
+        attached_dataset_ids = run_test.scenarios.filter(
+            run_test_scenario_scope(run_test),
+            deleted=False,
+        ).values_list("dataset_id", flat=True)
+        available_row_ids = {
+            str(row_id)
+            for row_id in Row.objects.filter(
+                run_test_column_scope(run_test),
+                id__in=row_ids,
+                dataset_id__in=attached_dataset_ids,
+                dataset__deleted=False,
+            ).values_list("id", flat=True)
+        }
+        return available_row_ids, len(saved_row_ids) - len(available_row_ids)
 
     def _parse_dataset_scenario(self, scenario: Scenarios) -> list[str]:
         """Parse dataset scenario to extract row IDs for dynamic prompts"""
@@ -6194,8 +6251,8 @@ class TestExecutor:
                     call_execution.simulation_call_type
                     == CallExecution.SimulationCallType.TEXT
                 ):
-                    transcripts = call_execution.chat_messages.all().order_by(
-                        "created_at"
+                    transcripts = call_execution.chat_messages.order_by(
+                        *ChatMessageModel.TRANSCRIPT_ORDER
                     )
                 else:
                     transcripts = call_execution.transcripts.all().order_by(

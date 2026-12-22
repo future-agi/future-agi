@@ -609,6 +609,7 @@ async def test_a_long_historical_wait_continues_as_new_and_selects_again(
                 batch_size=7,
                 max_concurrent=3,
                 heartbeat_s=60,
+                run_entry_timeout_s=300,
                 workflow_confirmed_stopped=True,
             ),
             first_closed=False,
@@ -621,6 +622,7 @@ async def test_a_long_historical_wait_continues_as_new_and_selects_again(
     assert next_run.batch_size == 7
     assert next_run.max_concurrent == 3
     assert next_run.heartbeat_s == 60
+    assert next_run.run_entry_timeout_s == 300
     assert next_run.lost_entry_ids == ["entry-a", "entry-b"]
 
 

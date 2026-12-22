@@ -15,6 +15,8 @@ import instantEvalPreview from "src/assets/oss-gate/instant_eval_light.png";
 import instantEvalPreviewDark from "src/assets/oss-gate/instant_eval_dark.png";
 import insightsPreview from "src/assets/oss-gate/insights_light.png";
 import insightsPreviewDark from "src/assets/oss-gate/insights_dark.png";
+import topicsPreview from "src/assets/oss-gate/topics_light.svg";
+import topicsPreviewDark from "src/assets/oss-gate/topics_dark.svg";
 
 export const CONTACT_URL = "https://futureagi.com/talk-to-human";
 export const DOCS_URL = "https://docs.futureagi.com";
@@ -97,6 +99,24 @@ export const FEATURES = {
     blur: 16,
     // Shown as an Observe tab (/observe/:id/insights), as Instant eval.
     observeTab: true,
+  },
+  topics: {
+    name: "Topics",
+    eyebrow: "Enterprise feature",
+    title: "Upgrade to use Topics",
+    description:
+      "Topics reads every session by itself and groups them: what users want, where your AI falls short, and how each one ends.",
+    steps: [
+      "Talk to us about an Enterprise license that includes Topics.",
+      "Turn Topics on for a project after a preview on a sample of its sessions.",
+      "Watch what users want and where your AI falls short as new sessions arrive.",
+    ],
+    kept: "Your topics and edits are kept and open again with a valid license.",
+    docsUrl: "https://docs.futureagi.com",
+    image: topicsPreview,
+    imageDark: topicsPreviewDark,
+    blurFrom: 0,
+    blur: 16,
   },
   usageSummary: {
     name: "Usage summary",

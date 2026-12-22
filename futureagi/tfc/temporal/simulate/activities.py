@@ -30,6 +30,10 @@ from agentic_eval.core.utils.model_config import (
 from agentic_eval.core_evals.fi_utils.token_count_helper import (
     usage_cost as _usage_cost,
 )
+from simulate.services.scenario_failure import (
+    apply_failure_reason,
+    record_failure_reason,
+)
 from tfc.temporal.simulate.usage_precheck import (
     UsageCheckUnavailable,
     check_synthetic_data_usage,
@@ -81,6 +85,7 @@ from tfc.temporal.simulate.types import (  # Scenario Generation; Scenario Creat
     CreateScriptScenarioWorkflowOutput,
     ExtractIntentsInput,
     ExtractIntentsOutput,
+    FailUnfinishedScenarioInput,
     FinalizeGraphScenarioInput,
     FinalizeGraphScenarioOutput,
     GenerateCasesForIntentInput,
@@ -895,6 +900,35 @@ def _end_unfinished_columns(
         close_old_connections()
     if raise_on_error and first_error is not None:
         raise first_error
+
+
+def _fail_unfinished_scenario(scenario_id: str) -> int:
+    """Mark a scenario FAILED if it is still being created; returns rows changed.
+
+    Run by the creation workflows once their activity has failed for good, so a
+    scenario never stays in progress with nothing working on it. A scenario that
+    finished (or already failed) is left as it is.
+    """
+    from django.db import close_old_connections
+
+    close_old_connections()
+    try:
+        return Scenarios.objects.filter(
+            id=scenario_id,
+            status__in=[StatusType.PROCESSING.value, StatusType.RUNNING.value],
+        ).update(status=StatusType.FAILED.value)
+    finally:
+        close_old_connections()
+
+
+@activity.defn
+async def fail_unfinished_scenario_activity(input: FailUnfinishedScenarioInput) -> None:
+    """Run by a scenario creation workflow once its activity has failed for good."""
+    from tfc.telemetry import otel_sync_to_async
+
+    await otel_sync_to_async(_fail_unfinished_scenario, thread_sensitive=False)(
+        input.scenario_id
+    )
 
 
 @activity.defn
@@ -2019,11 +2053,16 @@ def _create_dataset_scenario_sync(
             "status": "COMPLETED",
         }
 
+    except UsageCheckUnavailable:
+        # The check ran before anything was written, so the attempt can be retried.
+        # If the retries run out, the workflow marks the scenario FAILED.
+        raise
     except Exception as e:
         # Update scenario status to failed
         try:
             scenario = Scenarios.objects.get(id=scenario_id)
             scenario.status = StatusType.FAILED.value
+            apply_failure_reason(scenario, e)
             scenario.save()
         except Exception:
             pass
@@ -2163,6 +2202,7 @@ def _create_script_scenario_sync(
 
             except Exception as e:
                 scenario.status = StatusType.FAILED.value
+                apply_failure_reason(scenario, e)
                 scenario.save()
                 raise Exception(f"Failed to generate graph: {str(e)}")
 
@@ -2232,11 +2272,16 @@ def _create_script_scenario_sync(
             "status": "COMPLETED",
         }
 
+    except UsageCheckUnavailable:
+        # The check ran before anything was written, so the attempt can be retried.
+        # If the retries run out, the workflow marks the scenario FAILED.
+        raise
     except Exception as e:
         # Update scenario status to failed
         try:
             scenario = Scenarios.objects.get(id=scenario_id)
             scenario.status = StatusType.FAILED.value
+            apply_failure_reason(scenario, e)
             scenario.save()
         except Exception:
             pass
@@ -2290,6 +2335,9 @@ async def create_script_scenario_activity(
             error=result.get("error"),
         )
 
+    except UsageCheckUnavailable:
+        # Retried by Temporal; the workflow marks the scenario FAILED if it runs out.
+        raise
     except Exception as e:
         activity.logger.exception(f"Failed to create script scenario: {e}")
         return CreateScriptScenarioWorkflowOutput(
@@ -2621,6 +2669,7 @@ def _create_graph_scenario_sync(
 
             except Exception as e:
                 scenario.status = StatusType.FAILED.value
+                apply_failure_reason(scenario, e)
                 scenario.save()
                 raise Exception(f"Failed to generate graph: {str(e)}")
 
@@ -2638,6 +2687,7 @@ def _create_graph_scenario_sync(
 
             except Exception as e:
                 scenario.status = StatusType.FAILED.value
+                apply_failure_reason(scenario, e)
                 scenario.save()
                 raise Exception(f"Failed to save graph data: {str(e)}")
 
@@ -2800,6 +2850,7 @@ def _create_graph_scenario_sync(
         try:
             scenario = Scenarios.objects.get(id=scenario_id)
             scenario.status = StatusType.FAILED.value
+            apply_failure_reason(scenario, e)
             scenario.save()
         except Exception:
             pass
@@ -3060,6 +3111,7 @@ def _setup_graph_scenario_sync(
                 scenario_graph = graph_generator.generate_graph(save_to_db=True)
             except Exception as e:
                 scenario.status = StatusType.FAILED.value
+                apply_failure_reason(scenario, e)
                 scenario.save()
                 raise Exception(f"Failed to generate graph: {str(e)}")
 
@@ -3078,6 +3130,7 @@ def _setup_graph_scenario_sync(
                     )
             except Exception as e:
                 scenario.status = StatusType.FAILED.value
+                apply_failure_reason(scenario, e)
                 scenario.save()
                 raise Exception(f"Failed to save graph data: {str(e)}")
 
@@ -3204,6 +3257,7 @@ def _setup_graph_scenario_sync(
         try:
             scenario = Scenarios.objects.get(id=scenario_id)
             scenario.status = StatusType.FAILED.value
+            apply_failure_reason(scenario, e)
             scenario.save()
         except Exception:
             pass
@@ -3217,6 +3271,7 @@ def _setup_graph_scenario_sync(
         try:
             scenario = Scenarios.objects.get(id=scenario_id)
             scenario.status = StatusType.FAILED.value
+            apply_failure_reason(scenario, e)
             scenario.save()
         except Exception:
             pass
@@ -4352,6 +4407,7 @@ def _finalize_graph_scenario_sync(
         # If no valid dataset_id, mark scenario as FAILED
         if not dataset_id:
             scenario.status = StatusType.FAILED.value
+            apply_failure_reason(scenario)
             scenario.save()
             return {
                 "scenario_id": scenario_id,
@@ -4388,6 +4444,7 @@ def _finalize_graph_scenario_sync(
         try:
             scenario = Scenarios.objects.get(id=scenario_id)
             scenario.status = StatusType.FAILED.value
+            apply_failure_reason(scenario, e)
             scenario.save()
         except Exception:
             pass
@@ -4848,6 +4905,9 @@ def _process_single_branch_sync(
 
     except ValueError as e:
         return {"status": "FAILED", "error": str(e)}
+    except UsageCheckUnavailable:
+        # Not a failure of this branch: the check could not run. Let the caller decide.
+        raise
     except Exception as e:
         logger.exception(f"System error in _process_single_branch_sync: {e}")
         return {
@@ -5429,6 +5489,14 @@ def _prepare_scenario_sync(
                         "branch_metadata"
                     ):
                         all_branches_metadata.append(result["branch_metadata"])
+                except UsageCheckUnavailable:
+                    # The check could not run, which says nothing about this branch:
+                    # do not drop it. Stop the branches not yet started and leave;
+                    # setup has run by now, so the outer handler returns FAILED
+                    # and the attempt is not retried.
+                    for pending in futures:
+                        pending.cancel()
+                    raise
                 except Exception as e:
                     logger.warning(f"Branch {idx} processing failed: {e}")
 
@@ -5485,6 +5553,7 @@ def _prepare_scenario_sync(
         }
     except Exception as e:
         logger.exception(f"System error in _prepare_scenario_sync: {e}")
+        record_failure_reason(scenario_id, e)
         return {
             "scenario_id": scenario_id,
             "status": "FAILED",
@@ -5510,6 +5579,7 @@ ALL_ACTIVITIES = [
     # Add Columns (uses complete add_scenario_columns_task function)
     add_scenario_columns_activity,
     end_unfinished_columns_activity,
+    fail_unfinished_scenario_activity,
     # Legacy Add Columns activities (kept for backwards compatibility)
     setup_columns_activity,
     generate_column_data_activity,
@@ -5548,6 +5618,7 @@ __all__ = [
     # Add Columns Activity
     "add_scenario_columns_activity",
     "end_unfinished_columns_activity",
+    "fail_unfinished_scenario_activity",
     # Legacy Add Columns Activities
     "setup_columns_activity",
     "generate_column_data_activity",

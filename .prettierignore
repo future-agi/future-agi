@@ -10,3 +10,7 @@ deploy/helm/futureagi/README.md
 futureagi/mcp_server/catalog/tools.generated.json
 # Hand-curated with one-line flow mappings; the fi CLI vendors it byte for byte.
 futureagi/mcp_server/catalog/tools.yaml
+# Written by agentcc-gateway/scripts/update-litellm-pricing.sh, which prints
+# numbers as Python does (2e-06). Prettier rewrites 22,000 of them.
+agentcc-gateway/internal/modeldb/litellm.json
+fi-collector/pkg/pricing/model_prices.json
