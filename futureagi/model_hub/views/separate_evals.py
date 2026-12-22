@@ -185,12 +185,12 @@ from model_hub.utils.eval_playground_span_context import (
 from model_hub.utils.eval_playground_span_context import (
     build_span_context as _build_span_context,
 )
+from model_hub.utils.eval_usage_queries import get_all_usage_templates
 from model_hub.utils.evals import prepare_user_eval_config
 from model_hub.utils.function_eval_params import (
     has_function_params_schema,
     normalize_eval_runtime_config,
 )
-from model_hub.utils.SQL_queries import SQLQueryHandler
 from model_hub.views.utils.evals import (
     EVALUATION_FAILED_REASON,
     PLAYGROUND_CALL_ID_LOG_KEY,
@@ -2894,7 +2894,7 @@ class GetEvalTemplates(APIView):
                 sort_order = "ASC"
 
             # Paginate FIRST to get only the template IDs we need
-            rows = SQLQueryHandler.get_all_templates(
+            rows = get_all_usage_templates(
                 used_template_ids,
                 search_text,
                 (
@@ -3037,6 +3037,7 @@ class EvalTemplateListView(APIView):
                 owner_filter=req.get("owner_filter", "all"),
                 search=req.get("search"),
                 filters=req.get("filters"),
+                filter_combinator=req.get("filter_combinator", "and"),
             )
 
             # Prefetch evaluators + user and versions + user to avoid N+1 in get_created_by_name
@@ -3059,24 +3060,6 @@ class EvalTemplateListView(APIView):
             if req.get("sort_order", "desc") == "desc":
                 order_field = f"-{order_field}"
             qs = qs.order_by(order_field)
-
-            # 4. Handle eval_type filter
-            filters = req.get("filters") or {}
-            eval_type_filter = (
-                filters.get("eval_type")
-                if isinstance(filters, dict)
-                else getattr(filters, "eval_type", None)
-            )
-            if eval_type_filter:
-                qs = qs.filter(eval_type__in=eval_type_filter)
-
-            eval_type_not_filter = (
-                filters.get("eval_type_not")
-                if isinstance(filters, dict)
-                else getattr(filters, "eval_type_not", None)
-            )
-            if eval_type_not_filter:
-                qs = qs.exclude(eval_type__in=eval_type_not_filter)
 
             total = qs.count()
             page = req.get("page", 0)

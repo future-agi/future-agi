@@ -153,6 +153,12 @@ def relay_http(url, *, data, headers, **kwargs):
     return http
 
 
+# Channels' ApplicationCommunicator defaults to a 1s timeout on receive_output
+# and wait, which can cancel under heavy CI runner load before the consumer
+# finishes processing. Use an explicit generous timeout without weakening checks.
+_SOCKET_EVENT_TIMEOUT = 10.0
+
+
 async def connect_socket(org_id):
     socket = ApplicationCommunicator(
         DataConsumer.as_asgi(),
@@ -163,12 +169,14 @@ async def connect_socket(org_id):
         },
     )
     await socket.send_input({"type": "websocket.connect"})
-    assert (await socket.receive_output())["type"] == "websocket.accept"
+    assert (await socket.receive_output(timeout=_SOCKET_EVENT_TIMEOUT))[
+        "type"
+    ] == "websocket.accept"
     return socket
 
 
 async def receive_message(socket):
-    event = await socket.receive_output()
+    event = await socket.receive_output(timeout=_SOCKET_EVENT_TIMEOUT)
     assert event["type"] == "websocket.send"
     return json.loads(event["text"])
 
@@ -225,7 +233,7 @@ def assert_helper_delivery(message, targeted, target):
         finally:
             for socket in (own, other):
                 await socket.send_input({"type": "websocket.disconnect", "code": 1000})
-                await socket.wait()
+                await socket.wait(timeout=_SOCKET_EVENT_TIMEOUT)
 
     allow_template = AsyncMock(return_value=True)
     with (
@@ -258,7 +266,9 @@ def test_broadcast_accepts_missing_null_and_unused_uuid(extra):
             {"message": message, "organization_id": OTHER_ORG, **extra}
         )
         assert response.status_code == 200, response.data
-        event = await asyncio.wait_for(layer.receive(channel), timeout=1)
+        event = await asyncio.wait_for(
+            layer.receive(channel), timeout=_SOCKET_EVENT_TIMEOUT
+        )
         assert event == {
             "type": "send_data",
             "target": {"kind": "organization", "id": ORG},

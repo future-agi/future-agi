@@ -323,9 +323,23 @@ SPAN_LIST_PAGE_WALL_MS = settings.SPAN_LIST_PAGE_WALL_MS
 # cursor) when only a bounded page is available.
 EXACT_TOTAL_UNAVAILABLE_CODE = "exact_total_unavailable"
 EXACT_TOTAL_UNAVAILABLE_MESSAGE = (
-    "An exact total for these spans is not available within the time limit. "
+    "An exact total for these spans is not available for this request. "
     "Send cursor_mode=true to page through them, or leave out allow_sampled "
     "to accept a lower-bound total."
+)
+# The same refusal on the task/prompt-version span list, which has no cursor.
+# Its code stays the generic one that list has always returned.
+EXACT_TOTAL_REFUSED_NO_CURSOR_MESSAGE = (
+    "An exact total for these spans is not available for this request. "
+    "Leave out allow_sampled to accept a lower-bound total."
+)
+# A numbered filtered page whose bounded scan used its whole statement budget
+# before it filled the page. The budget is a count, not a clock, so the same
+# request stops at the same place every time. Code stays service_unavailable.
+SCAN_BUDGET_EXCEEDED_MESSAGE = (
+    "The filters match too few spans to fill this page within the scan limit. "
+    "Send cursor_mode=true to page through the matches, or narrow the time "
+    "range."
 )
 # Bound header and data cells, including blanks for sparse custom attributes.
 SPAN_EXPORT_MAX_CELLS = 100_000
@@ -1632,6 +1646,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             logger.exception(
                 "span_detail_request_failed",
                 span_id=str(kwargs.get("pk") or ""),
+                outcome="server_error",
                 error_type=type(exc).__name__,
             )
             if physical_reference:
@@ -1640,7 +1655,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     "The selected span could not be verified. Please retry.",
                     code="span_reference_unavailable",
                 )
-            return self._gm.bad_request("Span details could not be loaded")
+            return self._gm.internal_server_error_response(
+                "Span details could not be loaded"
+            )
 
     def _retrieve_clickhouse(
         self,
@@ -3770,9 +3787,17 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     error_code=bounded_page.error_code,
                 )
                 if not cursor_enabled or bounded_page.continuation_slice_end is None:
+                    incomplete_message = (
+                        "Filtered span data is temporarily unavailable. Please retry."
+                    )
+                    if (
+                        not cursor_enabled
+                        and bounded_page.error_code == "scan_budget_exceeded"
+                    ):
+                        incomplete_message = SCAN_BUDGET_EXCEEDED_MESSAGE
                     return self._span_list_503(
                         _SpanListFailure("bounded_read_incomplete"),
-                        "Filtered span data is temporarily unavailable. Please retry.",
+                        incomplete_message,
                     )
             result = QueryResult(
                 data=bounded_page.rows,
@@ -5004,7 +5029,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         if metadata.get(
             "total_rows_is_lower_bound"
         ) and exact_total_explicitly_required(request, validated_data):
-            return self._span_list_503(_SpanListFailure("strict_total_refused"))
+            return self._span_list_503(
+                _SpanListFailure("strict_total_refused"),
+                EXACT_TOTAL_REFUSED_NO_CURSOR_MESSAGE,
+            )
 
         response = {
             "column_config": column_config,

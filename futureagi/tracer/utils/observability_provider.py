@@ -113,9 +113,9 @@ def fetch_observability_logs(
     ``provider_id`` when one is given. Any bound given makes this a manual,
     single-provider run that requires ``provider_id`` and ignores ``enabled``.
     """
-    from tracer.services.collector_ingest import collector_grants_enabled
+    from tracer.services.collector_ingest import provider_import_poll_enabled
 
-    if not collector_grants_enabled():
+    if not provider_import_poll_enabled():
         logger.info(
             "provider_observability_poll_disabled",
             provider_id=str(provider_id) if provider_id is not None else None,
@@ -245,9 +245,9 @@ def fetch_logs_for_provider(
     end_time: datetime | None,
     deadline: datetime | None = None,
 ) -> StoreOutcome | None:
-    from tracer.services.collector_ingest import collector_grants_enabled
+    from tracer.services.collector_ingest import provider_import_poll_enabled
 
-    if not collector_grants_enabled():
+    if not provider_import_poll_enabled():
         logger.info(
             "provider_observability_poll_disabled",
             provider_id=str(provider_id),
@@ -1598,11 +1598,11 @@ def _export_provider_call_to_collector(
     """
     try:
         from tracer.services.collector_ingest import (
-            collector_grants_enabled,
             emit_spans_to_collector,
+            provider_import_poll_enabled,
         )
 
-        if not collector_grants_enabled():
+        if not provider_import_poll_enabled():
             logger.info(
                 "provider_collector_export_disabled",
                 provider=provider,
