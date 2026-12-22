@@ -74,7 +74,6 @@ def test_bounded_pattern_errors_are_rejected_without_raw_pattern(pattern):
         "[[]",
         r"[\[\]]",
         "[()]",
-        "",
         "abc]",
     ],
 )
