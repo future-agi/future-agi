@@ -33,8 +33,10 @@ import { enqueueSnackbar } from "notistack";
 import { useTheme } from "@mui/material/styles";
 import { useQueryClient } from "@tanstack/react-query";
 import { ClosableDialog } from "src/components/custom-dialog";
+import ConfirmDialog from "../components/ConfirmDialog";
 import Iconify from "src/components/iconify";
 import { LogoMark } from "../components/frame";
+import { maskedKey } from "./maskedKey";
 import { providerBrandFor, providerBrandSrc } from "./providerBrands";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
@@ -394,6 +396,9 @@ const AddProviderDialog = ({
   // Set once the API key field is left, so an empty required key says so
   // under the field without waiting for a save attempt.
   const [apiKeyTouched, setApiKeyTouched] = useState(false);
+  const [isUpdatingKey, setIsUpdatingKey] = useState(false);
+  const [isKeyDeleted, setIsKeyDeleted] = useState(false);
+  const [deleteKeyConfirmOpen, setDeleteKeyConfirmOpen] = useState(false);
   const [apiFormat, setApiFormat] = useState(
     PROVIDER_PRESETS[addDefaultName]?.apiFormat ?? "openai",
   );
@@ -612,6 +617,9 @@ const AddProviderDialog = ({
       setBaseUrl(c.base_url ?? c.baseUrl ?? "");
       setApiKey("");
       setApiKeyTouched(false);
+      setIsUpdatingKey(false);
+      setIsKeyDeleted(false);
+      setDeleteKeyConfirmOpen(false);
       // "typesafe" is the gateway's alias for System One; the select only
       // offers the canonical name. A decision preset's name only ever means
       // System One, so a credential pushed under it with another format (the
@@ -707,6 +715,20 @@ const AddProviderDialog = ({
   // Azure lists catalogue models, not the deployment names a call must use.
   const requiresDeploymentIds = apiFormat === "azure";
   const keyIsOptional = allowsKeylessSystemOne(name, apiFormat, baseUrl);
+  const savedKeyMask = useMemo(
+    () => maskedKey(provider?.config?.key_hint),
+    [provider?.config?.key_hint],
+  );
+  const hasSavedApiKey =
+    isEditMode &&
+    !isAwsAuth &&
+    !isVertexAuth &&
+    (!keyIsOptional ||
+      Boolean(
+        savedKeyMask ||
+          provider?.config?.api_key ||
+          provider?.config?.has_api_key,
+      ));
   const savedFor = isEditMode ? savedDestination.current : null;
   // Vertex's endpoint is built from the project and location on save.
   const savedVertex = savedFor ? vertexSettingsFromUrl(savedFor.baseUrl) : null;
@@ -866,6 +888,9 @@ const AddProviderDialog = ({
     );
     setApiKey("");
     setApiKeyTouched(false);
+    setIsUpdatingKey(false);
+    setIsKeyDeleted(false);
+    setDeleteKeyConfirmOpen(false);
     setApiFormat(defaultPreset?.apiFormat ?? "openai");
     setApiPathPrefix(defaultPreset?.apiPathPrefix ?? DEFAULT_API_PATH_PREFIX);
     const builtIn = systemOneModelsFor(addDefaultName);
@@ -1253,7 +1278,7 @@ const AddProviderDialog = ({
       if (awsSessionToken.trim()) config.aws_session_token = awsSessionToken;
     } else if (apiKey.trim()) {
       config.api_key = apiKey.trim();
-    } else if (movesStoredKey) {
+    } else if (isKeyDeleted || movesStoredKey) {
       // Reached only for an endpoint that may be keyless (validate asks for
       // the key otherwise): an empty key clears the saved one, so it is not
       // carried to the new endpoint.
@@ -1482,7 +1507,8 @@ const AddProviderDialog = ({
   const activeBrandSrc = providerBrandSrc(activeBrand, theme.palette.mode);
 
   return (
-    <ClosableDialog
+    <>
+      <ClosableDialog
       open={open}
       onClose={handleClose}
       maxWidth={false}
@@ -1790,41 +1816,105 @@ const AddProviderDialog = ({
             <>
               {!optionalBaseUrl && baseUrlField}
 
-              <TextField
-                label="API key"
-                fullWidth
-                required={(!isEditMode || movesStoredKey) && !keyIsOptional}
-                type="password"
-                value={apiKey}
-                onChange={(e) => {
-                  setApiKey(e.target.value);
-                  setErrors((prev) => ({ ...prev, apiKey: undefined }));
-                  // The refetch is debounced; drop the stale verdict now.
-                  setKeyFetchError("");
-                }}
-                placeholder={
-                  isEditMode && !movesStoredKey
-                    ? "Leave blank to keep current key"
-                    : preset.keyPlaceholder
-                }
-                onBlur={() => setApiKeyTouched(true)}
-                error={
-                  !!errors.apiKey || !!apiKeyBlurError || typedKeyUnverified
-                }
-                helperText={
-                  errors.apiKey ||
-                  apiKeyBlurError ||
-                  keyFetchError ||
-                  (movesStoredKey && !apiKey.trim()
-                    ? keyIsOptional
-                      ? KEYLESS_MOVE_DROPS_KEY
-                      : REENTER_KEY_FOR_DESTINATION
-                    : undefined) ||
-                  (keyIsOptional
-                    ? "Optional for a self-hosted System One endpoint that does not require authentication. Known vendors still require an API key."
-                    : undefined)
-                }
-              />
+              {hasSavedApiKey &&
+              !isUpdatingKey &&
+              !isKeyDeleted &&
+              !movesStoredKey ? (
+                <Stack spacing={1}>
+                  <TextField
+                    label="API key"
+                    fullWidth
+                    type="text"
+                    value={savedKeyMask ?? "••••••••"}
+                    className={AUTH_REPLAY_MASK_CLASS}
+                    InputProps={{
+                      readOnly: true,
+                    }}
+                    inputProps={{
+                      "aria-readonly": "true",
+                      onCopy: (e) => e.preventDefault(),
+                      onCut: (e) => e.preventDefault(),
+                      style: {
+                        userSelect: "none",
+                      },
+                    }}
+                    error={!!keyFetchError}
+                    helperText={
+                      keyFetchError ||
+                      "Saved API key cannot be edited, revealed, or copied."
+                    }
+                  />
+                  <Stack direction="row" spacing={1}>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      onClick={() => {
+                        setIsUpdatingKey(true);
+                        setIsKeyDeleted(false);
+                        setApiKey("");
+                        setErrors((prev) => ({ ...prev, apiKey: undefined }));
+                        setKeyFetchError("");
+                      }}
+                      data-testid="update-provider-key-btn"
+                    >
+                      Update key
+                    </Button>
+                    {keyIsOptional && (
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        color="error"
+                        onClick={() => setDeleteKeyConfirmOpen(true)}
+                        data-testid="delete-provider-key-btn"
+                      >
+                        Delete key
+                      </Button>
+                    )}
+                  </Stack>
+                </Stack>
+              ) : (
+                <TextField
+                  label="API key"
+                  fullWidth
+                  required={(!isEditMode || movesStoredKey) && !keyIsOptional}
+                  type="password"
+                  value={apiKey}
+                  onChange={(e) => {
+                    setApiKey(e.target.value);
+                    if (isKeyDeleted && e.target.value.trim()) {
+                      setIsKeyDeleted(false);
+                    }
+                    setErrors((prev) => ({ ...prev, apiKey: undefined }));
+                    // The refetch is debounced; drop the stale verdict now.
+                    setKeyFetchError("");
+                  }}
+                  placeholder={
+                    isEditMode && !movesStoredKey
+                      ? "Leave blank to keep current key"
+                      : preset.keyPlaceholder
+                  }
+                  onBlur={() => setApiKeyTouched(true)}
+                  error={
+                    !!errors.apiKey || !!apiKeyBlurError || typedKeyUnverified
+                  }
+                  helperText={
+                    errors.apiKey ||
+                    apiKeyBlurError ||
+                    keyFetchError ||
+                    (isKeyDeleted && !apiKey.trim()
+                      ? "Saved API key will be removed when you save changes."
+                      : undefined) ||
+                    (movesStoredKey && !apiKey.trim()
+                      ? keyIsOptional
+                        ? KEYLESS_MOVE_DROPS_KEY
+                        : REENTER_KEY_FOR_DESTINATION
+                      : undefined) ||
+                    (keyIsOptional
+                      ? "Optional for a self-hosted System One endpoint that does not require authentication. Known vendors still require an API key."
+                      : undefined)
+                  }
+                />
+              )}
             </>
           )}
 
@@ -2367,6 +2457,23 @@ const AddProviderDialog = ({
         </Button>
       </DialogActions>
     </ClosableDialog>
+    <ConfirmDialog
+      open={deleteKeyConfirmOpen}
+      onClose={() => setDeleteKeyConfirmOpen(false)}
+      onConfirm={() => {
+        setDeleteKeyConfirmOpen(false);
+        setIsKeyDeleted(true);
+        setIsUpdatingKey(false);
+        setApiKey("");
+        setErrors((prev) => ({ ...prev, apiKey: undefined }));
+        setKeyFetchError("");
+      }}
+      title="Delete saved API key?"
+      message="This removes the saved API key when you save changes. You can enter a new key before saving."
+      confirmLabel="Delete key"
+      confirmColor="error"
+    />
+    </>
   );
 };
 
