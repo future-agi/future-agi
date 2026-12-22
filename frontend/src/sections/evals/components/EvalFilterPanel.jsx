@@ -20,6 +20,7 @@ const EvalFilterPanel = ({
   filterCombinator = "and",
   onFilterCombinatorChange,
   supportsOrCombinator = false,
+  orDisabledReason,
 }) => {
   const fields = useMemo(() => {
     const locked = Object.keys(lockedFilters || {});
@@ -60,6 +61,7 @@ const EvalFilterPanel = ({
       filterCombinator={filterCombinator}
       onFilterCombinatorChange={onFilterCombinatorChange}
       supportsOrCombinator={supportsOrCombinator}
+      orDisabledReason={orDisabledReason}
       alwaysAndFields={EVAL_ALWAYS_AND_FIELDS}
       alwaysAndReason="Owner and Name filters always apply with AND"
     />
@@ -76,6 +78,7 @@ EvalFilterPanel.propTypes = {
   filterCombinator: PropTypes.oneOf(["and", "or"]),
   onFilterCombinatorChange: PropTypes.func,
   supportsOrCombinator: PropTypes.bool,
+  orDisabledReason: PropTypes.string,
 };
 
 export default EvalFilterPanel;

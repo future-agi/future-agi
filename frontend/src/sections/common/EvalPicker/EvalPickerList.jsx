@@ -711,6 +711,8 @@ const EvalPickerList = ({ onSelectEval }) => {
     setFilters,
     filterCombinator,
     setFilterCombinator,
+    supportsOrCombinator,
+    orDisabledReason,
   } = useEvalPickerData({
     sourceId: useScopedEvals ? sourceId : null,
     enabled: true,
@@ -1227,7 +1229,8 @@ const EvalPickerList = ({ onSelectEval }) => {
         onClose={() => setFilterAnchorEl(null)}
         currentFilters={filters}
         lockedFilters={lockedFilters}
-        supportsOrCombinator
+        supportsOrCombinator={supportsOrCombinator}
+        orDisabledReason={orDisabledReason}
         filterCombinator={filterCombinator}
         onFilterCombinatorChange={(next) => {
           setFilterCombinator(next);

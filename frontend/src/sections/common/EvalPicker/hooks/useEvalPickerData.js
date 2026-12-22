@@ -146,9 +146,25 @@ export function useEvalPickerData({
     : "updated_at";
   const sortOrder = sorting[0]?.desc ? "desc" : "asc";
 
+  const hasLockedFilters = Boolean(
+    lockedFilters &&
+      (lockedFilters.eval_type?.length ||
+        lockedFilters.eval_type_not?.length ||
+        lockedFilters.output_type?.length ||
+        lockedFilters.template_type?.length),
+  );
+  // On the templates endpoint (`!sourceId`), lockedFilters are merged into the
+  // same `filters` payload that `filter_combinator=or` ORs together. Force AND
+  // and disable OR whenever locked filters are active so locks are never dropped.
+  const supportsOrCombinator = Boolean(sourceId) || !hasLockedFilters;
+  const orDisabledReason = supportsOrCombinator
+    ? undefined
+    : "OR matching is disabled while required context filters are locked";
   const hasAlwaysAndFilter = Boolean(filters?.owner || filters?.search);
   const effectiveCombinator =
-    hasAlwaysAndFilter || filterCombinator !== "or" ? "and" : "or";
+    !supportsOrCombinator || hasAlwaysAndFilter || filterCombinator !== "or"
+      ? "and"
+      : "or";
 
   const newEndpointQuery = useEvalsList({
     page,
@@ -282,5 +298,7 @@ export function useEvalPickerData({
     setFilters,
     filterCombinator: effectiveCombinator,
     setFilterCombinator,
+    supportsOrCombinator,
+    orDisabledReason,
   };
 }
