@@ -1876,19 +1876,6 @@ class MemberRemoveAPIView(APIView):
         if str(request.user.id) == str(user_id):
             return gm.bad_request(get_error_message("CANNOT_REMOVE_SELF"))
 
-        from accounts.services.organization_access import can_manage_member
-
-        target_for_check = User.objects.filter(id=user_id).only("id", "email").first()
-        if target_for_check is not None and not can_manage_member(
-            request.user,
-            target_for_check,
-            organization,
-            include_pending_invites=True,
-        ):
-            return gm.forbidden_response(
-                "You cannot manage a user at or above your own level."
-            )
-
         try:
             target_membership = OrganizationMembership.objects.get(
                 user_id=user_id,
@@ -1907,8 +1894,30 @@ class MemberRemoveAPIView(APIView):
             ):
                 return gm.bad_request(get_error_message("MEMBER_NOT_IN_ORG"))
 
+        from accounts.services.organization_access import (
+            can_manage_member,
+            membership_level,
+            target_membership_level,
+        )
+
+        target_for_check = User.objects.filter(id=user_id).only("id", "email").first()
         managed_ws_ids = _revocable_workspace_ids(organization, request.user)
         if managed_ws_ids is not None:
+            # Workspace Admins may hold an org level below Admin (e.g. Member)
+            # and remove lower-ranked members (e.g. Viewer) from their managed
+            # workspaces, still honoring pending-invite levels.
+            if target_for_check is not None:
+                actor_org_level = membership_level(request.user, organization)
+                target_org_level = target_membership_level(
+                    target_for_check, organization, include_pending_invites=True
+                )
+                if (
+                    actor_org_level < Level.OWNER
+                    and actor_org_level <= target_org_level
+                ):
+                    return gm.forbidden_response(
+                        "You cannot manage a user at or above your own level."
+                    )
             return self._remove_from_managed_workspaces(
                 gm,
                 organization,
@@ -1916,6 +1925,16 @@ class MemberRemoveAPIView(APIView):
                 managed_ws_ids,
                 actor=request.user,
                 allow_legacy_only=target_membership is None,
+            )
+
+        if target_for_check is not None and not can_manage_member(
+            request.user,
+            target_for_check,
+            organization,
+            include_pending_invites=True,
+        ):
+            return gm.forbidden_response(
+                "You cannot manage a user at or above your own level."
             )
 
         from accounts.views.workspace_management import (
