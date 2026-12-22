@@ -311,9 +311,9 @@ def test_merge_code_eval_kwargs_forwards_binding_config_and_defaults():
     assert _yaml_score(
         "word_error_rate", "Hello, world!", "hello world", **merged_empty
     ) == pytest.approx(0.0)
-    assert calculate_word_error_rate(
-        "Hello, world!", "hello world", **merged_empty
-    )["result"] == pytest.approx(0.0)
+    assert calculate_word_error_rate("Hello, world!", "hello world", **merged_empty)[
+        "result"
+    ] == pytest.approx(0.0)
 
 
 def test_mer_preserves_cjk_iteration_mark_errors():

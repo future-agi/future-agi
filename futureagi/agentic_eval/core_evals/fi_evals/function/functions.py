@@ -3530,14 +3530,15 @@ _ASR_HW_KATAKANA_VOICED_RE = re.compile("|".join(_ASR_HW_KATAKANA_VOICED))
 _ASR_FULLWIDTH_TRANS = str.maketrans(
     {
         **{c: chr(c - 0xFEE0) for c in range(0xFF01, 0xFF5F)},
-        **dict(
-            zip(
+        **{
+            ord(hw): fw
+            for hw, fw in zip(
                 "ｦｧｨｩｪｫｬｭｮｯｰｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝﾞﾟ",
                 "ヲァィゥェォャュョッーアイウエオカキクケコサシスセソタチツテト"
                 "ナニヌネノハヒフヘホマミムメモヤユヨラリルレロワン゛゜",
                 strict=True,
             )
-        ),
+        },
         0x3000: " ",
     }
 )
