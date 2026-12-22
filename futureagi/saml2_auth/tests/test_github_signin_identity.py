@@ -109,8 +109,11 @@ class TestGitHubIdentityLink:
         response = _complete_github_callback(client)
 
         assert response.status_code == 302
-        query = parse_qs(urlparse(response["Location"]).query)
-        assert "error" in query
+        parsed = urlparse(response["Location"])
+        query = parse_qs(parsed.query)
+        assert query.get("denied") == ["true"]
+        assert "reason" in query
+        assert "sso_code" not in parse_qs(parsed.fragment)
         assert not GitHubIdentityLink.objects.filter(github_user_id="39999").exists()
 
     @pytest.mark.parametrize("bad_id", [None, "", "12345", 0, -5, True])
@@ -130,8 +133,11 @@ class TestGitHubIdentityLink:
         response = _complete_github_callback(client)
 
         assert response.status_code == 302
-        query = parse_qs(urlparse(response["Location"]).query)
-        assert "error" in query
+        parsed = urlparse(response["Location"])
+        query = parse_qs(parsed.query)
+        assert query.get("denied") == ["true"]
+        assert "reason" in query
+        assert "sso_code" not in parse_qs(parsed.fragment)
         assert not GitHubIdentityLink.objects.exists()
 
     def test_inactive_linked_user_is_denied(self, monkeypatch, user):
@@ -147,5 +153,8 @@ class TestGitHubIdentityLink:
         response = _complete_github_callback(client)
 
         assert response.status_code == 302
-        query = parse_qs(urlparse(response["Location"]).query)
-        assert "error" in query
+        parsed = urlparse(response["Location"])
+        query = parse_qs(parsed.query)
+        assert query.get("denied") == ["true"]
+        assert query.get("reason_code") == ["account_inactive"]
+        assert "sso_code" not in parse_qs(parsed.fragment)
