@@ -28,6 +28,7 @@ WorkspaceBreakdown.propTypes = {
   period: PropTypes.string,
   periodEnd: PropTypes.string,
   displayUnit: PropTypes.string,
+  refreshing: PropTypes.bool,
 };
 
 export default function WorkspaceBreakdown({
@@ -35,6 +36,7 @@ export default function WorkspaceBreakdown({
   period,
   periodEnd,
   displayUnit,
+  refreshing,
 }) {
   const [orderBy, setOrderBy] = useState("usage");
   const [order, setOrder] = useState("desc");
@@ -51,6 +53,7 @@ export default function WorkspaceBreakdown({
       }),
     select: (res) => res.data?.result?.workspaces || [],
     enabled: !!dimension,
+    meta: { errorHandled: refreshing },
   });
 
   const sortedWorkspaces = [...(workspaces || [])].sort((a, b) => {

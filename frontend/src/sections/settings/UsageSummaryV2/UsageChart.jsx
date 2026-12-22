@@ -19,6 +19,7 @@ UsageChart.propTypes = {
   periodEnd: PropTypes.string,
   freeAllowance: PropTypes.number,
   displayUnit: PropTypes.string,
+  refreshing: PropTypes.bool,
 };
 
 export default function UsageChart({
@@ -27,6 +28,7 @@ export default function UsageChart({
   periodEnd,
   freeAllowance,
   displayUnit,
+  refreshing,
 }) {
   const theme = useTheme();
 
@@ -42,6 +44,7 @@ export default function UsageChart({
       }),
     select: (res) => res.data?.result?.series || [],
     enabled: !!dimension,
+    meta: { errorHandled: refreshing },
   });
 
   const maxUsage = useMemo(
