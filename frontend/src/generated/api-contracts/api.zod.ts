@@ -134947,6 +134947,712 @@ export const SimulateApiHarnessIngressDeleteParams = zod.object({
 });
 
 /**
+ * POST /simulate/api/hub/environments/{handle}/{name}/fork/ — idempotent private fork.
+ */
+export const SimulateApiHubEnvironmentsForkCreateParams = zod.object({
+  handle: zod.string(),
+  name: zod.string(),
+});
+
+export const simulateApiHubEnvironmentsForkCreateBodyVersionMax = 32;
+
+export const simulateApiHubEnvironmentsForkCreateBodyHandleMax = 40;
+
+export const simulateApiHubEnvironmentsForkCreateBodyNameMax = 40;
+
+export const simulateApiHubEnvironmentsForkCreateBodyTitleMax = 120;
+
+export const SimulateApiHubEnvironmentsForkCreateBody = zod.object({
+  version: zod
+    .string()
+    .max(simulateApiHubEnvironmentsForkCreateBodyVersionMax)
+    .optional(),
+  handle: zod
+    .string()
+    .max(simulateApiHubEnvironmentsForkCreateBodyHandleMax)
+    .optional(),
+  name: zod
+    .string()
+    .max(simulateApiHubEnvironmentsForkCreateBodyNameMax)
+    .optional(),
+  title: zod
+    .string()
+    .max(simulateApiHubEnvironmentsForkCreateBodyTitleMax)
+    .optional(),
+});
+
+export const SimulateApiHubEnvironmentsForkCreateResponse = zod.object({
+  created: zod.boolean(),
+  entry_id: zod.guid(),
+  version_id: zod.guid(),
+  ref: zod.string().min(1),
+  handle: zod.string().min(1),
+  name: zod.string().min(1),
+  version: zod.string().min(1),
+  title: zod.string(),
+  visibility: zod.enum(["public", "private"]),
+  parent_version_id: zod.guid(),
+  forked_from: zod.object({
+    ref: zod.string().min(1),
+    version: zod.string().min(1),
+    package_digest: zod.string(),
+  }),
+  environment_release_id: zod.guid(),
+  suite_release_id: zod.guid(),
+  public_suite_release_id: zod.guid(),
+  digests: zod.object({
+    environment_digest: zod.string(),
+    suite_digest: zod.string(),
+    public_suite_digest: zod.string(),
+  }),
+});
+
+/**
+ * POST /simulate/api/hub/environments/{handle}/{name}/moderate/ — publisher yank and unlist.
+ */
+export const SimulateApiHubEnvironmentsModerateCreateParams = zod.object({
+  handle: zod.string(),
+  name: zod.string(),
+});
+
+export const simulateApiHubEnvironmentsModerateCreateBodyVersionMax = 32;
+
+export const simulateApiHubEnvironmentsModerateCreateBodyReasonMax = 280;
+
+export const SimulateApiHubEnvironmentsModerateCreateBody = zod.object({
+  action: zod.enum(["yank", "unlist"]),
+  version: zod
+    .string()
+    .max(simulateApiHubEnvironmentsModerateCreateBodyVersionMax)
+    .optional(),
+  reason: zod
+    .string()
+    .max(simulateApiHubEnvironmentsModerateCreateBodyReasonMax)
+    .optional(),
+});
+
+export const SimulateApiHubEnvironmentsModerateCreateResponse = zod.object({
+  action: zod.enum(["yank", "unlist"]),
+  ref: zod.string().min(1),
+  handle: zod.string().min(1),
+  name: zod.string().min(1),
+  status: zod.enum(["listed", "unlisted", "quarantined", "removed"]),
+  version: zod.string().min(1),
+  yanked_at: zod.string().min(1),
+  yanked_reason: zod.string(),
+  latest_version: zod.string().min(1),
+});
+
+/**
+ * POST /simulate/api/hub/environments/{handle}/{name}/pull/ — 10-minute train-only signed URLs.
+ */
+export const SimulateApiHubEnvironmentsPullCreateParams = zod.object({
+  handle: zod.string(),
+  name: zod.string(),
+});
+
+export const simulateApiHubEnvironmentsPullCreateBodyVersionMax = 32;
+
+export const SimulateApiHubEnvironmentsPullCreateBody = zod.object({
+  version: zod
+    .string()
+    .max(simulateApiHubEnvironmentsPullCreateBodyVersionMax)
+    .optional(),
+});
+
+export const SimulateApiHubEnvironmentsPullCreateResponse = zod.object({
+  ref: zod.string().min(1),
+  handle: zod.string().min(1),
+  name: zod.string().min(1),
+  version: zod.string().min(1),
+  expires_in: zod.number(),
+  expires_at: zod.string().min(1),
+  yanked: zod.boolean(),
+  yanked_reason: zod.string(),
+  warning: zod.string(),
+  urls: zod.object({
+    environment: zod.string().min(1),
+    suite: zod.string().min(1),
+  }),
+  digests: zod.object({
+    environment_digest: zod.string(),
+    suite_digest: zod.string(),
+    package_digest: zod.string(),
+    archive_sha256: zod.string(),
+  }),
+});
+
+/**
+ * GET /simulate/api/hub/public/environments/
+ */
+export const SimulateApiHubPublicEnvironmentsListQueryParams = zod.object({
+  q: zod.string().optional(),
+  domain: zod.string().optional(),
+  modality: zod.string().optional(),
+  source: zod.enum(["official", "verified", "community"]).optional(),
+  license: zod.string().optional(),
+  certified: zod.boolean().optional(),
+  sort: zod.enum(["name", "newest", "tasks", "title", "certified"]).optional(),
+  page: zod.number().optional(),
+  page_size: zod.number().optional(),
+});
+
+export const SimulateApiHubPublicEnvironmentsListResponse = zod.object({
+  schema: zod.string().min(1),
+  generated_at: zod.string().min(1),
+  entries: zod.array(
+    zod.object({
+      ref: zod.string().min(1),
+      handle: zod.string().min(1),
+      name: zod.string().min(1),
+      ors_name: zod.string().min(1),
+      title: zod.string(),
+      summary: zod.string(),
+      tier: zod.enum(["official", "community"]),
+      group: zod.enum(["environments", "benchmark_preview"]),
+      status: zod.enum(["listed", "quarantined", "removed"]),
+      version: zod.string().min(1),
+      packaging: zod.enum([
+        "python_wheel",
+        "bundle_v2",
+        "harbor",
+        "corpus",
+        "release_pair",
+      ]),
+      runtime: zod.string(),
+      domain: zod.string(),
+      modalities: zod.array(zod.string().min(1)),
+      licenses: zod.array(
+        zod.object({
+          scope: zod.enum(["package", "data"]),
+          spdx: zod.string(),
+          holder: zod.string(),
+          source_url: zod.string(),
+          attribution: zod.string(),
+        }),
+      ),
+      notice: zod.string(),
+      hosting: zod.enum(["hosted", "byo_only"]),
+      data_source: zod.enum(["full", "reference_tasks"]),
+      task_count: zod.number(),
+      upstream_task_count: zod.number(),
+      split_counts: zod.object({
+        train: zod.number().optional(),
+        test: zod.number().optional(),
+      }),
+      certification: zod.object({
+        status: zod.enum([
+          "none",
+          "pending",
+          "certifying",
+          "certified",
+          "rejected",
+        ]),
+        certified_at: zod.string().min(1),
+      }),
+      answer_exposure: zod.enum(["withheld", "public_upstream"]),
+      withheld: zod.object({
+        test_tasks: zod.number(),
+        kinds: zod.array(zod.string().min(1)),
+      }),
+      digests: zod.object({
+        package_digest: zod.string(),
+        environment_digest: zod.string(),
+        suite_digest: zod.string(),
+      }),
+      forked_from: zod.object({
+        ref: zod.string().min(1),
+        version: zod.string().min(1),
+        package_digest: zod.string(),
+      }),
+      preview: zod.object({
+        tasks: zod.array(
+          zod.object({
+            id: zod.string().min(1),
+            title: zod.string(),
+            split: zod.enum(["train"]),
+            instruction: zod.string(),
+            category: zod.string(),
+            modalities: zod.array(zod.string().min(1)),
+            tools: zod.array(zod.string().min(1)),
+          }),
+        ),
+      }),
+      eval_cards: zod.array(
+        zod.object({
+          id: zod.guid(),
+          model_label: zod.string().min(1),
+          mean: zod.number(),
+          ci95_low: zod.number(),
+          ci95_high: zod.number(),
+          delta: zod.number(),
+          delta_low: zod.number(),
+          delta_high: zod.number(),
+          graded: zod.number(),
+          planned: zod.number(),
+          published_at: zod.string().min(1),
+          document: zod.record(
+            zod.string(),
+            zod.looseObject({}).describe("Any valid JSON value."),
+          ),
+        }),
+      ),
+      replays: zod.array(
+        zod.object({
+          id: zod.guid(),
+          task_id: zod.string().min(1),
+          outcome: zod.string().min(1),
+          reward: zod.number(),
+          published_at: zod.string().min(1),
+          document: zod.record(
+            zod.string(),
+            zod.looseObject({}).describe("Any valid JSON value."),
+          ),
+        }),
+      ),
+      links: zod.object({
+        page: zod.string().min(1),
+        open_in_app: zod.string(),
+        upstream: zod.string().optional(),
+      }),
+    }),
+  ),
+  total: zod.number(),
+  page: zod.number(),
+  page_size: zod.number(),
+  facets: zod.object({
+    domain: zod.record(zod.string(), zod.number()),
+    modality: zod.record(zod.string(), zod.number()),
+    source: zod.record(zod.string(), zod.number()),
+    license: zod.record(zod.string(), zod.number()),
+    certified: zod.record(zod.string(), zod.number()),
+  }),
+});
+
+/**
+ * GET /simulate/api/hub/public/environments/{handle}/{name}/
+ */
+export const SimulateApiHubPublicEnvironmentsReadParams = zod.object({
+  handle: zod.string(),
+  name: zod.string(),
+});
+
+export const SimulateApiHubPublicEnvironmentsReadQueryParams = zod.object({
+  version: zod.string().optional(),
+});
+
+export const SimulateApiHubPublicEnvironmentsReadResponse = zod.object({
+  schema: zod.string().min(1),
+  entry: zod.object({
+    ref: zod.string().min(1),
+    handle: zod.string().min(1),
+    name: zod.string().min(1),
+    ors_name: zod.string().min(1),
+    title: zod.string(),
+    summary: zod.string(),
+    tier: zod.enum(["official", "community"]),
+    group: zod.enum(["environments", "benchmark_preview"]),
+    status: zod.enum(["listed", "quarantined", "removed"]),
+    version: zod.string().min(1),
+    packaging: zod.enum([
+      "python_wheel",
+      "bundle_v2",
+      "harbor",
+      "corpus",
+      "release_pair",
+    ]),
+    runtime: zod.string(),
+    domain: zod.string(),
+    modalities: zod.array(zod.string().min(1)),
+    licenses: zod.array(
+      zod.object({
+        scope: zod.enum(["package", "data"]),
+        spdx: zod.string(),
+        holder: zod.string(),
+        source_url: zod.string(),
+        attribution: zod.string(),
+      }),
+    ),
+    notice: zod.string(),
+    hosting: zod.enum(["hosted", "byo_only"]),
+    data_source: zod.enum(["full", "reference_tasks"]),
+    task_count: zod.number(),
+    upstream_task_count: zod.number(),
+    split_counts: zod.object({
+      train: zod.number().optional(),
+      test: zod.number().optional(),
+    }),
+    certification: zod.object({
+      status: zod.enum([
+        "none",
+        "pending",
+        "certifying",
+        "certified",
+        "rejected",
+      ]),
+      certified_at: zod.string().min(1),
+    }),
+    answer_exposure: zod.enum(["withheld", "public_upstream"]),
+    withheld: zod.object({
+      test_tasks: zod.number(),
+      kinds: zod.array(zod.string().min(1)),
+    }),
+    digests: zod.object({
+      package_digest: zod.string(),
+      environment_digest: zod.string(),
+      suite_digest: zod.string(),
+    }),
+    forked_from: zod.object({
+      ref: zod.string().min(1),
+      version: zod.string().min(1),
+      package_digest: zod.string(),
+    }),
+    preview: zod.object({
+      tasks: zod.array(
+        zod.object({
+          id: zod.string().min(1),
+          title: zod.string(),
+          split: zod.enum(["train"]),
+          instruction: zod.string(),
+          category: zod.string(),
+          modalities: zod.array(zod.string().min(1)),
+          tools: zod.array(zod.string().min(1)),
+        }),
+      ),
+    }),
+    eval_cards: zod.array(
+      zod.object({
+        id: zod.guid(),
+        model_label: zod.string().min(1),
+        mean: zod.number(),
+        ci95_low: zod.number(),
+        ci95_high: zod.number(),
+        delta: zod.number(),
+        delta_low: zod.number(),
+        delta_high: zod.number(),
+        graded: zod.number(),
+        planned: zod.number(),
+        published_at: zod.string().min(1),
+        document: zod.record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        ),
+      }),
+    ),
+    replays: zod.array(
+      zod.object({
+        id: zod.guid(),
+        task_id: zod.string().min(1),
+        outcome: zod.string().min(1),
+        reward: zod.number(),
+        published_at: zod.string().min(1),
+        document: zod.record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        ),
+      }),
+    ),
+    links: zod.object({
+      page: zod.string().min(1),
+      open_in_app: zod.string(),
+      upstream: zod.string().optional(),
+    }),
+  }),
+  versions: zod.array(
+    zod.object({
+      version: zod.string().min(1),
+      published_at: zod.string().min(1),
+      yanked_at: zod.string().min(1),
+      yanked_reason: zod.string(),
+      is_latest: zod.boolean(),
+      certification: zod.object({
+        status: zod.enum([
+          "none",
+          "pending",
+          "certifying",
+          "certified",
+          "rejected",
+        ]),
+        certified_at: zod.string().min(1),
+      }),
+      digests: zod.object({
+        package_digest: zod.string(),
+        environment_digest: zod.string(),
+        suite_digest: zod.string(),
+      }),
+    }),
+  ),
+  fork_graph: zod.object({
+    parent: zod.object({
+      ref: zod.string().min(1),
+      version: zod.string().min(1),
+      package_digest: zod.string(),
+    }),
+    forks: zod.array(
+      zod.object({
+        ref: zod.string().min(1),
+        handle: zod.string().min(1),
+        name: zod.string().min(1),
+        version: zod.string().min(1),
+        title: zod.string(),
+        package_digest: zod.string(),
+      }),
+    ),
+  }),
+  eval_cards: zod.array(
+    zod.object({
+      id: zod.guid(),
+      model_label: zod.string().min(1),
+      mean: zod.number(),
+      ci95_low: zod.number(),
+      ci95_high: zod.number(),
+      delta: zod.number(),
+      delta_low: zod.number(),
+      delta_high: zod.number(),
+      graded: zod.number(),
+      planned: zod.number(),
+      published_at: zod.string().min(1),
+      document: zod.record(
+        zod.string(),
+        zod.looseObject({}).describe("Any valid JSON value."),
+      ),
+    }),
+  ),
+});
+
+/**
+ * GET /simulate/api/hub/public/environments/{handle}/{name}/replays/
+ */
+export const SimulateApiHubPublicEnvironmentsReplaysListParams = zod.object({
+  handle: zod.string(),
+  name: zod.string(),
+});
+
+export const SimulateApiHubPublicEnvironmentsReplaysListQueryParams =
+  zod.object({
+    version: zod.string().optional(),
+    id: zod.guid().optional(),
+  });
+
+export const SimulateApiHubPublicEnvironmentsReplaysListResponse = zod.object({
+  schema: zod.string().min(1),
+  ref: zod.string().min(1),
+  version: zod.string().min(1),
+  replay: zod
+    .object({
+      id: zod.guid(),
+      task_id: zod.string().min(1),
+      outcome: zod.string().min(1),
+      reward: zod.number(),
+      published_at: zod.string().min(1),
+      document: zod.record(
+        zod.string(),
+        zod.looseObject({}).describe("Any valid JSON value."),
+      ),
+    })
+    .optional(),
+  replays: zod
+    .array(
+      zod.object({
+        id: zod.guid(),
+        task_id: zod.string().min(1),
+        outcome: zod.string().min(1),
+        reward: zod.number(),
+        published_at: zod.string().min(1),
+        document: zod.record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        ),
+      }),
+    )
+    .optional(),
+});
+
+/**
+ * GET /simulate/api/hub/public/environments/{handle}/{name}/tasks/
+ */
+export const SimulateApiHubPublicEnvironmentsTasksListParams = zod.object({
+  handle: zod.string(),
+  name: zod.string(),
+});
+
+export const SimulateApiHubPublicEnvironmentsTasksListQueryParams = zod.object({
+  version: zod.string().optional(),
+});
+
+export const SimulateApiHubPublicEnvironmentsTasksListResponse = zod.object({
+  schema: zod.string().min(1),
+  ref: zod.string().min(1),
+  version: zod.string().min(1),
+  tasks: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      title: zod.string(),
+      split: zod.enum(["train"]),
+      instruction: zod.string(),
+      category: zod.string(),
+      modalities: zod.array(zod.string().min(1)),
+      tools: zod.array(zod.string().min(1)),
+    }),
+  ),
+  withheld: zod.object({
+    test_tasks: zod.number(),
+    kinds: zod.array(zod.string().min(1)),
+    answer_exposure: zod.enum(["withheld", "public_upstream"]),
+  }),
+});
+
+/**
+ * POST /simulate/api/hub/publishers/ — thin wrapper over `omega_hub.services.publishers.create_publisher`.
+ */
+export const simulateApiHubPublishersCreateBodyHandleMax = 40;
+
+export const simulateApiHubPublishersCreateBodyDisplayNameMax = 60;
+
+export const simulateApiHubPublishersCreateBodyKindDefault = `organization`;
+
+export const SimulateApiHubPublishersCreateBody = zod.object({
+  handle: zod.string().min(1).max(simulateApiHubPublishersCreateBodyHandleMax),
+  display_name: zod
+    .string()
+    .min(1)
+    .max(simulateApiHubPublishersCreateBodyDisplayNameMax),
+  kind: zod
+    .enum(["organization"])
+    .default(simulateApiHubPublishersCreateBodyKindDefault),
+});
+
+/**
+ * POST /simulate/api/hub/submissions/ behind `ENV_HUB_PRIVATE_PUBLISH`.
+ */
+export const SimulateApiHubSubmissionsCreateBody = zod.object({
+  file: zod.instanceof(File),
+  visibility: zod
+    .string()
+    .optional()
+    .describe("Submission visibility ('private' or 'public')."),
+  ref: zod
+    .string()
+    .optional()
+    .describe("Optional expected package reference (@handle/name@version)."),
+  package_digest: zod
+    .string()
+    .optional()
+    .describe("Optional expected sha256 package digest."),
+  archive_sha256: zod
+    .string()
+    .optional()
+    .describe("Optional expected sha256 digest of the uploaded archive."),
+});
+
+/**
+ * GET /simulate/api/hub/submissions/{id}/ — publisher-only live submission status.
+ */
+export const SimulateApiHubSubmissionsReadParams = zod.object({
+  submission_id: zod.string(),
+});
+
+export const SimulateApiHubSubmissionsReadResponse = zod.object({
+  id: zod.guid(),
+  ref: zod.string().min(1),
+  handle: zod.string().min(1),
+  name: zod.string().min(1),
+  title: zod.string(),
+  summary: zod.string(),
+  version: zod.string().min(1),
+  visibility: zod.enum(["public", "private"]),
+  entry_status: zod.enum(["listed", "unlisted", "quarantined", "removed"]),
+  packaging_kind: zod.enum([
+    "python_wheel",
+    "bundle_v2",
+    "harbor",
+    "corpus",
+    "release_pair",
+  ]),
+  runtime_kind: zod.string(),
+  certification_status: zod.enum([
+    "none",
+    "pending",
+    "certifying",
+    "certified",
+    "rejected",
+  ]),
+  certified_at: zod.string().min(1),
+  published_at: zod.string().min(1),
+  yanked_at: zod.string().min(1),
+  yanked_reason: zod.string(),
+  created_at: zod.string().min(1),
+  parent_version_id: zod.guid(),
+  digests: zod.object({
+    package_digest: zod.string(),
+    archive_sha256: zod.string(),
+    environment_digest: zod.string(),
+    suite_digest: zod.string(),
+    public_suite_digest: zod.string(),
+  }),
+  sample: zod.object({
+    checked: zod.number(),
+    total: zod.number(),
+  }),
+  static_checks: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      group: zod.enum(["static", "certification"]),
+      label: zod.string().min(1),
+      status: zod.enum(["waiting", "passed", "failed", "not_checked"]),
+      code: zod.string(),
+      detail: zod.string(),
+      reason: zod.string(),
+      fix: zod.string(),
+      checked: zod.number(),
+      total: zod.number(),
+      not_checked_count: zod.number(),
+    }),
+  ),
+  certification_checks: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      group: zod.enum(["static", "certification"]),
+      label: zod.string().min(1),
+      status: zod.enum(["waiting", "passed", "failed", "not_checked"]),
+      code: zod.string(),
+      detail: zod.string(),
+      reason: zod.string(),
+      fix: zod.string(),
+      checked: zod.number(),
+      total: zod.number(),
+      not_checked_count: zod.number(),
+    }),
+  ),
+  checks: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      group: zod.enum(["static", "certification"]),
+      label: zod.string().min(1),
+      status: zod.enum(["waiting", "passed", "failed", "not_checked"]),
+      code: zod.string(),
+      detail: zod.string(),
+      reason: zod.string(),
+      fix: zod.string(),
+      checked: zod.number(),
+      total: zod.number(),
+      not_checked_count: zod.number(),
+    }),
+  ),
+  failure: zod.object({
+    code: zod.string(),
+    reason: zod.string(),
+    fix: zod.string(),
+  }),
+  stripped_files: zod.array(zod.string().min(1)),
+  warnings: zod.array(zod.string().min(1)),
+  features: zod.object({
+    private_registry: zod.boolean(),
+    community_hub: zod.boolean(),
+  }),
+});
+
+/**
  * Return call config for a given call execution.
  */
 export const SimulateApiLivekitCallConfigReadParams = zod.object({
