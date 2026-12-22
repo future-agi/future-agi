@@ -239,11 +239,10 @@ def test_links_count_the_units_with_no_paired_topic_as_other():
     # Topic ids that sort as named (a tie in share goes to the lower id).
     s1, s2, d1, d2 = (f"00000000-0000-0000-0000-00000000000{n}" for n in range(1, 5))
     login = "t-login"
+    # Refunds' 12 units: 10 its own (2 of them its subtopic's), 2 of Login,
+    # merged into it. Other's 4: 1 with no did assignment at all.
+    totals = {refunds: 12, other: 4}
     rows = [
-        # Refunds 10 units (2 of them its subtopic's), Login merged into it 2.
-        [refunds, None, None, None, 8],
-        [refunds, "t-late", None, None, 2],
-        [login, None, None, None, 2],
         [refunds, None, "short", s1, 5],
         [refunds, "t-late", "short", s2, 2],
         [login, None, "short", s2, 1],
@@ -252,16 +251,14 @@ def test_links_count_the_units_with_no_paired_topic_as_other():
         [refunds, None, "did", d1, 6],
         # No topic in What the AI did: its Other.
         [refunds, None, "did", None, 1],
-        # Other's 4 units: 1 with no did assignment at all.
-        [None, None, None, None, 4],
         [None, None, "did", d2, 3],
     ]
 
     def resolve(topic_id):
         return refunds if topic_id == login else topic_id
 
-    short = map_read._links_to(rows, resolve, "short")
-    did = map_read._links_to(rows, resolve, "did")
+    short = map_read._links_to(rows, totals, resolve, "short")
+    did = map_read._links_to(rows, totals, resolve, "did")
 
     assert [(link["cluster_id"], link["share"]) for link in short[refunds]] == [
         (s1, 0.625),
@@ -739,8 +736,7 @@ def test_dots_and_links_are_of_the_units_the_counts_count(live_project, no_map_l
     ]
     window = (THIS_START, NOW)
     assert map_read._pair_counts(live_project, "want", window, ("did",)) == [
-        [str(refunds.id), None, "did", str(looked.id), 6],
-        [str(refunds.id), None, None, None, 6],
+        [str(refunds.id), None, "did", str(looked.id), 6]
     ]
 
 

@@ -2147,11 +2147,7 @@ def _count_parts(project, lens, groups, window, pairs=None) -> None:
     held = set((pairs or {}).get("lenses") or ())
     missing = sorted(key for key in wanted if key not in held)
     if missing:
-        rows += [
-            row
-            for row in _pair_counts(project, lens, window, missing)
-            if row[2] is not None
-        ]
+        rows += _pair_counts(project, lens, window, missing)
     found: Counter = Counter()
     for own_topic, own_sub, paired_lens, paired_topic, n in rows:
         # A part counts the topic's units (no Other) its paired topic holds.
@@ -2461,7 +2457,8 @@ def _build(
     _flag_since_layout(clusters, by_id, layout)
     _neighbours(clusters)
     color_indexes(clusters)
-    _cluster_links(lens, clusters, pair_rows, resolve)
+    totals = {key: entry["this"] for key, entry in counts.items()}
+    _cluster_links(lens, clusters, pair_rows, totals, resolve)
     if lens == "feel":
         _feel_parts(project, clusters, pts)
     if topic_id:
@@ -2983,9 +2980,9 @@ def _paired_lenses(lens: str) -> tuple[str, ...]:
 def _pair_counts(project, lens: str, window, paired_lenses) -> list[list]:
     """This week's units of the grouping (``window``) by ``[own topic id,
     own subtopic id, paired lens, paired topic id, units]``, exact, for the
-    groups' links (``_links_to``) and linked parts (``_count_parts``). A
-    row with no paired lens holds the units of that topic and subtopic in
-    all, paired or not; ids are None for no topic.
+    groups' links (``_links_to``) and linked parts (``_count_parts``); ids
+    are None for no topic. A unit with no assignment in a paired grouping
+    has no row for it.
 
     One grouped statement: the grouping's assignments of the week, of the
     units the week counts count (a live fact started in it,
@@ -3000,6 +2997,8 @@ def _pair_counts(project, lens: str, window, paired_lenses) -> list[list]:
     from tracer.models.topics import TopicAssignment
     from tracer.services.topics import store
 
+    if not paired_lenses:
+        return []
     own = store.with_fact_scope(
         store.assignments(project, lens, window=window, include_other=True),
         project,
@@ -3011,84 +3010,71 @@ def _pair_counts(project, lens: str, window, paired_lenses) -> list[list]:
         o_fact=F("fact_id"), o_topic=F("topic_id"), o_sub=F("sub_topic_id")
     )
     own_sql, own_params = store.sql_of(own)
-    rows: list[list] = []
+    paired = (
+        TopicAssignment.no_workspace_objects.filter(
+            project_id=project.pk,
+            lens__in=list(paired_lenses),
+            started_at__gte=window[0],
+            started_at__lt=window[1],
+        )
+        .order_by()
+        .values(p_fact=F("fact_id"), p_lens=F("lens"), p_topic=F("topic_id"))
+    )
+    paired_sql, paired_params = store.sql_of(paired)
     with connections[own.db].cursor() as cursor:
-        if paired_lenses:
-            paired = (
-                TopicAssignment.no_workspace_objects.filter(
-                    project_id=project.pk,
-                    lens__in=list(paired_lenses),
-                    started_at__gte=window[0],
-                    started_at__lt=window[1],
-                )
-                .order_by()
-                .values(p_fact=F("fact_id"), p_lens=F("lens"), p_topic=F("topic_id"))
-            )
-            paired_sql, paired_params = store.sql_of(paired)
-            cursor.execute(
-                'SELECT m."o_topic", m."o_sub", p."p_lens", p."p_topic", COUNT(*) '
-                f"FROM ({own_sql}) AS m "
-                f'JOIN ({paired_sql}) AS p ON p."p_fact" = m."o_fact" '
-                "GROUP BY 1, 2, 3, 4 "
-                'UNION ALL SELECT m."o_topic", m."o_sub", NULL, NULL, COUNT(*) '
-                f"FROM ({own_sql}) AS m GROUP BY 1, 2",
-                (*own_params, *paired_params, *own_params),
-            )
-        else:
-            cursor.execute(
-                'SELECT m."o_topic", m."o_sub", NULL, NULL, COUNT(*) '
-                f"FROM ({own_sql}) AS m GROUP BY 1, 2",
-                own_params,
-            )
-        for own_topic, own_sub, paired_lens, paired_topic, n in cursor.fetchall():
-            rows.append(
-                [
-                    str(own_topic) if own_topic else None,
-                    str(own_sub) if own_sub else None,
-                    paired_lens,
-                    str(paired_topic) if paired_topic else None,
-                    int(n),
-                ]
-            )
-    return rows
+        cursor.execute(
+            'SELECT m."o_topic", m."o_sub", p."p_lens", p."p_topic", COUNT(*) '
+            f"FROM ({own_sql}) AS m "
+            f'JOIN ({paired_sql}) AS p ON p."p_fact" = m."o_fact" '
+            "GROUP BY 1, 2, 3, 4",
+            (*own_params, *paired_params),
+        )
+        found = cursor.fetchall()
+    return [
+        [
+            str(own_topic) if own_topic else None,
+            str(own_sub) if own_sub else None,
+            paired_lens,
+            str(paired_topic) if paired_topic else None,
+            int(n),
+        ]
+        for own_topic, own_sub, paired_lens, paired_topic, n in found
+    ]
 
 
-def _cluster_links(lens, clusters, pair_rows, resolve) -> None:
+def _cluster_links(lens, clusters, pair_rows, totals, resolve) -> None:
     """Each cluster's top 3 groups in the paired lens, by share of its units
     this week (exact, ``_pair_counts``). What users want also pairs with
     What the AI did (its links follow, marked ``lens: "did"``), counted the
     same way as What the AI did's own links back, so both directions
-    agree."""
+    agree. ``totals`` holds each cluster's units this week."""
     pairs = _paired_lenses(lens)
     if not pairs:
         return
     for cluster in clusters:
         cluster["links"] = []
     for paired_lens in pairs:
-        links = _links_to(pair_rows, resolve, paired_lens)
+        links = _links_to(pair_rows, totals, resolve, paired_lens)
         for cluster in clusters:
             if cluster["size"]:
                 cluster["links"].extend(links.get(cluster["id"], []))
 
 
-def _links_to(pair_rows, resolve, other_lens) -> dict:
+def _links_to(pair_rows, totals, resolve, other_lens) -> dict:
     """{cluster id: its top links in ``other_lens``}, from the week's paired
     counts (``_pair_counts``): each unit's own topic, resolved to the group
-    it counts under, against its topic in the other grouping. A unit with
-    no assignment there, or one with no topic, is Other there, except in
-    Where it falls short, where a unit with no shortfall has no link."""
+    it counts under, against its topic in the other grouping. The units with
+    no assignment there (a cluster's ``totals`` less its paired ones), or
+    with no topic, are Other there, except in Where it falls short, where a
+    unit with no shortfall has no link."""
     from tracer.models.topics import Topic
 
     table: dict[str, Counter] = defaultdict(Counter)
     matched: Counter = Counter()
-    totals: Counter = Counter()
     for own_topic, _, paired_lens, paired_topic, n in pair_rows:
-        own = resolve(own_topic) if own_topic else OTHER
-        if paired_lens is None:
-            totals[own] += n
-            continue
         if paired_lens != other_lens:
             continue
+        own = resolve(own_topic) if own_topic else OTHER
         matched[own] += n
         if paired_topic is None:
             if other_lens == "short":
@@ -3096,7 +3082,6 @@ def _links_to(pair_rows, resolve, other_lens) -> dict:
             paired_topic = OTHER
         table[own][paired_topic] += n
     if other_lens != "short":
-        # The units with no assignment in the other grouping are its Other.
         for own, total in totals.items():
             unpaired = total - matched[own]
             if unpaired > 0:
