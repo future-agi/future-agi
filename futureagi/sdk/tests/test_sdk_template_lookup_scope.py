@@ -10,7 +10,7 @@ from rest_framework.exceptions import ValidationError
 from accounts.models.workspace import Workspace
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
-from sdk.serializers.eval_ci_cd import CICDEvaluationCreateSerializer
+from sdk.serializers.eval_ci_cd import CICDJobSerializer
 from sdk.serializers.evaluations import ConfigureEvaluationsSerializer
 from sdk.views.evaluations import GetEvalsView
 
@@ -24,19 +24,21 @@ def _create_template(
     output: str = "score",
     deleted: bool = False,
 ) -> EvalTemplate:
-    template = EvalTemplate.no_workspace_objects.create(
-        name=name,
-        owner=owner,
-        organization=organization,
-        workspace=workspace,
-        config={
-            "eval_type_id": "CustomPromptEvaluator",
-            "required_keys": ["input"],
-            "optional_keys": [],
-            "output": output,
-        },
+    (template,) = EvalTemplate.all_objects.bulk_create(
+        [
+            EvalTemplate(
+                name=name,
+                owner=owner,
+                config={
+                    "eval_type_id": "CustomPromptEvaluator",
+                    "required_keys": ["input"],
+                    "optional_keys": [],
+                    "output": output,
+                },
+            )
+        ]
     )
-    EvalTemplate.all_objects.filter(pk=template.pk).update(
+    EvalTemplate.no_workspace_objects.filter(pk=template.pk).update(
         organization=organization,
         workspace=workspace,
         deleted=deleted,
@@ -172,7 +174,7 @@ class TestSDKTemplateLookupScope:
         )
         # Another workspace has a Pass/Fail template with the same name, while the
         # active workspace has a score template. Threshold validation must inspect
-        # the workspace-authorized score template and accept min_score.
+        # the workspace-authorized score template and accept min_average_score.
         _create_template(
             name="shared_cicd_eval",
             owner="user",
@@ -180,7 +182,7 @@ class TestSDKTemplateLookupScope:
             workspace=other_ws,
             output="Pass/Fail",
         )
-        active_template = _create_template(
+        _create_template(
             name="shared_cicd_eval",
             owner="user",
             organization=organization,
@@ -188,32 +190,22 @@ class TestSDKTemplateLookupScope:
             output="score",
         )
 
-        serializer = CICDEvaluationCreateSerializer()
-        thresholds = [{"eval_template": "shared_cicd_eval", "min_score": 80.0}]
+        serializer = CICDJobSerializer()
+        thresholds = [{"eval_template": "shared_cicd_eval", "min_average_score": 80.0}]
         serializer._validate_thresholds(
             thresholds,
-            [
-                {
-                    "eval_template": "shared_cicd_eval",
-                    "eval_template_obj": active_template,
-                }
-            ],
+            [{"eval_template": "shared_cicd_eval"}],
             organization,
             baseline=None,
             workspace=workspace,
         )
-        assert thresholds[0]["metric"] == "mean_score"
+        assert thresholds[0]["metric"] == "average_score"
 
         # Passing min_pass_rate against the score template must still be rejected.
         with pytest.raises(ValidationError):
             serializer._validate_thresholds(
                 [{"eval_template": "shared_cicd_eval", "min_pass_rate": 80.0}],
-                [
-                    {
-                        "eval_template": "shared_cicd_eval",
-                        "eval_template_obj": active_template,
-                    }
-                ],
+                [{"eval_template": "shared_cicd_eval"}],
                 organization,
                 baseline=None,
                 workspace=workspace,
