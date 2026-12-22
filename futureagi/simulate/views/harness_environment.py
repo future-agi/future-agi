@@ -3628,8 +3628,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 job.id: job
                 for job in with_version_contract(
                     annotate_for_list(
-                        HostedHarnessJob.no_workspace_objects.filter(id__in=page_ids),
-                        predicates=predicates,
+                        HostedHarnessJob.no_workspace_objects.filter(id__in=page_ids)
                     )
                 )
             }

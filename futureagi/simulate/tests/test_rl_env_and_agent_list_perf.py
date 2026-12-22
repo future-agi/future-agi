@@ -31,6 +31,7 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.models.agent_definition import ProviderCredentials
+from simulate.selectors.agent_environments import deduplicate_environment_rows
 from simulate.services import harness_environment, rl_sessions
 from simulate.services.harness_environment import status_counts
 from simulate.services.run_reliability_v3 import scenario_ref
@@ -473,10 +474,11 @@ def test_status_counts_fast_path_for_terminal_only_and_parity_with_in_flight(
         CaptureQueriesContext(connection) as terminal_queries,
         patch.object(harness_environment, "_active_source_review_in") as build,
     ):
-        terminal_counts = status_counts(scoped)
+        terminal_counts = status_counts(deduplicate_environment_rows(scoped))
 
     build.assert_not_called()
     assert len(terminal_queries.captured_queries) == 1
+    assert terminal_queries.captured_queries[0]["sql"].count("EXISTS") == 1
     assert terminal_counts == {
         "reading": 0,
         "reading_sources": 0,
