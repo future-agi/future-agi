@@ -91,6 +91,64 @@ func TestSplit(t *testing.T) {
 	}
 }
 
+func TestSplitRawLogRouting(t *testing.T) {
+	t.Run("map-typed raw_log keeps object shape in overflow", func(t *testing.T) {
+		a := pcommon.NewMap()
+		raw := a.PutEmptyMap("raw_log")
+		raw.PutStr("id", "call_2")
+		raw.PutStr("status", "ended")
+
+		str := map[string]string{}
+		num := map[string]float64{}
+		bl := map[string]uint8{}
+		of := map[string]any{}
+		Split(a, str, num, bl, of)
+
+		if _, ok := str["raw_log"]; ok {
+			t.Fatalf("map-typed raw_log must NOT land in attrs_string")
+		}
+		got, ok := of["raw_log"].(map[string]any)
+		if !ok {
+			t.Fatalf("map-typed raw_log expected map[string]any in overflow, got %T", of["raw_log"])
+		}
+		if got["id"] != "call_2" || got["status"] != "ended" {
+			t.Errorf("unexpected raw_log object in overflow: %#v", got)
+		}
+	})
+
+	t.Run("raw_log matches exact or dotted key without catching sibling names", func(t *testing.T) {
+		a := pcommon.NewMap()
+		a.PutStr("raw_log.summary", "short")
+		a.PutStr("raw_logs", "keep-in-string")
+		a.PutStr("raw_log_url", "https://example.test/log")
+
+		str := map[string]string{}
+		num := map[string]float64{}
+		bl := map[string]uint8{}
+		of := map[string]any{}
+		Split(a, str, num, bl, of)
+
+		if _, ok := of["raw_log.summary"]; !ok {
+			t.Errorf("raw_log.summary should route to overflow")
+		}
+		if _, ok := str["raw_log.summary"]; ok {
+			t.Errorf("raw_log.summary must NOT land in attrs_string")
+		}
+		if str["raw_logs"] != "keep-in-string" {
+			t.Errorf("raw_logs should stay in attrs_string, got %q", str["raw_logs"])
+		}
+		if _, ok := of["raw_logs"]; ok {
+			t.Errorf("raw_logs must NOT route to overflow")
+		}
+		if str["raw_log_url"] != "https://example.test/log" {
+			t.Errorf("raw_log_url should stay in attrs_string, got %q", str["raw_log_url"])
+		}
+		if _, ok := of["raw_log_url"]; ok {
+			t.Errorf("raw_log_url must NOT route to overflow")
+		}
+	})
+}
+
 func TestOverflowToJSON(t *testing.T) {
 	if got := OverflowToJSON(map[string]any{}); got != "{}" {
 		t.Errorf("empty got %q want {}", got)
