@@ -469,25 +469,37 @@ def platform_landing_pending(
 def last_post_build_check_finished_at(
     conversation: HostedHarnessConversation,
 ) -> datetime | None:
-    """When the latest completed turn finished, if it was a post-build check.
+    """When the latest completed post-build check turn finished.
 
     A person's message queued while the check ran could not start until the check
     ended (and, if the agent changed mid-check, its sandbox stopped), so the wait
-    clock starts no earlier than that turn's completion.
+    clock starts no earlier than that turn's completion even after an earlier
+    queued message has already been answered.
     """
-    turn = (
-        conversation.events.filter(kind="turn_completed").order_by("-sequence").first()
+    check_command_ids = list(
+        HostedHarnessConversationMessage.no_workspace_objects.filter(
+            conversation_id=conversation.id,
+            role=HostedHarnessConversationMessage.Role.USER,
+            payload__from_platform=True,
+        )
+        .filter(
+            Q(payload__command_kind="post_build_check")
+            | Q(client_request_id__startswith="check-")
+        )
+        .order_by("-sequence")
+        .values_list("id", flat=True)[:5]
     )
-    if turn is None:
+    if not check_command_ids:
         return None
-    command = HostedHarnessConversationMessage.no_workspace_objects.filter(
-        conversation_id=conversation.id,
-        id__in=_command_ids(turn),
-        role=HostedHarnessConversationMessage.Role.USER,
-    ).first()
-    if not _is_post_build_check_command(command):
-        return None
-    return turn.created_at
+    return (
+        conversation.events.filter(
+            kind="turn_completed",
+            payload__command_message_id__in=[str(cid) for cid in check_command_ids],
+        )
+        .order_by("-sequence")
+        .values_list("created_at", flat=True)
+        .first()
+    )
 
 
 PLATFORM_LANDING_NOT_KEPT = (

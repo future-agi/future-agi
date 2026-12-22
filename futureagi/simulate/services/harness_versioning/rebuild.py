@@ -316,6 +316,8 @@ def waiting_since(conversation: HostedHarnessConversation, message: Message):
         last_post_build_check_finished_at,
     )
 
+    if conversation.job.environment_id is not None:
+        return message.created_at
     closed = (
         HarnessNudge.no_workspace_objects.filter(
             job_id=conversation.job_id, closed_at__isnull=False

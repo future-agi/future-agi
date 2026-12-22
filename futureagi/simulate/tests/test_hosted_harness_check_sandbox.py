@@ -1452,3 +1452,151 @@ def test_abandon_outstanding_rechecks_holds_conversation_under_lock(
     assert conversation_service._abandon_outstanding(ctx.conversation.id) == 0
     person.refresh_from_db()
     assert person.state == Message.State.QUEUED
+
+
+@pytest.mark.django_db
+def test_second_message_queued_during_long_check_keeps_post_check_clock_after_first_is_answered(
+    organization, storage, inline, django_capture_on_commit_callbacks, monkeypatch
+):
+    """Two messages queued during a long check: answering the first must not reset
+    the second's give-up clock back to its creation time if the sandbox then dies."""
+    ctx = _checked(organization, django_capture_on_commit_callbacks)
+    monkeypatch.setattr(rebuild, "runs_as_wanted_agent", lambda _lease, _wanted: False)
+    queued: list[Message] = []
+
+    def queue_two():
+        queued.append(
+            enqueue_message(ctx.job, content="first", client_request_id="p1")[1]
+        )
+        queued.append(
+            enqueue_message(ctx.job, content="second", client_request_id="p2")[1]
+        )
+
+    _turn(ctx, ctx.check, checkpoint=True, before_end=queue_two)
+    check_turn = HostedHarnessConversationEvent.no_workspace_objects.get(
+        conversation=ctx.conversation, sequence=ctx.turn_sequence
+    )
+    _publish(ctx, {"digest": ctx.digest, "sequence": ctx.checkpoint_sequence})
+
+    # New sandbox takes the conversation on the wanted agent, answers only the first
+    # message, and dies before taking the second.
+    monkeypatch.setattr(rebuild, "runs_as_wanted_agent", lambda _lease, _wanted: True)
+    _sandbox(ctx, "sandbox-next", after=ctx.check.sequence)
+    first, second = queued
+    _turn(ctx, first)
+    Lease.no_workspace_objects.filter(conversation=ctx.conversation).update(
+        state=Lease.State.EXPIRED
+    )
+
+    now = timezone.now()
+    check_turn_at = now - timedelta(seconds=60)
+    HostedHarnessConversationEvent.no_workspace_objects.filter(pk=check_turn.pk).update(
+        created_at=check_turn_at
+    )
+    Message.no_workspace_objects.filter(id=second.id).update(
+        created_at=now - timedelta(seconds=RUNTIME_GIVE_UP_SECONDS + 600)
+    )
+    Conversation.no_workspace_objects.filter(id=ctx.conversation.id).update(
+        updated_at=now - timedelta(seconds=RUNTIME_RETRY_BACKOFF_SECONDS + 5)
+    )
+    second.refresh_from_db()
+
+    assert rebuild.waiting_since(_conversation(ctx), second) == check_turn_at
+    starts = []
+    counts = recover_stalled_conversations(
+        lambda _cid: starts.append(_ensure(ctx)[1].called)
+    )
+    assert (counts["restarted"], counts["abandoned"]) == (1, 0)
+    assert starts == [True]
+    second.refresh_from_db()
+    assert second.state == Message.State.QUEUED
+
+    # Once RUNTIME_GIVE_UP_SECONDS elapses past the check's completion with no live
+    # sandbox, the second message still abandons rather than waiting forever.
+    Lease.no_workspace_objects.filter(conversation=ctx.conversation).update(
+        state=Lease.State.EXPIRED
+    )
+    HostedHarnessConversationEvent.no_workspace_objects.filter(pk=check_turn.pk).update(
+        created_at=now - timedelta(seconds=RUNTIME_GIVE_UP_SECONDS + 10)
+    )
+    Conversation.no_workspace_objects.filter(id=ctx.conversation.id).update(
+        updated_at=now - timedelta(seconds=RUNTIME_RETRY_BACKOFF_SECONDS + 5)
+    )
+    abandoned = recover_stalled_conversations(lambda _cid: starts.append(True))
+    assert (abandoned["restarted"], abandoned["abandoned"]) == (0, 1)
+    second.refresh_from_db()
+    assert second.state == Message.State.FAILED
+
+
+@pytest.mark.django_db
+def test_non_check_turn_completed_does_not_restart_waiting_clock(
+    organization, storage, inline, django_capture_on_commit_callbacks
+):
+    from simulate.services.hosted_harness_conversation import (
+        last_post_build_check_finished_at,
+    )
+
+    ctx = _built(organization, django_capture_on_commit_callbacks)
+    _finished(ctx)
+    _sandbox(ctx, "sandbox-chat", after=ctx.build.sequence)
+    _, first, _ = enqueue_message(ctx.job, content="normal", client_request_id="p-norm")
+    _, spoof, _ = enqueue_message(
+        ctx.job,
+        content="spoof",
+        client_request_id="check-spoof",
+        payload={"from_platform": False, "command_kind": "post_build_check"},
+    )
+    _turn(ctx, first)
+    _turn(ctx, spoof)
+    _, overdue, _ = enqueue_message(
+        ctx.job, content="waiting", client_request_id="p-overdue"
+    )
+    Lease.no_workspace_objects.filter(conversation=ctx.conversation).update(
+        state=Lease.State.EXPIRED
+    )
+
+    now = timezone.now()
+    overdue_at = now - timedelta(seconds=RUNTIME_GIVE_UP_SECONDS + 10)
+    Message.no_workspace_objects.filter(id=overdue.id).update(created_at=overdue_at)
+    Conversation.no_workspace_objects.filter(id=ctx.conversation.id).update(
+        updated_at=now - timedelta(seconds=RUNTIME_RETRY_BACKOFF_SECONDS + 5)
+    )
+    overdue.refresh_from_db()
+
+    assert last_post_build_check_finished_at(_conversation(ctx)) is None
+    assert rebuild.waiting_since(_conversation(ctx), overdue) == overdue_at
+    counts = recover_stalled_conversations(lambda _cid: None)
+    assert (counts["restarted"], counts["abandoned"]) == (0, 1)
+    overdue.refresh_from_db()
+    assert overdue.state == Message.State.FAILED
+
+
+@pytest.mark.django_db
+def test_waiting_since_short_circuits_for_child_run_jobs(
+    organization, django_capture_on_commit_callbacks, monkeypatch
+):
+    from simulate.services import hosted_harness_conversation as conversation_service
+
+    parent = _built(organization, django_capture_on_commit_callbacks)
+    _finished(parent)
+    child_job, _ = create_hosted_job(
+        organization,
+        _payload(),
+        idempotency_key=str(uuid4()),
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=child_job.id).update(
+        environment=parent.job
+    )
+    child_job.refresh_from_db()
+    conversation, msg, _ = enqueue_message(
+        child_job, content="child", client_request_id="child-1"
+    )
+    conversation.refresh_from_db()
+
+    def fail_if_called(*_args, **_kwargs):
+        raise AssertionError("child run job should not query post-build checks")
+
+    monkeypatch.setattr(
+        conversation_service, "last_post_build_check_finished_at", fail_if_called
+    )
+    assert rebuild.waiting_since(conversation, msg) == msg.created_at
