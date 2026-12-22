@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 import re
+import time
 from datetime import timedelta
 
 import requests as http_requests
@@ -24,6 +25,22 @@ from agentcc.services.webhook_credential_storage import (
 )
 
 logger = structlog.get_logger(__name__)
+
+DELIVER_EVENT_ACTIVITY = "deliver_agentcc_webhook_event_activity"
+# The request thread waits at most this long for Temporal to accept the start.
+START_TIMEOUT_SECONDS = 2
+
+# How long a claimed event stays with the sender that claimed it: longer than
+# one POST (POST_TIMEOUT_SECONDS to connect, then to answer). An event whose
+# sender died is due again when it ends.
+DELIVERY_LEASE = timedelta(seconds=60)
+POST_TIMEOUT_SECONDS = 10
+
+# An event that was last due longer ago than this is not sent any more: its
+# receiver would take old news for new.
+MAX_EVENT_AGE = timedelta(hours=24)
+# Too-old events marked failed in one call; the rest wait for the next one.
+STALE_EVENTS_PER_CALL = 1000
 
 
 def fixed_webhook_error(exc: Exception) -> str:
@@ -49,28 +66,144 @@ def fixed_webhook_error(exc: Exception) -> str:
     return "webhook_delivery_error"
 
 
-def deliver_webhook_events(event_ids=None, org_id=None, limit=100):
+def fail_stale_webhook_events():
+    """Mark pending events that were last due over MAX_EVENT_AGE ago as failed,
+    at most STALE_EVENTS_PER_CALL of them. Try again still sends such an event.
+    Returns how many were marked."""
     now = timezone.now()
-    queryset = AgentccWebhookEvent.no_workspace_objects.filter(
-        status=AgentccWebhookEvent.PENDING,
-        deleted=False,
-    ).filter(Q(next_retry_at__isnull=True) | Q(next_retry_at__lte=now))
+    oldest = now - MAX_EVENT_AGE
+    stale = _pending_events().filter(
+        Q(next_retry_at__isnull=True, created_at__lt=oldest)
+        | Q(next_retry_at__lt=oldest)
+    )
+    ids = list(stale.order_by().values_list("pk", flat=True)[:STALE_EVENTS_PER_CALL])
+    if not ids:
+        return 0
+    marked = stale.filter(pk__in=ids).update(
+        status=AgentccWebhookEvent.FAILED,
+        last_error=WEBHOOK_TOO_OLD,
+        next_retry_at=None,
+        updated_at=now,
+    )
+    logger.info("webhook_events_too_old", failed=marked)
+    return marked
+
+
+def retry_webhook_event(event):
+    """Make ``event`` due now with its attempts reset, and start its delivery.
+    Returns False when it is already delivered.
+
+    A pending event that is due within DELIVERY_LEASE is left as it is: a
+    sender may be posting it right now, and it is sent by then in any case."""
+    now = timezone.now()
+    events = AgentccWebhookEvent.no_workspace_objects.filter(pk=event.pk)
+    changed = (
+        events.exclude(status=AgentccWebhookEvent.DELIVERED)
+        .exclude(
+            status=AgentccWebhookEvent.PENDING,
+            next_retry_at__gt=now,
+            next_retry_at__lte=now + DELIVERY_LEASE,
+        )
+        .update(
+            status=AgentccWebhookEvent.PENDING,
+            attempts=0,
+            next_retry_at=now,
+            last_error="",
+            updated_at=now,
+        )
+    )
+    event.refresh_from_db()
+    if changed:
+        _start_delivery(event.pk)
+    return event.status != AgentccWebhookEvent.DELIVERED
+
+
+def _start_delivery(event_id):
+    """Start one event's delivery on Temporal; on failure the schedule sends it."""
+    try:
+        from tfc.temporal.drop_in import runner
+
+        runner.start_activity(
+            DELIVER_EVENT_ACTIVITY,
+            args=(str(event_id),),
+            queue="default",
+            dispatch_timeout_seconds=START_TIMEOUT_SECONDS,
+        )
+    except Exception as exc:  # noqa: BLE001 - boundary exception handling
+        logger.warning(
+            "webhook_event_delivery_start_failed",
+            event_id=str(event_id),
+            error=str(exc),
+        )
+
+
+def _pending_events():
+    return AgentccWebhookEvent.no_workspace_objects.filter(
+        status=AgentccWebhookEvent.PENDING, deleted=False
+    )
+
+
+def _claim(event):
+    """Take ``event`` for one POST: the time the claim ends, or None when
+    another sender has it. The claim moves next_retry_at, so it only succeeds
+    while the row still has the next_retry_at this sender read."""
+    now = timezone.now()
+    lease = now + DELIVERY_LEASE
+    claimed = (
+        _pending_events()
+        .filter(pk=event.pk, next_retry_at=event.next_retry_at)
+        .update(next_retry_at=lease, updated_at=now)
+    )
+    return lease if claimed else None
+
+
+def _record_attempt(event, lease):
+    """Store the outcome of a claimed event's attempt. Nothing is stored when
+    the claim ran out and another sender took the event."""
+    _pending_events().filter(pk=event.pk, next_retry_at=lease).update(
+        status=event.status,
+        attempts=event.attempts,
+        last_attempt_at=event.last_attempt_at,
+        last_response_code=event.last_response_code,
+        last_error=event.last_error,
+        next_retry_at=event.next_retry_at,
+        updated_at=timezone.now(),
+    )
+
+
+def deliver_webhook_events(event_ids=None, org_id=None, limit=100, max_seconds=None):
+    """Send the events that are due, oldest first. Every sender claims an event
+    just before its POST, so overlapping calls never send one twice. Past
+    ``max_seconds`` no further event is started."""
+    started = time.monotonic()
+    now = timezone.now()
+    oldest = now - MAX_EVENT_AGE
+    queryset = _pending_events().filter(
+        Q(next_retry_at__isnull=True, created_at__gte=oldest)
+        | Q(next_retry_at__gte=oldest, next_retry_at__lte=now)
+    )
 
     if event_ids:
         queryset = queryset.filter(id__in=event_ids)
     if org_id:
         queryset = queryset.filter(organization_id=org_id)
 
-    all_events = list(queryset.select_related("webhook")[:limit])
+    all_events = list(queryset.select_related("webhook").order_by("created_at")[:limit])
     delivered = 0
     failed = 0
 
     for event in all_events:
+        if max_seconds is not None and time.monotonic() - started > max_seconds:
+            break
+        lease = _claim(event)
+        if lease is None:
+            continue
         webhook = event.webhook
         if not webhook or not webhook.is_active or webhook.deleted:
             event.status = AgentccWebhookEvent.DEAD_LETTER
-            event.last_error = "Webhook is inactive or deleted"
-            event.save(update_fields=["status", "last_error", "updated_at"])
+            event.last_error = WEBHOOK_INACTIVE
+            event.next_retry_at = None
+            _record_attempt(event, lease)
             continue
 
         try:
@@ -84,16 +217,7 @@ def deliver_webhook_events(event_ids=None, org_id=None, limit=100):
             else:
                 backoff = timedelta(minutes=2**event.attempts)
                 event.next_retry_at = timezone.now() + backoff
-            event.save(
-                update_fields=[
-                    "status",
-                    "last_attempt_at",
-                    "attempts",
-                    "last_error",
-                    "next_retry_at",
-                    "updated_at",
-                ]
-            )
+            _record_attempt(event, lease)
             failed += 1
             continue
 
@@ -117,8 +241,12 @@ def deliver_webhook_events(event_ids=None, org_id=None, limit=100):
                     webhook.url,
                     data=body,
                     headers=headers,
-                    timeout=10,
+                    timeout=POST_TIMEOUT_SECONDS,
+                    # Only the status is used: a body that never ends must
+                    # not outlast the claim.
+                    stream=True,
                 )
+                resp.close()
             finally:
                 http.close()
 
@@ -130,17 +258,7 @@ def deliver_webhook_events(event_ids=None, org_id=None, limit=100):
                 event.status = AgentccWebhookEvent.DELIVERED
                 event.last_error = ""
                 event.next_retry_at = None
-                event.save(
-                    update_fields=[
-                        "status",
-                        "last_response_code",
-                        "last_attempt_at",
-                        "attempts",
-                        "last_error",
-                        "next_retry_at",
-                        "updated_at",
-                    ]
-                )
+                _record_attempt(event, lease)
                 delivered += 1
             else:
                 event.last_error = f"HTTP {resp.status_code}"
@@ -151,17 +269,7 @@ def deliver_webhook_events(event_ids=None, org_id=None, limit=100):
                     event.status = AgentccWebhookEvent.PENDING
                     backoff = timedelta(seconds=30 * (2 ** (event.attempts - 1)))
                     event.next_retry_at = timezone.now() + backoff
-                event.save(
-                    update_fields=[
-                        "status",
-                        "last_response_code",
-                        "last_attempt_at",
-                        "attempts",
-                        "last_error",
-                        "next_retry_at",
-                        "updated_at",
-                    ]
-                )
+                _record_attempt(event, lease)
                 failed += 1
 
         except (http_requests.RequestException, ConnectionError, ValueError) as e:
@@ -175,16 +283,7 @@ def deliver_webhook_events(event_ids=None, org_id=None, limit=100):
                 event.status = AgentccWebhookEvent.PENDING
                 backoff = timedelta(seconds=30 * (2 ** (event.attempts - 1)))
                 event.next_retry_at = timezone.now() + backoff
-            event.save(
-                update_fields=[
-                    "status",
-                    "last_attempt_at",
-                    "attempts",
-                    "last_error",
-                    "next_retry_at",
-                    "updated_at",
-                ]
-            )
+            _record_attempt(event, lease)
             failed += 1
         except Exception as e:
             logger.exception(
@@ -219,11 +318,14 @@ WEBHOOK_HEADERS_INVALID = (
     "The webhook's saved headers are not a JSON object: enter them again."
 )
 
+WEBHOOK_TOO_OLD = "Not sent: the delivery was due more than 24 hours ago."
+
 WEBHOOK_REDIRECTED = "The webhook URL answered with a redirect. Save the final URL."
 
 _PUBLIC_ERRORS = frozenset(
     {
         WEBHOOK_INACTIVE,
+        WEBHOOK_TOO_OLD,
         WEBHOOK_TIMEOUT,
         WEBHOOK_UNREACHABLE,
         WEBHOOK_FAILED,

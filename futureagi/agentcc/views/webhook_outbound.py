@@ -28,7 +28,10 @@ from agentcc.services.webhook_credential_access import (
 from agentcc.services.webhook_credential_storage import (
     WebhookCredentialStorageError,
 )
-from agentcc.services.webhook_delivery import fixed_webhook_error
+from agentcc.services.webhook_delivery import (
+    fixed_webhook_error,
+    retry_webhook_event,
+)
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
@@ -283,22 +286,8 @@ class AgentccWebhookEventViewSet(
         """Manually retry a failed webhook event delivery."""
         try:
             instance = self.get_object()
-            if instance.status == AgentccWebhookEvent.DELIVERED:
+            if not retry_webhook_event(instance):
                 return self._gm.bad_request("Event already delivered")
-
-            instance.status = AgentccWebhookEvent.PENDING
-            instance.attempts = 0
-            instance.next_retry_at = None
-            instance.last_error = ""
-            instance.save(
-                update_fields=[
-                    "status",
-                    "attempts",
-                    "next_retry_at",
-                    "last_error",
-                    "updated_at",
-                ]
-            )
 
             return self._gm.success_response(
                 AgentccWebhookEventSerializer(instance).data

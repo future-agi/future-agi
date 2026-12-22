@@ -5,7 +5,8 @@
   alert's pending events, including the ones a cooldown, a provider failure or a
   failed Temporal start left behind (agentcc.services.alert_dispatcher).
 - ``agentcc-webhook-delivery`` (every 30 s): delivers pending webhook events
-  whose next_retry_at is due, with the 30 s doubling backoff
+  whose next_retry_at is due, with the 30 s doubling backoff, and marks the
+  ones that were due over 24 hours ago as failed
   (agentcc.services.webhook_delivery).
 
 Two activities are started on demand, off the request thread:
@@ -27,6 +28,9 @@ EVALUATOR_TIME_LIMIT = 120
 DELIVERY_TIME_LIMIT = 120
 # Due webhook events one schedule run delivers; the rest wait for the next run.
 WEBHOOK_EVENTS_PER_RUN = 500
+# A run starts no new POST after this long, so slow receivers do not take it
+# past DELIVERY_TIME_LIMIT.
+DELIVERY_SEND_SECONDS = 90
 
 
 @temporal_activity(time_limit=EVALUATOR_TIME_LIMIT, queue="default", max_retries=0)
@@ -56,9 +60,16 @@ def dispatch_agentcc_email_alerts_activity(org_id):
 @temporal_activity(time_limit=DELIVERY_TIME_LIMIT, queue="default", max_retries=0)
 def deliver_agentcc_webhook_events_activity():
     """Deliver the webhook events that are due (new, or past next_retry_at)."""
-    from agentcc.services.webhook_delivery import deliver_webhook_events
+    from agentcc.services.webhook_delivery import (
+        deliver_webhook_events,
+        fail_stale_webhook_events,
+    )
 
-    return deliver_webhook_events(limit=WEBHOOK_EVENTS_PER_RUN)
+    too_old = fail_stale_webhook_events()
+    sent = deliver_webhook_events(
+        limit=WEBHOOK_EVENTS_PER_RUN, max_seconds=DELIVERY_SEND_SECONDS
+    )
+    return {**sent, "too_old": too_old}
 
 
 @temporal_activity(time_limit=DELIVERY_TIME_LIMIT, queue="default", max_retries=0)
