@@ -1,7 +1,10 @@
-"""Unit tests for per-call simulated vs production provenance in evidence imports."""
+"""Tests for per-call simulated vs production provenance in voice-provider imports."""
 
 from __future__ import annotations
 
+import hashlib
+import json
+from dataclasses import asdict
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -9,6 +12,7 @@ from uuid import uuid4
 
 from simulate.models import CallExecution, EvidenceImport, EvidenceImportCase
 from simulate.selectors.evidence_import import (
+    evidence_digest,
     evidence_document,
     import_bundle,
     simulated_source_ids,
@@ -24,6 +28,7 @@ def _make_call_evidence(source_id: str, provider_call_id: str) -> SourceEvidence
     now = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
     return SourceEvidence(
         source_id=source_id,
+        source_kind="call",
         trace_ids=(source_id,),
         started_at=now,
         ended_at=now,
@@ -53,22 +58,67 @@ def _make_call_evidence(source_id: str, provider_call_id: str) -> SourceEvidence
     )
 
 
-def test_extract_provider_call_ids_handles_flat_and_nested_attributes():
+def test_extract_provider_call_ids_reads_chspan_attrs_and_skips_generic_id():
     roots = [
         SimpleNamespace(
-            span_attributes={
+            attrs_string={
                 "vapi.call_id": "vapi-call-1",
-                "retell": {"call_id": "retell-call-2"},
-            }
+                "call.id": "generic-non-provider-id",
+            },
+            attrs_number={},
+            attrs_bool={},
+            attributes_extra=json.dumps(
+                {
+                    "retell": {"call_id": "retell-call-2"},
+                    "provider_call_id": "prov-3",
+                }
+            ),
         ),
-        SimpleNamespace(span_attributes='{"provider_call_id": "prov-3"}'),
-        SimpleNamespace(span_attributes={}),
+        SimpleNamespace(
+            attrs_string={},
+            attrs_number={},
+            attrs_bool={},
+            attributes_extra="",
+        ),
     ]
     assert _extract_provider_call_ids(roots) == (
         "vapi-call-1",
         "retell-call-2",
         "prov-3",
     )
+
+
+def test_evidence_digest_ignores_provider_call_ids_for_upgrade_safety():
+    with_ids = _make_call_evidence("trace-fixed", "vapi-sim-123")
+    without_ids = SourceEvidence(
+        **{**asdict(with_ids), "provider_call_ids": ()}
+    )
+    baseline_dict = asdict(without_ids)
+    del baseline_dict["expected"], baseline_dict["expected_truncated"]
+    del baseline_dict["provider_call_ids"]
+    expected_digest = hashlib.sha256(
+        json.dumps(baseline_dict, sort_keys=True, default=str).encode()
+    ).hexdigest()
+
+    assert evidence_digest(with_ids) == expected_digest
+    assert evidence_digest(without_ids) == expected_digest
+
+
+def test_simulated_source_ids_tolerates_stub_without_provider_call_ids():
+    org_id = uuid4()
+    project = SimpleNamespace(
+        id=uuid4(),
+        organization_id=org_id,
+        simulation_agent_id=None,
+    )
+    ev_import = SimpleNamespace(
+        id=uuid4(),
+        project=project,
+        source_kind=EvidenceImport.SourceKind.SESSION,
+        declared_production=False,
+    )
+    stub_source = SimpleNamespace(source_id="session-1")
+    assert simulated_source_ids(ev_import, {"session-1": stub_source}) == frozenset()
 
 
 def test_simulated_source_ids_distinguishes_simulated_and_production_calls():
@@ -120,7 +170,7 @@ def test_import_bundle_and_brief_mark_mixed_provider_project_calls_per_case():
         reason="",
         scenario_key=None,
         scenario_name="",
-        new_checks=[],
+        new_sub_goals=[],
         parts={"transcript": "present"},
         digest=None,
         duplicate_of_id=None,
@@ -137,7 +187,7 @@ def test_import_bundle_and_brief_mark_mixed_provider_project_calls_per_case():
         reason="",
         scenario_key=None,
         scenario_name="",
-        new_checks=[],
+        new_sub_goals=[],
         parts={"transcript": "present"},
         digest=None,
         duplicate_of_id=None,

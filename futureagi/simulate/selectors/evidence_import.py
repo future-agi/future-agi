@@ -362,7 +362,7 @@ def simulated_source_ids(
     for source_id, source in evidence.items():
         if source is None:
             continue
-        candidates = set(source.provider_call_ids)
+        candidates = set(getattr(source, "provider_call_ids", ()))
         if evidence_import.source_kind == EvidenceImport.SourceKind.CALL:
             candidates.add(source_id)
         if candidates:
@@ -1057,6 +1057,9 @@ def evidence_digest(evidence: SourceEvidence) -> str:
     # it was before dataset rows brought one, so its stored fingerprint still holds.
     if held["expected"] is None and not held["expected_truncated"]:
         del held["expected"], held["expected_truncated"]
+    # Provider call ids are routing metadata, not case content; omit them
+    # so existing stored fingerprints keep matching after upgrade.
+    held.pop("provider_call_ids", None)
     body = json.dumps(held, sort_keys=True, default=str)
     return hashlib.sha256(body.encode()).hexdigest()
 

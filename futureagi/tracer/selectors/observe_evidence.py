@@ -325,7 +325,6 @@ _PROVIDER_CALL_ID_KEYS = (
     "vapi.call_id",
     "retell.call_id",
     "provider_call_id",
-    "call.id",
 )
 
 
@@ -334,17 +333,17 @@ def _extract_provider_call_ids(roots: list[CHSpan]) -> tuple[str, ...]:
     found: list[str] = []
     seen: set[str] = set()
     for root in roots:
-        raw_attrs = getattr(root, "span_attributes", None)
-        if isinstance(raw_attrs, str):
-            try:
-                raw_attrs = json.loads(raw_attrs)
-            except ValueError:
-                raw_attrs = None
-        if not isinstance(raw_attrs, Mapping):
+        attrs = merge_span_attributes(
+            getattr(root, "attrs_string", None),
+            getattr(root, "attrs_number", None),
+            getattr(root, "attrs_bool", None),
+            getattr(root, "attributes_extra", None),
+        )
+        if not attrs:
             continue
-        candidates: list[Any] = [raw_attrs.get(k) for k in _PROVIDER_CALL_ID_KEYS]
+        candidates: list[Any] = [attrs.get(k) for k in _PROVIDER_CALL_ID_KEYS]
         for ns in ("vapi", "retell"):
-            nested = raw_attrs.get(ns)
+            nested = attrs.get(ns)
             if isinstance(nested, Mapping):
                 candidates.append(nested.get("call_id"))
         for val in candidates:
