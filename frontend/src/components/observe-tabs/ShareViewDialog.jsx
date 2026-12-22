@@ -3,12 +3,12 @@ import PropTypes from "prop-types";
 import {
   Alert,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogContentText,
   DialogTitle,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 
 export default function ShareViewDialog({
   view,
@@ -22,7 +22,7 @@ export default function ShareViewDialog({
 }) {
   const shared = view?.visibility === "project";
   return (
-    <Dialog
+    <ClosableDialog
       open={Boolean(view)}
       onClose={pending ? undefined : onClose}
       maxWidth="xs"
@@ -68,7 +68,7 @@ export default function ShareViewDialog({
           {shared ? "Make personal" : dirty ? "Share saved version" : "Share"}
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 ShareViewDialog.propTypes = {

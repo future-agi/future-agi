@@ -3,12 +3,12 @@ import PropTypes from "prop-types";
 import {
   Alert,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogContentText,
   DialogTitle,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import {
   useDeleteSavedView,
   classifySavedViewError,
@@ -52,7 +52,7 @@ export default function DeleteViewDialog({
     );
   };
   return (
-    <Dialog
+    <ClosableDialog
       open={Boolean(view)}
       onClose={isPending ? undefined : onClose}
       maxWidth="xs"
@@ -90,7 +90,7 @@ export default function DeleteViewDialog({
           {isPending ? "Deleting…" : error ? "Retry" : "Delete"}
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 DeleteViewDialog.propTypes = {

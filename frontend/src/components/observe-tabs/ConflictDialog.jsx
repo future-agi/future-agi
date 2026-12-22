@@ -2,12 +2,12 @@ import React, { useState } from "react";
 import PropTypes from "prop-types";
 import {
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogContentText,
   DialogTitle,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 
 export default function ConflictDialog({
   open,
@@ -22,7 +22,7 @@ export default function ConflictDialog({
     onClose();
   };
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={close}
       maxWidth="xs"
@@ -67,7 +67,7 @@ export default function ConflictDialog({
             : "Reload latest (discards your changes)"}
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 ConflictDialog.propTypes = {

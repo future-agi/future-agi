@@ -191,15 +191,14 @@ const TabContextMenu = ({
         {item("Copy link", "solar:link-linear", copyLink)}
         {view.can_delete && <Divider />}
         {view.can_delete && (
-          <MenuItem
-            onClick={() => setDialog("delete")}
-            dense
-            sx={{ color: "error.main" }}
-          >
-            <ListItemIcon sx={{ color: "inherit" }}>
+          <MenuItem onClick={() => setDialog("delete")} dense>
+            <ListItemIcon sx={{ color: "error.main" }}>
               <Iconify icon="solar:trash-bin-trash-linear" width={16} />
             </ListItemIcon>
-            <ListItemText>Delete</ListItemText>
+            <ListItemText
+              primary="Delete"
+              primaryTypographyProps={{ color: "error.main" }}
+            />
             {!view.is_owner && (
               <Chip
                 label="Admin"
