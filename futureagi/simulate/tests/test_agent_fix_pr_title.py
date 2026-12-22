@@ -1,6 +1,8 @@
 """Unit tests for structured PR titles in agent fix pull requests."""
 
+from contextlib import nullcontext
 from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
@@ -10,7 +12,7 @@ from simulate.pydantic_schemas.agent_fix import (
     CandidateUpdate,
     EngineReport,
 )
-from simulate.services import agent_fix_github
+from simulate.services import agent_fix_engine, agent_fix_github
 
 
 def _candidate(*, verdict=None, report=None, causes=None):
@@ -80,3 +82,53 @@ def test_engine_report_and_candidate_update_accept_optional_pr_title() -> None:
     )
     assert update.pr_title == "fix retry guard"
     assert report.pr_title == "fix retry guard"
+
+
+@pytest.mark.unit
+def test_apply_report_keeps_verdict_none_when_unchecked_with_pr_title() -> None:
+    cid = uuid4()
+    fix_run_id = uuid4()
+    locked = SimpleNamespace(
+        id=fix_run_id,
+        stage="proposing",
+        step=None,
+        plan=None,
+        diagnosis=None,
+        heartbeat_at=None,
+        report=None,
+        engine_notes={},
+        save=MagicMock(),
+    )
+    candidate_qs = MagicMock()
+    candidate_qs.exclude.return_value = candidate_qs
+    candidate_qs.values.return_value = []
+
+    fake_candidate_model = MagicMock()
+    fake_candidate_model.no_workspace_objects.filter.return_value = candidate_qs
+
+    report = EngineReport(
+        stage="proposing",
+        candidates=[
+            CandidateUpdate(
+                candidate_id=cid,
+                outcome=CandidateOutcome.PENDING,
+                verdict=None,
+                pr_title="fix refund eligibility guard",
+            )
+        ],
+    )
+
+    with (
+        patch.object(
+            agent_fix_engine.transaction,
+            "atomic",
+            return_value=nullcontext(),
+        ),
+        patch.object(agent_fix_engine, "_locked_running", return_value=locked),
+        patch.object(agent_fix_engine, "AgentFixCandidate", fake_candidate_model),
+        patch.object(agent_fix_engine, "schedule_epoch_update"),
+    ):
+        agent_fix_engine.apply_report(SimpleNamespace(id=fix_run_id), report)
+
+    candidate_qs.update.assert_called_once()
+    assert candidate_qs.update.call_args.kwargs["verdict"] is None

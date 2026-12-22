@@ -1388,8 +1388,8 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
                 update.verdict.model_dump(mode="json") if update.verdict else None
             )
             clean_title = " ".join((update.pr_title or "").split())[:200]
-            if clean_title:
-                verdict_payload = {**(verdict_payload or {}), "pr_title": clean_title}
+            if clean_title and verdict_payload is not None:
+                verdict_payload = {**verdict_payload, "pr_title": clean_title}
             candidate_qs.update(
                 outcome=update.outcome,
                 verdict=verdict_payload,
