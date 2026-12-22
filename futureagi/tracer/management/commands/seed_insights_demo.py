@@ -18,8 +18,19 @@ row's place in the data, so a run is repeatable. A second run refuses to
 write over the first unless ``--reset`` is given. ``--reset`` deletes what an
 earlier run wrote (the Topics rows of the seeded projects, and the seed's own
 release markers, explanation, report and prompt) and writes it all again.
-Nothing else in the organization is touched, and the seeded project rows
-themselves are kept.
+
+A project whose every unit an earlier run wrote to ClickHouse is not written
+to again, as the span rollups would count both runs: ``--reset`` retires it
+as deleting it in the app does and writes a new copy with a new id
+(``replace_project``), printed with the old one. Links to the retired copy,
+and anything people saved in it (views, monitors, their own Ask runs), go with
+it. Its ClickHouse rows are never removed: they stay for good, and each reset
+adds another run's worth. That costs storage and, as the ClickHouse trace
+dictionary (``trace_dict``) loads every trace, about 1.3 KB of server memory a
+trace: at full scale some 1.6 million traces, so about 2 GB for each reset.
+Reset sparingly on a shared server, or use a smaller ``--scale``. Any other
+seeded project keeps its row and id, and nothing else in the organization is
+touched.
 
 Days follow the UTC calendar and end at ``--end`` (default: now). This week
 is the seven days up to ``--end`` and the week before is the seven days ahead
@@ -32,9 +43,8 @@ The data is synthetic. Once the Topics rows are committed, every unit the
 Topics rows count gets its ClickHouse rows (``_insights_demo_spans``): each
 support-agent session of both weeks and each coding-agent trace, so
 Observe, the hub filters, Split by, Ask, New report and Build dataset read
-the population Topics counts; an earlier run's rows are buried first, in
-ClickHouse itself, in statements sized for the server's memory. At about
-ten spans a session, the full scale writes some 3.5 million spans.
+the population Topics counts, in statements sized for the server's memory. At
+about ten spans a session, the full scale writes some 3.5 million spans.
 ``--span-units N`` writes only this week's newest N support-agent sessions
 of every topic instead, and a quarter as many coding-agent traces, with the
 units the root causes, the report and each topic's example cards cite;
@@ -44,10 +54,11 @@ and tokens. Completed Ask runs are then seeded over those sessions and
 traces: three on support-agent, one on coding-agent
 (``_insights_demo_ask``). voice-concierge gets no spans: its call list
 needs call logs and recordings a seed cannot make. ``--span-units 0``
-writes the Topics rows only, and takes out the ClickHouse rows of an
-earlier run. Rerun with ``--reset`` after a ClickHouse failure: every unit
-is written again with a later ``--end`` (or none, for now); with
-``--span-units`` only the spans that are not already there are.
+writes the Topics rows only, and tombstones the ClickHouse rows of an
+earlier ``--span-units`` run. Rerun with ``--reset`` after a ClickHouse
+failure: every unit is written again, to new copies of the projects; with
+``--span-units`` and the same ``--end`` only the spans that are not already
+there are.
 
 Every unit is also read in the two groupings the map adds: "How it feels"
 (a lens of the project, one topic per feeling) and the map-only "What the AI
@@ -429,6 +440,9 @@ NAME_TAKEN = (
     "A project named {name} already exists in this workspace. Rename it or "
     "choose another workspace."
 )
+# The seeded project's metadata key that says which copy it is: 1 for the
+# first one a reset made, and so on. The first copy has none.
+GENERATION_KEY = "seed_generation"
 
 
 # ── Specs ───────────────────────────────────────────────────────────────────
@@ -2320,8 +2334,13 @@ def map_vector(rng: random.Random, parts, spread: float) -> list[float]:
     return [round(value / norm, 4) for value in vector]
 
 
-def project_id(organization_id, workspace_id, key: str) -> uuid.UUID:
-    return seed_id(organization_id, workspace_id, "project", key)
+def project_id(
+    organization_id, workspace_id, key: str, generation: int = 0
+) -> uuid.UUID:
+    """A seeded project's fixed id: the first copy's, or that of the
+    ``generation``-th copy a reset made (``replace_project``)."""
+    parts = (organization_id, workspace_id, "project", key)
+    return seed_id(*parts, generation) if generation else seed_id(*parts)
 
 
 def marker_id(project_pk, name: str) -> uuid.UUID:
@@ -4402,12 +4421,35 @@ def resolve_scope(options) -> tuple:
     return organization, workspace, user
 
 
+def generation_of(project: Project) -> int:
+    """Which copy of its seeded project this is (``GENERATION_KEY``)."""
+    value = (project.metadata or {}).get(GENERATION_KEY)
+    return value if type(value) is int else 0
+
+
+def newest_copy(spec: ProjectSpec, organization, workspace) -> Project | None:
+    """The newest copy of a seeded project, retired or not; None before the
+    first run. A copy carries the seed's mark and the id its generation
+    gives, so a project the seed did not create is never one. Its generation
+    is read from the copy, so an earlier one missing changes nothing."""
+    marked = Project._base_manager.filter(
+        organization=organization, metadata__seeded_by=SEED_MARK
+    )
+    copies = [
+        project
+        for project in marked
+        if project.pk
+        == project_id(organization.id, workspace.id, spec.key, generation_of(project))
+    ]
+    return max(copies, key=generation_of, default=None)
+
+
 def ensure_project(spec: ProjectSpec, organization, workspace, user) -> Project:
-    """The seeded project, created on the first run with a fixed id. A
-    project of the same name that the seed did not create is never
-    adopted."""
-    pk = project_id(organization.id, workspace.id, spec.key)
-    found = Project._base_manager.filter(pk=pk).first()
+    """The seeded project's newest copy, or the first one, created with a
+    fixed id. A project of the same name that the seed did not create is
+    never adopted."""
+    found = newest_copy(spec, organization, workspace)
+    pk = found.pk if found else project_id(organization.id, workspace.id, spec.key)
     clash = (
         Project._base_manager.filter(
             organization=organization,
@@ -4422,12 +4464,23 @@ def ensure_project(spec: ProjectSpec, organization, workspace, user) -> Project:
     if clash:
         raise CommandError(NAME_TAKEN.format(name=spec.name))
     if found is not None:
-        if (found.metadata or {}).get("seeded_by") != SEED_MARK:
-            raise CommandError(NAME_TAKEN.format(name=spec.name))
         if found.deleted:
             Project._base_manager.filter(pk=pk).update(deleted=False, deleted_at=None)
             found.deleted = False
         return found
+    return _create_project(spec, organization, workspace, user, 0)
+
+
+def _create_project(
+    spec: ProjectSpec, organization, workspace, user, generation: int
+) -> Project:
+    pk = project_id(organization.id, workspace.id, spec.key, generation)
+    if Project._base_manager.filter(pk=pk).exists():
+        # The id is taken by a project that lost the seed's mark.
+        raise CommandError(NAME_TAKEN.format(name=spec.name))
+    metadata: dict = {"seeded_by": SEED_MARK}
+    if generation:
+        metadata[GENERATION_KEY] = generation
     project = Project(
         id=pk,
         name=spec.name,
@@ -4436,11 +4489,25 @@ def ensure_project(spec: ProjectSpec, organization, workspace, user) -> Project:
         model_type=AIModel.ModelTypes.GENERATIVE_LLM,
         trace_type="observe",
         source=spec.source,
-        metadata={"seeded_by": SEED_MARK},
+        metadata=metadata,
         user=user,
     )
     project.save()
     return project
+
+
+def replace_project(spec: ProjectSpec, project: Project, workspace, user) -> Project:
+    """Retires a seeded project as the app's own project delete does (a soft
+    delete, so its name is free and no view lists it) and creates its next
+    copy. The retired copy's ClickHouse rows stay where they are."""
+    from tracer.services.project_deletion import soft_delete_projects
+
+    soft_delete_projects(
+        Project.no_workspace_objects.filter(pk=project.pk), project.trace_type
+    )
+    return _create_project(
+        spec, project.organization, workspace, user, generation_of(project) + 1
+    )
 
 
 def seeded_ask_ids(projects: list[Project], part: str) -> list[uuid.UUID]:
@@ -4551,8 +4618,8 @@ def _delete_project_rows(model, project_pk, batch: int) -> int:
 def reset(projects: list[Project], batch: int) -> int:
     """Deletes what an earlier run wrote: every Topics row of the seeded
     projects and the seed's own markers, explanation, report, prompt and Ask
-    runs. Returns how many rows went. The ClickHouse rows are replaced after
-    the commit (``_insights_demo_spans``)."""
+    runs. Returns how many rows went. No ClickHouse row is removed here or
+    later: see ``replace_project`` and ``_insights_demo_spans``."""
     removed = 0
     # An Ask run's answers name their task by id only (no foreign key in the
     # database), so they go by that id first. Their Error Feed memberships are
@@ -4727,7 +4794,10 @@ class Command(BaseCommand):
     help = (
         "Seed a live Topics demo (support-agent, coding-agent and "
         "voice-concierge) into one organization and workspace. Writes "
-        "customer-visible data: run it only where that is approved."
+        "customer-visible data: run it only where that is approved. The "
+        "ClickHouse rows of earlier runs are never removed: each --reset of a "
+        "full run leaves them there under a retired project, where they keep "
+        "costing storage and trace_dict memory."
     )
 
     def add_arguments(self, parser):
@@ -4746,7 +4816,15 @@ class Command(BaseCommand):
         parser.add_argument(
             "--reset",
             action="store_true",
-            help="Delete what an earlier run wrote, then seed again.",
+            help=(
+                "Replace what an earlier run wrote. Its Topics rows are deleted "
+                "and written again. A project whose every unit was written to "
+                "ClickHouse is retired (soft-deleted, with anything saved in it) "
+                "and seeded again under a new id, so links to it change. Its "
+                "ClickHouse rows stay for good and keep costing storage and "
+                "trace_dict memory: about 1.3 KB a trace, so some 2 GB for each "
+                "reset at full scale."
+            ),
         )
         parser.add_argument(
             "--end",
@@ -4832,6 +4910,7 @@ class Command(BaseCommand):
             raise CommandError(f"--end: {exc}") from exc
 
         writers: list = []
+        replaced: list[tuple[Project, Project]] = []
         with transaction.atomic():
             projects = [
                 ensure_project(spec, organization, workspace, user) for spec in PROJECTS
@@ -4841,6 +4920,10 @@ class Command(BaseCommand):
                 removed = reset(projects, batch)
             elif already_seeded(projects):
                 raise CommandError(ALREADY_SEEDED)
+            for i, (spec, project) in enumerate(zip(PROJECTS, projects, strict=True)):
+                if demo_spans.spent(project, every):
+                    projects[i] = replace_project(spec, project, workspace, user)
+                    replaced.append((project, projects[i]))
             seeds = []
             for spec, project in zip(PROJECTS, projects, strict=True):
                 seed = ProjectSeed(
@@ -4874,6 +4957,12 @@ class Command(BaseCommand):
 
         if removed is not None:
             self.stdout.write(f"Removed {removed:,} rows of an earlier run.")
+        for old, new in replaced:
+            self.stdout.write(
+                f"{new.name}: seeded again as project {new.id}. The copy before "
+                f"it, {old.id}, is retired; its ClickHouse rows stay and keep "
+                "costing storage and trace_dict memory."
+            )
         for seed in seeds:
             counts = seed.counts
             assigned = sum(counts[f"assignments_{lens}"] for lens in MAP_LENSES)
@@ -4900,9 +4989,9 @@ class Command(BaseCommand):
             f"{compared.sample_size:,} units, {findings} findings."
         )
         # The Topics rows are committed. ClickHouse comes after, so a refusal
-        # there leaves them in place, and a rerun with --reset writes only the
-        # spans that are missing. A project that gets no spans this run still
-        # has an earlier run's rows taken out, so none outlives its facts.
+        # there leaves them in place. A project kept from an earlier
+        # --span-units run gets only the spans that are missing, and one that
+        # gets no spans this run has that run's rows tombstoned.
         plans = demo_spans.plans(seeds, prompt)
         if not plans:
             self.stdout.write("ClickHouse: nothing written (--span-units 0).")

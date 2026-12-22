@@ -1197,48 +1197,6 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "that it no longer seeds, to write them again deleted"
             ),
         ),
-        "_bury_sql": filed(
-            NOT_A_USER_READ,
-            why=(
-                "the Insights demo seed: the INSERT ... SELECT template that writes "
-                "the live rows of a project it created again deleted, in ClickHouse"
-            ),
-        ),
-        "_bury_windows": filed(
-            NOT_A_USER_READ,
-            why=(
-                "the Insights demo seed: counts the live rows of a project it "
-                "created per ten minutes, to bury them in small windows"
-            ),
-        ),
-        "bury_project": filed(
-            NOT_A_USER_READ,
-            why=(
-                "the Insights demo seed: counts the live spans of a project it "
-                "created, then buries or removes its spans, sessions and end users"
-            ),
-        ),
-        "purge_project": filed(
-            NOT_A_USER_READ,
-            why=(
-                "the Insights demo seed: counts the live spans of a project it "
-                "created, then removes its spans, sessions and end users outright"
-            ),
-        ),
-        "PURGE_ROWS": filed(
-            NOT_A_USER_READ,
-            why=(
-                "the Insights demo seed: the template that removes the sessions or "
-                "end users of a project it created, before it writes them again"
-            ),
-        ),
-        "PURGE_ROLLUP": filed(
-            NOT_A_USER_READ,
-            why=(
-                "the Insights demo seed: the template that removes a project's rows "
-                "from a span rollup when it writes a project it created again"
-            ),
-        ),
     },
     "tracer.management.commands._insights_demo_scenarios": {
         "_cdc_caught_up": filed(
@@ -4691,7 +4649,7 @@ CREATORS = {
         "a seeding command; the names come from VAPI_PROJECT_NAMES, a literal list "
         "of '[Seed] ' names",
     ),
-    "tracer/management/commands/seed_insights_demo.py:ensure_project": (
+    "tracer/management/commands/seed_insights_demo.py:_create_project": (
         OPERATOR_TOOLING,
         "a seeding command; the names come from PROJECTS, a literal list "
         "('support-agent', 'coding-agent', 'voice-concierge'). voice-concierge's "

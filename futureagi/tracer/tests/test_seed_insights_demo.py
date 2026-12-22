@@ -912,27 +912,94 @@ def _update_safety():
     return module
 
 
-# The one seed module that holds statements of its own: the ClickHouse
-# removals of a reseed (the project's traces and rollup rows, and on a roomy
-# server its spans, sessions and end users), each scoped to the project.
-CLICKHOUSE_REMOVER = "_insights_demo_spans.py"
-
-
-def test_only_the_clickhouse_removals_hold_mutation_statements():
+def test_no_seed_module_holds_a_schema_or_removal_statement():
     """The gate's own scan, docstrings included, finds no statement in any
-    seed module but the ClickHouse removals: the Postgres Topics rows go
-    through the ORM. Those removals are exactly the four project-scoped
-    templates, so any statement added to the seed shows here first."""
+    seed module: the Postgres Topics rows go through the ORM, and ClickHouse
+    rows are only ever inserted."""
     gate = _update_safety()
-    sources = {path.name: path for path in SEED_SOURCES}
-    assert {"seed_insights_demo.py", CLICKHOUSE_REMOVER} <= set(sources)
-    for name, path in sources.items():
-        if name == CLICKHOUSE_REMOVER:
-            continue
-        assert gate.schema_statements(path.read_bytes()) == [], name
-    statements = gate.schema_statements(sources[CLICKHOUSE_REMOVER].read_bytes())
-    found = sorted(row["keyword"] for row in statements)
-    assert found == ["ALTER TABLE", "DELETE FROM", "DELETE FROM", "DELETE FROM"]
+    names = {path.name for path in SEED_SOURCES}
+    assert {"seed_insights_demo.py", "_insights_demo_spans.py"} <= names
+    for path in SEED_SOURCES:
+        assert gate.schema_statements(path.read_bytes()) == [], path.name
+        # Nor the words of one, however its text would be put together.
+        words = path.read_text(encoding="utf-8")
+        assert not re.search(r"\b(DELETE|TRUNCATE|DROP|ALTER)\b", words), path.name
+
+
+def _copies(organization, workspace, spec) -> dict[int, Project]:
+    """Every copy of a seeded project, retired or not, by generation."""
+    found = {}
+    for generation in range(5):
+        pk = seed.project_id(organization.id, workspace.id, spec.key, generation)
+        project = Project._base_manager.filter(pk=pk).first()
+        if project is not None:
+            found[generation] = project
+    return found
+
+
+def _replace(organization, workspace, spec) -> Project:
+    project = seed.ensure_project(spec, organization, workspace, None)
+    return seed.replace_project(spec, project, workspace, None)
+
+
+def test_the_first_copy_keeps_the_id_it_always_had(organization, workspace):
+    project = seed.ensure_project(seed.SUPPORT, organization, workspace, None)
+    assert project.pk == seed.seed_id(
+        organization.id, workspace.id, "project", "support"
+    )
+    assert project.metadata == {"seeded_by": seed.SEED_MARK}
+
+
+def test_a_replaced_project_is_soft_deleted_and_its_next_copy_takes_over(
+    auth_client, organization, workspace
+):
+    spec = seed.SUPPORT
+    second = _replace(organization, workspace, spec)
+    third = _replace(organization, workspace, spec)
+    copies = _copies(organization, workspace, spec)
+    assert sorted(copies) == [0, 1, 2]
+    assert [copies[g].deleted for g in (0, 1, 2)] == [True, True, False]
+    assert copies[0].deleted_at and copies[1].deleted_at
+    assert (second.pk, third.pk) == (copies[1].pk, copies[2].pk)
+    assert {copy.name for copy in copies.values()} == {spec.name}
+    assert third.metadata == {"seeded_by": seed.SEED_MARK, "seed_generation": 2}
+    # The next run finds the newest copy, as do the app's lists.
+    found = seed.ensure_project(spec, organization, workspace, None)
+    assert found.pk == third.pk
+    listed = auth_client.get("/tracer/project/list_projects/")
+    assert listed.status_code == 200, listed.content
+    body = listed.content.decode()
+    assert str(third.pk) in body
+    assert str(copies[0].pk) not in body and str(second.pk) not in body
+    assert auth_client.get(f"/tracer/project/{second.pk}/").status_code != 200
+
+
+def test_an_earlier_copy_missing_does_not_bring_its_id_back(organization, workspace):
+    """The generation is read from the copy itself, so an id whose
+    ClickHouse rows may still be there is not handed out again."""
+    second = _replace(organization, workspace, seed.SUPPORT)
+    first = seed.project_id(organization.id, workspace.id, "support")
+    Project._base_manager.filter(pk=first).delete()
+    found = seed.ensure_project(seed.SUPPORT, organization, workspace, None)
+    assert found.pk == second.pk
+    third = _replace(organization, workspace, seed.SUPPORT)
+    assert seed.generation_of(third) == 2
+
+
+def test_a_copy_without_the_seeds_mark_is_never_taken_over(organization, workspace):
+    first = seed.ensure_project(seed.SUPPORT, organization, workspace, None)
+    Project._base_manager.filter(pk=first.pk).update(metadata={}, name="Mine now")
+    with pytest.raises(CommandError, match="already exists"):
+        seed.ensure_project(seed.SUPPORT, organization, workspace, None)
+    kept = Project._base_manager.get(pk=first.pk)
+    assert (kept.name, kept.metadata, kept.deleted) == ("Mine now", {}, False)
+
+
+def test_the_help_says_earlier_clickhouse_rows_stay():
+    parser = seed.Command().create_parser("manage.py", "seed_insights_demo")
+    text = " ".join(parser.format_help().split())
+    assert "ClickHouse rows of earlier runs are never removed" in text
+    assert "trace_dict memory" in text
 
 
 def test_a_project_of_the_same_name_is_never_taken_over(organization, workspace):

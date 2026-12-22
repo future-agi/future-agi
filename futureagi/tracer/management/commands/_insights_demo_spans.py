@@ -10,11 +10,20 @@ writes none either, so nothing reaches ClickHouse twice through CDC.
 With ``--every-unit`` (``Every``), every unit the Topics rows count gets its
 rows instead, both weeks, so every view reads the population Topics counts.
 The units are kept while the Topics rows are made and written after the
-commit, the project's earlier rows buried first in ClickHouse itself, in
-small statements (its earlier traces removed: ``PURGE_TRACES``): a span
-costs ClickHouse about 50 KB while it goes in, and each trace about 1.3 KB
-of the trace dictionary it then holds in memory, twice that while the
-dictionary reloads, so pick ``--scale`` for the ClickHouse at hand.
+commit, in small statements: a span costs ClickHouse about 50 KB while it
+goes in, and each trace about 1.3 KB of the trace dictionary it then holds
+in memory, twice that while the dictionary reloads, so pick ``--scale`` for
+the ClickHouse at hand.
+
+Such a run is written once to a project id. The span rollups
+(``spans_hourly_rollup``, ``spans_per_session``, ``trace_count_rollup``) add
+up every live span written and never subtract a tombstone, so the same id
+written again would count twice there. A ``--reset`` therefore retires the
+project and writes a new copy of it under a new id (``spent``,
+``seed_insights_demo.replace_project``). The retired copy's rows are not
+removed: they stay in ClickHouse, where they keep costing storage and, as the
+trace dictionary loads every trace, that memory for good. Each reset adds
+another run's worth.
 
 Which units otherwise: for each want topic, this week's newest, as many as
 its share of ``--span-units`` (at least ``FLOOR``, or the topic's whole week
@@ -40,17 +49,18 @@ Publication runs after the Topics rows are committed, through the adapter the
 app's own demo publisher uses (``accounts.user_onboard``). Each seeded project
 records the ``--end`` of every run whose rows may still be live (``RUNS_KEY``
 in its metadata, which a reset keeps): this run's goes in with the commit,
-and once publication succeeds only the run now live is left. Publication
-first reads what is live for the project around every recorded run. A trace
-with live spans that the new rows do not have is tombstoned with the app's
-insert-only helper (``collector_tombstones.tombstone_spans``) and written
-again; trace, session and end-user rows no longer seeded are written again
-deleted; and only rows not already live are inserted. A project that gets no
-spans this run, but has a recorded run, is published empty, so its earlier
-rows go. A rerun with the same ``--end`` therefore writes nothing twice (the
-per-session rollups add every insert up), and another ``--end``, or
-``--span-units 0``, replaces every run before. With no recorded run and no
-spans to write, no client is opened.
+and once publication succeeds only the run now live is left. With
+``--span-units``, publication first reads what is live for the project around
+every recorded run. A trace with live spans that the new rows do not have is
+tombstoned with the app's insert-only helper
+(``collector_tombstones.tombstone_spans``) and written again; trace, session
+and end-user rows no longer seeded are written again deleted; and only rows
+not already live are inserted. A project that gets no spans this run, but has
+a recorded run, is published empty, so its earlier rows go. A rerun with the
+same ``--end`` therefore writes nothing twice (the per-session rollups add
+every insert up), and another ``--end``, or ``--span-units 0``, replaces every
+run before; the rollups named above still count the spans it tombstoned. With
+no recorded run and no spans to write, no client is opened.
 """
 
 from __future__ import annotations
@@ -97,6 +107,10 @@ LOOK_BACK = timedelta(days=15)
 # The seeded project's metadata key that holds, as ISO times, the --end of
 # every run whose ClickHouse rows may still be live.
 RUNS_KEY = "seed_span_runs"
+# The seeded project's metadata flag that a run's spans were written, or may
+# have been. It stays when ``RUNS_KEY`` is cleared, as the span rollups still
+# count them.
+WRITTEN_KEY = "seed_span_written"
 # A fact's cost has five decimals; it is split over its LLM spans in these.
 COST_UNITS = 100_000
 TIMED_OUT = "timed out after 10 s"
@@ -496,6 +510,7 @@ def record_runs(
     kept = sorted({_aware(end) for end in ends})
     if kept:
         metadata[RUNS_KEY] = [end.isoformat() for end in kept]
+        metadata[WRITTEN_KEY] = True
     else:
         metadata.pop(RUNS_KEY, None)
     if every and kept:
@@ -506,23 +521,30 @@ def record_runs(
     project.metadata = metadata
 
 
+def spent(project: Project, every: bool) -> bool:
+    """Whether a run may not write to this project's id again, so the seed
+    retires it and writes a new copy: its rows are a whole run's
+    (``EVERY_KEY``), or this run writes every unit (``every``) and any run
+    wrote spans before. A project no run wrote spans to keeps its id."""
+    metadata = project.metadata or {}
+    if metadata.get(EVERY_KEY):
+        return True
+    return every and bool(metadata.get(WRITTEN_KEY) or live_runs(project))
+
+
 def note_run(seeds: list[seed.ProjectSeed]) -> None:
     """Adds this run's ``--end`` to each project that gets spans. Called in
     the Topics rows' transaction, before ClickHouse is written, so rows a
-    refusal leaves behind are found by the next run. A project whose every
-    unit is written (``Every``) is marked so, and so is one whose live rows
-    are an earlier such run's, so the next write buries them all first."""
+    refusal leaves behind are known to the next run. A project whose every
+    unit is written (``Every``) is marked so."""
     for project_seed in seeds:
         picker = project_seed.picker
         if isinstance(picker, Picker | Every):
             project = project_seed.project
-            every = isinstance(picker, Every) or bool(
-                (project.metadata or {}).get(EVERY_KEY)
-            )
             record_runs(
                 project,
                 [*live_runs(project), project_seed.timeline.end],
-                every=every,
+                every=isinstance(picker, Every),
             )
 
 
@@ -955,33 +977,18 @@ def _coding(plan: Plan, unit: SpanUnit, end: datetime) -> None:
 # made; their rows are built and written after the commit, this many spans
 # built at a time.
 EVERY_BATCH = 50_000
-# The seeded project's metadata flag that its live rows are a whole run's:
-# the next run buries them in ClickHouse itself (``bury_project``), whatever
-# it writes.
+# The seeded project's metadata flag that its rows are a whole run's: the
+# next reset retires the project and writes a new copy (``spent``).
 EVERY_KEY = "seed_span_every"
-EVERY_SAME_END = (
-    "This --end's ClickHouse rows are live already. Every unit's rows are "
-    "written once a --end: run again with --reset and a later --end (or "
-    "none, for now)."
-)
 EVERY_REFUSED = (
     "Topics rows are saved; ClickHouse refused the spans ({reason}). Run "
-    "again with --reset and a later --end (or none)."
+    "again with --reset: it writes new copies of these projects, and what "
+    "this run wrote stays in ClickHouse."
 )
 # The seed's own statements are capped, so on a stack whose ClickHouse is
 # small (the live one has 3 GiB) a statement of the seed's fails before the
 # server has to stop someone else's read.
 SEED_MEMORY = 600_000_000
-BURY_SETTINGS = {
-    "insert_allow_materialized_columns": 1,
-    "async_insert": 0,
-    "max_threads": 1,
-    "max_insert_threads": 1,
-    "max_block_size": 4096,
-    "min_insert_block_size_rows": 4096,
-    "min_insert_block_size_bytes": 0,
-    "max_memory_usage": SEED_MEMORY,
-}
 EVERY_INSERT_SETTINGS = {
     **SPAN_INSERT_SETTINGS,
     "max_threads": 1,
@@ -995,65 +1002,29 @@ EVERY_INSERT = 1_000
 EVERY_PAUSE = 0.25
 
 
-# Each table's time column. A burial statement takes the rows of whole
-# ten-minute buckets of it, at most about BURY_ROWS rows: a row written to
-# spans costs ClickHouse about 50 KB while it goes in (its materialized
-# views and projections), and the live stack gives ClickHouse 3 GiB.
-BURY_SLICES = {
-    "spans": "start_time",
-    "trace_sessions": "first_seen",
-    "end_users": "first_seen",
-}
-BURY_ROWS = 1_000
-BURY_BUCKET = timedelta(minutes=10)
-# Traces are removed, not buried: the trace dictionary (trace_dict) loads
-# every row of traces, deleted or not, so buried traces of earlier runs
-# would stay in ClickHouse's memory for good (about 1.3 KB a trace; a run of
-# every unit writes hundreds of thousands). One lightweight DELETE scoped to
-# the project; traces is a small table with no projections.
-PURGE_TRACES = "DELETE FROM traces WHERE project_id = {project:UUID}"
-PURGE_SETTINGS = {"max_threads": 1, "max_memory_usage": SEED_MEMORY}
-# The rollups the spans feed through their materialized views (each hour's
-# spans, each session's, each hour's traces) count every live span written
-# and never a tombstone, so a buried run's spans would stay counted there
-# for good: after a reseed, Observe and Ask counted three runs' traces. The
-# project's rows of each go after its burial (small tables, no
-# projections), and this run's spans count anew as they are written.
-ROLLUPS = ("spans_hourly_rollup", "spans_per_session", "trace_count_rollup")
-PURGE_ROLLUP = "DELETE FROM {table} WHERE project_id = {{project:UUID}}"
-
-
 @dataclass(frozen=True)
 class Budget:
     """How hard the seed's own statements may press the ClickHouse at hand
-    (``budget_for``): rows in one insert, rows one burial statement takes,
-    the memory one statement may use, and the seconds between span
-    inserts."""
+    (``budget_for``): rows in one insert, the memory one statement may use,
+    and the seconds between span inserts."""
 
     insert: int
-    bury: int
     memory: int
     pause: float
     # Processes building and writing the units' rows at once (1: this one).
     workers: int = 1
-    # Whether an earlier run's rows are removed outright rather than buried
-    # (``purge_project``).
-    purge: bool = False
 
 
 # A small ClickHouse (the e2e stack gives it 3 GiB): small statements, with a
 # breath between inserts for the merges, from this process alone.
-SMALL_BUDGET = Budget(
-    insert=EVERY_INSERT, bury=BURY_ROWS, memory=SEED_MEMORY, pause=EVERY_PAUSE
-)
+SMALL_BUDGET = Budget(insert=EVERY_INSERT, memory=SEED_MEMORY, pause=EVERY_PAUSE)
 # A ClickHouse allowed at least ROOMY_MEMORY (the live stack's 30 GiB) takes
-# inserts of ROOMY_INSERT spans, about 1 GB on the way in, and burials of
-# ROOMY_BURY rows, which stream in small blocks, with no pause. One statement
-# still uses at most a STATEMENT_SHARE of the server's memory, and never more
-# than STATEMENT_MEMORY, so the reads it serves meanwhile keep theirs.
+# inserts of ROOMY_INSERT spans, about 1 GB on the way in, with no pause. One
+# statement still uses at most a STATEMENT_SHARE of the server's memory, and
+# never more than STATEMENT_MEMORY, so the reads it serves meanwhile keep
+# theirs.
 ROOMY_MEMORY = 8 * 2**30
 ROOMY_INSERT = 20_000
-ROOMY_BURY = 200_000
 STATEMENT_SHARE = 8
 STATEMENT_MEMORY = 4 * 2**30
 # Building a span costs this process more than ClickHouse takes to write
@@ -1080,183 +1051,21 @@ def budget_for(client) -> Budget:
     workers = max(1, min(ROOMY_WORKERS, os.cpu_count() or 1))
     return Budget(
         insert=ROOMY_INSERT,
-        bury=ROOMY_BURY,
         memory=memory,
         pause=0.0,
         workers=workers,
-        purge=True,
     )
-
-
-# A buried span keeps its tombstone in the table for good (no cleanup merge
-# drops it), so each reseed added a run's worth (3.4 million at full size)
-# for every read of the project to scan; after two reseeds the explainer's
-# behaviour read hit its 1 GiB budget. A read without FINAL also counted a
-# buried span until its part merged. On a roomy server an earlier run's rows
-# are removed outright instead: its spans (and any tombstones of runs
-# before) by one mutation scoped to the project, waited for on a client
-# that allows it PURGE_WAIT seconds (spans has projections, so a lightweight
-# delete is refused); its sessions and end users by lightweight deletes.
-PURGE_SPANS = "ALTER TABLE spans DELETE WHERE project_id = '{project}'"
-PURGE_ROWS = "DELETE FROM {table} WHERE project_id = {{project:UUID}}"
-PURGE_TABLES = ("trace_sessions", "end_users")
-PURGE_WAIT = 1800
-
-
-def purge_project(client, project_id: str, budget: Budget) -> int:
-    """Removes the project's spans, sessions and end users outright (see
-    ``PURGE_SPANS``). Returns the live spans it removed."""
-    project_id = str(uuid.UUID(project_id))
-    found = client.query(
-        "SELECT count() FROM spans "
-        "WHERE project_id = {project:UUID} AND is_deleted = 0",
-        parameters={"project": project_id},
-    ).result_rows
-    with _client(timeout=PURGE_WAIT) as slow:
-        slow.command(
-            PURGE_SPANS.format(project=project_id),
-            settings={"mutations_sync": 1},
-        )
-    purge = {**PURGE_SETTINGS, "max_memory_usage": budget.memory}
-    for table in PURGE_TABLES:
-        client.command(
-            PURGE_ROWS.format(table=table),
-            parameters={"project": project_id},
-            settings=purge,
-        )
-    return int(found[0][0]) if found else 0
-
-
-def _bury_sql(table: str, columns: tuple[str, ...]) -> str:
-    """One INSERT ... SELECT that writes the not-deleted rows of a project
-    in ``table`` begun in one slice of time again with ``is_deleted = 1``
-    and the burial's own newer version. It reads without FINAL, streaming in
-    small blocks: a key with an older row not yet merged away gets the same
-    tombstone twice, which the table keeps once. ``table`` and ``columns``
-    come only from this module and the writers' own lists."""
-    version = "_version" if "_version" in columns else "version"
-    since = BURY_SLICES[table]
-    picks = []
-    for column in columns:
-        if column == "is_deleted":
-            picks.append("toUInt8(1)")
-        elif column == "updated_at":
-            picks.append("now64(6, 'UTC')")
-        elif column == version == "_version":
-            picks.append("{now:UInt64}")
-        elif column == version:
-            picks.append("fromUnixTimestamp64Micro({now_us:Int64}, 'UTC')")
-        else:
-            picks.append(column)
-    return (
-        f"INSERT INTO {table} ({', '.join(columns)}) "
-        f"SELECT {', '.join(picks)} FROM {table} "
-        "WHERE project_id = {project:UUID} AND is_deleted = 0 "
-        f"AND {since} >= fromUnixTimestamp64Micro({{lo:Int64}}, 'UTC') "
-        f"AND {since} < fromUnixTimestamp64Micro({{hi:Int64}}, 'UTC')"
-    )
-
-
-def _bury_windows(
-    client, table: str, project_id: str, most: int = BURY_ROWS
-) -> list[tuple]:
-    """``[(start, end)]``: the project's not-deleted rows of ``table`` in
-    windows of whole ten-minute buckets of about ``most`` rows each, from
-    one count a bucket (no FINAL). A bucket larger than that is a window of
-    its own."""
-    since = BURY_SLICES[table]
-    buckets = client.query(
-        f"SELECT toUnixTimestamp(toStartOfTenMinutes({since})) AS bucket, count() "
-        f"FROM {table} WHERE project_id = {{project:UUID}} AND is_deleted = 0 "
-        "GROUP BY bucket ORDER BY bucket",
-        parameters={"project": project_id},
-    ).result_rows
-    windows: list[tuple] = []
-    low = high = None
-    rows = 0
-    for bucket, count in buckets:
-        start = datetime.fromtimestamp(int(bucket), UTC)
-        if low is not None and rows + int(count) > most:
-            windows.append((low, high))
-            low, rows = None, 0
-        if low is None:
-            low = start
-        high = start + BURY_BUCKET
-        rows += int(count)
-    if low is not None:
-        windows.append((low, high))
-    return windows
-
-
-def bury_project(client, project_id: str, budget: Budget = SMALL_BUDGET) -> int:
-    """Takes an earlier run's rows of the seeded project out of ClickHouse:
-    on a roomy server removed outright (``purge_project``); otherwise every
-    live span, session and end user is written again deleted, in ClickHouse
-    itself, an INSERT ... SELECT for each window of about ``budget.bury``
-    rows a table holds (``_bury_windows``), scoped to the project, so each
-    statement stays within the budget. Then removes the project's traces
-    (``PURGE_TRACES``) and its rows of the spans' rollups (``ROLLUPS``).
-    Returns the live spans taken out."""
-    from tracer.services.clickhouse.v2.adapter import CH_INSERT_COLUMNS
-    from tracer.services.clickhouse.v2.curated_writer import (
-        _END_USER_COLUMNS,
-        _TRACE_SESSION_COLUMNS,
-    )
-
-    if budget.purge:
-        found = [(purge_project(client, project_id, budget),)]
-        tables: tuple = ()
-    else:
-        found = client.query(
-            "SELECT count() FROM spans "
-            "WHERE project_id = {project:UUID} AND is_deleted = 0",
-            parameters={"project": project_id},
-        ).result_rows
-        tables = (
-            ("spans", (*CH_INSERT_COLUMNS, "trace_name", "_version")),
-            ("trace_sessions", _TRACE_SESSION_COLUMNS),
-            ("end_users", _END_USER_COLUMNS),
-        )
-    now = time.time_ns()
-    settings = {**BURY_SETTINGS, "max_memory_usage": budget.memory}
-    for table, columns in tables:
-        sql = _bury_sql(table, columns)
-        for low, high in _bury_windows(client, table, project_id, budget.bury):
-            client.command(
-                sql,
-                parameters={
-                    "project": project_id,
-                    "now": now,
-                    "now_us": now // 1000,
-                    "lo": _micros(low),
-                    "hi": _micros(high),
-                },
-                settings=settings,
-            )
-    purge = {**PURGE_SETTINGS, "max_memory_usage": budget.memory}
-    client.command(PURGE_TRACES, parameters={"project": project_id}, settings=purge)
-    for table in ROLLUPS:
-        try:
-            client.command(
-                PURGE_ROLLUP.format(table=table),
-                parameters={"project": project_id},
-                settings=purge,
-            )
-        except Exception as exc:
-            # A stack without the rollup has nothing to take out.
-            if "UNKNOWN_TABLE" not in str(exc) and "Unknown table" not in str(exc):
-                raise
-    return int(found[0][0]) if found else 0
 
 
 class Every:
     """Keeps every unit of a spanned project, both weeks, as the seed makes
     it, and after the Topics rows are committed writes them to ClickHouse
-    (``write``): the project's live rows of earlier runs buried first, then
-    support-agent a session a unit and a trace a turn, coding-agent a trace
-    a unit, each built as the newest units are (``build``), ``EVERY_BATCH``
-    spans at a time. This week's units are also on ``plan.units``, as the
-    Ask runs and the eval results read them. Offers draw nothing at random.
+    (``write``): support-agent a session a unit and a trace a turn,
+    coding-agent a trace a unit, each built as the newest units are
+    (``build``), ``EVERY_BATCH`` spans at a time. The project is one no run
+    has written spans to (``spent``), so nothing is read or replaced first.
+    This week's units are also on ``plan.units``, as the Ask runs and the eval
+    results read them. Offers draw nothing at random.
     """
 
     every_day = True
@@ -1275,14 +1084,7 @@ class Every:
         self.last: datetime | None = None
         self.types: dict | None = None
         self.version = 0
-        self.buried = 0
         self.budget = SMALL_BUDGET
-
-    def start(self) -> None:
-        """Refuses a --end whose rows are live already, as writing them again
-        would count them twice in the per-session rollups."""
-        if self.timeline.end in live_runs(self.project):
-            raise CommandError(EVERY_SAME_END)
 
     def offer(self, entry: dict) -> None:
         self.entries.append(entry)
@@ -1293,13 +1095,11 @@ class Every:
             self.plan.earlier.append(unit)
 
     def write(self, client) -> Published:
-        """Takes out what earlier runs left live, writes every kept unit's
-        rows and every end user, records this run as the project's one live
-        run, and says what went in. Raises what ClickHouse raises."""
+        """Writes every kept unit's rows and every end user, and says what
+        went in. Raises what ClickHouse raises."""
         self.client = client
         # Statements sized for the server at hand (``budget_for``).
         self.budget = budget_for(client)
-        self.buried = bury_project(client, str(self.project.id), self.budget)
         self.version = time.time_ns()
         self.types = _span_types(client)
         end = self.timeline.end
@@ -1313,7 +1113,6 @@ class Every:
                     self.flush()
             self.flush()
         self._end_users()
-        record_runs(self.project, [end], every=True)
         until = self.last + timedelta(microseconds=1) if self.last else None
         return Published(
             name=self.spec.name,
@@ -1322,7 +1121,7 @@ class Every:
             traces=self.counts["traces"],
             sessions=self.counts["sessions"],
             end_users=self.counts["end_users"],
-            tombstoned=self.buried,
+            tombstoned=0,
             since=self.first,
             until=until,
         )
@@ -1482,20 +1281,18 @@ def _write_units(args) -> dict:
 
 
 def every_for(project_seed: seed.ProjectSeed, prompt: dict) -> Every | None:
-    """The keeper of every unit of a project that gets spans (a --end whose
-    rows are live refused); None for a project that gets none."""
+    """The keeper of every unit of a project that gets spans; None for a
+    project that gets none."""
     if project_seed.spec.key not in SPANNED:
         return None
-    writer = Every(project_seed, prompt)
-    writer.start()
-    return writer
+    return Every(project_seed, prompt)
 
 
 def write_every(writers: list[Every], timeline: seed.Timeline) -> list[Published]:
     """Writes each project's kept units to ClickHouse, after the Topics rows
     are committed (``Every.write``). Any failure raises a CommandError that
     says the Topics rows are saved and how to finish; the projects record
-    this run, so the next run buries whatever this one left."""
+    this run, so the next reset leaves them and writes new copies."""
     if not writers:
         return []
     try:
@@ -1509,23 +1306,17 @@ def write_every(writers: list[Every], timeline: seed.Timeline) -> list[Published
 def publish(plans: list[Plan], timeline: seed.Timeline) -> list[Published]:
     """Writes every plan's rows to ClickHouse, after the Topics rows are
     committed, reading each project's live rows around every run it records.
-    A project whose live rows are a whole run's (``EVERY_KEY``) has them
-    buried first, in ClickHouse itself. Any failure raises a CommandError
-    that says the Topics rows are saved and how to finish, and leaves the
-    record as it was. Once all is written, each project records only this
-    run, or none when it got no spans."""
+    Any failure raises a CommandError that says the Topics rows are saved and
+    how to finish, and leaves the record as it was. Once all is written, each
+    project records only this run, or none when it got no spans."""
     if not plans:
         return []
     end = timeline.end
     try:
         with _client() as client:
-            published = []
-            budget = budget_for(client)
-            for plan in plans:
-                if (plan.project.metadata or {}).get(EVERY_KEY):
-                    bury_project(client, str(plan.project.id), budget)
-                    plan.runs = []
-                published.append(_publish(client, plan, look_window(plan.runs, end)))
+            published = [
+                _publish(client, plan, look_window(plan.runs, end)) for plan in plans
+            ]
     except Exception as exc:
         raise CommandError(
             REFUSED.format(reason=_reason(exc), end=end.isoformat())
@@ -1535,23 +1326,20 @@ def publish(plans: list[Plan], timeline: seed.Timeline) -> list[Published]:
     return published
 
 
-def _client(timeout: int | None = None):
+def _client():
     """One ClickHouse client for the whole publication, as the onboarding
-    demo publisher opens one; with ``timeout``, one that waits that many
-    seconds for an answer (a mutation waited for)."""
+    demo publisher opens one."""
     from clickhouse_connect import get_client
 
     from tracer.services.clickhouse.v2 import get_v2_config
 
     config = get_v2_config()
-    waits = {"send_receive_timeout": timeout} if timeout else {}
     return get_client(
         host=config["host"],
         port=config["http_port"],
         username=config["user"],
         password=config["password"] or "",
         database=config["database"],
-        **waits,
     )
 
 

@@ -1435,31 +1435,6 @@
         "review": "https://github.com/future-agi/future-agi/pull/14454#discussion_r5011126431",
         "large_volume_rehearsal": true
       }
-    },
-    {
-      "path": "futureagi/tracer/management/commands/_insights_demo_spans.py",
-      "before_sha256": "7b376a7fdaae6a53755b1c745f4adaa1015a27a6a7469929c908b4c009921357",
-      "after_sha256": "369b0fc001cfa573eec416e24da114f1ea309ae6c5bbb1b56e34efc0bdae080f",
-      "declaration": {
-        "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change",
-          "clickhouse_mutation"
-        ],
-        "tables": [
-          "clickhouse:spans",
-          "clickhouse:traces",
-          "clickhouse:trace_sessions",
-          "clickhouse:end_users",
-          "clickhouse:spans_hourly_rollup",
-          "clickhouse:spans_per_session",
-          "clickhouse:trace_count_rollup"
-        ],
-        "mitigation": "Operator-run demo seed only (seed_insights_demo); no migration, request path or scheduled job calls it. Before it writes one of its own demo projects again it removes that project's earlier rows: ALTER TABLE spans DELETE (waited for, mutations_sync = 1) and lightweight deletes of trace_sessions and end_users on a server allowed 8 GiB or more, otherwise bounded INSERT ... SELECT tombstones; then lightweight deletes of its traces and three rollups. Every statement filters on one project_id, a fixed id the seed created and marked seeded_by; a project it did not create is refused. Rehearsed on ClickHouse 25.3 with the v2 schema, 1.5M spans of another project beside 500k seeded ones over 15 daily partitions: 4.7 s, the seeded rows gone, the other project unchanged. The spans delete rewrites each part holding the project's rows, so run it off-peak on a large shared server. Data an application sends into a seeded project is removed by the next reseed. The delete cannot be undone; the seed writes the demo rows again.",
-        "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/13348#discussion_r5013559756",
-        "large_volume_rehearsal": true
-      }
     }
   ]
 }

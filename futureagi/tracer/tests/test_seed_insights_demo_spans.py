@@ -7,7 +7,6 @@ app's tombstone helper and the Ask sampler are replaced at their seams.
 
 from __future__ import annotations
 
-import dataclasses
 import hashlib
 import json
 import re
@@ -281,8 +280,9 @@ def _seed(organization, workspace, **options) -> str:
 
 
 def _project_ids(organization, workspace) -> dict[str, str]:
+    """Each seeded project's newest copy."""
     return {
-        spec.key: str(seed.project_id(organization.id, workspace.id, spec.key))
+        spec.key: str(seed.newest_copy(spec, organization, workspace).pk)
         for spec in seed.PROJECTS
     }
 
@@ -509,76 +509,9 @@ def test_a_session_cut_short_at_the_end_is_never_shorter_than_its_turns():
 
 
 # ── Every unit ──────────────────────────────────────────────────────────────
-INSERT_INTO = re.compile(r"^INSERT INTO (\w+) ")
-BUCKETS_OF_TIME = re.compile(
-    r"^SELECT toUnixTimestamp\(toStartOfTenMinutes\((\w+)\)\) AS bucket, "
-    r"count\(\) FROM (\w+) "
-)
-
-
-class EveryClickHouse(FakeClickHouse):
-    """The fake, answering what writing every unit asks of it too: how many
-    spans of a project are live, and its burials (INSERT ... SELECT), done
-    as ClickHouse would do them."""
-
-    def __init__(self):
-        super().__init__()
-        self.commands: list[tuple[str, dict]] = []
-
-    def _mine(self, table: str, project: str, live: bool = True) -> list[dict]:
-        rows = self.live(table) if live else self.tables[table]
-        return [row for row in rows if str(row["project_id"]) == project]
-
-    def query(self, sql, parameters=None):
-        params = dict(parameters or {})
-        if sql.startswith("SELECT count() FROM spans WHERE"):
-            self.queries.append((sql, params))
-            return SimpleNamespace(
-                result_rows=[(len(self._mine("spans", params["project"])),)]
-            )
-        found = BUCKETS_OF_TIME.match(sql)
-        if found:
-            self.queries.append((sql, params))
-            column, table = found.group(1), found.group(2)
-            buckets: dict[int, int] = defaultdict(int)
-            for row in self._mine(table, params["project"], live=False):
-                if row.get("is_deleted"):
-                    continue
-                at = row[column].astimezone(UTC)
-                start = at.replace(minute=at.minute - at.minute % 10, second=0)
-                buckets[int(start.replace(microsecond=0).timestamp())] += 1
-            return SimpleNamespace(result_rows=sorted(buckets.items()))
-        return super().query(sql, parameters)
-
-    def command(self, sql, parameters=None, settings=None):
-        params = dict(parameters or {})
-        self.commands.append((sql, params))
-        if sql == demo_spans.PURGE_TRACES:
-            self.tables["traces"] = [
-                row
-                for row in self.tables["traces"]
-                if str(row["project_id"]) != params["project"]
-            ]
-            return
-        if sql.startswith("DELETE FROM"):
-            # A rollup the fake keeps no rows of (``demo_spans.ROLLUPS``).
-            return
-        table = INSERT_INTO.match(sql).group(1)
-        _, version, since = TABLES[table]
-        for row in self._mine(table, params["project"]):
-            if not params["lo"] <= _micros(row[since]) < params["hi"]:
-                continue
-            newer = (
-                row[version] + 1
-                if version == "_version"
-                else row[version] + timedelta(microseconds=1)
-            )
-            self.tables[table].append({**row, "is_deleted": 1, version: newer})
-
-
 @pytest.fixture
 def every_clickhouse():
-    fake = EveryClickHouse()
+    fake = FakeClickHouse()
     with (
         patch("clickhouse_connect.get_client", return_value=fake),
         patch.object(demo_spans, "_tombstone", side_effect=fake.tombstone),
@@ -592,7 +525,7 @@ def every_clickhouse():
         yield fake
 
 
-def _live_ids(fake: EveryClickHouse, table: str, project_id: str) -> set[str]:
+def _live_ids(fake: FakeClickHouse, table: str, project_id: str) -> set[str]:
     keys, _, _ = TABLES[table]
     return {str(row[keys[-1]]) for row in fake.project_rows(table, project_id)}
 
@@ -649,49 +582,6 @@ def test_every_unit_is_the_default(organization, workspace, every_clickhouse):
     assert support.metadata[demo_spans.EVERY_KEY] is True
 
 
-def test_a_roomy_server_removes_an_earlier_run_outright():
-    """A buried span keeps its tombstone for good, so on a roomy server an
-    earlier run's rows are removed instead: its spans by one mutation scoped
-    to the project and waited for, its sessions and end users by lightweight
-    deletes, then its traces and its rows of the rollups. Nothing is
-    buried."""
-    project = str(uuid.uuid4())
-    commands: list[tuple[str, dict, dict]] = []
-
-    def command(sql, parameters=None, settings=None):
-        commands.append((sql, dict(parameters or {}), dict(settings or {})))
-
-    client = SimpleNamespace(
-        command=command,
-        query=lambda sql, parameters=None: SimpleNamespace(result_rows=[(42,)]),
-    )
-
-    class Slow(SimpleNamespace):
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-    slow = Slow(command=command)
-    roomy = dataclasses.replace(demo_spans.SMALL_BUDGET, purge=True)
-    with patch.object(demo_spans, "_client", return_value=slow) as opened:
-        assert demo_spans.bury_project(client, project, roomy) == 42
-    opened.assert_called_once_with(timeout=demo_spans.PURGE_WAIT)
-    sqls = [sql for sql, _, _ in commands]
-    assert sqls[0] == demo_spans.PURGE_SPANS.format(project=project)
-    assert commands[0][2]["mutations_sync"] == 1
-    assert sqls[1:3] == [
-        demo_spans.PURGE_ROWS.format(table=table) for table in demo_spans.PURGE_TABLES
-    ]
-    assert sqls[3] == demo_spans.PURGE_TRACES
-    assert sqls[4:] == [
-        demo_spans.PURGE_ROLLUP.format(table=table) for table in demo_spans.ROLLUPS
-    ]
-    assert not any(sql.startswith("INSERT INTO") for sql in sqls)
-    assert all(params.get("project", project) == project for _, params, _ in commands)
-
-
 def test_the_budget_follows_the_servers_memory():
     """A ClickHouse allowed 8 GiB or more takes larger, unpaused statements,
     each capped at an eighth of its memory (4 GiB at most); a smaller one,
@@ -707,16 +597,10 @@ def test_the_budget_follows_the_servers_memory():
         return SimpleNamespace(query=query)
 
     roomy = demo_spans.budget_for(client(30 * 2**30))
-    assert (roomy.insert, roomy.bury, roomy.pause) == (
-        demo_spans.ROOMY_INSERT,
-        demo_spans.ROOMY_BURY,
-        0.0,
-    )
+    assert (roomy.insert, roomy.pause) == (demo_spans.ROOMY_INSERT, 0.0)
     assert roomy.memory == 30 * 2**30 // demo_spans.STATEMENT_SHARE
-    # Several processes build and write at once, and an earlier run's rows
-    # are removed outright; a small server gets one process and burials.
+    # Several processes build and write at once; a small server gets one.
     assert 1 <= roomy.workers <= demo_spans.ROOMY_WORKERS
-    assert roomy.purge and not demo_spans.SMALL_BUDGET.purge
     assert demo_spans.SMALL_BUDGET.workers == 1
     huge = demo_spans.budget_for(client(200 * 2**30))
     assert huge.memory == demo_spans.STATEMENT_MEMORY
@@ -724,82 +608,181 @@ def test_the_budget_follows_the_servers_memory():
         assert demo_spans.budget_for(small) == demo_spans.SMALL_BUDGET
 
 
-def test_a_rerun_buries_the_whole_earlier_run_in_clickhouse(
-    organization, workspace, every_clickhouse
+def _rows_of(fake: FakeClickHouse, project_id: str) -> dict[str, list[dict]]:
+    """Every row a project was ever sent, by table, live or not."""
+    return {
+        table: [row for row in fake.tables[table] if row_project(row) == project_id]
+        for table in TABLES
+    }
+
+
+def row_project(row: dict) -> str:
+    return str(row["project_id"])
+
+
+@pytest.mark.parametrize("later", [timedelta(0), timedelta(minutes=5)])
+def test_a_reset_of_every_unit_writes_a_new_copy_of_each_project(
+    organization, workspace, every_clickhouse, later
 ):
+    """A project id is written every unit once, so the rollups its spans
+    feed count one run: a reset, even with the same --end, retires the
+    project and writes its next copy. Nothing the run before wrote is
+    changed."""
     end = _end()
     _seed(organization, workspace, end=end, every_unit=True)
-    ids = _project_ids(organization, workspace)
-    before = _live_ids(every_clickhouse, "trace_sessions", ids["support"])
-    later = end + timedelta(minutes=5)
-    _seed(organization, workspace, end=later, reset=True, every_unit=True)
-    after = _live_ids(every_clickhouse, "trace_sessions", ids["support"])
-    units = set(
-        TopicSessionFact._base_manager.filter(project_id=ids["support"]).values_list(
-            "unit_id", flat=True
+    old = _project_ids(organization, workspace)
+    before = {key: _rows_of(every_clickhouse, old[key]) for key in demo_spans.SPANNED}
+    assert all(rows["spans"] and rows["traces"] for rows in before.values())
+
+    out = _seed(organization, workspace, end=end + later, reset=True, every_unit=True)
+    new = _project_ids(organization, workspace)
+    for spec in seed.PROJECTS:
+        first = Project._base_manager.get(pk=old[spec.key])
+        if spec.key not in demo_spans.SPANNED:
+            # No run wrote it spans, so it is kept.
+            assert new[spec.key] == old[spec.key] and not first.deleted
+            continue
+        assert new[spec.key] == str(
+            seed.project_id(organization.id, workspace.id, spec.key, 1)
         )
-    )
-    assert after == units
-    assert not before & after
-    # INSERT ... SELECTs, each scoped to the project and a slice of its time;
-    # the first run found nothing to bury.
-    support = [
-        sql
-        for sql, params in every_clickhouse.commands
-        if params["project"] == ids["support"]
-    ]
-    inserts = [INSERT_INTO.match(sql) for sql in support]
-    buried = {found.group(1) for found in inserts if found}
-    assert buried == {"spans", "trace_sessions", "end_users"}
-    for sql, params in every_clickhouse.commands:
-        assert "WHERE project_id = {project:UUID}" in sql
-        if sql.startswith("INSERT INTO"):
-            assert params["lo"] < params["hi"]
-    # The project's rows of the spans' rollups go too, so a buried run's
-    # spans are no longer counted there.
-    for table in demo_spans.ROLLUPS:
-        rollup = demo_spans.PURGE_ROLLUP.format(table=table)
-        assert support.count(rollup) == 2
-    # The earlier run's traces are gone, not buried: the trace dictionary
-    # would hold buried ones in memory for good.
-    assert support.count(demo_spans.PURGE_TRACES) == 2
-    traces = [
-        row
-        for row in every_clickhouse.tables["traces"]
-        if str(row["project_id"]) == ids["support"]
-    ]
-    assert traces and not any(row.get("is_deleted") for row in traces)
-    assert {str(row["session_id"]) for row in traces} == units
+        assert first.deleted and first.metadata["seeded_by"] == seed.SEED_MARK
+        assert f"seeded again as project {new[spec.key]}" in out
+        assert old[spec.key] in out
+        # The rows of the run before are as they were.
+        assert _rows_of(every_clickhouse, old[spec.key]) == before[spec.key]
+        # Every span of the new copy was written once, none of them the old
+        # one's: no id of it is shared in any table.
+        rows = _rows_of(every_clickhouse, new[spec.key])
+        spans = [(row["trace_id"], row["id"]) for row in rows["spans"]]
+        assert spans and len(spans) == len(set(spans))
+        for table, (keys, _, _) in TABLES.items():
+            ids = {str(row[keys[0]]) for row in rows[table]}
+            assert not ids & {str(row[keys[0]]) for row in before[spec.key][table]}
+        project = Project._base_manager.get(pk=new[spec.key])
+        assert demo_spans.live_runs(project) == [end + later]
+    # The new copy's facts and rows agree; the old one has no Topics row left.
+    facts = TopicSessionFact._base_manager.filter(project_id=new["support"])
+    units = set(facts.values_list("unit_id", flat=True))
+    assert _live_ids(every_clickhouse, "trace_sessions", new["support"]) == units
+    for model in (Topic, TopicAssignment, TopicConfig, TopicSessionFact):
+        assert not model._base_manager.filter(project_id=old["support"]).exists()
+    # Nothing was tombstoned, and no statement but an insert was sent.
+    assert not every_clickhouse.tombstoned
+    assert "0 spans of an earlier run were tombstoned" in out
 
 
-def test_every_unit_is_written_once_a_run(organization, workspace, every_clickhouse):
+def test_a_reset_leaves_one_of_each_row_kept_outside_the_projects(
+    organization, workspace, every_clickhouse
+):
+    """The prompt, the evals' templates and the report the seed keeps in the
+    organization are the new copy's only, not one a copy."""
+    from model_hub.models.evals_metric import EvalTemplate
+    from model_hub.models.run_prompt import PromptTemplate
+
+    def names():
+        return {
+            model: sorted(
+                model._base_manager.filter(
+                    organization=organization, deleted=False
+                ).values_list("name", flat=True)
+            )
+            for model in (PromptTemplate, EvalTemplate)
+        }
+
     end = _end()
     _seed(organization, workspace, end=end, every_unit=True)
-    ids = _project_ids(organization, workspace)
-    facts = TopicSessionFact._base_manager.filter(project_id=ids["support"])
-    kept = set(facts.values_list("unit_id", flat=True))
-    with pytest.raises(CommandError, match="once a --end"):
-        _seed(organization, workspace, end=end, reset=True, every_unit=True)
-    # Refused before anything changed: the run before stands.
-    assert set(facts.values_list("unit_id", flat=True)) == kept
-    assert _live_ids(every_clickhouse, "trace_sessions", ids["support"]) == kept
+    before = names()
+    assert all(before.values())
+    _seed(organization, workspace, end=end, reset=True, every_unit=True)
+    assert names() == before
 
 
-def test_a_newest_run_after_every_unit_buries_them_first(
+def test_the_reset_after_a_refusal_writes_a_new_copy(
+    organization, workspace, every_clickhouse
+):
+    """A refused run may have written part of its rows, so the reset its
+    message asks for does not write to the same id."""
+    end = _end()
+    every_clickhouse.refuse = RuntimeError("Code: 241. Memory limit exceeded")
+    with pytest.raises(CommandError, match="Run again with --reset") as refused:
+        _seed(organization, workspace, end=end, every_unit=True)
+    assert "Topics rows are saved" in str(refused.value)
+    old = _project_ids(organization, workspace)
+    every_clickhouse.refuse = None
+    _seed(organization, workspace, end=end, reset=True, every_unit=True)
+    new = _project_ids(organization, workspace)
+    for key in demo_spans.SPANNED:
+        assert new[key] != old[key]
+        assert Project._base_manager.get(pk=old[key]).deleted
+    assert _live_ids(every_clickhouse, "trace_sessions", new["support"])
+
+
+@pytest.mark.parametrize("span_units", [SPAN_UNITS, 0])
+def test_a_smaller_run_after_every_unit_writes_a_new_copy(
+    organization, workspace, every_clickhouse, span_units
+):
+    end = _end()
+    _seed(organization, workspace, end=end, every_unit=True)
+    old = _project_ids(organization, workspace)
+    before = _rows_of(every_clickhouse, old["support"])
+    later = end + timedelta(minutes=5)
+    _seed(organization, workspace, end=later, reset=True, span_units=span_units)
+    new = _project_ids(organization, workspace)
+    assert new["support"] != old["support"]
+    assert _rows_of(every_clickhouse, old["support"]) == before
+    # Only this run's newest units, or none.
+    live = _live_ids(every_clickhouse, "trace_sessions", new["support"])
+    facts = TopicSessionFact._base_manager.filter(project_id=new["support"])
+    assert live <= set(facts.values_list("unit_id", flat=True))
+    assert len(live) < facts.count() and bool(live) == bool(span_units)
+    support = Project._base_manager.get(pk=new["support"])
+    assert demo_spans.EVERY_KEY not in support.metadata
+    # A whole run after it starts a copy of its own only if spans went in.
+    _seed(organization, workspace, end=later, reset=True, every_unit=True)
+    last = _project_ids(organization, workspace)
+    assert (last["support"] != new["support"]) == bool(span_units)
+
+
+def test_every_unit_after_an_emptied_project_writes_a_new_copy(
+    organization, workspace, every_clickhouse
+):
+    """``--span-units 0`` tombstones a smaller run's spans and clears its
+    record, but the rollups still count them, so a whole run does not write
+    to that id."""
+    end = _end()
+    _seed(organization, workspace, end=end)
+    _seed(organization, workspace, end=end, reset=True, span_units=0)
+    kept = _project_ids(organization, workspace)
+    project = Project._base_manager.get(pk=kept["support"])
+    assert not demo_spans.live_runs(project) and not project.deleted
+    assert project.pk == seed.project_id(organization.id, workspace.id, "support")
+    _seed(organization, workspace, end=end, reset=True, every_unit=True)
+    assert _project_ids(organization, workspace)["support"] != kept["support"]
+
+
+def test_every_unit_after_a_run_without_spans_keeps_the_project(
+    organization, workspace, every_clickhouse
+):
+    end = _end()
+    _seed(organization, workspace, end=end, span_units=0)
+    kept = _project_ids(organization, workspace)
+    out = _seed(organization, workspace, end=end, reset=True, every_unit=True)
+    assert _project_ids(organization, workspace) == kept
+    assert "seeded again as project" not in out
+
+
+def test_every_unit_is_refused_without_a_reset(
     organization, workspace, every_clickhouse
 ):
     end = _end()
     _seed(organization, workspace, end=end, every_unit=True)
     ids = _project_ids(organization, workspace)
-    later = end + timedelta(minutes=5)
-    _seed(organization, workspace, end=later, reset=True)
-    live = _live_ids(every_clickhouse, "trace_sessions", ids["support"])
-    facts = TopicSessionFact._base_manager.filter(project_id=ids["support"])
-    # Only this run's newest units, none of the run before.
-    assert live <= set(facts.values_list("unit_id", flat=True))
-    assert len(live) < facts.count()
-    support = Project._base_manager.get(pk=ids["support"])
-    assert demo_spans.EVERY_KEY not in support.metadata
+    sent = len(every_clickhouse.inserts)
+    with pytest.raises(CommandError, match="--reset"):
+        _seed(organization, workspace, end=end, every_unit=True)
+    assert _project_ids(organization, workspace) == ids
+    assert not Project._base_manager.get(pk=ids["support"]).deleted
+    assert len(every_clickhouse.inserts) == sent
 
 
 def test_a_reviewer_scores_a_share_of_the_sessions(
