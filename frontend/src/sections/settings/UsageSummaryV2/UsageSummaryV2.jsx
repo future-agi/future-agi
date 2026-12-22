@@ -561,8 +561,8 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
   const isOverFree = usagePct > 100;
 
   return (
-    <Section variant="panel" sx={{ p: 0, overflow: "hidden" }}>
-      <Box sx={{ p: 2.5 }}>
+    <Section variant="panel" sx={{ overflow: "hidden" }}>
+      <Box>
         {/* Row 1: Product name + spend */}
         <Stack
           direction="row"
@@ -1692,7 +1692,7 @@ function DimensionDetail({ dimensions, period, periodEnd }) {
       )}
 
       {/* Chart */}
-      <Section variant="panel" sx={{ p: 2.5, mb: 3 }}>
+      <Section variant="panel" sx={{ mb: 3 }}>
         <Stack
           direction="row"
           justifyContent="space-between"
@@ -1719,7 +1719,7 @@ function DimensionDetail({ dimensions, period, periodEnd }) {
       </Section>
 
       {/* Workspace breakdown */}
-      <Section variant="panel" sx={{ p: 2.5 }}>
+      <Section variant="panel">
         <Typography variant="subtitle2" fontWeight={600} mb={2}>
           Usage by workspace — {detailLabel}
         </Typography>

@@ -69,6 +69,20 @@ const STATUS_CONFIG = {
   void: { color: "default", icon: "solar:danger-circle-linear", label: "Void" },
 };
 
+export function formatBillingPeriod(period) {
+  if (typeof period !== "string") return period ?? "";
+  const match = /^(\d{4})-(\d{2})$/.exec(period.trim());
+  if (!match) return period;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (month < 1 || month > 12) return period;
+  return new Intl.DateTimeFormat("en-US", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(year, month - 1, 1)));
+}
+
 // ── Current Period Summary ─────────────────────────────────────────────────
 
 // Readable names for Pricing V2 meter keys, used when an invoice line's
@@ -144,7 +158,7 @@ export function billingPlanPriceLabel(data) {
 function CurrentPeriodSummary({ data }) {
   if (!data || data.plan === "free") {
     return (
-      <Section variant="panel" sx={{ p: 3 }}>
+      <Section variant="panel">
         <Typography variant="subtitle1" fontWeight={600} mb={1}>
           Current Period
         </Typography>
@@ -166,7 +180,7 @@ function CurrentPeriodSummary({ data }) {
   const planPrice = billingPlanPriceLabel(data);
 
   return (
-    <Section variant="panel" sx={{ p: 3 }}>
+    <Section variant="panel">
       <Stack
         direction="row"
         justifyContent="space-between"
@@ -177,8 +191,12 @@ function CurrentPeriodSummary({ data }) {
           <Typography variant="subtitle1" fontWeight={600}>
             Current Period
           </Typography>
-          <Typography variant="body2" color="text.secondary">
-            {data.period}
+          <Typography
+            variant="body2"
+            color="text.secondary"
+            data-testid="billing-current-period"
+          >
+            {formatBillingPeriod(data.period)}
           </Typography>
           {planPrice && (
             <Typography
@@ -797,7 +815,7 @@ export default function BillingPageV2() {
       <InvoiceHistory />
 
       {/* Payment methods */}
-      <Box mt={4}>
+      <Box id="billing-payment-methods" mt={4}>
         <PaymentMethods />
       </Box>
     </Box>
