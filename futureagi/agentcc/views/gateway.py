@@ -117,6 +117,7 @@ from agentcc.serializers.org_config import (
     mcp_server_id_error,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
+    privacy_patterns_error,
     validate_guardrail_credentials,
     validate_inline_key_policies,
 )
@@ -1626,6 +1627,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         reason = cache_default_ttl_error(
                             submitted
                         ) or cache_semantic_threshold_error(submitted)
+                    elif field == "privacy":
+                        reason = privacy_patterns_error(value)
                     elif field == "ip_acl":
                         reason = ip_acl_error(value)
                     elif field == "mcp":
