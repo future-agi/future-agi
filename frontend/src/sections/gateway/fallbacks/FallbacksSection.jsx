@@ -66,7 +66,6 @@ const DEFAULT_FAILOVER_CODES = [429, 500, 502, 503, 504];
 const DEFAULT_RETRY_CODES = [429, 500, 502, 503, 504];
 const DEFAULT_CB_CODES = [429, 500, 502, 503, 504];
 const CHAIN_ROW_HEIGHT = dsSize.control.md;
-const COLLAPSED_CARD_HEIGHT = 52;
 const SWITCH_LABEL_ON_CONTENT_EDGE = { ml: "-7px", mr: 0 };
 const SWITCH_LABEL_BESIDE_FIELDS = {
   ...SWITCH_LABEL_ON_CONTENT_EDGE,
@@ -854,7 +853,7 @@ const FallbacksSection = () => {
     return frame(
       <Stack spacing={2} data-testid="fallbacks-loading">
         {[...Array(5)].map((_, i) => (
-          <Skeleton key={i} variant="rounded" height={COLLAPSED_CARD_HEIGHT} />
+          <Skeleton key={i} variant="rounded" height={64} />
         ))}
       </Stack>,
     );
