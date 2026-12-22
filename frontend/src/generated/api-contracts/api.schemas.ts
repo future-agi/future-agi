@@ -95793,7 +95793,7 @@ export type AgentccRequestLogsListParams = {
    */
   billing_mode?: string;
   /**
-   * Comma-separated error categories to count, as in the Errors view.
+   * Comma-separated error categories (denied, budget, rate_limit, provider).
    * @minLength 1
    */
   error_category?: string;
@@ -95974,7 +95974,7 @@ export type AgentccRequestLogsVolumeParams = {
    */
   billing_mode?: string;
   /**
-   * Comma-separated error categories (denied, budget, rate_limit, provider).
+   * Comma-separated error categories to count, as in the Errors view.
    * @minLength 1
    */
   error_category?: string;
