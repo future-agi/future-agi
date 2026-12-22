@@ -12893,6 +12893,7 @@ class HostedHarnessGateway:
             ingest_manifest,
             ingest_result_receipt,
         )
+        from simulate.services.hosted_harness_validation import validate_jsonb_strings
 
         members: dict[str, tarfile.TarInfo] = {}
         expanded = 0
@@ -13043,6 +13044,21 @@ class HostedHarnessGateway:
                 if should_pause(name):
                     return False
                 receipt = json_file(name)
+                try:
+                    # The HTTP path refuses these bodies; replay skips only this one
+                    # so the receipts after it, and the manifest, are still ingested.
+                    validate_jsonb_strings(receipt, field="receipt")
+                except HostedHarnessError as exc:
+                    logger.warning(
+                        "hosted offline replay skipped a receipt attempt=%s entry=%s code=%s",
+                        attempt.id,
+                        name,
+                        exc.code,
+                    )
+                    # It can never be stored, so a later pass starts after it.
+                    cursor["last_receipt"] = name
+                    mark_progress("receipts", entry=name)
+                    continue
                 ingest_result_receipt(
                     attempt,
                     receipt,
@@ -15827,6 +15843,9 @@ def resolve_authored_connector(payload: dict[str, Any], body: bytes) -> dict[str
     if str(contract.get("modality") or "").lower() == "voice" and required <= aliases:
         agent["connector"] = "livekit"
         resolved["agent"] = agent
+        metadata = dict(resolved.get("metadata") or {})
+        metadata["connector_resolved_from_auto"] = True
+        resolved["metadata"] = metadata
     return resolved
 
 
@@ -15844,10 +15863,15 @@ def resolve_detected_connector(
 
     resolved = dict(payload)
     agent = dict(resolved.get("agent") or {})
+    was_auto = str(agent.get("connector") or "auto").strip().lower() == "auto"
     connector = settled_provider_connector(agent, detected_connectors or ())
     if connector is not None:
         agent["connector"] = connector
         resolved["agent"] = agent
+        if was_auto:
+            metadata = dict(resolved.get("metadata") or {})
+            metadata["connector_resolved_from_auto"] = True
+            resolved["metadata"] = metadata
     return resolved
 
 
@@ -15904,6 +15928,8 @@ _SERVER_ONLY_METADATA = (
     "input_requests",
     "authoring_uncertified",
     "resume_point",
+    "connector_resolved_from_auto",
+    "connected_agent_explicit_connector_override",
     # Platform-controlled per-org ALK feature flags; stripped from guest documents and set only by the server.
     "alk_features",
     # The platform's own launch bookkeeping.

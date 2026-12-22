@@ -1,4 +1,5 @@
 """API view tests for code_execution template visibility, writes and test-run."""
+
 # ruff: noqa: F811
 
 from __future__ import annotations
@@ -8,9 +9,12 @@ import urllib.error
 import uuid
 
 import pytest
+from django.core.cache import cache
 from django.urls import reverse
 from rest_framework import status
 
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.workspace import WorkspaceMembership
 from agent_playground.models.choices import NodeType
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node import Node
@@ -22,11 +26,15 @@ from agent_playground.tests.code_node_helpers import (  # noqa: F401
     code_off,
     code_on,
     code_template,
+    code_writer,
     envelope,
     respond,
     sent,
     urlopen,
 )
+from agent_playground.throttles import code_test_run_slot
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 
 
 def _node_create_url(graph, version) -> str:
@@ -257,6 +265,12 @@ class TestCodeNodeWrites:
 
 @pytest.mark.django_db
 class TestCodeNodeTestRun:
+    @pytest.fixture(autouse=True)
+    def _writer(self, code_writer):
+        cache.clear()
+        yield
+        cache.clear()
+
     @pytest.fixture
     def code_node(self, graph_version, code_template) -> Node:
         return Node.no_workspace_objects.create(
@@ -461,3 +475,247 @@ class TestCodeNodeTestRun:
         assert "Failed to test-run node." in str(response.data)
         assert "boom" not in str(response.data)
         urlopen.assert_not_called()
+
+
+@pytest.mark.django_db
+class TestCodeNodeTestRunLimits:
+    @pytest.fixture(autouse=True)
+    def _fresh_limits(self, code_writer):
+        cache.clear()
+        yield
+        cache.clear()
+
+    @pytest.fixture
+    def code_node(self, graph_version, code_template) -> Node:
+        return Node.no_workspace_objects.create(
+            graph_version=graph_version,
+            node_template=code_template,
+            type=NodeType.ATOMIC,
+            name="Code1",
+            config=dict(VALID_CONFIG),
+        )
+
+    def _post(self, client, graph, graph_version, code_node):
+        return client.post(
+            _test_run_url(graph, graph_version, code_node.id),
+            {"inputs": {}},
+            format="json",
+        )
+
+    def test_viewer_is_refused_without_running(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        code_node,
+        code_on,
+        urlopen,
+        user,
+        workspace,
+    ) -> None:
+        OrganizationMembership.no_workspace_objects.filter(user=user).update(
+            level=Level.VIEWER, role=OrganizationRoles.MEMBER_VIEW_ONLY
+        )
+        WorkspaceMembership.no_workspace_objects.filter(
+            user=user, workspace=workspace
+        ).update(level=Level.WORKSPACE_VIEWER, role=OrganizationRoles.WORKSPACE_VIEWER)
+        user.organization_role = OrganizationRoles.MEMBER_VIEW_ONLY
+        user.save(update_fields=["organization_role"])
+        user.refresh_from_db()
+        assert not user.can_write_to_workspace(workspace)
+
+        response = self._post(authenticated_client, graph, graph_version, code_node)
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        urlopen.assert_not_called()
+
+    def test_user_rate_limit_refuses_with_429(
+        self, authenticated_client, graph, graph_version, code_node, code_on, urlopen
+    ) -> None:
+        code_on.CODE_NODE_TEST_RUN_USER_THROTTLE_RATE = "1/min"
+        respond(urlopen, envelope(value=1))
+        first = self._post(authenticated_client, graph, graph_version, code_node)
+        second = self._post(authenticated_client, graph, graph_version, code_node)
+
+        assert first.status_code == status.HTTP_200_OK
+        assert second.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+        assert "You have run many code tests" in str(second.data)
+        assert second["Retry-After"]
+        assert urlopen.call_count == 1
+
+    def test_organization_rate_limit_refuses_with_429(
+        self, authenticated_client, graph, graph_version, code_node, code_on, urlopen
+    ) -> None:
+        code_on.CODE_NODE_TEST_RUN_ORG_THROTTLE_RATE = "1/min"
+        respond(urlopen, envelope(value=1))
+        self._post(authenticated_client, graph, graph_version, code_node)
+        second = self._post(authenticated_client, graph, graph_version, code_node)
+
+        assert second.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+        assert "Your organization has run many code tests" in str(second.data)
+        assert urlopen.call_count == 1
+
+    def test_busy_organization_is_refused_with_429(
+        self, authenticated_client, graph, graph_version, code_node, code_on, urlopen
+    ) -> None:
+        code_on.CODE_NODE_TEST_RUN_ORG_CONCURRENCY = 1
+        with code_test_run_slot(str(graph.organization_id)):
+            response = self._post(authenticated_client, graph, graph_version, code_node)
+
+        assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+        assert "already has the most code test runs" in str(response.data)
+        assert response["Retry-After"] == "5"
+        urlopen.assert_not_called()
+
+    def test_another_organizations_runs_do_not_count(
+        self, authenticated_client, graph, graph_version, code_node, code_on, urlopen
+    ) -> None:
+        code_on.CODE_NODE_TEST_RUN_ORG_CONCURRENCY = 1
+        respond(urlopen, envelope(value=1))
+        with code_test_run_slot(str(uuid.uuid4())):
+            response = self._post(authenticated_client, graph, graph_version, code_node)
+        assert response.status_code == status.HTTP_200_OK
+
+    def test_slot_is_released_after_a_run(
+        self, authenticated_client, graph, graph_version, code_node, code_on, urlopen
+    ) -> None:
+        code_on.CODE_NODE_TEST_RUN_ORG_CONCURRENCY = 1
+        respond(urlopen, envelope(ok=False, error="ValueError: x"))
+        first = self._post(authenticated_client, graph, graph_version, code_node)
+        second = self._post(authenticated_client, graph, graph_version, code_node)
+        assert first.status_code == second.status_code == status.HTTP_200_OK
+        assert urlopen.call_count == 2
+
+    def test_slot_store_down_refuses_with_503(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        code_node,
+        code_on,
+        urlopen,
+        monkeypatch,
+    ) -> None:
+        def down(*args, **kwargs):
+            raise ConnectionError("cache down")
+
+        monkeypatch.setattr("agent_playground.throttles.cache.add", down)
+        response = self._post(authenticated_client, graph, graph_version, code_node)
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        urlopen.assert_not_called()
+
+
+@pytest.mark.django_db
+class TestCodeNodeOrganizationSwitch:
+    @pytest.fixture(autouse=True)
+    def _writer(self, code_writer):
+        cache.clear()
+        yield
+        cache.clear()
+
+    @pytest.fixture
+    def other_org_only(self, code_on):
+        code_on.AGENT_PLAYGROUND_CODE_NODE_ORG_IDS = frozenset({str(uuid.uuid4())})
+        return code_on
+
+    def test_test_run_is_400_for_an_organization_not_listed(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        code_template,
+        other_org_only,
+        urlopen,
+    ) -> None:
+        node = Node.no_workspace_objects.create(
+            graph_version=graph_version,
+            node_template=code_template,
+            type=NodeType.ATOMIC,
+            name="Code1",
+            config=dict(VALID_CONFIG),
+        )
+        response = authenticated_client.post(
+            _test_run_url(graph, graph_version, node.id),
+            {"inputs": {}},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "not enabled" in str(response.data)
+        urlopen.assert_not_called()
+
+    def test_template_hidden_for_an_organization_not_listed(
+        self, authenticated_client, code_template, node_template, other_org_only
+    ) -> None:
+        response = authenticated_client.get(reverse("node-template-list"))
+        names = [t["name"] for t in response.data["result"]["node_templates"]]
+        assert names == ["test_template"]
+        detail = authenticated_client.get(
+            reverse("node-template-detail", kwargs={"pk": code_template.id})
+        )
+        assert detail.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_create_is_400_for_an_organization_not_listed(
+        self, authenticated_client, graph, graph_version, code_template, other_org_only
+    ) -> None:
+        response = authenticated_client.post(
+            _node_create_url(graph, graph_version),
+            {
+                "id": str(uuid.uuid4()),
+                "type": "atomic",
+                "name": "Code1",
+                "node_template_id": str(code_template.id),
+                "config": VALID_CONFIG,
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not Node.no_workspace_objects.filter(
+            graph_version=graph_version
+        ).exists()
+
+    def test_listed_organization_can_create(
+        self, authenticated_client, graph, graph_version, code_template, code_on
+    ) -> None:
+        code_on.AGENT_PLAYGROUND_CODE_NODE_ORG_IDS = frozenset(
+            {str(graph.organization_id)}
+        )
+        response = authenticated_client.post(
+            _node_create_url(graph, graph_version),
+            {
+                "id": str(uuid.uuid4()),
+                "type": "atomic",
+                "name": "Code1",
+                "node_template_id": str(code_template.id),
+                "config": VALID_CONFIG,
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_201_CREATED
+
+
+@pytest.mark.django_db
+def test_generic_node_test_endpoint_does_not_run_code(
+    authenticated_client, graph, graph_version, code_template, code_on, urlopen
+) -> None:
+    node = Node.no_workspace_objects.create(
+        graph_version=graph_version,
+        node_template=code_template,
+        type=NodeType.ATOMIC,
+        name="Code1",
+        config=dict(VALID_CONFIG),
+    )
+    response = authenticated_client.post(
+        reverse(
+            "graph-version-node-test",
+            kwargs={
+                "pk": str(graph.id),
+                "version_id": str(graph_version.id),
+                "node_id": str(node.id),
+            },
+        ),
+        {"inputs": {}},
+        format="json",
+    )
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "code test run" in str(response.data)
+    urlopen.assert_not_called()

@@ -320,7 +320,7 @@ class NodeCrudViewSet(ModelViewSet):
                         "node__ref_graph_version__graph",
                         "ref_port__node__graph_version__graph",
                     )
-                    .order_by("display_name")
+                    .order_by("id")
                 )
                 for port in output_ports:
                     ports_by_node.setdefault(port.node_id, []).append(port)

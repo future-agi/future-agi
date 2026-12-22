@@ -314,6 +314,9 @@ def write_config_version_with(
         config.mcp = _enforced_mcp(active, config)
         _revoke_server_clients_left_behind(org, config.mcp, active)
         _enforce_tools(active, config)
+        config_push.refuse_new_routing_secrets(
+            config.routing, _stored_section(active, "routing")
+        )
         _encrypt_secrets(active, config)
 
         routing_warnings = check_routing_keys(active, config)

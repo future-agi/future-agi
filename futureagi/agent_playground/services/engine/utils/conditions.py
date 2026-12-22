@@ -31,10 +31,28 @@ OPERATORS: Final = frozenset(
         "not_contains",
         "is_empty",
         "is_not_empty",
+        "is_null",
+        "is_not_null",
+        "is_blank",
+        "is_not_blank",
         "matches",
     }
 )
-UNARY_OPERATORS: Final = frozenset({"is_empty", "is_not_empty"})
+UNARY_OPERATORS: Final = frozenset(
+    {
+        "is_empty",
+        "is_not_empty",
+        "is_null",
+        "is_not_null",
+        "is_blank",
+        "is_not_blank",
+    }
+)
+# A rendered template is always text, so it can never be null and a null
+# renders as text; these checks only make sense on a plain reference.
+NULL_CHECK_OPERATORS: Final = frozenset(
+    {"is_null", "is_not_null", "is_blank", "is_not_blank"}
+)
 LOGICAL_OPERATORS: Final = frozenset({"and", "or"})
 TEMPLATE_FORMATS: Final = frozenset({"mustache", "jinja2"})
 
@@ -370,6 +388,11 @@ def config_errors(config: Any, *, strict: bool) -> list[str]:
                     errors.append(f"{c_path}.operator: unsupported operator '{op}'")
                 else:
                     op_valid = True
+                    if op in NULL_CHECK_OPERATORS and template_format is not None:
+                        errors.append(
+                            f"{c_path}.operator: '{op}' needs a plain variable "
+                            "reference, not a template"
+                        )
             elif strict:
                 errors.append(f"{c_path}.operator: is required")
 
@@ -637,6 +660,10 @@ def _is_empty(value: Any) -> bool:
     return False
 
 
+def _is_blank(value: Any) -> bool:
+    return value is None or (isinstance(value, str) and value.strip() == "")
+
+
 def evaluate(left: Any, operator: str, right: Any) -> bool:
     """Evaluate a single condition against resolved operands."""
     if operator == "==":
@@ -670,6 +697,14 @@ def evaluate(left: Any, operator: str, right: Any) -> bool:
         return _is_empty(left)
     if operator == "is_not_empty":
         return not _is_empty(left)
+    if operator == "is_null":
+        return left is None
+    if operator == "is_not_null":
+        return left is not None
+    if operator == "is_blank":
+        return _is_blank(left)
+    if operator == "is_not_blank":
+        return not _is_blank(left)
     if operator == "matches":
         if isinstance(left, str):
             text = left

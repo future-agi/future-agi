@@ -66,7 +66,7 @@ def _eval_result(value: Any, reason: Any = "ok") -> EvalResult:
 def _setup_eval_execution(organization: Any, user: Any, workspace: Any):
     eval_node_template, _ = NodeTemplate.no_workspace_objects.get_or_create(
         name="eval",
-        defaults={k: v for k, v in EVAL_TEMPLATE.items() if k != "name"},
+        defaults={k: v for k, v in EVAL_TEMPLATE.items() if k not in ("name", "ui")},
     )
     eval_template = EvalTemplate.no_workspace_objects.create(
         name="ap-node-activity-check",

@@ -1763,6 +1763,7 @@ def serialize_job(
     )
     from simulate.services.harness_usage import harness_consumption
     from simulate.services.harness_versioning.read import versioning_flags
+    from simulate.services.harness_versioning.upgrade_state import backfill_state
 
     attr_on = attribution_enabled()
     customer_view = attr_on and audience != "staff"
@@ -2080,7 +2081,10 @@ def serialize_job(
             if conversation is not None
             else None
         ),
-        "versioning": versioning_flags(job),
+        "versioning": {
+            **versioning_flags(job),
+            "backfill": backfill_state(job),
+        },
     }
 
 
@@ -7426,6 +7430,9 @@ class HostedHarnessProvider:
             max_credits=inherited_max_credits,
             apply_policy=True,
             clamp_to_policy=True,
+            # The same seed draws the same personas and variations again. The
+            # environment's own seed is not a Run's: started from there, a new one is drawn.
+            seed=job.seed if job.environment_id is not None else None,
         )
 
         if environment_values and credentials_agent is None:

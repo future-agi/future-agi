@@ -396,10 +396,14 @@ def aws_marketplace_launch_software(request):
 
         if response_data and response_data.get("action") == "signup":
             onboarding_token = response_data.get("onboarding_token")
-            redirect_url = (
-                f"{APP_URL}/auth/jwt/register?onboarding_token={onboarding_token}"
-            )
-            return HttpResponseRedirect(redirect_url)
+            if not onboarding_token:
+                return _gm.bad_request("Could not complete the marketplace launch.")
+            code = issue(KIND_AWS_ONBOARDING, {"onboarding_token": onboarding_token})
+            redirect_url = f"{APP_URL}/auth/jwt/register?onboarding_token={code}"
+            response = HttpResponseRedirect(redirect_url)
+            response["Cache-Control"] = "no-store"
+            response["Referrer-Policy"] = "no-referrer"
+            return response
 
         # Existing customer: send the browser to the normal sign-in page with
         # a single-use link code. No session is created here; the code is
@@ -410,7 +414,10 @@ def aws_marketplace_launch_software(request):
         fragment = urllib.parse.urlencode(
             {"aws_link_code": (response_data or {}).get("link_code", "")}
         )
-        return HttpResponseRedirect(f"{APP_URL}/auth/jwt/login?{query}#{fragment}")
+        response = HttpResponseRedirect(f"{APP_URL}/auth/jwt/login?{query}#{fragment}")
+        response["Cache-Control"] = "no-store"
+        response["Referrer-Policy"] = "no-referrer"
+        return response
 
     except Exception as e:
         logger.error("aws_marketplace_launch_failed", error_type=type(e).__name__)

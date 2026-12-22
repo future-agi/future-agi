@@ -108,7 +108,11 @@ export const useAlertStore = create((set, get) => ({
   // ========== DATA STATE ==========
   selectedProject: null,
   alertType: "span_response_time",
+  prefillMetricType: "",
   prefillMetric: "",
+  prefillName: "",
+  prefillFilters: null,
+  prefillNotices: [],
   hasData: true,
   currentPageAlertList: [],
   columnDefs: initialColumnDefs,
@@ -138,8 +142,29 @@ export const useAlertStore = create((set, get) => ({
 
   setDuplicateAlertName: (name) => set({ duplicateAlertName: name }),
 
+  setPrefillMetricType: (metricType) =>
+    set({ prefillMetricType: typeof metricType === "string" ? metricType : "" }),
+
   setPrefillMetric: (metric) =>
     set({ prefillMetric: typeof metric === "string" ? metric : "" }),
+
+  setPrefillName: (name) =>
+    set({ prefillName: typeof name === "string" ? name : "" }),
+
+  setPrefillFilters: (filters) =>
+    set({
+      prefillFilters:
+        filters && typeof filters === "object" && !Array.isArray(filters)
+          ? filters
+          : null,
+    }),
+
+  setPrefillNotices: (notices) =>
+    set({
+      prefillNotices: Array.isArray(notices)
+        ? notices.filter((item) => typeof item === "string" && item.trim())
+        : [],
+    }),
 
   handleStartCreatingAlerts: () => {
     const { selectedProject, mainPage, openSheetView } = get();
@@ -158,7 +183,11 @@ export const useAlertStore = create((set, get) => ({
     set({
       openCreateAlerts: false,
       duplicateAlertName: "",
+      prefillMetricType: "",
       prefillMetric: "",
+      prefillName: "",
+      prefillFilters: null,
+      prefillNotices: [],
     });
   },
 
@@ -386,7 +415,11 @@ export const resetAlertStoreState = () => {
     // DATA STATE
     selectedProject: null,
     alertType: "span_response_time",
+    prefillMetricType: "",
     prefillMetric: "",
+    prefillName: "",
+    prefillFilters: null,
+    prefillNotices: [],
     hasData: true,
     currentPageAlertList: [],
     columnDefs: initialColumnDefs,
