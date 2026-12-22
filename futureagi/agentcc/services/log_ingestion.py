@@ -196,7 +196,7 @@ def _claim_webhook_budget_keys(candidates):
         by_webhook.setdefault(webhook.id, []).append((entry, event))
 
     now = timezone.now()
-    claimed = set()
+    claimed: set[int] = set()
     locked = (
         AgentccWebhook.no_workspace_objects.select_for_update()
         .filter(id__in=list(by_webhook))
@@ -346,18 +346,19 @@ def _dispatch_webhook_events(org, logs, keys=None):
     # A webhook's budget keys are claimed and its events written in one
     # transaction, so a failed write never spends a key without an event.
     # Delivery runs outside it, never under the webhook row locks.
-    with transaction.atomic():
-        if budget_candidates:
-            claimed = _claim_webhook_budget_keys(budget_candidates)
-            events_to_create = [
-                event
-                for event in events_to_create
-                if event.event_type != "budget.exceeded" or id(event) in claimed
-            ]
-        if events_to_create:
-            AgentccWebhookEvent.no_workspace_objects.bulk_create(
-                events_to_create, ignore_conflicts=True
-            )
+    if events_to_create:
+        with transaction.atomic():
+            if budget_candidates:
+                claimed = _claim_webhook_budget_keys(budget_candidates)
+                events_to_create = [
+                    event
+                    for event in events_to_create
+                    if event.event_type != "budget.exceeded" or id(event) in claimed
+                ]
+            if events_to_create:
+                AgentccWebhookEvent.no_workspace_objects.bulk_create(
+                    events_to_create, ignore_conflicts=True
+                )
 
     if events_to_create:
         logger.info(
