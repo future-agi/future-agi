@@ -284,9 +284,15 @@ def problems(data: dict | None = None) -> list[str]:
     reg = {"fresh_install": set(), "every_install": set()}
     for row in registry.get("generators", []):
         if row.get("path") == "bin/lib/secrets.sh":
-            reg.setdefault(row.get("availability"), set()).update(
-                row.get("variables", [])
+            # replace_published_gateway_tokens replaces published defaults on any
+            # install, while INSTALL_SECRETS (fresh_only) still owns fresh-install
+            # generation and existing-Standalone warnings.
+            bucket = (
+                "fresh_install"
+                if row.get("symbol") == "replace_published_gateway_tokens"
+                else row.get("availability")
             )
+            reg.setdefault(bucket, set()).update(row.get("variables", []))
     if reg["fresh_install"] != generated("compose", "fresh_only") or reg[
         "every_install"
     ] != generated("compose", "keep_once_set"):

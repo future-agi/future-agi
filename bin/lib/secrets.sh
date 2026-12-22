@@ -335,10 +335,7 @@ write_secrets() { # fresh (0|1), distributed (0|1), project
         fi
       fi
     fi
-    # Fill unset or placeholder gateway tokens on fresh installs, then replace
-    # any published default (which the LLM gateway refuses on any install).
-    fill_secret AGENTCC_INTERNAL_API_KEY gen_secret
-    fill_secret AGENTCC_ADMIN_TOKEN gen_secret
+    # After the loop above: it already filled empty and CHANGEME- values.
     replace_published_gateway_tokens "$distributed"
   else
     # Before the warning below, which then names only what is left.

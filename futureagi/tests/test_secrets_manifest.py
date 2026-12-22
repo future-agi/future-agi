@@ -133,6 +133,8 @@ def test_the_bash_include_lists_what_bin_install_generates(data: dict) -> None:
         "SECRET_KEY",
         "PG_PASSWORD",
         "MINIO_ROOT_PASSWORD",
+        "AGENTCC_INTERNAL_API_KEY",
+        "AGENTCC_ADMIN_TOKEN",
         "CH_PASSWORD",
     ], "bin/install's order, which its messages print"
     assert set(array.group(1).split()) == fresh
