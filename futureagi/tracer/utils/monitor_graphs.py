@@ -307,6 +307,9 @@ def get_static_metric_graph_data(
             timeout_ms=deadline.remaining_ms(
                 MONITOR_GRAPH_CH_TIMEOUT_CAP_MS, floor_ms=1
             ),
+            # A result that arrives after the request wall is refused below, so
+            # the server stops reading there.
+            server_execution_cap_ms=deadline.remaining_ms(floor_ms=1),
             settings=MONITOR_CH_SETTINGS,
         )
         if hasattr(builder, "validate_result"):
@@ -477,6 +480,7 @@ def get_percentage_change_metric_graph_data(
             timeout_ms=deadline.remaining_ms(
                 MONITOR_GRAPH_CH_TIMEOUT_CAP_MS, floor_ms=1
             ),
+            server_execution_cap_ms=deadline.remaining_ms(floor_ms=1),
             settings=MONITOR_CH_SETTINGS,
         )
         deadline.remaining_ms(floor_ms=1)
@@ -558,6 +562,7 @@ def _evaluator_percentage_band(
         query,
         params,
         timeout_ms=deadline.remaining_ms(MONITOR_GRAPH_CH_TIMEOUT_CAP_MS, floor_ms=1),
+        server_execution_cap_ms=deadline.remaining_ms(floor_ms=1),
         settings=MONITOR_CH_SETTINGS,
     )
     deadline.remaining_ms(floor_ms=1)

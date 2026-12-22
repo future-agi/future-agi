@@ -373,11 +373,13 @@ def _eval_value(
     threshold_metric_value=None,
     start=None,
     end=None,
+    filters=None,
 ):
     from tracer.services.clickhouse.query_service import AnalyticsQueryService
 
     builder = MonitorMetricsQueryBuilderV2(
         project_id=project_id,
+        filters=filters,
         eval_config_id=cfg,
         eval_output_type=output_type,
         threshold_metric_value=threshold_metric_value,
@@ -971,6 +973,39 @@ def test_eval_membership_skips_a_tombstoned_span(ch, project_id):
     )
     # The re-versioned live span admits its eval once; the tombstoned one none.
     assert _eval_value(project_id, cfg, "SCORE") == 1.0
+
+
+@pytest.mark.usefixtures("unmerged_spans")
+def test_eval_membership_filters_the_newest_version(ch, project_id):
+    # Both reads of an attribute filter, the FINAL one and the scan for the
+    # matching rows, are narrowed to the evaluated spans. The filter still
+    # judges the newest version, and another eval's rows still add nothing.
+    cfg = str(uuid.uuid4())
+    prod = {"deployment.environment": "prod"}
+    dev = {"deployment.environment": "dev"}
+    to_prod = _span(project_id, attrs_string=dev)
+    to_dev = _span(project_id, attrs_string=prod)
+    other_eval = _span(project_id, attrs_string=prod)
+    _seed_versions(
+        ch,
+        _versions(to_prod, {"attrs_string": prod})
+        + _versions(to_dev, {"attrs_string": dev})
+        + _versions(other_eval, {}),
+    )
+    _seed_evals(
+        ch,
+        cfg,
+        [
+            {"span_id": to_prod["id"], "output_float": 1.0},
+            {"span_id": to_dev["id"], "output_float": 0.0},
+        ],
+    )
+    _seed_evals(
+        ch,
+        str(uuid.uuid4()),
+        [{"span_id": other_eval["id"], "output_float": 0.0}],
+    )
+    assert _eval_value(project_id, cfg, "SCORE", filters=_PROD_FILTER) == 1.0
 
 
 @pytest.mark.usefixtures("unmerged_spans")
