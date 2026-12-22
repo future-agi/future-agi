@@ -20,11 +20,14 @@ lookup path.
 
 from __future__ import annotations
 
+import functools
 import math
 import re
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from contextvars import ContextVar
 from datetime import timedelta
+from typing import Any, TypeVar, cast
 
 import structlog
 from django.core.cache import cache
@@ -51,6 +54,8 @@ from django.utils import timezone
 from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
 
 logger = structlog.get_logger(__name__)
+
+_Read = TypeVar("_Read", bound=Callable[..., Any])
 
 # ── Groups and ids ──────────────────────────────────────────────────────────
 MEASURE_GROUPS: list[dict] = [
@@ -636,6 +641,13 @@ def rate_counts(measure_id: str, row: dict) -> tuple[int, int] | None:
 
 
 # ── thumbs_down_rate ────────────────────────────────────────────────────────
+# The rate's ``attr:`` id for every read inside ``one_votes_measure``, found
+# when first asked for.
+_shared_votes: ContextVar[Callable[[], str | None] | None] = ContextVar(
+    "topics_shared_votes", default=None
+)
+
+
 def thumbs_key(attrs_rows) -> str | None:
     """The attribute key that holds thumbs-down votes (yes/no values), from a
     sample of facts' ``attrs``; None when the project sends none. A key whose
@@ -668,14 +680,58 @@ def _most_held(seen: Mapping[str, int]) -> str | None:
 
 def resolve_thumbs(measure_id: str, facts_qs) -> str | None:
     """``thumbs_down_rate`` as the ``attr:`` id it reads (None when the
-    project has no thumbs-down attribute); any other id unchanged. It is
-    found in the newest facts, as the catalog that offers the measure finds
-    it: rows taken in no order come in the table's, which puts a session
-    written again since it was read, as a voted one is, after every other.
-    When few sessions vote, and none of those does, it is looked for in the
-    newest VOTES_MAX_UNITS."""
+    project has no thumbs-down attribute); any other id unchanged. Inside
+    ``one_votes_measure`` it is the window's, else the one these facts hold
+    (``votes_measure``)."""
     if measure_id != "thumbs_down_rate":
         return measure_id
+    shared = _shared_votes.get()
+    return votes_measure(facts_qs) if shared is None else shared()
+
+
+def shared_votes() -> str | None:
+    """The id ``one_votes_measure`` found; None outside it, or for none."""
+    shared = _shared_votes.get()
+    return None if shared is None else shared()
+
+
+def one_votes_measure(read: _Read) -> _Read:
+    """A read of a window's topics whose thumbs-down rates all come from the
+    one attribute found for the whole window (``analytics.window_votes``),
+    whichever topic, subtopic, side of a release or window before it a rate
+    is over. Each would otherwise look for its own, and where few sessions
+    vote that is a pass over up to VOTES_MAX_UNITS facts. The read takes the
+    project first, and ``window`` and ``measure_id`` by name."""
+
+    @functools.wraps(read)
+    def reading(project, *args, window, measure_id, **kwargs):
+        def body():
+            return read(
+                project, *args, window=window, measure_id=measure_id, **kwargs
+            )
+
+        if measure_id != "thumbs_down_rate" or _shared_votes.get() is not None:
+            return body()
+        from tracer.services.topics import analytics
+
+        token = _shared_votes.set(
+            functools.cache(lambda: analytics.window_votes(project, window))
+        )
+        try:
+            return body()
+        finally:
+            _shared_votes.reset(token)
+
+    return cast(_Read, reading)
+
+
+def votes_measure(facts_qs) -> str | None:
+    """The ``attr:`` id of the attribute the facts' thumbs-down votes are
+    under. It is found in the newest facts, as the catalog that offers the
+    measure finds it: rows taken in no order come in the table's, which puts
+    a session written again since it was read, as a voted one is, after
+    every other. When few sessions vote, and none of those does, it is
+    looked for in the newest VOTES_MAX_UNITS."""
     newest = facts_qs.order_by("-started_at")
     key = thumbs_key(newest.values_list("attrs", flat=True)[:SAMPLE_SIZE])
     if key is None:

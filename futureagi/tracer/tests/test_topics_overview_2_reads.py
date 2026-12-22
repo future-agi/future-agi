@@ -31,6 +31,7 @@ from tracer.services.topics import (
     store,
     topic_detail,
 )
+from tracer.services.topics.explore import moved
 from tracer.tests._topics import live, topic
 
 pytestmark = pytest.mark.django_db
@@ -895,3 +896,97 @@ def test_a_topic_page_is_read_from_its_copy(world):
 
     assert fact_reads(warm) <= 1
     assert second == first
+
+
+# ── The thumbs-down rate where few sessions vote ────────────────────────────
+VOTES = {at(days=3): False, at(days=4): True, at(days=6): True, at(days=10): True}
+
+
+@pytest.fixture
+def looked(world, monkeypatch):
+    """Notes each time the thumbs-down attribute is looked for past the
+    newest sessions, which hold no vote here: a pass over up to
+    VOTES_MAX_UNITS facts."""
+    monkeypatch.setattr(measures, "SAMPLE_SIZE", 1)
+    noted: list = []
+    look = measures._voted_key
+
+    def noting(newest):
+        noted.append(1)
+        return look(newest)
+
+    monkeypatch.setattr(measures, "_voted_key", noting)
+    return noted
+
+
+def vote(world):
+    for row in store.facts(world["project"]).filter(started_at__in=list(VOTES)):
+        row.attrs = {"annotation.thumbs": VOTES[row.started_at]}
+        row.save(update_fields=["attrs"])
+
+
+def moved_values(world):
+    rows = moved.gather_rows(
+        world["project"], None, "want", WINDOW, None, "thumbs_down_rate"
+    )
+    return {row["name"]: row["v"] for row in rows}
+
+
+def test_a_page_looks_for_a_rare_vote_once(world, looked):
+    """However many topics, subtopics and windows it reads the rate over,
+    with the numbers each would read on its own."""
+    vote(world)
+    result = overview(world, measure="thumbs_down_rate", daily_measure=True)
+    rows = {name: row["measure"] for name, row in by_name(result).items()}
+    assert (rows["Refunds"]["value"], rows["Refunds"]["previous"]) == (0.5, 1.0)
+    assert rows["Billing"]["value"] == 1.0
+    assert rows["New thing"]["value"] is None
+    assert result["totals"]["measure"]["value"] == pytest.approx(2 / 3)
+    assert looked == [1]
+
+    # Every other page of the window reads the one found, until a session is
+    # read; then each looks once too.
+    page = detail(world, measure_id="thumbs_down_rate")
+    assert cell(page, "measure")["value"] == 0.5
+    assert cell(page, "measure")["previous"] == 1.0
+    assert [sub["measure"]["value"] for sub in page["subtopics"]] == [0.0]
+    assert moved_values(world)["Refunds"] == 0.5
+    assert looked == [1]
+
+
+@pytest.mark.parametrize("page", ["cards", "topic", "moved"])
+def test_each_page_looks_for_a_rare_vote_once(world, looked, page):
+    vote(world)
+    if page == "cards":
+        changes.cards(
+            world["project"],
+            "want",
+            window=WINDOW,
+            compare="prev7",
+            measure_id="thumbs_down_rate",
+            unit_ids=None,
+            filters=[],
+        )
+    elif page == "topic":
+        detail(world, measure_id="thumbs_down_rate")
+    else:
+        assert moved_values(world)["Billing"] == 1.0
+    assert looked == [1]
+
+
+def test_no_vote_at_all_is_found_once_too(world, looked):
+    values = moved_values(world)
+    assert set(values.values()) == {None}
+    assert len(values) > 1
+    assert overview(world, measure="thumbs_down_rate")["totals"]["measure"] == {
+        "value": None,
+        "previous": None,
+        "delta": None,
+    }
+    assert looked == [1]
+    # A session read since may hold the first vote.
+    row = fact(world["project"], world["new"], at(minutes=20))
+    row.attrs, row.read_at = {"annotation.thumbs": True}, at(minutes=-1)
+    row.save(update_fields=["attrs", "read_at"])
+    assert moved_values(world)["New thing"] == 1.0
+    assert looked == [1]

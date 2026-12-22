@@ -60,7 +60,7 @@ from django.utils.dateparse import parse_datetime
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.topics import Topic, TopicConfig, TopicStatus
 from tracer.serializers.topics import BUILTIN_LENSES
-from tracer.services.topics import pg_memory
+from tracer.services.topics import measures, pg_memory
 from tracer.services.topics.alerts import ALERT_ORDER
 from tracer.services.topics.alerts import status_of as alert_status
 from tracer.utils.skill_files_read import (
@@ -2712,6 +2712,7 @@ def _keep(key: str | None, result: dict) -> None:
 
 
 @pg_memory.parallel_fallback()
+@measures.one_votes_measure
 def detail(
     project,
     topic: Topic,

@@ -741,6 +741,7 @@ def _warm_releases(project, lens: str, window) -> None:
     warm_bases(project, lens, window=window)
 
 
+@measures.one_votes_measure
 def _cards_body(
     project,
     lens: str,

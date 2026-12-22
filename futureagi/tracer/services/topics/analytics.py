@@ -627,11 +627,30 @@ def compare_window(project, window, compare: str) -> dict:
 
 def resolved_measure(project, measure_id: str, window) -> str | None:
     """The measure id a grouped read can aggregate: thumbs_down_rate becomes
-    the attribute it reads (None when there is none)."""
+    the attribute it reads (None when there is none), the one the page's
+    window reads when it is asked for one of the page's other windows
+    (``measures.one_votes_measure``)."""
     measure_id = measures.parse_id(measure_id)
     if measure_id != "thumbs_down_rate":
         return measure_id
-    return measures.resolve_thumbs(measure_id, _store().facts(project, window=window))
+    return measures.shared_votes() or window_votes(project, window)
+
+
+def window_votes(project, window) -> str | None:
+    """The attribute the window's thumbs-down votes are under
+    (``measures.votes_measure``), kept (``shared_read``), none included: a
+    page reads it several times, and where few sessions vote finding it
+    passes over up to ``measures.VOTES_MAX_UNITS`` facts. A session read
+    since looks for it again; the first vote on one already read shows once
+    the copy lapses, OVERVIEW_CACHE_S at most."""
+    return shared_read(
+        "votes",
+        project,
+        "",
+        {"window": [_iso(window[0]), _iso(window[1])]},
+        lambda: measures.votes_measure(_store().facts(project, window=window)),
+        stamp=str(_iso(_latest_read(project))),
+    )
 
 
 # ── Grouped reads ───────────────────────────────────────────────────────────
@@ -1884,6 +1903,7 @@ def overview(
     return result
 
 
+@measures.one_votes_measure
 def _overview_body(
     project,
     lens: str,
