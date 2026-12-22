@@ -72,6 +72,26 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 	}
 	var capacityExclusions []capacityExclusion
 	dispatched := false
+	// refuseTarget excludes target id, which may not serve model. When no other
+	// target runs, the caller is answered with refusal, which gives the
+	// permission as the reason.
+	refuseTarget := func(id, model string, refusal *models.APIError) error {
+		slog.Warn("failover target model refused",
+			"provider", id,
+			"error", rc.RedactForLog(refusal.Message),
+			"request_id", rc.RequestID,
+		)
+		// Chat keeps its attempts in the request log, a refused target as a
+		// skipped one. The native routes keep none.
+		if rc.Request != nil {
+			kind := models.AttemptPrimary
+			if dispatched {
+				kind = models.AttemptFailover
+			}
+			h.recordSkippedHop(rc, kind, models.ReasonPolicy, id, model)
+		}
+		return routing.ExcludeTarget(refusal)
+	}
 	registry := fo.CircuitBreakers()
 	overrides := h.targetOverrides(ctx, rc, rc.Metadata["org_id"], orgCfg)
 	// Honor sticky prompt_cache_key affinity on the primary attempt so
@@ -123,13 +143,15 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 		// key's and pipeline's model permissions, failing with the direct
 		// denial when not permitted.
 		if modelOverride != "" && modelOverride != rc.Model {
+			// A scheduled replay is held to the key's access groups on the
+			// requested model (scheduledTargetAdmission), not on the target's.
+			if !isScheduledReplay(callCtx) {
+				if err := h.routedModelACLFor(rc, modelOverride); err != nil {
+					return nil, refuseTarget(id, modelOverride, err)
+				}
+			}
 			if err := h.admitTargetModel(callCtx, rc, modelOverride); err != nil {
-				slog.Warn("failover target model refused",
-					"provider", id,
-					"error", rc.RedactForLog(err.Message),
-					"request_id", rc.RequestID,
-				)
-				return nil, routing.ExcludeTarget(err)
+				return nil, refuseTarget(id, modelOverride, err)
 			}
 		}
 		resolved[id] = p
