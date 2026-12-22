@@ -214,16 +214,20 @@ def test_saved_password_is_not_kept_for_another_smtp_server(
 
 
 @pytest.mark.parametrize(
-    "change",
+    ("saved_port", "change"),
     [
-        {"from_email": "new@example.com"},
-        {"host": " SMTP.example.com ", "port": "587"},
+        (587, {"from_email": "new@example.com"}),
+        (587, {"host": " SMTP.example.com ", "port": "587"}),
+        (None, {"port": 587}),
+        (" 587 ", {"port": 587}),
     ],
 )
 def test_saved_password_is_kept_for_the_same_smtp_server(
-    auth_client, organization, change
+    auth_client, organization, saved_port, change
 ):
-    alert = _create_saved_alert(organization, "saved-login", "smtp", SAVED_LOGIN)
+    alert = _create_saved_alert(
+        organization, "saved-login", "smtp", {**SAVED_LOGIN, "port": saved_port}
+    )
 
     response = auth_client.patch(
         f"{ALERTS_URL}{alert.id}/", {"provider_config": change}, format="json"

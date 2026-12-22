@@ -313,7 +313,10 @@ def _normalize_smtp_host(host) -> str:
 
 
 def _smtp_server(config: dict) -> tuple[str, str]:
-    return _normalize_smtp_host(config.get("host")), str(config.get("port", 587))
+    # A saved port may be null or text; the sender reads null as 587.
+    port = config.get("port")
+    port = "587" if port is None else str(port).strip()
+    return _normalize_smtp_host(config.get("host")), port
 
 
 def _merge_smtp_provider_config(current_config: dict, incoming_config: dict) -> dict:
