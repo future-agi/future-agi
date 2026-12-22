@@ -1848,6 +1848,217 @@ def test_catalogue_source_organization_community_and_digest_deduplication(
 
 
 @override_settings(ENV_HUB_PRIVATE_PUBLISH=True, ENV_HUB_PUBLIC_PUBLISH=False)
+def test_catalogue_shows_same_org_fork_alongside_original_and_accepts_interest(
+    release_archive_store: dict[str, bytes],
+) -> None:
+    org_a, ws_a, _ = _create_org_and_workspaces("SameOrgForkA")
+    org_b, ws_b, _ = _create_org_and_workspaces("SameOrgForkB")
+    pub_a = _create_publisher(org_a, handle="forkorg")
+    pub_b = _create_publisher(org_b, handle="commorg")
+
+    org_env, org_suite, org_pub = _create_sealed_release_pair(
+        organization=org_a,
+        workspace=ws_a,
+        name="ops_world",
+        archive_store=release_archive_store,
+    )
+    _create_hub_version_entry(
+        publisher=pub_a,
+        name="ops-world",
+        visibility=EnvHubVisibility.PRIVATE,
+        owner_org=org_a,
+        owner_workspace=ws_a,
+        environment_release=org_env,
+        suite_release=org_suite,
+        public_suite_release=org_pub,
+        title="Org Ops World",
+        summary="Operations workflow environment.",
+        split_counts={"train": 2, "test": 1},
+    )
+
+    comm_env, comm_suite, comm_pub = _create_sealed_release_pair(
+        organization=org_b,
+        workspace=ws_b,
+        name="shared_comm",
+        archive_store=release_archive_store,
+    )
+    _create_hub_version_entry(
+        publisher=pub_b,
+        name="shared-comm",
+        visibility=EnvHubVisibility.PUBLIC,
+        environment_release=comm_env,
+        suite_release=comm_suite,
+        public_suite_release=comm_pub,
+        title="Shared Community World",
+    )
+
+    client_a = _member_client(org_a, ws_a)
+    client_b = _member_client(org_b, ws_b)
+
+    before_org = client_a.get(CATALOGUE_URL, {"source": "organization"})
+    assert before_org.status_code == status.HTTP_200_OK, before_org.data
+    assert [item["hub_ref"] for item in before_org.data["results"]] == [
+        "@forkorg/ops-world"
+    ]
+
+    # Same-org fork shares environment_digest and suite_digest with @forkorg/ops-world.
+    same_org_fork = client_a.post(
+        _fork_url("forkorg", "ops-world"),
+        {},
+        format="json",
+        HTTP_IDEMPOTENCY_KEY="same-org-cat-fork",
+    )
+    assert same_org_fork.status_code == status.HTTP_201_CREATED, same_org_fork.json()
+    assert same_org_fork.json()["ref"] == "@forkorg/ops-world-fork"
+    assert same_org_fork.json()["digests"]["environment_digest"] == org_env.digest
+    assert same_org_fork.json()["digests"]["suite_digest"] == org_suite.digest
+
+    after_same_org_fork = client_a.get(CATALOGUE_URL, {"source": "organization"})
+    assert (
+        after_same_org_fork.status_code == status.HTTP_200_OK
+    ), after_same_org_fork.data
+    serializer = HarnessCatalogueListResponseSerializer(data=after_same_org_fork.data)
+    assert serializer.is_valid(), serializer.errors
+
+    by_ref = {item["hub_ref"]: item for item in after_same_org_fork.data["results"]}
+    assert set(by_ref) == {"@forkorg/ops-world", "@forkorg/ops-world-fork"}
+    assert after_same_org_fork.data["filtered_total"] == 2
+    source_facet = {
+        opt["value"]: opt["count"]
+        for opt in after_same_org_fork.data["facets"]["source"]
+    }
+    assert source_facet["organization"] == 2
+    assert sum(source_facet.values()) == after_same_org_fork.data["total"]
+
+    orig_item = by_ref["@forkorg/ops-world"]
+    fork_item = by_ref["@forkorg/ops-world-fork"]
+    assert orig_item["entry_key"] != fork_item["entry_key"]
+    assert orig_item["entry_key"] == f"release:{org_env.digest}"
+    assert fork_item["entry_key"] == "hub:forkorg/ops-world-fork"
+    for item in (orig_item, fork_item):
+        assert item["source_kind"] == "organization"
+        assert item["source_label"] == "Organization"
+        assert item["can_run"] is True
+        assert item["support_status"] == "ready_to_run"
+        assert item["support_label"] == "Ready to run"
+        assert item["tasks_count"] == 3
+        assert item["splits"] == ["train", "test"]
+        assert item["split_counts"] == {"train": 2, "test": 1}
+        assert item["release"] is not None
+        assert item["release"]["digest"] == org_env.digest
+        assert item["can_fork"] is True
+    assert fork_item["hub_handle"] == "forkorg"
+    assert fork_item["hub_name"] == "ops-world-fork"
+    assert fork_item["hub_version"] == "1.0.0"
+
+    # Searching by the fork's hub ref resolves the forked entry directly.
+    search_resp = client_a.get(
+        CATALOGUE_URL, {"source": "organization", "q": "ops-world-fork"}
+    )
+    assert search_resp.status_code == status.HTTP_200_OK
+    assert [item["hub_ref"] for item in search_resp.data["results"]] == [
+        "@forkorg/ops-world-fork"
+    ]
+
+    # Interest endpoint accepts the forked entry's hub:<handle>/<name> entry_key and isolates orgs.
+    interest_url = "/simulate/api/harness-releases/catalogue/interest/"
+    interest_resp = client_a.post(
+        interest_url,
+        {"entry_key": fork_item["entry_key"]},
+        format="json",
+    )
+    assert interest_resp.status_code == status.HTTP_200_OK, interest_resp.data
+    assert interest_resp.data == {
+        "entry_key": "hub:forkorg/ops-world-fork",
+        "requested": True,
+        "interest_count": 1,
+    }
+    after_interest = {
+        item["hub_ref"]: item
+        for item in client_a.get(CATALOGUE_URL, {"source": "organization"}).data[
+            "results"
+        ]
+    }
+    assert after_interest["@forkorg/ops-world-fork"]["interest_count"] == 1
+    assert after_interest["@forkorg/ops-world-fork"]["user_requested"] is True
+    assert after_interest["@forkorg/ops-world"]["interest_count"] == 0
+    assert after_interest["@forkorg/ops-world"]["user_requested"] is False
+
+    cross_org_interest = client_b.post(
+        interest_url,
+        {"entry_key": fork_item["entry_key"]},
+        format="json",
+    )
+    assert cross_org_interest.status_code == status.HTTP_404_NOT_FOUND
+
+    # A second same-org fork with a custom title also appears alongside both entries.
+    custom_fork = client_a.post(
+        _fork_url("forkorg", "ops-world"),
+        {"name": "ops-world-custom", "title": "Ops World Custom"},
+        format="json",
+        HTTP_IDEMPOTENCY_KEY="same-org-cat-fork-custom",
+    )
+    assert custom_fork.status_code == status.HTTP_201_CREATED, custom_fork.json()
+    three_org = {
+        item["hub_ref"]: item
+        for item in client_a.get(CATALOGUE_URL, {"source": "organization"}).data[
+            "results"
+        ]
+    }
+    assert set(three_org) == {
+        "@forkorg/ops-world",
+        "@forkorg/ops-world-fork",
+        "@forkorg/ops-world-custom",
+    }
+    assert three_org["@forkorg/ops-world-custom"]["name"] == "Ops World Custom"
+    assert (
+        three_org["@forkorg/ops-world-custom"]["entry_key"]
+        == "hub:forkorg/ops-world-custom"
+    )
+    assert three_org["@forkorg/ops-world-custom"]["can_run"] is True
+    assert three_org["@forkorg/ops-world-custom"]["release"]["digest"] == org_env.digest
+
+    # Cross-org fork of a community entry still deduplicates the community duplicate by digest.
+    before_comm = client_a.get(CATALOGUE_URL, {"source": "community"})
+    assert before_comm.status_code == status.HTTP_200_OK
+    assert [item["hub_ref"] for item in before_comm.data["results"]] == [
+        "@commorg/shared-comm"
+    ]
+
+    comm_fork = client_a.post(
+        _fork_url("commorg", "shared-comm"),
+        {},
+        format="json",
+        HTTP_IDEMPOTENCY_KEY="cross-org-comm-dedup-fork",
+    )
+    assert comm_fork.status_code == status.HTTP_201_CREATED, comm_fork.json()
+
+    after_comm_full = client_a.get(CATALOGUE_URL)
+    assert after_comm_full.status_code == status.HTTP_200_OK
+    comm_matches = [
+        item
+        for item in after_comm_full.data["results"]
+        if (item["release"] and item["release"]["digest"] == comm_env.digest)
+        or item.get("hub_ref") in ("@forkorg/shared-comm", "@commorg/shared-comm")
+    ]
+    assert len(comm_matches) == 1
+    assert comm_matches[0]["source_kind"] == "organization"
+    assert comm_matches[0]["hub_ref"] == "@forkorg/shared-comm"
+    assert client_a.get(CATALOGUE_URL, {"source": "community"}).data["results"] == []
+
+    all_org_after = client_a.get(CATALOGUE_URL, {"source": "organization"}).data[
+        "results"
+    ]
+    assert {item["hub_ref"] for item in all_org_after} == {
+        "@forkorg/ops-world",
+        "@forkorg/ops-world-fork",
+        "@forkorg/ops-world-custom",
+        "@forkorg/shared-comm",
+    }
+    assert len({item["entry_key"] for item in all_org_after}) == 4
+
+
+@override_settings(ENV_HUB_PRIVATE_PUBLISH=True, ENV_HUB_PUBLIC_PUBLISH=False)
 def test_fork_official_postgres_release_and_removed_entry_410_vs_cross_org_404(
     release_archive_store: dict[str, bytes],
 ) -> None:
