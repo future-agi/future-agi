@@ -110,9 +110,7 @@ def _referenced_columns(column, messages):
         .values_list("id", "name")
         if str(pk) in text
         or str(pk).replace("-", "_") in text
-        or re.search(
-            r"(?<!\w)" + re.escape(name.split(".")[0]) + r"(?!\w)", templates
-        )
+        or re.search(r"(?<!\w)" + re.escape(name.split(".")[0]) + r"(?!\w)", templates)
     ]
 
 
@@ -199,7 +197,9 @@ def unfinished_rows(column, prompt):
     )
     unfinished = Q(
         Exists(
-            cells.filter(status__in=[CellStatus.RUNNING.value, StatusType.RUNNING.value])
+            cells.filter(
+                status__in=[CellStatus.RUNNING.value, StatusType.RUNNING.value]
+            )
         )
     )
     if prompt.status == StatusType.RUNNING.value:

@@ -3176,9 +3176,7 @@ class EditRunPromptColumnView(APIView):
                     row_ids = selected_rows(column, scope)
                     chosen = set(row_ids)
                     # Take over the rows a superseded run had not finished.
-                    row_ids += [
-                        row_id for row_id in unfinished if row_id not in chosen
-                    ]
+                    row_ids += [row_id for row_id in unfinished if row_id not in chosen]
                     Cell.objects.filter(
                         column=column, row_id__in=row_ids, deleted=False
                     ).update(

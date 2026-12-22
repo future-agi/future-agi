@@ -195,9 +195,7 @@ def edit_payload(data, scope=None, **changes):
 
 
 def edit(client, data, scope=None, **changes):
-    return client.post(
-        EDIT_URL, edit_payload(data, scope, **changes), format="json"
-    )
+    return client.post(EDIT_URL, edit_payload(data, scope, **changes), format="json")
 
 
 def fingerprints(data):
@@ -316,9 +314,7 @@ class TestScopedEditBilling:
                 "messages": [
                     {
                         "role": "user",
-                        "content": [
-                            {"type": "text", "text": "Briefly: {{Question}}"}
-                        ],
+                        "content": [{"type": "text", "text": "Briefly: {{Question}}"}],
                     }
                 ]
             },
@@ -446,9 +442,7 @@ class TestScopedEditBilling:
         assert len(billing.charges) == 3
         assert "scope" not in billing.dispatched[0]
 
-    def test_a_retried_dispatch_does_not_charge_again(
-        self, auth_client, data, billing
-    ):
+    def test_a_retried_dispatch_does_not_charge_again(self, auth_client, data, billing):
         run_all(auth_client, data, billing)
         Cell.objects.filter(id=data.inputs[2].id).update(value="question 2 edited")
         assert edit(auth_client, data, "changed").status_code == 200
