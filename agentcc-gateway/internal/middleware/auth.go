@@ -498,7 +498,8 @@ func CanonicalBearerScheme(next http.Handler) http.Handler {
 	})
 }
 
-// AuthorizationAPIKey parses the schemes accepted by KeyAuth.
+// AuthorizationAPIKey parses the "Bearer" and "Token" schemes in any letter
+// case. KeyAuth itself reads the key with RequestAPIKey.
 func AuthorizationAPIKey(header string) (string, bool) {
 	for _, scheme := range []string{"Bearer ", "Token "} {
 		if len(header) >= len(scheme) && strings.EqualFold(header[:len(scheme)], scheme) {

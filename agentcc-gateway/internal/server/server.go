@@ -1310,6 +1310,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	if adminAddr != "" {
 		var adminHandler http.Handler = adminRouter
 		adminHandler = s.trustedAccountPoolAdminMiddleware(adminHandler)
+		adminHandler = middleware.CanonicalBearerScheme(adminHandler)
 		adminHandler = middleware.Timeout(cfg.Server.MaxRequestTimeout)(adminHandler)
 		adminHandler = middleware.RequestID(adminHandler)
 		adminHandler = middleware.Recovery(adminHandler)

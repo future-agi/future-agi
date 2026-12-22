@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -18,7 +17,8 @@ import (
 )
 
 // Every layer that reads a credential accepts the same spellings of the Bearer
-// scheme: the key gate, the handlers, the auth plugin and license auth.
+// scheme: the key gate, the handlers, the auth plugin,
+// license auth and the admin routes on either listener.
 func TestBearerSchemeInAnyCaseIsAcceptedByEveryLayer(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -37,13 +37,28 @@ func TestBearerSchemeInAnyCaseIsAcceptedByEveryLayer(t *testing.T) {
 			t.Fatal(err)
 		}
 		srv := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
-		t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
+		releaseTestServer(t, srv)
 		return srv.httpServer.Handler
 	}
 	keyed := func(t *testing.T) http.Handler {
 		g := newManagedTestGatewayWith(t, managedOptIn(), managedGatewayOptions{authPlugin: true})
 		g.ledger.SetMicros("org-m", auth.USDToMicros(10))
 		return g.srv.httpServer.Handler
+	}
+	const adminToken = "synthetic-admin-bearer-token-0123456789"
+	admin := func(listenAddr string) func(*testing.T) http.Handler {
+		return func(t *testing.T) http.Handler {
+			cfg := config.DefaultConfig()
+			cfg.Admin.Token = adminToken
+			cfg.Admin.ListenAddr = listenAddr
+			registry, err := providers.NewRegistry(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := New(cfg, "", registry, pipeline.NewEngine(), auth.NewKeyStore(cfg.Auth), nil, nil, nil, testModelDBPtr(), nil, nil)
+			releaseTestServer(t, srv)
+			return srv.AdminHandler()
+		}
 	}
 	for _, tc := range []struct {
 		name, method, path, body, credential string
@@ -52,6 +67,8 @@ func TestBearerSchemeInAnyCaseIsAcceptedByEveryLayer(t *testing.T) {
 		{"models list handler", http.MethodGet, "/v1/models", "", managedOrgKey, keyed},
 		{"chat through the auth plugin", http.MethodPost, "/v1/chat/completions", chatBody(identTestModel), managedOrgKey, keyed},
 		{"license token", http.MethodPost, "/v1/chat/completions", `{"model":"turing_small","messages":[{"role":"user","content":"hello"}]}`, license, licensed},
+		{"admin route", http.MethodGet, "/-/keys", "", adminToken, admin("")},
+		{"admin route on its own listener", http.MethodGet, "/-/keys", "", adminToken, admin("127.0.0.1:0")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := tc.handler(t)
