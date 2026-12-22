@@ -128,6 +128,53 @@ describe("EmailAlertDialog", () => {
     );
   });
 
+  it.each([
+    ["SMTP host", "smtp.other.example"],
+    ["SMTP port", "2525"],
+  ])(
+    "asks for the saved SMTP password again when the %s changes",
+    async (label, value) => {
+      const user = userEvent.setup();
+      render(
+        <EmailAlertDialog
+          open
+          onClose={vi.fn()}
+          alert={{
+            id: "alert-1",
+            name: "SMTP alert",
+            recipients: ["ops@example.com"],
+            events: ["error.occurred"],
+            provider: "smtp",
+            provider_config: {
+              host: "smtp.example.com",
+              port: 587,
+              username: "ops-user",
+              password: "****",
+              from_email: "alerts@example.com",
+            },
+            cooldown_minutes: 5,
+            is_active: true,
+          }}
+        />,
+      );
+      const update = screen.getByRole("button", { name: "Update" });
+      await vi.waitFor(() => expect(update).toBeEnabled());
+
+      const field = screen.getByLabelText(new RegExp(label));
+      await user.clear(field);
+      await user.type(field, value);
+      await user.tab();
+
+      expect(
+        await screen.findByText(/Enter the password again/),
+      ).toBeInTheDocument();
+      expect(update).toBeDisabled();
+
+      await user.type(screen.getByLabelText("Password"), "new-password");
+      await vi.waitFor(() => expect(update).toBeEnabled());
+    },
+  );
+
   it("keeps Create off until the required fields are valid, with the reason next to each", async () => {
     const user = userEvent.setup();
     render(<EmailAlertDialog open onClose={vi.fn()} />);

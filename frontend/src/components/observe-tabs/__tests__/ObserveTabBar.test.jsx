@@ -10,7 +10,8 @@ import {
 } from "src/utils/test-utils";
 import React from "react";
 import { Route, Routes } from "react-router-dom";
-import ObserveTabBar, { typingInto } from "../ObserveTabBar";
+import ObserveTabBar from "../ObserveTabBar";
+import { typingInto } from "../shortcutGuards";
 import { ObserveHeaderContext } from "src/sections/project/context/ObserveHeaderContext";
 import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
 import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";
@@ -348,8 +349,8 @@ describe("ObserveTabBar — Insights tab", () => {
   });
 });
 
-// With the insightsHub flag on, "Insights hub ↗" opens the project in the hub.
-// The Insights tab stays until the hub becomes the only home for it.
+// With the insightsHub flag on, "Insights ↗" opens the project in the hub,
+// the only home of Insights then: the bar drops its own Insights tab.
 describe("ObserveTabBar — Insights hub link-out", () => {
   const hubLink = () =>
     screen.queryByRole("link", { name: "Open in Insights hub" });
@@ -375,34 +376,32 @@ describe("ObserveTabBar — Insights hub link-out", () => {
     setInsightsHubOverride(true);
     renderWithCtx();
     expect(hubLink()).toHaveAttribute("href", "/dashboard/insights/p1/reports");
-    expect(within(hubLink()).getByText("Insights hub")).toBeInTheDocument();
+    expect(within(hubLink()).getByText("Insights")).toBeInTheDocument();
   });
 
-  // The link reads "Insights hub", not a second "Insights" beside the tab.
-  it("keeps the Insights tab, told apart from the link by role and name", () => {
+  // One place for Insights: the link is the bar's only "Insights".
+  it("drops the bar's own Insights tab, leaving the link", () => {
     setInsightsHubOverride(true);
-    const onTabChange = vi.fn();
-    renderWithCtx({ onTabChange });
-    const tab = screen.getByRole("button", { name: "Insights" });
-    expect(tab).not.toBe(hubLink());
+    renderWithCtx();
+    expect(screen.queryByRole("button", { name: /^Insights/ })).toBeNull();
     expect(screen.getAllByText("Insights")).toHaveLength(1);
-    expect(within(tab).getByText("Insights")).toBeInTheDocument();
-    expect(within(hubLink()).queryByText("Insights")).toBeNull();
-    expect(within(hubLink()).getByText("Insights hub")).toBeInTheDocument();
-    fireEvent.click(tab);
-    expect(onTabChange).toHaveBeenCalledWith("insights");
-    expect(
-      screen.queryByRole("button", { name: "Open in Insights hub" }),
-    ).toBeNull();
+    expect(within(hubLink()).getByText("Insights")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Trace" })).toBeInTheDocument();
   });
 
-  it("is marked, like the locked Insights tab, when Reports is denied", () => {
+  it("keeps the bar's own Insights tab while the flag is off", () => {
+    renderWithCtx();
+    expect(
+      screen.getByRole("button", { name: "Insights" }),
+    ).toBeInTheDocument();
+    expect(hubLink()).toBeNull();
+  });
+
+  it("is marked when Reports is denied", () => {
     setInsightsHubOverride(true);
     capabilities.denied = new Set(["insights"]);
     renderWithCtx();
-    expect(
-      screen.getByRole("button", { name: "Insights, Enterprise feature" }),
-    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Insights/ })).toBeNull();
     expect(hubLink()).toBeNull();
     const locked = screen.getByRole("link", {
       name: "Open in Insights hub, Enterprise feature",
@@ -700,14 +699,36 @@ describe("ObserveTabBar — Insights hub tooltip and T shortcut", () => {
     expect(window.history.length).toBe(entries);
   });
 
-  it("leaves A on the Insights tab", () => {
+  // With the hub the only home of Insights, A opens its Reports there.
+  it.each(["a", "A"])(
+    "opens this project's Reports in the hub on %s",
+    (key) => {
+      setInsightsHubOverride(true);
+      setTopicsTabOverride(true);
+      const onTabChange = vi.fn();
+      renderWithCtx({ onTabChange });
+      press(key);
+      expect(window.location.pathname).toBe("/dashboard/insights/p1/reports");
+      expect(onTabChange).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not take A typed into a field or held down", () => {
     setInsightsHubOverride(true);
-    setTopicsTabOverride(true);
     const onTabChange = vi.fn();
     renderWithCtx({ onTabChange });
-    press("a");
-    expect(onTabChange).toHaveBeenCalledWith("insights");
+    const input = document.createElement("textarea");
+    document.body.appendChild(input);
+    try {
+      input.focus();
+      press("a", input);
+      expect(window.location.pathname).toBe("/");
+    } finally {
+      input.remove();
+    }
+    fireEvent.keyDown(document.body, { key: "a", repeat: true });
     expect(window.location.pathname).toBe("/");
+    expect(onTabChange).not.toHaveBeenCalled();
   });
 });
 

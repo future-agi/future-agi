@@ -1043,6 +1043,10 @@
     "count": 1,
     "reason": "Redis wrapper Do, no credential (key ID and hash are not secret): CheckCredentialRevocation runs SISMEMBER of the historical key ID, then of the credential hash, on the gateway's own Redis. Exact function/count only."
   },
+  "internal/redisstate/revocation_unheld.go|*KeyRevocationBroadcaster.TombstoneUnheldKeyID|Do": {
+    "count": 2,
+    "reason": "Redis wrapper Do, no credential (key ID is not secret): TombstoneUnheldKeyID SADDs the revoked key's ID to the gateway's own ID tombstone set agentcc:key:revoked, then PUBLISHes the same ID on agentcc:key:revoke. Only an ID of the minted random form (\"key_\" + 24 hex) is written, never a key, hash or configuration slot. Exact function/count only."
+  },
   "internal/redisstate/spendguard.go|*SpendGuardStore.run|Do": {
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."

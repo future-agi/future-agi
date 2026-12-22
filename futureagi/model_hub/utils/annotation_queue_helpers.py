@@ -805,7 +805,7 @@ def resolve_default_queue_item_for_source(source_type, source_obj, organization,
     column on ``QueueItem`` is a ``CharField``-like that accepts the str
     UUID identically either way.
     """
-    from model_hub.models.annotation_queues import QueueItem
+    from model_hub.models.annotation_queues import PROJECT_SCOPED_QUEUE_FKS
     from model_hub.models.choices import QueueItemStatus
 
     if organization is None:
@@ -840,18 +840,20 @@ def resolve_default_queue_item_for_source(source_type, source_obj, organization,
     if source_pk is None:
         return None
 
-    item, _ = QueueItem.objects.get_or_create(
-        queue=queue,
-        source_type=source_type,
-        **{f"{fk_field}_id": source_pk},
-        deleted=False,
+    # A tracer default queue is the source copy's project; stamp it as
+    # add_items does, so reads pinned to one copy can tell its notes
+    # from another copy's. Other default queues have no project.
+    project_id = queue.project_id
+    if not project_id and fk_field in PROJECT_SCOPED_QUEUE_FKS:
+        project_id = getattr(source_obj, "project_id", None)
+    item, _ = get_or_create_source_queue_item(
+        queue,
+        source_type,
+        source_pk,
+        project_id=project_id,
         defaults={
             "organization": queue.organization,
             "workspace": queue.workspace,
-            # A tracer default queue is the source copy's project; stamp it as
-            # add_items does, so reads pinned to one copy can tell its notes
-            # from another copy's. Other default queues have no project.
-            "project_id": getattr(source_obj, "project_id", None) or queue.project_id,
             "status": QueueItemStatus.PENDING.value,
             **(
                 {"source_preview": preview_payload}
@@ -869,6 +871,55 @@ def resolve_default_queue_item_for_source(source_type, source_obj, organization,
         },
     )
     return item
+
+
+def get_or_create_source_queue_item(
+    queue,
+    source_type,
+    source_pk,
+    *,
+    project_id=None,
+    defaults=None,
+    manager=None,
+):
+    """Get or create the active single-source item for ``source_pk`` on ``queue``.
+
+    Collector IDs (trace / span / session) are unique only within a project,
+    so their identity is (queue, project, id). A queue may also hold one legacy
+    row whose project was never recorded. An item stamped with ``project_id``
+    wins, then the legacy row; otherwise a row stamped with ``project_id`` is
+    created. A bare-id lookup would match both rows and raise
+    MultipleObjectsReturned. Other sources keep the (queue, id) identity and
+    take ``project_id`` as a default only.
+    """
+    from model_hub.models.annotation_queues import PROJECT_SCOPED_QUEUE_FKS, QueueItem
+
+    fk_field = get_fk_field_name(source_type)
+    qs_manager = manager if manager is not None else QueueItem.objects
+    identity = {
+        "queue": queue,
+        "source_type": source_type,
+        f"{fk_field}_id": source_pk,
+        "deleted": False,
+    }
+    defaults = dict(defaults or {})
+    if fk_field not in PROJECT_SCOPED_QUEUE_FKS:
+        defaults.setdefault("project_id", project_id)
+        return qs_manager.get_or_create(**identity, defaults=defaults)
+
+    scopes = Q(project__isnull=True)
+    if project_id:
+        scopes |= Q(project_id=project_id)
+    existing = (
+        qs_manager.filter(scopes, **identity)
+        .order_by(F("project_id").asc(nulls_last=True), "created_at", "pk")
+        .first()
+    )
+    if existing is not None:
+        return existing, False
+    return qs_manager.get_or_create(
+        **identity, project_id=project_id or None, defaults=defaults
+    )
 
 
 def resolve_source_object(
@@ -5348,15 +5399,21 @@ def _add_source_ids_to_queue(
             "error": AUTOMATION_RULE_MATCH_LIMIT_ERROR,
         }
 
-    from model_hub.models.annotation_queues import QueueItem
+    from model_hub.models.annotation_queues import PROJECT_SCOPED_QUEUE_FKS, QueueItem
 
     candidate_ids = list(dict.fromkeys(source_ids))
+    # Collector IDs are unique only within a project: dedup on (project, id)
+    # so another project's copy is neither a duplicate nor counted as created
+    # here. Created rows are re-read by generated pk.
+    identity = {f"{fk_field}_id__in": candidate_ids}
+    if fk_field in PROJECT_SCOPED_QUEUE_FKS:
+        identity["project_id"] = project_id
     existing_source_ids = {
         str(source_id)
         for source_id in QueueItem.objects.filter(
             queue=rule.queue,
             deleted=False,
-            **{f"{fk_field}_id__in": candidate_ids},
+            **identity,
         ).values_list(f"{fk_field}_id", flat=True)
     }
 
@@ -5384,35 +5441,23 @@ def _add_source_ids_to_queue(
             )
         )
 
-    added = 0
-    newly_created_ids = set()
+    created_items = []
     if items_to_create:
         QueueItem.objects.bulk_create(items_to_create, ignore_conflicts=True)
-        current_source_ids = {
-            str(source_id)
-            for source_id in QueueItem.objects.filter(
-                queue=rule.queue,
-                deleted=False,
-                **{f"{fk_field}_id__in": candidate_ids},
-            ).values_list(f"{fk_field}_id", flat=True)
-        }
-        newly_created_ids = current_source_ids - existing_source_ids
-        added = len(newly_created_ids)
-
-    duplicates = len(candidate_ids) - added
-
-    if newly_created_ids:
-        # Re-read the actually-persisted rows so auto-assign + queue
-        # reactivation operate on real DB ids (some may have lost the
-        # ignore_conflicts race).
+        # Query the UUIDs we generated, not merely matching source IDs: another
+        # rule can win a queue uniqueness race and must not inflate our count.
         created_items = list(
             QueueItem.objects.filter(
                 queue=rule.queue,
                 deleted=False,
-                **{f"{fk_field}_id__in": list(newly_created_ids)},
+                pk__in=[item.pk for item in items_to_create],
             )
         )
-        _finalize_automation_items(rule, created_items)
+        if created_items:
+            _finalize_automation_items(rule, created_items)
+
+    added = len(created_items)
+    duplicates = len(candidate_ids) - added
 
     _update_rule_stats(rule, added=added)
     result = {
@@ -5831,7 +5876,7 @@ def filter_dataset_rows_to_workspace(qs, workspace):
 
 
 def _evaluate_rule_inner(rule, dry_run, user, cap, *, entitlement_cache=None):
-    from model_hub.models.annotation_queues import QueueItem
+    from model_hub.models.annotation_queues import PROJECT_SCOPED_QUEUE_FKS, QueueItem
 
     if rule.destination == "dataset":
         from model_hub.services.automation_destinations import (
@@ -6108,20 +6153,33 @@ def _evaluate_rule_inner(rule, dry_run, user, cap, *, entitlement_cache=None):
         .first()
     ) or 0
     if candidates:
-        # Batch-check existing items with a single query
-        existing_source_ids = set(
-            QueueItem.objects.filter(
+        # Collector IDs are unique only within a project: identity is
+        # (project, id) for them, as in add-items, and (None, id) otherwise.
+        # Duplicates are refused by the (queue, project, id) unique index;
+        # created rows are re-read by generated pk.
+        scoped = fk_field in PROJECT_SCOPED_QUEUE_FKS
+
+        def _identity(project_id, source_pk):
+            project = str(project_id) if scoped and project_id else None
+            return project, str(source_pk)
+
+        existing_keys = {
+            _identity(project_id, source_pk)
+            for project_id, source_pk in QueueItem.objects.filter(
                 queue=rule.queue,
                 deleted=False,
-                **{f"{fk_field}__in": candidates},
-            ).values_list(f"{fk_field}_id", flat=True)
-        )
+                **{f"{fk_field}_id__in": [obj.pk for obj in candidates]},
+            ).values_list("project_id", f"{fk_field}_id")
+        }
 
         items_to_create = []
+        staged_keys = set()
         for obj in candidates:
-            if obj.pk in existing_source_ids:
+            key = _identity(getattr(obj, "project_id", None), obj.pk)
+            if key in existing_keys or key in staged_keys:
                 duplicates += 1
                 continue
+            staged_keys.add(key)
             max_order += 1
             items_to_create.append(
                 QueueItem(
@@ -6131,36 +6189,32 @@ def _evaluate_rule_inner(rule, dry_run, user, cap, *, entitlement_cache=None):
                     workspace=rule.queue.workspace,
                     project_id=getattr(obj, "project_id", None),
                     order=max_order,
-                    **{fk_field: obj},
+                    **{f"{fk_field}_id": obj.pk},
                 )
             )
 
         added = 0
         if items_to_create:
             # ignore_conflicts so a concurrent evaluator that already wrote
-            # the same source_id (queue + fk unique constraint) doesn't blow
-            # up this run with IntegrityError. Note: with ignore_conflicts,
-            # the in-memory objects don't get their PKs populated, so we
-            # re-read freshly persisted rows below before bulk_update.
+            # the same (queue, project, id) doesn't fail this run with
+            # IntegrityError. Re-read by generated pk so a lost race never
+            # inflates `added`.
             QueueItem.objects.bulk_create(items_to_create, ignore_conflicts=True)
-            staged_source_ids = [
-                obj.pk for obj in candidates if obj.pk not in existing_source_ids
-            ]
-            if staged_source_ids:
-                created_items = list(
-                    QueueItem.objects.filter(
-                        queue=rule.queue,
-                        deleted=False,
-                        **{f"{fk_field}__in": staged_source_ids},
-                    )
+            created_items = list(
+                QueueItem.objects.filter(
+                    queue=rule.queue,
+                    deleted=False,
+                    pk__in=[item.pk for item in items_to_create],
                 )
-                added = len(created_items)
-                # Wire automation-created items through the same finalize
-                # path manual adds use: auto-assign by load-balancing
-                # across queue annotators, and reactivate the queue if it
-                # was previously marked complete.
-                if created_items:
-                    _finalize_automation_items(rule, created_items)
+            )
+            added = len(created_items)
+            duplicates += len(items_to_create) - added
+            # Wire automation-created items through the same finalize
+            # path manual adds use: auto-assign by load-balancing
+            # across queue annotators, and reactivate the queue if it
+            # was previously marked complete.
+            if created_items:
+                _finalize_automation_items(rule, created_items)
 
     _update_rule_stats(rule, added=added)
 

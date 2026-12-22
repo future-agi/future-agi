@@ -507,7 +507,8 @@ def provision_key(
                     "is_platform_key": bool(is_platform_key),
                     "encrypted_raw_key": encrypted_raw,
                     "deleted": False,
-                    **({"expires_at": expires_at} if expires_at is not None else {}),
+                    # Key metadata can set an expiry too: store the gateway's.
+                    "expires_at": expires_at or _gateway_expires_at(result),
                 },
             )
         # A workspace delete revokes its keys, deactivates the workspace, then
@@ -541,7 +542,12 @@ def provision_key(
 def update_key(api_key, **kwargs):
     """
     Update an API key on the Go gateway and update the local record.
-    Accepted kwargs: name, owner, models, providers, metadata.
+    Accepted kwargs: name, owner, allowed_models, allowed_providers, metadata,
+    metadata_enforcement, expires_at.
+
+    The gateway's update call takes no expiry: every replica reads a changed
+    ``expires_at`` from the key list on its next successful key sync, normally
+    within about a minute.
     """
     if "metadata" in kwargs:
         # The gateway merges metadata into the key, so every update re-sends
@@ -602,12 +608,22 @@ def update_key(api_key, **kwargs):
         "allowed_providers",
         "metadata",
         "metadata_enforcement",
+        "expires_at",
     ):
         if field in kwargs:
             setattr(api_key, field, kwargs[field])
             update_fields.append(field)
 
-    api_key.save(update_fields=update_fields)
+    if "expires_at" not in kwargs:
+        api_key.save(update_fields=update_fields)
+        return api_key
+
+    from agentcc.services import deployment_grants
+
+    with transaction.atomic():
+        deployment_grants.lock_grant_of(api_key)
+        api_key.save(update_fields=update_fields)
+        deployment_grants.key_expiry_changed(api_key)
     return api_key
 
 
@@ -899,6 +915,7 @@ def expire_previous_secrets(now=None):
                 target_id=key.id,
                 changes={},
                 metadata={
+                    "key_name": key.name,
                     "key_prefix": key.key_prefix,
                     "gateway_key_id": key.gateway_key_id,
                     "previous_key_prefix": key.previous_key_prefix,
@@ -958,6 +975,7 @@ def _audit_unconfirmed_retirement(api_key, error, *, resend=False):
     from tfc.utils.audit import log_audit
 
     metadata = {
+        "key_name": api_key.name,
         "gateway_key_id": api_key.gateway_key_id,
         "gateway_unconfirmed": True,
         "gateway_error_class": type(error).__name__,
@@ -987,15 +1005,12 @@ def retire_key(api_key):
 
     The gateway answers first, so a deleted key stops authenticating at once.
     A gateway that does not hold the key (404) or wrote a durable tombstone
-    (503 ``key_not_held_tombstoned``) counts as revoked; any other gateway
-    error raises ``GatewayClientError`` and leaves the key as it was.
+    (503 ``key_not_held_tombstoned``, audited as not confirmed) counts as
+    revoked; any other gateway error raises ``GatewayClientError`` and leaves
+    the key as it was.
     """
     if api_key.gateway_key_id:
-        try:
-            get_gateway_client().revoke_key(api_key.gateway_key_id)
-        except GatewayClientError as e:
-            if e.status_code != 404 and not _is_tombstoned_revocation(e):
-                raise
+        _revoke_for_retirement(get_gateway_client(), api_key)
     api_key.status = AgentccAPIKey.REVOKED
     api_key.save(update_fields=["status", "updated_at"])
     api_key.delete()
@@ -1183,7 +1198,7 @@ def sync_keys(org=None):
     all_gw_ids = [gk["id"] for gk in org_gateway_keys if gk.get("id")]
     existing_qs = AgentccAPIKey.no_workspace_objects.filter(
         gateway_key_id__in=all_gw_ids,
-    )
+    ).select_related("workspace")
     if org is not None:
         existing_qs = existing_qs.filter(organization=org)
     existing_keys = {k.gateway_key_id: k for k in existing_qs}
@@ -1248,6 +1263,16 @@ def sync_keys(org=None):
             if local_key.status == AgentccAPIKey.ACTIVE and gw_status == "revoked":
                 local_key.status = AgentccAPIKey.REVOKED
                 update_fields.append("status")
+            elif (
+                local_key.status == AgentccAPIKey.ACTIVE
+                and local_key.workspace is not None
+                and not local_key.workspace.is_active
+            ):
+                # A key of a deleted workspace: it is revoked on the gateway and
+                # never pushed back. Unconfirmed, it stays for the next sync.
+                if _revoke_on_gateway(client, gateway_key_id):
+                    local_key.status = AgentccAPIKey.REVOKED
+                    update_fields.append("status")
             elif local_key.status == AgentccAPIKey.REVOKED and gw_status == "active":
                 # A revoke the gateway missed (it was unreachable at the time).
                 _revoke_on_gateway(client, gateway_key_id)

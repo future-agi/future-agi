@@ -14,9 +14,12 @@ vi.mock("../../useTopicsRefetchInterval", () => ({
 
 import { topicsKeys } from "../topicsKeys";
 import {
+  DETAIL_SORTING_POLL_MS,
+  detailPoll,
   fetchTopicConcentration,
   fetchTopicDetail,
   fetchTopicUnits,
+  prefetchTopicDetail,
   topicConcentrationKey,
   topicParams,
   topicRetry,
@@ -32,6 +35,19 @@ const SCOPE = {
   measure: null,
 };
 const DETAIL = { topic: { id: "t1", name: "Refund status" }, metrics: [] };
+// The Topics list's read, naming the topic big or small.
+const LIST_KEY = ["topics", "p1", "overview", { lens: "want" }];
+const BIG = { topics: [{ id: "t1", sessions: 47900 }] };
+const SMALL = { topics: [{ id: "t1", sessions: 1248 }] };
+const listed = (list) => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  client.setQueryData(LIST_KEY, list);
+  const provide = ({ children }) =>
+    React.createElement(QueryClientProvider, { client }, children);
+  return provide;
+};
 
 const wrapper = ({ children }) =>
   React.createElement(
@@ -146,6 +162,57 @@ describe("retry", () => {
   });
 });
 
+// QA: after a split the Topics list hid the source topic while its page,
+// read once, still said it kept its place until the parts finished.
+describe("detailPoll", () => {
+  const splitting = {
+    topic: {
+      id: "t1",
+      chips: ["sorting"],
+      origin_ref: { split_into: ["a", "b"] },
+    },
+  };
+
+  it("reads again every few seconds while the topic sorts", () => {
+    expect(detailPoll({ data: splitting, dataUpdateCount: 1 }, false)).toBe(
+      DETAIL_SORTING_POLL_MS,
+    );
+    expect(
+      detailPoll({ data: { topic: { id: "t1", sorting: {} } } }, 10000),
+    ).toBe(DETAIL_SORTING_POLL_MS);
+  });
+
+  it("falls back to the auto refresh once the sort is done", () => {
+    const done = { topic: { id: "t1", chips: [], sorting: null } };
+    expect(detailPoll({ data: done, dataUpdateCount: 2 }, false)).toBe(false);
+    expect(detailPoll({ data: done, dataUpdateCount: 2 }, 10000)).toBe(10000);
+  });
+
+  it("stops polling a failed read or a sort that never finishes", () => {
+    expect(detailPoll({ data: splitting, error: new Error("x") }, false)).toBe(
+      false,
+    );
+    expect(detailPoll({ data: splitting, dataUpdateCount: 60 }, false)).toBe(
+      false,
+    );
+  });
+
+  it("is the page read's interval", async () => {
+    http.get.mockResolvedValue({ data: { status: true, result: splitting } });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const provide = ({ children }) =>
+      React.createElement(QueryClientProvider, { client }, children);
+    const { result } = renderHook(() => useTopicDetail("p1", "t1", SCOPE), {
+      wrapper: provide,
+    });
+    await waitFor(() => expect(result.current.data).toEqual(splitting));
+    const [query] = client.getQueryCache().getAll();
+    expect(query.options.refetchInterval(query)).toBe(DETAIL_SORTING_POLL_MS);
+  });
+});
+
 describe("E10b · one card", () => {
   it("sends the property as JSON and the kind", async () => {
     http.get.mockResolvedValue({
@@ -221,6 +288,93 @@ describe("E10u · the topic's units", () => {
       wrapper,
     });
     expect(http.get).not.toHaveBeenCalled();
+  });
+
+  it("reads a big topic's header and strip beside the page and shows them until the page has read", async () => {
+    const HEAD = { ...DETAIL, partial: true };
+    let finish;
+    http.get.mockImplementation((url, config) =>
+      config.params.part === "head"
+        ? Promise.resolve({ data: { status: true, result: HEAD } })
+        : new Promise((resolve) => {
+            finish = () => resolve({ data: { status: true, result: DETAIL } });
+          }),
+    );
+    const { result } = renderHook(
+      () => useTopicDetail("p1", "t1", { ...SCOPE, filters: [] }),
+      { wrapper: listed(BIG) },
+    );
+    await waitFor(() => expect(result.current.partial).toBe(true));
+    expect(result.current.data).toEqual(HEAD);
+    expect(result.current.isLoading).toBe(false);
+    const parts = http.get.mock.calls.map(([, config]) => config.params.part);
+    expect(parts).toEqual([undefined, "head"]);
+    finish();
+    await waitFor(() => expect(result.current.data).toEqual(DETAIL));
+    expect(result.current.partial).toBeUndefined();
+  });
+
+  // A small topic's whole page is as quick as its head: one read, and the
+  // same under filters.
+  it("reads a small topic, or any under filters, in one read", async () => {
+    const { result } = renderHook(
+      () => useTopicDetail("p1", "t1", { ...SCOPE, filters: [] }),
+      { wrapper: listed(SMALL) },
+    );
+    await waitFor(() => expect(result.current.data).toEqual(DETAIL));
+    expect(http.get.mock.calls.map(([, c]) => c.params.part)).toEqual([
+      undefined,
+    ]);
+    http.get.mockClear();
+    const filtered = renderHook(() => useTopicDetail("p1", "t1", SCOPE), {
+      wrapper: listed(BIG),
+    });
+    await waitFor(() => expect(filtered.result.current.data).toEqual(DETAIL));
+    expect(http.get.mock.calls.map(([, c]) => c.params.part)).toEqual([
+      undefined,
+    ]);
+  });
+
+  it("starts both reads ahead on the keys the page reads", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    client.setQueryData(LIST_KEY, BIG);
+    const noFilters = { ...SCOPE, filters: [] };
+    await prefetchTopicDetail(client, "p1", "t1", noFilters);
+    const queries = client.getQueryCache().getAll();
+    const keys = queries.map((query) => JSON.stringify(query.queryKey));
+    const page = topicsKeys.topic("p1", "t1", {
+      start: SCOPE.start,
+      end: SCOPE.end,
+      compare: "prev7",
+      measure: null,
+      filters: [],
+    });
+    expect(keys).toContain(JSON.stringify(page));
+    expect(keys).toContain(JSON.stringify([...page, "head"]));
+    expect(
+      http.get.mock.calls.map(([, config]) => config.params.part).sort(),
+    ).toEqual(["head", undefined]);
+  });
+
+  it("shows a topic the early read found missing without asking again", async () => {
+    http.get.mockRejectedValue({ statusCode: 404 });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const noFilters = { ...SCOPE, filters: [] };
+    await prefetchTopicDetail(client, "p1", "t1", noFilters);
+    expect(http.get).toHaveBeenCalledTimes(1);
+    const own = ({ children }) =>
+      React.createElement(QueryClientProvider, { client }, children);
+    const { result } = renderHook(() => useTopicDetail("p1", "t1", noFilters), {
+      wrapper: own,
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current.error).toEqual({ statusCode: 404 });
+    // The page mounted on the early read's answer: one read in all.
+    expect(http.get).toHaveBeenCalledTimes(1);
   });
 
   it("turns a missing path into a failed read, not a throw at render", async () => {

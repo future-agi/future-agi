@@ -111,6 +111,7 @@ function listKey({
   search = null,
   ownerFilter = "all",
   filters = null,
+  filterCombinator = "and",
   sortBy = "updated_at",
   sortOrder = "desc",
 } = {}) {
@@ -122,6 +123,7 @@ function listKey({
     search,
     ownerFilter,
     filters,
+    filterCombinator,
     sortBy,
     sortOrder,
   ];

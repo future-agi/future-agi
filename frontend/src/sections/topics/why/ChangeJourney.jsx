@@ -4,7 +4,6 @@ import {
   Box,
   Button,
   ButtonBase,
-  Chip,
   Collapse,
   IconButton,
   Link,
@@ -15,6 +14,7 @@ import {
 import Iconify from "src/components/iconify";
 import TopicExamples from "./TopicExamples";
 import { formatValue, unitOf } from "./whyApi";
+import { rescoredResult } from "./whyRescore";
 
 const dimensions = {
   code_sha: "Code revision",
@@ -102,108 +102,6 @@ function safeURL(raw) {
     return null;
   }
 }
-// A deployment recorded in the report can differ even when the project has
-// no event integration for its lane. Keep the two kinds of evidence separate.
-export function observedHeadline(steps) {
-  const changes = steps[0]?.changes || [];
-  const row =
-    ["tool_name", "prompt_version", "model", "code_sha"]
-      .map((key) => changes.find((r) => r.key === key))
-      .find(Boolean) || changes[0];
-  if (!row) return "Version changes observed";
-  const name = dimensions[row.key] || row.key;
-  const next = label(row.after.label, row.key);
-  if (row.before.n !== row.before.total || row.after.n !== row.after.total) {
-    return (
-      name +
-      " · " +
-      next +
-      " rose from " +
-      pct(100 * row.from_share) +
-      " to " +
-      pct(100 * row.to_share) +
-      " of known values"
-    );
-  }
-  const returning = steps[1]?.changes?.find(
-    (r) =>
-      r.key === row.key &&
-      r.before.label === row.after.label &&
-      r.before.n === r.before.total &&
-      r.after.n === r.after.total,
-  );
-  const sequence =
-    name + " · " + label(row.before.label, row.key) + " → " + next;
-  if (!returning) return sequence;
-  return (
-    sequence +
-    " → " +
-    label(returning.after.label, row.key) +
-    (steps[1].kind === "recovery" ? " at recovery" : " on return")
-  );
-}
-
-export function ChangeSignals({ step, children }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <Stack gap={1}>
-      <Stack {...inline}>
-        {[
-          ["Changed", step.changes || []],
-          ["Unchanged", step.stable || []],
-        ].map(
-          ([group, fields]) =>
-            fields.length > 0 && (
-              <Stack {...inline} key={group} sx={{ gap: 0.5 }}>
-                <Box sx={{ ...small, mr: 0.25 }}>{group}</Box>
-                {fields.map((r) => (
-                  <Tooltip
-                    key={r.key}
-                    title={r.label || r.before.label + " → " + r.after.label}
-                    describeChild
-                  >
-                    <Chip
-                      size="medium"
-                      tabIndex={0}
-                      label={dimensions[r.key] || r.key}
-                      sx={{
-                        bgcolor: "background.muted",
-                        color: r.label ? "text.secondary" : "text.primary",
-                      }}
-                    />
-                  </Tooltip>
-                ))}
-              </Stack>
-            ),
-        )}
-        <Button
-          size="small"
-          color="inherit"
-          aria-expanded={open}
-          endIcon={
-            <Iconify
-              icon={
-                open
-                  ? "solar:alt-arrow-up-linear"
-                  : "solar:alt-arrow-down-linear"
-              }
-              width={13}
-            />
-          }
-          onClick={() => setOpen(!open)}
-        >
-          Attribution checks
-        </Button>
-      </Stack>
-      {open && children}
-    </Stack>
-  );
-}
-ChangeSignals.propTypes = {
-  step: PropTypes.object.isRequired,
-  children: PropTypes.node,
-};
-
 function Phase({ name, period, unit, tone, hour }) {
   const last = Date.parse(period.end) - (hour ? 3600000 : 86400000);
   const showRange = Number.isFinite(last) && last > Date.parse(period.start);
@@ -360,7 +258,55 @@ const columns = {
   typography: "s1",
   py: 1,
 };
-function Changes({ items, quality }) {
+// How the verdict was checked beyond timing, when its second check passed:
+// "same_days" for a cause compared with the sessions on the same days
+// without it, "rescore" for an eval change the same sessions re-scored by
+// both versions back, "mix" for a new kind of request split from the same
+// requests by topic. The journey's own record counts then add nothing to
+// the cause, and its caveats about timing would contradict the verdict.
+// Null for anything else.
+function provedBy(result) {
+  const checks = Array.isArray(result?.checks) ? result.checks : [];
+  const passed = checks.some(
+    (check) => check?.id === "same_days" && check?.state === "pass",
+  );
+  if (!passed) return null;
+  return PROOF_OF[result?.verdict?.kind] ?? null;
+}
+
+const PROOF_OF = { cause: "same_days", eval_changed: "rescore", mix: "mix" };
+const PROOF = {
+  same_days: {
+    title: "Compared on the same days",
+    note: "The cause above was compared with the sessions on the same days that did not have it.",
+  },
+  rescore: {
+    title: "Re-scored on the same sessions",
+    note: "The cause above was checked by scoring the same sessions with both versions of the eval.",
+  },
+  mix: {
+    title: "Split by kind of request",
+    note: "The cause above is a new kind of request, split from the same requests by topic.",
+  },
+};
+
+// The proof's title and note; a re-score's name what it scored by its own
+// word ("traces" for the project's number, "sessions" for a topic's).
+function proofText(proof, rescore) {
+  const words = PROOF[proof];
+  const unit = rescore?.unit;
+  if (proof !== "rescore" || typeof unit !== "string" || !unit.trim()) {
+    return words;
+  }
+  const noun = unit.trim();
+  return {
+    title: `Re-scored on the same ${noun}`,
+    note: `The cause above was checked by scoring the same ${noun} with both versions of the eval.`,
+  };
+}
+
+function Changes({ items, quality, compared = false }) {
+  if (!items.length && compared) return null;
   if (!items.length)
     return (
       <Typography variant="s1" color="text.secondary">
@@ -411,6 +357,7 @@ function Changes({ items, quality }) {
 Changes.propTypes = {
   items: PropTypes.array.isRequired,
   quality: PropTypes.string,
+  compared: PropTypes.bool,
 };
 
 export default function ChangeJourney({
@@ -427,7 +374,12 @@ export default function ChangeJourney({
   const first = saved?.transitions?.[0];
   const updated = explanation.recovery_evidence?.transitions?.[0];
   const second = updated || saved?.transitions?.[1];
-  const steps = [first, second].filter((s) => s?.before && s?.after);
+  // A return read from buckets that held no rows (n 0) is no evidence the
+  // number came back: an older snapshot read hours past its latest data as
+  // zero. Only the change itself is kept then.
+  const steps = [first, second].filter(
+    (s, i) => s?.before && s?.after && (i === 0 || s.after.n !== 0),
+  );
   if (!steps.length) return null;
   const selected = steps[choice] ? choice : 0;
   const step = steps[selected];
@@ -455,6 +407,22 @@ export default function ChangeJourney({
     last && !updated && explanation.truth_status === "still_true";
   const tool = changes.find((c) => c.key === "tool_name");
   const concurrent = changes.find((c) => c.overlap);
+  // The cause was compared on the same days: the journey says that rather
+  // than doubt the verdict, and with no version shift of its own to show it
+  // is titled for that comparison.
+  // Only the failing step: at recovery the caveat is about which edit fixed
+  // it, which the comparison does not say.
+  // An eval change's re-score is read beside the snapshot, as the page's
+  // checks read it.
+  const proof =
+    selected === 0
+      ? provedBy(rescoredResult(explanation) ?? explanation.result)
+      : null;
+  const sameDays = Boolean(proof);
+  const compared = !changes.length && sameDays;
+  // A re-score says what it scored in its own word ("traces"), as its
+  // grid, flip bar and sign test do.
+  const proofWords = proof ? proofText(proof, explanation?.rescore) : null;
   const title =
     tool &&
     tool.after.n === tool.after.total &&
@@ -468,15 +436,19 @@ export default function ChangeJourney({
         ? changes.length === 1
           ? dimensions[changes[0].key] + " changed"
           : changes.length + " changes observed together"
-        : notes.length
-          ? "Recorded near the change"
-          : "No verified version difference";
+        : compared
+          ? proofWords.title
+          : notes.length
+            ? "Recorded near the change"
+            : "No verified version difference";
   const note =
     changes.length > 1 && !concurrent
       ? "These changes coincided. Their individual effects are unresolved."
       : concurrent
         ? "Matched on time and other recorded versions. Unmeasured differences may remain."
-        : "Timing and release notes alone cannot establish cause.";
+        : sameDays
+          ? proofWords.note
+          : "Timing and release notes alone cannot establish cause.";
   const firstTone = bad
     ? "status.danger.fg"
     : improved
@@ -639,7 +611,7 @@ export default function ChangeJourney({
           )}
           <Box sx={small}>{note}</Box>
         </Stack>
-        <Changes items={changes} quality={step.quality} />
+        <Changes items={changes} quality={step.quality} compared={compared} />
       </Box>
       <Stack {...inline}>
         <Box

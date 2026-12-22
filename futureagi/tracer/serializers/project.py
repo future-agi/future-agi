@@ -97,12 +97,14 @@ class ProjectDetailResultSerializer(ProjectSerializer):
     sampling_rate = serializers.FloatField()
     linked_agent = LinkedAgentRefSerializer(required=False, allow_null=True)
     has_traces = serializers.BooleanField(required=False, allow_null=True)
+    has_voice_calls = serializers.BooleanField(required=False, allow_null=True)
 
     class Meta(ProjectSerializer.Meta):
         fields = ProjectSerializer.Meta.fields + [
             "sampling_rate",
             "linked_agent",
             "has_traces",
+            "has_voice_calls",
         ]
 
 

@@ -13,7 +13,11 @@ export const VIEWS = [
   { id: "bars", label: "Outcome bars" },
   { id: "time", label: "Over time" },
   { id: "matrix", label: "Heatmap" },
-  { id: "map", label: "Map" },
+  {
+    id: "map",
+    label: "Map",
+    detail: "Every session as a dot; similar ones sit together",
+  },
   { id: "table", label: "Table" },
 ];
 
@@ -120,12 +124,19 @@ function stepTone(item, step, { hib, mode }) {
  * Each column runs `from` one level `to` the next, in the step unit, and
  * carries `top` and `height` as shares of the chart's height, with the
  * anchors standing on a floor below the lowest level. Null without a start.
+ *
+ * `expand` opens Others: up to EXPANDED of its biggest folded topics get a
+ * column of their own, and Others keeps what is left (or goes, with none).
+ * In pull mode (no compare) every topic's bar starts at the project average
+ * and runs to where the topic pulls it, so the bars diverge from one line.
  */
-export function waterfall(items, extra = {}) {
+export const EXPANDED = 6;
+export function waterfall(items, extra = {}, { expand = false } = {}) {
   const list = Array.isArray(items) ? items : [];
   const unit = extra?.step_unit ?? "points";
   const scale = anchorScale(unit);
   const mode = extra?.mode ?? "compare";
+  const pull = mode === "pull";
   const direction = extra?.higher_is_better;
   const hib = typeof direction === "boolean" ? direction : null;
   const startItem = list.find((item) => item.kind === "start");
@@ -137,6 +148,15 @@ export function waterfall(items, extra = {}) {
       .filter((item) => item.kind === "others")
       .flatMap((item) => item.children ?? []),
   );
+  // Others opened: its biggest topics step out of it, in its place.
+  const opened = expand
+    ? list
+        .filter((item) => item.topic_id && folded.has(item.topic_id))
+        .filter((item) => Number.isFinite(Number(item.value)))
+        .sort((a, b) => Math.abs(b.value) - Math.abs(a.value))
+        .slice(0, EXPANDED)
+    : [];
+  const out = new Set(opened.map((item) => item.topic_id));
   const columns = [
     {
       kind: "start",
@@ -147,25 +167,47 @@ export function waterfall(items, extra = {}) {
       tone: "anchor",
     },
   ];
-  let level = startValue * scale;
+  const base = startValue * scale;
+  let level = base;
+  const push = (item, step, kind, key, name) => {
+    const from = pull ? base : level;
+    level = pull ? base : level + step;
+    columns.push({
+      kind,
+      key,
+      name,
+      item,
+      value: step,
+      from,
+      to: pull ? base + step : level,
+      tone: stepTone(item, step, { hib, mode }),
+    });
+  };
   for (const item of list) {
     const others = item.kind === "others";
     // The anchors and every folded topic have no column of their own.
     if (!others && (!item.topic_id || folded.has(item.topic_id))) continue;
     const step = Number(item.value);
     if (!Number.isFinite(step)) continue;
-    const from = level;
-    level += step;
-    columns.push({
-      kind: others ? "others" : "step",
-      key: others ? "others" : item.topic_id,
-      name: item.name,
-      item,
-      value: step,
-      from,
-      to: level,
-      tone: stepTone(item, step, { hib, mode }),
-    });
+    if (!others) {
+      push(item, step, "step", item.topic_id, item.name);
+      continue;
+    }
+    for (const child of opened)
+      push(child, Number(child.value), "step", child.topic_id, child.name);
+    // Topics Others folds that the server did not list count as left too.
+    const left =
+      (item.children ?? []).filter((id) => !out.has(id)).length +
+      Number(item.unlisted ?? 0);
+    const rest = opened.reduce((sum, child) => sum - Number(child.value), step);
+    if (!opened.length || left > 0)
+      push(
+        { ...item, kind: "others" },
+        rest,
+        "others",
+        "others",
+        opened.length ? `Everything else (${left})` : item.name,
+      );
   }
   const endValue = extra?.end?.value ?? endItem?.value;
   if (endItem && Number.isFinite(endValue)) {
@@ -197,7 +239,8 @@ export function waterfall(items, extra = {}) {
       column.height = Math.abs(column.to - column.from) / range;
     }
   }
-  return { unit, mode, hib, columns };
+  // An axis that starts above 0 is zoomed: the anchors say so with a break.
+  return { unit, mode, hib, columns, broken: floor > 0 };
 }
 
 const labelDay = new Intl.DateTimeFormat("en-US", {

@@ -213,10 +213,11 @@ func (h *Handlers) writeAssistantsAnswer(w http.ResponseWriter, rc *models.Reque
 	forwardAssistantsHeaders(w, rc, respHeaders)
 
 	// A failed run, run step or vector store file carries the upstream's
-	// last_error: served with its URL credentials removed.
+	// last_error: served with its credentials removed, the request's own
+	// provider credentials and every registered value included.
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
-	w.Write(redactAnswerErrors(respBody))
+	w.Write(redactAnswerErrors(respBody, rc.ProviderSecrets()...))
 }
 
 // withheldErrorBody is an upstream error body that carries only
@@ -334,6 +335,9 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 	// Event-by-event relay, each event whole, bounded at
 	// streaming.MaxEventBytes. A run stream that fails ends with an error
 	// event (failAssistantsStream), never silently.
+	// The request's own provider credentials, removed exactly from every
+	// upstream error text the relay passes on.
+	providerSecrets := rc.ProviderSecrets()
 	events := streaming.NewEventReader(stream)
 	for {
 		ev, readErr := events.Next()
@@ -350,19 +354,19 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 			// The upstream's own error event is relayed as it came, its
 			// credentials removed, and recorded so the request is logged as
 			// failed.
-			ev = streaming.RedactErrorEvent(ev)
+			ev = streaming.RedactErrorEventWithSecrets(ev, providerSecrets...)
 			rc.AddError(assistantsUpstreamStreamError(ev.Data()))
 		} else if assistantsFailureFrame(ev) {
 			// A failed run or step carries the upstream's last_error, and a
 			// data-only frame can be an error: relayed as sent, its
 			// credentials removed.
-			ev = streaming.RedactErrorEvent(ev)
+			ev = streaming.RedactErrorEventWithSecrets(ev, providerSecrets...)
 		} else {
 			// Any other frame (an expired, cancelled or incomplete run or
 			// step, a data-only frame, bytes that are not SSE framing) can
 			// carry the upstream's failure text too: relayed as sent, the
 			// credentials in it removed, the model's output untouched.
-			ev = redactAssistantsRelayFrame(ev)
+			ev = redactAssistantsRelayFrame(ev, providerSecrets...)
 		}
 		if len(ev.Raw) > 0 {
 			if _, writeErr := w.Write(ev.Raw); writeErr != nil {

@@ -1,0 +1,126 @@
+eval_id: 258
+name: reprompt_rate
+display_name: "Reprompt Rate"
+description: Computes clarification/reprompt requests per agent turn and returns 1 - reprompt_rate so higher scores mean fewer reprompts.
+criteria: Measures how rarely the agent asks the caller to repeat or clarify; zero reprompts scores 1.0.
+eval_tags:
+- Voice
+- Latency
+- Call Metrics
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: Transcript JSON list or call payload dict (or injected via call_metrics).
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+        import math
+        import re
+
+        def _parse_num(val, label):
+            if isinstance(val, bool):
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}")
+            try:
+                num = float(val)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}") from exc
+            if not math.isfinite(num):
+                raise ValueError(f"Non-finite numeric value for {label}: {val!r}")
+            return num
+
+        def _parse_bool(val, label):
+            if isinstance(val, bool):
+                return val
+            if isinstance(val, (int, float)) and val in (0, 1):
+                return bool(val)
+            if isinstance(val, str):
+                norm = val.strip().lower()
+                if norm in ("true", "yes", "1"):
+                    return True
+                if norm in ("false", "no", "0"):
+                    return False
+            raise ValueError(f"Invalid boolean value for {label}: {val!r}")
+
+        def _load_json(val):
+            if isinstance(val, str):
+                text = val.strip()
+                if not text:
+                    return None
+                try:
+                    return json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(f"Cannot parse JSON input: {exc}") from exc
+            return val
+
+        reprompt_re = re.compile(
+            r"\b(could you repeat|can you repeat|say that again|did not catch|"
+            r"didn't catch|please clarify|could you clarify|can you clarify|"
+            r"pardon me|come again)\b",
+            re.IGNORECASE,
+        )
+
+        metrics = _load_json(kwargs.get("call_metrics") or kwargs.get("_call_metrics"))
+        payload = _load_json(output)
+        if metrics is None and isinstance(payload, dict):
+            metrics = payload.get("call_metrics")
+
+        reprompts = None
+        total_turns = None
+        if isinstance(metrics, dict):
+            if metrics.get("reprompt_count") is not None and metrics.get("agent_turns") is not None:
+                reprompts = _parse_num(metrics["reprompt_count"], "reprompt_count")
+                total_turns = _parse_num(metrics["agent_turns"], "agent_turns")
+
+        if reprompts is None or total_turns is None:
+            turns = payload.get("transcript") if isinstance(payload, dict) else payload
+            if isinstance(turns, list):
+                r_count = 0
+                a_count = 0
+                for turn in turns:
+                    if not isinstance(turn, dict):
+                        continue
+                    role = str(turn.get("role") or "").strip().lower()
+                    if role not in ("assistant", "agent"):
+                        continue
+                    a_count += 1
+                    if "is_reprompt" in turn and turn["is_reprompt"] is not None:
+                        if _parse_bool(turn["is_reprompt"], "is_reprompt"):
+                            r_count += 1
+                    else:
+                        text = str(turn.get("content") or turn.get("text") or "")
+                        if reprompt_re.search(text):
+                            r_count += 1
+                if a_count > 0:
+                    reprompts = float(r_count)
+                    total_turns = float(a_count)
+
+        if reprompts is None or total_turns is None or total_turns == 0:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no agent turns or reprompt metrics provided",
+            }
+        if reprompts < 0 or total_turns < 0 or reprompts > total_turns:
+            raise ValueError(
+                "Invalid metrics: require 0 <= reprompt_count <= agent_turns"
+            )
+
+        rate = reprompts / total_turns
+        score = round(max(0.0, min(1.0, 1.0 - rate)), 4)
+        return {
+            "score": score,
+            "reason": (
+                f"Reprompt rate: {int(reprompts)}/{int(total_turns)} agent turns "
+                f"({rate:.1%}; 1 - rate score {score:.4f})"
+            ),
+        }
