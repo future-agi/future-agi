@@ -596,9 +596,76 @@ def test_a_read_between_a_builds_two_writes_starts_no_rebuild(
     # new one is there in a moment), and nothing more is started.
     monkeypatch.setattr(cache, "set", real_set)
     _lapse(live_project)
-    cache.set(f"{key}:{map_read.FRESH_STAMP}", "the-new-build", 60)
+    map_read._mark_fresh(key, 60, "the-new-build")
     assert maps.model_for(live_project)["meta"]["refreshing"] is True
     assert started == []
+
+    # The new one never came (its process died, or its write failed): once
+    # it is late the old one has lapsed as any other, and is built again.
+    monkeypatch.setattr(map_read, "STORING_S", 0)
+    assert maps.model_for(live_project)["meta"]["refreshing"] is True
+    assert len(started) == 1
+    started[0]()
+    assert maps.model_for(live_project)["meta"]["refreshing"] is False
+
+
+def test_two_builds_stored_at_once_leave_one_that_settles(
+    live_project, no_map_lobes, monkeypatch
+):
+    """Two cold reads build the same map, and the second stamps and stores
+    its own while the first stores: the cache then holds the first build
+    under the second's stamp. Readers are not told a newer one is coming
+    until that stamp runs out: one rebuild settles it."""
+    refunds = topic(live_project, "Refund status")
+    maps.layout(live_project, "want")
+    maps.group(live_project, "want", refunds, 6, prefix="r")
+    key = _key(live_project)
+    started: list = []
+    monkeypatch.setattr(map_read, "_start_rebuild", _noting(started))
+    real_set = cache.set
+    second = []
+
+    def stored(name, value, *args, **kwargs):
+        if name == key and not second:
+            second.append(1)
+            maps.model_for(live_project)
+        real_set(name, value, *args, **kwargs)
+
+    monkeypatch.setattr(cache, "set", stored)
+    maps.model_for(live_project)
+    assert second == [1]
+
+    # For a moment the other build may still be on its way.
+    assert maps.model_for(live_project)["meta"]["refreshing"] is True
+    assert started == []
+    monkeypatch.setattr(map_read, "STORING_S", 0)
+    assert maps.model_for(live_project)["meta"]["refreshing"] is True
+    assert len(started) == 1
+    started[0]()
+    assert maps.model_for(live_project)["meta"]["refreshing"] is False
+    assert len(started) == 1
+
+
+def test_a_warm_keeps_only_a_build_its_stamp_names(live_project, no_map_lobes):
+    """A warm that finds another build's stamp beside the build it made
+    builds again, rather than keeping the two apart for longer."""
+    from tracer.models.topics import TopicConfig
+
+    refunds = topic(live_project, "Refund status")
+    maps.layout(live_project, "want")
+    maps.group(live_project, "want", refunds, 6, prefix="r")
+    config = TopicConfig.objects.get(project=live_project)
+
+    def build():
+        assert map_read.warm_project(live_project, config, NOW) == 1
+        return cache.get(_key(live_project))[map_read.BUILD_ID]
+
+    first = build()
+    assert build() == first
+    map_read._mark_fresh(_key(live_project), 60, "another-build")
+    second = build()
+    assert second != first
+    assert cache.get(f"{_key(live_project)}:{map_read.FRESH_STAMP}")["build"] == second
 
 
 def test_a_lapsed_build_of_another_window_is_not_served(

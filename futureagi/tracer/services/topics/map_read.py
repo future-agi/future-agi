@@ -31,7 +31,7 @@ import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
-from typing import Any, cast
+from typing import Any
 
 import structlog
 from django.core.cache import cache
@@ -133,6 +133,11 @@ WARM_STAMP = "warm-build"
 # its process die.
 KEPT_S = 3600
 FRESH_STAMP = "fresh"
+# The stamp is written just before its build, some 10 MB: for this long a
+# stamp of another build than the one kept is of one still being stored. Past
+# it that build never came (two finished at once and the other was stored
+# last, or its process died), and the one kept has lapsed.
+STORING_S = 10
 # The stored build's shape: a server that reads another shape must not find
 # this one under its key, nor this server that one.
 BUILDS_PREFIX = "topics-map:v2"
@@ -1567,15 +1572,15 @@ def _hour_build(
             return kept
     result: dict | None = None if warm or rebuild else cache.get(key)
     if result is not None:
-        stamp = _fresh_stamp(key, result)
-        if stamp == result.get(BUILD_ID):
+        fresh, storing = _freshness(key, result)
+        if fresh:
             return result
         if result.get(BUILT_TO) == end.isoformat():
             # Lapsed. The same key holds the same hour, topics and
             # suggestions, so only units read or removed since are wrong in
-            # it: served as it is while one rebuild runs. A stamp of another
-            # build is of one stored this moment: nothing to start.
-            if stamp is None:
+            # it: served as it is while one rebuild runs, or while the build
+            # that replaces it is being stored.
+            if not storing:
                 _revalidate(project, config, lens, unit, layout, end, key)
             return {**result, "meta": {**result["meta"], "refreshing": True}}
         # Lapsed, and of a window that ended earlier or later in the hour:
@@ -1627,20 +1632,28 @@ def _hour_build(
     return result
 
 
-def _fresh_stamp(key: str, result: dict) -> str | None:
-    """The build of ``key`` still within its time (CACHE_SECONDS, or
-    WARM_TTL_S for a warm's), by its BUILD_ID; None once it has lapsed. A
-    cache that can't tell counts ``result``, the build it gave, as fresh."""
+def _freshness(key: str, result: dict) -> tuple[bool, bool]:
+    """``(fresh, storing)`` of the build kept under ``key``: whether it is
+    within its time (CACHE_SECONDS, or WARM_TTL_S for a warm's), its stamp
+    naming it, else whether the stamp names one that is being stored now, for
+    STORING_S after the stamp was written. A cache that can't tell counts the
+    build it gave as fresh."""
     try:
-        return cast(str | None, cache.get(f"{key}:{FRESH_STAMP}"))
+        stamp = cache.get(f"{key}:{FRESH_STAMP}")
     except Exception:  # noqa: BLE001 - the build is served as it is
         logger.warning("topics_map_fresh_stamp_unreadable", exc_info=True)
-        return cast(str | None, result.get(BUILD_ID))
+        return True, False
+    if not isinstance(stamp, dict):
+        return False, False
+    if stamp.get("build") == result.get(BUILD_ID):
+        return True, False
+    return False, timezone.now().timestamp() - stamp["at"] < STORING_S
 
 
 def _mark_fresh(key: str, ttl: int, build_id: str) -> None:
+    stamp = {"build": build_id, "at": timezone.now().timestamp()}
     try:
-        cache.set(f"{key}:{FRESH_STAMP}", build_id, timeout=ttl)
+        cache.set(f"{key}:{FRESH_STAMP}", stamp, timeout=ttl)
     except Exception:  # noqa: BLE001 - the next read only builds again
         logger.warning("topics_map_fresh_stamp_unwritable", exc_info=True)
 
@@ -1803,8 +1816,9 @@ def _note_warm_build(key: str, read: str | None) -> None:
 
 def _warm_kept(key: str, read: str) -> dict | None:
     """The build a warm keeps as it is, for WARM_TTL_S more: its own last
-    build of the key, on the same newest read, younger than WARM_REBUILD_S.
-    None means build again (any doubt, a cache outage included)."""
+    build of the key, on the same newest read, younger than WARM_REBUILD_S
+    and still named by its fresh stamp. None means build again (any doubt, a
+    cache outage included)."""
     stamp_key = f"{key}:{WARM_STAMP}"
     try:
         stamp = cache.get(stamp_key)
@@ -1814,8 +1828,9 @@ def _warm_kept(key: str, read: str) -> dict | None:
         if (timezone.now() - built).total_seconds() >= WARM_REBUILD_S:
             return None
         result = cache.get(key)
-        fresh = f"{key}:{FRESH_STAMP}"
-        if not isinstance(result, dict) or not cache.touch(fresh, WARM_TTL_S):
+        if not isinstance(result, dict) or not _freshness(key, result)[0]:
+            return None
+        if not cache.touch(f"{key}:{FRESH_STAMP}", WARM_TTL_S):
             return None
         cache.touch(stamp_key, WARM_TTL_S)
     except Exception:  # noqa: BLE001 - the warm builds again
