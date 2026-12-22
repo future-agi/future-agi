@@ -194,8 +194,8 @@ func redactedResponseError(apiErr *models.APIError) *models.APIError {
 	}
 	redacted := *apiErr
 	redacted.Message = models.RedactForCaller(apiErr.Message)
-	redacted.Type = models.RedactCredentials(apiErr.Type)
-	redacted.Code = models.RedactCredentials(apiErr.Code)
+	redacted.Type = models.RedactForCaller(apiErr.Type)
+	redacted.Code = models.RedactForCaller(apiErr.Code)
 	redacted.Metadata = models.RedactErrorMetadata(apiErr.Metadata)
 	redacted.Param = models.RedactParam(apiErr.Param)
 	return &redacted

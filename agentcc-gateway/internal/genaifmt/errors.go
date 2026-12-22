@@ -11,7 +11,9 @@ import (
 // WriteError writes an error response in Google GenAI format.
 //
 // Redacted like the OpenAI-shaped writer: a dialect response is the same
-// boundary, and an upstream message can carry a credential in a URL.
+// boundary, and an upstream message can carry a credential in a URL or a
+// value registered with models.AddConfigSecrets (models.RedactForCaller). The
+// status is redacted the same way: a caller can pass on an upstream's own.
 func WriteError(w http.ResponseWriter, code int, status string, message string) {
 	if gate, ok := w.(interface {
 		GuardrailError(*models.APIError) *models.APIError
@@ -31,7 +33,7 @@ func WriteError(w http.ResponseWriter, code int, status string, message string) 
 	}{}
 	resp.Error.Code = code
 	resp.Error.Message = message
-	resp.Error.Status = status
+	resp.Error.Status = models.RedactForCaller(status)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)

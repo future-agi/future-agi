@@ -768,6 +768,9 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	// response.incomplete or response.failed) waits for the post-plugins, so
 	// it can carry their cost, and what follows it waits behind it. Without
 	// the header nothing is held: the stream goes out as the upstream sent it.
+	// The request's own provider credentials, removed exactly from every
+	// upstream error text the relay passes on.
+	providerSecrets := rc.ProviderSecrets()
 	events := streaming.NewEventReader(stream)
 	wantsMetadata := wantsStreamMetadata(rc)
 	var terminal *streaming.Event // the terminal event the metadata waits on
@@ -793,8 +796,9 @@ relay:
 		if len(ev.Raw) > 0 {
 			isTerminal, isFailure := responsesStreamEvent(ev)
 			// Relayed, held and read as the upstream sent it, with the
-			// URL credentials in its failure text removed.
-			ev = redactResponsesStreamEvent(ev, isFailure)
+			// credentials in its failure text removed, the request's own
+			// provider credentials and every registered value included.
+			ev = redactResponsesStreamEvent(ev, isFailure, providerSecrets...)
 			answer.Write(ev.Raw)
 			usage.Write(ev.Raw)
 			ttft.Write(ev.Raw)

@@ -24,7 +24,10 @@ const timeoutErrorType = "timeout_error"
 
 // WriteError writes an error response in Anthropic format.
 // Redacted like the other dialect writers: an upstream message can carry a
-// credential in a URL, and this is a boundary a response leaves through.
+// credential in a URL, or a value registered with models.AddConfigSecrets
+// (models.RedactForCaller), and this is a boundary a response leaves through.
+// The error type is redacted the same way: a caller can pass on an upstream's
+// own type.
 func WriteError(w http.ResponseWriter, statusCode int, errorType string, message string) {
 	code := ""
 	if gate, ok := w.(interface {
@@ -46,7 +49,7 @@ func WriteError(w http.ResponseWriter, statusCode int, errorType string, message
 	}{
 		Type: "error",
 	}
-	resp.Error.Type = errorType
+	resp.Error.Type = models.RedactForCaller(errorType)
 	resp.Error.Message = message
 	resp.Error.Code = code
 
