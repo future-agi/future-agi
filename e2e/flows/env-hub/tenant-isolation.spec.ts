@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { request as pwRequest } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
 import { E2E } from '../../lib/env';
@@ -50,6 +51,45 @@ interface SubmissionStatusPayload {
 
 function sha256Digest(label: string): string {
   return `sha256:${createHash('sha256').update(label).digest('hex')}`;
+}
+
+const DEFAULT_STACK_PROFILE = 'distributed';
+const DEFAULT_STACK_ENV_FILE = 'e2e.env';
+const STACK_PROFILE_NAME_PATTERN = /^[a-z0-9-]+$/;
+const TRUTHY_SWITCH_VALUES = new Set(['1', 'true', 'yes', 'on']);
+
+function resolveStackEnvFileUrl(): URL {
+  const stackProfile = process.env.E2E_STACK?.trim() || DEFAULT_STACK_PROFILE;
+  if (stackProfile !== DEFAULT_STACK_PROFILE && STACK_PROFILE_NAME_PATTERN.test(stackProfile)) {
+    const profileEnvUrl = new URL(`../../stack/${stackProfile}-e2e.env`, import.meta.url);
+    if (existsSync(profileEnvUrl)) {
+      return profileEnvUrl;
+    }
+  }
+  return new URL(`../../stack/${DEFAULT_STACK_ENV_FILE}`, import.meta.url);
+}
+
+function readStackEnvSwitch(variableName: string, defaultValue: boolean): boolean {
+  let rawValue = process.env[variableName]?.trim();
+  if (!rawValue) {
+    const envFileUrl = resolveStackEnvFileUrl();
+    if (existsSync(envFileUrl)) {
+      const prefix = `${variableName}=`;
+      for (const line of readFileSync(envFileUrl, 'utf8').split(/\r?\n/)) {
+        const trimmedLine = line.trim();
+        if (!trimmedLine || trimmedLine.startsWith('#')) {
+          continue;
+        }
+        if (trimmedLine.startsWith(prefix)) {
+          rawValue = trimmedLine.slice(prefix.length).trim().replace(/^(['"])(.*)\1$/, '$2');
+        }
+      }
+    }
+  }
+  if (!rawValue) {
+    return defaultValue;
+  }
+  return TRUTHY_SWITCH_VALUES.has(rawValue.toLowerCase());
 }
 
 async function ensureOrganizationPublisher(
@@ -420,11 +460,12 @@ test(
         `${SUBMISSION_API_PREFIX}${certifiedVersionId}/`,
       );
       expect(orgASubmission.status).toBe(200);
+      const expectedCommunityHubEnabled = readStackEnvSwitch('ENV_HUB_PUBLIC_PUBLISH', false);
       expect(orgASubmission.body).toMatchObject({
         id: certifiedVersionId,
         ref: `@${publisherA.handle}/${entryName}`,
         certification_status: 'certified',
-        features: { private_registry: true, community_hub: false },
+        features: { private_registry: true, community_hub: expectedCommunityHubEnabled },
       });
 
       const orgAPending = await orgA.api.request<SubmissionStatusPayload>(
