@@ -1,0 +1,59 @@
+eval_id: 290
+name: scenario_pass_rate
+display_name: "Scenario Pass Rate"
+description: Computes the percentage of predefined simulation scenarios that passed across a simulation run.
+criteria: Measures the fraction of simulation scenario executions that passed.
+eval_tags:
+- Simulation
+- Agent
+- Voice
+visible_ui: true
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: Simulation results JSON list (or injected via _simulation_results).
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+
+        raw = kwargs.get("_simulation_results")
+        if raw is None:
+            raw = output
+        if isinstance(raw, str):
+            text = raw.strip()
+            if not text:
+                raw = []
+            else:
+                try:
+                    raw = json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(
+                        f"Cannot parse simulation results JSON: {exc}"
+                    ) from exc
+        if not isinstance(raw, list):
+            raw = []
+
+        rows = [row for row in raw if isinstance(row, dict)]
+        if not rows:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no simulation results provided",
+            }
+
+        passed = sum(1 for row in rows if bool(row.get("passed")))
+        total = len(rows)
+        rate = passed / total
+        return {
+            "score": round(rate, 4),
+            "reason": f"Scenario pass rate: {passed}/{total} ({rate:.1%})",
+        }

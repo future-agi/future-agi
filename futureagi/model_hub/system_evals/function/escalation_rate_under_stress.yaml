@@ -1,0 +1,79 @@
+eval_id: 295
+name: escalation_rate_under_stress
+display_name: "Escalation Rate Under Stress"
+description: Computes the percentage of stress simulation sessions that escalated to a human agent.
+criteria: Measures the fraction of stress-condition simulation sessions that resulted in escalation.
+eval_tags:
+- Simulation
+- Agent
+- Voice
+visible_ui: true
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: Simulation results JSON list (or injected via _simulation_results).
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+
+        raw = kwargs.get("_simulation_results")
+        if raw is None:
+            raw = output
+        if isinstance(raw, str):
+            text = raw.strip()
+            if not text:
+                raw = []
+            else:
+                try:
+                    raw = json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(
+                        f"Cannot parse simulation results JSON: {exc}"
+                    ) from exc
+        if not isinstance(raw, list):
+            raw = []
+
+        rows = [row for row in raw if isinstance(row, dict)]
+        if not rows:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no simulation results provided",
+            }
+
+        def _is_stress(row):
+            if row.get("is_stress") is True or row.get("stress") is True:
+                return True
+            for field in ("category", "scenario_type", "scenario", "persona"):
+                val = row.get(field)
+                if isinstance(val, str) and "stress" in val.lower():
+                    return True
+            tags = row.get("tags")
+            if isinstance(tags, list):
+                for tag in tags:
+                    if isinstance(tag, str) and "stress" in tag.lower():
+                        return True
+            return False
+
+        stress_rows = [row for row in rows if _is_stress(row)]
+        target = stress_rows if stress_rows else rows
+        escalated = sum(1 for row in target if bool(row.get("escalated")))
+        total = len(target)
+        rate = escalated / total
+        scope = "stress sessions" if stress_rows else "sessions"
+        return {
+            "score": round(rate, 4),
+            "reason": (
+                f"Escalation rate under stress: {escalated}/{total} {scope} "
+                f"({rate:.1%})"
+            ),
+        }
