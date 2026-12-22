@@ -131,9 +131,7 @@ def test_filter_configs_for_recordings_keeps_all_when_recordings_kept() -> None:
 def test_runnable_eval_configs_excludes_recording_configs_when_no_recordings(
     organization, workspace
 ) -> None:
-    run_test, _, _, _ = _make_run_test(
-        organization, workspace, name="No-recording env"
-    )
+    run_test, _, _, _ = _make_run_test(organization, workspace, name="No-recording env")
     tpl_rec = _make_template(organization, name="audio-check")
     tpl_txt = _make_template(organization, name="text-check")
     cfg_rec = _make_eval_config(
