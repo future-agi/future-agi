@@ -74,6 +74,7 @@ export const caseDetail = (one: StubCase): Json => ({
   name: '',
   status: 'drafted',
   reason: '',
+  simulated: false,
   source_available: true,
   scenario_key: `draft-${one.source_id.slice(0, 8)}`,
   scenario_name: titleOf(one.source_id),
