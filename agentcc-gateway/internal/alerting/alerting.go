@@ -62,11 +62,15 @@ func NewCooldownState() *CooldownState { return &CooldownState{} }
 
 // claim reports whether a rule with this cooldown may fire at now, and if so
 // records now as its last firing. Concurrent callers past the threshold get
-// one true per cooldown.
-func (s *CooldownState) claim(now time.Time, cooldown time.Duration) bool {
+// one true per cooldown. admit is asked under the lock, once the cooldown is
+// over: when it says no, the rule has not fired.
+func (s *CooldownState) claim(now time.Time, cooldown time.Duration, admit func() bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if cooldown > 0 && !s.lastFired.IsZero() && now.Sub(s.lastFired) < cooldown {
+		return false
+	}
+	if !admit() {
 		return false
 	}
 	s.lastFired = now
@@ -257,8 +261,33 @@ func (r *Rule) value() (value float64, ok bool) {
 	return r.counter.Sum(), true
 }
 
-// Evaluate checks all rules and fires alerts if thresholds are exceeded.
+// delivery is one alert for one of its rule's channels.
+type delivery struct {
+	name    string // the channel's
+	channel Channel
+	alert   Alert
+}
+
+// send sends the alert and logs a failure.
+func (d delivery) send() {
+	if err := d.channel.Send(d.alert); err != nil {
+		slog.Warn("alert send failed", "channel", d.name, "rule", d.alert.Name, "error", err)
+	}
+}
+
+// Evaluate checks all rules and sends the alerts of those past their
+// threshold, one after another. A request path uses Sender.Evaluate.
 func (m *Manager) Evaluate() {
+	for _, d := range m.fire(func(string, int) bool { return true }) {
+		d.send()
+	}
+}
+
+// fire checks all rules and returns the alerts of those past their threshold.
+// admit is asked before a rule fires, with its name and its number of sends: a
+// rule it refuses does not start its cooldown.
+func (m *Manager) fire(admit func(rule string, sends int) bool) []delivery {
+	var due []delivery
 	now := time.Now()
 	for _, r := range m.rules {
 		value, ok := r.value()
@@ -266,7 +295,13 @@ func (m *Manager) Evaluate() {
 			continue
 		}
 
-		if !r.cooldown.claim(now, r.Cooldown) {
+		sends := 0
+		for _, chName := range r.Channels {
+			if _, ok := m.channels[chName]; ok {
+				sends++
+			}
+		}
+		if !r.cooldown.claim(now, r.Cooldown, func() bool { return admit(r.Name, sends) }) {
 			continue
 		}
 
@@ -289,11 +324,10 @@ func (m *Manager) Evaluate() {
 				slog.Warn("alert channel not found", "channel", chName, "rule", r.Name)
 				continue
 			}
-			if err := ch.Send(alert); err != nil {
-				slog.Warn("alert send failed", "channel", chName, "rule", r.Name, "error", err)
-			}
+			due = append(due, delivery{name: chName, channel: ch, alert: alert})
 		}
 	}
+	return due
 }
 
 // RuleCount returns the number of rules.

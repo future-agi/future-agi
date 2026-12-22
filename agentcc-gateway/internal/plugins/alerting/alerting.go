@@ -33,6 +33,9 @@ type Plugin struct {
 	// org's manager, and a rule rebuilt with a fresh state would fire again
 	// inside its cooldown.
 	orgCooldowns sync.Map // orgID -> *orgCooldowns
+	// sender sends every alert in the background: the engine waits for this
+	// plugin before the request ends, so a slow channel would hold it up.
+	sender *alertpkg.Sender
 }
 
 // orgCooldowns is one org's rule cooldown states, keyed by rule name (and
@@ -51,7 +54,20 @@ func New(manager *alertpkg.Manager, enabled bool, tenantStore *tenant.Store, dia
 		enabled:     enabled,
 		tenantStore: tenantStore,
 		dialer:      dialer,
+		sender:      alertpkg.NewSender(),
 	}
+}
+
+// Close takes no more alerts and waits, until ctx ends, for the sends that are
+// running. It returns how many had not ended by then.
+func (p *Plugin) Close(ctx context.Context) (unsent int) { return p.sender.Close(ctx) }
+
+// Dropped returns how many times an alert was dropped.
+func (p *Plugin) Dropped() int64 {
+	if p == nil {
+		return 0
+	}
+	return p.sender.Dropped()
 }
 
 // Dialer is the guarded egress dialer the plugin sends an organization's
@@ -82,7 +98,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		for metric, value := range metrics {
 			p.manager.Record(metric, value)
 		}
-		p.manager.Evaluate()
+		p.sender.Evaluate("", p.manager)
 	}
 
 	// Per-org alerting.
@@ -94,7 +110,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 				orgMgr := p.getOrgManager(orgID, orgCfg.Alerting)
 				if orgMgr != nil {
 					orgMgr.RecordRequest(requestFacts(rc), metrics)
-					orgMgr.Evaluate()
+					p.sender.Evaluate(orgID, orgMgr)
 				}
 			}
 		}
