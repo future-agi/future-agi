@@ -191,4 +191,13 @@ describe("ChatListPanel density", () => {
     const title = await screen.findByText(CONV.title);
     expect(getComputedStyle(title.parentElement).height).toBe("28px");
   });
+
+  it("keeps the search box at the 28px side-list height", async () => {
+    render(<ChatListPanel />);
+
+    const search = await screen.findByPlaceholderText("Search chats...");
+    expect(getComputedStyle(search.closest(".MuiInputBase-root")).height).toBe(
+      "28px",
+    );
+  });
 });

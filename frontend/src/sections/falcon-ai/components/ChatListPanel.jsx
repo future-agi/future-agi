@@ -435,7 +435,8 @@ export default function ChatListPanel() {
           sx={{
             "& .MuiInputBase-root": {
               fontSize: 11,
-              height: 36,
+              // DS side-list search: 28px, same as the chat rows below.
+              height: 28,
               borderRadius: "8px",
               bgcolor: "transparent",
             },
