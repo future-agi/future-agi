@@ -2125,37 +2125,19 @@ class ResendInviteAPIView(APIView):
 
 
 def _effective_org_rank_level(user, organization) -> int:
-    """Resolve a user's organization level from membership rows (including an
-    inactive non-deleted row), falling back to legacy ``User.organization_role``
-    only when the user has no membership row in ``organization``."""
-    rows = list(
-        OrganizationMembership.all_objects.filter(
-            user=user, organization=organization
-        ).only("level", "role", "is_active", "deleted")
-    )
-    live_rows = [row for row in rows if not row.deleted]
-    for row in live_rows:
-        if row.is_active:
-            return int(row.level_or_legacy)
-    if live_rows:
-        return int(live_rows[0].level_or_legacy)
-    if rows:
-        return 0
-    if user.organization_id == organization.id:
-        return int(Level.ORG_STRING_TO_LEVEL.get(user.organization_role or "", 0))
-    return 0
+    """Resolve a user's stored organization membership level (excluding
+    unaccepted pending invites) using the shared organization access helper."""
+    from accounts.services.organization_access import target_membership_level
+
+    return target_membership_level(user, organization)
 
 
 def _actor_outranks_target_for_org_action(actor, target, organization) -> bool:
-    """Return True iff ``actor`` is an org Owner or strictly outranks ``target``
-    in ``organization`` (matching ``delete-users`` and ``MemberRemoveAPIView``)."""
-    actor_level = actor.get_membership_level(organization) or 0
-    if actor_level < Level.ADMIN:
-        return False
-    if actor_level >= Level.OWNER:
-        return True
-    target_level = _effective_org_rank_level(target, organization)
-    return target_level < actor_level
+    """Return True iff ``actor`` may manage ``target`` in ``organization``
+    via the shared member-management role check."""
+    from accounts.services.organization_access import can_manage_member
+
+    return can_manage_member(actor, target, organization, include_pending_invites=True)
 
 
 def _org_account_delete_refusal(actor, target, organization) -> tuple[int, str] | None:

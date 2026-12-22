@@ -1531,6 +1531,9 @@ def _eval_catalog_projects(request):
     return _project_queryset_for_request(request)
 
 
+_VOICE_ONLY_RECENT_WINDOW_DAYS = 30
+
+
 def _has_voice_conversation_roots(
     project_id: str, *, read_deadline: ReadDeadline
 ) -> bool:
@@ -1551,6 +1554,49 @@ def _has_voice_conversation_roots(
         },
     )
     return bool(result.data)
+
+
+def _has_recent_voice_only_roots(
+    project_id: str, *, read_deadline: ReadDeadline
+) -> bool:
+    """Detect whether an Observe project only has recent voice conversation roots.
+
+    Bounded to the last 30 days (matching the Observe project list window). A
+    mixed project with any recent non-conversation root span stays in standard
+    Observe mode so Trace/Span lists, bulk export, bookmarks, and score
+    analytics remain available.
+    """
+    service = V2AnalyticsQueryService()
+    read_settings = {
+        "max_threads": 1,
+        "max_memory_usage": 512 * 1024 * 1024,
+        "max_bytes_to_read": 512 * 1024 * 1024,
+        "max_result_rows": 1,
+        "read_overflow_mode": "throw",
+        "result_overflow_mode": "throw",
+        "timeout_overflow_mode": "throw",
+    }
+    non_voice = service.execute_ch_query(
+        "SELECT 1 AS present FROM spans FINAL "
+        "WHERE is_deleted = 0 AND project_id = %(project_id)s "
+        f"AND start_time >= now() - INTERVAL {_VOICE_ONLY_RECENT_WINDOW_DAYS} DAY "
+        "AND parent_span_id = '' AND observation_type != 'conversation' LIMIT 1",
+        {"project_id": project_id},
+        timeout_ms=read_deadline.remaining_ms(1_500),
+        settings=read_settings,
+    )
+    if non_voice.data:
+        return False
+    voice = service.execute_ch_query(
+        "SELECT 1 AS present FROM spans FINAL "
+        "WHERE is_deleted = 0 AND project_id = %(project_id)s "
+        f"AND start_time >= now() - INTERVAL {_VOICE_ONLY_RECENT_WINDOW_DAYS} DAY "
+        "AND parent_span_id = '' AND observation_type = 'conversation' LIMIT 1",
+        {"project_id": project_id},
+        timeout_ms=read_deadline.remaining_ms(1_500),
+        settings=read_settings,
+    )
+    return bool(voice.data)
 
 
 def _has_configured_voice_agent(project: Project) -> bool:

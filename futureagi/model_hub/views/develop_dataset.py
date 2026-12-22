@@ -344,6 +344,7 @@ from model_hub.utils.kb_helpers import (
 from model_hub.utils.SQL_queries import SQLQueryHandler
 from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
 from model_hub.utils.utils import contains_sql, get_diff
+from model_hub.utils.workspace_scope import request_organization
 from model_hub.views.eval_runner import EvaluationRunner
 from model_hub.views.run_prompt import PROVIDERS_WITH_JSON
 from model_hub.views.utils.dataset_limit import (
@@ -417,7 +418,7 @@ logger = structlog.get_logger(__name__)
 
 
 def _request_organization(request):
-    return getattr(request, "organization", None)
+    return request_organization(request)
 
 
 def _request_workspace_filter(

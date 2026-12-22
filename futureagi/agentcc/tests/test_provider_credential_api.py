@@ -2097,7 +2097,13 @@ class TestUpdateProviderNeedsAKeyToChangeTheDestination:
         )
 
         assert response.status_code == 400, response.json()
-        assert "already exists" in response.json()["message"]
+        message = response.json()["message"]
+        assert "already exists" in message
+        if is_active:
+            assert "Edit that provider instead" in message
+        else:
+            assert "turned off" in message
+            assert "Edit that provider instead" not in message
         assert self.NEW_KEY not in response.content.decode()
         push.assert_not_called()
         self._assert_unchanged(cred, saved)
