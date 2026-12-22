@@ -3578,6 +3578,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                     resume=resumes[run.id],
                     connected_calls=connected[str(run.id)],
                     cost=costs[run.id],
+                    evals_updated_at=line.pop("evals_updated_at"),
                     capacity_queue=queue_by_job.get(waiting_jobs.get(run.id, "")),
                 ),
                 **line.pop("scenario_totals"),
