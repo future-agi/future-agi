@@ -45,30 +45,56 @@ _SECRET_MATERIAL_CODES = frozenset(
 )
 
 _NATIVE_ADDON_MESSAGE = (
-    "Hosted build sandboxes install Node.js packages with lifecycle scripts "
-    "disabled (--ignore-scripts), so native addon binaries (such as bcrypt, "
-    "better-sqlite3, sqlite3, or onnxruntime-node) cannot be compiled or "
-    "downloaded during install."
+    "A Node.js package's native binary could not be loaded. Hosted builds "
+    "install packages with install scripts disabled (--ignore-scripts), so "
+    "a package that compiles or downloads its binary in an install script "
+    "(for example sqlite3, or bcrypt before version 6) is installed without it."
+)
+_NATIVE_ADDON_ACTION_HINT = (
+    "Upgrade to a version that ships its Linux binary inside the npm package "
+    "(for example bcrypt 6 or better-sqlite3 13.2), or use a pure-JavaScript "
+    "or WebAssembly alternative (such as bcryptjs or sql.js), then rebuild."
 )
 _NATIVE_ADDON_ERROR_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (
-        re.compile(r"Could not locate the bindings file", re.IGNORECASE),
-        _NATIVE_ADDON_MESSAGE,
-    ),
-    (
         re.compile(
-            r"(?:Cannot find module|ERR_MODULE_NOT_FOUND)[^\n]*?['\"`][^'\"`\n]*\.node['\"`]",
+            r"^(?:(?:Error|TypeError|RuntimeError):\s*)?Could not locate the bindings file\b",
             re.IGNORECASE,
         ),
         _NATIVE_ADDON_MESSAGE,
     ),
     (
         re.compile(
-            r"(?:No native build was found|\bnode-gyp-build\b|\bprebuild-install\b|\bERR_DLOPEN_FAILED\b)",
+            r"^(?:(?:Error|TypeError|SyntaxError):\s*)?(?:Cannot find module|ERR_MODULE_NOT_FOUND)"
+            r"[^\n]*?['\"`][^'\"`\n]*node_modules/[^'\"`\n]*\.node['\"`]",
             re.IGNORECASE,
         ),
         _NATIVE_ADDON_MESSAGE,
     ),
+    (
+        re.compile(
+            r"^(?:(?:Error|TypeError|RuntimeError):\s*)?No native build was found\b",
+            re.IGNORECASE,
+        ),
+        _NATIVE_ADDON_MESSAGE,
+    ),
+    (
+        re.compile(
+            r"^(?:(?:Error|TypeError):\s*)?ERR_DLOPEN_FAILED\b|code:\s*['\"]ERR_DLOPEN_FAILED['\"]",
+            re.IGNORECASE,
+        ),
+        _NATIVE_ADDON_MESSAGE,
+    ),
+)
+_LATER_NON_ADDON_FATAL_RE = re.compile(
+    r"(?:"
+    r"\b(?:TypeError|ReferenceError|SyntaxError|RangeError|NameError|AttributeError|ValueError|ZeroDivisionError)\s*:"
+    r"|\begress_blocked\b"
+    r"|\bERR_PNPM_FETCH_403\b"
+    r"|npm (?:ERR!|error) code E403\b"
+    r"|403\s+Forbidden"
+    r")",
+    re.IGNORECASE,
 )
 
 _RUNTIME_NODE_CODE_RE = re.compile(r"\b(runtime_node_[a-z0-9_]+)\b")
@@ -78,8 +104,8 @@ _RUNTIME_NODE_CODE_DIAGNOSES: dict[str, tuple[str, str]] = {
         "Add a valid package.json in the launch folder (or point the agent workdir to the package directory) and rebuild.",
     ),
     "runtime_node_lock_required": (
-        "Your Node.js agent requires a committed lockfile (pnpm-lock.yaml or yarn.lock) for pnpm or Yarn installs.",
-        "Commit pnpm-lock.yaml or yarn.lock at the package or workspace root and rebuild.",
+        "Your Node.js agent's lockfile is missing, duplicated, unsupported, or does not match its package manager.",
+        "Keep exactly one of package-lock.json, pnpm-lock.yaml or yarn.lock at the package or workspace root, make packageManager and the start command match it, and use pnpm or Yarn if you use workspace: dependencies. Then rebuild.",
     ),
     "runtime_node_package_manager_mismatch": (
         "The packageManager field in package.json does not match the lockfile or workspace root package manager.",
@@ -87,7 +113,7 @@ _RUNTIME_NODE_CODE_DIAGNOSES: dict[str, tuple[str, str]] = {
     ),
     "runtime_node_package_manager_unpinned": (
         "Your Node.js repository uses an unpinned package manager version.",
-        "Pin the package manager version in package.json (for example, packageManager: 'pnpm@9.x') and rebuild.",
+        "Set packageManager in package.json to an exact version (for example, pnpm@9.15.4) and rebuild.",
     ),
     "runtime_node_launcher_mismatch": (
         "The start command uses a different package manager than the repository's lockfile.",
@@ -126,8 +152,8 @@ _RUNTIME_NODE_CODE_DIAGNOSES: dict[str, tuple[str, str]] = {
         "Replace symlinks with regular files inside the repository and rebuild.",
     ),
     "runtime_node_http_interface_required": (
-        "The Node.js agent must expose an HTTP interface to be validated in the sandbox.",
-        "Ensure your agent starts an HTTP server on the configured port and rebuild.",
+        "The Compose control service for this Node.js agent must expose an HTTP, command, or MCP interface to be validated in the sandbox.",
+        "Ensure your Compose control service starts an HTTP server (or exposes a supported command or MCP interface) and rebuild.",
     ),
     "runtime_node_python_options_invalid": (
         "Python-only runtime options (such as extras or requirements_files) were configured for a Node.js agent.",
@@ -142,16 +168,20 @@ _RUNTIME_NODE_CODE_DIAGNOSES: dict[str, tuple[str, str]] = {
         "Remove pnpm Node-version switching settings so the sandbox's shipped Node.js runtime is used, then rebuild.",
     ),
     "runtime_node_yarn_env_files_unsupported": (
-        "Yarn .yarnrc.yml env-file directives are not supported in hosted build sandboxes.",
-        "Remove env-file references from .yarnrc.yml and provide values under Environment values instead, then rebuild.",
+        "Yarn env-file directives in .yarnrc.yml and .env.yarn files are not supported in hosted build sandboxes.",
+        "Remove env-file references from .yarnrc.yml (and any .env.yarn file) and provide values under Environment values instead, then rebuild.",
     ),
     "runtime_node_yarn_plugins_unsupported": (
         "Custom Yarn plugins in .yarnrc.yml are not supported in hosted build sandboxes.",
         "Remove custom plugins from .yarnrc.yml and rebuild.",
     ),
     "runtime_node_workspace_unbuilt": (
-        "A TypeScript package is missing compiled output and its build script is not a supported tsc/tsc-multi build.",
-        "Use a standard tsc or tsc-multi build script with a valid tsconfig.json (without compiler plugins), or commit the compiled output, then rebuild.",
+        "A TypeScript package is missing compiled output, has a workspace dependency cycle, or uses a build script other than tsc/tsc-multi.",
+        "Break any workspace dependency cycles and use a standard tsc or tsc-multi build script with a valid tsconfig.json, or commit the compiled output, then rebuild.",
+    ),
+    "runtime_node_version_unsupported": (
+        "The declared Node.js version is not shipped in hosted build sandboxes.",
+        "Update the Node.js version requirement (engines.node, .nvmrc, or .node-version) to match a hosted Node.js LTS release and rebuild.",
     ),
 }
 
@@ -812,6 +842,51 @@ def _extract_code_evidence(
     return None, None
 
 
+def _extract_native_addon_evidence(
+    raw_texts: list[str],
+    secret_values: Iterable[str] = (),
+) -> tuple[str | None, str | None]:
+    """Return ``(message, sanitized_excerpt)`` for a fatal Node native-addon load crash.
+
+    Skips non-fatal npm warnings and refuses to shadow a later fatal error in the same log.
+    """
+    for text in raw_texts:
+        if not text:
+            continue
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        matched_idx: int | None = None
+        matched_msg: str | None = None
+        for idx, line in enumerate(lines):
+            if _NON_FATAL_NPM_WARN_RE.search(line):
+                continue
+            for pattern, friendly in _NATIVE_ADDON_ERROR_PATTERNS:
+                if pattern.search(line):
+                    matched_idx = idx
+                    matched_msg = friendly
+                    break
+        if matched_idx is None or matched_msg is None:
+            continue
+        later_fatal = any(
+            not _NON_FATAL_NPM_WARN_RE.search(later)
+            and _LATER_NON_ADDON_FATAL_RE.search(later)
+            and not any(p.search(later) for p, _ in _NATIVE_ADDON_ERROR_PATTERNS)
+            for later in lines[matched_idx + 1 :]
+        )
+        if later_fatal:
+            continue
+        snippet_lines: list[str] = []
+        if matched_idx > 0 and (
+            "File " in lines[matched_idx - 1]
+            or "/work/source/" in lines[matched_idx - 1]
+            or lines[matched_idx - 1].startswith("at ")
+        ):
+            snippet_lines.append(lines[matched_idx - 1])
+        snippet_lines.append(lines[matched_idx])
+        excerpt = _sanitize_excerpt("\n".join(snippet_lines), secret_values)[:400]
+        return matched_msg, excerpt
+    return None, None
+
+
 def _extract_runtime_node_code(code: str, raw_texts: list[str]) -> str | None:
     """Return the specific ``runtime_node_*`` error code from ``code`` or raw logs."""
     if code.startswith("runtime_node_"):
@@ -981,27 +1056,6 @@ def diagnose_build_failure(
             "code": code or cause,
         }
 
-    native_addon_msg, native_addon_excerpt = (
-        (None, None)
-        if harness_internal
-        else _extract_code_evidence(raw_sources, _NATIVE_ADDON_ERROR_PATTERNS, secrets)
-    )
-    if native_addon_msg is not None:
-        return {
-            "owner": "environment",
-            "title": "Node.js native addon binary is not available in the sandbox",
-            "message": _sanitize_excerpt(native_addon_msg, secrets)[:500],
-            "action_hint": (
-                "Replace the native addon with a pure-JavaScript or WebAssembly "
-                "alternative (such as bcryptjs instead of bcrypt or sql.js instead "
-                "of better-sqlite3), or package your agent in a Dockerfile that "
-                "compiles the native addon."
-            ),
-            "evidence_excerpt": native_addon_excerpt,
-            "cause": cause or None,
-            "code": "node_native_addon_unsupported",
-        }
-
     if code == "agent_type_unsupported":
         return {
             "owner": "agent_code",
@@ -1032,6 +1086,22 @@ def diagnose_build_failure(
             "evidence_excerpt": refusal_excerpt,
             "cause": cause or None,
             "code": EGRESS_BLOCKED,
+        }
+
+    native_addon_msg, native_addon_excerpt = (
+        (None, None)
+        if harness_internal
+        else _extract_native_addon_evidence(raw_sources, secrets)
+    )
+    if native_addon_msg is not None:
+        return {
+            "owner": "environment",
+            "title": "Node.js native addon binary is not available in the sandbox",
+            "message": _sanitize_excerpt(native_addon_msg, secrets)[:500],
+            "action_hint": _NATIVE_ADDON_ACTION_HINT,
+            "evidence_excerpt": native_addon_excerpt,
+            "cause": cause or None,
+            "code": "node_native_addon_unsupported",
         }
 
     if cause in _CAUSE_DIAGNOSES:
