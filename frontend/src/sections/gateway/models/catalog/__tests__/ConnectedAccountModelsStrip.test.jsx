@@ -11,7 +11,7 @@ vi.mock("notistack", () => ({
   enqueueSnackbar: (...args) => mockEnqueueSnackbar(...args),
 }));
 vi.mock("../../../providers/hooks/useAccountPools", () => ({
-  POOL_MODELS_ROUTES_AVAILABLE: true,
+  POOL_MODELS_ROUTES_AVAILABLE: false,
   extractPoolError: (err, fallback) => err?.message || fallback,
   useAccountPoolModels: (...args) => mockModelsQuery(...args),
   useRefreshPoolModels: () => ({
@@ -50,7 +50,6 @@ describe("ConnectedAccountModelsStrip model refresh feedback", () => {
     });
 
     renderStrip();
-    expect(mockModelsQuery).toHaveBeenCalledWith({ enabled: true });
     fireEvent.click(screen.getByTestId("models-refresh-btn"));
 
     await waitFor(() => expect(mockEnqueueSnackbar).toHaveBeenCalledTimes(1));
@@ -72,7 +71,6 @@ describe("ConnectedAccountModelsStrip model refresh feedback", () => {
     });
 
     renderStrip();
-    expect(mockModelsQuery).toHaveBeenCalledWith({ enabled: true });
     fireEvent.click(screen.getByTestId("models-refresh-btn"));
 
     await waitFor(() => expect(mockEnqueueSnackbar).toHaveBeenCalledTimes(1));

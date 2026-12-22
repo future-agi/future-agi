@@ -12,7 +12,9 @@ import {
 } from "../accountPoolOAuthUtils";
 
 export const ACCOUNT_POOLS_BASE = "/agentcc/account-pools";
-export const POOL_MODELS_ROUTES_AVAILABLE = true;
+// Pool model discovery (/account-pools/models, /models/refresh) is not registered on dev
+// until tracked gateway backend endpoints (#11723) land; gate requests cleanly to avoid 405 Method Not Allowed.
+export const POOL_MODELS_ROUTES_AVAILABLE = false;
 export const ACCOUNT_POOLS_QUERY_KEY = ["gateway", "account-pools"];
 export const ACCOUNT_POOL_MODELS_QUERY_KEY = [
   "gateway",
