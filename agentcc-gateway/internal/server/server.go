@@ -715,7 +715,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	}
 
 	// Fastest-response (race) mode is accepted, and does not race.
-	if cfg.Routing.DefaultStrategy == "fastest" || cfg.Routing.Fastest.MaxConcurrent > 0 {
+	if routing.CanonicalStrategy(cfg.Routing.DefaultStrategy) == "fastest" || cfg.Routing.Fastest.MaxConcurrent > 0 {
 		slog.Warn("fastest-response (race) mode is not available: default_strategy \"fastest\" runs as round-robin and routing.fastest has no effect")
 	}
 
