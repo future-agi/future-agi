@@ -6,7 +6,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from rest_framework import serializers
+from rest_framework.parsers import JSONParser
+from rest_framework.request import Request
+from rest_framework.test import APIRequestFactory
 
+from model_hub.models.choices import DataTypeChoices
 from model_hub.models.develop_dataset import Dataset
 from model_hub.models.prompt_label import PromptLabel
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
@@ -47,6 +51,28 @@ def _request(organization, user_organization, workspace=None):
         validated_query_data={},
         validated_data={},
     )
+
+
+def _drf_request(
+    method: str,
+    *,
+    organization,
+    user_organization,
+    data=None,
+    workspace=None,
+):
+    factory = APIRequestFactory()
+    django_req = getattr(factory, method)("/", data=data, format="json")
+    drf_req = Request(django_req, parsers=[JSONParser()])
+    drf_req._user = SimpleNamespace(
+        id=uuid.uuid4(),
+        organization=user_organization,
+        workspace=workspace,
+        is_authenticated=True,
+    )
+    drf_req.organization = organization
+    drf_req.workspace = workspace
+    return drf_req
 
 
 class TestScenariosViewsRequestOrganization:
@@ -90,7 +116,7 @@ class TestScenariosViewsRequestOrganization:
 
     def test_list_view_returns_not_found_when_request_org_none(self):
         stale_org = _org("stale")
-        req = _request(organization=None, user_organization=stale_org)
+        req = _drf_request("get", organization=None, user_organization=stale_org)
 
         response = ScenariosListView().get(req)
 
@@ -98,15 +124,73 @@ class TestScenariosViewsRequestOrganization:
 
     def test_create_delete_edit_and_add_views_reject_none_request_org(self):
         stale_org = _org("stale")
-        req = _request(organization=None, user_organization=stale_org)
         scenario_id = uuid.uuid4()
 
-        assert CreateScenarioView().post(req).status_code == 404
-        assert DeleteScenarioView().delete(req, scenario_id).status_code == 404
-        assert EditScenarioView().put(req, scenario_id).status_code == 404
-        assert EditScenarioPromptsView().put(req, scenario_id).status_code == 404
-        assert AddScenarioRowsView().post(req, scenario_id).status_code == 404
-        assert AddScenarioColumnsView().post(req, scenario_id).status_code == 404
+        create_req = _drf_request(
+            "post",
+            organization=None,
+            user_organization=stale_org,
+            data={
+                "name": "s1",
+                "kind": Scenarios.ScenarioTypes.GRAPH,
+                "source_type": Scenarios.SourceTypes.AGENT_DEFINITION,
+                "agent_definition_id": str(uuid.uuid4()),
+                "graph": {"nodes": []},
+            },
+        )
+        with patch.object(
+            ScenarioCreateRequestSerializer,
+            "validate_agent_definition_id",
+            side_effect=lambda value: value,
+        ):
+            assert CreateScenarioView().post(create_req).status_code == 404
+
+        delete_req = _drf_request(
+            "delete", organization=None, user_organization=stale_org
+        )
+        assert DeleteScenarioView().delete(delete_req, scenario_id).status_code == 404
+
+        edit_req = _drf_request(
+            "put",
+            organization=None,
+            user_organization=stale_org,
+            data={"name": "renamed"},
+        )
+        assert EditScenarioView().put(edit_req, scenario_id).status_code == 404
+
+        prompts_req = _drf_request(
+            "put",
+            organization=None,
+            user_organization=stale_org,
+            data={"prompts": "hello"},
+        )
+        assert (
+            EditScenarioPromptsView().put(prompts_req, scenario_id).status_code == 404
+        )
+
+        rows_req = _drf_request(
+            "post",
+            organization=None,
+            user_organization=stale_org,
+            data={"num_rows": 10},
+        )
+        assert AddScenarioRowsView().post(rows_req, scenario_id).status_code == 404
+
+        cols_req = _drf_request(
+            "post",
+            organization=None,
+            user_organization=stale_org,
+            data={
+                "columns": [
+                    {
+                        "name": "col_a",
+                        "data_type": DataTypeChoices.TEXT.value,
+                        "description": "desc",
+                    }
+                ]
+            },
+        )
+        assert AddScenarioColumnsView().post(cols_req, scenario_id).status_code == 404
 
 
 class TestScenarioCreateRequestSerializerOrganization:
