@@ -61,6 +61,24 @@ vi.mock("src/hooks/useDashboards", () => ({
   useReorderWidgets: () => ({ mutate: vi.fn() }),
   useDuplicateWidget: () => ({ mutate: vi.fn() }),
   useCreateWidget: () => ({ mutate: vi.fn() }),
+  useResolveDashboardWorkspace: () => ({
+    data: null,
+    isLoading: false,
+    isError: false,
+    error: null,
+    refetch: vi.fn(),
+  }),
+}));
+
+vi.mock("src/hooks/use_cross_workspace_recovery", () => ({
+  useCrossWorkspaceRecovery: () => ({
+    isResolving: false,
+    isSwitching: false,
+    resolveAttempted: false,
+    resolveError: null,
+    switchError: null,
+    retryResolve: vi.fn(),
+  }),
 }));
 
 vi.mock("react-router-dom", async (orig) => ({
@@ -122,6 +140,17 @@ const ALPHA = {
   updated_at: "2026-11-02T10:00:00Z",
 };
 
+const originalCreateObjectURL = URL.createObjectURL;
+const originalRevokeObjectURL = URL.revokeObjectURL;
+
+function stubObjectUrl(returnValue) {
+  const createObjectURL = vi.fn(() => returnValue);
+  const revokeObjectURL = vi.fn();
+  URL.createObjectURL = createObjectURL;
+  URL.revokeObjectURL = revokeObjectURL;
+  return { createObjectURL, revokeObjectURL };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   h.list = {
@@ -142,6 +171,16 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  if (originalCreateObjectURL === undefined) {
+    delete URL.createObjectURL;
+  } else {
+    URL.createObjectURL = originalCreateObjectURL;
+  }
+  if (originalRevokeObjectURL === undefined) {
+    delete URL.revokeObjectURL;
+  } else {
+    URL.revokeObjectURL = originalRevokeObjectURL;
+  }
   vi.restoreAllMocks();
 });
 
@@ -220,12 +259,9 @@ describe("dashboardExportImport helpers", () => {
   });
 
   it("triggers a JSON file download and revokes the object URL", () => {
-    const createObjectURL = vi
-      .spyOn(URL, "createObjectURL")
-      .mockReturnValue("blob:dashboard-test");
-    const revokeObjectURL = vi
-      .spyOn(URL, "revokeObjectURL")
-      .mockImplementation(() => {});
+    const { createObjectURL, revokeObjectURL } = stubObjectUrl(
+      "blob:dashboard-test",
+    );
     const clickSpy = vi
       .spyOn(HTMLAnchorElement.prototype, "click")
       .mockImplementation(() => {});
@@ -361,8 +397,7 @@ describe("DashboardsListView — export & import JSON", () => {
   });
 
   it("exports a dashboard row as JSON without navigating into it", async () => {
-    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:row-export");
-    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    stubObjectUrl("blob:row-export");
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     h.exportDashboard.mutateAsync.mockResolvedValue({
       data: { result: VALID_EXPORT_PAYLOAD },
@@ -390,8 +425,7 @@ describe("DashboardsListView — export & import JSON", () => {
 
 describe("DashboardDetailView — export JSON", () => {
   it("exports the active dashboard as JSON for both writers and read-only viewers", async () => {
-    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:detail-export");
-    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    stubObjectUrl("blob:detail-export");
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     h.exportDashboard.mutateAsync.mockResolvedValue({
       data: { result: VALID_EXPORT_PAYLOAD },
