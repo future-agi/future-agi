@@ -2218,8 +2218,8 @@ def _ingest_voice_receipt(environment):
         HostedHarnessExecution,
         HostedHarnessScenario,
     )
+    from simulate.services.canonical_json import canonical_digest
     from simulate.services.hosted_harness import begin_scenarios
-    from simulate.services.hosted_harness_auth import canonical_digest
     from simulate.services.hosted_harness_ingestion import ingest_result_receipt
 
     attempt = environment.attempts.order_by("-attempt_number").first()
