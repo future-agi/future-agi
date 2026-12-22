@@ -58,7 +58,9 @@ class _Unbuilt(NamedTuple):
     error_fields: dict[str, object]
 
     @classmethod
-    def from_error(cls, org_id, row_id, version, exc):
+    def from_error(
+        cls, org_id: str, row_id: UUID, version: int, exc: Exception
+    ) -> "_Unbuilt":
         # Keep only the log fields, not the traceback and its config payload.
         return cls(org_id, row_id, version, unbuilt_reason(exc), error_log_fields(exc))
 
