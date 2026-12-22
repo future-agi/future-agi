@@ -11188,27 +11188,11 @@ class ExtractJsonColumnView(APIView):
 
     def _process_cell(self, cell, json_key):
         """Process a single cell and extract JSON value"""
+        from model_hub.services.extract_json_cell import extract_json_value
+
         try:
             close_old_connections()
-            if cell.value:
-                # Try standard JSON first (handles true/false/null correctly).
-                # Fall back to ast.literal_eval for Python-dict-style strings
-                # (single-quoted keys, True/False/None literals).
-                try:
-                    json_data = json.loads(cell.value)
-                except (ValueError, TypeError):
-                    python_obj = ast.literal_eval(cell.value)
-                    json_data = json.loads(json.dumps(python_obj))
-
-                # Parse back to Python object if needed
-                # print(cell.value,"cell.value*****")
-                # json_data = json.loads(cell.value.replace("None", "null").replace("'", '"'))
-                # Handle nested keys using dot notation (e.g., "key1.key2")
-                value = json_data
-                for key in json_key.split("."):
-                    value = value.get(key, None)
-                return str(value) if value is not None else None
-            return None
+            return extract_json_value(cell.value, json_key)
         except Exception as e:
             logger.error("Error in json extract _process_cell", str(e))
             return None

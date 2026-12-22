@@ -236,7 +236,9 @@ test('DASH-E2E-020: a dashboard owner shares a public link from the Share dialog
     tokenUrl = `${new URL(page.url()).origin}/shared/${token}`;
     const link = dialog.getByText(tokenUrl, { exact: true });
     await uiExpect(link).toBeVisible();
-    await uiExpect(link).toHaveAttribute('title', tokenUrl);
+    // ShareDialog.jsx shows the whole link as text and gives it no title: the link names the share
+    // token, and Session Replay copies an element's title into its click breadcrumbs.
+    await uiExpect(link).not.toHaveAttribute('title');
     await uiExpect(restricted).toHaveAttribute('aria-pressed', 'true');
     await uiExpect(anyone).toHaveAttribute('aria-pressed', 'false');
   }, { timeout: UI_READY * 2 });
@@ -262,7 +264,7 @@ test('DASH-E2E-020: a dashboard owner shares a public link from the Share dialog
     await uiExpect(page.locator(TOAST)).toHaveText(['Link copied!']);
     // Q8: the copied link is read from the clipboard itself, as SIM-E2E-043 does in CI
     // (flows/simulate/coding-agent-attempt.spec.ts), and the viewer opens exactly what was read. The
-    // dialog's own text and title were checked against the same tokenUrl above. readText needs a focused
+    // dialog's own text was checked against the same tokenUrl above. readText needs a focused
     // document: the viewer's browser does not exist yet, and the owner page is brought to the front.
     // A failed read returns its error as text, so the poll retries and a failure quotes it.
     await page.bringToFront();
@@ -382,7 +384,7 @@ test('DASH-E2E-020: a dashboard owner shares a public link from the Share dialog
       expect(listed.status()).toBe(200);
       const link = dialog.getByText(tokenUrl, { exact: true });
       await uiExpect(link).toBeVisible();
-      await uiExpect(link).toHaveAttribute('title', tokenUrl);
+      await uiExpect(link).not.toHaveAttribute('title');
       await uiExpect(anyone).toHaveAttribute('aria-pressed', 'true');
       await uiExpect(restricted).toHaveAttribute('aria-pressed', 'false');
       expect(writes, 'reopening sends no second POST').toEqual([createWrite, patchWrite(linkId, 'public')]);
