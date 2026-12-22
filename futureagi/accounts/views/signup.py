@@ -41,6 +41,8 @@ from accounts.models.auth_token import (
     PASSWORD_RESET_PURPOSE,
     PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES,
     SOS_ORIGIN,
+    WELCOME_LINK_CLAIM,
+    WELCOME_LINK_EXPIRATION_MINUTES,
     AuthToken,
     AuthTokenType,
 )
@@ -1400,7 +1402,13 @@ def reset_password_confirm(request, uidb64, token):
         if str(user_id) != str(user.id):
             return _gm.forbidden_response("Invalid token.")
 
-        lifetime = timedelta(minutes=PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES)
+        # The welcome email's link lives as long as that email says; every
+        # other reset link keeps the short reset lifetime. The claim sits in
+        # the authenticated encrypted payload, so a client cannot add it.
+        if decrypted_token_obj.get(WELCOME_LINK_CLAIM) is True:
+            lifetime = timedelta(minutes=WELCOME_LINK_EXPIRATION_MINUTES)
+        else:
+            lifetime = timedelta(minutes=PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES)
         if (
             not auth_token_obj.is_active
             or auth_token_obj.last_used_at is None
