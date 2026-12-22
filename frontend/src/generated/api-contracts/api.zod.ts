@@ -17180,6 +17180,7 @@ export const apiCapabilitiesListResponseCodingAgentAttemptsEnabledDefault =
   false;
 export const apiCapabilitiesListResponseVoiceProviderImportEnabledDefault =
   false;
+
 export const apiCapabilitiesListResponseLicenseFeaturesCountMin = 0;
 
 export const ApiCapabilitiesListResponse = zod.object({
@@ -17243,6 +17244,39 @@ export const ApiCapabilitiesListResponse = zod.object({
   voice_provider_import_enabled: zod
     .boolean()
     .default(apiCapabilitiesListResponseVoiceProviderImportEnabledDefault),
+  experiment_run_sources: zod.object({
+    workspace_id: zod.guid(),
+    sources: zod.object({
+      prompt: zod.object({
+        available: zod.boolean(),
+        reason: zod.string().min(1),
+      }),
+      agent: zod.object({
+        available: zod.boolean(),
+        reason: zod.string().min(1),
+      }),
+      http: zod.object({
+        available: zod.boolean(),
+        reason: zod.string().min(1),
+      }),
+      a2a: zod.object({
+        available: zod.boolean(),
+        reason: zod.string().min(1),
+      }),
+      mcp_tool: zod.object({
+        available: zod.boolean(),
+        reason: zod.string().min(1),
+      }),
+      traces: zod.object({
+        available: zod.boolean(),
+        reason: zod.string().min(1),
+      }),
+      voice: zod.object({
+        available: zod.boolean(),
+        reason: zod.string().min(1),
+      }),
+    }),
+  }),
   license: zod
     .object({
       issued_to: zod.string(),
@@ -22204,9 +22238,6 @@ export const modelHubAnnotationQueuesListResponseResultsItemReservationTimeoutMi
   -2147483648;
 export const modelHubAnnotationQueuesListResponseResultsItemReservationTimeoutMinutesMax = 2147483647;
 
-export const modelHubAnnotationQueuesListResponseResultsItemIsDefaultDefault =
-  false;
-
 export const modelHubAnnotationQueuesListResponseResultsItemLabelsItemOrderMin =
   -2147483648;
 export const modelHubAnnotationQueuesListResponseResultsItemLabelsItemOrderMax = 2147483647;
@@ -22265,11 +22296,7 @@ export const ModelHubAnnotationQueuesListResponse = zod.object({
       project: zod.guid().optional(),
       dataset: zod.guid().optional(),
       agent_definition: zod.guid().optional(),
-      is_default: zod
-        .boolean()
-        .default(
-          modelHubAnnotationQueuesListResponseResultsItemIsDefaultDefault,
-        ),
+      is_default: zod.boolean().optional(),
       labels: zod
         .array(
           zod.object({
@@ -22522,8 +22549,6 @@ export const modelHubAnnotationQueuesReadResponseReservationTimeoutMinutesMin =
   -2147483648;
 export const modelHubAnnotationQueuesReadResponseReservationTimeoutMinutesMax = 2147483647;
 
-export const modelHubAnnotationQueuesReadResponseIsDefaultDefault = false;
-
 export const modelHubAnnotationQueuesReadResponseLabelsItemOrderMin =
   -2147483648;
 export const modelHubAnnotationQueuesReadResponseLabelsItemOrderMax = 2147483647;
@@ -22564,9 +22589,7 @@ export const ModelHubAnnotationQueuesReadResponse = zod.object({
   project: zod.guid().optional(),
   dataset: zod.guid().optional(),
   agent_definition: zod.guid().optional(),
-  is_default: zod
-    .boolean()
-    .default(modelHubAnnotationQueuesReadResponseIsDefaultDefault),
+  is_default: zod.boolean().optional(),
   labels: zod
     .array(
       zod.object({
@@ -22683,8 +22706,6 @@ export const modelHubAnnotationQueuesUpdateResponseReservationTimeoutMinutesMin 
   -2147483648;
 export const modelHubAnnotationQueuesUpdateResponseReservationTimeoutMinutesMax = 2147483647;
 
-export const modelHubAnnotationQueuesUpdateResponseIsDefaultDefault = false;
-
 export const modelHubAnnotationQueuesUpdateResponseLabelsItemOrderMin =
   -2147483648;
 export const modelHubAnnotationQueuesUpdateResponseLabelsItemOrderMax = 2147483647;
@@ -22725,9 +22746,7 @@ export const ModelHubAnnotationQueuesUpdateResponse = zod.object({
   project: zod.guid().optional(),
   dataset: zod.guid().optional(),
   agent_definition: zod.guid().optional(),
-  is_default: zod
-    .boolean()
-    .default(modelHubAnnotationQueuesUpdateResponseIsDefaultDefault),
+  is_default: zod.boolean().optional(),
   labels: zod
     .array(
       zod.object({
@@ -22845,9 +22864,6 @@ export const modelHubAnnotationQueuesPartialUpdateResponseReservationTimeoutMinu
   -2147483648;
 export const modelHubAnnotationQueuesPartialUpdateResponseReservationTimeoutMinutesMax = 2147483647;
 
-export const modelHubAnnotationQueuesPartialUpdateResponseIsDefaultDefault =
-  false;
-
 export const modelHubAnnotationQueuesPartialUpdateResponseLabelsItemOrderMin =
   -2147483648;
 export const modelHubAnnotationQueuesPartialUpdateResponseLabelsItemOrderMax = 2147483647;
@@ -22897,9 +22913,7 @@ export const ModelHubAnnotationQueuesPartialUpdateResponse = zod.object({
   project: zod.guid().optional(),
   dataset: zod.guid().optional(),
   agent_definition: zod.guid().optional(),
-  is_default: zod
-    .boolean()
-    .default(modelHubAnnotationQueuesPartialUpdateResponseIsDefaultDefault),
+  is_default: zod.boolean().optional(),
   labels: zod
     .array(
       zod.object({
@@ -23454,9 +23468,6 @@ export const modelHubAnnotationQueuesRestoreResponseResultReservationTimeoutMinu
   -2147483648;
 export const modelHubAnnotationQueuesRestoreResponseResultReservationTimeoutMinutesMax = 2147483647;
 
-export const modelHubAnnotationQueuesRestoreResponseResultIsDefaultDefault =
-  false;
-
 export const modelHubAnnotationQueuesRestoreResponseResultLabelsItemOrderMin =
   -2147483648;
 export const modelHubAnnotationQueuesRestoreResponseResultLabelsItemOrderMax = 2147483647;
@@ -23510,9 +23521,7 @@ export const ModelHubAnnotationQueuesRestoreResponse = zod.object({
     project: zod.guid().optional(),
     dataset: zod.guid().optional(),
     agent_definition: zod.guid().optional(),
-    is_default: zod
-      .boolean()
-      .default(modelHubAnnotationQueuesRestoreResponseResultIsDefaultDefault),
+    is_default: zod.boolean().optional(),
     labels: zod
       .array(
         zod.object({
@@ -23593,9 +23602,6 @@ export const modelHubAnnotationQueuesUpdateStatusResponseResultReservationTimeou
   -2147483648;
 export const modelHubAnnotationQueuesUpdateStatusResponseResultReservationTimeoutMinutesMax = 2147483647;
 
-export const modelHubAnnotationQueuesUpdateStatusResponseResultIsDefaultDefault =
-  false;
-
 export const modelHubAnnotationQueuesUpdateStatusResponseResultLabelsItemOrderMin =
   -2147483648;
 export const modelHubAnnotationQueuesUpdateStatusResponseResultLabelsItemOrderMax = 2147483647;
@@ -23653,11 +23659,7 @@ export const ModelHubAnnotationQueuesUpdateStatusResponse = zod.object({
     project: zod.guid().optional(),
     dataset: zod.guid().optional(),
     agent_definition: zod.guid().optional(),
-    is_default: zod
-      .boolean()
-      .default(
-        modelHubAnnotationQueuesUpdateStatusResponseResultIsDefaultDefault,
-      ),
+    is_default: zod.boolean().optional(),
     labels: zod
       .array(
         zod.object({
@@ -29575,6 +29577,21 @@ export const ModelHubDatasetColumnsReadResponse = zod.object({
 
 export const ModelHubDatasetAnnotationSummaryListParams = zod.object({
   dataset_id: zod.string(),
+});
+
+export const ModelHubDatasetAnnotationSummaryListQueryParams = zod.object({
+  split_ids: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Comma-separated split ids. Only rows in these splits are summarized.",
+    ),
+  version: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("Saved dataset version, by id or number."),
 });
 
 export const modelHubDatasetAnnotationSummaryListResponseStatusDefault = true;
@@ -46263,7 +46280,7 @@ export const ModelHubExperimentsV2ReadResponse = zod.object({
       )
       .optional()
       .describe(
-        "An experiment from before snapshots keeps its prompts only inline:\n        one entry per prompt and model, for a copy to run them. Empty for any\n        other experiment. Reading creates nothing.",
+        "An experiment from before snapshots keeps its prompts only inline:\none entry per prompt and model, for a copy to run them. Empty for any\nother experiment. Reading creates nothing.",
       ),
     agent_configs: zod.string().optional(),
     http_configs: zod
@@ -47356,7 +47373,7 @@ export const ModelHubExperimentsV2UpdateResponse = zod.object({
         )
         .optional()
         .describe(
-          "An experiment from before snapshots keeps its prompts only inline:\n        one entry per prompt and model, for a copy to run them. Empty for any\n        other experiment. Reading creates nothing.",
+          "An experiment from before snapshots keeps its prompts only inline:\none entry per prompt and model, for a copy to run them. Empty for any\nother experiment. Reading creates nothing.",
         ),
       agent_configs: zod.string().optional(),
       http_configs: zod
@@ -88630,6 +88647,7 @@ export const SimulateAgentsConnectCreateResponse = zod.object({
 
 export const SimulateAgentsConnectAvailabilityListResponse = zod.object({
   reading_enabled: zod.boolean().optional(),
+  github_app_configured: zod.boolean().optional(),
   hosted_runner_ready: zod.boolean().optional(),
   hosted_runner_blockers: zod
     .array(
@@ -91261,6 +91279,8 @@ export const SimulateApiAgentFixIssuesReadParams = zod.object({
   id: zod.string(),
 });
 
+export const simulateApiAgentFixIssuesReadResponseEvidenceImportCasesItemSimulatedDefault =
+  false;
 export const simulateApiAgentFixIssuesReadResponseEvidenceImportCasesItemAlsoFromMin = 0;
 
 export const simulateApiAgentFixIssuesReadResponseEvidenceImportRedactionFindingsItemIndexMin = 0;
@@ -91415,6 +91435,14 @@ export const SimulateApiAgentFixIssuesReadResponse = zod.object({
           "duplicate",
         ]),
         reason: zod.string(),
+        simulated: zod
+          .boolean()
+          .default(
+            simulateApiAgentFixIssuesReadResponseEvidenceImportCasesItemSimulatedDefault,
+          )
+          .describe(
+            "True when this case came from a simulated conversation rather than production traffic.",
+          ),
         source_available: zod
           .boolean()
           .describe(
@@ -91833,6 +91861,8 @@ export const SimulateApiAgentFixIssuesStopParams = zod.object({
 
 export const SimulateApiAgentFixIssuesStopBody = zod.object({});
 
+export const simulateApiAgentFixIssuesStopResponseEvidenceImportCasesItemSimulatedDefault =
+  false;
 export const simulateApiAgentFixIssuesStopResponseEvidenceImportCasesItemAlsoFromMin = 0;
 
 export const simulateApiAgentFixIssuesStopResponseEvidenceImportRedactionFindingsItemIndexMin = 0;
@@ -91987,6 +92017,14 @@ export const SimulateApiAgentFixIssuesStopResponse = zod.object({
           "duplicate",
         ]),
         reason: zod.string(),
+        simulated: zod
+          .boolean()
+          .default(
+            simulateApiAgentFixIssuesStopResponseEvidenceImportCasesItemSimulatedDefault,
+          )
+          .describe(
+            "True when this case came from a simulated conversation rather than production traffic.",
+          ),
         source_available: zod
           .boolean()
           .describe(
@@ -115825,6 +115863,8 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportParams = zod.object({
   import_id: zod.string(),
 });
 
+export const simulateApiHarnessEnvironmentsEvidenceImportResponseCasesItemSimulatedDefault =
+  false;
 export const simulateApiHarnessEnvironmentsEvidenceImportResponseCasesItemAlsoFromMin = 0;
 
 export const simulateApiHarnessEnvironmentsEvidenceImportResponseRedactionFindingsItemIndexMin = 0;
@@ -115892,6 +115932,14 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportResponse = zod.object({
         "duplicate",
       ]),
       reason: zod.string(),
+      simulated: zod
+        .boolean()
+        .default(
+          simulateApiHarnessEnvironmentsEvidenceImportResponseCasesItemSimulatedDefault,
+        )
+        .describe(
+          "True when this case came from a simulated conversation rather than production traffic.",
+        ),
       source_available: zod
         .boolean()
         .describe(
@@ -116187,6 +116235,8 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesBody =
       ),
   });
 
+export const simulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesResponseEvidenceImportCasesItemSimulatedDefault =
+  false;
 export const simulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesResponseEvidenceImportCasesItemAlsoFromMin = 0;
 
 export const simulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesResponseEvidenceImportRedactionFindingsItemIndexMin = 0;
@@ -116263,6 +116313,14 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesRespon
             "duplicate",
           ]),
           reason: zod.string(),
+          simulated: zod
+            .boolean()
+            .default(
+              simulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesResponseEvidenceImportCasesItemSimulatedDefault,
+            )
+            .describe(
+              "True when this case came from a simulated conversation rather than production traffic.",
+            ),
           source_available: zod
             .boolean()
             .describe(
@@ -116504,6 +116562,8 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportCaseParams =
     case_id: zod.string(),
   });
 
+export const simulateApiHarnessEnvironmentsEvidenceImportCaseResponseSimulatedDefault =
+  false;
 export const simulateApiHarnessEnvironmentsEvidenceImportCaseResponseAlsoFromMin = 0;
 
 export const simulateApiHarnessEnvironmentsEvidenceImportCaseResponseReproductionTrialsMin = 0;
@@ -116538,6 +116598,14 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportCaseResponse =
       "duplicate",
     ]),
     reason: zod.string(),
+    simulated: zod
+      .boolean()
+      .default(
+        simulateApiHarnessEnvironmentsEvidenceImportCaseResponseSimulatedDefault,
+      )
+      .describe(
+        "True when this case came from a simulated conversation rather than production traffic.",
+      ),
     source_available: zod
       .boolean()
       .describe(
@@ -178272,6 +178340,7 @@ export const TracerFeedIssuesListResponse = zod.object({
         cluster_id: zod.string().min(1),
         source: zod.string().min(1),
         modality: zod.string().min(1),
+        voice_provider: zod.string().min(1).optional(),
         error: zod.object({
           name: zod.string().min(1),
           type: zod.string(),
@@ -178391,6 +178460,7 @@ export const TracerFeedIssuesReadResponse = zod.object({
       cluster_id: zod.string().min(1),
       source: zod.string().min(1),
       modality: zod.string().min(1),
+      voice_provider: zod.string().min(1).optional(),
       error: zod.object({
         name: zod.string().min(1),
         type: zod.string(),
@@ -178522,6 +178592,7 @@ export const TracerFeedIssuesPartialUpdateResponse = zod.object({
       cluster_id: zod.string().min(1),
       source: zod.string().min(1),
       modality: zod.string().min(1),
+      voice_provider: zod.string().min(1).optional(),
       error: zod.object({
         name: zod.string().min(1),
         type: zod.string(),
@@ -178765,6 +178836,7 @@ export const TracerFeedIssuesOverviewListResponse = zod.object({
       .default(
         tracerFeedIssuesOverviewListResponseResultRepresentativeTotalDefault,
       ),
+    voice_provider: zod.string().min(1).optional(),
   }),
 });
 
@@ -193850,6 +193922,7 @@ export const TracerSharedReadResponse = zod.object({
           cluster_id: zod.string().min(1),
           source: zod.string().min(1),
           modality: zod.string().min(1),
+          voice_provider: zod.string().min(1).optional(),
           error: zod.object({
             name: zod.string().min(1),
             type: zod.string(),
@@ -194004,6 +194077,7 @@ export const TracerSharedReadResponse = zod.object({
           .default(
             tracerSharedReadResponseDataOverviewRepresentativeTotalDefault,
           ),
+        voice_provider: zod.string().min(1).optional(),
       })
       .optional(),
     traces: zod
