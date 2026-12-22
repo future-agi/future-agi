@@ -217,6 +217,8 @@ class TestNodeSubgraphQueryCounts:
         child_v1, child_inner_v1 = _make_linked_subgraph_version(
             organization, workspace, user, dynamic_node_template, "DetailChild"
         )
+        child_v1.status = GraphVersionStatus.INACTIVE
+        child_v1.save(update_fields=["status"])
         child_v2 = GraphVersion.no_workspace_objects.create(
             graph=child_v1.graph,
             version_number=2,

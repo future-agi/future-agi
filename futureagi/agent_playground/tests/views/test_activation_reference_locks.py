@@ -10,6 +10,7 @@ from django.urls import reverse
 from rest_framework import status
 
 from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from agent_playground.models.choices import GraphVersionStatus, NodeType
@@ -179,6 +180,12 @@ def test_foreign_version_id_does_not_lock_other_org_graphs(
     other_user = User.objects.create_user(
         email="foreign-lock@example.com",
         password="testpassword123",
+        organization=other_org,
+    )
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=other_user,
+        organization=other_org,
+        defaults={"is_active": True},
     )
     other_child, other_child_v1, _ = _make_subgraph_chain(
         other_org, other_ws, other_user, node_template
