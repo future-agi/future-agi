@@ -6,8 +6,10 @@ store or a container."""
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import errno
+import fnmatch
 import hashlib
 import importlib.util
 import io
@@ -46,9 +48,12 @@ class FakeStore:
         self.objects: dict[str, dict[str, tuple[bytes, dict[str, str]]]] = {}
         self.policies: dict[str, str] = {}
         self.versioning_status: dict[str, str] = {}
+        self.version_histories: dict[str, tuple[int, int, list[str]]] = {}
         self.encrypted_buckets: set[str] = set()
         self.uploads: dict[str, int] = {}
         self.refuse_policies = False
+        self.refuse_minio_condition_policies = False
+        self.unsigned_overrides: dict[tuple[str, str], int] = {}
         self.corrupt_reads: set[tuple[str, str]] = set()
         self.fail_puts_after: int | None = None
         self.puts = 0
@@ -77,6 +82,9 @@ class FakeStore:
     def versioning(self, bucket):
         return self.versioning_status.get(bucket, "Off")
 
+    def version_history(self, bucket):
+        return self.version_histories.get(bucket, (0, 0, []))
+
     def default_encryption(self, bucket):
         return bucket in self.encrypted_buckets
 
@@ -86,7 +94,26 @@ class FakeStore:
     def set_policy(self, bucket, policy):
         if self.refuse_policies:
             raise mo.StoreError("MalformedPolicy", "policy has invalid condition")
+        if (
+            self.refuse_minio_condition_policies
+            and "aws:principaltype" in policy.lower()
+        ):
+            raise mo.StoreError("MalformedPolicy", "policy has invalid condition")
         self.policies[bucket] = policy
+
+    def unsigned_status(self, bucket, key):
+        if (bucket, key) in self.unsigned_overrides:
+            return self.unsigned_overrides[(bucket, key)]
+        if key not in self.objects.get(bucket, {}):
+            return 404
+        allows_whole, denied = mo._policy_anonymous_access_rules(
+            bucket, self.policies.get(bucket)
+        )
+        if not allows_whole:
+            return 403
+        if any(fnmatch.fnmatchcase(key, pat) for pat in denied):
+            return 403
+        return 200
 
     def list_objects(self, bucket):
         for key in sorted(self.objects.get(bucket, {})):
@@ -236,24 +263,157 @@ class CopyTests(QuietTestCase):
             {"futureagi": "copied", "other": "none"},
         )
 
-    def test_a_policy_the_new_store_refuses_is_left_out_and_logged(self):
+    def test_a_refused_minio_policy_is_translated_to_equivalent_versity_policy(self):
+        minio_policy = json.dumps(
+            {
+                "Version": "2012-10-17",
+                "Statement": [
+                    {
+                        "Effect": "Allow",
+                        "Principal": {"AWS": ["*"]},
+                        "Action": ["s3:GetObject"],
+                        "Resource": ["arn:aws:s3:::futureagi/*"],
+                    },
+                    {
+                        "Sid": mo.PRIVATE_OBJECTS_SID,
+                        "Effect": "Deny",
+                        "Principal": {"AWS": ["*"]},
+                        "Action": ["s3:GetObject"],
+                        "Resource": [
+                            "arn:aws:s3:::futureagi/agent-fix/*",
+                            "arn:aws:s3:::futureagi/custom-secret/*",
+                        ],
+                        "Condition": {
+                            "StringEquals": {"aws:principaltype": ["Anonymous"]}
+                        },
+                    },
+                ],
+            }
+        )
         src, dst = source_store(), FakeStore()
-        dst.refuse_policies = True
+        src.add("futureagi", "agent-fix/source.py", b"secret", "text/plain")
+        src.add("futureagi", "custom-secret/token.txt", b"secret", "text/plain")
+        src.policies["futureagi"] = minio_policy
+        dst.refuse_minio_condition_policies = True
 
         mo.run_copy(src, dst, self.data)
 
-        self.assertEqual(dst.policies, {})
-        policies = mo.read_state(self.data)["policies"]
-        self.assertEqual(policies["futureagi"], "not copied")
-        log = self.stderr.getvalue()
-        self.assertIn("bucket futureagi: its access policy was not copied", log)
-        self.assertIn("(MalformedPolicy)", log)
-        self.assertIn(
-            "The bucket has no policy until the app's next upload to it: on the"
-            " bundled store the app then writes its whole policy to a bucket that"
-            " has none.",
-            log,
+        self.assertEqual(
+            mo.read_state(self.data)["policies"],
+            {"futureagi": "translated", "other": "none"},
         )
+        written = json.loads(dst.policies["futureagi"])
+        self.assertNotIn("aws:principaltype", dst.policies["futureagi"].lower())
+        deny_stmt = next(s for s in written["Statement"] if s["Effect"] == "Deny")
+        self.assertNotIn("Condition", deny_stmt)
+        self.assertIn("arn:aws:s3:::futureagi/custom-secret/*", deny_stmt["Resource"])
+        for prefix in mo.PRIVATE_PREFIXES:
+            self.assertIn(f"arn:aws:s3:::futureagi/{prefix}*", deny_stmt["Resource"])
+        self.assertEqual(dst.unsigned_status("futureagi", "small.txt"), 200)
+        self.assertEqual(dst.unsigned_status("futureagi", "agent-fix/source.py"), 403)
+        self.assertEqual(
+            dst.unsigned_status("futureagi", "custom-secret/token.txt"), 403
+        )
+        self.assertEqual(dst.unsigned_status("other", "x.txt"), 403)
+
+    def test_a_refused_policy_that_cannot_be_expressed_safely_is_refused(self):
+        cases = {
+            "narrow prefix allow": {
+                "Version": "2012-10-17",
+                "Statement": [
+                    {
+                        "Effect": "Allow",
+                        "Principal": {"AWS": ["*"]},
+                        "Action": ["s3:GetObject"],
+                        "Resource": ["arn:aws:s3:::futureagi/public/*"],
+                    }
+                ],
+            },
+            "allow with condition": {
+                "Version": "2012-10-17",
+                "Statement": [
+                    {
+                        "Effect": "Allow",
+                        "Principal": {"AWS": ["*"]},
+                        "Action": ["s3:GetObject"],
+                        "Resource": ["arn:aws:s3:::futureagi/*"],
+                        "Condition": {"IpAddress": {"aws:SourceIp": "10.0.0.0/8"}},
+                    }
+                ],
+            },
+            "named principal": {
+                "Version": "2012-10-17",
+                "Statement": [
+                    {
+                        "Effect": "Allow",
+                        "Principal": {"AWS": ["arn:aws:iam::123:user/reader"]},
+                        "Action": ["s3:GetObject"],
+                        "Resource": ["arn:aws:s3:::futureagi/*"],
+                    }
+                ],
+            },
+            "whole bucket denied": {
+                "Version": "2012-10-17",
+                "Statement": [
+                    {
+                        "Effect": "Allow",
+                        "Principal": {"AWS": ["*"]},
+                        "Action": ["s3:GetObject"],
+                        "Resource": ["arn:aws:s3:::futureagi/*"],
+                    },
+                    {
+                        "Effect": "Deny",
+                        "Principal": {"AWS": ["*"]},
+                        "Action": ["s3:GetObject"],
+                        "Resource": ["arn:aws:s3:::futureagi/*"],
+                    },
+                ],
+            },
+            "NotResource": {
+                "Version": "2012-10-17",
+                "Statement": [
+                    {
+                        "Effect": "Allow",
+                        "Principal": {"AWS": ["*"]},
+                        "Action": ["s3:GetObject"],
+                        "NotResource": ["arn:aws:s3:::futureagi/private/*"],
+                    }
+                ],
+            },
+            "both original and equivalent refused": json.loads(POLICY),
+        }
+        for name, policy_doc in cases.items():
+            with self.subTest(name):
+                src, dst = source_store(), FakeStore()
+                src.policies["futureagi"] = json.dumps(policy_doc)
+                dst.refuse_policies = True
+                with self.assertRaises(mo.Refusal):
+                    mo.copy_policy(src, dst, "futureagi")
+                self.assertNotIn("futureagi", dst.policies)
+
+    def test_post_copy_unsigned_access_verification(self):
+        cases = (
+            ("public 403", ("futureagi", "a/b/c.bin"), 403, "expected 200"),
+            (
+                "private 200",
+                ("futureagi", "agent-fix/source.py"),
+                200,
+                "expected 403",
+            ),
+            ("private bucket 200", ("other", "x.txt"), 200, "expected 403"),
+        )
+        for label, target_key, status_code, expected_msg in cases:
+            with self.subTest(label):
+                data = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                src, dst = source_store(), FakeStore()
+                src.add("futureagi", "agent-fix/source.py", b"secret", "text/plain")
+                src.policies["futureagi"] = json.dumps(
+                    mo.versity_bucket_policy("futureagi")
+                )
+                dst.unsigned_overrides[target_key] = status_code
+                with self.assertRaises(mo.MigrationError) as failed:
+                    mo.run_copy(src, dst, data)
+                self.assertIn(expected_msg, str(failed.exception))
 
     def test_a_rerun_copies_nothing_again(self):
         src, dst = source_store(), FakeStore()
@@ -376,15 +536,37 @@ class CopyTests(QuietTestCase):
         self.assertEqual(dst.objects, {})
         self.assertFalse((self.data / mo.WORKDIR).exists())
 
-    def test_versioned_buckets_are_copied_only_with_latest_only(self):
+    def test_versioned_bucket_without_older_versions_proceeds_without_latest_only(self):
+        src, dst = source_store(), FakeStore()
+        src.add("omega-hub", "bundle.tar.gz", b"v1")
+        src.versioning_status["omega-hub"] = "Enabled"
+        src.version_histories["omega-hub"] = (0, 0, [])
+
+        counts = mo.run_copy(src, dst, self.data, latest_only=False)
+
+        self.assertEqual(counts["omega-hub"], 1)
+        self.assertIn(
+            "bucket omega-hub: versioning is Enabled, but it holds no older"
+            " versions or delete markers; proceeding.",
+            self.stderr.getvalue(),
+        )
+
+    def test_versioned_buckets_with_older_versions_are_refused_with_exact_command(self):
         src, dst = source_store(), FakeStore()
         src.versioning_status["futureagi"] = "Enabled"
+        src.version_histories["futureagi"] = (2, 1, ["old.txt", "deleted.txt"])
+        cmd = "deploy/standalone/migrate-object-store --to-image futureagi/standalone:v1.69.0 --latest-only"
 
         with self.assertRaises(mo.Refusal) as refused:
-            mo.run_copy(src, dst, self.data)
+            mo.scan(src, latest_only=False, retry_command=cmd)
 
-        self.assertIn("bucket futureagi: versioning is Enabled", str(refused.exception))
-        self.assertIn("--latest-only", str(refused.exception))
+        msg = str(refused.exception)
+        self.assertIn("bucket futureagi: versioning is Enabled", msg)
+        self.assertIn(
+            "2 older versions and 1 delete marker that --latest-only would drop", msg
+        )
+        self.assertIn("'old.txt', 'deleted.txt'", msg)
+        self.assertIn(cmd, msg)
         self.assertEqual(dst.objects, {})
         counts = mo.run_copy(src, dst, self.data, latest_only=True)
         self.assertEqual(counts["futureagi"], 6)
@@ -1263,6 +1445,48 @@ class ScriptFunctionTests(unittest.TestCase):
             result.stderr.count("[a line naming a key or password is not shown]"), 3
         )
 
+    def test_precheck_runs_before_stop_app_and_leaves_app_running_on_refusal(self):
+        script = SCRIPT.read_text(encoding="utf-8")
+        migrate = script.split("\nmigrate() {\n", 1)[1].split("\n}\n", 1)[0]
+        copy_path = migrate.split("\n  esac\n", 1)[1]
+        self.assertLess(
+            copy_path.index("precheck_running_app"), copy_path.index("stop_app")
+        )
+        body = (
+            'to_image=futureagi/standalone:v1.69.0; SCAN=fagi-objmig-test-scan; latest_only=""; '
+            'precheck_running_app abc123 "deploy/standalone/migrate-object-store --to-image futureagi/standalone:v1.69.0 --latest-only"; '
+            "echo continued"
+        )
+        # Simulate health probe returning 0 and scan --check-only returning 3.
+        result = self.run_functions(
+            "docker() {\n"
+            '  printf "%s\\n" "$*" >> "$FAKE_DOCKER_LOG"\n'
+            '  case "$*" in\n'
+            '    *"/minio/health/live"*) return 0 ;;\n'
+            '    *" scan --check-only "*) return 3 ;;\n'
+            "  esac\n"
+            "  return 1\n"
+            "}; " + body
+        )
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("app container is still running", result.stderr)
+        self.assertNotIn("compose stop app", self.docker_calls())
+
+    def test_cleanup_restarts_app_only_when_stopped_by_migration_before_swap(self):
+        script = SCRIPT.read_text(encoding="utf-8")
+        cleanup_fn = script.split("\ncleanup() {\n", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn(
+            '[ -n "$app_stopped_by_us" ] && [ -z "$swap_reached" ]', cleanup_fn
+        )
+        self.assertIn("compose start app", cleanup_fn)
+        migrate = script.split("\nmigrate() {\n", 1)[1].split("\n}\n", 1)[0]
+        copy_path = migrate.split("\n  esac\n", 1)[1]
+        self.assertLess(
+            copy_path.index("swap_reached=1"),
+            copy_path.index('tool "$to_image" rw swap'),
+        )
+
 
 def compose_config() -> dict:
     return {
@@ -1560,6 +1784,239 @@ class WiringTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout, "sourced\n")
                 self.assertFalse(record.exists())
+
+    def test_private_prefixes_match_storage_client(self):
+        storage_client = ROOT / "futureagi" / "tfc" / "utils" / "storage_client.py"
+        tree = ast.parse(storage_client.read_text(encoding="utf-8"))
+        found = None
+        for node in tree.body:
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and target.id == "PRIVATE_PREFIXES":
+                        found = ast.literal_eval(node.value)
+        self.assertIsNotNone(found)
+        self.assertEqual(mo.PRIVATE_PREFIXES, found)
+
+    def test_scan_check_only_does_not_require_lock_or_write_data(self):
+        data = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        src = source_store()
+        src.versioning_status["futureagi"] = "Enabled"
+        src.version_histories["futureagi"] = (1, 0, ["small.txt"])
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(mo, "wait_ready"),
+            mock.patch.object(mo, "MinioStore", return_value=src),
+            mock.patch.dict(
+                os.environ,
+                {"MINIO_ROOT_USER": "u", "MINIO_ROOT_PASSWORD": "p"},
+            ),
+            contextlib.redirect_stderr(stderr),
+        ):
+            code = mo.main(
+                [
+                    "scan",
+                    "--check-only",
+                    "--data",
+                    str(data),
+                    "--src",
+                    "127.0.0.1:9005",
+                    "--retry-command",
+                    "deploy/standalone/migrate-object-store --to-image img --latest-only",
+                ]
+            )
+        self.assertEqual(code, 3)
+        self.assertIn(
+            "1 older version that --latest-only would drop", stderr.getvalue()
+        )
+        self.assertIn(
+            "deploy/standalone/migrate-object-store --to-image img --latest-only",
+            stderr.getvalue(),
+        )
+        self.assertFalse((data / mo.WORKDIR).exists())
+
+    def test_install_scripts_wire_legacy_object_store_guard_before_compose_up(self):
+        install_sh = (ROOT / "bin" / "install").read_text(encoding="utf-8")
+        self.assertIn('. "$ROOT/bin/lib/object-store.sh"', install_sh)
+        self.assertLess(
+            install_sh.index("check_standalone_legacy_object_store"),
+            install_sh.index("if ! $DC up -d; then"),
+        )
+        install_ps1 = (ROOT / "bin" / "install.ps1").read_text(encoding="utf-8")
+        self.assertIn("Join-Path $PSScriptRoot 'lib/object-store.ps1'", install_ps1)
+        self.assertLess(
+            install_ps1.index("Assert-StandaloneLegacyObjectStore"),
+            install_ps1.index("Invoke-Compose up -d"),
+        )
+
+
+@unittest.skipUnless(shutil.which("bash"), "bash unavailable")
+class InstallObjectStoreGuardTests(unittest.TestCase):
+    """bin/lib/object-store.sh checked with fake docker shims."""
+
+    def run_guard(
+        self,
+        *,
+        compose_yaml: str,
+        volume_inspect_rc: int = 0,
+        volume_inspect_err: str = "",
+        probe_rc: int = 0,
+        probe_out: str = "status=nothing\n",
+        probe_err: str = "",
+        image_env: str = "STORAGE_BUNDLED_SERVER=versitygw\n",
+        app_image: str = "futureagi/standalone:v1.69.0",
+    ) -> tuple[subprocess.CompletedProcess, str]:
+        work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        stubs = work / "bin"
+        stubs.mkdir()
+        log_file = work / "docker.log"
+        compose_file = work / "compose.yml"
+        compose_file.write_text(compose_yaml, encoding="utf-8")
+        probe_out_f = work / "probe.out"
+        probe_err_f = work / "probe.err"
+        image_env_f = work / "image.env"
+        probe_out_f.write_text(probe_out, encoding="utf-8")
+        probe_err_f.write_text(probe_err, encoding="utf-8")
+        image_env_f.write_text(image_env, encoding="utf-8")
+
+        fake_docker = stubs / "docker"
+        fake_docker.write_text(
+            "#!/bin/sh\n"
+            f'printf "%s\\n" "$*" >> "{log_file}"\n'
+            'case "$*" in\n'
+            f'  "compose config") cat "{compose_file}"; exit 0 ;;\n'
+            '  "volume inspect "*)\n'
+            f'    if [ "{volume_inspect_rc}" -ne 0 ]; then\n'
+            f'      printf "%s\\n" "{volume_inspect_err}" >&2\n'
+            f"      exit {volume_inspect_rc}\n"
+            "    fi\n"
+            '    echo "futureagi_app-data"\n'
+            "    exit 0 ;;\n"
+            '  "image inspect "*)\n'
+            f'    cat "{image_env_f}"; exit 0 ;;\n'
+            '  "run "*)\n'
+            f'    cat "{probe_out_f}"\n'
+            f'    cat "{probe_err_f}" >&2\n'
+            f"    exit {probe_rc} ;;\n"
+            "esac\n"
+            "exit 1\n",
+            encoding="utf-8",
+        )
+        fake_docker.chmod(0o755)
+
+        lib = ROOT / "bin" / "lib" / "object-store.sh"
+        driver = (
+            "set -euo pipefail; "
+            f'ROOT="{ROOT}"; DC="docker compose"; '
+            'say() { printf "%s\\n" "$*"; }; '
+            'die() { printf "DIE: %s\\n" "$*" >&2; exit 1; }; '
+            f'. "{lib}"; '
+            f'check_standalone_legacy_object_store "{app_image}" "futureagi" "./bin/install"; '
+            "echo OK"
+        )
+        result = subprocess.run(
+            ["bash", "-c", driver],
+            env={
+                **os.environ,
+                "PATH": f"{stubs}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
+            },
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        calls = log_file.read_text(encoding="utf-8") if log_file.exists() else ""
+        return result, calls
+
+    BUNDLED_COMPOSE = (
+        "services:\n"
+        "  app:\n"
+        "    image: futureagi/standalone:v1.69.0\n"
+        "    environment:\n"
+        "      STORAGE_BACKEND: minio\n"
+        '      STORAGE_BUNDLED: "true"\n'
+        "volumes:\n"
+        "  app-data:\n"
+        "    name: futureagi_app-data\n"
+    )
+
+    def test_fresh_install_without_volume_skips_probe_and_succeeds(self):
+        res, calls = self.run_guard(
+            compose_yaml=self.BUNDLED_COMPOSE,
+            volume_inspect_rc=1,
+            volume_inspect_err="Error response from daemon: get futureagi_app-data: no such volume",
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("OK", res.stdout)
+        self.assertNotIn("run ", calls)
+
+    def test_already_migrated_or_empty_volume_succeeds(self):
+        for status in ("nothing", "done"):
+            with self.subTest(status=status):
+                res, calls = self.run_guard(
+                    compose_yaml=self.BUNDLED_COMPOSE,
+                    probe_rc=0,
+                    probe_out=f"status={status}\n",
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertIn("OK", res.stdout)
+                self.assertIn("migrate_objects.py preflight --data /data", calls)
+
+    def test_legacy_minio_or_partial_swap_stops_and_names_exact_command(self):
+        for status, expected_phrase in (
+            ("copy", "this release's object store does not serve them"),
+            ("swap", "stopped part way through its swap"),
+        ):
+            with self.subTest(status=status):
+                res, calls = self.run_guard(
+                    compose_yaml=self.BUNDLED_COMPOSE,
+                    probe_rc=0,
+                    probe_out=f"status={status}\n",
+                )
+                self.assertEqual(res.returncode, 1)
+                self.assertNotIn("OK", res.stdout)
+                self.assertIn(expected_phrase, res.stderr)
+                self.assertIn(
+                    "deploy/standalone/migrate-object-store --to-image futureagi/standalone:v1.69.0",
+                    res.stderr,
+                )
+                self.assertIn(
+                    "changed nothing on the volume and restarted nothing", res.stderr
+                )
+                self.assertIn("readonly,volume-nocopy", calls)
+
+    def test_external_storage_skips_probe_and_succeeds(self):
+        external_compose = self.BUNDLED_COMPOSE.replace(
+            "STORAGE_BACKEND: minio", "STORAGE_BACKEND: s3"
+        )
+        res, calls = self.run_guard(compose_yaml=external_compose)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertNotIn("volume inspect", calls)
+
+    def test_pre_versity_target_image_without_copier_succeeds(self):
+        res, _ = self.run_guard(
+            compose_yaml=self.BUNDLED_COMPOSE,
+            probe_rc=2,
+            probe_out="",
+            probe_err="python: can't open file '/opt/futureagi/bin/migrate_objects.py': [Errno 2] No such file or directory\n",
+            image_env="STORAGE_BACKEND=minio\n",
+            app_image="futureagi/standalone:v1.68.0",
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("OK", res.stdout)
+
+    def test_probe_refusal_fails_closed(self):
+        res, _ = self.run_guard(
+            compose_yaml=self.BUNDLED_COMPOSE,
+            probe_rc=3,
+            probe_out="",
+            probe_err="migrate-object-store: not enough free space on the volume\n",
+        )
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("not enough free space on the volume", res.stderr)
+        self.assertIn(
+            "deploy/standalone/migrate-object-store --to-image futureagi/standalone:v1.69.0",
+            res.stderr,
+        )
 
 
 if __name__ == "__main__":

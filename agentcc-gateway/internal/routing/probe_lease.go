@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"sync"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // ProbeLease owns one admission on the original breaker and recovery generation.
@@ -56,18 +58,19 @@ func (l *ProbeLease) Abandon() {
 // Complete classifies the raw upstream outcome before cleanup cancellation or
 // conversion to a client-facing error. The context belongs to the call lifetime.
 // A gateway tool refusal made no upstream call, so it releases the lease
-// without recording an outcome, like a dispatch rejection.
+// without recording an outcome, like a dispatch rejection. So does a call its
+// caller ended, by leaving or by its own time limit (models.CallEndedByCaller).
 func (l *ProbeLease) Complete(ctx context.Context, err error) {
 	if l == nil {
 		return
 	}
 	// A skipped hop sent nothing: the error it carries is another provider's.
 	if DispatchRejection(err) != nil || IsGatewayToolRefusal(err) || IsHopSkipped(err) ||
-		errors.Is(ctx.Err(), context.Canceled) || (ctx.Err() == nil && errors.Is(err, context.Canceled)) {
+		models.CallEndedByCaller(ctx, err) || (ctx.Err() == nil && errors.Is(err, context.Canceled)) {
 		l.Abandon()
 		return
 	}
-	if ctx.Err() != nil {
+	if ctx.Err() != nil && !models.ProviderFailureAnswer(err) {
 		err = ctx.Err()
 	}
 	l.once.Do(func() {

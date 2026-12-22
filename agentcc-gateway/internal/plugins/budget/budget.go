@@ -924,6 +924,13 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	return pipeline.ResultContinue()
 }
 
+func chatAccountingUsage(rc *models.RequestContext) *models.Usage {
+	if rc == nil || rc.EndpointType == "embedding" {
+		return nil
+	}
+	return rc.UsageForAccounting()
+}
+
 // orgBudgetPeriod is the period the org level counts over: the org's
 // org_period, else its default_period, else monthly (also for an org with no
 // budgets section).
@@ -1119,7 +1126,8 @@ func (p *Plugin) calculateCost(rc *models.RequestContext) (cost float64, priced 
 	}
 
 	// Calculate independently from usage data.
-	if rc.Response == nil || rc.Response.Usage == nil {
+	usage := chatAccountingUsage(rc)
+	if usage == nil {
 		// Only a chat answer carries its usage here; for any other call the
 		// cost plugin says whether it had a price.
 		return 0, rc.Response != nil || rc.Flags.CacheHit || rc.Metadata["cost_source"] != string(models.CostSourceUnpriced)
@@ -1132,7 +1140,7 @@ func (p *Plugin) calculateCost(rc *models.RequestContext) (cost float64, priced 
 
 	// A price of 0 leaves no cost behind; it is a price all the same.
 	priced = isFreeCatalogueTokenRequest(rc, hasCost) || rc.Flags.CacheHit ||
-		rc.Response.Usage.PromptTokens+rc.Response.Usage.CompletionTokens <= 0
+		usage.PromptTokens+usage.CompletionTokens <= 0
 	if p.pricing == nil {
 		if !priced {
 			slog.Warn("budget: no pricing table available")
@@ -1140,11 +1148,11 @@ func (p *Plugin) calculateCost(rc *models.RequestContext) (cost float64, priced 
 		return 0, priced
 	}
 
-	tableCost, ok := p.pricing.calculateCost(model, rc.Response.Usage.PromptTokens, rc.Response.Usage.CompletionTokens)
+	tableCost, ok := p.pricing.calculateCost(model, usage.PromptTokens, usage.CompletionTokens)
 	if !ok {
 		// Try the other model name.
 		if model == rc.ResolvedModel && rc.Model != "" {
-			tableCost, ok = p.pricing.calculateCost(rc.Model, rc.Response.Usage.PromptTokens, rc.Response.Usage.CompletionTokens)
+			tableCost, ok = p.pricing.calculateCost(rc.Model, usage.PromptTokens, usage.CompletionTokens)
 		}
 	}
 	return tableCost, ok || priced
