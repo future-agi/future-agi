@@ -750,6 +750,7 @@ def _set_task_status_sync(
                 default=Value(now),
             )
         elif status in (EvalTaskStatus.COMPLETED, EvalTaskStatus.FAILED):
+            fields["start_time"] = Coalesce("start_time", "created_at")
             fields["end_time"] = now
 
         qs = EvalTask.objects.filter(id=task_id)
@@ -826,8 +827,18 @@ def _finalize_task_sync(task_id: str) -> dict:
             }
         task.status = EvalTaskStatus.COMPLETED
         task.failure_reason = None
+        if task.start_time is None:
+            task.start_time = task.created_at
         task.end_time = timezone.now()
-        task.save(update_fields=["status", "failure_reason", "end_time"])
+        task.save(
+            update_fields=[
+                "status",
+                "failure_reason",
+                "start_time",
+                "end_time",
+                "updated_at",
+            ]
+        )
         _prewarm_instant_summary(task_id)
         return {
             "task_id": str(task_id),
