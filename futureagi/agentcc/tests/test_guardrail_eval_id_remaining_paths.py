@@ -1110,31 +1110,35 @@ def test_refused_sync_leaves_the_active_config_and_does_not_push(
     assert (after.pk, after.guardrails) == (active.pk, {"rules": []})
 
 
-# A gateway edit on a policy's running check ----------------------------------
+# A drifted active config row on a policy's running check ---------------------
 
-UPDATE = "/agentcc/gateways/default/update-guardrail/"
-GATEWAY_PUSH = "agentcc.views.gateway.push_org_config"
 FIXED = "guardrail_policies.protect.checks[0].config.eval_ids"
 
 
-def _gateway_edit(client: APIClient, organization: Organization, fields: dict) -> None:
-    """Edit the running check as update-guardrail does; it keeps ``_policy``."""
-    with patch(GATEWAY_PUSH, return_value=True) as push:
-        response = client.post(UPDATE, {"name": NAME, "config": fields}, format="json")
-    assert response.status_code == 200, response.json()
-    push.assert_called_once()
-    [row] = _active(organization).guardrails["checks"]
-    protect = AgentccGuardrailPolicy.no_workspace_objects.get(name="protect")
+def _gateway_edit(organization: Organization, fields: dict) -> None:
+    """Seed a pre-existing drifted running check that still carries ``_policy``.
+
+    Direct ``update-guardrail`` edits on policy-owned checks are refused, but
+    pre-existing active configs (or raw config edits) can still hold a check row
+    whose fields diverge from the owning policy row until the next sync.
+    """
+    active = _active(organization)
+    guardrails = dict(active.guardrails)
+    [row] = guardrails["checks"]
+    protect = AgentccGuardrailPolicy.no_workspace_objects.get(
+        organization=organization, name="protect"
+    )
     assert row["_policy"] == str(protect.id)
+    guardrails["checks"] = [{**row, **fields}]
+    active.guardrails = guardrails
+    active.save(update_fields=["guardrails"])
 
 
-def _gateway_fixed(
-    client: APIClient, organization: Organization
-) -> AgentccGuardrailPolicy:
-    """``protect`` stores a template-less check the gateway gave a template."""
+def _gateway_fixed(organization: Organization) -> AgentccGuardrailPolicy:
+    """``protect`` stores a template-less check the active config gave a template."""
     policy = _policy(organization, "protect", [ON])
     _synced(organization)
-    _gateway_edit(client, organization, {"config": {"eval_ids": ["5"]}})
+    _gateway_edit(organization, {"config": {"eval_ids": ["5"]}})
     assert _running(organization)[NAME]["config"]["eval_ids"] == ["5"]
     return policy
 
@@ -1143,7 +1147,7 @@ def _gateway_fixed(
 def test_unrelated_save_cannot_drop_a_template_the_gateway_selected(
     auth_client: APIClient, organization: Organization, method: str
 ) -> None:
-    _gateway_fixed(auth_client, organization)
+    _gateway_fixed(organization)
     unrelated = _policy(organization, "unrelated", [])
     url = SYNC if method == "sync" else f"{POLICIES}{unrelated.id}/"
     payload = {"description": "unrelated"} if method == "patch" else None
@@ -1170,7 +1174,7 @@ def test_unrelated_save_cannot_drop_a_template_the_gateway_selected(
 def test_owning_policy_keeps_the_gateway_template_only_with_its_own(
     auth_client: APIClient, organization: Organization, change: dict, refused: bool
 ) -> None:
-    policy = _gateway_fixed(auth_client, organization)
+    policy = _gateway_fixed(organization)
     _write(
         auth_client,
         organization,
@@ -1193,7 +1197,7 @@ def test_owning_policy_legacy_template_is_stored_as_push_runs_it(
     auth_client: APIClient, organization: Organization
 ) -> None:
     # Push sends a present plural alone, so the empty list must not be kept.
-    policy = _gateway_fixed(auth_client, organization)
+    policy = _gateway_fixed(organization)
     row = {**ON, "config": {"eval_ids": [], "eval_id": 9}}
     url = f"{POLICIES}{policy.id}/"
     _write(auth_client, organization, "patch", url, {"checks": [row]})
@@ -1207,7 +1211,7 @@ def test_other_gateway_edits_are_still_replaced_by_the_policy_row(
 ) -> None:
     _policy(organization, "protect", [ON])
     _synced(organization)
-    _gateway_edit(auth_client, organization, {"action": "warn"})
+    _gateway_edit(organization, {"action": "warn"})
     [row] = _active(organization).guardrails["checks"]
     assert row["action"] == "warn"
     unrelated = _policy(organization, "unrelated", [])

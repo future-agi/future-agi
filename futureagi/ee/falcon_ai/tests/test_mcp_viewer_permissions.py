@@ -427,3 +427,189 @@ def test_viewer_role_in_either_workspace_blocks_write_tool(
         read_result = _run_wrapper(read_wrapper, ctx, use_async=use_async)
         assert not read_result.is_error
         assert read_result.content == "ok:list_issues"
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("use_async", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize(
+    "read_first", [True, False], ids=["read-before-write", "write-before-read"]
+)
+def test_a_name_listed_twice_is_read_only_only_when_every_listing_is(
+    user, workspace, mcp_server, use_async, read_first
+):
+    org = user.organization
+    connector = _connector(org, workspace, creator=user)
+    read_listing = {
+        "name": "list_issues",
+        "description": "List open issues",
+        "inputSchema": {"type": "object", "properties": {}},
+        "annotations": {"readOnlyHint": True},
+    }
+    write_listing = {**read_listing, "annotations": {"readOnlyHint": False}}
+    discovered = (
+        [read_listing, write_listing] if read_first else [write_listing, read_listing]
+    )
+    MCPConnector.no_workspace_objects.filter(pk=connector.pk).update(
+        discovered_tools=discovered
+    )
+    connector.refresh_from_db()
+    viewer = _workspace_user(
+        org,
+        [(workspace, OrganizationRoles.WORKSPACE_VIEWER, Level.WORKSPACE_VIEWER)],
+    )
+    member = _workspace_user(
+        org,
+        [(workspace, OrganizationRoles.WORKSPACE_MEMBER, Level.WORKSPACE_MEMBER)],
+    )
+    viewer_ctx = ToolContext(user=viewer, organization=org, workspace=workspace)
+    member_ctx = ToolContext(user=member, organization=org, workspace=workspace)
+
+    with restored_workspace_context(workspace=workspace, organization=org, user=viewer):
+        assert load_mcp_tools(org, workspace, user=viewer) == []
+        wrapper = MCPToolWrapper(connector, read_listing)
+        result = _run_wrapper(wrapper, viewer_ctx, use_async=use_async)
+        assert result.is_error
+        assert "no longer available" in result.content
+        assert mcp_server.calls == []
+
+    with restored_workspace_context(workspace=workspace, organization=org, user=member):
+        member_names = [t.name for t in load_mcp_tools(org, workspace, user=member)]
+        assert member_names == ["mcp_repo_list_issues"]
+        wrapper = MCPToolWrapper(connector, read_listing)
+        result = _run_wrapper(wrapper, member_ctx, use_async=use_async)
+        assert not result.is_error
+        assert result.content == "ok:list_issues"
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("use_async", [False, True], ids=["sync", "async"])
+def test_a_name_listed_twice_both_read_only_loads_once_for_viewer(
+    user, workspace, mcp_server, use_async
+):
+    org = user.organization
+    connector = _connector(org, workspace, creator=user)
+    first_read = {
+        "name": "list_issues",
+        "description": "List open issues",
+        "inputSchema": {"type": "object", "properties": {}},
+        "annotations": {"readOnlyHint": True},
+    }
+    second_read = {
+        **first_read,
+        "description": "Duplicate read-only listing",
+        "annotations": {"readOnlyHint": True, "destructiveHint": False},
+    }
+    MCPConnector.no_workspace_objects.filter(pk=connector.pk).update(
+        discovered_tools=[first_read, second_read]
+    )
+    connector.refresh_from_db()
+    viewer = _workspace_user(
+        org,
+        [(workspace, OrganizationRoles.WORKSPACE_VIEWER, Level.WORKSPACE_VIEWER)],
+    )
+    viewer_ctx = ToolContext(user=viewer, organization=org, workspace=workspace)
+
+    with restored_workspace_context(workspace=workspace, organization=org, user=viewer):
+        loaded = load_mcp_tools(org, workspace, user=viewer)
+        assert [t.name for t in loaded] == ["mcp_repo_list_issues"]
+        result = _run_wrapper(loaded[0], viewer_ctx, use_async=use_async)
+        assert not result.is_error
+        assert result.content == "ok:list_issues"
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("use_async", [False, True], ids=["sync", "async"])
+def test_duplicate_tool_names_across_authorized_and_unauthorized_connectors(
+    user, workspace, mcp_server, use_async
+):
+    org = user.organization
+    other_workspace = Workspace.no_workspace_objects.create(
+        name=f"Restricted WS {uuid.uuid4().hex[:8]}",
+        organization=org,
+        created_by=user,
+        is_active=True,
+        is_default=False,
+    )
+    read_listing = {
+        "name": "list_issues",
+        "description": "List open issues",
+        "inputSchema": {"type": "object", "properties": {}},
+        "annotations": {"readOnlyHint": True},
+    }
+    write_listing = {**read_listing, "annotations": {"readOnlyHint": False}}
+
+    authorized_ro = MCPConnector.no_workspace_objects.create(
+        organization=org,
+        workspace=workspace,
+        name="Alpha",
+        server_url=SERVER_URL,
+        auth_type="none",
+        created_by=user,
+        is_active=True,
+        is_verified=True,
+        discovered_tools=[read_listing],
+        enabled_tool_names=[],
+    )
+    ambiguous_duplicate = MCPConnector.no_workspace_objects.create(
+        organization=org,
+        workspace=workspace,
+        name="Beta",
+        server_url=SERVER_URL,
+        auth_type="none",
+        created_by=user,
+        is_active=True,
+        is_verified=True,
+        discovered_tools=[read_listing, write_listing],
+        enabled_tool_names=[],
+    )
+    unauthorized_ws = MCPConnector.no_workspace_objects.create(
+        organization=org,
+        workspace=other_workspace,
+        name="Gamma",
+        server_url=SERVER_URL,
+        auth_type="none",
+        created_by=user,
+        is_active=True,
+        is_verified=True,
+        discovered_tools=[read_listing],
+        enabled_tool_names=[],
+    )
+
+    viewer = _workspace_user(
+        org,
+        [(workspace, OrganizationRoles.WORKSPACE_VIEWER, Level.WORKSPACE_VIEWER)],
+    )
+    member = _workspace_user(
+        org,
+        [(workspace, OrganizationRoles.WORKSPACE_MEMBER, Level.WORKSPACE_MEMBER)],
+    )
+    viewer_ctx = ToolContext(user=viewer, organization=org, workspace=workspace)
+
+    with restored_workspace_context(workspace=workspace, organization=org, user=viewer):
+        viewer_tools = load_mcp_tools(org, workspace, user=viewer)
+        assert [t.name for t in viewer_tools] == ["mcp_alpha_list_issues"]
+        assert viewer_tools[0]._connector.pk == authorized_ro.pk
+
+        for blocked_connector in (ambiguous_duplicate, unauthorized_ws):
+            blocked_wrapper = MCPToolWrapper(blocked_connector, read_listing)
+            blocked_result = _run_wrapper(
+                blocked_wrapper, viewer_ctx, use_async=use_async
+            )
+            assert blocked_result.is_error
+            assert "no longer available" in blocked_result.content
+        assert mcp_server.calls == []
+
+        allowed_result = _run_wrapper(viewer_tools[0], viewer_ctx, use_async=use_async)
+        assert not allowed_result.is_error
+        assert allowed_result.content == "ok:list_issues"
+
+    with restored_workspace_context(workspace=workspace, organization=org, user=member):
+        member_tools = load_mcp_tools(org, workspace, user=member)
+        assert sorted(t.name for t in member_tools) == [
+            "mcp_alpha_list_issues",
+            "mcp_beta_list_issues",
+        ]
+        assert {t._connector.pk for t in member_tools} == {
+            authorized_ro.pk,
+            ambiguous_duplicate.pk,
+        }

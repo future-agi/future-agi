@@ -113,6 +113,12 @@ from model_hub.services.run_prompt_ownership import (
     PromptSupersededError,
     queue_prompt_rows,
 )
+from model_hub.services.selective_rerun import (
+    input_fingerprints,
+    save_fingerprints,
+    selected_rows,
+    unfinished_rows,
+)
 from model_hub.utils.bounded_template_render import (
     DEFAULT_RENDER_TIMEOUT_SECONDS,
     NonSerializableContextError,
@@ -2224,7 +2230,9 @@ class RunPrompts:
         ).first()
         return cell is not None
 
-    def _save_result(self, row, column, response, value_info, status):
+    def _save_result(
+        self, row, column, response, value_info, status, fingerprints=None
+    ):
         with self._write_guard():
             if self._fenced():
                 raise OwnershipLostError(str(self.run_prompt_id))
@@ -2259,12 +2267,39 @@ class RunPrompts:
                 for name, value in fields.items():
                     setattr(cell, name, value)
                 cell.save()
+            if fingerprints:
+                self._save_fingerprints(column, fingerprints)
             logger.info(
                 "cell_saved",
                 cell_id=str(cell.id),
                 row_id=str(row.id),
                 run_prompt_id=str(self.run_prompt_id),
                 status=status,
+            )
+
+    def _row_fingerprints(self, row, column):
+        """Hash the row's inputs before the provider call; None if unavailable."""
+        try:
+            return input_fingerprints(column, [str(row.id)])
+        except Exception:
+            # No stored fingerprint only means the row counts as changed later.
+            logger.exception(
+                "RunPrompts_input_fingerprint_failed",
+                run_prompt_id=str(self.run_prompt_id),
+                row_id=str(row.id),
+            )
+            return None
+
+    def _save_fingerprints(self, column, fingerprints):
+        """Record the inputs of a written output without risking the write."""
+        try:
+            with transaction.atomic():
+                save_fingerprints(column, fingerprints)
+        except Exception:
+            logger.exception(
+                "RunPrompts_input_fingerprint_save_failed",
+                run_prompt_id=str(self.run_prompt_id),
+                column_id=str(column.id),
             )
 
     def _fenced(self) -> bool:
@@ -2311,6 +2346,7 @@ class RunPrompts:
                 with self._write_guard():
                     if self._cell_was_processed(row, column):
                         return
+            fingerprints = self._row_fingerprints(row, column)
             # Call litellm with the validated data
             if edit_mode:
                 self.is_editing = True
@@ -2508,7 +2544,9 @@ class RunPrompts:
                 )
                 return
 
-            self._save_result(row, column, response, value_info, status)
+            self._save_result(
+                row, column, response, value_info, status, fingerprints=fingerprints
+            )
             if (
                 api_call_started
                 and api_call_log_row is not None
@@ -2857,10 +2895,14 @@ class PreviewRunPromptColumnView(APIView):
             organization_id = dataset.organization_id
             workspace_id = dataset.workspace_id
             model_manager = LiteLLMModelManager(
-                config.get("model", ""), organization_id=organization_id
+                config.get("model", ""),
+                organization_id=organization_id,
+                workspace_id=workspace_id,
             )
             provider = model_manager.get_provider(
-                model_name=config.get("model", ""), organization_id=organization_id
+                model_name=config.get("model", ""),
+                organization_id=organization_id,
+                workspace_id=workspace_id,
             )
             model_manager.get_api_key(
                 organization_id=organization_id,
@@ -2998,6 +3040,7 @@ class EditRunPromptColumnView(APIView):
             column_id = validated_data["column_id"]
             config = validated_data["config"]
             name = validated_data["name"]
+            scope = validated_data.get("scope", "all")
             run_prompt_config = config.get("run_prompt_config", {})
 
             dataset = _request_dataset_queryset(request).filter(id=dataset_id).first()
@@ -3053,11 +3096,16 @@ class EditRunPromptColumnView(APIView):
                         message="Editing run prompt while it's running. Current run will be cancelled.",
                     )
 
-                Cell.objects.filter(column=column).update(
-                    value="",
-                    value_infos=json.dumps({}),
-                    status=CellStatus.RUNNING.value,
+                # Read before the edit below clears the prompt's queued rows.
+                unfinished = (
+                    unfinished_rows(column, run_prompter) if scope != "all" else []
                 )
+                if scope == "all":
+                    Cell.objects.filter(column=column).update(
+                        value="",
+                        value_infos=json.dumps({}),
+                        status=CellStatus.RUNNING.value,
+                    )
 
                 messages = config.get("messages", run_prompter.messages)
                 output_format = config.get("output_format", run_prompter.output_format)
@@ -3124,8 +3172,37 @@ class EditRunPromptColumnView(APIView):
                     status=None,  # Don't update status here
                 )
 
+                # A partial rerun is selected against the saved settings, so
+                # a settings change marks every row changed. Unchanged rows
+                # keep their output and are not sent to the provider again.
+                row_ids = None
+                if scope != "all":
+                    row_ids = selected_rows(column, scope)
+                    chosen = set(row_ids)
+                    # Take over the rows a superseded run had not finished.
+                    row_ids += [row_id for row_id in unfinished if row_id not in chosen]
+                    Cell.objects.filter(
+                        column=column, row_id__in=row_ids, deleted=False
+                    ).update(
+                        value="",
+                        value_infos=json.dumps({}),
+                        status=CellStatus.RUNNING.value,
+                    )
+                    # update() keeps updated_at, the revision the worker checks.
+                    RunPrompter.objects.filter(id=run_prompter.id).update(
+                        queued_row_ids=row_ids or None,
+                        status=(
+                            StatusType.RUNNING.value
+                            if row_ids
+                            else StatusType.COMPLETED.value
+                        ),
+                    )
+
                 # Store run_prompter id for triggering workflow after transaction
                 run_prompter_id = str(run_prompter.id)
+
+            if row_ids is not None and not row_ids:
+                return self._gm.success_response("No rows need rerunning")
 
             # Directly trigger the Temporal workflow after transaction commits
             from model_hub.tasks.run_prompt import process_prompts_single
@@ -3137,6 +3214,8 @@ class EditRunPromptColumnView(APIView):
                             "type": "editing",
                             "prompt_id": run_prompter_id,
                             "revision": run_prompter.updated_at.isoformat(),
+                            # The selected rows are persisted on the prompt.
+                            **({"scope": scope} if row_ids is not None else {}),
                         },
                     )
                 )
@@ -3691,14 +3770,18 @@ class LiteLLMModelVoicesView(APIView):
                     "Model name is required. Use ?model=<model_name>"
                 )
 
-            # Get the organization from the request
+            # Get the organization and workspace from the request
             organization = _request_organization(request)
             if organization is None:
                 return self._gm.forbidden_response("Organization context is required.")
+            workspace = getattr(request, "workspace", None)
+            workspace_id = getattr(workspace, "id", None)
 
             # Initialize model manager to get model details
             model_manager = LiteLLMModelManager(
-                model_name=model_name, organization_id=organization.id
+                model_name=model_name,
+                organization_id=organization.id,
+                workspace_id=workspace_id,
             )
 
             # Find the specific model
@@ -3725,7 +3808,7 @@ class LiteLLMModelVoicesView(APIView):
             custom_voices = get_custom_voices(
                 organization=organization,
                 provider=model_info.get("providers", ""),
-                workspace=getattr(request, "workspace", None),
+                workspace=workspace,
             )
 
             # Add custom voices
