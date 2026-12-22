@@ -202654,6 +202654,15 @@ export const TracerTraceListTracesResponse = zod.object({
       query_exact: zod.boolean().optional(),
       ordering_exact: zod.boolean().optional(),
     }),
+    aggregates: zod
+      .object({
+        total_traces: zod.number(),
+        total_cost: zod.number(),
+        avg_cost: zod.number(),
+        avg_tokens: zod.number(),
+        avg_latency: zod.number(),
+      })
+      .optional(),
     table: zod.array(
       zod.record(
         zod.string(),
