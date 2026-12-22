@@ -45,6 +45,7 @@ const EvaluationBar = ({
               }
             }}
             sx={{
+              boxShadow: "none",
               "& .MuiTab-root": {
                 margin: "0 !important",
               },

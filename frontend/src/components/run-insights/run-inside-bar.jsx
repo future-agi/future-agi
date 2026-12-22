@@ -31,6 +31,7 @@ const RunInsideBar = ({ currentTab, setCurrentTab, rightSection }) => {
             trackEvent(Events.spanTracesToggle);
           }}
           sx={{
+            boxShadow: "none",
             "& .MuiTab-root": {
               margin: "0 !important",
             },

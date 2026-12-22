@@ -132,6 +132,7 @@ const SimulatorAgentForm = ({
             textColor="primary"
             indicatorColor="primary"
             sx={{
+              boxShadow: "none",
               width: "100%",
               "& .MuiTab-root": {
                 margin: "0 !important",
