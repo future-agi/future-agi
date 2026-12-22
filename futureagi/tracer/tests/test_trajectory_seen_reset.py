@@ -187,10 +187,6 @@ def test_trajectory_seen_reset_dry_run_leaves_redis_untouched(reset_redis_url):
     assert "redis=" in text and "db=14" in text
     assert "remove 2 seen-set keys" in text
     assert client.get(EPOCH_KEY) == "old-epoch"
-    assert client.exists(
-        "traj:seen:v2:11111111-1111-1111-1111-111111111111:e1:s:1"
-    )
-    assert client.exists(
-        "traj:seen:v2:11111111-1111-1111-1111-111111111111:e1:s:2"
-    )
+    assert client.exists("traj:seen:v2:11111111-1111-1111-1111-111111111111:e1:s:1")
+    assert client.exists("traj:seen:v2:11111111-1111-1111-1111-111111111111:e1:s:2")
     assert not client.exists(BUDGET_LEDGER_KEY, BUDGET_WITNESS_KEY)
