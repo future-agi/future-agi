@@ -403,6 +403,18 @@ def _check_shared_link_access(request, token):
             code="service_unavailable",
         )
 
+    # A dedicated MCP key counts reads in its own organization only. A link
+    # resolves in the link's organization, so a key of another organization
+    # would read cases whose reads are never counted, public link or not.
+    org_api_key = getattr(request, "org_api_key", None)
+    if (
+        getattr(org_api_key, "type", None) == "mcp"
+        and link.organization_id != org_api_key.organization_id
+    ):
+        return None, _gm.forbidden_response(
+            "You don't have access to this shared resource"
+        )
+
     if link.resource_type == ResourceType.DATASET.value:
         # Dataset resolution reads the live workspace policy and owns its
         # 404/403/410 answers.

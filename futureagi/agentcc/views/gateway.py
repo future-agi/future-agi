@@ -19,7 +19,7 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ViewSet
 
-from accounts.permissions import RefusesSupportSession
+from accounts.permissions import RefusesMcpKey, RefusesSupportSession
 from accounts.stream_access import (
     IncrementalStreamingHttpResponse,
     stream_while_member,
@@ -949,6 +949,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             # gateway credentials/outbound targets, so a session support
             # started for the user may not run them.
             permissions.append(RefusesSupportSession())
+        if self.action == "test_playground_stream":
+            permissions.append(RefusesMcpKey())
         return permissions
 
     def _current_org(self, request):

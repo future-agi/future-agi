@@ -3854,6 +3854,9 @@ def relay(
         content,
         status=upstream.status_code,
     )
+    # A response replaced or dropped before its body is iterated still releases the
+    # upstream connection when Django closes it; closing twice is harmless.
+    response._resource_closers.append(upstream.close)
     apply_relayed_response_headers(response, upstream.headers)
     return response
 
