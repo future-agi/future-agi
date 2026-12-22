@@ -146,7 +146,6 @@ export const caseDetail = (
   name: "",
   status: "drafted",
   reason: "",
-  simulated: false,
   source_available: true,
   scenario_key: "refund-cancelled-order",
   scenario_name: "Refund for a cancelled order",
