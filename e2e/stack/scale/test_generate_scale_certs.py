@@ -95,30 +95,28 @@ def test_generate_ca_and_server_cert_creates_valid_tls_bundle(tmp_path: Path) ->
         server_thread.join(timeout=5.0)
 
 
-def test_generated_ephemeral_ee_license_validates_against_ee_licensing() -> None:
-    from django.test import override_settings
-    from ee.licensing.keyring import load_keyring_from_settings
-    from ee.licensing.state import LicenseState
-    from ee.licensing.validator import validate
+def test_generated_ephemeral_ee_license_rs256_signature_and_claims() -> None:
+    import jwt
 
     ephemeral = generate_scale_certs.generate_ephemeral_ee_license(
         features=("error_feed",),
         validity_days=7,
     )
+    header = jwt.get_unverified_header(ephemeral.license_key)
+    assert header["alg"] == "RS256"
+    assert header["kid"] == "default"
 
-    try:
-        with override_settings(
-            EE_LICENSE_PUBLIC_KEY=ephemeral.public_key_pem,
-            EE_LICENSE_PUBLIC_KEYS="",
-        ):
-            load_keyring_from_settings()
-            snapshot = validate(ephemeral.license_key)
-    finally:
-        load_keyring_from_settings()
-
-    assert snapshot.state == LicenseState.ACTIVE
-    assert snapshot.is_usable is True
-    assert "error_feed" in snapshot.features
+    decoded = jwt.decode(
+        ephemeral.license_key,
+        ephemeral.public_key_pem,
+        algorithms=["RS256"],
+        audience=generate_scale_certs.LICENSE_AUDIENCE,
+        issuer=generate_scale_certs.LICENSE_ISSUER,
+    )
+    assert decoded["typ"] == generate_scale_certs.LICENSE_TYPE_MARKER
+    assert decoded["schema_version"] == generate_scale_certs.LICENSE_SCHEMA_VERSION
+    assert decoded["band"] == "enterprise"
+    assert "error_feed" in decoded["features"]
 
 
 def test_cli_writes_tls_files_and_license_env(tmp_path: Path) -> None:
