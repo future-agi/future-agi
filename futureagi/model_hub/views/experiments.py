@@ -170,7 +170,7 @@ from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
 )
 from model_hub.utils.utils import get_diff
-from model_hub.utils.workspace_scope import request_workspace
+from model_hub.utils.workspace_scope import request_organization, request_workspace
 from model_hub.views.experiment_runner import ExperimentRunner
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.routers import primary_required

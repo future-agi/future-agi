@@ -196,6 +196,7 @@ from model_hub.utils.unsaved_eval_definition import (
     UnsavedDefinitionError,
     unsaved_eval_template,
 )
+from model_hub.utils.workspace_scope import request_organization
 from model_hub.views.utils.evals import (
     EVALUATION_FAILED_REASON,
     PLAYGROUND_CALL_ID_LOG_KEY,
