@@ -957,12 +957,20 @@ STANDALONE_OWN_BACKEND_ENV = {
     "FUTURE_AGI_VERSION": (
         "Standalone pins its default tag to the release manifest version"
     ),
+    "SECRET_KEY": (
+        "Standalone uses its local default; Distributed leaves SECRET_KEY "
+        "unset and generates a persistent key on secrets-data via SECRET_KEY_FILE"
+    ),
 }
 
 
 # Keys of Distributed's backends that the Standalone app does without, and why.
 DISTRIBUTED_OWN_BACKEND_ENV = {
     "FAST_STARTUP": "only futureagi/entrypoint.sh reads it; the app starts through bin/start",
+    "SECRET_KEY_FILE": (
+        "Distributed shares a generated SECRET_KEY across backend/worker "
+        "containers via the secrets-data volume"
+    ),
 }
 
 
