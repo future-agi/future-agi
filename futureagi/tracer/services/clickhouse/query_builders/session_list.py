@@ -4565,9 +4565,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         # Legacy eval sampling SQL (ResolvedSpanSource.SAMPLING) keeps plain
         # sum(...) / arraySum(...) to preserve clean-dev compatibility
         # (test_eval_sampling_legacy_golden.py).
-        trace_usage = self._member_trace_usage_select(
-            members, deterministic_cost=False
-        )
+        trace_usage = self._member_trace_usage_select(members, deterministic_cost=False)
         return self._session_usage_rollup_select(
             f"({trace_usage}) AS snapshot_trace_usage",
             session_alias="snapshot_session_id",
