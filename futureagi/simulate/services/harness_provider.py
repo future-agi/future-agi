@@ -8984,6 +8984,8 @@ class HostedHarnessProvider:
             "provider": provider,
             "sandbox_provider": provider,
             "public_ingress": public_ingress,
+            # The runtime a deployment certifies against.
+            "snapshot": {"name": runtime_name, "digest": runtime_build_id},
         }
         if not public_ingress:
             health["public_ingress_detail"] = (

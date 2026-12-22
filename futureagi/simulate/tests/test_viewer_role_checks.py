@@ -55,6 +55,16 @@ VIEWER_REFUSALS = [
     ("post", "/simulate/api/harness-environment-designs/", "create environment design"),
     (
         "post",
+        "/simulate/api/certification-campaigns/",
+        "start a certification campaign",
+    ),
+    (
+        "post",
+        f"/simulate/api/certification-campaigns/{ID}/cancel/",
+        "cancel a certification campaign",
+    ),
+    (
+        "post",
         "/simulate/api/harness-environment-designs/documents/",
         "upload environment design documents",
     ),

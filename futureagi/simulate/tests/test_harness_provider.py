@@ -157,6 +157,7 @@ def test_e2b_health_exposes_relayed_public_ingress(settings):
         "provider": "e2b",
         "sandbox_provider": "e2b",
         "public_ingress": True,
+        "snapshot": {"name": "alk-hosted-e2b:build-123", "digest": "build-123"},
     }
 
 
@@ -172,12 +173,14 @@ def test_boxd_health_says_public_callbacks_are_unsupported(settings):
         "sandbox_provider": "boxd",
         "public_ingress": False,
         "public_ingress_detail": "public callbacks are not supported on boxd sandboxes",
+        "snapshot": {"name": "alk-hosted", "digest": "sha256:" + "ab" * 32},
     }
 
 
 def test_daytona_health_preserves_public_provider_name(settings):
     settings.HOSTED_SANDBOX_PROVIDER = "daytona"
     settings.DAYTONA_API_KEY = "configured"
+    settings.ALK_DAYTONA_DOCKERFILE = ""
     settings.ALK_DAYTONA_SNAPSHOT = "alk-hosted-v1"
     settings.ALK_DAYTONA_SNAPSHOT_DIGEST = "sha256:digest"
 
@@ -186,6 +189,7 @@ def test_daytona_health_preserves_public_provider_name(settings):
         "provider": "daytona",
         "sandbox_provider": "daytona",
         "public_ingress": True,
+        "snapshot": {"name": "alk-hosted-v1", "digest": "sha256:digest"},
     }
 
 
