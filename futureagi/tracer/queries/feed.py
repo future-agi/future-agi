@@ -734,9 +734,7 @@ def list_clusters(
     voice_pids = voice_project_ids(
         list(dict.fromkeys(str(c.project_id) for c in clusters))
     )
-    voice_providers = (
-        voice_project_providers(sorted(voice_pids)) if voice_pids else {}
-    )
+    voice_providers = voice_project_providers(sorted(voice_pids)) if voice_pids else {}
 
     rows = [
         _row_from_cluster(
