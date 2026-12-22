@@ -464,7 +464,9 @@ class TestScopedEditSelection:
             str(data.rows[2].id),
         }
 
-    def test_partial_task_never_widens_to_every_row(self, data):
+    def test_partial_task_never_widens_to_every_row(self, data, monkeypatch):
+        # The task closes stale connections; keep the test's transaction open.
+        monkeypatch.setattr(tasks, "close_old_connections", lambda: None)
         RunPrompter.objects.filter(id=data.prompt.id).update(
             status=StatusType.RUNNING.value, queued_row_ids=[str(data.rows[0].id)]
         )
