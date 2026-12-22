@@ -14,7 +14,7 @@ vi.mock("../hooks/useBatchJobs", () => ({
 }));
 
 const INTRO =
-  "A batch job runs a list of chat completion requests through the gateway in one submission, as your organization. Follow each job here and read or export its results.";
+  "A batch job runs a list of chat completion requests through the gateway in one submission, as your organization; follow and export results here.";
 const OFF = "Batch submission from the console is not available yet.";
 
 // Settings > Batch jobs says what a batch job is, keeps reported gateway
@@ -65,7 +65,7 @@ describe("Batch jobs: what they are, and when submission is off", () => {
     expect(screen.getByText("10 MiB")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "No batch jobs submitted in this view. Batch submission from the console is not available yet; you can still open a job by its ID.",
+        "Batch submission from the console is not available yet; you can still open a job by its ID.",
       ),
     ).toBeInTheDocument();
     await user.type(

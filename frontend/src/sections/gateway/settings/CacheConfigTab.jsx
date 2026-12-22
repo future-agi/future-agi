@@ -98,7 +98,7 @@ const CacheConfigTab = ({
       <Stack spacing={2}>
         <GatewayCacheSetupNotice gatewayCacheEnabled={gatewayCacheEnabled} />
         <Stack spacing={0.25}>
-          <Typography typography="s1" fontWeight="fontWeightMedium">
+          <Typography typography="m3" component="h3">
             Response cache
           </Typography>
           <Typography typography="s2" color="text.secondary">
@@ -146,8 +146,8 @@ const CacheConfigTab = ({
                 }
               />
               <Typography typography="s2" color="text.secondary">
-                Off by default. When enabled, prompts with high cosine
-                similarity can reuse a cached response within your organization.
+                Off by default; when on, similar prompts can reuse a cached
+                response within your organization.
               </Typography>
             </Stack>
             {semanticEnabled && (
@@ -164,7 +164,8 @@ const CacheConfigTab = ({
                   max: MAX_SEMANTIC_THRESHOLD,
                   step: 0.01,
                 }}
-                sx={{ width: 220 }}
+                // Width on the box, so the helper runs its full length.
+                sx={{ "& .MuiInputBase-root": { width: 220 } }}
                 helperText={
                   thresholdInvalid
                     ? SEMANTIC_THRESHOLD_ERROR

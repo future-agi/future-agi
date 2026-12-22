@@ -204,6 +204,12 @@ describe("Email alerts on General", () => {
     await user.click(
       screen.getByRole("button", { name: "Delete Errors to on-call" }),
     );
+    // Delete asks first; the alert goes only after the confirm.
+    expect(state.remove).not.toHaveBeenCalled();
+    const confirm = await screen.findByRole("dialog", {
+      name: "Delete email alert?",
+    });
+    await user.click(within(confirm).getByRole("button", { name: "Delete" }));
     expect(state.remove).toHaveBeenCalledWith("a1");
   });
 
