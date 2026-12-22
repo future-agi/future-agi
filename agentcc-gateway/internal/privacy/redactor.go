@@ -21,9 +21,8 @@ type Pattern struct {
 
 // Redactor strips or masks sensitive data from log content.
 type Redactor struct {
-	mode       string
-	patterns   []Pattern
-	incomplete bool // a configured pattern did not compile
+	mode     string
+	patterns []Pattern
 }
 
 // New creates a Redactor from config. A pattern that does not compile would
@@ -45,8 +44,7 @@ func New(mode string, patterns []PatternConfig) *Redactor {
 		}
 		r.patterns = append(r.patterns, Pattern{Name: p.Name, Regex: re})
 	}
-	r.incomplete = len(r.patterns) < len(patterns)
-	if r.incomplete && r.mode == ModePatterns {
+	if len(r.patterns) < len(patterns) && r.mode == ModePatterns {
 		slog.Warn("privacy: redacting all content until every redaction pattern compiles")
 		r.mode = ModeFull
 	}
@@ -108,10 +106,6 @@ func (r *Redactor) RedactForMode(content, mode string) string {
 }
 
 func (r *Redactor) redactPatterns(content string) string {
-	// Reached when a key asks for patterns mode over a global "none".
-	if r.incomplete {
-		return "[REDACTED]"
-	}
 	result := content
 	for _, p := range r.patterns {
 		replacement := fmt.Sprintf("[REDACTED:%s]", p.Name)

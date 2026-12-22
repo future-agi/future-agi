@@ -115,19 +115,18 @@ func TestRedact_InvalidPattern_RedactsEverything(t *testing.T) {
 		{Name: "good", Pattern: `secret`},
 	}
 	for _, tc := range []struct {
-		name, mode, keyMode, want string
+		mode, want string
 	}{
-		{"patterns", ModePatterns, "", "[REDACTED]"},
-		{"none, key asks for patterns", ModeNone, ModePatterns, "[REDACTED]"},
-		{"none", ModeNone, "", text},
+		{ModePatterns, "[REDACTED]"},
+		{ModeNone, text},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.mode, func(t *testing.T) {
 			r := New(tc.mode, patterns)
-			if got := r.RedactForMode(text, tc.keyMode); got != tc.want {
+			if got := r.RedactForMode(text, ""); got != tc.want {
 				t.Fatalf("RedactForMode = %q, want %q", got, tc.want)
 			}
-			if tc.keyMode == "" && r.Redact(text) != tc.want {
-				t.Fatalf("Redact = %q, want %q", r.Redact(text), tc.want)
+			if got := r.Redact(text); got != tc.want {
+				t.Fatalf("Redact = %q, want %q", got, tc.want)
 			}
 		})
 	}

@@ -1,8 +1,8 @@
 """Bounded control-plane syntax checks, explicitly not a full RE2 validator.
 
-Go's regexp compiler remains authoritative for repetitions, ranges, Unicode class
-names and other syntax outside this scanner. No Python or JavaScript compilation
-is used as evidence of Go acceptance.
+Go's regexp compiler remains authoritative for ranges, Unicode class names, the
+size of a repetition and other syntax outside this scanner. No Python or JavaScript
+compilation is used as evidence of Go acceptance.
 """
 
 import pytest
@@ -29,6 +29,10 @@ from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerialize
         r"(a)\8",
         r"(?P<word>abc)(?P=word)",
         r"(?<word>abc)\k<word>",
+        "a**",
+        "(*a)",
+        "a{2,1}",
+        r"\h",
     ],
 )
 def test_bounded_pattern_errors_are_rejected_without_raw_pattern(pattern):
