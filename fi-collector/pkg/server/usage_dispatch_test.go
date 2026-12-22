@@ -1025,10 +1025,6 @@ func TestServerClaimsIsolatedByOrgSameTraceID(t *testing.T) {
 // confirmed row in the same drain keeps deduped_storage billing.
 func TestServerUnconfirmedRowBillsOnlyAffectedOrgRaw(t *testing.T) {
 	e := newBillingEnv(t)
-	// One insert per row, one at a time, so the failing row (last in the drain)
-	// is dead-lettered while the earlier org's row is confirmed stored.
-	e.writer.SetMaxInsertBytes(1)
-	e.writer.SetMaxConcurrentInserts(1)
 
 	const (
 		orgA = "00000000-0000-4000-8000-0000000000a1"
@@ -1048,6 +1044,10 @@ func TestServerUnconfirmedRowBillsOnlyAffectedOrgRaw(t *testing.T) {
 
 	u := &attemptUsage{}
 	pod := e.pod(t, u, storageCfg())
+	// Configure one insert per row after server.New (which resets writer limits),
+	// so orgB's row confirms while orgA's row fails in the same drain.
+	e.writer.SetMaxInsertBytes(1)
+	e.writer.SetMaxConcurrentInserts(1)
 	postTrajOTLP(t, pod, orgB, pidB, billingTrace(t, 0xc2, 0x01, withQuestion("qB"), "reply ok org B", nil))
 	postTrajOTLP(t, pod, orgA, pidA, billingTrace(t, 0xc1, 0x01, withQuestion("qA"), "reply fail-org-a-only", nil))
 	pod.drainNow(context.Background())
