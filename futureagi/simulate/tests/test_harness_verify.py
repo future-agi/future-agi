@@ -1747,10 +1747,7 @@ class TestWhatACodingAgentReads:
         assert person.json()["status"]["failure"] == {
             **failure,
             "details": {},
-            "person_message": (
-                "Build failed while validating the environment. "
-                "Check your agent configuration and logs, then try again."
-            ),
+            "person_message": RUNTIME_VALIDATION_FAILED,
         }
         assert coder[job_path].json()["status"]["failure_summary"] is None
         assert person.json()["status"]["failure_summary"] is None

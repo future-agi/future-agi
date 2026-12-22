@@ -495,7 +495,7 @@ def _stage_label(failure: Mapping[str, Any]) -> str | None:
 
 
 def _is_retryable_platform_failure(failure: Mapping[str, Any]) -> bool:
-    return failure.get("retryable") is True or (
+    return (
         failure.get("domain") == "infrastructure"
         and failure.get("retryable") is not False
     )
@@ -551,19 +551,17 @@ def person_failure_message(
                 "it doesn't count against the agent."
             )
         cleaned = _clean_failure_detail(str(failure.get("message") or ""))
-        label = _FAILURE_LABELS.get(str(failure.get("code") or ""))
-        if not cleaned or cleaned == label:
-            if stage_name:
-                if _is_retryable_platform_failure(failure):
-                    return (
-                        f"Build failed while {stage_name} due to a temporary "
-                        "platform issue. Run it again; it doesn't count against "
-                        "your agent."
-                    )
+        if not cleaned and stage_name:
+            if _is_retryable_platform_failure(failure):
                 return (
-                    f"Build failed while {stage_name}. Check your agent "
-                    "configuration and logs, then try again."
+                    f"Build failed while {stage_name} due to a temporary "
+                    "platform issue. Run it again; it doesn't count against "
+                    "the agent."
                 )
+            return (
+                f"Build failed while {stage_name}. Check your agent "
+                "configuration and logs, then try again."
+            )
         return cleaned
     words = coding_agent_failure_message(failure)
     message = str(failure.get("message") or "")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from simulate.selectors.held_back import person_failure_message
 from simulate.services.hosted_harness_gateway import (
+    BUNDLE_SOURCE_STALE,
     RUNTIME_VALIDATION_FAILED,
     UNKNOWN_FAILURE_CAUSE,
 )
@@ -32,7 +33,7 @@ class TestPersonFailureMessageCauses:
     ):
         settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = False
         platform_failure = {
-            "domain": "environment",
+            "domain": "infrastructure",
             "stage": "generating_scenarios",
             "code": "authoring_runtime_validation_failed",
             "cause": UNKNOWN_FAILURE_CAUSE,
@@ -41,7 +42,7 @@ class TestPersonFailureMessageCauses:
         }
         agent_failure = {
             **platform_failure,
-            "retryable": False,
+            "domain": "environment",
         }
 
         platform_msg = person_failure_message(platform_failure)
@@ -115,3 +116,17 @@ class TestPersonFailureMessageCauses:
         assert "BundleAuthorError" not in rendered
         assert "validating scenarios" in rendered.lower()
         assert "check your agent configuration and logs" in rendered.lower()
+
+    def test_preserves_specific_code_label_without_cause(self, settings):
+        settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = False
+        failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "bundle_source_mismatch",
+            "retryable": True,
+            "message": BUNDLE_SOURCE_STALE,
+        }
+
+        rendered = person_failure_message(failure)
+
+        assert rendered == BUNDLE_SOURCE_STALE
