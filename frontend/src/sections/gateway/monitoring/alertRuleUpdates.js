@@ -21,8 +21,9 @@ const isObject = (value) =>
  * change to one of those fields needs a new edit; all other latest facts survive.
  *
  * This save does not send update-config's expected_version, so it detects
- * pre-read conflicts, not the remaining GET/POST race. Keyed legacy rules can use a target-only merge patch; arrays must be
- * replaced in full, retaining every other raw entry and every unknown field.
+ * pre-read conflicts, not the remaining GET/POST race. Keyed legacy rules can
+ * use a target-only merge patch; arrays must be replaced in full, retaining
+ * every other raw entry and every unknown field.
  */
 export function buildAlertRulePatch(config, original, changes) {
   const fields = Object.keys(changes);
