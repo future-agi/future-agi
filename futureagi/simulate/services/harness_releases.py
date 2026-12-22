@@ -94,6 +94,8 @@ BINDING_PROOF_SCHEMA = "futureagi.binding-proof.v1"
 RUN_MANIFEST_SCHEMA = "futureagi.run-manifest.v1"
 ADAPTATION_RESULT_SCHEMA = "futureagi.adaptation-result.v1"
 RUNTIME_ENGINE = "postgres"
+ENV_PACKAGE_SOURCE = "env_package"
+ENV_PACKAGE_PROOF_ENGINE = "env_package_contrast"
 # A release's world snapshot, and the table its configurable policy lives in (contract §2.1).
 WORLD = "world"
 POLICY_TABLE = "environment_policy"
@@ -707,8 +709,45 @@ def _check_entries(suite: dict[str, Any]) -> None:
             )
 
 
+def _has_valid_env_package_contrast_proof(
+    proofs_doc: Mapping[str, Any], suite: Mapping[str, Any]
+) -> bool:
+    parity_proof = proofs_doc.get("parity_proof")
+    if (
+        isinstance(parity_proof, Mapping)
+        and parity_proof.get("engine") == ENV_PACKAGE_PROOF_ENGINE
+    ):
+        fixture_digest = str(parity_proof.get("fixture_digest") or "")
+        digest_ok = bool(_DIGEST.fullmatch(fixture_digest)) if fixture_digest else True
+        return (
+            parity_proof.get("parity_matched") is True
+            and parity_proof.get("known_failure_matched") is True
+            and digest_ok
+        )
+    runtime = proofs_doc.get("runtime")
+    if (
+        isinstance(runtime, Mapping)
+        and runtime.get("engine") == ENV_PACKAGE_PROOF_ENGINE
+    ):
+        proved = runtime.get("scenarios")
+        scenarios = suite.get("scenarios") or []
+        return (
+            isinstance(proved, Mapping)
+            and bool(scenarios)
+            and all(
+                isinstance(proved.get(entry["key"]), Mapping)
+                and proved[entry["key"]].get("holds") is True
+                for entry in scenarios
+            )
+        )
+    return False
+
+
 def _checked_suite(
-    suite_dir: Path, environment_digest: str
+    suite_dir: Path,
+    environment_digest: str,
+    *,
+    allow_env_package_proof: bool = False,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """A suite's manifest and personas after the §7.2 checks against its environment."""
     suite = _verified(suite_dir, "suite.json")
@@ -733,6 +772,12 @@ def _checked_suite(
                 "suite_runtime_unproved",
                 f"{suite['name']} has no passing benchmark grader parity proof",
             )
+    elif (
+        allow_env_package_proof is True
+        and suite.get("source") == ENV_PACKAGE_SOURCE
+        and _has_valid_env_package_contrast_proof(proofs_doc, suite)
+    ):
+        pass
     else:
         runtime = proofs_doc.get("runtime") or {}
         proved = runtime.get("scenarios") or {}
@@ -896,6 +941,7 @@ def register_release(
     organization=None,
     workspace=None,
     expected_design=None,
+    allow_env_package_proof: bool = False,
 ) -> tuple[HarnessEnvironmentRelease, HarnessSuiteRelease]:
     """Store one sealed environment release and a suite proved against it.
 
@@ -905,9 +951,18 @@ def register_release(
     rows. `workspace` keeps the releases in the workspace that built them; `None` makes them
     organization-wide.
     """
+    if allow_env_package_proof and organization is None:
+        raise _error(
+            "release_invalid",
+            "Environment package releases require an owning organization.",
+        )
     environment_dir, suite_dir = Path(environment_dir), Path(suite_dir)
     release = _checked_environment(environment_dir)
-    suite, personas = _checked_suite(suite_dir, release["digest"])
+    suite, personas = _checked_suite(
+        suite_dir,
+        release["digest"],
+        allow_env_package_proof=allow_env_package_proof,
+    )
     if expected_design is not None:
         if (release["digest"], suite["digest"]) != expected_design["digests"]:
             raise _error(
