@@ -91226,8 +91226,6 @@ export const SimulateApiAgentFixIssuesReadParams = zod.object({
   id: zod.string(),
 });
 
-export const simulateApiAgentFixIssuesReadResponseEvidenceImportCasesItemSimulatedDefault =
-  false;
 export const simulateApiAgentFixIssuesReadResponseEvidenceImportCasesItemAlsoFromMin = 0;
 
 export const simulateApiAgentFixIssuesReadResponseEvidenceImportRedactionFindingsItemIndexMin = 0;
@@ -91382,14 +91380,6 @@ export const SimulateApiAgentFixIssuesReadResponse = zod.object({
           "duplicate",
         ]),
         reason: zod.string(),
-        simulated: zod
-          .boolean()
-          .default(
-            simulateApiAgentFixIssuesReadResponseEvidenceImportCasesItemSimulatedDefault,
-          )
-          .describe(
-            "True when this case came from a simulated conversation rather than production traffic.",
-          ),
         source_available: zod
           .boolean()
           .describe(
@@ -91808,8 +91798,6 @@ export const SimulateApiAgentFixIssuesStopParams = zod.object({
 
 export const SimulateApiAgentFixIssuesStopBody = zod.object({});
 
-export const simulateApiAgentFixIssuesStopResponseEvidenceImportCasesItemSimulatedDefault =
-  false;
 export const simulateApiAgentFixIssuesStopResponseEvidenceImportCasesItemAlsoFromMin = 0;
 
 export const simulateApiAgentFixIssuesStopResponseEvidenceImportRedactionFindingsItemIndexMin = 0;
@@ -91964,14 +91952,6 @@ export const SimulateApiAgentFixIssuesStopResponse = zod.object({
           "duplicate",
         ]),
         reason: zod.string(),
-        simulated: zod
-          .boolean()
-          .default(
-            simulateApiAgentFixIssuesStopResponseEvidenceImportCasesItemSimulatedDefault,
-          )
-          .describe(
-            "True when this case came from a simulated conversation rather than production traffic.",
-          ),
         source_available: zod
           .boolean()
           .describe(
@@ -115806,8 +115786,6 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportParams = zod.object({
   import_id: zod.string(),
 });
 
-export const simulateApiHarnessEnvironmentsEvidenceImportResponseCasesItemSimulatedDefault =
-  false;
 export const simulateApiHarnessEnvironmentsEvidenceImportResponseCasesItemAlsoFromMin = 0;
 
 export const simulateApiHarnessEnvironmentsEvidenceImportResponseRedactionFindingsItemIndexMin = 0;
@@ -115875,14 +115853,6 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportResponse = zod.object({
         "duplicate",
       ]),
       reason: zod.string(),
-      simulated: zod
-        .boolean()
-        .default(
-          simulateApiHarnessEnvironmentsEvidenceImportResponseCasesItemSimulatedDefault,
-        )
-        .describe(
-          "True when this case came from a simulated conversation rather than production traffic.",
-        ),
       source_available: zod
         .boolean()
         .describe(
@@ -116178,8 +116148,6 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesBody =
       ),
   });
 
-export const simulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesResponseEvidenceImportCasesItemSimulatedDefault =
-  false;
 export const simulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesResponseEvidenceImportCasesItemAlsoFromMin = 0;
 
 export const simulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesResponseEvidenceImportRedactionFindingsItemIndexMin = 0;
@@ -116256,14 +116224,6 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesRespon
             "duplicate",
           ]),
           reason: zod.string(),
-          simulated: zod
-            .boolean()
-            .default(
-              simulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesResponseEvidenceImportCasesItemSimulatedDefault,
-            )
-            .describe(
-              "True when this case came from a simulated conversation rather than production traffic.",
-            ),
           source_available: zod
             .boolean()
             .describe(
@@ -116505,8 +116465,6 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportCaseParams =
     case_id: zod.string(),
   });
 
-export const simulateApiHarnessEnvironmentsEvidenceImportCaseResponseSimulatedDefault =
-  false;
 export const simulateApiHarnessEnvironmentsEvidenceImportCaseResponseAlsoFromMin = 0;
 
 export const simulateApiHarnessEnvironmentsEvidenceImportCaseResponseReproductionTrialsMin = 0;
@@ -116541,14 +116499,6 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportCaseResponse =
       "duplicate",
     ]),
     reason: zod.string(),
-    simulated: zod
-      .boolean()
-      .default(
-        simulateApiHarnessEnvironmentsEvidenceImportCaseResponseSimulatedDefault,
-      )
-      .describe(
-        "True when this case came from a simulated conversation rather than production traffic.",
-      ),
     source_available: zod
       .boolean()
       .describe(

@@ -295387,12 +295387,6 @@
                     "title": "Reason",
                     "type": "string"
                 },
-                "simulated": {
-                    "title": "Simulated",
-                    "description": "True when this case came from a simulated conversation rather than production traffic.",
-                    "type": "boolean",
-                    "default": false
-                },
                 "source_available": {
                     "title": "Source available",
                     "description": "False once Observe or the dataset no longer holds the source: its provenance is unavailable, though what became of the case stands. Always true for a transcript, whose text is stored.",
@@ -320665,12 +320659,6 @@
                 "reason": {
                     "title": "Reason",
                     "type": "string"
-                },
-                "simulated": {
-                    "title": "Simulated",
-                    "description": "True when this case came from a simulated conversation rather than production traffic.",
-                    "type": "boolean",
-                    "default": false
                 },
                 "source_available": {
                     "title": "Source available",
