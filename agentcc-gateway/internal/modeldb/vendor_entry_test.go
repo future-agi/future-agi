@@ -81,3 +81,17 @@ func TestSync_CopiedVendorEntryFollowsTheFetchedPrice(t *testing.T) {
 		t.Errorf("claude-opus-5-5: price %+v, want the bundled list's own %+v", p, listed)
 	}
 }
+
+// A fetched row with an empty name must not price the models of its provider.
+func TestSync_RowWithNoNameLeavesOtherPricesAlone(t *testing.T) {
+	const unnamed = `,"":{"litellm_provider":"openai","mode":"chat","input_cost_per_token":1,"output_cost_per_token":1}}`
+	f := newFakeCatalogue(t, strings.TrimSuffix(catalogueJSON(60, 1e-6), "}")+unnamed)
+	s, ptr, _ := newTestSyncer(f.URL, 100)
+	s.syncOnce(context.Background(), time.Second)
+
+	for id, want := range map[string]float64{"fetched-7": 1e-6, "gpt-4o": BundledModels["gpt-4o"].Pricing.InputPerToken} {
+		if m, ok := ptr.Load().Get(id); !ok || m.Pricing.InputPerToken != want {
+			t.Errorf("%s: input price %v, want %v", id, m.Pricing.InputPerToken, want)
+		}
+	}
+}
