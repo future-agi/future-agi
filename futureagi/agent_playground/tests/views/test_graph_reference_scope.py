@@ -1248,7 +1248,7 @@ class TestMaskedPortsAcrossRoutes:
         node, ports = _masked_node(case, graph_version, other_org, user, node_template)
         existing_out = ports[PortDirection.OUTPUT]
         ref_port = existing_out.ref_port
-        existing_out.delete()
+        Port.no_workspace_objects.filter(pk=existing_out.pk).update(deleted=True)
 
         first_id, second_id = sorted((uuid.uuid4(), uuid.uuid4()))
         for port_id, name in ((first_id, "zzz_masked"), (second_id, "aaa_masked")):
@@ -1304,7 +1304,7 @@ class TestMaskedPortsAcrossRoutes:
         )
         existing_out = ports[PortDirection.OUTPUT]
         ref_port = existing_out.ref_port
-        existing_out.delete()
+        Port.no_workspace_objects.filter(pk=existing_out.pk).update(deleted=True)
 
         first_id, second_id, third_id = sorted(
             (uuid.uuid4(), uuid.uuid4(), uuid.uuid4())
