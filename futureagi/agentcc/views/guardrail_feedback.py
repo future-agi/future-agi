@@ -90,7 +90,7 @@ class AgentccGuardrailFeedbackViewSet(
             return self._gm.success_response(serializer.data)
         except Exception as e:
             logger.exception("guardrail_feedback_list_error", error=str(e))
-            return self._gm.bad_request(str(e))
+            return self._gm.bad_request("Failed to load guardrail feedback.")
 
     def retrieve(self, request, *args, **kwargs):
         try:
@@ -163,7 +163,7 @@ class AgentccGuardrailFeedbackViewSet(
             )
         except Exception as e:
             logger.exception("guardrail_feedback_create_error", error=str(e))
-            return self._gm.bad_request(str(e))
+            return self._gm.bad_request("Failed to save guardrail feedback.")
 
     @staticmethod
     def _save_answer(instance, data):
@@ -220,7 +220,7 @@ class AgentccGuardrailFeedbackViewSet(
             )
         except Exception as e:
             logger.exception("guardrail_feedback_update_error", error=str(e))
-            return self._gm.bad_request(str(e))
+            return self._gm.bad_request("Failed to update guardrail feedback.")
 
     def partial_update(self, request, *args, **kwargs):
         return self.update(request, *args, **kwargs)
@@ -236,7 +236,7 @@ class AgentccGuardrailFeedbackViewSet(
             return self._gm.success_response({"deleted": True})
         except Exception as e:
             logger.exception("guardrail_feedback_delete_error", error=str(e))
-            return self._gm.bad_request(str(e))
+            return self._gm.bad_request("Failed to delete guardrail feedback.")
 
     @action(detail=False, methods=["get"])
     def summary(self, request):
@@ -295,4 +295,4 @@ class AgentccGuardrailFeedbackViewSet(
             return self._gm.success_response(result)
         except Exception as e:
             logger.exception("guardrail_feedback_summary_error", error=str(e))
-            return self._gm.bad_request(str(e))
+            return self._gm.bad_request("Failed to load guardrail feedback summary.")

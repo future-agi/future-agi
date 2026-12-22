@@ -987,15 +987,12 @@ def retire_key(api_key):
 
     The gateway answers first, so a deleted key stops authenticating at once.
     A gateway that does not hold the key (404) or wrote a durable tombstone
-    (503 ``key_not_held_tombstoned``) counts as revoked; any other gateway
-    error raises ``GatewayClientError`` and leaves the key as it was.
+    (503 ``key_not_held_tombstoned``, audited as not confirmed) counts as
+    revoked; any other gateway error raises ``GatewayClientError`` and leaves
+    the key as it was.
     """
     if api_key.gateway_key_id:
-        try:
-            get_gateway_client().revoke_key(api_key.gateway_key_id)
-        except GatewayClientError as e:
-            if e.status_code != 404 and not _is_tombstoned_revocation(e):
-                raise
+        _revoke_for_retirement(get_gateway_client(), api_key)
     api_key.status = AgentccAPIKey.REVOKED
     api_key.save(update_fields=["status", "updated_at"])
     api_key.delete()
@@ -1183,7 +1180,7 @@ def sync_keys(org=None):
     all_gw_ids = [gk["id"] for gk in org_gateway_keys if gk.get("id")]
     existing_qs = AgentccAPIKey.no_workspace_objects.filter(
         gateway_key_id__in=all_gw_ids,
-    )
+    ).select_related("workspace")
     if org is not None:
         existing_qs = existing_qs.filter(organization=org)
     existing_keys = {k.gateway_key_id: k for k in existing_qs}
@@ -1248,6 +1245,16 @@ def sync_keys(org=None):
             if local_key.status == AgentccAPIKey.ACTIVE and gw_status == "revoked":
                 local_key.status = AgentccAPIKey.REVOKED
                 update_fields.append("status")
+            elif (
+                local_key.status == AgentccAPIKey.ACTIVE
+                and local_key.workspace is not None
+                and not local_key.workspace.is_active
+            ):
+                # A key of a deleted workspace: it is revoked on the gateway and
+                # never pushed back. Unconfirmed, it stays for the next sync.
+                if _revoke_on_gateway(client, gateway_key_id):
+                    local_key.status = AgentccAPIKey.REVOKED
+                    update_fields.append("status")
             elif local_key.status == AgentccAPIKey.REVOKED and gw_status == "active":
                 # A revoke the gateway missed (it was unreachable at the time).
                 _revoke_on_gateway(client, gateway_key_id)
