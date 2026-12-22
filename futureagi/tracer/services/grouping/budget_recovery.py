@@ -135,7 +135,9 @@ def requeue_budget_work(
                     )
                     if daily_raw not in (None, ""):
                         daily_budget = _money(daily_raw)
-                        if daily_budget > 0:
+                        if daily_budget <= 0:
+                            reason = "daily_budget_unavailable"
+                        else:
                             day_start = timezone.now().replace(
                                 hour=0, minute=0, second=0, microsecond=0
                             )
@@ -144,11 +146,14 @@ def requeue_budget_work(
                             ).only("cost_usd", "max_cost_usd")
                             daily_used = sum(
                                 (
-                                    item.cost_usd
-                                    if item.cost_usd is not None
-                                    else item.max_cost_usd
-                                )
-                                for item in daily_calls
+                                    (
+                                        item.cost_usd
+                                        if item.cost_usd is not None
+                                        else item.max_cost_usd
+                                    )
+                                    for item in daily_calls
+                                ),
+                                Decimal(0),
                             )
                             if daily_used + amount > daily_budget:
                                 reason = "daily_budget_unavailable"

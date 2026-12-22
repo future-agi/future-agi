@@ -12,7 +12,6 @@ from django.db.models import Q, Sum
 from django.utils import timezone
 
 from accounts.models import Organization
-
 from tracer.constants.grouping_versions import SAMPLED_GROUPING_POLICY_VERSIONS
 from tracer.models.trace_grouping import (
     TraceGroupingAttempt,
@@ -248,13 +247,18 @@ def reserve_call(
                 scope=scope, created_at__gte=day_start
             ).only("cost_usd", "max_cost_usd")
             daily_committed = sum(
-                (item.cost_usd if item.cost_usd is not None else item.max_cost_usd)
-                for item in daily_calls
+                (
+                    (
+                        item.cost_usd
+                        if item.cost_usd is not None
+                        else item.max_cost_usd
+                    )
+                    for item in daily_calls
+                ),
+                Decimal(0),
             )
-        daily_exceeded = (
-            daily_budget is not None
-            and daily_budget > 0
-            and daily_committed + amount > daily_budget
+        daily_exceeded = daily_budget is not None and (
+            daily_budget <= 0 or daily_committed + amount > daily_budget
         )
         if getattr(settings, "ERROR_FEED_GROUPING_BUDGET_ENFORCED", True) and (
             budget <= 0
