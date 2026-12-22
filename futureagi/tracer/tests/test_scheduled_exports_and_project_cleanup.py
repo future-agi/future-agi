@@ -79,9 +79,12 @@ def test_dispatch_export_schedules_queues_due_schedule_and_skips_deleted_project
     )
     _make_schedule(deleted_project, user)
 
+    # Call the unwrapped activity body inside pytest-django's TestCase
+    # transaction so temporal_activity's close_old_connections() wrapper does
+    # not mark the outer atomic block for rollback.
     with patch("tracer.tasks.bulk_export.process_bulk_export.delay") as enqueue:
         with django_capture_on_commit_callbacks(execute=True):
-            queued = dispatch_export_schedules()
+            queued = dispatch_export_schedules._original_func()
 
     assert len(queued) == 1
     job = BulkExportJob.objects.get(pk=queued[0])
@@ -92,7 +95,7 @@ def test_dispatch_export_schedules_queues_due_schedule_and_skips_deleted_project
     # A second tick while the job is still queued does not enqueue a duplicate.
     with patch("tracer.tasks.bulk_export.process_bulk_export.delay") as enqueue_again:
         with django_capture_on_commit_callbacks(execute=True):
-            assert dispatch_export_schedules() == []
+            assert dispatch_export_schedules._original_func() == []
     enqueue_again.assert_not_called()
 
 
