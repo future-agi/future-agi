@@ -534,9 +534,7 @@ def test_flag_off_endpoints_are_postgres_only_with_the_old_checks(
     assert response.status_code == 200, response.content
     trace.refresh_from_db()
     assert trace.tags == ["1", "x"]
-    response = _tag_trace(
-        auth_client, trace.id, [{"name": "vip", "color": "#7857FC"}]
-    )
+    response = _tag_trace(auth_client, trace.id, [{"name": "vip", "color": "#7857FC"}])
     assert response.status_code == 200, response.content
     trace.refresh_from_db()
     assert trace.tags == ["vip"]
