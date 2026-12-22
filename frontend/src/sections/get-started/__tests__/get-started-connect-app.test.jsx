@@ -8,7 +8,7 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { getNextStepLabel, menuesConstant } from "../constant";
 
 const mockAuthState = { user: { organization_role: "Owner" } };
-const mockWorkspaceState = { currentWorkspace: { role: "workspace_admin" } };
+const mockWorkspaceState = { currentWorkspaceRole: "workspace_admin" };
 const mockTrackPostHog = vi.fn();
 const mockGetCodeBlock = vi.fn();
 
@@ -130,7 +130,7 @@ describe("SetupObsabilityInApplication (Connect your app)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockAuthState.user = { organization_role: "Owner" };
-    mockWorkspaceState.currentWorkspace = { role: "workspace_admin" };
+    mockWorkspaceState.currentWorkspaceRole = "workspace_admin";
     mockGetCodeBlock.mockResolvedValue({
       data: {
         result: {
@@ -170,9 +170,23 @@ describe("SetupObsabilityInApplication (Connect your app)", () => {
     expect(screen.queryByTestId("create-api-key-dialog")).toBeNull();
   });
 
+  it("renders Create API key button for org Member with workspace_admin role", () => {
+    mockAuthState.user = { organization_role: "Member" };
+    mockWorkspaceState.currentWorkspaceRole = "workspace_admin";
+
+    renderWithProviders(
+      <SetupObsabilityInApplication setCurrentLabel={vi.fn()} />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Create API key" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Ask an admin for an API key.")).toBeNull();
+  });
+
   it("shows ask-an-admin copy instead of Create API key button for Member", () => {
     mockAuthState.user = { organization_role: "Member" };
-    mockWorkspaceState.currentWorkspace = { role: "member" };
+    mockWorkspaceState.currentWorkspaceRole = "member";
 
     renderWithProviders(
       <SetupObsabilityInApplication setCurrentLabel={vi.fn()} />,

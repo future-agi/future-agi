@@ -24,14 +24,14 @@ const SetupObsabilityInApplication = ({
 }) => {
   const navigate = useNavigate();
   const { user } = useAuthContext();
-  const { currentWorkspace } = useWorkspace();
+  const { currentWorkspaceRole } = useWorkspace();
   const [showDemoModal, setShowDemoModal] = useState(false);
   const [createKeyOpen, setCreateKeyOpen] = useState(false);
   const [pollExpired, setPollExpired] = useState(false);
 
   const canCreateKey = canManageKeys(
     user?.organization_role,
-    currentWorkspace?.role,
+    currentWorkspaceRole || user?.default_workspace_role,
   );
 
   const {
