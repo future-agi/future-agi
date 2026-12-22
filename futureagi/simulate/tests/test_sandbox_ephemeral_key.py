@@ -1399,3 +1399,51 @@ def test_cloud_rollback_value_keeps_the_shared_key_fallback(settings, monkeypatc
     )
 
     assert env["AGENTCC_API_KEY"] == "sk-shared-static-harness-key"
+
+
+def test_build_gateway_admin_client_routes_admin_requests_to_admin_url(monkeypatch):
+    from simulate.services.sandbox_ephemeral_key import _build_gateway_admin_client
+
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-123")
+    monkeypatch.setenv("AGENTCC_GATEWAY_INTERNAL_URL", "http://agentcc-gateway:8080")
+    monkeypatch.setenv("AGENTCC_ADMIN_URL", "http://agentcc-gateway:8081")
+
+    client = _build_gateway_admin_client()
+
+    assert client is not None
+    assert client.base_url == "http://agentcc-gateway:8080"
+    assert client.admin_base_url == "http://agentcc-gateway:8081"
+
+    captured_urls: list[str] = []
+
+    class _FakeResp:
+        status_code = 200
+        content = b'{"id": "gk-1", "key": "sk-test"}'
+
+        def json(self):
+            return {"id": "gk-1", "key": "sk-test"}
+
+    def _fake_request(_self, method, url, **_kwargs):
+        captured_urls.append(f"{method} {url}")
+        return _FakeResp()
+
+    with patch("httpx.Client.request", _fake_request):
+        client.create_key(name="sandbox-key", owner="org-1")
+
+    assert captured_urls == ["POST http://agentcc-gateway:8081/-/keys"]
+
+
+def test_build_gateway_admin_client_falls_back_to_internal_url_without_admin_url(
+    monkeypatch,
+):
+    from simulate.services.sandbox_ephemeral_key import _build_gateway_admin_client
+
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-123")
+    monkeypatch.setenv("AGENTCC_GATEWAY_INTERNAL_URL", "http://agentcc-gateway:8080")
+    monkeypatch.delenv("AGENTCC_ADMIN_URL", raising=False)
+
+    client = _build_gateway_admin_client()
+
+    assert client is not None
+    assert client.base_url == "http://agentcc-gateway:8080"
+    assert client.admin_base_url == "http://agentcc-gateway:8080"

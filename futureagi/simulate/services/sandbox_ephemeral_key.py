@@ -153,12 +153,14 @@ def _build_gateway_admin_client():
         return None
     from agentcc.services.gateway_client import (
         GatewayClient,
+        resolve_gateway_admin_url,
         resolve_gateway_internal_url,
     )
 
     return GatewayClient(
         base_url=resolve_gateway_internal_url(),
         admin_token=admin_token,
+        admin_base_url=resolve_gateway_admin_url(),
     )
 
 
