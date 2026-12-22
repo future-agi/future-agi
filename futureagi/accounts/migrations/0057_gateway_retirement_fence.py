@@ -24,8 +24,8 @@ UPDATE_SAFETY = {
         "EXISTS accounts_gateway_retirement_fence();), then re-run. The reverse "
         "migration runs the same two statements."
     ),
-    "reviewer": "",
-    "review": "",
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/14707#discussion_r5013452907",
     "large_volume_rehearsal": True,
 }
 

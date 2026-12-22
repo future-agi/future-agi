@@ -48,8 +48,8 @@ UPDATE_SAFETY = {
         "resumes. Rows touched: the MCP connections bound to retired organization "
         "keys, at most one per person and workspace."
     ),
-    "reviewer": "",
-    "review": "",
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/14707#discussion_r5013453145",
     "large_volume_rehearsal": True,
 }
 
