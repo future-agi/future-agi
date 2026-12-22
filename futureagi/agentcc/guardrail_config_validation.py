@@ -203,10 +203,9 @@ def bounded_go_pattern_error(pattern):
             operand = True
             if i + 1 < len(pattern) and pattern[i + 1] == "^":
                 i += 1
-        elif char == "(":
+        elif opening := _GROUP_OPENING.match(pattern, i):  # any "("
             if pattern.startswith(("(?=", "(?!", "(?<=", "(?<!", "(?P="), i):
                 return "pattern uses lookaround or a backreference unsupported by Go"
-            opening = _GROUP_OPENING.match(pattern, i)
             i = opening.end()
             # (?i) only sets flags: it opens no group and repeats nothing.
             if not opening.group().endswith(")"):
