@@ -430,6 +430,22 @@ _SESSION_MEMBER_SETTINGS = {
     "optimize_move_to_prewhere_if_final": 0,
 }
 _FEED_TRACE_BATCH_SIZE = 1000
+# Past this many trace ids one read of the projects' spans costs less than the
+# batches. The trace_id bloom index passes a granule at 0.1% per id asked, so a
+# 1,000-id batch already reads most granules, and every further batch reads them
+# again.
+_FEED_TRACE_SINGLE_READ_MIN = 5000
+# About 20 MB of statement text, under the max_query_size below.
+_FEED_TRACE_SINGLE_READ_MAX = 500_000
+# One statement for the whole id list: it says how long it may be, how long it
+# may run and how much it may hold before it spills. The bloom index prunes next
+# to nothing for this many ids, so it is not evaluated.
+_FEED_TRACE_SINGLE_READ_SETTINGS = {
+    "max_query_size": 32 * 1024 * 1024,
+    "max_execution_time": 60,
+    "max_bytes_before_external_group_by": 2 * 1024 * 1024 * 1024,
+    "use_skip_indexes": 0,
+}
 _SESSION_TRACE_IDS_BATCH_SIZE = 1000
 # trace_units runs on the shared tables when someone opens Run Epoch on an issue: it
 # may not run long or take much memory, whatever the project's size.
@@ -3861,6 +3877,19 @@ class CHSpanReader:
                 result[tid] = (str(sid), _norm(pid))
         return result
 
+    def _reads_ids_at_once(
+        self, trace_ids: list[str], project_ids: list[str] | None
+    ) -> bool:
+        """Whether a Feed read sends all of ``trace_ids`` in one statement (see
+        ``_FEED_TRACE_SINGLE_READ_MIN``). A server-locked client takes no
+        statement settings, so its reads stay in batches that fit the server's
+        default max_query_size."""
+        return (
+            bool(project_ids)
+            and len(trace_ids) > _FEED_TRACE_SINGLE_READ_MIN
+            and not getattr(self._client, "server_enforced_readonly", False)
+        )
+
     def trace_session_ids_by_trace_ids(
         self, trace_ids: list[str], project_ids: list[str] | None = None
     ) -> dict[str, str | None]:
@@ -3895,19 +3924,33 @@ class CHSpanReader:
         result: dict[str, str | None] = {}
         # The driver expands trace_ids into SQL text. Keep each root lookup
         # below ClickHouse's default max_query_size for large Feed clusters.
-        for start in range(0, len(trace_ids), _FEED_TRACE_BATCH_SIZE):
+        batch_size = _FEED_TRACE_BATCH_SIZE
+        settings: dict[str, Any] = _FINAL_SKIP_INDEX_SETTINGS
+        source = f"spans FINAL {join} WHERE {' AND '.join(where)}"
+        if self._reads_ids_at_once(trace_ids, project_ids):
+            batch_size = _FEED_TRACE_SINGLE_READ_MAX
+            settings = _FEED_TRACE_SINGLE_READ_SETTINGS
+            # The newest version of each root, without FINAL's merge of every
+            # part: grouping by the sorting key is what FINAL collapses.
+            source = (
+                "(SELECT trace_id, id, newest.1 AS trace_session_id, "
+                "newest.2 AS start_time FROM ("
+                "SELECT trace_id, id, argMax("
+                "tuple(trace_session_id, start_time, is_deleted), _version) AS newest "
+                f"FROM spans WHERE {' AND '.join(where)} "
+                f"GROUP BY {_SORTING_KEY}"
+                f") WHERE newest.3 = 0) AS spans {join}"
+            )
+        for start in range(0, len(trace_ids), batch_size):
             rows = self._client.query(
                 f"SELECT toString(trace_id) AS trace_id_str, toString({resolved_ts}) AS tsid "
-                f"FROM spans FINAL {join} "
-                f"WHERE {' AND '.join(where)} "
+                f"FROM {source} "
                 "ORDER BY trace_id, start_time, id",
                 parameters={
                     **params,
-                    "trace_ids": tuple(
-                        trace_ids[start : start + _FEED_TRACE_BATCH_SIZE]
-                    ),
+                    "trace_ids": tuple(trace_ids[start : start + batch_size]),
                 },
-                settings=_FINAL_SKIP_INDEX_SETTINGS,
+                settings=settings,
             ).result_rows
             for tid, tsid in rows:
                 tid = str(tid)
@@ -4261,21 +4304,38 @@ class CHSpanReader:
         # clickhouse-connect renders tuple parameters into the SQL text. A
         # large issue can have enough trace IDs to exceed CH's 256 KiB default
         # max_query_size, even when the Feed page contains only one cluster.
-        for start in range(0, len(trace_ids), _FEED_TRACE_BATCH_SIZE):
+        batch_size = _FEED_TRACE_BATCH_SIZE
+        settings: dict[str, Any] = _FINAL_SKIP_INDEX_SETTINGS
+        live_spans = (
+            "SELECT trace_id, end_user_id FROM spans FINAL "
+            f"WHERE {' AND '.join(inner_where)}"
+        )
+        if self._reads_ids_at_once(trace_ids, project_ids):
+            batch_size = _FEED_TRACE_SINGLE_READ_MAX
+            settings = _FEED_TRACE_SINGLE_READ_SETTINGS
+            # The newest version of each span, without FINAL's merge of every
+            # part. The user is filtered after it: an update can clear one.
+            live_spans = (
+                "SELECT trace_id, newest.1 AS end_user_id FROM ("
+                "SELECT trace_id, "
+                "argMax(tuple(end_user_id, is_deleted), _version) AS newest "
+                "FROM spans "
+                "WHERE trace_id IN %(tids)s AND project_id IN %(pids)s "
+                f"GROUP BY {_SORTING_KEY}"
+                ") WHERE newest.2 = 0 AND newest.1 IS NOT NULL"
+            )
+        for start in range(0, len(trace_ids), batch_size):
             rows = self._client.query(
                 "SELECT toString(trace_id) AS tid, "
                 f"toString({resolved_eu}) AS uid "
-                "FROM ("
-                "  SELECT trace_id, end_user_id FROM spans FINAL "
-                f"  WHERE {' AND '.join(inner_where)} "
-                ") AS rs "
+                f"FROM ({live_spans}) AS rs "
                 f"{remap_join} "
                 f"GROUP BY toString(trace_id), toString({resolved_eu})",
                 parameters={
                     **params,
-                    "tids": tuple(trace_ids[start : start + _FEED_TRACE_BATCH_SIZE]),
+                    "tids": tuple(trace_ids[start : start + batch_size]),
                 },
-                settings=_FINAL_SKIP_INDEX_SETTINGS,
+                settings=settings,
             ).result_rows
             for tid, uid in rows:
                 if uid and uid != "00000000-0000-0000-0000-000000000000":

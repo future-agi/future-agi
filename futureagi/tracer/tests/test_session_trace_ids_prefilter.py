@@ -394,6 +394,72 @@ def test_large_root_start_time_lookup_merges_bounded_reads(world):
 
 
 @pytest.mark.integration
+def test_one_read_of_many_member_traces_matches_the_batches():
+    """Past ``_FEED_TRACE_SINGLE_READ_MIN`` ids the Feed's user and session reads
+    send one statement without FINAL. Its answer is the batches' answer: a span's
+    newest version decides its user, its session and whether it exists."""
+    from unittest.mock import patch
+
+    import tracer.services.clickhouse.v2.span_reader as span_reader
+    from tracer.services.clickhouse.v2 import get_reader
+
+    client = _client()
+    project, other = _ids(2)
+    user, later_user, session, later_session = _ids(4)
+    kept, changed, cleared, gone, foreign = _ids(5)
+    try:
+        _span(client, project, session, kept, end_user_id=user)
+        for trace, newest in (
+            (changed, {"end_user_id": later_user}),
+            (cleared, {"end_user_id": None}),
+            (gone, {"end_user_id": user, "is_deleted": 1}),
+        ):
+            span_id = str(uuid.uuid4())
+            _span(client, project, session, trace, span_id=span_id, end_user_id=user)
+            _span(
+                client,
+                project,
+                later_session,
+                trace,
+                span_id=span_id,
+                _version=2,
+                **newest,
+            )
+        # Another project's span is not read, even for an id that was asked for.
+        _span(client, other, session, foreign, end_user_id=user)
+        # As text the ids pass the server's default max_query_size.
+        ids = [kept, changed, cleared, gone, foreign, *_ids(7000)]
+        with get_reader() as reader:
+            with patch.object(span_reader, "_FEED_TRACE_SINGLE_READ_MIN", len(ids)):
+                batched = (
+                    reader.distinct_end_users_by_trace_ids(ids, [project]),
+                    reader.trace_session_ids_by_trace_ids(ids, [project]),
+                )
+            with patch.object(
+                reader._client, "query", wraps=reader._client.query
+            ) as query:
+                users = reader.distinct_end_users_by_trace_ids(ids, [project])
+                sessions = reader.trace_session_ids_by_trace_ids(ids, [project])
+        assert query.call_count == 2
+        assert (users, sessions) == batched
+        assert {tid: found for tid, found in users.items() if found} == {
+            kept: {user},
+            changed: {later_user},
+        }
+        assert sessions == {
+            kept: session,
+            changed: later_session,
+            cleared: later_session,
+        }
+    finally:
+        client.command(
+            "ALTER TABLE spans DELETE WHERE project_id IN (%(p)s, %(o)s) "
+            "SETTINGS mutations_sync=2",
+            parameters={"p": project, "o": other},
+        )
+
+
+@pytest.mark.integration
 def test_split_consolidation_group_matches_unbatched_read(world):
     from unittest.mock import patch
 
