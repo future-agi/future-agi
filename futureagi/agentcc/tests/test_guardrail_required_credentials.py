@@ -8,6 +8,10 @@ from rest_framework.test import APIClient
 from accounts.models import Organization
 from accounts.models.user import OrgApiKey
 from agentcc.models import AgentccOrgConfig
+from agentcc.serializers.org_config import (
+    MissingGuardrailCredentials,
+    validate_guardrail_credentials,
+)
 from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL
 
 pytestmark = [pytest.mark.django_db, pytest.mark.api]
@@ -275,3 +279,36 @@ def test_activate_rejects_version_with_missing_credentials(
     assert resp.status_code == 400, resp.json()
     assert resp.json()["code"] == "missing_guardrail_credentials"
     push.assert_not_called()
+
+
+def test_enable_disabled_org_check_preserves_saved_encrypted_sentinel() -> None:
+    previous = {
+        "checks": {
+            "azure-content-safety": {
+                "enabled": False,
+                "config": {
+                    "endpoint": "https://guard.example.com/v1",
+                    "api_key": ENCRYPTED_SENTINEL,
+                },
+            }
+        }
+    }
+    current = {
+        "checks": {
+            "azure-content-safety": {
+                "enabled": True,
+                "config": {
+                    "endpoint": "https://guard.example.com/v1",
+                    "api_key": ENCRYPTED_SENTINEL,
+                },
+            }
+        }
+    }
+    # Enabling a disabled org-config check whose prior row already holds the
+    # encrypted sentinel must succeed.
+    validate_guardrail_credentials(previous, current)
+
+    # A new/spoofed sentinel without a prior stored encrypted credential stays
+    # rejected.
+    with pytest.raises(MissingGuardrailCredentials):
+        validate_guardrail_credentials({"checks": {}}, current)
