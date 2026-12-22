@@ -40,6 +40,7 @@ from simulate.models.env_hub import (
     EnvHubEntry,
     EnvHubEntryStatus,
     EnvHubPackaging,
+    EnvHubReviewStatus,
     EnvHubVersion,
     EnvHubVisibility,
     UnknownLicenseSpdx,
@@ -133,6 +134,7 @@ class PublishErrorCode(StrEnum):
     VERSION_EXISTS = "version_exists"
     ENTRY_ALREADY_UNLISTED = "entry_already_unlisted"
     ENTRY_VISIBILITY_CONFLICT = "entry_visibility_conflict"
+    REVIEW_REQUIRED = "review_required"
 
 
 class UnpublishedReason(StrEnum):
@@ -917,6 +919,18 @@ def publish_version(
             PublishErrorCode.LICENSE_NOT_ALLOWED,
             f"Licence {locked_version.license_spdx!r} is not allowed for {visibility.value} publishing.",
             license_error=decision.error_for_visibility(visibility),
+        )
+
+    if (
+        visibility is EnvHubVisibility.PUBLIC
+        and publisher.tier not in (Publisher.Tier.OFFICIAL, Publisher.Tier.VERIFIED)
+        and locked_version.review_status
+        in (EnvHubReviewStatus.PENDING.value, EnvHubReviewStatus.REJECTED.value)
+    ):
+        raise EnvHubPublishError(
+            PublishErrorCode.REVIEW_REQUIRED,
+            f"Public community version {locked_version.version} must be approved in review before publishing.",
+            status_code=409,
         )
 
     if locked_version.published_at is None:

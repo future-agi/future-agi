@@ -17,7 +17,7 @@ from django.utils import timezone
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
-from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.exceptions import NotFound, Throttled, ValidationError
 from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.renderers import JSONRenderer
@@ -26,8 +26,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.api_key_constants import LEGACY_ORG_KEY_TYPE
-from accounts.authentication import viewer_denied, workspace_read_only
+from accounts.authentication import (
+    APIKeyAuthentication,
+    viewer_denied,
+    workspace_read_only,
+)
 from accounts.services.api_key_user import MINTER_ACTS_KEY_TYPES
+from omega_hub.auth import HubTokenAuthentication
 from omega_hub.errors import HubError
 from omega_hub.models import Publisher
 from omega_hub.permissions import (
@@ -37,7 +42,7 @@ from omega_hub.permissions import (
     uses_org_api_key,
 )
 from omega_hub.services import publishers as omega_publishers
-from omega_hub.throttles import HubAnonReadThrottle
+from omega_hub.throttles import HubAnonReadThrottle, HubSubmitThrottle
 from simulate.models.env_hub import (
     EnvHubCertification,
     EnvHubEntry,
@@ -914,10 +919,23 @@ def _package_error_response(exc: PackageValidationError) -> Response:
     )
 
 
+def _hub_error_response(exc: HubError) -> Response:
+    return Response(
+        build_error_envelope(
+            exc.message or exc.code,
+            status_code=exc.status,
+            code=exc.code,
+        ),
+        status=exc.status,
+        headers=exc.headers or None,
+    )
+
+
 class EnvHubSubmissionView(APIView):
     """POST /simulate/api/hub/submissions/ behind `ENV_HUB_PRIVATE_PUBLISH`."""
 
     versioning_class = None
+    authentication_classes = [HubTokenAuthentication, APIKeyAuthentication]
     permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser]
     renderer_classes = [JSONRenderer]
@@ -927,6 +945,11 @@ class EnvHubSubmissionView(APIView):
         if not getattr(settings, "ENV_HUB_PRIVATE_PUBLISH", False):
             raise NotFound(detail=_NOT_FOUND_DETAIL)
         super().initial(request, *args, **kwargs)
+
+    def handle_exception(self, exc: Exception) -> Response:
+        if isinstance(exc, HubError):
+            return _hub_error_response(exc)
+        return super().handle_exception(exc)
 
     @viewer_denied("submit an environment package")
     @swagger_auto_schema(
@@ -977,10 +1000,30 @@ class EnvHubSubmissionView(APIView):
             409: ApiTextErrorResponseSerializer,
             413: ApiTextErrorResponseSerializer,
             422: ApiTextErrorResponseSerializer,
+            429: ApiTextErrorResponseSerializer,
         },
     )
     def post(self, request: Request) -> Response:
-        if uses_org_api_key(request) and not _is_person_bound_org_api_key(request):
+        raw_visibility = str(
+            request.data.get("visibility") or EnvHubVisibility.PRIVATE.value
+        ).strip()
+        is_public_request = raw_visibility == EnvHubVisibility.PUBLIC.value
+
+        if is_public_request:
+            if not getattr(settings, "ENV_HUB_PUBLIC_PUBLISH", False):
+                raise NotFound(detail=_NOT_FOUND_DETAIL)
+            if uses_org_api_key(request):
+                return _package_error_response(
+                    PackageValidationError(
+                        PackageErrorCode.PUBLISHER_FORBIDDEN,
+                        "Organization API keys may only submit private packages; use a signed-in session or a Hub token for public submissions.",
+                        status_code=status.HTTP_403_FORBIDDEN,
+                    )
+                )
+            throttle = HubSubmitThrottle()
+            if not throttle.allow_request(request, self):
+                raise Throttled(wait=throttle.wait())
+        elif uses_org_api_key(request) and not _is_person_bound_org_api_key(request):
             return _package_error_response(
                 PackageValidationError(
                     PackageErrorCode.PUBLISHER_FORBIDDEN,
@@ -988,6 +1031,7 @@ class EnvHubSubmissionView(APIView):
                     status_code=status.HTTP_403_FORBIDDEN,
                 )
             )
+
         serializer = EnvHubSubmissionUploadSerializer(data=request.data)
         if not serializer.is_valid():
             return Response(
@@ -1000,18 +1044,6 @@ class EnvHubSubmissionView(APIView):
 
         validated_data = serializer.validated_data
         visibility = EnvHubVisibility(validated_data["visibility"])
-        if visibility is EnvHubVisibility.PUBLIC:
-            if not getattr(settings, "ENV_HUB_PUBLIC_PUBLISH", False):
-                raise NotFound(detail=_NOT_FOUND_DETAIL)
-            if uses_org_api_key(request):
-                return _package_error_response(
-                    PackageValidationError(
-                        PackageErrorCode.PUBLISHER_FORBIDDEN,
-                        "Organization API keys may only submit private packages.",
-                        status_code=status.HTTP_403_FORBIDDEN,
-                    )
-                )
-
         uploaded_file = validated_data["file"]
         max_bytes = int(settings.HARNESS_BUNDLE_UPLOAD_MAX_BYTES)
         if int(getattr(uploaded_file, "size", 0) or 0) > max_bytes:
@@ -1024,7 +1056,18 @@ class EnvHubSubmissionView(APIView):
                 )
             )
 
-        organization, workspace = request_scope(request)
+        if is_hub_token(request):
+            hub_token_publisher_id = request.auth.publisher_id
+            organization = None
+            workspace = None
+            bound_org_id = None
+        else:
+            hub_token_publisher_id = None
+            organization, workspace = request_scope(request)
+            if visibility is EnvHubVisibility.PUBLIC:
+                workspace = None
+            bound_org_id = scoped_org_id(request)
+
         archive_bytes = uploaded_file.read(max_bytes + 1)
         try:
             version, validated = submit_package(
@@ -1032,7 +1075,8 @@ class EnvHubSubmissionView(APIView):
                 user=request.user,
                 organization=organization,
                 workspace=workspace,
-                bound_org_id=scoped_org_id(request),
+                bound_org_id=bound_org_id,
+                hub_token_publisher_id=hub_token_publisher_id,
                 visibility=visibility,
                 expected_ref=validated_data.get("ref") or None,
                 expected_package_digest=validated_data.get("package_digest") or None,
@@ -1162,7 +1206,13 @@ class EnvHubPrivateAPIView(APIView):
 class EnvHubSubmissionDetailView(EnvHubPrivateAPIView):
     """GET /simulate/api/hub/submissions/{id}/ — publisher-only live submission status."""
 
+    authentication_classes = [HubTokenAuthentication, APIKeyAuthentication]
     http_method_names = ["get", "head", "options"]
+
+    def handle_exception(self, exc: Exception) -> Response:
+        if isinstance(exc, HubError):
+            return _hub_error_response(exc)
+        return super().handle_exception(exc)
 
     @swagger_auto_schema(
         responses={
@@ -1172,7 +1222,11 @@ class EnvHubSubmissionDetailView(EnvHubPrivateAPIView):
         },
     )
     def get(self, request: Request, submission_id: uuid.UUID) -> Response:
-        organization, workspace = request_scope(request)
+        if is_hub_token(request):
+            organization = request.auth.publisher.owner_org
+            workspace = None
+        else:
+            organization, workspace = request_scope(request)
         version = submission_for_organization(submission_id, organization, workspace)
         if version is None:
             raise NotFound(detail=_NOT_FOUND_DETAIL)

@@ -26,6 +26,7 @@ from urllib.parse import urlsplit
 from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Q
+from django.utils import timezone
 from jsonschema import Draft202012Validator
 from rest_framework import status
 
@@ -40,6 +41,7 @@ from simulate.models.env_hub import (
     EnvHubEntry,
     EnvHubEntryStatus,
     EnvHubPackaging,
+    EnvHubReviewStatus,
     EnvHubVersion,
     EnvHubVisibility,
 )
@@ -64,6 +66,8 @@ MANIFEST_SCHEMA_PATH = Path(__file__).resolve().with_name("alk-env.schema.json")
 
 MAX_PACKAGE_FILES = 20_000
 MAX_PYTHON_WHEEL_UNPACKED_BYTES = 64 * 1024 * 1024
+PUBLIC_SUBMISSIONS_PER_DAY_LIMIT = 10
+PUBLIC_OPEN_SUBMISSIONS_LIMIT = 3
 
 STRIPPED_PROOF_FILENAMES: frozenset[str] = frozenset(
     {
@@ -135,12 +139,18 @@ _SUITE_RELEASE_SCHEMA = "futureagi.suite-release.v1"
 _RELEASE_JSON_BASENAMES = frozenset(
     {
         "environment.json",
+        "release.json",
         "suite.json",
         "environment-release.json",
         "suite-release.json",
         "manifest.json",
+        "contract.json",
+        "bundle.json",
+        "observations.json",
     }
 )
+_SCENARIO_JSON_BASENAME = "scenario.json"
+_OBSERVATIONS_JSON_BASENAME = "observations.json"
 _MAX_INSPECTED_JSON_BYTES = 5 * 1024 * 1024
 
 _SECRET_FILENAME_GLOBS: tuple[str, ...] = (
@@ -305,6 +315,14 @@ class ReleaseHandlerMode(StrEnum):
     CUSTOMER_SOURCE = "customer_source"
 
 
+class ObservationMode(StrEnum):
+    NATIVE = "native"
+    NATIVE_OBSERVATION = "native_observation"
+
+
+_NATIVE_OBSERVATION_MODES = frozenset(mode.value for mode in ObservationMode)
+
+
 class PackageErrorCode(StrEnum):
     PACKAGE_TOO_LARGE = "package_too_large"
     PACKAGE_UNSAFE_PATH = "package_unsafe_path"
@@ -314,9 +332,12 @@ class PackageErrorCode(StrEnum):
     LICENSE_PRIVATE_ONLY = "license_private_only"
     WITHHELD_GLOB_INVALID = "withheld_glob_invalid"
     PACKAGE_CONTAINS_AGENT = "package_contains_agent"
+    NATIVE_OBSERVATION_NOT_ALLOWED = "native_observation_not_allowed"
     WHEEL_NOT_SUPPORTED = "wheel_not_supported"
     PACKAGE_CONTAINS_SECRET = "package_contains_secret"
     PACKAGE_BLOCKED = "package_blocked"
+    DAILY_SUBMISSION_LIMIT = "daily_submission_limit"
+    TOO_MANY_OPEN_SUBMISSIONS = "too_many_open_submissions"
     VERSION_EXISTS = "version_exists"
     USER_PUBLISHER_NOT_ALLOWED = "user_publisher_not_allowed"
     PUBLISHER_NOT_FOUND = "publisher_not_found"
@@ -1000,6 +1021,7 @@ def _check_no_agent_code(
         is_env_release = schema_version == _ENVIRONMENT_RELEASE_SCHEMA or basename in {
             "environment.json",
             "environment-release.json",
+            "release.json",
         }
         if not is_env_release:
             continue
@@ -1034,6 +1056,150 @@ def _check_no_agent_code(
                         f"Public packages cannot include customer_source handlers ({path}).",
                         check_id=PackageCheckId.S7,
                     )
+
+
+def _is_native_mode_value(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and value.strip().lower() in _NATIVE_OBSERVATION_MODES
+    )
+
+
+def _phase_entry_needs_native_observation(entry: object) -> bool:
+    if _is_native_mode_value(entry):
+        return True
+    if not isinstance(entry, Mapping):
+        return False
+    for key in ("kind", "mode", "type", "execution", "observation_mode"):
+        if _is_native_mode_value(entry.get(key)):
+            return True
+    if entry.get("native_observation") is True:
+        return True
+    phase_kind = str(
+        entry.get("kind") or entry.get("type") or entry.get("phase") or ""
+    ).strip().lower()
+    return phase_kind == "observation" and (
+        entry.get("native") is True
+        or _is_native_mode_value(entry.get("mode"))
+        or _is_native_mode_value(entry.get("execution"))
+    )
+
+
+def _document_needs_native_observation(doc: Mapping[str, Any]) -> bool:
+    for key in (
+        "native_observation",
+        "requires_native_observation",
+        "requires_native_observations",
+    ):
+        if doc.get(key) is True:
+            return True
+
+    if _is_native_mode_value(doc.get("observation_mode")):
+        return True
+
+    native_obs_phases = doc.get("native_observation_phases")
+    if native_obs_phases is True or (
+        isinstance(native_obs_phases, (list, Mapping)) and bool(native_obs_phases)
+    ):
+        return True
+
+    for phase_key in ("observation_phases", "phases"):
+        raw_phases = doc.get(phase_key)
+        if isinstance(raw_phases, list) and any(
+            _phase_entry_needs_native_observation(item) for item in raw_phases
+        ):
+            return True
+        if isinstance(raw_phases, Mapping) and any(
+            _phase_entry_needs_native_observation(item)
+            for item in raw_phases.values()
+        ):
+            return True
+
+    state = doc.get("state")
+    if isinstance(state, Mapping) and (
+        _is_native_mode_value(state.get("kind"))
+        or state.get("native_observation") is True
+    ):
+        return True
+
+    runtime = doc.get("runtime")
+    if isinstance(runtime, Mapping):
+        if _document_needs_native_observation(runtime):
+            return True
+        runtime_observations = runtime.get("observations")
+        if isinstance(runtime_observations, (Mapping, list)) and bool(
+            runtime_observations
+        ):
+            return True
+
+    for nested_key in ("metadata", "observation", "observations", "execution"):
+        nested = doc.get(nested_key)
+        if isinstance(nested, Mapping) and _document_needs_native_observation(nested):
+            return True
+
+    scenarios = doc.get("scenarios")
+    if isinstance(scenarios, list):
+        for scenario in scenarios:
+            if isinstance(scenario, Mapping) and _document_needs_native_observation(
+                scenario
+            ):
+                return True
+
+    return False
+
+
+def _check_no_native_observation_phases(
+    clean_files: Mapping[str, bytes],
+    release_docs: Sequence[tuple[str, dict[str, Any]]],
+) -> None:
+    for path, data in sorted(clean_files.items()):
+        basename = PurePosixPath(path).name
+        if basename == _OBSERVATIONS_JSON_BASENAME:
+            if len(data) > _MAX_INSPECTED_JSON_BYTES:
+                raise PackageValidationError(
+                    PackageErrorCode.NATIVE_OBSERVATION_NOT_ALLOWED,
+                    f"Public packages cannot require native observation phases ({path}).",
+                    check_id=PackageCheckId.S7,
+                    path=path,
+                )
+            try:
+                parsed = json.loads(data.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError, RecursionError):
+                parsed = None
+            if parsed is None or (
+                isinstance(parsed, (Mapping, list)) and bool(parsed)
+            ):
+                raise PackageValidationError(
+                    PackageErrorCode.NATIVE_OBSERVATION_NOT_ALLOWED,
+                    f"Public packages cannot require native observation phases ({path}).",
+                    check_id=PackageCheckId.S7,
+                    path=path,
+                )
+        elif basename == _SCENARIO_JSON_BASENAME:
+            if len(data) > _MAX_INSPECTED_JSON_BYTES:
+                continue
+            try:
+                scenario_doc = json.loads(data.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError, RecursionError):
+                continue
+            if isinstance(scenario_doc, Mapping) and _document_needs_native_observation(
+                scenario_doc
+            ):
+                raise PackageValidationError(
+                    PackageErrorCode.NATIVE_OBSERVATION_NOT_ALLOWED,
+                    f"Public packages cannot require native observation phases ({path}).",
+                    check_id=PackageCheckId.S7,
+                    path=path,
+                )
+
+    for path, doc in release_docs:
+        if _document_needs_native_observation(doc):
+            raise PackageValidationError(
+                PackageErrorCode.NATIVE_OBSERVATION_NOT_ALLOWED,
+                f"Public packages cannot require native observation phases ({path}).",
+                check_id=PackageCheckId.S7,
+                path=path,
+            )
 
 
 def _parse_requirements_lock(raw_bytes: bytes) -> tuple[PinnedRequirement, ...]:
@@ -1678,10 +1844,11 @@ def validate_package(
     # S6: Every withheld glob matches >= 1 file and none matches inside environment/.
     _check_withheld_globs(normalized_manifest["withheld"], clean_files)
 
-    # S7: Public only — no agent code (bundle_v2, source ref, customer_source handler).
+    # S7: Public only — no agent code or native observation phases.
     release_docs = _iter_embedded_release_json(clean_files)
     if visibility is EnvHubVisibility.PUBLIC:
         _check_no_agent_code(packaging_kind, release_docs)
+        _check_no_native_observation_phases(clean_files, release_docs)
 
     # S8: python_wheel — pure-Python wheels, requirements.lock hashes, 64 MiB cap, wheel licences.
     wheel_members: list[tuple[str, bytes]] = []
@@ -1756,7 +1923,7 @@ def validate_package(
                 else PackageCheckStatus.SKIPPED
             ),
             (
-                "Verified package contains no agent code."
+                "Verified package contains no agent code or native observation phases."
                 if visibility is EnvHubVisibility.PUBLIC
                 else "Skipped for private submission."
             ),
@@ -1865,8 +2032,13 @@ def _authorize_publisher(
     organization: Organization | None,
     workspace: Workspace | None,
     bound_org_id: uuid.UUID | None,
-) -> Publisher:
-    publisher = Publisher.objects.filter(handle=handle).first()
+    hub_token_publisher_id: uuid.UUID | None = None,
+) -> tuple[Publisher, Organization]:
+    publisher = (
+        Publisher.objects.select_related("owner_org")
+        .filter(handle=handle)
+        .first()
+    )
     if publisher is None:
         raise PackageValidationError(
             PackageErrorCode.PUBLISHER_NOT_FOUND,
@@ -1885,25 +2057,86 @@ def _authorize_publisher(
             f"Publisher '@{handle}' is suspended or inactive.",
             status_code=status.HTTP_403_FORBIDDEN,
         )
-    if organization is None or publisher.owner_org_id != organization.id:
-        raise PackageValidationError(
-            PackageErrorCode.PUBLISHER_FORBIDDEN,
-            f"You are not authorized to publish under '@{handle}'.",
-            status_code=status.HTTP_403_FORBIDDEN,
-        )
-    if workspace is not None and workspace.organization_id != organization.id:
-        raise PackageValidationError(
-            PackageErrorCode.PUBLISHER_FORBIDDEN,
-            "Workspace does not belong to the active organization.",
-            status_code=status.HTTP_403_FORBIDDEN,
-        )
+    if hub_token_publisher_id is not None:
+        if publisher.pk != hub_token_publisher_id:
+            raise PackageValidationError(
+                PackageErrorCode.PUBLISHER_FORBIDDEN,
+                f"This Hub token is not authorized to publish under '@{handle}'.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+        resolved_organization = publisher.owner_org
+        if resolved_organization is None:
+            raise PackageValidationError(
+                PackageErrorCode.PUBLISHER_INACTIVE,
+                f"Publisher '@{handle}' has no active owning organization.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+    else:
+        if organization is None or publisher.owner_org_id != organization.id:
+            raise PackageValidationError(
+                PackageErrorCode.PUBLISHER_FORBIDDEN,
+                f"You are not authorized to publish under '@{handle}'.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+        if workspace is not None and workspace.organization_id != organization.id:
+            raise PackageValidationError(
+                PackageErrorCode.PUBLISHER_FORBIDDEN,
+                "Workspace does not belong to the active organization.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+        resolved_organization = organization
+
     if not can_act_for_publisher(user, publisher, bound_org_id=bound_org_id):
         raise PackageValidationError(
             PackageErrorCode.PUBLISHER_FORBIDDEN,
             f"You are not authorized to act for publisher '@{handle}'.",
             status_code=status.HTTP_403_FORBIDDEN,
         )
-    return publisher
+    return publisher, resolved_organization
+
+
+def _check_public_abuse_limits(publisher: Publisher) -> None:
+    day_start = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    daily_count = EnvHubVersion.all_objects.filter(
+        entry__publisher=publisher,
+        entry__visibility=EnvHubVisibility.PUBLIC.value,
+        created_at__gte=day_start,
+    ).count()
+    if daily_count >= PUBLIC_SUBMISSIONS_PER_DAY_LIMIT:
+        raise PackageValidationError(
+            PackageErrorCode.DAILY_SUBMISSION_LIMIT,
+            f"Publisher '@{publisher.handle}' has reached the daily limit of "
+            f"{PUBLIC_SUBMISSIONS_PER_DAY_LIMIT} public submissions.",
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        )
+
+    open_query = Q(
+        certification_status__in=(
+            EnvHubCertification.PENDING.value,
+            EnvHubCertification.CERTIFYING.value,
+        )
+    ) | Q(
+        certification_status=EnvHubCertification.CERTIFIED.value,
+        review_status=EnvHubReviewStatus.PENDING.value,
+        published_at__isnull=True,
+    )
+    open_count = (
+        EnvHubVersion.no_workspace_objects.filter(
+            entry__publisher=publisher,
+            entry__visibility=EnvHubVisibility.PUBLIC.value,
+            deleted=False,
+            entry__deleted=False,
+        )
+        .filter(open_query)
+        .count()
+    )
+    if open_count >= PUBLIC_OPEN_SUBMISSIONS_LIMIT:
+        raise PackageValidationError(
+            PackageErrorCode.TOO_MANY_OPEN_SUBMISSIONS,
+            f"Publisher '@{publisher.handle}' already has {PUBLIC_OPEN_SUBMISSIONS_LIMIT} "
+            "open public submissions; wait for one to finish before pushing another.",
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        )
 
 
 def _resolve_base_version(
@@ -2066,9 +2299,18 @@ def _acquire_or_create_entry(
             status_code=status.HTTP_410_GONE,
         )
     if entry.visibility != validated.visibility.value:
+        conflict_message = (
+            f"Entry '@{publisher.handle}/{entry.name}' already exists privately; "
+            "a public push needs a different name."
+            if validated.visibility is EnvHubVisibility.PUBLIC
+            else (
+                f"Entry '@{publisher.handle}/{entry.name}' already exists with "
+                f"{entry.visibility} visibility; choose a different name."
+            )
+        )
         raise PackageValidationError(
             PackageErrorCode.ENTRY_VISIBILITY_CONFLICT,
-            f"Entry '@{publisher.handle}/{entry.name}' already exists with {entry.visibility} visibility; choose a different name.",
+            conflict_message,
             status_code=status.HTTP_409_CONFLICT,
         )
     if (
@@ -2090,6 +2332,7 @@ def submit_package(
     organization: Organization | None,
     workspace: Workspace | None,
     bound_org_id: uuid.UUID | None = None,
+    hub_token_publisher_id: uuid.UUID | None = None,
     visibility: EnvHubVisibility = EnvHubVisibility.PRIVATE,
     expected_ref: str | None = None,
     expected_package_digest: str | None = None,
@@ -2103,21 +2346,29 @@ def submit_package(
         expected_package_digest=expected_package_digest,
         expected_archive_sha256=expected_archive_sha256,
     )
-    publisher = _authorize_publisher(
+    publisher, resolved_organization = _authorize_publisher(
         handle=validated.handle,
         user=user,
         organization=organization,
         workspace=workspace,
         bound_org_id=bound_org_id,
+        hub_token_publisher_id=hub_token_publisher_id,
     )
-    assert organization is not None
+    effective_workspace = (
+        None
+        if (
+            visibility is EnvHubVisibility.PUBLIC
+            or hub_token_publisher_id is not None
+        )
+        else workspace
+    )
     parent_version = _resolve_base_version(
         validated.manifest,
-        organization=organization,
-        workspace=workspace,
+        organization=resolved_organization,
+        workspace=effective_workspace,
     )
 
-    object_key = package_object_key(organization.id, validated.package_digest)
+    object_key = package_object_key(resolved_organization.id, validated.package_digest)
     splits = validated.manifest["splits"]
     task_count = sum(int(count) for count in splits.values())
     certification_report = {
@@ -2125,13 +2376,28 @@ def submit_package(
         "stripped_files": list(validated.stripped_files),
         "warnings": list(validated.warnings),
     }
+    requires_human_review = (
+        visibility is EnvHubVisibility.PUBLIC
+        and publisher.tier not in (Publisher.Tier.OFFICIAL, Publisher.Tier.VERIFIED)
+    )
+    initial_review_status = (
+        EnvHubReviewStatus.PENDING.value
+        if requires_human_review
+        else EnvHubReviewStatus.NONE.value
+    )
 
     with transaction.atomic():
+        if visibility is EnvHubVisibility.PUBLIC:
+            Publisher.objects.select_for_update(of=("self",)).filter(
+                pk=publisher.pk
+            ).first()
+            _check_public_abuse_limits(publisher)
+
         entry = _acquire_or_create_entry(
             publisher=publisher,
             validated=validated,
-            organization=organization,
-            workspace=workspace,
+            organization=resolved_organization,
+            workspace=effective_workspace,
         )
         if EnvHubVersion.all_objects.filter(
             entry=entry, version=validated.version
@@ -2166,6 +2432,7 @@ def submit_package(
                     split_counts=dict(splits),
                     certification_status=EnvHubCertification.PENDING.value,
                     certification_report=certification_report,
+                    review_status=initial_review_status,
                     answer_exposure=EnvHubAnswerExposure(
                         validated.manifest["answer_exposure"]
                     ).value,
@@ -2202,8 +2469,11 @@ __all__ = [
     "MANIFEST_SCHEMA_PATH",
     "MAX_PACKAGE_FILES",
     "MAX_PYTHON_WHEEL_UNPACKED_BYTES",
+    "PUBLIC_OPEN_SUBMISSIONS_LIMIT",
+    "PUBLIC_SUBMISSIONS_PER_DAY_LIMIT",
     "REQUIREMENTS_LOCK_FILENAME",
     "STRIPPED_PROOF_FILENAMES",
+    "ObservationMode",
     "PackageCheckId",
     "PackageCheckStatus",
     "PackageErrorCode",
