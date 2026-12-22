@@ -135,13 +135,23 @@ def _stored(
             chosen = _next(locked, before, shown, read=read)
             if chosen is not None and chosen != before:
                 raw_payload = locked.payload
-                base_payload = (
-                    dict(raw_payload) if isinstance(raw_payload, Mapping) else {}
-                )
+                if raw_payload is not None and not isinstance(raw_payload, Mapping):
+                    raise HostedHarnessError(
+                        "invalid_environment_metadata",
+                        "Environment payload must be a mapping before updating "
+                        "held-back metadata.",
+                        status_code=503,
+                    )
+                base_payload = dict(raw_payload) if raw_payload is not None else {}
                 raw_metadata = base_payload.get("metadata")
-                metadata = (
-                    dict(raw_metadata) if isinstance(raw_metadata, Mapping) else {}
-                )
+                if raw_metadata is not None and not isinstance(raw_metadata, Mapping):
+                    raise HostedHarnessError(
+                        "invalid_environment_metadata",
+                        "Environment payload metadata must be a mapping before "
+                        "updating held-back metadata.",
+                        status_code=503,
+                    )
+                metadata = dict(raw_metadata) if raw_metadata is not None else {}
                 metadata[HELD_BACK_METADATA_KEY] = {
                     "suite_version_id": str(chosen.suite_version_id),
                     "scenario_keys": list(chosen.scenario_keys),
