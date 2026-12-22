@@ -8,6 +8,7 @@ from django.test import override_settings
 from rest_framework import status
 from rest_framework.test import APIClient
 
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.tests.legacy_org_helpers import (
     key_headers,
@@ -16,6 +17,8 @@ from accounts.tests.legacy_org_helpers import (
 )
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tracer.models.external_eval_config import (
     ExternalEvalConfig,
     PlatformChoices,
@@ -23,6 +26,29 @@ from tracer.models.external_eval_config import (
 )
 
 CONFIGURE_URL = "/sdk/api/v1/configure-evaluations/"
+
+
+def _add_membership(user, org, workspace) -> OrganizationMembership:
+    org_membership, _ = OrganizationMembership.no_workspace_objects.get_or_create(
+        user=user,
+        organization=org,
+        defaults={
+            "role": OrganizationRoles.MEMBER,
+            "level": Level.MEMBER,
+            "is_active": True,
+        },
+    )
+    WorkspaceMembership.objects.get_or_create(
+        user=user,
+        workspace=workspace,
+        defaults={
+            "role": OrganizationRoles.WORKSPACE_MEMBER,
+            "level": Level.WORKSPACE_MEMBER,
+            "organization_membership": org_membership,
+            "is_active": True,
+        },
+    )
+    return org_membership
 
 
 def _builtin_template(name: str = "builtin_langfuse_eval") -> EvalTemplate:
@@ -70,22 +96,16 @@ def test_configure_langfuse_builtin_evaluator_saves_in_selected_workspace(
     user, use_non_default_workspace
 ):
     org, default_ws = org_with_workspace("Langfuse Builtin Org")
-    WorkspaceMembership.objects.get_or_create(
-        user=user,
-        workspace=default_ws,
-        defaults={"role": "admin"},
-    )
+    _add_membership(user, org, default_ws)
     if use_non_default_workspace:
         target_ws = Workspace.objects.create(
             name="Secondary Workspace",
             organization=org,
             is_default=False,
+            is_active=True,
+            created_by=user,
         )
-        WorkspaceMembership.objects.create(
-            user=user,
-            workspace=target_ws,
-            role="member",
-        )
+        _add_membership(user, org, target_ws)
     else:
         target_ws = default_ws
 
@@ -123,11 +143,7 @@ def test_configure_langfuse_unknown_evaluator_returns_400_without_creating_confi
     user,
 ):
     org, default_ws = org_with_workspace("Langfuse Unknown Org")
-    WorkspaceMembership.objects.get_or_create(
-        user=user,
-        workspace=default_ws,
-        defaults={"role": "member"},
-    )
+    _add_membership(user, org, default_ws)
     api_key = user_key(user, org, default_ws)
     client = APIClient()
 
