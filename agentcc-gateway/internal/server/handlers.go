@@ -1873,12 +1873,24 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 			(errors.As(primaryErr, &primaryAPIErr) && primaryAPIErr.Status == http.StatusNotFound && requestFallbackErr(rc, orgCfg, primaryErr))
 		if rc.Request != nil && allowOrgFallback {
 			orgID := rc.Metadata["org_id"]
+			if orgErr != nil {
+				// The request was routed to the org's own provider, which could
+				// not be built, so it is billed on the org's own key: its
+				// fallback plan is held to that mode (MIXED-HOP-GUARD-1), as
+				// every other hop is. A model no provider serves has no mode.
+				setChainMode(rc, models.CredentialBYOK)
+			}
 			refusedProviders := make(map[string]bool)
 			for _, fbModel := range h.effectiveFallbackPlan(rc, provisionalFallbackRoute(rc, model)) {
 				for ctx.Err() == nil {
 					before := saveHopRouting(rc)
 					fbP, fbProviderID, upstreamModel, routed, ok := h.resolveFallbackProviderWithExclusion(ctx, orgID, orgCfg, rc, fbModel, refusedProviders)
 					if !ok || refusedProviders[fbProviderID] {
+						before.restore(rc)
+						break
+					}
+					if reason := h.mixedBillingRefusal(rc, credentialType(rc)); reason != "" {
+						h.recordCrossModeSkip(rc, fallbackKind(rc), reason, fbProviderID, upstreamModel)
 						before.restore(rc)
 						break
 					}
