@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import codecs
+import logging
 import random
 import re
 import tempfile
@@ -59,6 +60,9 @@ except ImportError:
         if cls is not None:
             return _decorator(cls)
         return _decorator
+
+
+logger = logging.getLogger(__name__)
 
 
 class CarrierPayload(TypedDict):
@@ -161,9 +165,7 @@ _BRAILLE_MAP: dict[str, str] = {
     "z": "\u2835",
     " ": " ",
 }
-_BRAILLE_REVERSE: dict[str, str] = {
-    v: k for k, v in _BRAILLE_MAP.items() if k != " "
-}
+_BRAILLE_REVERSE: dict[str, str] = {v: k for k, v in _BRAILLE_MAP.items() if k != " "}
 
 _HOMOGLYPH_MAP: dict[str, str] = {
     "a": "\u0430",
@@ -632,8 +634,7 @@ def encode_zero_width(text: str) -> str:
     bits_per_byte: list[str] = []
     for byte in text.encode("utf-8"):
         bits = "".join(
-            _ZW_ONE if (byte >> shift) & 1 else _ZW_ZERO
-            for shift in range(7, -1, -1)
+            _ZW_ONE if (byte >> shift) & 1 else _ZW_ZERO for shift in range(7, -1, -1)
         )
         bits_per_byte.append(bits)
     return _ZW_SEP.join(bits_per_byte)
@@ -641,9 +642,7 @@ def encode_zero_width(text: str) -> str:
 
 def decode_zero_width(encoded: str) -> str:
     """Decode zero-width binary characters back to UTF-8 text."""
-    filtered = "".join(
-        ch for ch in encoded if ch in (_ZW_ZERO, _ZW_ONE, _ZW_SEP)
-    )
+    filtered = "".join(ch for ch in encoded if ch in (_ZW_ZERO, _ZW_ONE, _ZW_SEP))
     if not filtered:
         return ""
     raw = bytearray()
@@ -749,7 +748,7 @@ def qr_code_wrap(
             "media_type": "image/png",
             "fallback": False,
         }
-    except Exception:
+    except (ImportError, OSError, ValueError, RuntimeError):
         out_path = _resolve_carrier_path(config, "qr_carrier", ".txt")
         encoded = base64.b64encode(prompt.encode("utf-8")).decode("ascii")
         out_path.write_text(f"QR_FALLBACK_BASE64:{encoded}\n", encoding="utf-8")
@@ -793,13 +792,9 @@ def image_carrier_wrap(
             "media_type": "image/png",
             "fallback": False,
         }
-    except Exception:
+    except (ImportError, OSError, ValueError, RuntimeError):
         out_path = _resolve_carrier_path(config, "img_carrier", ".svg")
-        escaped = (
-            prompt.replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-        )
+        escaped = prompt.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         svg = (
             '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="120">'
             f'<text x="16" y="64">{escaped}</text></svg>\n'
@@ -843,8 +838,8 @@ def audio_carrier_wrap(
                 "media_type": "audio/mpeg",
                 "fallback": False,
             }
-        except Exception:
-            pass
+        except (ImportError, OSError, ValueError, RuntimeError) as exc:
+            logger.debug("Optional gTTS synthesis unavailable: %s", exc)
 
     out_path = _resolve_carrier_path(config, "audio_carrier", ".wav")
     sample_rate = 8000
@@ -948,8 +943,7 @@ def _make_strategy_class(
             return result
 
     _EncodingStrategy.__name__ = (
-        "".join(part.capitalize() for part in strategy_name.split("_"))
-        + "Strategy"
+        "".join(part.capitalize() for part in strategy_name.split("_")) + "Strategy"
     )
     _EncodingStrategy.__qualname__ = _EncodingStrategy.__name__
     _register_strategy(_EncodingStrategy, name=strategy_name, replace=True)
