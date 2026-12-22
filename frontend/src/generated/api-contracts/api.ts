@@ -281,6 +281,8 @@ import type {
   AgentccOrgConfigsList200,
   AgentccOrgConfigsListParams,
   AgentccProviderCredentialApi,
+  AgentccProviderCredentialCreateApi,
+  AgentccProviderCredentialUpdateApi,
   AgentccProviderCredentialsList200,
   AgentccProviderCredentialsListParams,
   AgentccRequestLogApi,
@@ -28589,7 +28591,7 @@ export const agentccProviderCredentialsList = async (
 };
 
 export type agentccProviderCredentialsCreateResponse201 = {
-  data: AgentccProviderCredentialApi;
+  data: AgentccProviderCredentialCreateApi;
   status: 201;
 };
 
@@ -28616,7 +28618,7 @@ export const getAgentccProviderCredentialsCreateUrl = () => {
 };
 
 export const agentccProviderCredentialsCreate = async (
-  agentccProviderCredentialApi: NonReadonly<AgentccProviderCredentialApi>,
+  agentccProviderCredentialCreateApi: AgentccProviderCredentialCreateApi,
   options?: RequestInit,
 ): Promise<agentccProviderCredentialsCreateResponse> => {
   return apiMutator<agentccProviderCredentialsCreateResponse>(
@@ -28625,7 +28627,7 @@ export const agentccProviderCredentialsCreate = async (
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(agentccProviderCredentialApi),
+      body: JSON.stringify(agentccProviderCredentialCreateApi),
     },
   );
 };
@@ -28719,7 +28721,7 @@ export const agentccProviderCredentialsRead = async (
 };
 
 export type agentccProviderCredentialsUpdateResponse200 = {
-  data: AgentccProviderCredentialApi;
+  data: AgentccProviderCredentialUpdateApi;
   status: 200;
 };
 
@@ -28747,7 +28749,7 @@ export const getAgentccProviderCredentialsUpdateUrl = (id: string) => {
 
 export const agentccProviderCredentialsUpdate = async (
   id: string,
-  agentccProviderCredentialApi: NonReadonly<AgentccProviderCredentialApi>,
+  agentccProviderCredentialUpdateApi: AgentccProviderCredentialUpdateApi,
   options?: RequestInit,
 ): Promise<agentccProviderCredentialsUpdateResponse> => {
   return apiMutator<agentccProviderCredentialsUpdateResponse>(
@@ -28756,13 +28758,13 @@ export const agentccProviderCredentialsUpdate = async (
       ...options,
       method: "PUT",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(agentccProviderCredentialApi),
+      body: JSON.stringify(agentccProviderCredentialUpdateApi),
     },
   );
 };
 
 export type agentccProviderCredentialsPartialUpdateResponse200 = {
-  data: AgentccProviderCredentialApi;
+  data: AgentccProviderCredentialUpdateApi;
   status: 200;
 };
 
@@ -28790,7 +28792,7 @@ export const getAgentccProviderCredentialsPartialUpdateUrl = (id: string) => {
 
 export const agentccProviderCredentialsPartialUpdate = async (
   id: string,
-  agentccProviderCredentialApi: NonReadonly<AgentccProviderCredentialApi>,
+  agentccProviderCredentialUpdateApi: AgentccProviderCredentialUpdateApi,
   options?: RequestInit,
 ): Promise<agentccProviderCredentialsPartialUpdateResponse> => {
   return apiMutator<agentccProviderCredentialsPartialUpdateResponse>(
@@ -28799,7 +28801,7 @@ export const agentccProviderCredentialsPartialUpdate = async (
       ...options,
       method: "PATCH",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(agentccProviderCredentialApi),
+      body: JSON.stringify(agentccProviderCredentialUpdateApi),
     },
   );
 };
