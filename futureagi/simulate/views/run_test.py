@@ -703,6 +703,14 @@ def _bounded_run_test_list_read(view_method):
     return wrapped
 
 
+def _skipped_dataset_row_count(execution_metadata) -> int:
+    """How many saved dataset rows a run skipped when it started, else 0."""
+    count = (execution_metadata or {}).get("skipped_dataset_row_count")
+    if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+        return 0
+    return count
+
+
 def _empty_call_log_summary(reason: str) -> dict:
     return {
         "total_entries": 0,
@@ -1518,6 +1526,9 @@ class RunTestExecutionView(APIView):
                         "status": result["status"],
                         "total_scenarios": result["total_scenarios"],
                         "total_calls": result.get("total_calls", 0),
+                        "skipped_dataset_row_count": result.get(
+                            "skipped_dataset_row_count", 0
+                        ),
                         "scenario_ids": [
                             str(scenario_id) for scenario_id in final_scenario_ids
                         ],
@@ -1564,6 +1575,28 @@ class RunTestExecutionView(APIView):
 
         test_execution = None
         try:
+            from simulate.services.test_executor import (
+                SAVED_ROWS_NONE_LEFT,
+                TestExecutor,
+            )
+
+            selected_row_ids, skipped_row_count = TestExecutor(
+                initialize_voice_service=False
+            )._saved_row_selection(run_test)
+            if skipped_row_count:
+                logger.warning(
+                    "saved_dataset_rows_skipped",
+                    run_test_id=str(run_test.id),
+                    skipped_row_count=skipped_row_count,
+                    remaining_row_count=len(selected_row_ids),
+                )
+                if not selected_row_ids:
+                    return {
+                        "success": False,
+                        "error": SAVED_ROWS_NONE_LEFT,
+                        "run_test_id": str(run_test.id),
+                    }
+
             # Get simulator agent if provided
             simulator_agent = None
             if simulator_id:
@@ -1583,6 +1616,8 @@ class RunTestExecutionView(APIView):
                 {GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test)},
                 NATIVE_TEMPORAL_RESULT_SINK,
             )
+            if selected_row_ids:
+                exec_metadata["skipped_dataset_row_count"] = skipped_row_count
             if track_run_budget and (
                 max_credits is not None or is_cloud_billing_active()
             ):
@@ -1628,6 +1663,7 @@ class RunTestExecutionView(APIView):
                 "status": "started",
                 "total_scenarios": len(scenario_ids),
                 "total_calls": 0,  # Will be set by workflow after setup
+                "skipped_dataset_row_count": skipped_row_count,
             }
 
         except Exception as e:
@@ -2896,6 +2932,9 @@ class RunTestKPIsView(APIView):
                     else None
                 ),
                 "total_duration": total_duration,
+                "skipped_dataset_row_count": _skipped_dataset_row_count(
+                    test_executor.execution_metadata
+                ),
             }
 
             # Add evaluation averages to response
