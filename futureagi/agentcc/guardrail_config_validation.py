@@ -179,6 +179,35 @@ def bounded_go_pattern_error(pattern):
     return None
 
 
+# Literal text, escapes and character classes, blanked before looking for syntax.
+_NOT_SYNTAX = re.compile(r"\\Q.*?(?:\\E|$)|\\.|\[\^?\]?(?:\\.|[^\]\\])*\]", re.DOTALL)
+_PYTHON_ONLY_ESCAPE = re.compile(r"(?<!\\)(?:\\\\)*\\[ZuUN]")
+# Possessive quantifiers; atomic, conditional and comment groups; other flags.
+_PYTHON_ONLY_SYNTAX = re.compile(
+    r"(?:[*+?]|\{\d+(?:,\d*)?\})\+|\(\?(?!P?<|[imsU]*(?:-[imsU]+)?[:)])"
+)
+_REPETITION = re.compile(r"\{(\d+)(?:,(\d*))?\}")
+_GO_MAX_REPETITION = 1000
+
+
+def redaction_pattern_error(pattern):
+    """Why the gateway cannot run a redaction pattern, or None.
+
+    Adds to ``bounded_go_pattern_error`` the syntax Python's ``re`` compiles and
+    Go refuses, since the SIEM redactor runs these patterns in Python. Still not
+    an RE2 parser: the gateway redacts everything for a pattern missed here.
+    """
+    if reason := bounded_go_pattern_error(pattern):
+        return reason
+    syntax = _NOT_SYNTAX.sub("x", pattern)
+    if _PYTHON_ONLY_ESCAPE.search(pattern) or _PYTHON_ONLY_SYNTAX.search(syntax):
+        return "pattern uses syntax unsupported by Go"
+    for bounds in _REPETITION.findall(syntax):
+        if any(bound and int(bound[:5]) > _GO_MAX_REPETITION for bound in bounds):
+            return f"pattern repeats more than {_GO_MAX_REPETITION} times"
+    return None
+
+
 def _length_error(config):
     fields = ("min_message_length", "max_message_length", "max_total_length")
     for field in fields:

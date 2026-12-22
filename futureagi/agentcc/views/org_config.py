@@ -46,6 +46,7 @@ from agentcc.serializers.org_config import (
     mcp_server_id_error,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
+    privacy_patterns_error,
     validate_guardrail_credentials,
     validate_inline_key_policies,
 )
@@ -670,6 +671,9 @@ class AgentccOrgConfigViewSet(
             # Nor with a remediation the gateway does not support, which would
             # detect matches without redacting them.
             reason = reason or guardrails_remediation_error(instance.guardrails or {})
+            # Nor with a redaction pattern the gateway cannot run, which would
+            # redact all logged content.
+            reason = reason or privacy_patterns_error(instance.privacy)
             if reason:
                 return self._gm.bad_request(reason)
             # The key-policy rules a save applies: an older version can hold an
