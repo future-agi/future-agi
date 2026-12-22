@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -43,9 +44,9 @@ func (h *Handlers) storedModelACL(ctx context.Context, rc *models.RequestContext
 	if rc.Model != "" || !h.keyModelRestricted(rc) {
 		return nil
 	}
-	model, ok := lookupStoredModel(ctx, ap, lookupPath)
-	if !ok {
-		return errStoredModelUnchecked()
+	model, refusal := lookupStoredModel(ctx, ap, lookupPath)
+	if refusal != nil {
+		return refusal
 	}
 	// OpenAI stores the model without the provider prefix, while key or RBAC
 	// model lists may name it with one ("openai/gpt-4o-mini"). Try both forms
@@ -78,23 +79,28 @@ func (h *Handlers) storedModelACL(ctx context.Context, rc *models.RequestContext
 }
 
 // lookupStoredModel reads the "model" of the object at path (an assistant or
-// a run) from the provider. ok is false when path is "", the provider does
-// not answer 200, or the answer names no model.
-func lookupStoredModel(ctx context.Context, ap providers.AssistantsProvider, path string) (string, bool) {
+// a run) from the provider. It refuses when path is "", the provider does not
+// answer 200, or the answer names no model; a provider without the API gets
+// the refusal that says so.
+func lookupStoredModel(ctx context.Context, ap providers.AssistantsProvider, path string) (string, *models.APIError) {
 	if path == "" {
-		return "", false
+		return "", errStoredModelUnchecked()
 	}
 	body, status, _, err := ap.ProxyAssistantsRequest(ctx, http.MethodGet, path, nil, nil)
+	var apiErr *models.APIError
+	if errors.As(err, &apiErr) && apiErr.Code == "route_not_supported_upstream" {
+		return "", apiErr
+	}
 	if err != nil || status != http.StatusOK {
-		return "", false
+		return "", errStoredModelUnchecked()
 	}
 	var obj struct {
 		Model string `json:"model"`
 	}
 	if json.Unmarshal(body, &obj) != nil || obj.Model == "" {
-		return "", false
+		return "", errStoredModelUnchecked()
 	}
-	return obj.Model, true
+	return obj.Model, nil
 }
 
 // assistantLookupPath is the path an assistant's stored model is read from,
