@@ -21660,9 +21660,7 @@ export const getAgentccGuardrailFeedbackListUrl = (
 };
 
 /**
- * An Owner or Admin answers about, and reads, the feedback of every request
-log the Logs view shows them (``reads_organization_request_logs``).
- * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackList = async (
   params?: AgentccGuardrailFeedbackListParams,
@@ -21705,9 +21703,7 @@ export const getAgentccGuardrailFeedbackCreateUrl = () => {
 };
 
 /**
- * An Owner or Admin answers about, and reads, the feedback of every request
-log the Logs view shows them (``reads_organization_request_logs``).
- * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackCreate = async (
   agentccGuardrailFeedbackApi: NonReadonly<AgentccGuardrailFeedbackApi>,
@@ -21813,9 +21809,7 @@ export const getAgentccGuardrailFeedbackReadUrl = (id: string) => {
 };
 
 /**
- * An Owner or Admin answers about, and reads, the feedback of every request
-log the Logs view shows them (``reads_organization_request_logs``).
- * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackRead = async (
   id: string,
@@ -21858,9 +21852,7 @@ export const getAgentccGuardrailFeedbackUpdateUrl = (id: string) => {
 };
 
 /**
- * An Owner or Admin answers about, and reads, the feedback of every request
-log the Logs view shows them (``reads_organization_request_logs``).
- * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackUpdate = async (
   id: string,
@@ -21906,9 +21898,7 @@ export const getAgentccGuardrailFeedbackPartialUpdateUrl = (id: string) => {
 };
 
 /**
- * An Owner or Admin answers about, and reads, the feedback of every request
-log the Logs view shows them (``reads_organization_request_logs``).
- * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackPartialUpdate = async (
   id: string,
@@ -21954,9 +21944,7 @@ export const getAgentccGuardrailFeedbackDeleteUrl = (id: string) => {
 };
 
 /**
- * An Owner or Admin answers about, and reads, the feedback of every request
-log the Logs view shows them (``reads_organization_request_logs``).
- * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackDelete = async (
   id: string,

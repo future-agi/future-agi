@@ -1955,14 +1955,10 @@ class InlinePromptConfigOutputSerializer(serializers.Serializer):
     prompt_index = serializers.IntegerField()
     model = serializers.CharField()
     model_display_name = serializers.CharField(allow_null=True)
-    # Stored provider settings and messages hold numbers, lists and nested
-    # objects. A bare DictField() documents them as a flat string map.
-    model_params = serializers.DictField(child=JsonValueField(allow_null=True))
-    configuration = serializers.DictField(child=JsonValueField(allow_null=True))
+    model_params = serializers.DictField()
+    configuration = serializers.DictField()
     output_format = serializers.CharField()
-    messages = serializers.ListField(
-        child=serializers.DictField(child=JsonValueField(allow_null=True))
-    )
+    messages = serializers.ListField(child=serializers.DictField())
 
 
 class ExperimentDetailV2Serializer(serializers.ModelSerializer):
