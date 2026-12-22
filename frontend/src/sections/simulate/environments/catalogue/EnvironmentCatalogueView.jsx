@@ -35,6 +35,7 @@ import CatalogueEntryDrawer from "./CatalogueEntryDrawer";
 import {
   CATALOGUE_FILTER_SPECS,
   CATALOGUE_SORT_OPTIONS,
+  CATALOGUE_SOURCE_KIND,
   DEFAULT_SORT,
   buildActiveFilterChips,
   clearCatalogueFilters,
@@ -87,7 +88,9 @@ export default function EnvironmentCatalogueView({
   const [drawerState, setDrawerState] = useState(null);
   const [addOpen, setAddOpen] = useState(false);
   const [highlightedKey, setHighlightedKey] = useState(null);
+  const [highlightedHubRef, setHighlightedHubRef] = useState(null);
   const [addedBanner, setAddedBanner] = useState(null);
+  const [forkedBanner, setForkedBanner] = useState(null);
   const cardRefs = useRef(new Map());
   const scrolledHighlightRef = useRef(null);
 
@@ -96,6 +99,7 @@ export default function EnvironmentCatalogueView({
     [data],
   );
   const facets = useMemo(() => data?.facets || {}, [data]);
+  const privateRegistryEnabled = Boolean(data?.features?.private_registry);
   const total = typeof data?.total === "number" ? data.total : results.length;
   const filteredTotal =
     typeof data?.filtered_total === "number"
@@ -111,7 +115,9 @@ export default function EnvironmentCatalogueView({
   const updateParams = useCallback(
     (patch) => {
       setHighlightedKey(null);
+      setHighlightedHubRef(null);
       setAddedBanner(null);
+      setForkedBanner(null);
       setSearchParams((current) => writeCatalogueParams(current, patch), {
         replace: true,
       });
@@ -150,7 +156,9 @@ export default function EnvironmentCatalogueView({
   const handleClearFilters = useCallback(() => {
     setSearchInput("");
     setHighlightedKey(null);
+    setHighlightedHubRef(null);
     setAddedBanner(null);
+    setForkedBanner(null);
     setSearchParams((current) => clearCatalogueFilters(current), {
       replace: true,
     });
@@ -200,10 +208,39 @@ export default function EnvironmentCatalogueView({
         { replace: true },
       );
       setHighlightedKey(entry.entry_key);
+      setHighlightedHubRef(null);
       setAddedBanner({ entry, created });
+      setForkedBanner(null);
       handleOpenEntry(entry, "world");
     },
     [setSearchParams, handleOpenEntry],
+  );
+
+  const handleEntryForked = useCallback((forkResult) => {
+    if (!forkResult) return;
+    setHighlightedKey(null);
+    setHighlightedHubRef(forkResult.ref || null);
+    setAddedBanner(null);
+    setForkedBanner(forkResult);
+  }, []);
+
+  const handleViewOrganizationCatalogue = useCallback(
+    (forkResult) => {
+      setDrawerState(null);
+      setSearchInput("");
+      setSearchParams(
+        (current) =>
+          writeCatalogueParams(clearCatalogueFilters(current), {
+            source: CATALOGUE_SOURCE_KIND.ORGANIZATION,
+          }),
+        { replace: true },
+      );
+      setHighlightedKey(null);
+      setHighlightedHubRef(forkResult?.ref || null);
+      setAddedBanner(null);
+      setForkedBanner(forkResult || null);
+    },
+    [setSearchParams],
   );
 
   const selectedEntry = useMemo(() => {
@@ -559,6 +596,21 @@ export default function EnvironmentCatalogueView({
             </Alert>
           )}
 
+          {forkedBanner && (
+            <Alert
+              severity="info"
+              closeText="Dismiss"
+              data-testid="catalogue-forked-banner"
+              onClose={() => {
+                setForkedBanner(null);
+                setHighlightedHubRef(null);
+              }}
+              sx={{ ...T12 }}
+            >
+              {`Forked copy ${forkedBanner.title || forkedBanner.ref} (${forkedBanner.ref}) is ready in your Organization catalogue.`}
+            </Alert>
+          )}
+
           {isLoading ? (
             <ContentSkeleton variant="panel" label="Loading catalogue" />
           ) : error && !data ? (
@@ -593,7 +645,11 @@ export default function EnvironmentCatalogueView({
                     else cardRefs.current.delete(entry.entry_key);
                   }}
                   entry={entry}
-                  highlighted={entry.entry_key === highlightedKey}
+                  highlighted={
+                    entry.entry_key === highlightedKey ||
+                    (Boolean(highlightedHubRef) &&
+                      entry.hub_ref === highlightedHubRef)
+                  }
                   canEdit={canEdit}
                   isRequesting={requestingKey === entry.entry_key}
                   onOpen={handleOpenEntry}
@@ -634,6 +690,9 @@ export default function EnvironmentCatalogueView({
         requestingKey={requestingKey}
         canEdit={canEdit}
         canPublish={canPublish}
+        privateRegistryEnabled={privateRegistryEnabled}
+        onForked={handleEntryForked}
+        onViewOrganizationCatalogue={handleViewOrganizationCatalogue}
       />
 
       <AddOpenEnvironmentDialog
