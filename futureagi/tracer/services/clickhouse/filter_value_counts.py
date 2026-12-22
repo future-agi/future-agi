@@ -90,7 +90,8 @@ def _query(metric_name: str) -> str:
             SELECT
                 toString({value_expression}) AS val,
                 if(
-                    toString(latest_spans.session_value) IN ('', %(nil)s),
+                    ifNull(toString(latest_spans.session_value), '')
+                        IN ('', %(nil)s),
                     toString(latest_spans.trace_id),
                     toString(latest_spans.session_value)
                 ) AS unit_key

@@ -5,6 +5,7 @@ import { sendTrace } from '../../lib/otlp';
 import { E2E } from '../../lib/env';
 import { POLL } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
+import { topicsLive } from '../../lib/topics-live';
 
 // The E2E frontend runs with VITE_INSIGHTS_HUB=on, so Ask a question on a project's Traces view
 // opens Ask in the Insights hub (observeHandoff.js askLink), its only home. The browser starts
@@ -40,11 +41,12 @@ const ASK_A_QUESTION = /Ask a question/;
 const ASK = 'Ask';
 const ADD_QUESTION = 'Add another question';
 // page/AskComposer.jsx ConfirmDrawer: past the confirm size the hub restates the read in a side
-// drawer, titled with every row it reads, whose one contained primary starts it. The hub words a
-// project's traces as its units: traces with no sessions make an agent project
-// (tracer/services/project_kind.py), whose units are runs (insights-hub/insightsHubLinks.js
-// projectUnitWord, InstantEval/instantEvalUnits.js hubUnitMeta).
-const DRAWER_TITLE = `Read all ${TRACES} runs?`;
+// drawer, titled with every row it reads, whose one contained primary starts it. It calls them
+// traces unless the server knows the project's kind, which it learns only where live Topics is on
+// (tracer/services/project_kind.py): traces with no sessions then make an agent project, whose
+// units the hub calls runs (insights-hub/insightsHubLinks.js projectUnitWord,
+// InstantEval/instantEvalUnits.js hubUnitMeta). The ordinary E2E jobs run with it off.
+const drawerTitle = (live: boolean) => `Read all ${TRACES} ${live ? 'runs' : 'traces'}?`;
 const READ_ALL = `Read all ${TRACES}`;
 // Two more questions, typed into the boxes Add another question adds.
 const MORE_QUESTIONS = [
@@ -88,7 +90,7 @@ test('OBS-E2E-064: Ask about a project\'s traces from Traces with three question
     browserChecks: [
       'Ask a question opens /dashboard/insights/:id/ask, which says it came from Traces',
       'Add another question adds Question 2 and Question 3, and Ask stays on the page',
-      'Ask opens a side drawer "Read all 4 runs?" (the hub\'s word for an agent project\'s traces) whose only contained primary button is Read all 4, and no start request is sent',
+      'Ask opens a side drawer "Read all 4 traces?" ("runs" where live Topics is on, the hub\'s word for an agent project\'s traces) whose only contained primary button is Read all 4, and no start request is sent',
       'Close shuts the drawer and gives Ask focus again',
       'Read all 4 opens the run in the hub, at /dashboard/insights/:id/ask?run=<task_id>',
     ],
@@ -130,6 +132,8 @@ test('OBS-E2E-064: Ask about a project\'s traces from Traces with three question
   });
 
   await test.step('seed: the org TypeSafe key', () => ensureTypesafeKey(actor));
+
+  const title = drawerTitle(await topicsLive(actor, projectId));
 
   // Every start the page sends, from the first click on.
   const starts: string[] = [];
@@ -190,7 +194,7 @@ test('OBS-E2E-064: Ask about a project\'s traces from Traces with three question
 
   await test.step('UI: Ask restates the read in a drawer with one primary action, and Close starts nothing', async () => {
     await ask.click();
-    await ui(drawer.getByRole('heading', { name: DRAWER_TITLE, exact: true })).toBeVisible();
+    await ui(drawer.getByRole('heading', { name: title, exact: true })).toBeVisible();
     // MUI marks a variant="contained" color="primary" button with this class; AskPage.test.jsx
     // primaryButtons() reads the same marker. In the drawer it is the start alone.
     await ui(drawer.locator('button.MuiButton-containedPrimary')).toHaveText([READ_ALL]);
@@ -204,7 +208,7 @@ test('OBS-E2E-064: Ask about a project\'s traces from Traces with three question
 
   const taskId = await test.step('UI + API: Read all 4 launches the confirmed run', async () => {
     await ask.click();
-    await ui(drawer.getByRole('heading', { name: DRAWER_TITLE, exact: true })).toBeVisible();
+    await ui(drawer.getByRole('heading', { name: title, exact: true })).toBeVisible();
     const started = page.waitForResponse(r => new URL(r.url()).pathname === START
       && r.request().method() === 'POST', { timeout: UI_READY });
     await drawer.getByRole('button', { name: READ_ALL, exact: true }).click();

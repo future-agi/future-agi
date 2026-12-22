@@ -2,12 +2,14 @@ import { test, expect, signInThroughPage } from '../../lib/licensed-page-sign-in
 import { seedCompletedInsightsReport } from '../../lib/insights-report-seed';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
+import { topicsLive } from '../../lib/topics-live';
 import { HUB, openLicensedTopics, hubTab, insightsTabs, topicsPath, topicPath } from './hub-seed';
 
 const UI_READY = 60_000;
 const ui = expect.configure({ timeout: UI_READY });
 const ORDER_TOPIC = 'Order lookups stall';
 const REPORT = 'Where does the agent fall short?';
+const REPORT_TOPICS = 'Where AI falls short · 2 topics';
 
 // A saved report whose aggregates outlive the individual sessions. This is
 // intentionally different from the full-session map in the support demo.
@@ -34,7 +36,7 @@ test('INSIGHTSHUB-E2E-024: follow a topic to its saved report across all three I
     userGoal: 'Read the saved topic totals, check whether sessions are still available, and open the original report.',
     steps: [
       'Create a project with a completed five-session report and no retained session rows.',
-      'Sign in, open Insights in the sidebar and select the project, which opens on Topics setup.',
+      'Sign in, open Insights in the sidebar and select the project, which opens on its report\'s topics, or on Topics setup where live Topics is on.',
       'Open the report grouping\'s link to its failures overview.',
       'Inspect Map, switch back to Outcome bars and open Order lookups stall.',
       'Follow the sample link to Reports, switch to Ask, then return to Topics and open the original project Insights link.',
@@ -44,7 +46,7 @@ test('INSIGHTSHUB-E2E-024: follow a topic to its saved report across all three I
       'The browser reads that run and both categories through the Insights API.',
     ],
     browserChecks: [
-      'A project not set up opens Topics on its setup page. The failures overview lists two topics. Map reports that no sessions are available.',
+      'With live Topics off on the server, the project opens on its report\'s topics and offers no setup; with it on, a project not set up opens on the setup page. The failures overview lists two topics. Map reports that no sessions are available.',
       'The detail page opens the right project, lens and topic.',
       'The sample link opens its exact report and run. All three tabs retain the project, and the original Observe Insights link opens the same report and run in the hub\'s Reports.',
     ],
@@ -69,6 +71,7 @@ test('INSIGHTSHUB-E2E-024: follow a topic to its saved report across all three I
     expect(rows).toEqual([{ id: saved.runId, status: 'completed', n: 5 }]);
     return saved;
   });
+  const live = await topicsLive(actor, seed.projectId);
 
   await test.step('Sign in through the page', async () => {
     await signInThroughPage(page, actor);
@@ -76,18 +79,27 @@ test('INSIGHTSHUB-E2E-024: follow a topic to its saved report across all three I
   }, { timeout: 2 * UI_READY });
 
   await test.step('Open the failures overview and check the source run', async () => {
-    // A project whose live Topics is not set up opens Topics on its setup
-    // page, report or not (LiveBoundary.jsx); the saved report lives under
-    // Reports. Only a link naming the report's grouping opens its topics.
+    // LiveBoundary.jsx: with live Topics off on the server, as in the ordinary
+    // E2E jobs, a project opens on its report's topics and nothing offers a
+    // setup. With it on, a project not set up opens on the setup page, report
+    // or not, and only a link naming the report's grouping opens its topics.
     await openLicensedTopics(page, seed.projectId, seed.projectName);
-    await ui(page.getByRole('button', { name: 'Set up Topics', exact: true }).first()).toBeVisible();
+    const setup = page.getByRole('button', { name: /^Set up (live )?Topics$/ });
+    const topics = page.getByRole('heading', { name: REPORT_TOPICS, exact: true });
+    if (live) {
+      await ui(setup.first()).toBeVisible();
+      await expect(topics).toHaveCount(0);
+    } else {
+      await ui(topics).toBeVisible();
+      await expect(setup).toHaveCount(0);
+    }
     const [read] = await Promise.all([
       page.waitForResponse(r => {
         const url = new URL(r.url());
         return url.origin === new URL(E2E.apiUrl).origin && r.request().method() === 'GET'
           && url.pathname === `/tracer/insights/runs/${seed.runId}/`;
       }, { timeout: 2 * UI_READY }),
-      // journey: the report's grouping link (the topic page's breadcrumb and saved links); setup offers no click to it
+      // journey: the report's grouping link (the topic page's breadcrumb and saved links); with live Topics on, setup offers no click to it
       page.goto(`${topicsPath(seed.projectId)}?lens=short`, { waitUntil: 'domcontentloaded' }),
     ]);
     expect(read.status()).toBe(200);
@@ -95,7 +107,7 @@ test('INSIGHTSHUB-E2E-024: follow a topic to its saved report across all three I
       id: seed.runId, status: 'completed',
       result: { categories: result.categories.map(({ id, name }) => ({ id, name })) },
     });
-    await ui(page.getByRole('heading', { name: 'Where AI falls short · 2 topics', exact: true })).toBeVisible();
+    await ui(page.getByRole('heading', { name: REPORT_TOPICS, exact: true })).toBeVisible();
   }, { timeout: 2 * UI_READY });
 
   await test.step('Inspect Map without inferring points from the aggregate totals', async () => {
@@ -116,11 +128,13 @@ test('INSIGHTSHUB-E2E-024: follow a topic to its saved report across all three I
     await page.getByRole('menuitem', { name: 'Outcome bars', exact: true }).click();
     const path = topicPath(seed.projectId, 'short', 'e2e-orders');
     const row = page.getByRole('link', { name: /^Order lookups stall/ }).first();
-    // A topic opened from a report's topics names its source, so the topic
-    // page reads the same report rather than the live topics.
-    await ui(row).toHaveAttribute('href', `${path}?source=report`);
+    // topicHandoffs.js reportTopicPath: where live Topics is on, a topic opened
+    // from a report's topics names its source, so the topic page reads the same
+    // report rather than the live topics. With it off, the page only has reports.
+    const source = live ? 'report' : null;
+    await ui(row).toHaveAttribute('href', live ? `${path}?source=report` : path);
     await row.click();
-    await ui(page).toHaveURL(url => url.pathname === path && url.searchParams.get('source') === 'report');
+    await ui(page).toHaveURL(url => url.pathname === path && url.searchParams.get('source') === source);
     await ui(page.getByRole('heading', { name: ORDER_TOPIC, level: 2, exact: true })).toBeVisible();
   }, { timeout: 2 * UI_READY });
 
@@ -148,7 +162,7 @@ test('INSIGHTSHUB-E2E-024: follow a topic to its saved report across all three I
     await hubTab(page, 'Topics').click();
     await ui(page).toHaveURL(url => url.pathname === topicsPath(seed.projectId));
     await ui(picker).toHaveValue(seed.projectName);
-    await ui(page.getByRole('heading', { name: 'Where AI falls short · 2 topics', exact: true })).toBeVisible();
+    await ui(page.getByRole('heading', { name: REPORT_TOPICS, exact: true })).toBeVisible();
   }, { timeout: 2 * UI_READY });
 
   await test.step('The original project Insights URL opens the same run in the hub\'s Reports', async () => {
