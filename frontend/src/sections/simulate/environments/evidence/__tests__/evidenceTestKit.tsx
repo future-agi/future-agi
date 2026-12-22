@@ -154,6 +154,7 @@ export const caseDetail = (
   also_from: 0,
   duplicate_of: null,
   trace_ids: [],
+  simulated: false,
   started_at: "2026-11-29T10:00:00Z",
   ended_at: "2026-11-29T10:02:00Z",
   transcript: { ...part("present"), turns: [] },
