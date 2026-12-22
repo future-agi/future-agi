@@ -540,7 +540,7 @@
     },
     {
       "path": "futureagi/tracer/services/derived_metrics/refresh.py",
-      "before_sha256": "0cf5a1fc2342a5c6523a2d2a50603ddb6208fdb66986e8a0433f0d39fb07a3da",
+      "before_sha256": "5e525434594dd879de75471fc3ac1e025bc6dc0ef501e479e430820eb0897990",
       "after_sha256": "b5d663944901ce835946409be594ca53a7d04246d178b7cf21f0906c405ffe3e",
       "declaration": {
         "schema_version": 1,
@@ -566,8 +566,8 @@
           "clickhouse:tracer_eval_logger",
           "clickhouse:tracer_eval_logger_v2"
         ],
-        "mitigation": "RefreshWriter.freeze passes byte_paged to freeze_select and continues byte-paged pages until an empty page; statement text, tables and sequence allocation are unchanged (one extra empty read per byte-paged freeze). The PostgreSQL lock-mode hunk already on dev is kept as is. No DDL, mutation or setting change. Rollback: revert the code.",
-        "review": "https://github.com/future-agi/future-agi/pull/7061#discussion_r4993806553",
+        "mitigation": "Whole change from the v1.68.0 and main blob. Both matched statements (DELETE FROM, ALTER TABLE) are unchanged. freeze() can page by bytes: such pages advance by keyset and stop only at an empty page, so each byte-paged freeze costs one extra empty read and one extra sequence block. The other hunk is a PostgreSQL lock-mode change on the organization row. No DDL, mutation or setting change. Rollback: revert the code.",
+        "review": "https://github.com/future-agi/future-agi/pull/14761#discussion_r5012854768",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
