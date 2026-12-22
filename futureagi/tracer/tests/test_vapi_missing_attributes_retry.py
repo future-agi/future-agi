@@ -11,6 +11,7 @@ import requests
 from tracer.constants.external_endpoints import ObservabilityRoutes
 from tracer.services.observability_providers import (
     VAPI_DETAIL_RETRY_ATTEMPTS,
+    VAPI_DETAIL_RETRY_BUDGET_SECONDS,
     VAPI_DETAIL_RETRY_DELAYS_SECONDS,
     VAPI_DETAIL_RETRY_MAX_CALLS_PER_BATCH,
     ObservabilityService,
@@ -202,3 +203,81 @@ def test_vapi_missing_attributes_retry_respects_per_batch_cap():
         _vapi_call_missing_attributes(logs[i])
         for i in range(VAPI_DETAIL_RETRY_MAX_CALLS_PER_BATCH, batch_size)
     )
+
+
+def test_unsafe_vapi_call_ids_are_rejected_with_zero_http_calls():
+    provider = SimpleNamespace(id=uuid.uuid4())
+    config = SimpleNamespace(api_key="vapi-key", assistant_id="asst-1")
+    unsafe_ids = ["..", "../x", ".", "a/b", "a\\b", "a?b", "a#b", "a b", "a\nb"]
+    sparse_calls = [{"id": cid, "status": "ended"} for cid in unsafe_ids]
+
+    for cid in unsafe_ids:
+        assert not _vapi_call_missing_attributes({"id": cid, "status": "ended"})
+
+    with (
+        patch(
+            "tracer.services.observability_providers.requests.get",
+            return_value=_fake_response(200, payload=sparse_calls),
+        ) as mock_get,
+        patch("tracer.services.observability_providers._sleep") as mock_sleep,
+    ):
+        logs = ObservabilityService._fetch_vapi_logs(provider, config)
+        assert logs == sparse_calls
+        assert mock_get.call_count == 1
+        mock_sleep.assert_not_called()
+
+    with patch("tracer.services.observability_providers.requests.get") as direct_get:
+        for cid in ("..", "../x"):
+            assert (
+                ObservabilityService._fetch_vapi_call_detail(
+                    cid, headers={"Authorization": "Bearer vapi-key"}
+                )
+                is None
+            )
+        direct_get.assert_not_called()
+
+
+def test_vapi_missing_attributes_retry_stops_when_monotonic_budget_exhausted():
+    provider = SimpleNamespace(id=uuid.uuid4())
+    config = SimpleNamespace(api_key="vapi-key", assistant_id="asst-1")
+    sparse_calls = [
+        {"id": "call-budget-1", "status": "ended"},
+        {"id": "call-budget-2", "status": "ended"},
+    ]
+    hydrated_first = {
+        "id": "call-budget-1",
+        "status": "ended",
+        "messages": [{"role": "user", "message": "Recovered"}],
+    }
+    now = [100.0]
+
+    def _fake_monotonic():
+        return now[0]
+
+    def _fake_sleep(seconds):
+        now[0] += seconds
+
+    def _side_effect(url, **kwargs):
+        if url == ObservabilityRoutes.VAPI_CALL_URL.value:
+            return _fake_response(200, payload=sparse_calls)
+        now[0] += VAPI_DETAIL_RETRY_BUDGET_SECONDS
+        return _fake_response(200, payload=hydrated_first)
+
+    with (
+        patch(
+            "tracer.services.observability_providers.requests.get",
+            side_effect=_side_effect,
+        ) as mock_get,
+        patch(
+            "tracer.services.observability_providers.time.monotonic",
+            side_effect=_fake_monotonic,
+        ),
+        patch(
+            "tracer.services.observability_providers._sleep",
+            side_effect=_fake_sleep,
+        ),
+    ):
+        logs = ObservabilityService._fetch_vapi_logs(provider, config)
+
+    assert logs == [hydrated_first, sparse_calls[1]]
+    assert mock_get.call_count == 2

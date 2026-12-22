@@ -48,6 +48,8 @@ VAPI_DETAIL_TIMEOUT_SECONDS = 30
 VAPI_DETAIL_RETRY_ATTEMPTS = 2
 VAPI_DETAIL_RETRY_DELAYS_SECONDS = (1.0, 2.0)
 VAPI_DETAIL_RETRY_MAX_CALLS_PER_BATCH = 25
+VAPI_DETAIL_RETRY_BUDGET_SECONDS = 30.0
+_UNSAFE_VAPI_CALL_ID_CHARS = frozenset("/\\?#")
 
 # Module-level so it stays patchable.
 _sleep = time.sleep
@@ -84,17 +86,33 @@ def _vapi_retry_after_seconds(response: requests.Response) -> float | None:
     return _retry_after_seconds(response, cap_seconds=VAPI_RETRY_AFTER_CAP_SECONDS)
 
 
+def _is_safe_vapi_call_id(call_id: Any) -> bool:
+    """Return True when ``call_id`` is a safe single URL path segment."""
+    if not isinstance(call_id, str) or not call_id or call_id in {".", ".."}:
+        return False
+    for ch in call_id:
+        code = ord(ch)
+        if (
+            ch in _UNSAFE_VAPI_CALL_ID_CHARS
+            or ch.isspace()
+            or code < 32
+            or code == 127
+        ):
+            return False
+    return True
+
+
 def _vapi_call_missing_attributes(log: Any) -> bool:
     """Return True when an ended Vapi call log is missing finalized call attributes.
 
-    Only ended calls with a non-empty string ``id`` are eligible for a detail
-    retry; in-progress calls and partial payloads without ``status == 'ended'``
-    are left untouched.
+    Only ended calls with a safe single-segment string ``id`` are eligible for a
+    detail retry; in-progress calls and partial payloads without
+    ``status == 'ended'`` are left untouched.
     """
     if not isinstance(log, dict):
         return False
     call_id = log.get("id")
-    if not isinstance(call_id, str) or not call_id.strip():
+    if not _is_safe_vapi_call_id(call_id):
         return False
     if str(log.get("status") or "").strip().lower() != "ended":
         return False
@@ -703,6 +721,9 @@ class ObservabilityService:
         timeout: int = VAPI_DETAIL_TIMEOUT_SECONDS,
     ) -> dict[str, Any] | None:
         """Fetch a single Vapi call by id via ``GET /call/{call_id}``."""
+        if not _is_safe_vapi_call_id(call_id):
+            logger.warning("vapi_call_detail_unsafe_call_id")
+            return None
         url = f"{ObservabilityRoutes.VAPI_CALL_URL.value}/{quote(call_id, safe='')}"
         try:
             response = ObservabilityService._vapi_get(
@@ -737,10 +758,13 @@ class ObservabilityService:
         """Bounded retry fetch for ended Vapi calls missing call attributes."""
         hydrated: list[dict[str, Any]] = []
         retried_calls = 0
+        deadline = time.monotonic() + VAPI_DETAIL_RETRY_BUDGET_SECONDS
+        budget_exhausted = False
 
         for log in logs:
             if (
-                not _vapi_call_missing_attributes(log)
+                budget_exhausted
+                or not _vapi_call_missing_attributes(log)
                 or retried_calls >= VAPI_DETAIL_RETRY_MAX_CALLS_PER_BATCH
             ):
                 hydrated.append(log)
@@ -754,7 +778,14 @@ class ObservabilityService:
                 delay = VAPI_DETAIL_RETRY_DELAYS_SECONDS[
                     min(attempt_idx, len(VAPI_DETAIL_RETRY_DELAYS_SECONDS) - 1)
                 ]
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or delay >= remaining:
+                    budget_exhausted = True
+                    break
                 _sleep(delay)
+                if time.monotonic() >= deadline:
+                    budget_exhausted = True
+                    break
                 refreshed = ObservabilityService._fetch_vapi_call_detail(
                     call_id,
                     headers=headers,
