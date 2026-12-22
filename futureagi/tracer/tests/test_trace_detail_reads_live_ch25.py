@@ -332,6 +332,45 @@ def test_trace_detail_serves_latest_live_spans_and_org_label_scores(
     ] == [(t.root_id, t.org_label, {"rating": 5})]
 
 
+def test_late_historical_span_matches_threadpool_read(
+    analytics, ch_database, seeded_trace, settings
+):
+    t = seeded_trace
+    _, client = ch_database
+    # Insert an older partition last, and a stale version after its replacement.
+    for project, version, name in (
+        (t.other_project_id, 3, "other"),
+        (t.project_id, 5, "late"),
+        (t.project_id, 4, "stale"),
+    ):
+        _insert_span(
+            client,
+            project_id=uuid.UUID(project),
+            trace_id=t.trace_id,
+            version=version,
+            id="historical",
+            parent_span_id=None,
+            name=name,
+            start_time=_BASE - timedelta(days=400),
+        )
+
+    def read(threads):
+        settings.TRACE_DETAIL_READ_MAX_THREADS = threads
+        return read_trace_detail(
+            analytics=analytics,
+            project_ids=[t.other_project_id, t.project_id],
+            trace_id=t.trace_id,
+            include_annotations=False,
+        )
+
+    reference = read(2)
+    detail = read(1)
+    assert detail.project_id == reference.project_id == t.project_id
+    assert detail.spans == reference.spans
+    assert [row["name"] for row in detail.spans] == ["late", "root-v2", "child"]
+    assert detail.has_unserved_span_rows is reference.has_unserved_span_rows is True
+
+
 def test_trace_detail_without_label_filter_keeps_the_unfiltered_path(
     analytics, seeded_trace
 ):

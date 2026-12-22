@@ -200,6 +200,22 @@ class TestClickHouseKeyPruningAndSettings:
         monkeypatch.setenv("TRACE_DETAIL_READ_MAX_THREADS", "3")
         assert trace_detail_reads._read_settings(1)["max_threads"] == 3
 
+    @pytest.mark.parametrize("threads", [1, 4])
+    def test_only_single_thread_identity_reads_use_pread(self, settings, threads):
+        settings.TRACE_DETAIL_READ_MAX_THREADS = threads
+        analytics = _RecordingAnalytics(
+            [[_sample_identity_row("P1")], [_sample_span_row("P1")], []]
+        )
+        read_trace_detail(analytics=analytics, project_ids=["P1"], trace_id="T1")
+
+        identity, content, annotations = (call[2] for call in analytics.calls)
+        expected = trace_detail_reads._read_settings(1001)
+        if threads == 1:
+            expected["local_filesystem_read_method"] = "pread"
+        assert identity == expected
+        assert content == trace_detail_reads._read_settings(2)
+        assert annotations == trace_detail_reads._read_settings(5001)
+
     def test_annotation_query_skips_when_org_has_zero_labels_and_scopes_when_present(
         self,
     ):
