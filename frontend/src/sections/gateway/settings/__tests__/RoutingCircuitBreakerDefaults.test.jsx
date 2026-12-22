@@ -12,9 +12,8 @@ describe("RoutingConfigTab circuit breaker defaults", () => {
     render(
       <ThemeProvider theme={theme}>
         <RoutingConfigTab
-          config={{ circuit_breaker: { enabled: true } }}
+          routing={{ circuit_breaker: { enabled: true } }}
           onChange={vi.fn()}
-          onSave={vi.fn()}
         />
       </ThemeProvider>,
     );
