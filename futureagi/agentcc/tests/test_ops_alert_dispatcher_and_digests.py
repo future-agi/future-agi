@@ -11,6 +11,7 @@ import pytest
 from django.utils import timezone
 
 from agentcc.models import AgentccEmailAlert, AgentccRequestLog
+from agentcc.serializers.email_alert import AgentccEmailAlertWriteSerializer
 from agentcc.services import alert_dispatcher, email_sender
 from tfc.temporal.schedules.agentcc_alerts import (
     evaluate_agentcc_email_alerts_activity,
@@ -175,14 +176,14 @@ class TestAlertDispatcher:
         assert alert.last_error == email_sender.SEND_FAILED
         assert alert.last_error_at is not None
 
-        # The next ticks do not try the mail server again; half an hour later one does.
+        # The next ticks do not try the mail server again; one 5 minutes later does.
         with patch.object(email_sender, "send_alert_digest") as mock_send:
-            for minutes in (1, 29):
+            for minutes in (1, 4):
                 assert alert_dispatcher.dispatch_pending(
                     org_id=organization.pk, now=now + timedelta(minutes=minutes)
                 ) == {"sent": 0, "failed": 0}
         mock_send.assert_not_called()
-        now += timedelta(minutes=30)
+        now += timedelta(minutes=4)
 
         # Failed send restores previous last_triggered_at, so no cooldown applies.
         with patch.object(
@@ -324,6 +325,68 @@ class TestAlertDispatcher:
         for minute in range(20, 35):
             slow_request(minute)
         assert emails(range(20, 35)) == [20, 30]
+
+    @staticmethod
+    def _failing_alert(organization):
+        return AgentccEmailAlert.objects.create(
+            organization=organization,
+            name="Budget",
+            recipients=["ops@example.com"],
+            events=["budget.exceeded"],
+            provider="sendgrid",
+            cooldown_minutes=0,
+            dispatch_state={"pending": {"budget.exceeded": {"count": 1}}},
+        )
+
+    @staticmethod
+    def _tries(start, minutes, success=False):
+        """The minutes at which a tick called the mail provider."""
+        tried = []
+        with patch.object(
+            email_sender, "send_alert_digest", return_value={"success": success}
+        ) as send:
+            for minute in minutes:
+                before = send.call_count
+                alert_dispatcher.dispatch_pending(now=start + timedelta(minutes=minute))
+                if send.call_count > before:
+                    tried.append(minute)
+        return tried
+
+    def test_the_wait_after_a_failed_email_doubles_up_to_an_hour(self, organization):
+        alert = self._failing_alert(organization)
+        start = timezone.now()
+
+        tried = self._tries(start, range(200))
+
+        assert tried == [0, 5, 15, 35, 75, 135, 195]
+        # A send that works ends the count: the next failure waits 5 minutes.
+        assert self._tries(start, [255], success=True) == [255]
+        alert.refresh_from_db()
+        assert alert.dispatch_state["retry"] == {}
+        alert.dispatch_state["pending"] = {"budget.exceeded": {"count": 1}}
+        alert.save()
+        assert self._tries(start, range(300, 310)) == [300, 305]
+
+    def test_corrected_mail_settings_are_tried_at_once(self, organization):
+        alert = self._failing_alert(organization)
+        start = timezone.now()
+        assert self._tries(start, range(40)) == [0, 5, 15, 35]
+
+        def edit(**data):
+            alert.refresh_from_db()
+            serializer = AgentccEmailAlertWriteSerializer(
+                alert, data=data, partial=True
+            )
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+
+        settings = {"api_key": "corrected", "from_email": "ops@example.com"}
+        edit(provider_config=settings)
+        assert self._tries(start, [40]) == [40]
+
+        # Another edit keeps the wait.
+        edit(name="Budget alert")
+        assert self._tries(start, [41]) == []
 
     def test_a_run_starts_no_send_after_its_time_is_up(self, organization):
         now = timezone.now()

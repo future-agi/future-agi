@@ -1,7 +1,10 @@
 """Webhook deliveries are sent once, oldest first, and not a day late."""
 
+import ipaddress
 import re
+import select
 import socket
+import ssl
 import threading
 import time
 from collections import Counter
@@ -13,6 +16,10 @@ from unittest.mock import patch
 
 import pytest
 import requests
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 from django.db import connections
 from django.utils import timezone
 
@@ -224,15 +231,15 @@ def _read_request(connection):
 
 @pytest.fixture
 def local_receiver(monkeypatch):
-    """Real HTTP servers on loopback: ``serve(answer, host)`` returns a URL.
+    """Real HTTP servers on loopback: ``serve(answer, host, tls)`` returns a URL.
     ``answer(connection, request)`` writes the response."""
-    for name in ("HTTP_PROXY", "ALL_PROXY", "NO_PROXY"):
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
         monkeypatch.delenv(name, raising=False)
         monkeypatch.delenv(name.lower(), raising=False)
     monkeypatch.setattr(url_safety, "classify_ip", lambda address: IPClass.PUBLIC)
     listeners = []
 
-    def serve(answer, host="127.0.0.1"):
+    def serve(answer, host="127.0.0.1", tls=None):
         listener = socket.create_server((host, 0))
         listeners.append(listener)
 
@@ -244,12 +251,15 @@ def local_receiver(monkeypatch):
                     return
                 with connection:
                     try:
+                        if tls:
+                            connection = tls.wrap_socket(connection, server_side=True)
                         answer(connection, _read_request(connection))
                     except OSError:
                         pass  # The sender hung up.
 
         threading.Thread(target=run, daemon=True).start()
-        return f"http://{host}:{listener.getsockname()[1]}/hook"
+        scheme = "https" if tls else "http"
+        return f"{scheme}://{host}:{listener.getsockname()[1]}/hook"
 
     yield serve
     for listener in listeners:
@@ -275,11 +285,78 @@ def _trickle(connection, request):
         connection.sendall(b"x")
 
 
+def _tunnel(connection, request):
+    """Answer a CONNECT as an HTTP proxy does, then pass bytes both ways."""
+    host, port = request.split()[1].split(":")
+    with socket.create_connection((host, int(port))) as target:
+        connection.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+        while True:
+            for source in select.select([connection, target], [], [])[0]:
+                data = source.recv(65536)
+                if not data:
+                    return
+                (target if source is connection else connection).sendall(data)
+
+
+@pytest.fixture
+def server_tls(tmp_path, monkeypatch):
+    """A certificate for 127.0.0.1 that the sender trusts."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "receiver")])
+    now = timezone.now()
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(
+            x509.SubjectAlternativeName(
+                [x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
+            ),
+            critical=False,
+        )
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    pem = tmp_path / "receiver.pem"
+    pem.write_bytes(
+        certificate.public_bytes(serialization.Encoding.PEM)
+        + key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(pem))
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(pem)
+    return context
+
+
+@pytest.mark.parametrize("path", ["http", "https", "https through a proxy", "redirect"])
 def test_a_receiver_that_trickles_its_answer_is_cut_off_and_given_up(
-    local_receiver, make_event, organization, monkeypatch
+    local_receiver, server_tls, make_event, organization, monkeypatch, path
 ):
     monkeypatch.setattr(webhook_delivery, "TOTAL_POST_SECONDS", 1)
-    slow = _webhook(organization, "slow", local_receiver(_trickle))
+    asked: list[str] = []
+
+    def trickle(connection, request):
+        asked.append(request)
+        _trickle(connection, request)
+
+    def proxy(connection, request):
+        asked.append(request)
+        _tunnel(connection, request)
+
+    url = local_receiver(trickle, tls=server_tls if "https" in path else None)
+    if path == "redirect":
+        url = local_receiver(_answers(307, url))
+    if "proxy" in path:
+        monkeypatch.setenv("HTTPS_PROXY", local_receiver(proxy).removesuffix("/hook"))
+    slow = _webhook(organization, "slow", url)
     event = make_event(webhook=slow, max_attempts=2)
 
     started = time.monotonic()
@@ -288,6 +365,9 @@ def test_a_receiver_that_trickles_its_answer_is_cut_off_and_given_up(
     event.refresh_from_db()
     assert (event.status, event.attempts) == (AgentccWebhookEvent.PENDING, 1)
     assert event.last_error == "webhook_request_timeout"
+    # The POST did take the path that this case names.
+    methods = [request.split()[0] for request in asked]
+    assert methods == (["CONNECT", "POST"] if "proxy" in path else ["POST"])
 
     with _later(timedelta(seconds=31)):
         assert deliver_webhook_events() == {"delivered": 0, "failed": 1}

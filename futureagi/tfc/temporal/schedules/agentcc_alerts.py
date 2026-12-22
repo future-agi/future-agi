@@ -49,7 +49,7 @@ def dispatch_agentcc_email_alerts_activity(org_id):
     """Send one org's pending alert events now (started by log ingestion).
 
     Not retried by Temporal: a failed send stays pending and the evaluator
-    schedule tries it again later (alert_dispatcher.FAILED_SEND_WAIT).
+    schedule tries it again later (alert_dispatcher.FIRST_RETRY_WAIT).
     """
     from agentcc.services.alert_dispatcher import dispatch_pending
 
