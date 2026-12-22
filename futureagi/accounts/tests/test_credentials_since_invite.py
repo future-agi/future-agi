@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from unittest.mock import call
 
 import pytest
-from accounts.invite_tokens import invite_token_generator
 from django.core import mail
 from django.core.cache import cache
 from django.utils import timezone
@@ -24,6 +23,7 @@ from accounts.authentication import (
     APIKeyAuthentication,
     generate_encrypted_message,
 )
+from accounts.invite_tokens import invite_token_generator
 from accounts.models.auth_token import (
     PASSWORD_RESET_ORIGIN,
     PASSWORD_RESET_PURPOSE,
