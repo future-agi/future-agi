@@ -1974,6 +1974,55 @@ def test_sandbox_provider_selected_by_setting():
     assert isinstance(get_harness_provider(), SandboxHarnessProvider)
 
 
+_SANDBOX_URL = "http://alk-sandbox.test:8788"
+
+
+def _token_checking_sandbox(token, seen):
+    """ALK's sandbox server: /health is open, every other route needs the token."""
+
+    def answer(method, url, **kwargs):
+        path = url.removeprefix(_SANDBOX_URL)
+        seen.append((method, path))
+        if path == "/health":
+            return SimpleNamespace(status_code=200, json=lambda: {"status": "ok"})
+        if kwargs["headers"].get("Authorization") == f"Bearer {token}":
+            return SimpleNamespace(status_code=200, json=lambda: [])
+        return SimpleNamespace(
+            status_code=401, json=lambda: {"detail": "invalid token"}
+        )
+
+    return answer
+
+
+@pytest.mark.parametrize(
+    ("platform_token", "configured"),
+    [(None, False), ("not-the-token", False), ("sandbox-token", True)],
+)
+def test_sandbox_health_is_configured_only_when_the_token_is_accepted(
+    monkeypatch, platform_token, configured
+):
+    monkeypatch.setenv("ALK_HARNESS_SANDBOX_URL", _SANDBOX_URL)
+    if platform_token is None:
+        monkeypatch.delenv("ALK_HARNESS_SANDBOX_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("ALK_HARNESS_SANDBOX_TOKEN", platform_token)
+    seen: list[tuple[str, str]] = []
+
+    with patch(
+        "simulate.services.harness_sandbox.requests.request",
+        side_effect=_token_checking_sandbox("sandbox-token", seen),
+    ):
+        health = SandboxHarnessProvider().health()
+
+    assert health == {
+        "configured": configured,
+        "provider": "sandbox",
+        "url": _SANDBOX_URL,
+    }
+    # /health answers without the token, so only the authenticated read can tell.
+    assert seen == [("GET", "/health"), ("GET", "/v1/jobs")]
+
+
 def test_sandbox_flatten_maps_github_source():
     flat = SandboxHarnessProvider._flatten_source(
         {
@@ -3662,6 +3711,126 @@ def test_check_creation_credentials_enforces_nullable_choice_and_hard_reads(sett
             )
         assert missing_hard.value.status_code == 422
         assert missing_hard.value.message == "Missing credentials: ANTHROPIC_API_KEY"
+
+
+def test_preflight_is_ready_for_a_selector_repo_when_the_agent_scan_lists_every_provider(
+    settings,
+):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    all_providers = [
+        "ANTHROPIC_API_KEY",
+        "AZURE_OPENAI_API_KEY",
+        "GROQ_API_KEY",
+        "OPENAI_API_KEY",
+    ]
+    selector_alternatives = [
+        "ANTHROPIC_API_KEY",
+        "AZURE_OPENAI_API_KEY",
+        "GROQ_API_KEY",
+    ]
+    with patch(
+        "simulate.services.harness_provider._scan_required_env_spec",
+        return_value=(all_providers, []),
+    ):
+        response, by_id = _preflight_with_api_keys(
+            {"OPENAI_API_KEY": agent_version_secret_ref("OPENAI_API_KEY")},
+            all_providers,
+            nullable_api_keys=selector_alternatives,
+        )
+
+    assert response.data["ready_to_submit"] is True
+    assert by_id["credentials_present"]["status"] == "passed"
+    assert by_id["credentials_present"]["missing"] == []
+    assert response.data["missing_env_prompt"]["required"] == []
+
+
+def test_creation_accepts_one_hard_model_key_beside_scan_listed_alternatives(settings):
+    from simulate.services.harness_agent_versions import check_creation_credentials
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    all_providers = [
+        "ANTHROPIC_API_KEY",
+        "AZURE_OPENAI_API_KEY",
+        "GROQ_API_KEY",
+        "OPENAI_API_KEY",
+    ]
+    selector_alternatives = [
+        "ANTHROPIC_API_KEY",
+        "AZURE_OPENAI_API_KEY",
+        "GROQ_API_KEY",
+    ]
+    toolkit_scan = ([], [], 4, all_providers, [], selector_alternatives)
+
+    with (
+        patch(
+            "simulate.services.harness_provider._preflight_credential_probe",
+            return_value=[],
+        ),
+        patch(
+            "simulate.services.harness_provider._scan_required_env_spec",
+            return_value=(all_providers, []),
+        ),
+    ):
+        ok = check_creation_credentials(
+            None,
+            _creation_payload(
+                {"OPENAI_API_KEY": agent_version_secret_ref("OPENAI_API_KEY")}
+            ),
+            _submitted({"OPENAI_API_KEY": "sk-test"}),
+            toolkit_scan,
+        )
+        with pytest.raises(HostedHarnessError) as refused:
+            check_creation_credentials(
+                None,
+                _creation_payload({}),
+                _submitted({}),
+                toolkit_scan,
+            )
+
+    assert ok.required_variable_names == ["OPENAI_API_KEY"]
+    assert refused.value.code == "agent_preflight_failed"
+    assert refused.value.status_code == 422
+    assert refused.value.message == "Missing credentials: OPENAI_API_KEY"
+
+
+def test_scan_listed_alternatives_never_relax_hard_or_service_keys(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    source_keys = [
+        "ANTHROPIC_API_KEY",
+        "GROQ_API_KEY",
+        "OPENAI_API_KEY",
+        "TAVILY_API_KEY",
+    ]
+    nullable_keys = ["ANTHROPIC_API_KEY", "GROQ_API_KEY"]
+    scan_required = [
+        "ANTHROPIC_API_KEY",
+        "DATABASE_URL",
+        "GROQ_API_KEY",
+        "OPENAI_API_KEY",
+        "TAVILY_API_KEY",
+    ]
+    with patch(
+        "simulate.services.harness_provider._scan_required_env_spec",
+        return_value=(scan_required, []),
+    ):
+        response, by_id = _preflight_with_api_keys(
+            {"OPENAI_API_KEY": agent_version_secret_ref("OPENAI_API_KEY")},
+            source_keys,
+            nullable_api_keys=nullable_keys,
+        )
+
+    assert response.data["ready_to_submit"] is False
+    assert by_id["credentials_present"]["missing"] == [
+        "DATABASE_URL",
+        "TAVILY_API_KEY",
+    ]
 
 
 _FALLBACK_MODEL_KEYS = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]

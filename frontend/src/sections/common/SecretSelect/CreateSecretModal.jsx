@@ -16,6 +16,8 @@ import axios, { endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { LoadingButton } from "@mui/lab";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
+import { replayBlockProps } from "src/utils/replay-block";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 
 const CreateSecretModal = ({ open, onClose }) => {
   const { control, handleSubmit, reset } = useForm({
@@ -96,13 +98,17 @@ const CreateSecretModal = ({ open, onClose }) => {
             fieldName="description"
             size="small"
           />
-          <FormTextFieldV2
-            label="Secret"
-            control={control}
-            fieldName="key"
-            placeholder="Enter key"
-            size="small"
-          />
+          <Box {...replayBlockProps(AUTH_REPLAY_MASK_CLASS)}>
+            <FormTextFieldV2
+              label="Secret"
+              control={control}
+              fieldName="key"
+              fieldType="password"
+              placeholder="Enter key"
+              size="small"
+              fullWidth
+            />
+          </Box>
         </DialogContent>
         <DialogActions sx={{ padding: 2 }}>
           <Button variant="outlined" color="inherit" onClick={onCloseClick}>

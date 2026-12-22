@@ -933,6 +933,7 @@ export const loadExactListPage = async ({
       stale: false,
       isLastPage: completed.isLastPage,
       canPrefetch: completed.canPrefetch,
+      transportCalls: 0,
     };
   }
 
@@ -953,6 +954,7 @@ export const loadExactListPage = async ({
   let response = buffered?.response;
   let metadata = buffered?.metadata || {};
   let continuationCount = 0;
+  let transportCalls = 0;
   let legacyFallbackAttempted = false;
   const startedAt = now();
 
@@ -982,7 +984,9 @@ export const loadExactListPage = async ({
       continuationCount === 0 && buffered && metadata?.has_more === true;
     const remainingMs = Math.floor(maxElapsedMs - (now() - startedAt));
     if (remainingMs < 1) {
-      throw createListCursorContinuationLimitError();
+      const limitError = createListCursorContinuationLimitError();
+      limitError.transportCalls = transportCalls;
+      throw limitError;
     }
     let nextTransportResponse;
     try {
@@ -995,8 +999,11 @@ export const loadExactListPage = async ({
         remainingMs,
       });
       if (!transport.completed) {
-        throw createListCursorContinuationLimitError();
+        const limitError = createListCursorContinuationLimitError();
+        limitError.transportCalls = transportCalls;
+        throw limitError;
       }
+      transportCalls += 1;
       nextTransportResponse = transport.response;
     } catch (error) {
       if (
@@ -1004,6 +1011,19 @@ export const loadExactListPage = async ({
         pagination.mode() !== UNKNOWN_MODE ||
         !isLegacyListCursorValidationError(error)
       ) {
+        if (
+          error &&
+          typeof error === "object" &&
+          error.transportCalls === undefined &&
+          Object.isExtensible(error)
+        ) {
+          Object.defineProperty(error, "transportCalls", {
+            value: transportCalls,
+            configurable: true,
+            writable: true,
+            enumerable: false,
+          });
+        }
         throw error;
       }
       legacyFallbackAttempted = true;
@@ -1050,7 +1070,9 @@ export const loadExactListPage = async ({
       continuationCount >= maxContinuations ||
       now() - startedAt >= maxElapsedMs
     ) {
-      throw createListCursorContinuationLimitError();
+      const limitError = createListCursorContinuationLimitError();
+      limitError.transportCalls = transportCalls;
+      throw limitError;
     }
     continuationCount += 1;
     needsResponse = true;
@@ -1078,6 +1100,7 @@ export const loadExactListPage = async ({
     // would either discard that response or replay the same cursor when the
     // buffered page later asks for its remaining rows.
     canPrefetch,
+    transportCalls,
   };
   pagination.cacheCompletedVisiblePage?.(pageNumber, completedPage);
   return completedPage;

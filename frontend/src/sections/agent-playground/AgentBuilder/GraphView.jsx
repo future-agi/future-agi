@@ -17,6 +17,7 @@ import {
   AgentNode,
   EvalNode,
   HttpRequestNode,
+  CodeExecutionNode,
   ConditionalNode,
 } from "./nodes";
 import { AnimatedEdge } from "./edges";
@@ -45,6 +46,7 @@ const nodeTypes = {
   agent: AgentNode,
   eval: EvalNode,
   [NODE_TYPES.HTTP_REQUEST]: HttpRequestNode,
+  [NODE_TYPES.CODE_EXECUTION]: CodeExecutionNode,
   [NODE_TYPES.CONDITIONAL]: ConditionalNode,
 };
 

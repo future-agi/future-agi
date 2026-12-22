@@ -4792,6 +4792,14 @@ export interface GatewayBatchCancelResponseApi {
   result: GatewayBatchCancelResultApi;
 }
 
+export interface GatewayConfigProviderKeyHintApi {
+  /** @minLength 1 */
+  fragment: string;
+  /** @minLength 1 */
+  added_by_role?: string;
+  added_at?: string;
+}
+
 export type GatewayConfigProviderApiModelsItem = { [key: string]: unknown };
 
 export interface GatewayConfigProviderApi {
@@ -4809,6 +4817,8 @@ export interface GatewayConfigProviderApi {
   default_timeout: number;
   max_concurrent: number;
   conn_pool_size: number;
+  has_api_key?: boolean;
+  key_hint?: GatewayConfigProviderKeyHintApi;
 }
 
 export interface GatewayConfigLoggingApi {
@@ -12501,12 +12511,29 @@ export const AIEvalWriterRequestApiOutputFormat = {
   prompt: "prompt",
   messages: "messages",
   test_data: "test_data",
+  code: "code",
 } as const;
+
+export type AIEvalWriterRequestApiLanguage =
+  (typeof AIEvalWriterRequestApiLanguage)[keyof typeof AIEvalWriterRequestApiLanguage];
+
+export const AIEvalWriterRequestApiLanguage = {
+  python: "python",
+  javascript: "javascript",
+} as const;
+
+export type AIEvalWriterRequestApiInputVariables = {
+  [key: string]: { [key: string]: unknown };
+};
 
 export interface AIEvalWriterRequestApi {
   /** @minLength 1 */
   description: string;
   output_format?: AIEvalWriterRequestApiOutputFormat;
+  language?: AIEvalWriterRequestApiLanguage;
+  input_variables?: AIEvalWriterRequestApiInputVariables;
+  /** @maxLength 100000 */
+  current_code?: string;
 }
 
 export type AIEvalWriterResultApiMessagesItem = { [key: string]: string };
@@ -12518,6 +12545,8 @@ export interface AIEvalWriterResultApi {
   prompt?: string;
   messages?: AIEvalWriterResultApiMessagesItem[];
   test_data?: AIEvalWriterResultApiTestData;
+  /** @minLength 1 */
+  code?: string;
 }
 
 export interface AIEvalWriterResponseApi {
@@ -53740,12 +53769,20 @@ export interface DesignImpactRuleApi {
   text: string;
 }
 
+export interface DesignImpactUseCaseApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  text: string;
+}
+
 export interface DesignImpactApi {
   kind: DesignImpactApiKind;
   /** @minLength 1 */
   id: string;
   tools: DesignImpactToolApi[];
   rules: DesignImpactRuleApi[];
+  use_cases: DesignImpactUseCaseApi[];
 }
 
 export interface DesignSourceRemoveRequestApi {

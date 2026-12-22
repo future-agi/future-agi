@@ -13,6 +13,7 @@ describe("accountPoolOAuthUtils", () => {
     expect(isLoopbackHostname("localhost")).toBe(true);
     expect(isLoopbackHostname("app.localhost")).toBe(true);
     expect(isLoopbackHostname("127.0.0.1")).toBe(true);
+    expect(isLoopbackHostname("127.0.0.2")).toBe(true);
     expect(isLoopbackHostname("[::1]")).toBe(true);
     expect(isLoopbackHostname("192.168.1.50")).toBe(false);
     expect(isLoopbackHostname("app.example.com")).toBe(false);
@@ -52,6 +53,26 @@ describe("accountPoolOAuthUtils", () => {
     expect(
       isBrowserOAuthCallbackSupported(
         "https://10.0.0.5/dashboard/gateway/accounts",
+      ),
+    ).toBe(false);
+    expect(
+      isBrowserOAuthCallbackSupported(
+        "http://127.0.0.2:3031/dashboard/gateway/accounts",
+      ),
+    ).toBe(true);
+    expect(
+      isBrowserOAuthCallbackSupported(
+        "https://100.64.0.1/dashboard/gateway/accounts",
+      ),
+    ).toBe(false);
+    expect(
+      isBrowserOAuthCallbackSupported(
+        "https://[fd00::1]/dashboard/gateway/accounts",
+      ),
+    ).toBe(false);
+    expect(
+      isBrowserOAuthCallbackSupported(
+        "https://[fe80::1]/dashboard/gateway/accounts",
       ),
     ).toBe(false);
     expect(

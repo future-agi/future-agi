@@ -29,6 +29,7 @@ export const useGetReferenceableGraphs = (graphId, options = {}) =>
 const PALETTE_TEMPLATE_NAMES = [
   NODE_TYPES.LLM_PROMPT,
   NODE_TYPES.HTTP_REQUEST,
+  NODE_TYPES.CODE_EXECUTION,
   NODE_TYPES.CONDITIONAL,
 ];
 

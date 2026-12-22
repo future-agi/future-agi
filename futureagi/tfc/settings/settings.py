@@ -1013,11 +1013,6 @@ CELERY_IMPORTS = [
     "agentcc.tasks",
 ]
 
-# Temporal Test Execution Configuration
-# When enabled, test executions use Temporal workflows instead of Celery tasks
-TEMPORAL_TEST_EXECUTION_ENABLED = os.getenv(
-    "TEMPORAL_TEST_EXECUTION_ENABLED", "false"
-).lower() in ("true", "1", "yes")
 # Stamp eval-only reruns with an owner id (e<ms><hex>) on CallExecution
 # metadata and child workflow ids so cancelled or superseded children cannot
 # overwrite results and stalled ANALYZING calls can be recovered. Off: legacy
@@ -3083,6 +3078,14 @@ JEV_MAX_RETRIES = max(0, min(int(os.getenv("JEV_MAX_RETRIES") or 2), 2))
 # TypeSafe's API for JEV_TRANSPORT=direct; empty means https://api.typesafe.ai.
 # The gateway transport never reads it.
 TYPESAFE_BASE_URL = os.getenv("TYPESAFE_BASE_URL", "").strip()
+
+# Most spans one eval re-run of a project version
+# (POST /tracer/custom-eval-config/run_evaluation/) queues; a version with more
+# spans of the tag's type is refused before anything is deleted. At least 1; a
+# missing or non-integer value keeps the default.
+RUN_EVALUATION_MAX_SPANS = max(
+    1, _admission_env_int("RUN_EVALUATION_MAX_SPANS", 10_000)
+)
 
 # Instant eval at scale (tracer/views/instant_eval_scale.py). The server refuses
 # a run above MAX_ROWS, holds one above CONFIRM_ROWS for the person to confirm

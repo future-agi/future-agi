@@ -4407,9 +4407,67 @@ def _held_elsewhere(
             agent_version__agent_definition_id=version.agent_definition_id,
         )
         .exclude(id=by_environment)
-        .only("id", "agent_version_id")
+        .only("id", "agent_version_id", "organization_id")
     )
     return any(version.id in _default_lineage(other) for other in others)
+
+
+def _held_elsewhere_ids(
+    by_environment: Any,
+    versions: Iterable[AgentVersion],
+    runtimes: Mapping[Any, Any],
+) -> set[Any]:
+    """Subset of ``versions`` IDs that another environment made or whose default
+    descends from them, fetched once for a versions list read."""
+    candidate_list = list(versions)
+    if not candidate_list:
+        return set()
+
+    held: set[Any] = set()
+    created_for_by_version: dict[Any, str] = {}
+    for version in candidate_list:
+        runtime = runtimes.get(version.id)
+        created_for = getattr(runtime, "asked_for", None)
+        if created_for and str(created_for) != str(by_environment):
+            created_for_by_version[version.id] = str(created_for)
+
+    if created_for_by_version:
+        live_creators = {
+            str(env_id)
+            for env_id in HostedHarnessJob.no_workspace_objects.filter(
+                id__in=set(created_for_by_version.values()),
+                environment__isnull=True,
+            ).values_list("id", flat=True)
+        }
+        for version_id, creator_id in created_for_by_version.items():
+            if creator_id in live_creators:
+                held.add(version_id)
+
+    remaining = [version for version in candidate_list if version.id not in held]
+    if not remaining:
+        return held
+
+    scopes = {
+        (version.organization_id, version.agent_definition_id) for version in remaining
+    }
+    other_lineage: set[Any] = set()
+    for organization_id, definition_id in scopes:
+        others = (
+            HostedHarnessJob.no_workspace_objects.filter(
+                organization_id=organization_id,
+                environment__isnull=True,
+                agent_version__agent_definition_id=definition_id,
+            )
+            .exclude(id=by_environment)
+            .only("id", "agent_version_id", "organization_id")
+        )
+        for other in others:
+            other_lineage.update(_default_lineage(other))
+
+    for version in remaining:
+        if version.id in other_lineage:
+            held.add(version.id)
+    return held
 
 
 def _discarded_by(runtime: HarnessAgentVersionRuntime, by_environment: Any) -> bool:

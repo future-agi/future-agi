@@ -5,7 +5,18 @@ export const NODE_TYPES = {
   LLM_PROMPT: "llm_prompt",
   AGENT: "agent",
   HTTP_REQUEST: "http_request",
+  CODE_EXECUTION: "code_execution",
   CONDITIONAL: "conditional",
+};
+
+export const CODE_EXECUTION_LANGUAGES = [
+  { value: "python", label: "Python" },
+  { value: "javascript", label: "JavaScript" },
+];
+
+export const DEFAULT_CODE_SNIPPETS = {
+  python: "def main(inputs):\n    return inputs\n",
+  javascript: "function main(inputs) {\n  return inputs;\n}\n",
 };
 
 export const AGENT_NODE = {
@@ -30,6 +41,13 @@ export const NODE_TYPE_CONFIG = {
     description: "Make an HTTP request to an external API",
     iconSrc: "/assets/icons/integrations/cloud-storage.svg",
     color: "status.success.fg",
+  },
+  [NODE_TYPES.CODE_EXECUTION]: {
+    id: NODE_TYPES.CODE_EXECUTION,
+    title: "Code Execution",
+    description: "Run Python or JavaScript code",
+    iconSrc: "/assets/icons/ic_actions.svg",
+    color: "status.info.fg",
   },
   [NODE_TYPES.CONDITIONAL]: {
     id: NODE_TYPES.CONDITIONAL,

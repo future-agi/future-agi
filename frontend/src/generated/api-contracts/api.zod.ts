@@ -8577,6 +8577,14 @@ export const AgentccGatewaysConfigResponse = zod.object({
         default_timeout: zod.number(),
         max_concurrent: zod.number(),
         conn_pool_size: zod.number(),
+        has_api_key: zod.boolean().optional(),
+        key_hint: zod
+          .object({
+            fragment: zod.string().min(1),
+            added_by_role: zod.string().min(1).optional(),
+            added_at: zod.iso.datetime({ offset: true }).optional(),
+          })
+          .optional(),
       }),
     ),
     logging: zod
@@ -21920,12 +21928,21 @@ export const McpSessionsDeleteResponse = zod.object({
  */
 
 export const modelHubAiEvalWriterCreateBodyOutputFormatDefault = `prompt`;
+export const modelHubAiEvalWriterCreateBodyCurrentCodeMax = 100000;
 
 export const ModelHubAiEvalWriterCreateBody = zod.object({
   description: zod.string().min(1),
   output_format: zod
-    .enum(["prompt", "messages", "test_data"])
+    .enum(["prompt", "messages", "test_data", "code"])
     .default(modelHubAiEvalWriterCreateBodyOutputFormatDefault),
+  language: zod.enum(["python", "javascript"]).optional(),
+  input_variables: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
+  current_code: zod
+    .string()
+    .max(modelHubAiEvalWriterCreateBodyCurrentCodeMax)
+    .optional(),
 });
 
 export const modelHubAiEvalWriterCreateResponseStatusDefault = true;
@@ -21938,6 +21955,7 @@ export const ModelHubAiEvalWriterCreateResponse = zod.object({
     prompt: zod.string().min(1).optional(),
     messages: zod.array(zod.record(zod.string(), zod.string())).optional(),
     test_data: zod.record(zod.string(), zod.string()).optional(),
+    code: zod.string().min(1).optional(),
   }),
 });
 
@@ -111089,6 +111107,12 @@ export const SimulateApiHarnessEnvironmentsDesignReviewImpactResponse =
       }),
     ),
     rules: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        text: zod.string().min(1),
+      }),
+    ),
+    use_cases: zod.array(
       zod.object({
         id: zod.string().min(1),
         text: zod.string().min(1),

@@ -1,7 +1,8 @@
 import { getRandomId } from "src/utils/getRandomId";
 import {
-  NODE_TYPES,
+  DEFAULT_CODE_SNIPPETS,
   DEFAULT_CONDITIONAL_BRANCHES,
+  NODE_TYPES,
 } from "../../utils/constants";
 
 /**
@@ -212,6 +213,17 @@ export function getDefaultValues(nodeData) {
       authPassword: mergedConfig?.auth?.password || "",
       timeout: mergedConfig?.timeout ?? 30,
       retries: mergedConfig?.retries ?? 0,
+    };
+  }
+
+  if (nodeData?.type === NODE_TYPES.CODE_EXECUTION) {
+    const language =
+      mergedConfig?.language === "javascript" ? "javascript" : "python";
+    return {
+      ...baseValues,
+      language,
+      code: mergedConfig?.code ?? DEFAULT_CODE_SNIPPETS[language],
+      timeoutSeconds: mergedConfig?.timeout_seconds ?? 30,
     };
   }
 
@@ -442,13 +454,14 @@ export function mapNodeDetailToNodeData(apiNode, existingNode) {
     };
   }
 
-  // Fallback: merge label and ports
+  // Fallback: merge label, ports, and raw config (e.g. code_execution)
   return {
     ...existingNode,
     data: {
       ...existingNode?.data,
       label: apiNode.name || existingNode?.data?.label,
       ports: apiNode.ports || existingNode?.data?.ports || [],
+      ...(apiNode.config !== undefined ? { config: apiNode.config } : {}),
     },
   };
 }

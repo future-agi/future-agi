@@ -185714,6 +185714,33 @@
                 }
             }
         },
+        "GatewayConfigProviderKeyHint": {
+            "required": [
+                "fragment"
+            ],
+            "type": "object",
+            "properties": {
+                "fragment": {
+                    "title": "Fragment",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "added_by_role": {
+                    "title": "Added by role",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "added_at": {
+                    "title": "Added at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "GatewayConfigProvider": {
             "required": [
                 "id",
@@ -185784,6 +185811,13 @@
                     "title": "Conn pool size",
                     "type": "integer",
                     "x-nullable": true
+                },
+                "has_api_key": {
+                    "title": "Has api key",
+                    "type": "boolean"
+                },
+                "key_hint": {
+                    "$ref": "#/definitions/GatewayConfigProviderKeyHint"
                 }
             }
         },
@@ -211029,9 +211063,33 @@
                     "enum": [
                         "prompt",
                         "messages",
-                        "test_data"
+                        "test_data",
+                        "code"
                     ],
                     "default": "prompt"
+                },
+                "language": {
+                    "title": "Language",
+                    "type": "string",
+                    "enum": [
+                        "python",
+                        "javascript"
+                    ]
+                },
+                "input_variables": {
+                    "title": "Input variables",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "current_code": {
+                    "title": "Current code",
+                    "type": "string",
+                    "maxLength": 100000
                 }
             }
         },
@@ -211062,6 +211120,12 @@
                         "type": "string",
                         "x-nullable": true
                     },
+                    "x-nullable": true
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "minLength": 1,
                     "x-nullable": true
                 }
             }
@@ -317075,12 +317139,32 @@
                 }
             }
         },
+        "DesignImpactUseCase": {
+            "required": [
+                "id",
+                "text"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "text": {
+                    "title": "Text",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
         "DesignImpact": {
             "required": [
                 "kind",
                 "id",
                 "tools",
-                "rules"
+                "rules",
+                "use_cases"
             ],
             "type": "object",
             "properties": {
@@ -317107,6 +317191,12 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/DesignImpactRule"
+                    }
+                },
+                "use_cases": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DesignImpactUseCase"
                     }
                 }
             }

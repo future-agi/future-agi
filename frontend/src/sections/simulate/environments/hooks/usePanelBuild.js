@@ -30,6 +30,13 @@ import {
   valuesFromPreflight,
 } from "../buildDrawer/forms/refusedValues";
 import { keyGate } from "../panels/keyGate";
+import {
+  classifyErrorReason,
+  classifySourceKind,
+  trackBuildPreflightCompleted,
+  trackBuildSourcePrepared,
+  trackBuildSubmitted,
+} from "../buildDrawer/buildTelemetry";
 
 const sourceIdentity = (draft) =>
   JSON.stringify(
@@ -159,6 +166,12 @@ export default function usePanelBuild() {
         if (seq === runSeq.current) {
           buildAfterCheck.current = false;
           setPreparing(false);
+          const { failureClass } = classifyErrorReason(e);
+          trackBuildSourcePrepared({
+            status: "rejected",
+            sourceKind: classifySourceKind(source),
+            reasonCode: failureClass,
+          });
           enqueueSnackbar(errorMessage(e), { variant: "error" });
         }
         return;
@@ -166,6 +179,10 @@ export default function usePanelBuild() {
       // Superseded by an edit (resetPreflight) or a newer run meanwhile.
       if (seq !== runSeq.current) return;
       setPreparing(false);
+      trackBuildSourcePrepared({
+        status: "accepted",
+        sourceKind: classifySourceKind(result.draft ?? source),
+      });
       dropStaleTyped(result.draft, result.credentialValues);
       // Only the redacted draft is staged for build; the raw credentialValues
       // ride the preflight and create requests (write-only) and are never persisted.
@@ -264,11 +281,22 @@ export default function usePanelBuild() {
           // id the workspace can't resolve.
           if (skipped || !envId) {
             setCommitting(false);
+            trackBuildSubmitted({
+              status: "skipped",
+              sourceKind: classifySourceKind(draft),
+              failureClass: "unbuildable_source",
+            });
             enqueueSnackbar("This source can't be built yet.", {
               variant: "error",
             });
             return;
           }
+          trackBuildSubmitted({
+            status: "submitted",
+            envId,
+            sourceKind: classifySourceKind(draft),
+            parallelism: draft.parallelism,
+          });
           clearBuildDrafts();
           // New build on a stopped build passes the stopped one on, so its page can offer to delete it.
           const replaces = new URLSearchParams(window.location.search).get(
@@ -290,15 +318,35 @@ export default function usePanelBuild() {
         // silently strand the user on the form.
         onError: (error) => {
           setCommitting(false);
+          const { failureClass, httpStatus } = classifyErrorReason(error);
           const refused = valuesFromCreateError(error);
           if (refused.length) {
+            trackBuildSubmitted({
+              status: "failed",
+              sourceKind: classifySourceKind(draft),
+              failureClass: "refused_values",
+              httpStatus,
+            });
             setCreateRefusal(refused);
             setRefusedAgentId(agentOfCreateError(error));
             return;
           }
-          if (!handleCreditError(error)) {
-            enqueueSnackbar(errorMessage(error), { variant: "error" });
+          if (handleCreditError(error)) {
+            trackBuildSubmitted({
+              status: "failed",
+              sourceKind: classifySourceKind(draft),
+              failureClass: "credit_exhaustion",
+              httpStatus,
+            });
+            return;
           }
+          trackBuildSubmitted({
+            status: "failed",
+            sourceKind: classifySourceKind(draft),
+            failureClass,
+            httpStatus,
+          });
+          enqueueSnackbar(errorMessage(error), { variant: "error" });
         },
         onSettled: () => {
           commitInFlight.current = false;
@@ -381,6 +429,30 @@ export default function usePanelBuild() {
     !hasBlock &&
     Boolean(keys?.proceed) &&
     !!preflight.data?.credentials;
+
+  const lastTrackedPreflight = useRef(null);
+  useEffect(() => {
+    if (preparing || preflight.isPending || (!prepared && !lastSource.current))
+      return;
+    const settled = preflight.error || preflight.data;
+    if (!settled || lastTrackedPreflight.current === settled) return;
+    lastTrackedPreflight.current = settled;
+    trackBuildPreflightCompleted({
+      data: preflight.data,
+      error: preflight.error,
+      keys,
+      canCommit,
+      sourceKind: classifySourceKind(prepared ?? lastSource.current),
+    });
+  }, [
+    preparing,
+    preflight.isPending,
+    preflight.data,
+    preflight.error,
+    keys,
+    canCommit,
+    prepared,
+  ]);
 
   const status =
     preparing || preflight.isPending

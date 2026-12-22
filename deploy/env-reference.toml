@@ -2945,12 +2945,6 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Skip start-up checks in the backend containers."
 
     [[part.section.row]]
-    keys = ["TEMPORAL_TEST_EXECUTION_ENABLED"]
-    default = "`true`"
-    setups = ["S", "D", "H"]
-    text = "Run test executions as Temporal workflows."
-
-    [[part.section.row]]
     keys = ["PROMPT_SIM_MAX_CONCURRENT_PER_ORG"]
     default = "`10`"
     setups = ["S", "D", "H"]
@@ -3164,6 +3158,12 @@ container start (or when its image is built).
     default = "`https://api.typesafe.ai`"
     setups = ["S", "D", "H"]
     text = "TypeSafe's API, for `JEV_TRANSPORT=direct` only (a sandbox or a proxy in front of TypeSafe). With the default `gateway` transport the gateway calls TypeSafe and this is not read."
+
+    [[part.section.row]]
+    keys = ["RUN_EVALUATION_MAX_SPANS"]
+    default = "`10000`"
+    setups = ["S", "D", "H"]
+    text = "Most spans one re-run of an eval over a project version (Re-run in Run insights, Run in trace error localization) queues. A version with more spans of the eval's span type is refused before any result is deleted. At least `1`."
 
     [[part.section.row]]
     keys = ["INSTANT_EVAL_MAX_ROWS"]

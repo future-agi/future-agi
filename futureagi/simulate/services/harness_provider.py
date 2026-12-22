@@ -2322,8 +2322,9 @@ def _connector_credential_readiness(
     verifiable = (VALIDATED_API_KEYS | MODEL_PROVIDER_API_KEYS) - family_aliases
     # Static code reads stay bounded to verifiable provider keys (avoiding noise from
     # heuristic regexes). How the code reads a verifiable key decides whether it is
-    # required, over `scan_required_envs`, except a model key the scan requires;
-    # other scan names are always required.
+    # required, over `scan_required_envs`, except a model key the scan requires (unless
+    # another model key is already strictly required and the scan listed multiple
+    # nullable selector alternatives); other scan names are always required.
     # Runner-reserved names are stripped so preflight never asks for platform keys.
     recognized_source_keys = verifiable | (
         _KNOWN_AGENT_SERVICE_API_KEYS - family_aliases
@@ -2426,14 +2427,15 @@ def _connector_credential_readiness(
             llm_options = candidates
             required_api_keys -= set(llm_options)
     elif not remote:
-        # When at least one model provider key is unconditionally required
-        # elsewhere in the repo (e.g. OPENAI_API_KEY in voice/embedding helpers),
-        # other model-provider keys that appeared only via nullable alternatives
-        # (e.g. a multi-provider selector file) remain optional rather than required.
-        required_api_keys -= (
-            (safe_nullable_keys & MODEL_PROVIDER_API_KEYS)
-            - strict_model_keys
-            - safe_scan_required
+        # A model key the code requires unconditionally (e.g. OPENAI_API_KEY in
+        # voice/embedding helpers) already covers the agent's LLM. Keep a single
+        # scan-named nullable model key required (e.g. a JS/TS plain process.env read
+        # for a second required LLM), while treating multiple scan-listed nullable
+        # alternatives as a multi-provider selector rather than simultaneous requirements.
+        nullable_model = safe_nullable_keys & MODEL_PROVIDER_API_KEYS
+        scan_named = nullable_model & safe_scan_required
+        required_api_keys -= nullable_model - (
+            scan_named if len(scan_named) == 1 else set()
         )
     other_choice_names = {name for grp in other_choice_groups for name in grp}
     optional_extra = (
@@ -9344,15 +9346,21 @@ class SandboxHarnessProvider:
         return Response(result, status=status.HTTP_201_CREATED)
 
     def health(self) -> dict[str, Any]:
-        from simulate.services.harness_sandbox import HarnessSandboxUnavailable
+        from simulate.services.harness_sandbox import (
+            HarnessSandboxRejected,
+            HarnessSandboxUnavailable,
+        )
 
         client = self._client()
         try:
             client.health()
-            reachable = True
-        except HarnessSandboxUnavailable:
-            reachable = False
-        return {"configured": reachable, "provider": "sandbox", "url": client.base_url}
+            # /health needs no token, so an authenticated read follows: the server
+            # refuses a wrong or missing token there, as it does on every real call.
+            client.list_jobs()
+            configured = True
+        except (HarnessSandboxRejected, HarnessSandboxUnavailable):
+            configured = False
+        return {"configured": configured, "provider": "sandbox", "url": client.base_url}
 
 
 class _SandboxMappingError(RuntimeError):
