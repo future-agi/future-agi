@@ -2333,6 +2333,48 @@ def test_voice_receipt_still_promotes_auto_repository_agent_with_late_contract(
     assert call.call_metadata["call_channel"] == "livekit"
 
 
+@pytest.mark.parametrize("freeze_before_provision", [False, True])
+def test_voice_receipt_promotes_connected_auto_repo_agent_frozen_to_livekit(
+    client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+    reading_on,
+    freeze_before_provision,
+):
+    AgentDefinition.objects.filter(id=agent.id).update(
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT
+    )
+    environment = _job(_post(client, workspace, _creation(agent)))
+    payload = dict(environment.payload)
+    payload["agent"] = {**(payload.get("agent") or {}), "connector": "auto"}
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        payload=payload
+    )
+    environment.refresh_from_db()
+
+    def _freeze_to_livekit():
+        frozen = dict(environment.payload)
+        frozen["agent"] = {**(frozen.get("agent") or {}), "connector": "livekit"}
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            payload=frozen
+        )
+        environment.refresh_from_db()
+
+    if freeze_before_provision:
+        _freeze_to_livekit()
+    _provision(environment, modality="text")
+    if not freeze_before_provision:
+        _freeze_to_livekit()
+
+    call = _ingest_voice_receipt(environment)
+
+    refreshed = AgentDefinition.no_workspace_objects.get(id=agent.id)
+    assert refreshed.agent_type == AgentDefinition.AgentTypeChoices.VOICE
+    assert call.call_metadata["call_channel"] == "livekit"
+
+
 def test_a_livekit_agent_with_no_workspace_builds_from_the_dialogs_request(
     auth_client, client, user, workspace, gates, settings
 ):
