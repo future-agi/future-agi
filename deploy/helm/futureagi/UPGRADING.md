@@ -152,6 +152,16 @@ Review four release changes before upgrading an existing release:
      pods. If an old writer accidentally salt-wrapped an `enc::` row, new pods
      unwrap it transparently on read and `encrypt_provider_credentials --repair`
      (or normal backfill) normalizes it to a single `enc::` ciphertext.
+5. **Gateway webhook headers and signing secrets are stored encrypted.** New and
+   edited webhooks keep them only in the encrypted columns. The post-rollout step
+   encrypts webhooks saved earlier and reports counts under
+   `webhook_credentials`; it needs a persistent `INTEGRATION_ENCRYPTION_KEY` and
+   can be run again. v1.68.0 and earlier read and write only the plaintext
+   columns. During the rollout, a pod of such a release sends a webhook that a new
+   pod created or edited without its headers and signature, and a header or secret
+   change saved by an old pod on that webhook is not used. Avoid editing webhooks
+   until every old pod has exited. After a rollback to such a release, enter the
+   headers and secret of webhooks changed since the upgrade again.
 
 ### Django admin defaults (`config.adminEnabled` and `config.adminRequire2fa`)
 
@@ -342,6 +352,27 @@ with `FI_UPGRADE_RECONCILE_PHASE=post-rollout` (`SERVICE_TYPE=bootstrap`,
 `STARTUP_DB_MUTATION_MODE=operator`, `NO_STARTUP_DB_MUTATIONS=false`),
 encrypting any legacy plaintext monitor delivery credentials (`enc:v1:`) once
 all pods can read encrypted rows.
+
+Gateway org configs can also hold secrets in clear (cache backend, A2A agent,
+audit sink and alert channel credentials). No upgrade step encrypts them.
+`python manage.py agentcc_encrypt_org_config_secrets` counts them in every
+config version, and `--apply` encrypts them. Run `--apply` only after every pod
+runs a release that has this command and you no longer plan to roll back: an
+earlier release sends the encrypted values to the gateway as they are, which
+breaks those integrations until you move forward again or enter each secret
+again.
+
+Encrypted org-config secrets, including those a config save encrypts, can be
+read only with the integration encryption keys. When you rotate those keys, keep
+the old key configured until `python manage.py integrations_reencrypt` reports
+0 remaining and 0 undecryptable and lists the `agentcc_org_config` columns among
+the columns it checked. Releases without `agentcc_encrypt_org_config_secrets`
+do not list or move them: with such a release, do not remove the old key.
+
+`integrations_reencrypt` changes nothing until you pass
+`--external-readers-updated`, which confirms that every reader outside the app,
+such as a span collector deployment, already has the newest key. `--dry-run`
+only counts and does not need it.
 
 When upgrading from `v1.67.0` or earlier (`v1.68.0`+ reads `enc:v1:`), use
 `--wait`: `--wait` (and Argo CD / Flux health gating before `PostSync`) starts

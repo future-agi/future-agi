@@ -51,7 +51,8 @@ let fail;
 let failPanel;
 let ruleStats;
 function answer(url) {
-  if (fail || (failPanel && url.includes(failPanel))) return Promise.reject(new Error("down"));
+  if (fail || (failPanel && url.includes(failPanel)))
+    return Promise.reject(new Error("down"));
   if (url.includes("guardrail-overview")) {
     return Promise.resolve({ data: { result: DEMO_OVERVIEW } });
   }
@@ -90,13 +91,11 @@ describe("Guardrails > Analytics", () => {
   it("retains historical counts, trends and the range picker while checks are off now", async () => {
     pipeline.off = true;
     renderPage(<GuardrailAnalyticsTab gatewayId="gw-1" />);
-    expect(
-      await screen.findByText(/recorded history remains available/),
-    ).toBeInTheDocument();
+    // The page banner says guardrails are off; the tab does not repeat it.
     const strip = await screen.findByRole("group", { name: "Last 7 days" });
     expect(await within(strip).findByText("592")).toBeInTheDocument();
     expect(await screen.findByTestId("row-pii-detection")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "24H" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "24h" })).toBeEnabled();
     expect(chart.props.series).toEqual([{ name: "Matches", data: [0, 43] }]);
   });
 
@@ -139,7 +138,7 @@ describe("Guardrails > Analytics", () => {
     const user = userEvent.setup();
     renderPage(<GuardrailAnalyticsTab gatewayId="gw-1" />);
     await screen.findByTestId("row-pii-detection");
-    await user.click(screen.getByRole("button", { name: "24H" }));
+    await user.click(screen.getByRole("button", { name: "24h" }));
     expect(
       await screen.findByRole("group", { name: "Last 24 hours" }),
     ).toBeInTheDocument();
@@ -171,23 +170,40 @@ describe("Guardrails > Analytics", () => {
   });
 
   it.each([
-    ["guardrail-overview", "Try overview again"],
-    ["guardrail-rules", "Try rules again"],
-    ["guardrail-trends", "Try trend again"],
-  ])("R3-CONTROLS-04 isolates a failed %s read and retries only that panel", async (panel, retryLabel) => {
-    failPanel = panel;
-    renderPage(<GuardrailAnalyticsTab gatewayId="gw-1" />);
-    const retry = await screen.findByRole("button", { name: retryLabel });
-    expect(screen.queryByText("No requests in this window")).not.toBeInTheDocument();
-    expect(screen.queryByText("No rule matched in this window")).not.toBeInTheDocument();
-    if (panel !== "guardrail-rules") expect(await screen.findByTestId("row-pii-detection")).toBeInTheDocument();
-    if (panel !== "guardrail-trends") expect(await screen.findByTestId("chart")).toBeInTheDocument();
-    const otherReads = get.mock.calls.filter(([url]) => !url.includes(panel)).length;
-    failPanel = null;
-    await userEvent.click(retry);
-    expect(await screen.findByTestId("row-pii-detection")).toBeInTheDocument();
-    expect(get.mock.calls.filter(([url]) => !url.includes(panel))).toHaveLength(otherReads);
-  });
+    ["guardrail-overview", "Try again"],
+    ["guardrail-rules", "Try again"],
+    ["guardrail-trends", "Try again"],
+  ])(
+    "R3-CONTROLS-04 isolates a failed %s read and retries only that panel",
+    async (panel, retryLabel) => {
+      failPanel = panel;
+      renderPage(<GuardrailAnalyticsTab gatewayId="gw-1" />);
+      const retry = await screen.findByRole("button", { name: retryLabel });
+      expect(
+        screen.queryByText("No requests in this window"),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("No rule matched in this window"),
+      ).not.toBeInTheDocument();
+      if (panel !== "guardrail-rules")
+        expect(
+          await screen.findByTestId("row-pii-detection"),
+        ).toBeInTheDocument();
+      if (panel !== "guardrail-trends")
+        expect(await screen.findByTestId("chart")).toBeInTheDocument();
+      const otherReads = get.mock.calls.filter(
+        ([url]) => !url.includes(panel),
+      ).length;
+      failPanel = null;
+      await userEvent.click(retry);
+      expect(
+        await screen.findByTestId("row-pii-detection"),
+      ).toBeInTheDocument();
+      expect(
+        get.mock.calls.filter(([url]) => !url.includes(panel)),
+      ).toHaveLength(otherReads);
+    },
+  );
 
   it("has an error state that is not an empty one", async () => {
     fail = true;

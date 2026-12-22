@@ -360,7 +360,9 @@ describe("Logs tools on a phone", () => {
       phase = "failed";
       vi.setSystemTime(now + 1000);
       await user.click(screen.getByRole("button", { name: "Refresh" }));
-      await screen.findByText(/Request logs could not be refreshed/);
+      const logsAlert = (
+        await screen.findByText(/Request logs could not be refreshed/)
+      ).closest('[role="alert"]');
       await screen.findByText(/Request volume could not be refreshed/);
       expect(
         within(list).getByRole("button", { name: /gpt-4o/ }),
@@ -370,7 +372,10 @@ describe("Logs tools on a phone", () => {
       ).toBeVisible();
 
       phase = "recovered";
-      await user.click(screen.getByRole("button", { name: "Try again" }));
+      // The logs notice's one retry refreshes both reads.
+      await user.click(
+        within(logsAlert).getByRole("button", { name: "Try again" }),
+      );
       await within(list).findByRole("button", { name: /fresh-model/ });
       expect(
         await screen.findByRole("img", { name: /5 requests, 1 errors/ }),

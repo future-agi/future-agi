@@ -1,4 +1,4 @@
-"""HTTP status code semantics for ``GET /tracer/trace/{id}/``."""
+"""HTTP status code semantics for trace and span detail endpoints."""
 
 import uuid
 
@@ -13,8 +13,10 @@ from tracer.services.clickhouse.v2.query_builders.trace_detail import (
     TraceDetailHandlerV2,
 )
 from tracer.services.clickhouse.v2.trace_detail_reads import (
+    TraceDetailNotFound,
     TraceDetailReadUnavailable,
 )
+from tracer.views.observation_span import ObservationSpanView
 
 
 def _raise(exc: Exception):
@@ -152,3 +154,56 @@ def test_trace_detail_span_limit_keeps_503_and_says_retry_cannot_help(
     assert body["code"] == "service_unavailable"
     assert "1,000 spans" in body["detail"]
     assert "retry" not in body["detail"].lower()
+
+
+@pytest.mark.django_db
+def test_span_detail_missing_span_returns_404(auth_client, monkeypatch):
+    span_id = str(uuid.uuid4())
+    expected_message = get_error_message("OBSERVATION_SPAN_NOT_FOUND")
+    monkeypatch.setattr(
+        ObservationSpanView,
+        "_retrieve_clickhouse",
+        _raise(TraceDetailNotFound()),
+    )
+    monkeypatch.setattr("tracer.views.observation_span.V2AnalyticsQueryService", object)
+
+    response = auth_client.get(f"/tracer/observation-span/{span_id}/")
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    body = response.json()
+    assert body == GeneralMethods().not_found(expected_message).data
+    assert body["status"] is False
+    assert body["code"] == "not_found"
+
+
+@pytest.mark.django_db
+def test_span_detail_unexpected_error_returns_500_without_leaking_detail(
+    auth_client, monkeypatch
+):
+    span_id = str(uuid.uuid4())
+    monkeypatch.setattr(
+        ObservationSpanView,
+        "_retrieve_clickhouse",
+        _raise(RuntimeError("private clickhouse failure")),
+    )
+    monkeypatch.setattr("tracer.views.observation_span.V2AnalyticsQueryService", object)
+
+    with capture_logs() as events:
+        response = auth_client.get(f"/tracer/observation-span/{span_id}/")
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    body = response.json()
+    expected = GeneralMethods().internal_server_error_response(
+        "Span details could not be loaded"
+    )
+    assert body == expected.data
+    assert body["status"] is False
+    assert body["code"] == "server_error"
+    assert "Span details could not be loaded" in str(body)
+    assert "private" not in response.content.decode()
+    failure_events = [
+        event for event in events if event.get("event") == "span_detail_request_failed"
+    ]
+    assert len(failure_events) == 1
+    assert failure_events[0]["outcome"] == "server_error"
+    assert failure_events[0]["span_id"] == span_id

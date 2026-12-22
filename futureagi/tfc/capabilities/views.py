@@ -11,6 +11,7 @@ from agentic_eval.core_evals.fi_utils.custom_code_pause import (
     PAUSED_MESSAGE,
     custom_code_paused,
 )
+from model_hub.services.experiment_source_capabilities import get_experiment_run_sources
 from model_hub.services.huggingface_capability import (
     HUGGINGFACE_IMPORT_UNAVAILABLE,
     huggingface_import_available,
@@ -127,6 +128,11 @@ class CapabilitiesView(APIView):
                 settings.AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED
             ),
             "voice_provider_import_enabled": collector_grants_enabled(),
+            # A caller with no workspace seat gets the no-workspace answer, so
+            # the report never names a workspace it cannot open.
+            "experiment_run_sources": get_experiment_run_sources(
+                None if has_no_workspace_access(request) else request
+            ),
         }
 
         # A caller marked ``no_workspace_access`` (a member below organization

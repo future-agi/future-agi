@@ -369,14 +369,18 @@ def get_overview_kpis(queryset, period_start, period_end, metric_buckets=None):
         else 0.0
     )
 
-    # P95 latency (Python-side)
+    # P95 latency (Python-side; read from stored rows only).
     latency_values = list(
         current_qs.order_by("latency_ms").values_list("latency_ms", flat=True)[
             :MAX_PERCENTILE_SAMPLE
         ]
     )
-    percentiles = _compute_percentiles(latency_values, (0.95,))
-    p95_latency = percentiles[0.95]
+    if latency_values:
+        p95_latency = _compute_percentiles(latency_values, (0.95,))[0.95]
+    elif total_requests > 0:
+        p95_latency = None
+    else:
+        p95_latency = 0.0
 
     # Active models
     if current_unstored and current_unstored["models"]:
@@ -425,8 +429,12 @@ def get_overview_kpis(queryset, period_start, period_end, metric_buckets=None):
             :MAX_PERCENTILE_SAMPLE
         ]
     )
-    prev_percentiles = _compute_percentiles(prev_latency_values, (0.95,))
-    prev_p95 = prev_percentiles[0.95]
+    if prev_latency_values:
+        prev_p95 = _compute_percentiles(prev_latency_values, (0.95,))[0.95]
+    elif prev_total > 0:
+        prev_p95 = None
+    else:
+        prev_p95 = 0.0
 
     if prev_unstored and prev_unstored["models"]:
         prev_active_models = len(
@@ -480,8 +488,12 @@ def get_overview_kpis(queryset, period_start, period_end, metric_buckets=None):
             "trend": _compute_trend(cache_hit_rate, prev_cache_hit_rate),
         },
         "p95_latency_ms": {
-            "value": round(p95_latency, 2),
-            "trend": _compute_trend(p95_latency, prev_p95),
+            "value": round(p95_latency, 2) if p95_latency is not None else None,
+            "trend": (
+                None
+                if p95_latency is None or prev_p95 is None
+                else _compute_trend(p95_latency, prev_p95)
+            ),
         },
         "active_models": {
             "value": active_models,
@@ -1491,19 +1503,21 @@ def get_request_volume(queryset, period_start, period_end, granularity, zone=UTC
         if granularity in CALENDAR_GRANULARITIES
         else trunc_cls("started_at", tzinfo=UTC)
     )
-    has_error_category = any(
-        f.name == "error_category" for f in queryset.model._meta.get_fields()
-    )
-    if has_error_category:
-        refused = Q(error_category__in=REFUSED_CATEGORIES)
-        not_refused = ~refused | Q(error_category__isnull=True)
-    else:
-        refused = Q(metadata__error_category__in=REFUSED_CATEGORIES)
-        not_refused = ~refused | Q(metadata__error_category__isnull=True)
+    # Rows stored before the error_category column existed carry the category
+    # in metadata only; a row with neither is not a refusal.
+    refused = Q(refusal_category__in=REFUSED_CATEGORIES)
+    not_refused = Q(refusal_category__isnull=True) | ~refused
 
     rows = list(
         queryset.filter(started_at__gte=period_start, started_at__lte=period_end)
-        .annotate(bucket=trunc_expr)
+        .annotate(
+            bucket=trunc_expr,
+            refusal_category=Coalesce(
+                "error_category",
+                KeyTextTransform("error_category", "metadata"),
+                output_field=TextField(),
+            ),
+        )
         .values("bucket")
         .annotate(
             request_count=Count("id"),

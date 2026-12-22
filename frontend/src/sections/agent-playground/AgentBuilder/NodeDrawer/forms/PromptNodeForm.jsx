@@ -1,7 +1,7 @@
 import React, { startTransition, useMemo } from "react";
 import PropTypes from "prop-types";
 import { Alert, Box, Divider } from "@mui/material";
-import LoadingButton from "@mui/lab/LoadingButton";
+import NodeDrawerFooter from "../NodeDrawerFooter";
 import { useFormContext, useWatch } from "react-hook-form";
 import { useQueryClient } from "@tanstack/react-query";
 import CreateResponseSchema from "src/components/custom-model-options/CreateResponseSchema";
@@ -175,7 +175,7 @@ export default function PromptNodeForm({ nodeId }) {
         display: "flex",
         flexDirection: "column",
         gap: 1.25,
-        height: "100%",
+        flexGrow: 1,
       }}
     >
       {/* Unsupported output format error */}
@@ -256,74 +256,111 @@ export default function PromptNodeForm({ nodeId }) {
         disabled={isUnsupportedOutputFormat}
       />
 
-      {/* Save Button - always at bottom */}
-      <Box
-        sx={{
-          display: "flex",
-          justifyContent: "flex-end",
-          pt: 1.5,
-          borderTop: 1,
-          borderColor: "divider",
-        }}
-      >
-        <LoadingButton
-          type="submit"
-          variant="outlined"
-          size="small"
-          loading={isPending}
-          disabled={isUnsupportedOutputFormat}
-          onClick={handleSubmit(async (data) => {
-            // Check name uniqueness against other nodes
-            const storeState = useAgentPlaygroundStore.getState();
-            const otherNodes = storeState.nodes.filter((n) => n.id !== nodeId);
-            const nameExists = otherNodes.some(
-              (n) => n.data?.label === data.name,
-            );
-            if (nameExists) {
-              enqueueSnackbar("A node with this name already exists", {
-                variant: "error",
-              });
+      <NodeDrawerFooter
+        isPending={isPending}
+        saveDisabled={isUnsupportedOutputFormat}
+        onSave={handleSubmit(async (data) => {
+          // Check name uniqueness against other nodes
+          const storeState = useAgentPlaygroundStore.getState();
+          const otherNodes = storeState.nodes.filter((n) => n.id !== nodeId);
+          const nameExists = otherNodes.some(
+            (n) => n.data?.label === data.name,
+          );
+          if (nameExists) {
+            enqueueSnackbar("A node with this name already exists", {
+              variant: "error",
+            });
+            return;
+          }
+
+          // Capture old label before updating for variable propagation
+          const currentNode = storeState.nodes.find((n) => n.id === nodeId);
+          const oldLabel = currentNode?.data?.label || nodeId;
+          const outputLabel = currentNode?.data?.ports?.find(
+            (p) => p.direction === PORT_DIRECTION.OUTPUT,
+          )?.display_name;
+          const newLabel = data.name || nodeId;
+          const shouldPropagateRename = oldLabel !== newLabel;
+          const shouldPropagateBeforeDraftCreate =
+            shouldPropagateRename &&
+            (storeState.currentAgent?.is_draft === false ||
+              storeState._isDraftCreating);
+
+          const payload = buildPayload(data);
+          const nodeUpdate = {
+            label: newLabel,
+            config: {
+              version: data.version,
+              prompt_version_id: data.prompt_version_id,
+              prompt_template_id: data.prompt_template_id,
+              templateFormat: data.templateFormat || "mustache",
+              modelConfig: data.modelConfig,
+              messages: data.messages,
+              payload,
+            },
+          };
+
+          clearValidationErrorNode(nodeId);
+          const prevData = currentNode?.data;
+          const graphSnapshot = {
+            nodes: [...storeState.nodes],
+            edges: [...storeState.edges],
+            selectedNode: storeState.selectedNode,
+          };
+
+          // Always apply optimistic update first
+          updateNodeData(nodeId, nodeUpdate);
+          if (shouldPropagateBeforeDraftCreate) {
+            useAgentPlaygroundStore
+              .getState()
+              .propagateVariableRename(
+                nodeId,
+                oldLabel,
+                newLabel,
+                outputLabel,
+                outputLabel,
+              );
+          }
+
+          const draftResult = await ensureDraft({ skipDirtyCheck: true });
+
+          if (draftResult === false) {
+            useAgentPlaygroundStore
+              .getState()
+              .restoreGraphSnapshot(graphSnapshot);
+            return;
+          }
+
+          if (draftResult !== "created") {
+            // Already a draft — fire individual PATCH
+            let apiResponse;
+            try {
+              apiResponse = await partialUpdate(nodeId, nodeUpdate);
+            } catch {
+              if (shouldPropagateBeforeDraftCreate) {
+                const currentStore = useAgentPlaygroundStore.getState();
+                const originalNodeStillPresent = currentStore.nodes.some(
+                  (node) => node.id === nodeId,
+                );
+                if (originalNodeStillPresent) {
+                  currentStore.restoreGraphSnapshot(graphSnapshot);
+                }
+              } else if (prevData) {
+                updateNodeData(nodeId, prevData);
+              }
+              enqueueSnackbar("Failed to save prompt", { variant: "error" });
               return;
             }
 
-            // Capture old label before updating for variable propagation
-            const currentNode = storeState.nodes.find((n) => n.id === nodeId);
-            const oldLabel = currentNode?.data?.label || nodeId;
-            const outputLabel = currentNode?.data?.ports?.find(
-              (p) => p.direction === PORT_DIRECTION.OUTPUT,
-            )?.display_name;
-            const newLabel = data.name || nodeId;
-            const shouldPropagateRename = oldLabel !== newLabel;
-            const shouldPropagateBeforeDraftCreate =
-              shouldPropagateRename &&
-              (storeState.currentAgent?.is_draft === false ||
-                storeState._isDraftCreating);
+            const storeData = apiResponse
+              ? mapPatchResponseToStoreData(apiResponse)
+              : nodeUpdate;
+            updateNodeData(nodeId, storeData);
+          }
 
-            const payload = buildPayload(data);
-            const nodeUpdate = {
-              label: newLabel,
-              config: {
-                version: data.version,
-                prompt_version_id: data.prompt_version_id,
-                prompt_template_id: data.prompt_template_id,
-                templateFormat: data.templateFormat || "mustache",
-                modelConfig: data.modelConfig,
-                messages: data.messages,
-                payload,
-              },
-            };
-
-            clearValidationErrorNode(nodeId);
-            const prevData = currentNode?.data;
-            const graphSnapshot = {
-              nodes: [...storeState.nodes],
-              edges: [...storeState.edges],
-              selectedNode: storeState.selectedNode,
-            };
-
-            // Always apply optimistic update first
-            updateNodeData(nodeId, nodeUpdate);
-            if (shouldPropagateBeforeDraftCreate) {
+          // BOTH paths: propagate label rename
+          if (shouldPropagateRename && !shouldPropagateBeforeDraftCreate) {
+            startTransition(() => {
               useAgentPlaygroundStore
                 .getState()
                 .propagateVariableRename(
@@ -333,70 +370,18 @@ export default function PromptNodeForm({ nodeId }) {
                   outputLabel,
                   outputLabel,
                 );
-            }
-
-            const draftResult = await ensureDraft({ skipDirtyCheck: true });
-
-            if (draftResult === false) {
-              useAgentPlaygroundStore
-                .getState()
-                .restoreGraphSnapshot(graphSnapshot);
-              return;
-            }
-
-            if (draftResult !== "created") {
-              // Already a draft — fire individual PATCH
-              let apiResponse;
-              try {
-                apiResponse = await partialUpdate(nodeId, nodeUpdate);
-              } catch {
-                if (shouldPropagateBeforeDraftCreate) {
-                  const currentStore = useAgentPlaygroundStore.getState();
-                  const originalNodeStillPresent = currentStore.nodes.some(
-                    (node) => node.id === nodeId,
-                  );
-                  if (originalNodeStillPresent) {
-                    currentStore.restoreGraphSnapshot(graphSnapshot);
-                  }
-                } else if (prevData) {
-                  updateNodeData(nodeId, prevData);
-                }
-                enqueueSnackbar("Failed to save prompt", { variant: "error" });
-                return;
-              }
-
-              const storeData = apiResponse
-                ? mapPatchResponseToStoreData(apiResponse)
-                : nodeUpdate;
-              updateNodeData(nodeId, storeData);
-            }
-
-            // BOTH paths: propagate label rename
-            if (shouldPropagateRename && !shouldPropagateBeforeDraftCreate) {
-              startTransition(() => {
-                useAgentPlaygroundStore
-                  .getState()
-                  .propagateVariableRename(
-                    nodeId,
-                    oldLabel,
-                    newLabel,
-                    outputLabel,
-                    outputLabel,
-                  );
-              });
-            }
-
-            queryClient.invalidateQueries({
-              queryKey: ["agent-playground", "node-detail"],
             });
-            // The drawer closes on save, so say that the prompt was saved.
-            enqueueSnackbar("Prompt saved", { variant: "success" });
-            clearSelectedNode();
-          })}
-        >
-          Save prompt
-        </LoadingButton>
-      </Box>
+          }
+
+          queryClient.invalidateQueries({
+            queryKey: ["agent-playground", "node-detail"],
+          });
+          // The drawer closes on save, so say that the prompt was saved.
+          enqueueSnackbar("Prompt saved", { variant: "success" });
+          clearSelectedNode();
+        })}
+        saveLabel="Save prompt"
+      />
 
       {/* Create Response Schema Modal */}
       <CreateResponseSchema

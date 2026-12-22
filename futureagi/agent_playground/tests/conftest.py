@@ -298,6 +298,17 @@ def active_graph_version(db, graph):
 
 
 @pytest.fixture
+def derived_graph_version(db, graph, active_graph_version):
+    """Create a draft v3 GraphVersion based on active_graph_version."""
+    return GraphVersion.no_workspace_objects.create(
+        graph=graph,
+        version_number=3,
+        status=GraphVersionStatus.DRAFT,
+        base_version=active_graph_version,
+    )
+
+
+@pytest.fixture
 def referenced_graph_version(db, referenced_graph):
     """Create a draft GraphVersion for the referenced graph."""
     return GraphVersion.no_workspace_objects.create(
@@ -1224,10 +1235,14 @@ def _make_eval_check_template(
 
 @pytest.fixture
 def eval_node_template(db):
-    """The eval NodeTemplate, built from the registered definition."""
-    from agent_playground.templates.eval_node import EVAL_TEMPLATE
+    """The eval NodeTemplate, seeded from the registered definition."""
+    from agent_playground.management.commands.seed_node_templates import (
+        seed_node_templates,
+    )
+    from agent_playground.templates.eval_node import EVAL_TEMPLATE_NAME
 
-    return NodeTemplate.no_workspace_objects.create(**EVAL_TEMPLATE)
+    seed_node_templates(NodeTemplate, template_filter=EVAL_TEMPLATE_NAME)
+    return NodeTemplate.no_workspace_objects.get(name=EVAL_TEMPLATE_NAME)
 
 
 @pytest.fixture

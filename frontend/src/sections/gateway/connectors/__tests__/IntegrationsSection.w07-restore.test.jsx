@@ -79,7 +79,7 @@ function tree() {
   );
 }
 const OFF_SENTENCE = "The MCP catalog is off or its status is unavailable.";
-const NOT_AVAILABLE = "Connectors are not available in this deployment.";
+const NOT_AVAILABLE = "Connectors aren't available in this deployment";
 const ON = { catalog: true, credential_vault: true, virtual_servers: true };
 
 // The grid, filter bar and drawer stay while
@@ -93,7 +93,9 @@ describe("Integrations stays while MCP status loads, fails or a switch is off", 
     expect(screen.queryByText(OFF_SENTENCE)).toBeNull();
     const loading = screen.getByRole("status", { name: "Loading apps" });
     expect(loading).toBeVisible();
-    expect(loading.querySelectorAll(".MuiSkeleton-root").length).toBeGreaterThan(0);
+    expect(
+      loading.querySelectorAll(".MuiSkeleton-root").length,
+    ).toBeGreaterThan(0);
     expect(screen.queryByText("catalogue filters")).toBeNull();
     expect(screen.queryByTestId("catalogue-drawer")).toBeNull();
   });
@@ -107,7 +109,7 @@ describe("Integrations stays while MCP status loads, fails or a switch is off", 
     expect(
       await screen.findByRole("heading", { name: "Apps could not be loaded" }),
     ).toBeVisible();
-    expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
     expect(screen.queryByTestId("catalogue-drawer")).toBeNull();
   });
 

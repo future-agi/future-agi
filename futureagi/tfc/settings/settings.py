@@ -107,6 +107,18 @@ AGENT_EVAL_CONTEXT_DIGEST_TASKS = (
     os.getenv("AGENT_EVAL_CONTEXT_DIGEST_TASKS", "false").strip().lower() in _TRUTHY_ENV
 )
 
+# Default-OFF switch for naming the model an agent evaluation ran on. OFF, the
+# eval task Usage view and the SDK eval result answer as before. ON, each run
+# there gains ran_on_label: the product name of the model the run ran on when
+# it is not the chosen one (evaluations/ran_on.py), else null. An agent run
+# shows the model its evaluator was given as the chosen one: on the Usage view
+# when the run records it, in the SDK result when no requested model is
+# recorded. Read per request by the API only: set it on the API and restart.
+# Charging is unchanged.
+EVAL_RAN_ON_LABEL_ENABLED = os.getenv(
+    "EVAL_RAN_ON_LABEL_ENABLED", "false"
+).strip().lower() in ("true", "1", "yes", "on")
+
 
 def _split_env(name: str, default: str = "") -> list[str]:
     """Parse a comma-separated env var into a list."""
@@ -1066,6 +1078,25 @@ CODE_EXECUTOR_LOCAL_FALLBACK = os.getenv(
 AGENT_PLAYGROUND_CODE_NODE_ENABLED = os.getenv(
     "AGENT_PLAYGROUND_CODE_NODE_ENABLED", "false"
 ).lower() in ("true", "1", "yes")
+# Organizations that may use code nodes while the flag above is on:
+# comma-separated organization IDs, or "*" for every organization.
+# Empty: no organization.
+AGENT_PLAYGROUND_CODE_NODE_ORG_IDS = frozenset(
+    org_id.strip()
+    for org_id in os.getenv("AGENT_PLAYGROUND_CODE_NODE_ORG_IDS", "").split(",")
+    if org_id.strip()
+)
+# Code node test runs: request budgets (DRF-style rates) and how many may run
+# at once per organization.
+CODE_NODE_TEST_RUN_ORG_THROTTLE_RATE = os.getenv(
+    "CODE_NODE_TEST_RUN_ORG_THROTTLE_RATE", "60/min"
+)
+CODE_NODE_TEST_RUN_USER_THROTTLE_RATE = os.getenv(
+    "CODE_NODE_TEST_RUN_USER_THROTTLE_RATE", "20/min"
+)
+CODE_NODE_TEST_RUN_ORG_CONCURRENCY = max(
+    1, int(os.getenv("CODE_NODE_TEST_RUN_ORG_CONCURRENCY", "3") or "3")
+)
 
 # How Jev evaluators reach TypeSafe, always on the org's own key. "gateway"
 # (default) sends them to the AgentCC gateway's /v1/systemone on
@@ -1458,6 +1489,23 @@ ERROR_FEED_GROUPING_LSH_NARROWING_ENABLED = os.getenv(
 # selects its infrastructure implementation independently through HOSTED_SANDBOX_PROVIDER.
 HARNESS_PUBLIC_BASE_URL = os.getenv("HARNESS_PUBLIC_BASE_URL", "")
 HARNESS_PROVIDER = os.getenv("HARNESS_PROVIDER", "hosted")
+HARNESS_GUEST_DRIVER = os.getenv("HARNESS_GUEST_DRIVER", "sandbox").strip().lower()
+ALLOW_FAKE_HARNESS_GUEST = os.getenv(
+    "ALLOW_FAKE_HARNESS_GUEST", ""
+).strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+HARNESS_FAKE_GUEST_SCRIPT = os.getenv(
+    "HARNESS_FAKE_GUEST_SCRIPT", "voice_vapi_happy"
+).strip()
+HARNESS_FAKE_GUEST_SPEED = float(os.getenv("HARNESS_FAKE_GUEST_SPEED") or "0")
+HARNESS_FAKE_GUEST_BASE_URL = os.getenv("HARNESS_FAKE_GUEST_BASE_URL", "").strip()
+HARNESS_FAKE_GUEST_CANCEL_TIMEOUT_SECONDS = float(
+    os.getenv("HARNESS_FAKE_GUEST_CANCEL_TIMEOUT_SECONDS") or "300"
+)
 HARNESS_MAX_ARTIFACT_BYTES = _env_int("HARNESS_MAX_ARTIFACT_BYTES", 5368709120)
 HOSTED_SANDBOX_PROVIDER = os.getenv("HOSTED_SANDBOX_PROVIDER", "daytona")
 ALK_HARNESS_SANDBOX_URL = os.getenv("ALK_HARNESS_SANDBOX_URL", "")
@@ -2118,6 +2166,35 @@ HARNESS_ALK_FEATURE_ORG_IDS = frozenset(
 HARNESS_AGENT_READING_ENABLED = os.getenv(
     "HARNESS_AGENT_READING_ENABLED", ""
 ).lower() in ("1", "true", "yes")
+SIMULATE_LIVE_VIEW_ENABLED = os.getenv("SIMULATE_LIVE_VIEW_ENABLED", "").lower() in (
+    "1",
+    "true",
+    "yes",
+)
+SIMULATE_LIVE_VIEW_ORG_IDS = frozenset(
+    org_id.strip()
+    for org_id in os.getenv("SIMULATE_LIVE_VIEW_ORG_IDS", "").split(",")
+    if org_id.strip()
+)
+# Publish multi-event Live View commits as a single live_run.event_batch channel
+# message instead of one live_run.event per frame. Keep False during rolling
+# deploys/rollbacks until every ASGI consumer carries live_run_event_batch.
+LIVE_VIEW_WS_BATCH_PUBLISH_ENABLED = os.getenv(
+    "LIVE_VIEW_WS_BATCH_PUBLISH_ENABLED", ""
+).lower() in ("1", "true", "yes")
+# Allowed host suffixes for Vapi live listen capability WebSocket URLs.
+LIVE_VIEW_VAPI_LISTEN_HOST_SUFFIXES = tuple(
+    suffix.strip().lower()
+    for suffix in os.getenv("LIVE_VIEW_VAPI_LISTEN_HOST_SUFFIXES", ".vapi.ai").split(
+        ","
+    )
+    if suffix.strip()
+)
+# Retention window (in days) before pruning high-volume heartbeat/scenario_turn
+# rows from simulate_hosted_harness_event for terminal jobs.
+LIVE_VIEW_EVENT_RETENTION_DAYS = max(
+    1, int(os.getenv("LIVE_VIEW_EVENT_RETENTION_DAYS", "14"))
+)
 # Charging a customer for each reading of an agent and each scan for agents. Off, nothing
 # is charged for any reading, background ones included, and one log line per reading says
 # what it would have cost. Not to be turned on until the rule for which outcomes are
@@ -2813,6 +2890,11 @@ DATA_UPLOAD_MAX_NUMBER_FIELDS = DATA_UPLOAD_MAX_NUMBER_FILES + 24
 init_sentry(component="django")
 
 # gRPC-framework settings
+# The framework passes SERVER_INTERCEPTORS as given to grpc.aio.server()
+# (grpcrunaioserver) or grpc.server() (grpcrunserver), so these are instances,
+# not import strings, and each server needs its own kind.
+from tfc.grpc_call_log import server_interceptors  # noqa: E402
+
 GRPC_FRAMEWORK = {
     "ROOT_HANDLERS_HOOK": "tracer.handlers.grpc_handlers",
     "DEFAULT_AUTHENTICATION_CLASSES": [
@@ -2822,6 +2904,10 @@ GRPC_FRAMEWORK = {
         ("grpc.max_receive_message_length", 100 * 1024 * 1024),  # 100MB
         ("grpc.max_send_message_length", 100 * 1024 * 1024),  # 100MB
     ],
+    # One "grpc_call" log line per call: method, status, duration, whether an
+    # x-api-key header was sent (never its value) and the status class. The
+    # interceptor matches the server this command runs.
+    "SERVER_INTERCEPTORS": server_interceptors(),
 }
 
 
