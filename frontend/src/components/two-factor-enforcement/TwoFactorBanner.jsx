@@ -22,6 +22,11 @@ export default function TwoFactorBanner() {
   const [dismissed, setDismissed] = useState(false);
 
   const has2faEnabled = Boolean(user?.has_2fa_enabled ?? user?.has2faEnabled);
+  const org2faRequired = Boolean(
+    user?.org_2fa_required ?? user?.org2faRequired,
+  );
+  const org2faGraceEndsAt =
+    user?.org_2fa_grace_ends_at ?? user?.org2faGraceEndsAt ?? null;
   const isOn2faSetupRoute = location.pathname.startsWith(
     paths.dashboard.settings.root,
   );
@@ -33,15 +38,10 @@ export default function TwoFactorBanner() {
     }
   }, []);
 
-  // Check user-info for org 2FA requirement (grace period or expired block) and
-  // listen for 403 enforcement-block events dispatched by the axios interceptor.
+  // Sync user-info for org 2FA requirement (grace period or expired block).
+  // Depend on primitive fields so unrelated user object identity changes do
+  // not clear a 403 enforcement-block event.
   useEffect(() => {
-    const org2faRequired = Boolean(
-      user?.org_2fa_required ?? user?.org2faRequired,
-    );
-    const org2faGraceEndsAt =
-      user?.org_2fa_grace_ends_at ?? user?.org2faGraceEndsAt;
-
     if (!org2faRequired || has2faEnabled) {
       setGraceEnds(null);
       setBlocked(false);
@@ -60,7 +60,10 @@ export default function TwoFactorBanner() {
       setGraceEnds(null);
       setBlocked(true);
     }
+  }, [org2faRequired, org2faGraceEndsAt, has2faEnabled]);
 
+  // Listen for 403 enforcement-block events dispatched by the axios interceptor.
+  useEffect(() => {
     const handler = () => {
       if (!has2faEnabled) {
         setBlocked(true);
@@ -69,7 +72,7 @@ export default function TwoFactorBanner() {
 
     window.addEventListener(ENFORCEMENT_BLOCK_EVENT, handler);
     return () => window.removeEventListener(ENFORCEMENT_BLOCK_EVENT, handler);
-  }, [user, has2faEnabled]);
+  }, [has2faEnabled]);
 
   // ------------------------------------------------------------------
   // Handlers
@@ -103,7 +106,7 @@ export default function TwoFactorBanner() {
   if (blocked && !has2faEnabled) {
     if (isOn2faSetupRoute) {
       return (
-        <Alert severity="error" sx={{ borderRadius: 0 }}>
+        <Alert severity="error">
           <Typography variant="body2">
             Your organization requires two-factor authentication. Set up an
             authenticator app or passkey below to restore full access.
