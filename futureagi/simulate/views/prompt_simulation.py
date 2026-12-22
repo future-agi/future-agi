@@ -724,6 +724,9 @@ class ExecutePromptSimulationView(APIView):
                         "status": result["status"],
                         "total_scenarios": result["total_scenarios"],
                         "total_calls": result["total_calls"],
+                        "skipped_dataset_row_count": result.get(
+                            "skipped_dataset_row_count", 0
+                        ),
                         "scenario_ids": final_scenario_ids,
                     }
                 )
