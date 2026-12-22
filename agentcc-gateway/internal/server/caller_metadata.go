@@ -327,7 +327,7 @@ var reservedMetadataKeys = setOf(
 	metaSourceChoice,      // The auto pool's managed source choice
 	metaQueuedOrgProvider, // Pinned org provider selected before async enqueue
 	"routing_strategy", "routing_strategy_applied", "routing_rule", "routing_variant",
-	"provider_locked", "provider_lock_target", "race_winner",
+	"provider_locked", "provider_lock_target",
 	"complexity_tier", "complexity_score", "complexity_source", "complexity_provider",
 	"complexity_override", "complexity_original_model",
 	"fallback_model", "fallback_provider", "failover_attempts", "failover_original_provider",

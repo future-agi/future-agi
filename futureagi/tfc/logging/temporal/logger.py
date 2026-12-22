@@ -33,6 +33,7 @@ from ..credential_scrub import scrub_credentials_processor
 from ..processors import (
     add_otel_context,
     add_pid_and_tid,
+    drop_personal_fields,
     drop_user_email,
     redact_clickhouse_query_sql,
 )
@@ -112,6 +113,7 @@ def configure_temporal_logging():
         drop_user_email,
         scrub_credentials_processor,
         redact_clickhouse_query_sql,
+        drop_personal_fields,
     ]
 
     renderer = (

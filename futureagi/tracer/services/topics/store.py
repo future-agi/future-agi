@@ -16,13 +16,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import uuid
 from datetime import datetime, timedelta
 
 import structlog
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
-from django.db.models import Max, Q
+from django.db.models import F, Lookup, Max, Q
 from django.utils import timezone
 
 from tracer.models.topics import (
@@ -44,6 +45,9 @@ Window = tuple[datetime, datetime]
 
 MAP_ONLY_LENS = "did"
 OTHER = "Other"
+# The key on a unit's reading in a lens that names the suggestion (review
+# item) the nightly run grouped it into (``mark_suggestion``).
+SUGGESTION_KEY = "suggestion"
 OTHER_STATUS = "other"
 HUMAN = "human"
 SESSIONS = "sessions"
@@ -60,6 +64,16 @@ _FACT_KEYS_FIXED = frozenset(
 # new reading, so it does not count as one more read.
 _MERGE_ONLY_KEYS = frozenset({"lens_readings", "embeddings", "embed_model"})
 _OUTCOME_ALIASES = {"partial": FactOutcome.PARTIALLY_RESOLVED}
+# Above this many units, a read narrowed to them sends their ids as one
+# value (``unit_id = ANY(...)``, ``_AnyOf``), not one placeholder an id: hub
+# filters keep every matching unit, up to hundreds of thousands, and an id
+# list that long is slow to send and to plan.
+ID_ARRAY_MIN = 1000
+_CANONICAL_CHARS = frozenset("0123456789abcdef-")
+# A dashed lower-case uuid: what ``canonical_unit_id`` writes back for one.
+_CANONICAL_UUID = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+)
 
 
 def _pid(project) -> str:
@@ -70,6 +84,15 @@ def _pid(project) -> str:
 def canonical_unit_id(unit_id) -> str:
     """A unit id as stored: a uuid as its dashed lower-case form, anything
     else as given, without surrounding spaces."""
+    if (
+        type(unit_id) is str
+        and len(unit_id) == 36
+        and unit_id[8] == unit_id[13] == unit_id[18] == unit_id[23] == "-"
+        and _CANONICAL_CHARS.issuperset(unit_id)
+    ):
+        # Already canonical (what uuid.UUID would write back), without the
+        # parse: a filter's 180,000 ids are checked on every read.
+        return unit_id
     text = str(unit_id if unit_id is not None else "").strip()
     try:
         return str(uuid.UUID(text))
@@ -78,12 +101,65 @@ def canonical_unit_id(unit_id) -> str:
 
 
 def _canonical_ids(unit_ids) -> list[str]:
+    if isinstance(unit_ids, set | frozenset) and unit_ids:
+        # A hub filter's ids (``scope.matching_unit_ids``) come as a set of
+        # canonical uuids, tens of thousands of them, narrowed on every
+        # read: checked in one pass at C speed, they are kept as they are
+        # (a set holds each once), where one call an id took 0.2 s.
+        ids = list(unit_ids)
+        try:
+            if all(map(_CANONICAL_UUID.fullmatch, ids)):
+                return ids
+        except TypeError:  # an id that is not a string: one by one below
+            pass
     seen: dict[str, None] = {}
     for unit_id in unit_ids or ():
         canonical = canonical_unit_id(unit_id)
         if canonical:
             seen.setdefault(canonical, None)
     return list(seen)
+
+
+def _narrows(unit_ids, window: Window | None) -> bool:
+    """Whether a read over ``window`` must narrow to ``unit_ids``: not when
+    they are every unit of a window holding it (``scope.AllUnits``)."""
+    held = getattr(unit_ids, "window", None)
+    if not held or window is None:
+        return True
+    return not (held[0] <= window[0] and window[1] <= held[1])
+
+
+def of_units(qs, unit_ids):
+    """``qs`` narrowed to the given units (by ``unit_id``). Up to
+    ID_ARRAY_MIN ids are bound one each; more travel as one array
+    (``unit_id = ANY(...)``), which Postgres checks with a hash while it
+    reads the window's rows, so a filter keeping 180,000 sessions narrows
+    in one pass. No ids keep nothing."""
+    ids = _canonical_ids(unit_ids)
+    if len(ids) <= ID_ARRAY_MIN:
+        return qs.filter(unit_id__in=ids)
+    return qs.filter(_AnyOf(F("unit_id"), ids))
+
+
+class _AnyOf(Lookup):
+    """``<column> = ANY(...)`` over the ids, used as a filter (``of_units``):
+    one newline-joined text split on the server (``string_to_array``), which
+    read 110,000 ids a third faster than the same ids bound as an array; an
+    id holding a newline sends the array. The column is compiled as Django
+    aliases it, so the narrowed queryset reads the same inside a subquery."""
+
+    lookup_name = "topics_any_of"
+    prepare_rhs = False
+
+    def as_sql(self, compiler, connection):
+        lhs, lhs_params = self.process_lhs(compiler, connection)
+        ids = list(self.rhs)
+        if any("\n" in unit_id for unit_id in ids):
+            return f"{lhs} = ANY(%s::varchar[])", (*lhs_params, ids)
+        return (
+            f"{lhs} = ANY(string_to_array(%s, %s))",
+            (*lhs_params, "\n".join(ids), "\n"),
+        )
 
 
 def _fact_field_names() -> frozenset[str]:
@@ -248,6 +324,57 @@ def assign(
     raise RuntimeError("unreachable")  # pragma: no cover
 
 
+def assign_many(
+    project,
+    lens: str,
+    facts,
+    topic_id: str | None,
+    *,
+    assigned_by: str,
+    taxonomy_version: int,
+) -> int:
+    """Places every fact in one topic of the lens (None is Other), as
+    ``assign`` places one, in one update of their rows and one insert of the
+    rows they lack, so a move of thousands of units is a few queries. A
+    person's row is replaced only by another person's. Returns how many
+    facts were placed."""
+    pid = _pid(project)
+    facts = list(facts)
+    if any(str(fact.project_id) != pid or fact.deleted for fact in facts):
+        raise ValueError("Assignments require live facts in this project.")
+    if not facts:
+        return 0
+    by_id = {fact.pk: fact for fact in facts}
+    fields = {
+        "topic_id": topic_id or None,
+        "sub_topic_id": None,
+        "distance": None,
+        "assigned_by": assigned_by,
+        "taxonomy_version": int(taxonomy_version or 0),
+    }
+    with transaction.atomic():
+        rows = TopicAssignment._base_manager.filter(
+            project_id=pid, lens=lens, fact_id__in=list(by_id), deleted=False
+        )
+        held = set(rows.select_for_update().values_list("fact_id", flat=True))
+        movable = rows if assigned_by == HUMAN else rows.exclude(assigned_by=HUMAN)
+        placed = movable.update(**fields, updated_at=timezone.now())
+        new = [
+            TopicAssignment(
+                project_id=pid,
+                lens=lens,
+                fact_id=fact_id,
+                unit_id=fact.unit_id,
+                started_at=fact.started_at,
+                **fields,
+            )
+            for fact_id, fact in by_id.items()
+            if fact_id not in held
+        ]
+        TopicAssignment._base_manager.bulk_create(new, batch_size=1000)
+    return placed + len(new)
+
+
 def write_centroids(
     project, lens: str, taxonomy_version: int, rows, embed_model: str
 ) -> int:
@@ -281,6 +408,149 @@ def write_centroids(
     return written
 
 
+# ─── What an added topic took ────────────────────────────────────────────────
+# A topic a person added keeps a note, in its origin_ref, of where each
+# session it took was before: the sessions it was made from, and the ones
+# its sorting moved in. Undoing the add, or removing the topic while it
+# sorts, puts each session still in it back there and drops the note. The
+# note groups sessions by the place they came from and names each once, at
+# most MAX_NOTED of them (about 200 KB). The lens's next re-sort drops a
+# note older than the undo window, and the topic's page read leaves it out.
+TOOK = "took"
+TOOK_KEPT = timedelta(hours=24)
+# Topic rows are read whole by the lens's reads, so the note stays small: an
+# added topic whose note names this many sessions takes no more (the
+# re-sort leaves the rest where they are), so its undo stays exact.
+MAX_NOTED = 5000
+# Placed by: the session had no place in the lens before.
+UNPLACED = ""
+_RETURN_CHUNK = 1000
+
+
+def placed_now(rows) -> dict[str, tuple]:
+    """{unit id: (topic id, sub-topic id, placed by, distance)} of assignment
+    rows as they are."""
+    placed = {}
+    for row in rows:
+        topic_id = getattr(row, "topic_id", None)
+        sub_id = getattr(row, "sub_topic_id", None)
+        placed[str(row.unit_id)] = (
+            str(topic_id) if topic_id else None,
+            str(sub_id) if sub_id else None,
+            getattr(row, "assigned_by", None) or UNPLACED,
+            getattr(row, "distance", None),
+        )
+    return placed
+
+
+def took_note(origin_ref) -> dict | None:
+    ref = origin_ref if isinstance(origin_ref, dict) else {}
+    note = ref.get(TOOK)
+    return note if isinstance(note, dict) else None
+
+
+def note_took(origin_ref, moves: dict, now) -> dict:
+    """``origin_ref`` with ``moves`` added to what its topic took: {unit id:
+    (topic id, sub-topic id, placed by, distance)} of where each session was
+    (placed by UNPLACED: it had no place). A session noted already keeps its
+    first place."""
+    ref = dict(origin_ref) if isinstance(origin_ref, dict) else {}
+    note = took_note(ref) or {}
+    groups: list[dict] = [
+        {
+            "topic": group.get("topic"),
+            "sub": group.get("sub"),
+            "by": group.get("by") or UNPLACED,
+            "units": list(group.get("units") or []),
+            "dist": list(group.get("dist") or []),
+        }
+        for group in note.get("from") or []
+        if isinstance(group, dict)
+    ]
+    seen = {unit_id for group in groups for unit_id in group["units"]}
+    index = {(group["topic"], group["sub"], group["by"]): group for group in groups}
+    for raw_id, (topic_id, sub_id, by, distance) in moves.items():
+        unit_id = str(raw_id)
+        if unit_id in seen:
+            continue
+        if len(seen) >= MAX_NOTED:
+            break
+        seen.add(unit_id)
+        key = (topic_id or None, sub_id or None, by or UNPLACED)
+        group = index.get(key)
+        if group is None:
+            group = {
+                "topic": key[0],
+                "sub": key[1],
+                "by": key[2],
+                "units": [],
+                "dist": [],
+            }
+            index[key] = group
+            groups.append(group)
+        group["units"].append(unit_id)
+        group["dist"].append(None if distance is None else round(float(distance), 6))
+    ref[TOOK] = {"at": note.get("at") or now.isoformat(), "from": groups}
+    return ref
+
+
+def note_expired(origin_ref, now: datetime) -> bool:
+    """Whether the topic's note is older than the undo window."""
+    note = took_note(origin_ref)
+    if note is None:
+        return False
+    try:
+        at = datetime.fromisoformat(str(note.get("at")))
+    except ValueError:
+        return True
+    return at < now - TOOK_KEPT
+
+
+def give_back(project, lens: str, topic_id, note, taxonomy_version: int, now) -> int:
+    """Puts each session the topic ``topic_id`` still holds of those its
+    ``note`` names back where it was: its topic (None is Other), subtopic,
+    placer and distance. One that had no place loses the one it was given.
+    Returns how many."""
+    pid = _pid(project)
+    returned = 0
+    for group in (note or {}).get("from") or []:
+        if not isinstance(group, dict):
+            continue
+        units = [str(unit_id) for unit_id in group.get("units") or []]
+        distances = dict(zip(units, group.get("dist") or [], strict=False))
+        for start in range(0, len(units), _RETURN_CHUNK):
+            held = TopicAssignment.no_workspace_objects.filter(
+                project_id=pid,
+                lens=lens,
+                topic_id=topic_id,
+                unit_id__in=units[start : start + _RETURN_CHUNK],
+            )
+            if not group.get("by"):
+                returned += held.update(deleted=True, deleted_at=now, updated_at=now)
+                continue
+            rows = list(held.only("id", "unit_id"))
+            for row in rows:
+                row.topic_id = group.get("topic") or None
+                row.sub_topic_id = group.get("sub") or None
+                row.assigned_by = group["by"]
+                row.distance = distances.get(str(row.unit_id))
+                row.taxonomy_version = int(taxonomy_version or 0)
+                row.updated_at = now
+            TopicAssignment.no_workspace_objects.bulk_update(
+                rows,
+                [
+                    "topic",
+                    "sub_topic",
+                    "assigned_by",
+                    "distance",
+                    "taxonomy_version",
+                    "updated_at",
+                ],
+            )
+            returned += len(rows)
+    return returned
+
+
 # ─── Reads ───────────────────────────────────────────────────────────────────
 def facts(
     project,
@@ -296,8 +566,8 @@ def facts(
         qs = qs.filter(unit=unit)
     if window is not None:
         qs = qs.filter(started_at__gte=window[0], started_at__lt=window[1])
-    if unit_ids is not None:
-        qs = qs.filter(unit_id__in=_canonical_ids(unit_ids))
+    if unit_ids is not None and _narrows(unit_ids, window):
+        qs = of_units(qs, unit_ids)
     return qs
 
 
@@ -351,13 +621,84 @@ def assignments(
     )
     if window is not None:
         qs = qs.filter(started_at__gte=window[0], started_at__lt=window[1])
-    if unit_ids is not None:
-        qs = qs.filter(unit_id__in=_canonical_ids(unit_ids))
+    if unit_ids is not None and _narrows(unit_ids, window):
+        qs = of_units(qs, unit_ids)
     if topic_ids is not None:
         ids = _expand_merged(project, lens, topic_ids)
         qs = qs.filter(Q(topic_id__in=ids) | Q(sub_topic_id__in=ids))
     if not include_other:
         qs = qs.filter(topic__isnull=False)
+    return qs
+
+
+def catch_all_ids(project, lens: str) -> list[str]:
+    """The lens's catch-all topics: top level and named "Other" (any case).
+    Their units count as Other."""
+    rows = Topic.no_workspace_objects.filter(
+        project_id=_pid(project), lens=lens, parent__isnull=True, name__iexact=OTHER
+    ).values_list("id", "name")
+    return [str(pk) for pk, name in rows if name.strip().casefold() == "other"]
+
+
+def mark_suggestion(lens: str, fact_ids, review_id) -> int:
+    """Notes on each fact's reading in ``lens`` that its unit is one of a
+    suggestion's (``review_id``, the units the nightly run grouped into it),
+    so a person adding or merging the suggestion takes exactly those units,
+    with or without a vector. A fact with no reading in the lens is left as
+    it is. Returns how many were noted."""
+    from django.db.models import JSONField
+    from django.db.models.expressions import RawSQL
+
+    ids = [str(pk) for pk in fact_ids or []]
+    if not ids:
+        return 0
+    facts = TopicSessionFact.no_workspace_objects.filter(
+        id__in=ids, lens_readings__has_key=lens
+    )
+    marked = RawSQL(
+        'jsonb_set("lens_readings", %s::text[], %s::jsonb, true)',
+        (f"{{{lens},{SUGGESTION_KEY}}}", json.dumps(str(review_id))),
+        output_field=JSONField(),
+    )
+    return facts.update(lens_readings=marked)
+
+
+def suggestion_units(project, lens: str, review_id, *, window: Window | None = None):
+    """The lens's assignments of the units marked as the suggestion's
+    (``mark_suggestion``) that are still in Other (no topic, or a catch-all
+    topic) and were not placed by a person."""
+    other = Q(topic__isnull=True) | Q(topic_id__in=catch_all_ids(project, lens))
+    lookup = {f"fact__lens_readings__{lens}__{SUGGESTION_KEY}": str(review_id)}
+    # The rows themselves, to update: never a stand-in for ``assignments``.
+    qs = TopicAssignment.no_workspace_objects.filter(
+        project_id=_pid(project), lens=lens
+    )
+    if window is not None:
+        qs = qs.filter(started_at__gte=window[0], started_at__lt=window[1])
+    return qs.filter(other, **lookup).exclude(assigned_by=HUMAN)
+
+
+def sql_of(qs) -> tuple[str, tuple]:
+    """``qs`` as SQL and its parameters, for a read that wraps it in grouped
+    SQL of its own (the Topics list's users, Split by, Who is hit hardest
+    and its grid). A queryset that can match nothing, as the reads of hub
+    filters that keep no unit are (``unit_id IN ()``), compiles to a WHERE
+    that is never true, so the read answers its empty result:
+    ``query.sql_with_params()`` raises EmptyResultSet there instead."""
+    compiled: tuple[str, tuple] = qs.query.get_compiler(
+        using=qs.db, elide_empty=False
+    ).as_sql()
+    return compiled
+
+
+def with_fact_scope(qs, project, window: Window | None = None):
+    """The assignments ``qs`` joined to their facts as ``facts`` reads them:
+    of the project, live, and (with a window) started in it. A read of the
+    assignments' facts in one join keeps the units that reading their
+    facts by id through ``facts`` keeps (a split's units)."""
+    qs = qs.filter(fact__project_id=_pid(project), fact__deleted=False)
+    if window is not None:
+        qs = qs.filter(fact__started_at__gte=window[0], fact__started_at__lt=window[1])
     return qs
 
 
@@ -519,25 +860,31 @@ def _progress(done, total) -> dict | None:
     return {"done": done, "total": total, "pct": round(pct, 4)}
 
 
-def sorting_progress(project, config) -> dict | None:
+def sorting_progress(project, config, lens: str | None = None) -> dict | None:
+    """The project's first sort while it backfills; else the re-sort under
+    way (of ``lens`` when given). Every topic a re-sort sorts reads the same
+    sessions of the lens's last 30 days, so the progress is the one furthest
+    behind, never their sum."""
     status = getattr(config, "status", None)
     if status == TopicConfigStatus.BACKFILLING:
         backfill = getattr(config, "backfill_progress", None) or {}
         if isinstance(backfill, dict) and backfill.get("total"):
             return _progress(backfill.get("done"), backfill.get("total"))
         return {"done": 0, "total": 0, "pct": 0.0}
-    done = total = 0
-    sorting = False
-    for progress in Topic.no_workspace_objects.filter(
+    topics = Topic.no_workspace_objects.filter(
         project_id=_pid(project), status__in=OPEN_STATUSES
-    ).values_list("sort_progress", flat=True):
+    )
+    if lens:
+        topics = topics.filter(lens=lens)
+    behind = None
+    for progress in topics.values_list("sort_progress", flat=True):
         if not isinstance(progress, dict):
             continue
         if progress.get("started_at") and not progress.get("finished_at"):
-            sorting = True
-            done += int(progress.get("done") or 0)
-            total += int(progress.get("total") or 0)
-    return _progress(done, total) if sorting else None
+            found = _progress(progress.get("done"), progress.get("total"))
+            if found and (behind is None or found["pct"] < behind["pct"]):
+                behind = found
+    return behind
 
 
 def coverage(project) -> dict:

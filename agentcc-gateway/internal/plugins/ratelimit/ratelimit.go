@@ -513,10 +513,7 @@ func stampRejectionMetadata(rc *models.RequestContext, scopeHeader, dimension st
 // or that of an answer a post-stage check withheld (rc.WithheldUsage), which
 // the provider gave and counted all the same.
 func answerUsage(rc *models.RequestContext) *models.Usage {
-	if rc.Response != nil {
-		return rc.Response.Usage
-	}
-	return rc.WithheldUsage
+	return rc.UsageForAccounting()
 }
 
 // tokensUsed reports what the answered request cost, from whichever response

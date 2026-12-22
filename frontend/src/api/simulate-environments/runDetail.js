@@ -301,6 +301,7 @@ export function useRunDetail(
       agentVersion: execution.agent_version ?? null,
       startedAt: execution.started_at ?? null,
       completedAt: execution.completed_at ?? null,
+      evalsUpdatedAt: execution.evals_updated_at ?? null,
       status:
         execution.status === "cancelling"
           ? isExecutionStopSettled(execution)

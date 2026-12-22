@@ -42,7 +42,7 @@ func assertClaimedWritten(t *testing.T, rdb *redis.Client, mr *miniredis.Minired
 	if len(got) != 1 || got[0]["event_id"] != billingEventID(dedupKey) || got[0]["event_type"] != "observe_add" || got[0]["amount"] != "10000" {
 		t.Fatalf("stream %v, want only the claimed observe_add for %q", got, dedupKey)
 	}
-	key := claim.KeyPrefix + billingEventID(dedupKey)
+	key := claim.key(goldenOrg, billingEventID(dedupKey))
 	if !mr.Exists(key) || mr.TTL(key) != claim.TTL {
 		t.Fatalf("claim exists=%v ttl=%s, want ttl %s", mr.Exists(key), mr.TTL(key), claim.TTL)
 	}
@@ -76,7 +76,7 @@ func TestBufferedClaimedEventWrittenWhenQueueFull(t *testing.T) {
 	if s := u.UsageSnapshot(); s.Dropped != 3 || s.ClaimedInlineAttempted != 1 || s.ClaimedInlineWritten != 1 {
 		t.Fatalf("unclaimed usage at full queue must be dropped as on dev: %+v", s)
 	}
-	if mr.Exists(claim.KeyPrefix + billingEventID("trace-events")) {
+	if mr.Exists(claim.key(goldenOrg, billingEventID("trace-events"))) {
 		t.Fatal("an events-mode event wrote a claim")
 	}
 

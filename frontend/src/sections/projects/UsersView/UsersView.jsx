@@ -43,6 +43,7 @@ const CompareGraphPair = lazy(
 );
 
 // Instant eval / Insights
+import OpenTopicsButton from "src/sections/insights-hub/OpenTopicsButton";
 import { askLink, insightsReportLink } from "../observeHandoff";
 import { USER_FILTER_FIELDS } from "../observeFilterConfig";
 import { dateLabel, viewSeed } from "../observeScope";
@@ -899,6 +900,12 @@ const UsersView = ({
         }
         onInstantEval={observeId ? openAsk : undefined}
         onInsights={observeId ? openInsights : undefined}
+        // With the Insights hub and Topics on, this project's Topics is a
+        // click away, in the toolbar as on Query; the page itself works as
+        // it always has.
+        endActions={
+          observeId ? <OpenTopicsButton projectId={observeId} /> : null
+        }
       />
 
       {/* Filter chips. Inject `display_name` so chips render the column's

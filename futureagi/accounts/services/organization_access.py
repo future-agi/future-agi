@@ -17,21 +17,78 @@ def membership_level(user: User | None, organization: Organization | None) -> in
     return user.get_membership_level(organization) or 0
 
 
+def pending_invite_levels(
+    user: User | None,
+    organization: Organization | None,
+    *,
+    for_update: bool = False,
+) -> list[int]:
+    """Return pending invite levels targeting ``user`` in ``organization``.
+
+    When ``for_update`` is True, acquires row locks in primary-key order so
+    callers holding account locks preserve the canonical lock ordering
+    (accounts -> pending invites -> organization memberships).
+    """
+    if user is None or organization is None:
+        return []
+
+    from django.db.models import Exists, Q
+    from django.db.models.functions import Collate, Lower
+
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+
+    pending = OrganizationInvite.objects.filter(
+        organization=organization,
+        status=InviteStatus.PENDING,
+    )
+    if for_update:
+        pending = pending.select_for_update()
+    email = user.email or ""
+    if email and email.isascii():
+        mailbox = email.lower()
+        siblings = (
+            User.objects.alias(mailbox=Lower(Collate("email", "C")))
+            .filter(mailbox=mailbox)
+            .exclude(pk=user.pk)
+        )
+        matched = pending.alias(mailbox=Lower(Collate("target_email", "C"))).filter(
+            Q(accepted_by_id=user.pk)
+            | (
+                Q(accepted_by__isnull=True)
+                & (Q(target_email=email) | (Q(mailbox=mailbox) & ~Exists(siblings)))
+            )
+        )
+        return [
+            int(lvl) for lvl in matched.order_by("pk").values_list("level", flat=True)
+        ]
+    fallback = pending.filter(
+        Q(accepted_by_id=user.pk) | Q(accepted_by__isnull=True, target_email=email)
+    )
+    return [int(lvl) for lvl in fallback.order_by("pk").values_list("level", flat=True)]
+
+
 def target_membership_level(
-    user: User | None, organization: Organization | None
+    user: User | None,
+    organization: Organization | None,
+    *,
+    include_pending_invites: bool = False,
 ) -> int:
-    """Return a target user's organization level, including inactive rows.
+    """Return a target user's organization level across active, inactive, and
+    optionally pending-invite state.
 
     Reads the live membership row in ``organization`` whether or not it is
-    active, so members waiting on a pending invite retain the level stored on
-    their membership row. Falls back to the legacy ``User.organization_role``
-    field only when no membership rows exist for the organization.
+    active, so members waiting on a pending invite or deactivated members retain
+    the level stored on their membership row. Falls back to the legacy
+    ``User.organization_role`` field only when no membership rows exist for the
+    organization. When ``include_pending_invites`` is True, pending invite
+    levels in ``organization`` are included via ``max``.
     """
     if user is None or organization is None:
         return 0
 
     from accounts.models.organization_membership import OrganizationMembership
 
+    base_level = 0
     membership = (
         OrganizationMembership.no_workspace_objects.filter(
             user=user, organization=organization
@@ -40,18 +97,22 @@ def target_membership_level(
         .first()
     )
     if membership is not None:
-        return int(membership.level_or_legacy)
-
-    if OrganizationMembership._base_manager.filter(
+        base_level = int(membership.level_or_legacy)
+    elif not OrganizationMembership._base_manager.filter(
         user=user, organization=organization
     ).exists():
-        return 0
+        if user.organization_id == organization.id:
+            base_level = int(
+                Level.ORG_STRING_TO_LEVEL.get(
+                    user.organization_role or "", Level.VIEWER
+                )
+            )
 
-    if user.organization_id == organization.id:
-        return int(
-            Level.ORG_STRING_TO_LEVEL.get(user.organization_role or "", Level.VIEWER)
-        )
-    return 0
+    if include_pending_invites:
+        invite_levels = pending_invite_levels(user, organization)
+        if invite_levels:
+            return max(base_level, max(invite_levels))
+    return base_level
 
 
 def can_manage_member(
@@ -61,12 +122,13 @@ def can_manage_member(
     *,
     actor_level: int | None = None,
     target_level: int | None = None,
+    include_pending_invites: bool = False,
 ) -> bool:
     """Return whether ``actor`` may manage ``target`` in ``organization``.
 
-    Matches the Members API rule (``CanManageTargetUser``): an Owner may act
-    on any member, while an Admin may act only on members strictly below their
-    own organization level.
+    Shared role check for member removal (single and bulk) and deactivation:
+    an Owner may act on any member, while an Admin may act only on members
+    strictly below their own organization level.
     """
     resolved_actor = (
         membership_level(actor, organization) if actor_level is None else actor_level
@@ -76,7 +138,11 @@ def can_manage_member(
     if resolved_actor >= Level.OWNER:
         return True
     resolved_target = (
-        target_membership_level(target, organization)
+        target_membership_level(
+            target,
+            organization,
+            include_pending_invites=include_pending_invites,
+        )
         if target_level is None
         else target_level
     )

@@ -16,6 +16,7 @@ from model_hub.serializers.contracts import (
 from model_hub.serializers.develop_dataset_contracts import (
     DatasetRowsImportedResponseSerializer,
 )
+from model_hub.utils.workspace_scope import request_organization
 from model_hub.views.utils.dataset_limit import dataset_row_add_refusal
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.utils.api_contracts import validated_request
@@ -36,7 +37,7 @@ logger = structlog.get_logger(__name__)
 
 
 def _request_organization(request):
-    return getattr(request, "organization", None) or request.user.organization
+    return request_organization(request)
 
 
 def _request_workspace_filter(request, field_name="workspace"):
@@ -61,9 +62,12 @@ def _request_workspace_filter(request, field_name="workspace"):
 
 
 def _request_dataset_queryset(request):
+    organization = _request_organization(request)
+    if organization is None:
+        return Dataset.objects.none()
     return Dataset.objects.filter(
         _request_workspace_filter(request),
-        organization=_request_organization(request),
+        organization=organization,
         deleted=False,
     )
 
@@ -179,8 +183,13 @@ class AddRowsFromExistingView(APIView):
             if num_rows is not None:
                 new_rows_count = min(new_rows_count, num_rows)
             if log_and_deduct_cost_for_resource_request is not None:
+                organization = _request_organization(request)
+                if organization is None:
+                    return self._gm.forbidden_response(
+                        "Organization context is required."
+                    )
                 call_log_row = log_and_deduct_cost_for_resource_request(
-                    getattr(request, "organization", None) or request.user.organization,
+                    organization,
                     api_call_type=APICallTypeChoices.ROW_ADD.value,
                     config={"total_rows": new_rows_count + existing_rows_count},
                     workspace=request.workspace,

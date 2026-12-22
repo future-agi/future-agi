@@ -59,6 +59,7 @@ from __future__ import annotations
 
 import argparse
 import errno
+import fnmatch
 import hashlib
 import json
 import math
@@ -66,6 +67,8 @@ import os
 import shutil
 import sys
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
@@ -131,6 +134,38 @@ LOCKED = (
 )
 MINIO_FORMAT = ".minio.sys/format.json"
 VERSITYGW = "/usr/local/bin/versitygw"
+ANONYMOUS_READ_ACTION = "s3:GetObject"
+PRIVATE_OBJECTS_SID = "PrivateObjectsNotAnonymous"
+# Kept identical to futureagi/tfc/utils/storage_client.py PRIVATE_PREFIXES
+# (enforced by deploy/tests/test_standalone_object_migration.py).
+PRIVATE_PREFIXES = (
+    "agent-fix/",
+    "harness-sources/",
+    "code-archives/",
+    "harness-conversations/",
+    "falcon-ai/",
+    "agent-contracts/",
+    "harness-environments/",
+    "harness-suites/",
+    "harness-authoring/",
+    "harness-sealed/",
+    "harness-assembled/",
+    "harness-bundles/",
+    "harness-bundle-uploads/",
+    "harness-releases/",
+    "harness-customizations/",
+    "harness-diagnostics/",
+    "harness-build-checkpoints/",
+    "environment-source-imports/",
+    "environment-source-snapshots/",
+    "harness-design-documents/",
+    "harness-trial-media/",
+    "knowledge-base/",
+    "rl-logs/",
+    "environment-contracts/",
+    "compare/",
+)
+POLICY_REJECT_CODES = ("MalformedPolicy", "InvalidPolicyDocument")
 
 # Headers copied with each object, besides Content-Type and x-amz-meta-*.
 TRANSFER_HEADERS = (
@@ -461,8 +496,7 @@ def swap_started(data: Path, state: dict) -> bool:
     if int(state.get("swap_steps", 0)) >= 1:
         return True
     return (
-        os.path.lexists(data / LEGACY)
-        and not (data / OBJECTS / MINIO_FORMAT).is_file()
+        os.path.lexists(data / LEGACY) and not (data / OBJECTS / MINIO_FORMAT).is_file()
     )
 
 
@@ -840,8 +874,7 @@ def restore_legacy(data: Path) -> None:
     if state.get("phase") != "restoring":
         if not (data / WORKDIR / DONE).exists():
             raise Refusal(
-                "there is no finished migration to undo (no"
-                f" /data/{WORKDIR}/{DONE})."
+                f"there is no finished migration to undo (no /data/{WORKDIR}/{DONE})."
             )
         if not os.path.lexists(data / LEGACY):
             raise Refusal(
@@ -978,7 +1011,7 @@ def stream_sha256(stream) -> tuple[str, int]:
     return reader.hexdigest(), reader.count
 
 
-def scan(src, latest_only: bool) -> list[BucketPlan]:
+def scan(src, latest_only: bool, *, retry_command: str = "") -> list[BucketPlan]:
     """Every bucket and object of the old store. Refuses, before anything is
     copied, what this migration cannot move as it is."""
     plans: list[BucketPlan] = []
@@ -987,13 +1020,42 @@ def scan(src, latest_only: bool) -> list[BucketPlan]:
         plan = BucketPlan(bucket)
         status = src.versioning(bucket)
         if status in ("Enabled", "Suspended") and not latest_only:
-            findings.append(
-                f"bucket {bucket}: versioning is {status}, so it can hold older"
-                " versions and delete markers. Run with --latest-only to copy"
-                " the current version of each object."
-            )
+            older_versions, delete_markers, affected_keys = src.version_history(bucket)
+            if older_versions == 0 and delete_markers == 0:
+                log(
+                    f"bucket {bucket}: versioning is {status}, but it holds no"
+                    " older versions or delete markers; proceeding."
+                )
+            else:
+                parts = []
+                if older_versions:
+                    noun = "older version" if older_versions == 1 else "older versions"
+                    parts.append(f"{older_versions} {noun}")
+                if delete_markers:
+                    noun = "delete marker" if delete_markers == 1 else "delete markers"
+                    parts.append(f"{delete_markers} {noun}")
+                dropped = " and ".join(parts)
+                keys_note = f" ({sample(affected_keys)})" if affected_keys else ""
+                cmd_hint = (
+                    f"Run `{retry_command}`"
+                    if retry_command
+                    else "Run with --latest-only"
+                )
+                findings.append(
+                    f"bucket {bucket}: versioning is {status} and holds {dropped}"
+                    f" that --latest-only would drop{keys_note}. {cmd_hint} to"
+                    " copy only the current version of each object."
+                )
         if src.default_encryption(bucket):
             findings.append(f"bucket {bucket}: default encryption is set.")
+        raw_policy = src.policy(bucket)
+        if raw_policy and "aws:principaltype" in raw_policy.lower():
+            try:
+                equivalent_versity_policy(
+                    bucket, raw_policy, reject_code="MalformedPolicy"
+                )
+            except Refusal as exc:
+                findings.append(str(exc))
         listed = list(src.list_objects(bucket))
         for item in listed:
             plan.add(item)
@@ -1063,17 +1125,23 @@ def read_plan(data: Path, run: str) -> list[BucketPlan]:
             plans.append(plan)
     except FileNotFoundError:
         raise MigrationError(
-            f"{path} is missing: run the migration again; it lists the old store"
-            " first."
+            f"{path} is missing: run the migration again; it lists the old store first."
         ) from None
     except (ValueError, KeyError, TypeError, AttributeError):
         raise MigrationError(f"{path} is not a listing this tool wrote.") from None
     return plans
 
 
-def scan_to_plan(src, data: Path, run: str, latest_only: bool = False) -> None:
+def scan_to_plan(
+    src,
+    data: Path,
+    run: str,
+    latest_only: bool = False,
+    *,
+    retry_command: str = "",
+) -> None:
     """scan, then the plan for this run's copy. A refusal writes nothing."""
-    plans = scan(src, latest_only)
+    plans = scan(src, latest_only, retry_command=retry_command)
     write_plan(data, plans, run)
     count = sum(len(plan.sizes) for plan in plans)
     log(f"the old store holds {count} objects in {len(plans)} buckets.")
@@ -1166,25 +1234,318 @@ class Manifest:
         os.replace(partial, self.path)
 
 
+def _as_str_list(value: object) -> list[str] | None:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list) and all(isinstance(item, str) for item in value):
+        return list(value)
+    return None
+
+
+def _is_anonymous_principal(principal: object) -> bool:
+    if principal == "*":
+        return True
+    if isinstance(principal, dict) and set(principal) == {"AWS"}:
+        aws = principal["AWS"]
+        return aws == "*" or aws == ["*"]
+    return False
+
+
+def _grants_object_read(actions: list[str]) -> bool:
+    return any(
+        action.lower() in ("s3:getobject", "s3:get*", "s3:*", "*") for action in actions
+    )
+
+
+def _is_minio_anonymous_condition(condition: object) -> bool:
+    if condition is None or condition == {}:
+        return True
+    if not isinstance(condition, dict) or len(condition) != 1:
+        return False
+    operator, clause = next(iter(condition.items()))
+    if not isinstance(operator, str) or operator.lower() != "stringequals":
+        return False
+    if not isinstance(clause, dict) or len(clause) != 1:
+        return False
+    key, value = next(iter(clause.items()))
+    if not isinstance(key, str) or key.lower() != "aws:principaltype":
+        return False
+    values = _as_str_list(value)
+    return bool(values) and all(item.lower() == "anonymous" for item in values)
+
+
+def versity_bucket_policy(
+    bucket: str, extra_denied_resources: Iterable[str] = ()
+) -> dict:
+    """The application's current VersityGW policy for a public-read bucket,
+    with every PRIVATE_PREFIXES entry (plus any extra denied resources) kept
+    inaccessible to unsigned callers."""
+    denied = {f"arn:aws:s3:::{bucket}/{prefix}*" for prefix in PRIVATE_PREFIXES}
+    denied.update(extra_denied_resources)
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Principal": {"AWS": ["*"]},
+                "Action": [ANONYMOUS_READ_ACTION],
+                "Resource": [f"arn:aws:s3:::{bucket}/*"],
+            },
+            {
+                "Sid": PRIVATE_OBJECTS_SID,
+                "Effect": "Deny",
+                "Principal": {"AWS": ["*"]},
+                "Action": [ANONYMOUS_READ_ACTION],
+                "Resource": sorted(denied),
+            },
+        ],
+    }
+
+
+def equivalent_versity_policy(
+    bucket: str, raw_policy: str, *, reject_code: str = ""
+) -> str:
+    """Translate a MinIO bucket policy that VersityGW refused into the
+    application's equivalent VersityGW policy, without ever making a bucket or
+    prefix public that was not public before. Raises Refusal if the old policy
+    cannot be expressed safely."""
+    why = f" ({reject_code})" if reject_code else ""
+    prefix = f"bucket {bucket}: its access policy was refused by the new store{why}"
+    try:
+        parsed = json.loads(raw_policy)
+    except (TypeError, ValueError) as exc:
+        raise Refusal(
+            f"{prefix} and could not be parsed as JSON ({exc}); refusing to"
+            " replace it with a broader policy."
+        ) from None
+    if not isinstance(parsed, dict):
+        raise Refusal(
+            f"{prefix} and is not a JSON policy object; refusing to replace it."
+        )
+    statements = parsed.get("Statement")
+    if isinstance(statements, dict):
+        statements = [statements]
+    if not isinstance(statements, list) or not statements:
+        raise Refusal(f"{prefix} and has no policy statements; refusing to replace it.")
+
+    whole_bucket_arn = f"arn:aws:s3:::{bucket}/*"
+    bucket_prefix_arn = f"arn:aws:s3:::{bucket}/"
+    allows_whole_bucket_read = False
+    denies_whole_bucket_read = False
+    narrow_allow_resources: list[str] = []
+    old_denied_resources: set[str] = set()
+
+    for statement in statements:
+        if not isinstance(statement, dict):
+            raise Refusal(
+                f"{prefix} and contains a non-object statement; refusing to replace it."
+            )
+        for unsupported in ("NotPrincipal", "NotAction", "NotResource"):
+            if unsupported in statement:
+                raise Refusal(
+                    f"{prefix} and uses {unsupported}, whose public scope"
+                    " cannot be verified without risking wider access."
+                )
+        effect = statement.get("Effect")
+        if effect not in ("Allow", "Deny"):
+            raise Refusal(
+                f"{prefix} and uses unsupported Effect {effect!r}; refusing to"
+                " replace it."
+            )
+        if not _is_anonymous_principal(statement.get("Principal")):
+            raise Refusal(
+                f"{prefix} and grants or denies access to a named principal,"
+                " which cannot be expressed with the application's anonymous"
+                " read policy."
+            )
+        actions = _as_str_list(statement.get("Action"))
+        resources = _as_str_list(statement.get("Resource"))
+        if not actions or not resources:
+            raise Refusal(
+                f"{prefix} and has a statement without string Action/Resource"
+                " values; refusing to replace it."
+            )
+        condition = statement.get("Condition")
+        if effect == "Allow":
+            if condition:
+                raise Refusal(
+                    f"{prefix} and puts a Condition on an Allow statement,"
+                    " which cannot be dropped without widening public access."
+                )
+            if _grants_object_read(actions):
+                if (
+                    whole_bucket_arn in resources
+                    or "arn:aws:s3:::*" in resources
+                    or "*" in resources
+                ):
+                    allows_whole_bucket_read = True
+                else:
+                    narrow_allow_resources.extend(resources)
+        else:
+            if not _is_minio_anonymous_condition(condition):
+                raise Refusal(
+                    f"{prefix} and puts an unsupported Condition on a Deny"
+                    " statement; refusing to drop it."
+                )
+            if _grants_object_read(actions):
+                for resource in resources:
+                    if resource in (whole_bucket_arn, "arn:aws:s3:::*", "*"):
+                        denies_whole_bucket_read = True
+                    elif resource.startswith(bucket_prefix_arn) and len(resource) > len(
+                        bucket_prefix_arn
+                    ):
+                        old_denied_resources.add(resource)
+                    else:
+                        raise Refusal(
+                            f"{prefix} and denies unsupported resource"
+                            f" {resource!r}, which cannot be expressed safely."
+                        )
+
+    if denies_whole_bucket_read or not allows_whole_bucket_read:
+        if narrow_allow_resources and not denies_whole_bucket_read:
+            raise Refusal(
+                f"{prefix} and only allows anonymous reads on specific"
+                f" resources ({sample(sorted(set(narrow_allow_resources)))}),"
+                " which cannot be expressed with the application's whole-bucket"
+                " public read policy without making other prefixes public."
+            )
+        raise Refusal(
+            f"{prefix} and does not allow anonymous object reads on the whole"
+            " bucket, so the migration refuses to replace it with the"
+            " application's public read policy."
+        )
+
+    return json.dumps(
+        versity_bucket_policy(bucket, extra_denied_resources=old_denied_resources)
+    )
+
+
 def copy_policy(src, dst, bucket: str) -> str:
-    """Copies the bucket's access policy when the new store accepts it. One it
-    refuses is left out, and the bucket has no policy until the app's next
-    upload to it: on the bundled VersityGW store the app writes its whole
-    policy to an existing bucket that has none (NoSuchBucketPolicy)."""
+    """Copies the bucket's access policy when the new store accepts it. When
+    VersityGW refuses an older MinIO policy (e.g. aws:principaltype condition),
+    writes the application's equivalent VersityGW policy after verifying the
+    old policy's public scope so no private bucket or prefix becomes public."""
     policy = src.policy(bucket)
     if policy is None:
         return "none"
     try:
         dst.set_policy(bucket, policy)
     except StoreError as exc:
+        if exc.code not in POLICY_REJECT_CODES:
+            raise
+        translated = equivalent_versity_policy(bucket, policy, reject_code=exc.code)
+        try:
+            dst.set_policy(bucket, translated)
+        except StoreError as exc2:
+            raise Refusal(
+                f"bucket {bucket}: the new store refused both the old access"
+                f" policy ({exc.code}) and the application's equivalent"
+                f" VersityGW policy ({exc2.code})."
+            ) from None
         log(
-            f"bucket {bucket}: its access policy was not copied, the new store does"
-            f" not accept it ({exc.code}). The bucket has no policy until the"
-            " app's next upload to it: on the bundled store the app then writes"
-            " its whole policy to a bucket that has none."
+            f"bucket {bucket}: the new store refused the old access policy"
+            f" ({exc.code}); wrote the application's equivalent VersityGW"
+            " policy instead."
         )
-        return "not copied"
+        return "translated"
     return "copied"
+
+
+def _policy_anonymous_access_rules(
+    bucket: str, raw_policy: str | None
+) -> tuple[bool, list[str]]:
+    """Return (allows_whole_bucket_read, denied_key_patterns) for an effective
+    bucket policy JSON string."""
+    if not raw_policy:
+        return False, []
+    try:
+        parsed = json.loads(raw_policy)
+    except (TypeError, ValueError):
+        return False, []
+    statements = parsed.get("Statement") if isinstance(parsed, dict) else None
+    if isinstance(statements, dict):
+        statements = [statements]
+    if not isinstance(statements, list):
+        return False, []
+    whole_bucket_arn = f"arn:aws:s3:::{bucket}/*"
+    bucket_prefix_arn = f"arn:aws:s3:::{bucket}/"
+    allows_whole = False
+    denied_patterns: list[str] = []
+    for statement in statements:
+        if not isinstance(statement, dict):
+            continue
+        if not _is_anonymous_principal(statement.get("Principal")):
+            continue
+        actions = _as_str_list(statement.get("Action")) or []
+        resources = _as_str_list(statement.get("Resource")) or []
+        if not _grants_object_read(actions):
+            continue
+        effect = statement.get("Effect")
+        if effect == "Allow" and not statement.get("Condition"):
+            if (
+                whole_bucket_arn in resources
+                or "arn:aws:s3:::*" in resources
+                or "*" in resources
+            ):
+                allows_whole = True
+        elif effect == "Deny":
+            for resource in resources:
+                if resource in (whole_bucket_arn, "arn:aws:s3:::*", "*"):
+                    return False, ["*"]
+                if resource.startswith(bucket_prefix_arn):
+                    denied_patterns.append(resource[len(bucket_prefix_arn) :])
+    return allows_whole, denied_patterns
+
+
+def verify_bucket_access(dst, bucket: str, plan: BucketPlan) -> list[str]:
+    """Verify via unsigned HTTP reads on dst (when supported) that a sample
+    previously public object is readable (HTTP 200) and a sample private object
+    is not (HTTP 401/403)."""
+    unsigned_status = getattr(dst, "unsigned_status", None)
+    if not callable(unsigned_status):
+        return []
+    keys = [key for key in sorted(plan.sizes) if not key.endswith("/")]
+    if not keys:
+        return []
+    allows_whole, denied_patterns = _policy_anonymous_access_rules(
+        bucket, dst.policy(bucket)
+    )
+    errors: list[str] = []
+    if not allows_whole:
+        sample_key = keys[0]
+        status = unsigned_status(bucket, sample_key)
+        if status not in (401, 403):
+            errors.append(
+                f"bucket {bucket}: sample private object {sample_key!r} returned"
+                f" HTTP {status} without credentials (expected 403)"
+            )
+        return errors
+
+    sample_public = None
+    sample_private = None
+    for key in keys:
+        is_private = any(fnmatch.fnmatchcase(key, pat) for pat in denied_patterns)
+        if is_private and sample_private is None:
+            sample_private = key
+        elif not is_private and sample_public is None:
+            sample_public = key
+        if sample_public is not None and sample_private is not None:
+            break
+    if sample_public is not None:
+        status = unsigned_status(bucket, sample_public)
+        if status != 200:
+            errors.append(
+                f"bucket {bucket}: sample public object {sample_public!r}"
+                f" returned HTTP {status} without credentials (expected 200)"
+            )
+    if sample_private is not None:
+        status = unsigned_status(bucket, sample_private)
+        if status not in (401, 403):
+            errors.append(
+                f"bucket {bucket}: sample private object {sample_private!r}"
+                f" returned HTTP {status} without credentials (expected 403)"
+            )
+    return errors
 
 
 def copy_object(src, dst, bucket: str, key: str) -> dict:
@@ -1413,6 +1774,9 @@ def run_copy(
         raise
     if not errors:
         errors = verify(plans, dst, manifest)
+    if not errors:
+        for plan in plans:
+            errors.extend(verify_bucket_access(dst, plan.name, plan))
     if errors:
         record_stop(data, state, errors)
         raise MigrationError(
@@ -1472,6 +1836,7 @@ class MinioStore:
         from minio import Minio
         from minio.error import S3Error
 
+        self._endpoint = endpoint
         self._error = S3Error
         self._client = Minio(
             endpoint,
@@ -1504,6 +1869,53 @@ class MinioStore:
 
     def versioning(self, bucket: str) -> str:
         return self._call(self._client.get_bucket_versioning, bucket).status or ""
+
+    def version_history(self, bucket: str) -> tuple[int, int, list[str]]:
+        """Count non-current older versions and delete markers in a versioned
+        bucket, plus a deduplicated list of affected object keys."""
+        older_versions = 0
+        delete_markers = 0
+        affected: list[str] = []
+        seen: set[str] = set()
+        objects = self._client.list_objects(
+            bucket, recursive=True, include_version=True
+        )
+        try:
+            for item in objects:
+                if getattr(item, "is_delete_marker", False):
+                    delete_markers += 1
+                    if item.object_name not in seen:
+                        seen.add(item.object_name)
+                        affected.append(item.object_name)
+                elif item.is_latest is False:
+                    older_versions += 1
+                    if item.object_name not in seen:
+                        seen.add(item.object_name)
+                        affected.append(item.object_name)
+        except self._error as exc:
+            raise StoreError(exc.code or "S3Error", exc.message or "") from None
+        return older_versions, delete_markers, sorted(affected)
+
+    def unsigned_status(self, bucket: str, key: str) -> int:
+        """HTTP status code for an unsigned GET request against this store."""
+        url = (
+            f"http://{self._endpoint}/"
+            f"{urllib.parse.quote(bucket, safe='')}/"
+            f"{urllib.parse.quote(key, safe='/')}"
+        )
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        request = urllib.request.Request(url, method="GET")
+        try:
+            with opener.open(request, timeout=30) as response:
+                return int(response.status)
+        except urllib.error.HTTPError as exc:
+            status = int(exc.code)
+            exc.close()
+            return status
+        except OSError as exc:
+            raise MigrationError(
+                f"cannot check unsigned read of {bucket}/{key}: {exc}"
+            ) from None
 
     def default_encryption(self, bucket: str) -> bool:
         return self._call(self._client.get_bucket_encryption, bucket) is not None
@@ -1629,8 +2041,9 @@ def main(argv: list[str] | None = None) -> int:
         sub[name] = commands.add_parser(name)
         sub[name].add_argument("--data", type=Path, default=Path(DATA))
     # Every subcommand that writes needs the run that holds the lock.
+    # `scan --check-only` reads only (before the app stops) and needs no --run.
     for name in LOCKED:
-        sub[name].add_argument("--run", required=True)
+        sub[name].add_argument("--run", required=(name != "scan"))
     sub["lock"].add_argument("--host", required=True)
     sub["lock"].add_argument("--pid", type=int, required=True)
     sub["lock"].add_argument("--replace", default="", metavar="RUN")
@@ -1642,11 +2055,17 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("scan", "copy"):
         sub[name].add_argument("--src", required=True, help="old store, host:port")
     sub["scan"].add_argument("--latest-only", action="store_true")
+    sub["scan"].add_argument("--check-only", action="store_true")
+    sub["scan"].add_argument("--retry-command", default="")
+    sub["scan"].add_argument("--health-timeout", type=int, default=HEALTH_TIMEOUT)
     sub["copy"].add_argument("--dst", required=True, help="new store, host:port")
     args = parser.parse_args(argv)
+    if args.command == "scan" and not args.check_only and not args.run:
+        parser.error("scan requires --run unless --check-only is set")
     try:
         if args.command in LOCKED and args.command != "lock":
-            check_lock(args.data, args.run)
+            if not (args.command == "scan" and args.check_only):
+                check_lock(args.data, args.run)
         if args.command == "compose-facts":
             old_keys = json.loads(args.old_keys.read_text(encoding="utf-8"))
             found, secrets = compose_facts(json.load(sys.stdin), old_keys)
@@ -1661,11 +2080,22 @@ def main(argv: list[str] | None = None) -> int:
             for name, value in preflight(args.data).items():
                 print(f"{name}={value}")
         elif args.command == "scan":
-            wait_ready(args.src)
+            wait_ready(args.src, timeout=args.health_timeout)
             src = MinioStore(
                 args.src, *credentials("MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD")
             )
-            scan_to_plan(src, args.data, args.run, latest_only=args.latest_only)
+            if args.check_only:
+                plans = scan(src, args.latest_only, retry_command=args.retry_command)
+                count = sum(len(plan.sizes) for plan in plans)
+                log(f"pre-check passed: {count} objects in {len(plans)} buckets.")
+            else:
+                scan_to_plan(
+                    src,
+                    args.data,
+                    args.run,
+                    latest_only=args.latest_only,
+                    retry_command=args.retry_command,
+                )
         elif args.command == "prepare-target":
             prepare_target(args.data, args.source, args.target)
         elif args.command == "copy":

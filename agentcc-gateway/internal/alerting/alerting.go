@@ -19,6 +19,10 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
 )
 
+// MinWindow is the shortest window a rule can count over. A rule configured
+// with a shorter one does not run.
+const MinWindow = time.Second
+
 // Manager holds alert rules and channels.
 type Manager struct {
 	rules    []*Rule
@@ -142,8 +146,13 @@ func NewManager(cfg config.AlertingConfig) *Manager {
 	rules := make([]*Rule, 0, len(cfg.Rules))
 	for _, rc := range cfg.Rules {
 		window := rc.Window
-		if window <= 0 {
+		if window == 0 {
 			window = time.Minute
+		}
+		if window < MinWindow {
+			slog.Warn("alert rule window is too short; the rule does not run",
+				"rule", rc.Name, "window", window.String(), "minimum", MinWindow.String())
+			continue
 		}
 		rules = append(rules, &Rule{
 			Name:      rc.Name,
@@ -322,7 +331,9 @@ type WindowCounter struct {
 	lastTick time.Time
 }
 
-// NewWindowCounter creates a sliding window counter.
+// NewWindowCounter creates a sliding window counter. Its buckets last at
+// least 1ns, so a window shorter than nBuckets nanoseconds never makes advance
+// divide by zero.
 func NewWindowCounter(window time.Duration, nBuckets int) *WindowCounter {
 	if nBuckets <= 0 {
 		nBuckets = 60
@@ -330,7 +341,7 @@ func NewWindowCounter(window time.Duration, nBuckets int) *WindowCounter {
 	return &WindowCounter{
 		buckets:  make([]float64, nBuckets),
 		samples:  make([]int, nBuckets),
-		interval: window / time.Duration(nBuckets),
+		interval: max(window/time.Duration(nBuckets), 1),
 		nBuckets: nBuckets,
 		lastTick: time.Now(),
 	}

@@ -39,9 +39,10 @@ from tfc.utils.base_viewset import (
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tracer.db_routing import DATABASE_FOR_PROJECT_LIST
+from tracer.models.attachment import AttachmentScope
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.monitor import UserAlertMonitor
-from tracer.models.project import Project
+from tracer.models.project import Project, ProjectSourceChoices
 from tracer.models.trace_scan import TraceScanConfig
 from tracer.queries.projects import (
     annotate_linked_agent,
@@ -265,6 +266,48 @@ def _project_has_traces(project_id: str) -> bool | None:
             exc_info=True,
         )
         return None
+
+
+def _project_has_voice_calls(
+    project: Project, *, has_traces: bool | None = None
+) -> bool:
+    """Detect whether an Observe project should open in the voice call grid.
+
+    Simulator projects always use the voice call grid without touching ClickHouse.
+    Empty or probe-unavailable projects (``has_traces is not True``) short-circuit
+    to ``False`` without an extra ClickHouse read. Observe projects with private
+    trace media attachments enabled (``AttachmentScope.enabled=True``) stay in
+    standard Trace/Span mode so ``TraceDetailDrawerV2`` and its attachment-backed
+    Conversation + span inspection panels remain reachable. Other SDK-instrumented
+    voice projects probe ClickHouse via the bounded 30-day
+    ``_has_recent_voice_only_roots`` helper (requiring recent conversation roots
+    and no recent non-conversation roots so mixed text+voice projects keep
+    standard Trace/Span mode) and fail open to ``False`` on errors.
+    """
+    if getattr(project, "source", None) == ProjectSourceChoices.SIMULATOR.value:
+        return True
+    if has_traces is not True:
+        return False
+    if AttachmentScope.objects.filter(
+        project_id=project.id,
+        organization_id=project.organization_id,
+        enabled=True,
+    ).exists():
+        return False
+    try:
+        from tracer.views.trace import _has_recent_voice_only_roots
+
+        deadline = ReadDeadline.start(_PROJECT_HAS_TRACES_TIMEOUT_MS)
+        return bool(
+            _has_recent_voice_only_roots(str(project.id), read_deadline=deadline)
+        )
+    except Exception:
+        logger.warning(
+            "project_has_voice_calls_unavailable",
+            project_id=str(project.id),
+            exc_info=True,
+        )
+        return False
 
 
 def _project_trace_counts(project_ids):
@@ -666,7 +709,11 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             instance.trace_type == "observe"
             and request.validated_query_data["include_has_traces"]
         ):
-            data["has_traces"] = _project_has_traces(str(instance.id))
+            has_traces = _project_has_traces(str(instance.id))
+            data["has_traces"] = has_traces
+            data["has_voice_calls"] = _project_has_voice_calls(
+                instance, has_traces=has_traces
+            )
 
         return self._gm.success_response(data)
 

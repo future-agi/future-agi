@@ -43,6 +43,7 @@ const EXAMPLES = {
       broke_reply: "I am transferring you to a person now.",
       broke_turn: 3,
       summary: "",
+      tool_failed: true,
     },
     {
       unit_id: "u3",
@@ -146,18 +147,28 @@ describe("the topic's conversation cards", () => {
 
   it("tints the reply where a conversation broke, and shows the last reply otherwise", () => {
     mount();
+    // The tint's tooltip says why it broke there, as the design's does.
     expect(
       screen
         .getByText("Your refund was issued.")
-        .closest("[title='Broke here']"),
+        .closest("[title='Broke here: this reply did not do what was asked']"),
+    ).not.toBeNull();
+    // A tool reply in it said the step did not happen: the transcript's
+    // reason, not the generic one.
+    expect(
+      screen
+        .getByText("I am transferring you to a person now.")
+        .closest(
+          "[title='Broke here: the agent said it was done, but the tool reply says otherwise']",
+        ),
     ).not.toBeNull();
     const resolved = screen.getByText("Yes, it reached your card on Monday.");
     expect(resolved).toBeVisible();
-    expect(resolved.closest("[title='Broke here']")).toBeNull();
+    expect(resolved.closest("[title^='Broke here']")).toBeNull();
     expect(
       within(card("Has my refund gone through?")).getByText("Last reply:"),
     ).toBeInTheDocument();
-    expect(screen.getAllByTitle("Broke here")).toHaveLength(2);
+    expect(screen.getAllByTitle(/^Broke here/)).toHaveLength(2);
   });
 
   it("opens the transcript from anywhere on the card", () => {

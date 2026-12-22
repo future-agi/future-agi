@@ -67,10 +67,12 @@ from simulate.services.harness_storage import (
     TRIAL_MEDIA_PREFIX,
     presigned_private_url,
 )
+from simulate.services.harness_workers import attempt_reset, reset_token
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     _resolve_scenario_modality,
     accepts_late_run_ending,
+    attempt_displaced,
     canonical_digest,
     canonical_json_bytes,
     settle_late_run_delivery,
@@ -106,6 +108,11 @@ from simulate.services.public_benchmark_runtime.grading import (
 from simulate.services.tool_call_ownership import filter_tool_calls_for_call
 from simulate.tasks.alk_sim import dispatch_worker_read
 from simulate.types import CallCallActors, is_worker_subject
+from simulate.utils.chat_timeline import (
+    ALK_REPORTED_DURATION_MS,
+    project_tool_times,
+    wall_window_ms,
+)
 from simulate.utils.processing_outcomes import (
     HARNESS_VERDICT_WITHHELD_KEY,
     SILENT_AGENT_SKIP_REASON,
@@ -1220,12 +1227,7 @@ def ingest_result_receipt(
         attempt_id=attempt.id,
         scenario_key=body.get("scenario_key"),
     ):
-        attempt = (
-            HostedHarnessAttempt.no_workspace_objects.select_for_update()
-            .select_related("job")
-            .get(id=attempt.id)
-        )
-        _assert_current_attempt(attempt)
+        attempt = lock_current_attempt(attempt)
         execution = (
             HostedHarnessExecution.no_workspace_objects.select_related(
                 "source_scenario", "call_execution"
@@ -3222,10 +3224,22 @@ def _assert_body_binding(attempt: HostedHarnessAttempt, body: dict[str, Any]) ->
         )
 
 
+def lock_current_attempt(attempt: HostedHarnessAttempt) -> HostedHarnessAttempt:
+    """Read the writable attempt and its job inside the caller's transaction."""
+    current: HostedHarnessAttempt = (
+        HostedHarnessAttempt.no_workspace_objects.select_for_update()
+        .select_related("job")
+        .get(id=attempt.id)
+    )
+    _assert_current_attempt(current)
+    return current
+
+
 def _assert_current_attempt(attempt: HostedHarnessAttempt) -> None:
-    if (
-        getattr(attempt, "state", None) == HostedHarnessAttempt.State.SUPERSEDED
-        or attempt.attempt_number < attempt.job.current_attempt_number
+    if getattr(
+        attempt, "state", None
+    ) == HostedHarnessAttempt.State.SUPERSEDED or attempt_displaced(
+        attempt, attempt.job
     ):
         raise HostedHarnessError(
             "attempt_superseded", "attempt has been superseded", status_code=409
@@ -3481,6 +3495,7 @@ def _apply_receipt_to_call(
                     max(0.0, (end_ts - started_at).total_seconds())
                 )
     metadata = dict(call.call_metadata or {})
+    metadata.pop(ALK_REPORTED_DURATION_MS, None)
     metadata.pop("media_connected_offset_ms", None)
     metadata.pop("ttfw_ms", None)
     record_harness_target(metadata, call, job=job)
@@ -3637,6 +3652,7 @@ def _apply_receipt_to_call(
             attempt_id=body.get("attempt_id"),
             lookup=tool_trace_lookup,
             prefetched_bytes=prefetched_bytes,
+            call=call,
         )
         if tool_trace is not None and tool_calls is not None:
             if all(artifact.id != tool_trace.id for artifact in artifacts):
@@ -3895,13 +3911,24 @@ def _apply_receipt_to_call(
     if resolved_modality == CallExecution.SimulationCallType.VOICE:
         _ensure_run_agent_is_voice(job)
     # Every trial that ended, however it ended: a worker's end state is what the trial's ending made it.
-    finished_id = call.id
-    transaction.on_commit(lambda: dispatch_worker_read(finished_id), robust=True)
+    call_id = call.id
+    expected_reset = None
+    if transaction.get_connection().in_atomic_block:
+        # The receipt's write holds the call lock until commit. Bind deferred work here.
+        expected_reset = reset_token(attempt_reset(call_id))
+        transaction.on_commit(
+            lambda: dispatch_worker_read(call_id, attempt=expected_reset), robust=True
+        )
+    else:
+        # In autocommit mode on_commit runs inline; the worker binds its read immediately.
+        transaction.on_commit(lambda: dispatch_worker_read(call_id), robust=True)
     if call.status == CallExecution.CallStatus.COMPLETED:
-        call_id = call.id
         run_test_id = getattr(call.test_execution, "run_test_id", None)
         transaction.on_commit(
-            lambda: _dispatch_csat_once(CallExecution.objects.get(id=call_id))
+            lambda: _dispatch_csat_once(
+                CallExecution.objects.using("default").get(id=call_id),
+                expected_reset=expected_reset,
+            )
         )
         # A hosted receipt never travels the SDK result path, so dispatch here, after commit.
         lookup_failed = False
@@ -3929,8 +3956,9 @@ def _apply_receipt_to_call(
         if selected or tool_on:
             transaction.on_commit(
                 lambda: _dispatch_evaluations_once(
-                    CallExecution.objects.get(id=call_id),
+                    CallExecution.objects.using("default").get(id=call_id),
                     eval_config_ids=selected,  # [] stays [], never None
+                    expected_reset=expected_reset,
                 )
             )
         else:
@@ -3946,7 +3974,9 @@ def _apply_receipt_to_call(
                 return True
 
             transaction.on_commit(
-                lambda: locked_call_metadata_update(call_id, _mark_eval_side),
+                lambda: locked_call_metadata_update(
+                    call_id, _mark_eval_side, expected_reset=expected_reset
+                ),
                 robust=True,
             )
 
@@ -4713,14 +4743,55 @@ def _jsonl_lines(text: str) -> list[str]:
     return [line.removesuffix("\r") for line in text.split("\n")]
 
 
+def _relative_offset_ms(value: Any, *, seconds: bool, field: str) -> int | None:
+    # Numeric strings are accepted by the drawer alongside JSON numbers.
+    if isinstance(value, str):
+        try:
+            value = float(value)
+        except ValueError:
+            return None
+    if isinstance(value, bool):
+        return None
+    number = _timing_number(value, field=field, scale=1 if seconds else 1000)
+    return None if number is None else round(number * 1000 if seconds else number)
+
+
 def _rebased(
-    value: dict[str, Any], base_time: float | None, *, field: str
+    value: dict[str, Any],
+    base_time: float | None,
+    *,
+    field: str,
+    call: CallExecution | None = None,
 ) -> dict[str, Any]:
     """A row with an epoch `at` placed on the transcript's clock as `start_time_ms`."""
+    # Only the projection below may say when a bounded row was observed.
+    value.pop("observed_start_time_ms", None)
+    text = (
+        call is not None
+        and call.simulation_call_type == CallExecution.SimulationCallType.TEXT
+    )
+    if text and call is not None and base_time is None:
+        base_time = _epoch_seconds(call.started_at)
     at = _timing_number(value.get("at"), field=field)
+    epoch_ms = None
     if base_time is not None and at is not None and at > 0:
-        value["start_time_ms"] = int(round((at - base_time) * 1000))
-    return value
+        epoch_ms = round((at - base_time) * 1000)
+        value["start_time_ms"] = epoch_ms
+    if not text or call is None:
+        return value
+
+    # Project one relative clock. Keeping stale aliases alongside the rebased
+    # offset lets the drawer select a different time from the one stored here.
+    return project_tool_times(
+        value,
+        wall_window_ms(call.started_at, call.ended_at),
+        epoch_ms=epoch_ms,
+        read_ms=lambda raw, seconds: _relative_offset_ms(
+            raw, seconds=seconds, field=field
+        ),
+        # The worker record and the drawer's order read when it ran.
+        keep_observed=True,
+    )
 
 
 def _read_hosted_json_artifact(
@@ -5447,6 +5518,7 @@ def _select_and_read_hosted_tool_trace(
     attempt_id: object = None,
     lookup: _ToolTraceLookup | None = None,
     prefetched_bytes: Mapping[str, bytes] | None = None,
+    call: CallExecution | None = None,
 ) -> tuple[HostedHarnessArtifact | None, list[dict[str, Any]] | None]:
     manifest_present = False
     if attempt_id is not None:
@@ -5459,6 +5531,7 @@ def _select_and_read_hosted_tool_trace(
                 base_time,
                 call_execution_id=call_execution_id,
                 prefetched_bytes=prefetched_bytes,
+                call=call,
             )
 
     artifacts = HostedHarnessArtifact.no_workspace_objects.filter(
@@ -5477,6 +5550,7 @@ def _select_and_read_hosted_tool_trace(
             base_time,
             call_execution_id=call_execution_id,
             prefetched_bytes=prefetched_bytes,
+            call=call,
         )
 
     if not manifest_present and attempt_id is None:
@@ -5489,6 +5563,7 @@ def _select_and_read_hosted_tool_trace(
                 base_time,
                 call_execution_id=call_execution_id,
                 prefetched_bytes=prefetched_bytes,
+                call=call,
             )
 
     if manifest_present:
@@ -5512,7 +5587,7 @@ def _select_and_read_hosted_tool_trace(
         )
         if filtered:
             calls = [
-                _rebased(value, base_time, field="tool trace artifact")
+                _rebased(value, base_time, field="tool trace artifact", call=call)
                 for value in filtered
             ]
             return artifact, cast(list[dict[str, Any]], storable_jsonb_strings(calls))
@@ -5529,6 +5604,7 @@ def _read_hosted_tool_trace(
     *,
     call_execution_id: str | None = None,
     prefetched_bytes: Mapping[str, bytes] | None = None,
+    call: CallExecution | None = None,
 ) -> list[dict[str, Any]]:
     """Read the sealed JSONL tool trace into the authorized call detail payload.
 
@@ -5538,7 +5614,10 @@ def _read_hosted_tool_trace(
     rows = parse_hosted_tool_trace_rows(artifact, prefetched_bytes=prefetched_bytes)
     if call_execution_id is not None:
         rows = filter_tool_calls_for_call(rows, call_execution_id)
-    calls = [_rebased(value, base_time, field="tool trace artifact") for value in rows]
+    calls = [
+        _rebased(value, base_time, field="tool trace artifact", call=call)
+        for value in rows
+    ]
     # These calls are stored in provider_call_data. Malformed lines are skipped
     # above; text Postgres cannot store is stored cleaned, as for the transcript,
     # so it does not refuse the graded receipt. The sealed artifact is unchanged.
@@ -5767,11 +5846,14 @@ def _world_change_fields(world: dict[str, Any]) -> dict[str, Any]:
 
 
 def _placed_world_actions(
-    metadata: dict[str, Any] | None, base_time: float | None
+    metadata: dict[str, Any] | None,
+    base_time: float | None,
+    *,
+    call: CallExecution | None = None,
 ) -> float | None:
     """The world actors' actions put on the transcript's clock; returns that clock's base."""
     for action in (metadata or {}).get(WORLD_ACTIONS_KEY) or []:
-        _rebased(action, base_time, field="world actions")
+        _rebased(action, base_time, field="world actions", call=call)
     return base_time
 
 
@@ -5931,11 +6013,9 @@ def _ingest_hosted_transcript(
             sent = [at for at in map(sent_at, messages) if at is not None]
             if sent:
                 call_start = _epoch_seconds(call.started_at)
-                base_time = (
-                    call_start
-                    if call_start is not None and call_start <= min(sent)
-                    else min(sent)
-                )
+                # `at` is an absolute delivery time. An early turn must not
+                # shift the clock for later turns, tools or world actions.
+                base_time = call_start if call_start is not None else min(sent)
             segments = []
             asked_at = None
             for message in messages:
@@ -5987,7 +6067,7 @@ def _ingest_hosted_transcript(
                     metadata.pop(STARTED_BY_KEY, None)
                 metadata.pop("media_connected_offset_ms", None)
                 metadata.pop("ttfw_ms", None)
-            return _placed_world_actions(metadata, base_time)
+            return _placed_world_actions(metadata, base_time, call=call)
         media_connected_offset_ms = _timing_number(
             payload.get("media_connected_offset_ms")
             if isinstance(payload, dict)

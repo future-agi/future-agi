@@ -7,6 +7,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from model_hub.utils.workspace_scope import request_organization
 from simulate.models import Persona
 from simulate.serializers.persona import (
     PersonaCreateSerializer,
@@ -41,7 +42,7 @@ def accessible_persona_queryset(request):
     resolved request workspace or global workspace access (``no_workspace_q``).
     """
     queryset = Persona.no_workspace_objects.all()
-    organization = getattr(request, "organization", None)
+    organization = request_organization(request)
     if organization is None:
         return queryset.filter(persona_type=Persona.PersonaType.SYSTEM)
 
@@ -363,9 +364,7 @@ class PersonaViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
     @action(detail=False, methods=["get"], url_path="workspace")
     def workspace_personas(self, request):
         """Get only workspace-level personas"""
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
-        )
+        organization = request_organization(request)
 
         workspace = getattr(request, "workspace", None)
 
@@ -415,9 +414,7 @@ class PersonaViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
     def _duplicate_persona(self, source_persona, request):
         """Helper method to duplicate a persona"""
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
-        )
+        organization = request_organization(request)
 
         workspace = getattr(request, "workspace", None)
 
@@ -519,9 +516,7 @@ class PersonaDuplicateView(APIView):
         if not source_persona:
             return self._gm.bad_request("Persona not found")
 
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
-        )
+        organization = request_organization(request)
         workspace = getattr(request, "workspace", None)
 
         if not organization:

@@ -3,8 +3,9 @@
 Topics ranked by the sessions they lost: ended unresolved, plus escalations
 on topics the agent has no tool for (explore.js:318-322). Each row carries
 the running share of everything lost, the kind of fix as at most two chips,
-and one action. The total is called "lost", never "unresolved", because it
-holds those escalations too; ``extra.lost_note`` says so.
+and one action. The words call the total "unresolved", as the design does
+(explore.js:835-839); ``extra.lost_note`` says it holds those escalations
+too. The fields keep the name ``lost``.
 
 Topics where handing over to a person is expected (``Topic.expected_handoff``)
 are never ranked and never count toward the total; they come back after the
@@ -42,8 +43,10 @@ logger = structlog.get_logger(__name__)
 
 TITLE = "What to fix first"
 NO_RUN_NOTE = "No finished report to rank"
-NOTHING = "Nothing lost in this window"
-LOST_NOTE = "Lost: ended unresolved, plus escalated where the agent has no tool"
+NOTHING = "Nothing unresolved in this window"
+LOST_NOTE = (
+    "Unresolved here: ended unresolved, plus escalated where the agent has no tool"
+)
 NOT_RANKED_REASON = "hand-off expected"
 # The top topic alone is named in the answer from this share up.
 ALONE_PCT = 45
@@ -195,12 +198,32 @@ def compact(n) -> str:
     return f"{round(n):,}"
 
 
-def answer_for(ranked: list[dict], total: int, row_lens: str) -> dict:
+def rule_k(row_lens: str) -> int:
+    """How many rows the answer adds up, and the dashed rule sits under:
+    the top 2 on falls-short, else the top 3."""
+    return 2 if row_lens == SHORT else 3
+
+
+def answer_for(
+    ranked: list[dict],
+    total: int,
+    row_lens: str,
+    *,
+    hidden_count: int = 0,
+    many: str = "sessions",
+) -> dict:
     """The answer (explore.js:832-837): the top topic when it is 45% or more
-    of everything lost, else the top 3 (top 2 on falls-short)."""
+    of everything lost, else the top 3 (top 2 on falls-short). When every
+    lost unit is in hidden topics, their Others row is the answer."""
     ranked = [i for i in ranked if i.get("ranked", True)]
-    if not ranked or not total:
-        return {"text": NOTHING, "value": total or 0, "tone": "neutral"}
+    if not total:
+        return {"text": NOTHING, "value": 0, "tone": "neutral"}
+    if not ranked:
+        return {
+            "text": f"Others ({hidden_count:,}) · {compact(total)} {many} unresolved",
+            "value": total,
+            "tone": "neutral",
+        }
 
     def share(k: int) -> int:
         lost: int = sum(i["lost"] for i in ranked[:k])
@@ -208,11 +231,11 @@ def answer_for(ranked: list[dict], total: int, row_lens: str) -> dict:
 
     p1 = share(1)
     if p1 >= ALONE_PCT:
-        text = f"{ranked[0]['name']} · {p1}% of {compact(total)} lost"
+        text = f"{ranked[0]['name']} · {p1}% of {compact(total)} unresolved"
     elif row_lens == SHORT and len(ranked) >= 2:
-        text = f"Top 2 · {share(2)}% of {compact(total)} lost"
+        text = f"Top 2 · {share(2)}% of {compact(total)} unresolved"
     else:
-        text = f"Top 3 · {share(3)}% of {compact(total)} lost"
+        text = f"Top 3 · {share(3)}% of {compact(total)} unresolved"
     return {"text": text, "value": total, "tone": "neutral"}
 
 
@@ -404,12 +427,17 @@ def _compute(project, *, lens, window, compare, unit_ids, params, source) -> dic
     ]
     items, numbers = rank(items, data["hidden_lost"])
     total = numbers["total_lost"]
+    k = rule_k(row_lens)
+    ranked_lost = [i["lost"] for i in items if i.get("ranked", True)]
     extra = {
         **numbers,
         "hidden_lost": data["hidden_lost"],
         "hidden_count": data["hidden_count"],
         "sessions": data["sessions"],
         "row_lens": row_lens,
+        # The dashed rule under the rows the answer adds up.
+        "rule_k": k,
+        "rule_share": round(sum(ranked_lost[:k]) / total, 4) if total else 0.0,
     }
     if "sample" in data:
         extra["sample"] = data["sample"]
@@ -417,8 +445,14 @@ def _compute(project, *, lens, window, compare, unit_ids, params, source) -> dic
         item.pop("expected_handoff", None)
     return envelope(
         title=TITLE,
-        scope_tag=f"{lens_name(config, row_lens)} · {total:,} {many} lost",
-        answer=answer_for(items, total, row_lens),
+        scope_tag=f"{lens_name(config, row_lens)} · {total:,} {many} unresolved",
+        answer=answer_for(
+            items,
+            total,
+            row_lens,
+            hidden_count=int(data["hidden_count"] or 0),
+            many=many,
+        ),
         state=state,
         note=None,
         items=items,

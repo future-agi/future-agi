@@ -2368,6 +2368,12 @@ def validate_org_config(config, *, stored_routing=None):
     """
     if reason := guardrail_check_config_error(config.guardrails):
         raise OrgConfigRejected(f"The gateway cannot accept this config: {reason}")
+    from agentcc.services.model_fallback_bounds import validate_routing_fallbacks
+
+    try:
+        validate_routing_fallbacks(config.routing, stored=stored_routing)
+    except ValueError as e:
+        raise OrgConfigRejected(f"The gateway cannot accept this config: {e}") from None
     try:
         body = _build_payload(
             str(config.organization_id),
