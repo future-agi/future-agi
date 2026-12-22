@@ -305,19 +305,15 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
                         # Check the subset and split, and size the import,
                         # at the commit the configuration answer pinned.
                         if not huggingface_import_available():
-                            return self._gm.bad_request(
-                                HUGGINGFACE_IMPORT_UNAVAILABLE
-                            )
+                            return self._gm.bad_request(HUGGINGFACE_IMPORT_UNAVAILABLE)
                         try:
-                            revision, config_name, rows_in_dataset = (
-                                import_revision(
-                                    dataset_name,
-                                    config_name,
-                                    split,
-                                    organization.id,
-                                    revision,
-                                    num_rows,
-                                )
+                            revision, config_name, rows_in_dataset = import_revision(
+                                dataset_name,
+                                config_name,
+                                split,
+                                organization.id,
+                                revision,
+                                num_rows,
                             )
                         except RevisionImportError as e:
                             return self._gm.bad_request(str(e))

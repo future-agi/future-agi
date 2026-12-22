@@ -282,9 +282,7 @@ def test_pinned_preview_reads_the_schema_at_the_commit(organization, monkeypatch
     )
 
     assert preview == {
-        "features": [
-            {"name": "text", "type": {"dtype": "string", "_type": "Value"}}
-        ]
+        "features": [{"name": "text", "type": {"dtype": "string", "_type": "Value"}}]
     }
     assert calls[0][1]["revision"] == COMMIT
     assert calls[0][1]["streaming"] is True
@@ -371,9 +369,7 @@ def test_config_pins_the_commit_it_describes(auth_client, hub, monkeypatch):
 
 
 @pytest.mark.django_db
-def test_config_without_the_import_extra_stays_unpinned(
-    auth_client, hub, monkeypatch
-):
+def test_config_without_the_import_extra_stays_unpinned(auth_client, hub, monkeypatch):
     _config_reply(
         monkeypatch,
         _http_response(200, {"dataset_info": {"default": {"splits": {"train": {}}}}}),
@@ -464,7 +460,9 @@ def test_create_previews_and_imports_the_pinned_commit(
     )
 
     assert response.status_code == status.HTTP_200_OK, response.json()
-    dataset = Dataset.no_workspace_objects.get(id=response.json()["result"]["dataset_id"])
+    dataset = Dataset.no_workspace_objects.get(
+        id=response.json()["result"]["dataset_id"]
+    )
     # The request asked for more rows than the commit's split holds.
     assert Row.no_workspace_objects.filter(dataset=dataset, deleted=False).count() == 5
     (_, preview_kwargs) = import_boundary["preview"][0]
@@ -581,9 +579,7 @@ def test_add_rows_for_a_gated_dataset_without_a_key_asks_for_a_token(
         column_config={},
     )
     response_401 = _http_response(401)
-    hub.state["fail"] = requests.exceptions.HTTPError(
-        "401", response=response_401
-    )
+    hub.state["fail"] = requests.exceptions.HTTPError("401", response=response_401)
 
     response = auth_client.post(
         _add_url(dataset),

@@ -113,9 +113,7 @@ def import_revision(dataset_path, config, split, organization_id, revision, requ
     if not config and len(configs) == 1:
         config = next(iter(configs))
     if config not in configs or split not in configs[config]:
-        raise RevisionImportError(
-            "The subset or split does not exist at this revision"
-        )
+        raise RevisionImportError("The subset or split does not exist at this revision")
     total = configs[config][split]
     requested = int(requested) if requested else None
     if total is None:
