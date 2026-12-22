@@ -241,8 +241,11 @@ export default function useIntegrationOAuthWindow({
     const timer = setInterval(() => {
       if (!popup.current?.closed) return;
       clearInterval(timer);
-      clearPending(token.current);
-      token.current = null;
+      // `closed` also reads true while the window is still open once the
+      // provider or our callback answers with Cross-Origin-Opener-Policy,
+      // because that moves the window into a new browsing context group.
+      // Keep the token and pending entry so the window can still report its
+      // outcome and close itself; open(), dismiss() and unmount clear them.
       setStatus("checking");
       Promise.resolve(refresh())
         .catch(() => null)
