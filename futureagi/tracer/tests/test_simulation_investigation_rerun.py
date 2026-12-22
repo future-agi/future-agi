@@ -11,7 +11,6 @@ from simulate.models import Scenarios
 from simulate.models.run_test import RunTest
 from simulate.models.test_execution import CallExecution, TestExecution
 from tracer.models.trace_investigation import (
-    TraceInvestigationJob,
     TraceInvestigationJobState,
     TraceInvestigationReport,
 )
