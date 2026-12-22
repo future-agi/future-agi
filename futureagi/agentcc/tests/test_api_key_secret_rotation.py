@@ -609,3 +609,63 @@ def test_a_viewer_cannot_rotate_or_end_a_grace_period(
     mock_bridge.end_previous_secret.assert_not_called()
     key.refresh_from_db()
     assert key.key_hash == OLD_HASH
+
+
+def test_display_key_prefix_preserves_six_random_chars_after_scheme():
+    gw_raw = "sk-agentcc-abcdef1234567890abcdef1234567890"
+    gw_prefix = auth_bridge.display_key_prefix(gw_raw)
+    assert gw_prefix == "sk-agentcc-abcdef..."
+    assert len(gw_prefix) == 20
+
+    pk_raw = "pk-987654fedcba987654fedcba"
+    pk_prefix = auth_bridge.display_key_prefix(pk_raw)
+    assert pk_prefix == "pk-987654..."
+    assert len(pk_prefix) <= 20
+
+    assert auth_bridge.display_key_prefix("") == ""
+
+
+@pytest.mark.django_db
+def test_provision_key_stores_identifiable_prefix_from_raw_key(organization, user):
+    raw_secret = "sk-agentcc-1a2b3c4d5e6f78901234567890abcdef1234567890abcdef"
+    client = MagicMock()
+    client.create_key.return_value = {
+        "id": f"key_{uuid.uuid4().hex[:12]}",
+        "key": raw_secret,
+        "key_prefix": raw_secret[:12] + "...",
+        "models": [],
+        "providers": [],
+    }
+    with patch.object(auth_bridge, "get_gateway_client", return_value=client):
+        api_key, returned_raw = auth_bridge.provision_key(
+            name="prefix-check-key",
+            owner=user.email,
+            user=user,
+            organization=organization,
+        )
+
+    assert returned_raw == raw_secret
+    assert api_key.key_prefix == "sk-agentcc-1a2b3c..."
+    assert len(api_key.key_prefix) == 20
+
+
+@pytest.mark.django_db
+def test_detail_reports_unknown_previous_secret_usage_when_log_storage_off(
+    auth_client, user
+):
+    from agentcc.models import AgentccOrgConfig
+
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization,
+        version=1,
+        is_active=True,
+        privacy={"gateway_log_storage_mode": "off"},
+    )
+    key = _make_key(user.organization)
+    with patch.object(auth_bridge, "get_gateway_client", return_value=_gateway()):
+        auth_client.post(f"{API_KEYS_URL}{key.id}/rotate-secret/")
+
+    detail = auth_client.get(f"{API_KEYS_URL}{key.id}/").json()["result"]
+    assert detail["previous_secret_active"] is True
+    assert detail["previous_secret_request_count"] is None
+    assert detail["previous_secret_last_used_at"] is None
