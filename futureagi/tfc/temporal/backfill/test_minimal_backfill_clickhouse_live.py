@@ -28,6 +28,8 @@ START = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 # A nanosecond stamp well before now, as every historical row carries.
 VERSION = 1_767_323_045_000_000_000
 MICROSECOND = timedelta(microseconds=1)
+# A UUID, because a view on ``spans`` casts the trace id to one.
+TRACE_ID = "0b7f6c0e-3a52-4a7e-9d5b-6f1c2d3e4a5b"
 
 
 class Row(NamedTuple):
@@ -69,7 +71,7 @@ class SpansTable:
                     "observation_type": kind,
                     "service_name": "svc",
                     "start_time": start,
-                    "trace_id": "trace-1",
+                    "trace_id": TRACE_ID,
                     "id": span_id,
                     "name": "call",
                     "attrs_string": attrs,
