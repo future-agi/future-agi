@@ -132,3 +132,71 @@ func TestBatchTruncatedProviderAnswerIsUnknownCharge(t *testing.T) {
 		t.Errorf("batch total must be unavailable: %s", data)
 	}
 }
+
+// An item keeps the answer it had when its batch is cancelled before the item
+// is recorded: the provider's 400, or a refusal made before any call. Only a
+// call that the cancel cut off says that its outcome is unknown.
+func TestBatchCancelKeepsTheAnswerAnItemAlreadyHad(t *testing.T) {
+	const unknown = "outcome and charge are unknown"
+	hello := []models.Message{{Role: "user", Content: json.RawMessage(`"hello"`)}}
+	for name, tc := range map[string]struct {
+		messages []models.Message
+		want     string
+		cutOff   bool
+	}{
+		"provider 400":    {messages: hello, want: "returned HTTP 400"},
+		"gateway refusal": {want: "messages"},
+		"cut off":         {messages: hello, want: unknown, cutOff: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reached := make(chan struct{})
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if answerModelList(w, r) {
+					return
+				}
+				if tc.cutOff {
+					io.Copy(io.Discard, r.Body)
+					close(reached)
+					<-r.Context().Done()
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				io.WriteString(w, `{"error":{"message":"temperature is too high","type":"invalid_request_error"}}`)
+			}))
+			defer upstream.Close()
+			cfg := config.DefaultConfig()
+			cfg.Providers["openai"] = config.ProviderConfig{BaseURL: upstream.URL, APIFormat: "openai", Models: []string{"gpt-4o"}}
+			srv := chargeEvidenceGateway(t, cfg)
+
+			var p *batch.Processor
+			submitted := make(chan string, 1)
+			p = batch.NewProcessor(batch.RunAsChatRequest(func() http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					id := <-submitted
+					if tc.cutOff {
+						go func() { <-reached; p.Cancel(id) }()
+					}
+					srv.httpServer.Handler.ServeHTTP(w, r)
+					if !tc.cutOff {
+						p.Cancel(id)
+					}
+				})
+			}))
+			defer p.Stop()
+			b := p.Submit([]*models.ChatCompletionRequest{{Model: "gpt-4o", Messages: tc.messages}}, 1)
+			submitted <- b.ID
+			deadline := time.Now().Add(10 * time.Second)
+			for b.GetCompletedAt() == nil && time.Now().Before(deadline) {
+				time.Sleep(time.Millisecond)
+			}
+			item := b.GetResults()[0]
+			if item == nil || item.Status != "error" || !strings.Contains(item.Error, tc.want) {
+				t.Fatalf("item = %+v; want an error with %q", item, tc.want)
+			}
+			if item.CostKnown && strings.Contains(item.Error, unknown) {
+				t.Fatalf("item = %+v; its charge is known", item)
+			}
+		})
+	}
+}
