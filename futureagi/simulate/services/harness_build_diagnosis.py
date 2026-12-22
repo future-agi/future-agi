@@ -78,23 +78,14 @@ _NATIVE_ADDON_ERROR_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
         _NATIVE_ADDON_MESSAGE,
     ),
-    (
-        re.compile(
-            r"^(?:(?:Error|TypeError):\s*)?ERR_DLOPEN_FAILED\b|code:\s*['\"]ERR_DLOPEN_FAILED['\"]",
-            re.IGNORECASE,
-        ),
-        _NATIVE_ADDON_MESSAGE,
-    ),
 )
-_LATER_NON_ADDON_FATAL_RE = re.compile(
-    r"(?:"
-    r"\b(?:TypeError|ReferenceError|SyntaxError|RangeError|NameError|AttributeError|ValueError|ZeroDivisionError)\s*:"
-    r"|\begress_blocked\b"
-    r"|\bERR_PNPM_FETCH_403\b"
-    r"|npm (?:ERR!|error) code E403\b"
-    r"|403\s+Forbidden"
-    r")",
-    re.IGNORECASE,
+_LATER_GENERIC_ERROR_RE = re.compile(r"^(?:Uncaught\s+)?[\w.]*(?:Error|Exception)\b.*:")
+_SKIP_NATIVE_ADDON_CAUSES = frozenset(
+    {
+        "tool_not_bound",
+        "dependency_not_ready_in_time",
+        "world_seed_failed",
+    }
 )
 
 _RUNTIME_NODE_CODE_RE = re.compile(r"\b(runtime_node_[a-z0-9_]+)\b")
@@ -842,6 +833,18 @@ def _extract_code_evidence(
     return None, None
 
 
+def _is_later_non_addon_fatal(line: str) -> bool:
+    if _NON_FATAL_NPM_WARN_RE.search(line):
+        return False
+    if any(p.search(line) for p, _ in _NATIVE_ADDON_ERROR_PATTERNS):
+        return False
+    return bool(
+        _LATER_GENERIC_ERROR_RE.search(line)
+        or _INSTALL_NETWORK_REFUSAL_RE.search(line)
+        or _is_agent_code_boundary(line)
+    )
+
+
 def _extract_native_addon_evidence(
     raw_texts: list[str],
     secret_values: Iterable[str] = (),
@@ -867,13 +870,10 @@ def _extract_native_addon_evidence(
         if matched_idx is None or matched_msg is None:
             continue
         later_fatal = any(
-            not _NON_FATAL_NPM_WARN_RE.search(later)
-            and _LATER_NON_ADDON_FATAL_RE.search(later)
-            and not any(p.search(later) for p, _ in _NATIVE_ADDON_ERROR_PATTERNS)
-            for later in lines[matched_idx + 1 :]
+            _is_later_non_addon_fatal(later) for later in lines[matched_idx + 1 :]
         )
         if later_fatal:
-            continue
+            return None, None
         snippet_lines: list[str] = []
         if matched_idx > 0 and (
             "File " in lines[matched_idx - 1]
@@ -1088,9 +1088,22 @@ def diagnose_build_failure(
             "code": EGRESS_BLOCKED,
         }
 
+    combined_raw_lower = "\n".join(raw_sources).lower()
+    is_build_timeout = (
+        "the harness did not finish the build in time" in combined_raw_lower
+        or "capabilities_expired" in combined_raw_lower
+    )
+
+    skip_native_addon = (
+        harness_internal
+        or domain == "infrastructure"
+        or is_build_timeout
+        or cause in _SKIP_NATIVE_ADDON_CAUSES
+        or code in _SKIP_NATIVE_ADDON_CAUSES
+    )
     native_addon_msg, native_addon_excerpt = (
         (None, None)
-        if harness_internal
+        if skip_native_addon
         else _extract_native_addon_evidence(raw_sources, secrets)
     )
     if native_addon_msg is not None:
@@ -1141,12 +1154,6 @@ def diagnose_build_failure(
             "cause": "world_seed_failed",
             "code": "world_seed_failed",
         }
-
-    combined_raw_lower = "\n".join(raw_sources).lower()
-    is_build_timeout = (
-        "the harness did not finish the build in time" in combined_raw_lower
-        or "capabilities_expired" in combined_raw_lower
-    )
 
     install_network_failure = (
         None
