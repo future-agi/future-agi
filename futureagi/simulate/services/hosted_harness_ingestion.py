@@ -2357,12 +2357,12 @@ def _apply_receipt_to_call(
         call.completed_at = call.ended_at
         if _call_never_connected(body):
             call.duration_seconds = 0
-        elif call_data.get("duration_ms") is not None:
-            call.duration_seconds = round(call_data["duration_ms"] / 1000)
         elif call.started_at and call.ended_at:
             call.duration_seconds = round(
                 max(0.0, (call.ended_at - call.started_at).total_seconds())
             )
+        elif call_data.get("duration_ms") is not None:
+            call.duration_seconds = round(max(0.0, call_data["duration_ms"] / 1000))
     elif body["status"] == "skipped" or call.completed_at is None:
         # Every receipt ends its trial: one with no call data still gets its end, so its worker read is due.
         call.completed_at = timezone.now()
