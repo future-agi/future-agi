@@ -122,19 +122,20 @@ def _over_go_maximum(bound):
     return bool(bound) and int(bound[:5]) > _GO_MAX_REPETITION
 
 
-def bounded_go_pattern_error(pattern):
+def _scan_go_pattern(pattern):
     r"""Reject a bounded set of definitely invalid Go regex constructs.
 
     Checks trailing escapes, unclosed classes/groups, unmatched close groups,
-    lookaround and numeric/named backreferences, escapes Go does not know, and
-    repetitions of nothing, of a repetition or with min above max. Tracks escaped
+    lookaround and numeric/named backreferences, escapes Go does not know,
+    repetitions of nothing, of a repetition or with min above max, and class
+    ranges of two plain characters in the wrong order. Tracks escaped
     literals, Go \Q...\E quoting, literal leading ']' in classes and POSIX
     classes. Go octal escapes (including \12), Unicode classes, flags and named
     groups survive.
 
-    This is NOT an RE2 parser: the repetition maximum, class ranges, Unicode class
-    names and other syntax remain the Go runtime's responsibility. We deliberately
-    do not use Python re as evidence of what Go accepts.
+    This is NOT an RE2 parser: other class ranges, Unicode class names and other
+    syntax remain the Go runtime's responsibility. We deliberately do not use
+    Python re as evidence of what Go accepts.
     No raw pattern is included in the returned error.
     """
     depth = 0
@@ -196,6 +197,14 @@ def bounded_go_pattern_error(pattern):
                     continue
             if char == "]" and not class_first:
                 in_class = False
+            elif (
+                pattern.startswith("-", i + 1)
+                and (high := pattern[i + 2 : i + 3])
+                and high not in "]\\["
+            ):
+                if high < char:
+                    return "pattern has a character range in the wrong order"
+                i += 2
             class_first = False
         elif char == "[":
             in_class = True
@@ -235,14 +244,14 @@ _NOT_SYNTAX = re.compile(
 _UNSUPPORTED_GROUP = re.compile(r"\(\?(?!P?<|[imsU]*(?:-[imsU]+)?[:)])")
 
 
-def redaction_pattern_error(pattern):
-    """Why the gateway cannot run a redaction pattern, or None.
+def go_pattern_error(pattern):
+    """Why the gateway cannot run a pattern, or None.
 
-    Adds to ``bounded_go_pattern_error`` the groups Go does not have and its
-    repetition maximum. Still not an RE2 parser: the gateway redacts everything
-    for a pattern missed here.
+    Adds to ``_scan_go_pattern`` the groups Go does not have and its repetition
+    maximum. Still not an RE2 parser. For a pattern missed here the gateway
+    redacts everything, or reports the guardrail check as unable to run.
     """
-    if reason := bounded_go_pattern_error(pattern):
+    if reason := _scan_go_pattern(pattern):
         return reason
     syntax = _NOT_SYNTAX.sub("x", pattern)
     if _UNSUPPORTED_GROUP.search(syntax):
@@ -672,7 +681,7 @@ def builtin_config_error(name, config, threshold=None):
             if not _string_array(patterns):
                 return f"{field} must be an array of strings"
             for pattern in patterns:
-                if reason := bounded_go_pattern_error(pattern):
+                if reason := go_pattern_error(pattern):
                     return f"{field}: {reason}; Go runtime validates remaining syntax"
         return _length_error(config)
     return None
