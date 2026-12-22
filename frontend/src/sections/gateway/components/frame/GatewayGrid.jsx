@@ -212,6 +212,7 @@ export default function GatewayGrid({
         rowHeight={40}
         tooltipShowDelay={400}
         suppressCellFocus={!onRowClicked}
+        suppressNoRowsOverlay
         onGridReady={handleGridReady}
         onRowClicked={onRowClicked ? handleRowClicked : undefined}
         onCellKeyDown={
