@@ -25,6 +25,9 @@ Rules match ``trace_root_reads``: a span's latest version wins, a tombstone is
 never resurrected, and a root is a span whose latest parent id is empty. A
 statement that fails on a read budget or a query error fails the read closed
 (``TraceDetailReadUnavailable``). Reads never write.
+
+All statements of one read share one wall (``ROOT_SPANS_WALL_MS``): each is sent
+with the time left on it as the server's own limit, and none is sent after it.
 """
 
 from __future__ import annotations
@@ -34,21 +37,23 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from tracer.services.clickhouse.read_budget import (
+    ReadDeadline,
+    WallCappedAnalytics,
     is_clickhouse_query_error,
     is_read_budget_error,
 )
 from tracer.services.clickhouse.v2.trace_detail_reads import (
-    _QUERY_TIMEOUT_MS,
     TraceDetailReadUnavailable,
     _Analytics,
     _read_settings,
 )
-from tracer.services.clickhouse.v2.trace_detail_reads import (
-    TRACE_DETAIL_DEADLINE_MS as _DETAIL_DEADLINE_MS,
-)
 
 MAX_ATTRIBUTE_FILTERS = 10
 HYDRATE_BATCH_SIZE = 200
+# One read is up to 26 statements over a window the caller chose. The wall is far
+# above a normal read, so it stops only one whose caller is no longer waiting.
+ROOT_SPANS_WALL_MS = 120_000
+_MIN_STATEMENT_MS = 25
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
@@ -217,7 +222,7 @@ def read_project_root_spans(
     end: datetime | None = None,
     filters: tuple[AttributeEquals, ...] = (),
     limit: int,
-    deadline_ms: int = _DETAIL_DEADLINE_MS,
+    deadline_ms: int = ROOT_SPANS_WALL_MS,
 ) -> list[dict[str, Any]]:
     """The live root spans of one project, oldest first, at most ``limit``.
 
@@ -231,13 +236,16 @@ def read_project_root_spans(
         raise ValueError("too many span filters")
     limit = max(1, int(limit))
     project_id = str(project_id)
+    capped = WallCappedAnalytics(
+        analytics, ReadDeadline.start(deadline_ms), floor_ms=_MIN_STATEMENT_MS
+    )
 
     def execute(query: str, params: dict[str, Any], *, max_rows: int) -> list[dict]:
         try:
-            result = analytics.execute_ch_query(
+            result = capped.execute_ch_query(
                 query,
                 params,
-                timeout_ms=min(_QUERY_TIMEOUT_MS, deadline_ms),
+                timeout_ms=deadline_ms,
                 settings=_read_settings(max_rows),
             )
         except Exception as exc:
