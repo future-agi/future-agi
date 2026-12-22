@@ -6,6 +6,7 @@ Project permissions and catalogue identities are resolved by the caller.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
 from datetime import datetime
@@ -63,6 +64,8 @@ MEMBER_TRACE_ID_MAX_LENGTH = 256
 # 1000-identity cases in test_skill_runtime_paging.py check these statements
 # against the limit on real ClickHouse.
 _ARRAY_SQL_BYTES = 96 * 1024
+# The text ClickHouse's toString() gives a UUID.
+_UUID_TEXT = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
 class _FactPages(dict):
@@ -639,12 +642,16 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
         )
 
     def build_usage_evals(self, *, config_ids, members):
-        # Config IDs are PG-authorized by project. Trace IDs use the same textual
-        # UUID join as EvalMetricsQueryBuilderV2; results on ANY live span count.
+        # Config IDs are PG-authorized by project; results on ANY live span count.
+        # Compare the typed columns, not their text: they lead the eval tables'
+        # sorting keys, and toString() would hide them from the primary index.
+        # The table stores trace ids as UUIDs, so only a canonical UUID text can
+        # match one. Any other trace id would fail the CAST; leave it out.
+        trace_ids = {str(trace) for _, trace in members}
         params = {
             **self.params,
             "config_ids": list(map(str, config_ids)),
-            "trace_ids": sorted({str(trace) for _, trace in members}),
+            "trace_ids": sorted(filter(_UUID_TEXT.fullmatch, trace_ids)),
         }
         table, live = eval_logger_source(
             "raw_eval_logger", include_cdc_tombstone_guard=True
@@ -656,8 +663,12 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
                    output_float, output_bool, output_str
             FROM {table} AS raw_eval_logger FINAL
             WHERE {live} AND error = 0 AND ifNull(output_str, '') != 'ERROR'
-              AND toString(custom_eval_config_id) IN (SELECT arrayJoin(%(config_ids)s))
-              AND toString(raw_eval_logger.trace_id) IN (SELECT arrayJoin(%(trace_ids)s))
+              AND raw_eval_logger.custom_eval_config_id IN (
+                  SELECT arrayJoin(CAST(%(config_ids)s, 'Array(UUID)'))
+              )
+              AND raw_eval_logger.trace_id IN (
+                  SELECT arrayJoin(CAST(%(trace_ids)s, 'Array(UUID)'))
+              )
             LIMIT {_FACT_SENTINEL}
         """,
             _FactPages.for_arrays(params, "config_ids", "trace_ids"),
@@ -889,16 +900,39 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
             "version_ids": tuple(str(UUID(str(value))) for value in version_ids),
         }
         if kind == "skill":
-            return (
-                f"""
+            # Nominate this skill's loads only: loads of other skills in the
+            # workspace must not use up the key budget. The raw attribute
+            # never restricts the replay; the elected row is checked again.
+            window = replace(
+                self.skill_window,
+                bounds=f"{self.skill_window.bounds} "
+                "AND attrs_string['fi.skill.id'] = %(resource_id)s",
+            )
+
+            def newest(replay):
+                return f"""
                 SELECT project_id, skill_version_id AS version_id, start_time,
-                       service_name, agent_name
-                FROM ({self._live_source()})
+                       service_name, agent_name, span_id
+                FROM ({replay})
                 WHERE skill_id = %(resource_id)s AND status != 'ERROR'
                   AND skill_version_id IN %(version_ids)s
                 ORDER BY start_time DESC, span_id DESC LIMIT 1
-            """,
-                params,
+            """
+
+            def statements(_sql, read_keys):
+                for replay, binds in iter_runtime_load_replays(
+                    self.compiler, read_keys, skill_window=window, params=params
+                ):
+                    yield _append_v2_settings(newest(replay)), binds
+
+            def merge(rows, page):
+                # Key pages follow storage order, not time, so any page can
+                # hold the newest load. Same order as the SQL above.
+                newest_last = itemgetter("start_time", "span_id")
+                return sorted([*rows, *page], key=newest_last)[-1:]
+
+            return newest(self._live_source(skill_window=window)), _FactPages(
+                params, statements, merge=merge, unpaged_first=True
             )
         return (
             """
