@@ -209,6 +209,15 @@ func TestExecuteGracefulShutdown_DrainsBufferedStateBeforeClosingRedis(t *testin
 			logPlugin.CloseContext(ctx)
 		},
 		droppedLogs: logPlugin.Dropped,
+		closeAlerts: func(ctx context.Context) int {
+			if _, ok := ctx.Deadline(); !ok {
+				t.Error("the alerts being sent have no time limit")
+			}
+			mu.Lock()
+			order = append(order, "alerts_close")
+			mu.Unlock()
+			return 3
+		},
 		closeAudit: func() {
 			mu.Lock()
 			order = append(order, "audit_close")
@@ -242,11 +251,14 @@ func TestExecuteGracefulShutdown_DrainsBufferedStateBeforeClosingRedis(t *testin
 	if summary.LogsDropped != 0 {
 		t.Fatalf("LogsDropped = %d, want 0", summary.LogsDropped)
 	}
+	if summary.AlertsUnsent != 3 {
+		t.Fatalf("AlertsUnsent = %d, want 3", summary.AlertsUnsent)
+	}
 
 	mu.Lock()
 	gotOrder := append([]string(nil), order...)
 	mu.Unlock()
-	wantOrder := []string{"stop_server", "credits_drain", "mcp_drain", "logging_close", "audit_close", "otel_close", "redis_close"}
+	wantOrder := []string{"stop_server", "credits_drain", "mcp_drain", "logging_close", "alerts_close", "audit_close", "otel_close", "redis_close"}
 	if strings.Join(gotOrder, ",") != strings.Join(wantOrder, ",") {
 		t.Fatalf("shutdown order = %v, want %v", gotOrder, wantOrder)
 	}

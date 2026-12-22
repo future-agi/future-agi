@@ -56,6 +56,7 @@ type shutdownDrainTargets struct {
 	drainMCPCredits func(context.Context) (before, remaining int)
 	closeLogging    func(context.Context)
 	droppedLogs     func() int64
+	closeAlerts     func(context.Context) (unsent int)
 	closeAudit      func()
 	closeOTel       func()
 	closeRedis      func()
@@ -67,6 +68,7 @@ type shutdownDrainSummary struct {
 	MCPPendingBefore    int
 	MCPPendingRemaining int
 	LogsDropped         int64
+	AlertsUnsent        int
 	AuditTimedOut       bool
 	OTelTimedOut        bool
 	TimedOut            bool
@@ -169,6 +171,11 @@ func executeGracefulShutdown(serverCtx context.Context, drainTimeout time.Durati
 	if t.droppedLogs != nil {
 		summary.LogsDropped = t.droppedLogs()
 	}
+	// Alerts were being sent all this time. They get what is left of the window,
+	// after the request logs, which billing reads.
+	if t.closeAlerts != nil {
+		summary.AlertsUnsent = t.closeAlerts(drainCtx)
+	}
 
 	closerFallback := defaultCloserFallbackTimeout
 	if drainTimeout < closerFallback {
@@ -199,6 +206,7 @@ func executeGracefulShutdown(serverCtx context.Context, drainTimeout time.Durati
 		"mcp_pending_before", summary.MCPPendingBefore,
 		"mcp_pending_remaining", summary.MCPPendingRemaining,
 		"logs_dropped", summary.LogsDropped,
+		"alerts_unsent", summary.AlertsUnsent,
 		"audit_timed_out", summary.AuditTimedOut,
 		"otel_timed_out", summary.OTelTimedOut,
 	)

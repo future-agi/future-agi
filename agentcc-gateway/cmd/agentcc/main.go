@@ -696,6 +696,11 @@ func main() {
 			"Total OTel trace spans dropped by the gateway exporter",
 			otelDropped,
 		)
+		metricsRegistry.RegisterCounterFunc(
+			"agentcc_alerts_dropped_total",
+			"Total alerts dropped because too many were being sent",
+			alertingPlugin.Dropped,
+		)
 	}
 	srv.SetEarlyHTTPListener(earlyHTTP)
 	// Channel tests send through the alerting plugin's own egress dialer, so
@@ -842,6 +847,9 @@ func main() {
 		}
 		if wiring.creditsPlugin != nil {
 			targets.drainCredits = wiring.creditsPlugin.Drain
+		}
+		if alertingPlugin != nil {
+			targets.closeAlerts = alertingPlugin.Close
 		}
 		if auditPlugin != nil {
 			targets.closeAudit = auditPlugin.Close

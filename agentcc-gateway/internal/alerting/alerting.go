@@ -257,8 +257,32 @@ func (r *Rule) value() (value float64, ok bool) {
 	return r.counter.Sum(), true
 }
 
-// Evaluate checks all rules and fires alerts if thresholds are exceeded.
+// Delivery is one alert for one of its rule's channels.
+type Delivery struct {
+	Channel string // the channel's name
+	Alert   Alert
+	channel Channel
+}
+
+// Send sends the alert and logs a failure.
+func (d Delivery) Send() {
+	if err := d.channel.Send(d.Alert); err != nil {
+		slog.Warn("alert send failed", "channel", d.Channel, "rule", d.Alert.Name, "error", err)
+	}
+}
+
+// Evaluate checks all rules and sends the alerts of those past their
+// threshold, one after another. A request path uses Fire with a Sender.
 func (m *Manager) Evaluate() {
+	for _, d := range m.Fire() {
+		d.Send()
+	}
+}
+
+// Fire checks all rules, starts the cooldown of those past their threshold and
+// returns their alerts for the caller to send.
+func (m *Manager) Fire() []Delivery {
+	var due []Delivery
 	now := time.Now()
 	for _, r := range m.rules {
 		value, ok := r.value()
@@ -289,11 +313,10 @@ func (m *Manager) Evaluate() {
 				slog.Warn("alert channel not found", "channel", chName, "rule", r.Name)
 				continue
 			}
-			if err := ch.Send(alert); err != nil {
-				slog.Warn("alert send failed", "channel", chName, "rule", r.Name, "error", err)
-			}
+			due = append(due, Delivery{Channel: chName, Alert: alert, channel: ch})
 		}
 	}
+	return due
 }
 
 // RuleCount returns the number of rules.
