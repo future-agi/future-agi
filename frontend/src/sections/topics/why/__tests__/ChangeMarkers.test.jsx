@@ -3,12 +3,20 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
+
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
+
+import { enqueueSnackbar } from "notistack";
 import ChangeMarkers, {
   MAX_MARKERS,
   allChanges,
   changeMarkers,
   placeLabels,
   plotRightGap,
+  projectChanges,
 } from "../ChangeMarkers";
 import {
   MODEL_EVENT,
@@ -114,6 +122,40 @@ describe("changeMarkers", () => {
     expect(markers.map((m) => m.events[0].state)).toEqual(["", "Cause", ""]);
   });
 
+  it("puts a group comparison's changes where they landed, with no onset", () => {
+    // Two groups over the same days: the onset is only the window's first
+    // point, so no change is near it or moved onto it, and none is main.
+    const base = explanation().result;
+    const result = explanation({
+      result: {
+        cause_event_id: null,
+        waterfall: [],
+        change: {
+          ...base.change,
+          onset: { t: "2026-11-18T00:00:00+00:00", delta: -31, p: 0.0001 },
+          groups: {
+            key: "attr:language",
+            p: 0.0001,
+            a: { value: "Spanish", level: 61, n: 494 },
+            b: { value: "English", level: 92, n: 1200 },
+          },
+        },
+      },
+    }).result;
+    const markers = changeMarkers(result, RANGE);
+    expect(markers.map((m) => m.label)).toEqual([
+      "Prompt v2.4",
+      "claude-haiku-5-5",
+    ]);
+    const landed = (id) =>
+      Date.parse(base.events.find((event) => event.id === id).at);
+    expect(markers.map((m) => m.t)).toEqual([
+      landed(PROMPT_EVENT),
+      landed(MODEL_EVENT),
+    ]);
+    expect(markers.some((m) => m.main)).toBe(false);
+  });
+
   it("keeps a ruled-out change only near the onset", () => {
     expect(
       changeMarkers(explanation().result, RANGE).map((m) => m.label),
@@ -188,6 +230,73 @@ describe("changeMarkers", () => {
       (m) => m.label === "Routing",
     );
     expect(marker.events[0].state).toBe("Part cause");
+  });
+
+  it("fills and snaps the pair that moved it together, its label kept", () => {
+    // The A+B cost story: two marked changes 20 minutes apart, 14 hours
+    // before the onset, read together; nothing named the cause. An earlier
+    // change with a short label came first in time and took the room.
+    const pair = [
+      change(
+        "model:marked-1",
+        "model",
+        "2026-11-24T08:00:00+00:00",
+        "gpt-5.1 for product answers",
+      ),
+      change(
+        "prompt:marked-2",
+        "prompt",
+        "2026-11-24T08:20:00+00:00",
+        "Product answers prompt v3",
+      ),
+      change("tool:1", "tool", "2026-11-22T10:00:00+00:00", "tool slower"),
+    ];
+    const base = explanation().result;
+    const result = explanation({
+      result: {
+        events: [...base.events.filter((e) => e.id !== PROMPT_EVENT), ...pair],
+        cause_event_id: null,
+        waterfall: [
+          { kind: "joint", event_ids: ["model:marked-1", "prompt:marked-2"] },
+        ],
+        sources: [
+          { source: "prompt", state: "partly", event_id: "prompt:marked-2" },
+          { source: "model", state: "partly", event_id: "model:marked-1" },
+        ],
+      },
+    }).result;
+    const markers = changeMarkers(result, RANGE);
+    const lead = markers.find((m) => m.main);
+    expect(lead.label).toBe(
+      "gpt-5.1 for product answers + Product answers prompt v3",
+    );
+    expect(lead.t).toBe(ONSET);
+    expect(lead.events.map((e) => e.state)).toEqual([
+      "Part cause",
+      "Part cause",
+    ]);
+    // On a narrow plot the long label is cut, never dropped.
+    const placed = placeLabels(markers, { left: 40, width: 420 });
+    expect(placed.map((m) => m.key)).toContain(lead.key);
+
+    renderMarkers(result);
+    const dots = screen.getAllByTestId("why-change-marker");
+    const filled = dots.filter((dot) => dot.dataset.fill === "filled");
+    expect(filled).toHaveLength(1);
+    expect(screen.getByTestId("why-change-connector")).toBeInTheDocument();
+  });
+
+  it("names a shared dot for its cause, not its first change", () => {
+    const result = withEvents([
+      change("gateway:1", "gateway", "2026-11-24T21:50:00+00:00", "Routing"),
+    ]);
+    renderMarkers(result);
+    const dots = screen.getAllByTestId("why-change-marker");
+    const dot = dots.find((item) => item.dataset.fill === "filled");
+    expect(dot).toHaveAttribute(
+      "aria-label",
+      "Routing + Prompt v2.4, Nov 24, 22:10 UTC, Cause",
+    );
   });
 
   it("snaps the cause onto the onset, not the minute it landed", () => {
@@ -375,6 +484,53 @@ describe("placeLabels", () => {
       limit: null,
     });
     expect(free.onLeft).toBe(false);
+  });
+
+  it("turns the main label left when only that keeps a change a day after", () => {
+    // A saved explanation's own numbers: the drop starts Dec 12, the cause
+    // landed the minute before, and a new kind of request came a day after.
+    const result = {
+      change: { onset: { t: "2026-12-12T00:00:00+00:00", direction: "down" } },
+      cause_event_id: "prompt:v24",
+      events: [
+        change(
+          "prompt:v24",
+          "prompt",
+          "2026-12-11T23:59:00+00:00",
+          "Prompt v2.4",
+        ),
+        change(
+          "traffic:cancel",
+          "traffic",
+          "2026-12-13T00:00:00+00:00",
+          "Cancel subscription",
+        ),
+      ],
+      sources: [
+        { source: "prompt", state: "cause", event_id: "prompt:v24" },
+        { source: "traffic", state: "after", event_id: "traffic:cancel" },
+      ],
+    };
+    const range = {
+      from: Date.parse("2026-12-05T00:00:00Z"),
+      to: Date.parse("2026-12-19T00:00:00Z"),
+    };
+    const markers = changeMarkers(result, range);
+    expect(markers.map((m) => m.label)).toEqual([
+      "Prompt v2.4",
+      "Cancel subscription",
+    ]);
+    // The chart's plot, about 72px a day: right of the cause's dot, its
+    // label leaves the next day's change no room on either side.
+    const placed = placeLabels(markers, { left: 48, width: 1016, limit: 1180 });
+    expect(placed.map((m) => [m.label, m.onLeft])).toEqual([
+      ["Prompt v2.4", true],
+      ["Cancel subscription", false],
+    ]);
+    expect(placed[1].events[0].state).toBe("Came after");
+    // With room for both to the right, the main label stays right.
+    const wide = placeLabels(markers, { left: 48, width: 2400 });
+    expect(wide.map((m) => m.onLeft)).toEqual([false, false]);
   });
 
   it("places dots on the plot's edges", () => {
@@ -573,6 +729,32 @@ describe("All changes", () => {
     expect(button).toHaveAttribute("aria-expanded", "false");
   });
 
+  it("gives no count while the project's two weeks are being read", () => {
+    const draw = (recent) => (
+      <ThemeProvider theme={theme}>
+        <ChangeMarkers
+          result={many()}
+          from={RANGE.from}
+          to={RANGE.to}
+          recent={recent}
+        />
+      </ThemeProvider>
+    );
+    const { rerender } = render(
+      draw({ events: null, range: null, loading: true }),
+    );
+    // The run's own five would turn into the project's count on arrival.
+    expect(
+      screen.getByRole("button", { name: "All changes" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /All changes \(/ })).toBeNull();
+    // A read that failed or was never made leaves the run's own count.
+    rerender(draw({ events: null, range: null, loading: false }));
+    expect(
+      screen.getByRole("button", { name: "All changes (5)" }),
+    ).toBeInTheDocument();
+  });
+
   it("opens the list, each change with its lane, day and what the run found", () => {
     renderMarkers(many());
     fireEvent.click(screen.getByRole("button", { name: "All changes (5)" }));
@@ -580,10 +762,24 @@ describe("All changes", () => {
     const rows = within(dialog).getAllByTestId("why-all-changes-row");
     expect(rows).toHaveLength(5);
     expect(rows[2]).toHaveTextContent("Prompt v2.4");
-    expect(rows[2]).toHaveTextContent("Prompt · Cause");
+    // Each lane by its full name, as What changed this week's list says it.
+    expect(rows[2]).toHaveTextContent("Prompts · Cause");
     expect(rows[2]).toHaveTextContent("Nov 24");
     expect(rows[0]).toHaveTextContent("Docs index");
-    expect(rows[0]).toHaveTextContent(/^Docs indexKBNov 19$/);
+    expect(rows[0]).toHaveTextContent(/^Docs indexKnowledge baseNov 19$/);
+  });
+
+  it("says what a change with no row on the page is, in a toast", () => {
+    renderMarkers(many());
+    fireEvent.click(screen.getByRole("button", { name: "All changes (5)" }));
+    const dialog = screen.getByRole("dialog", { name: "All changes" });
+    const [docs] = within(dialog).getAllByTestId("why-all-changes-row");
+    expect(docs).toHaveAttribute("data-goes", "toast");
+    fireEvent.click(docs);
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Docs index · Nov 19, 00:00 UTC · Knowledge base · span attribute kb",
+      { variant: "info" },
+    );
   });
 
   it("goes to a change's cause row from the list, and closes it", () => {
@@ -597,15 +793,164 @@ describe("All changes", () => {
       renderMarkers(many());
       fireEvent.click(screen.getByRole("button", { name: "All changes (5)" }));
       const dialog = screen.getByRole("dialog", { name: "All changes" });
-      // Only the change with a row on the page is a button.
-      const buttons = within(dialog).getAllByRole("button");
-      expect(buttons).toHaveLength(1);
-      expect(buttons[0]).toHaveTextContent("Prompt v2.4");
-      fireEvent.click(buttons[0]);
+      // Every row is a button; only the change with a row on the page goes
+      // there.
+      const goes = within(dialog)
+        .getAllByTestId("why-all-changes-row")
+        .filter((item) => item.getAttribute("data-goes") === "row");
+      expect(goes).toHaveLength(1);
+      expect(goes[0]).toHaveTextContent("Prompt v2.4");
+      fireEvent.click(goes[0]);
       expect(scrollIntoView).toHaveBeenCalledTimes(1);
       expect(
         screen.getByRole("button", { name: "All changes (5)" }),
       ).toHaveAttribute("aria-expanded", "false");
+    } finally {
+      row.remove();
+    }
+  });
+});
+
+describe("All changes from the project's two weeks", () => {
+  // The events read What changed this week lists: the version the run named
+  // as the cause, seen at another id; a label moved onto it; a change the
+  // run never saw.
+  const VERSION = "prompt:3f1c9a52-0000-4000-8000-000000000024:20261124T2300";
+  const RECENT = {
+    events: [
+      {
+        id: "kb:9:20261120T0000",
+        kind: "kb",
+        at: "2026-11-20T00:00:00+00:00",
+        label: "Shipping FAQ",
+        origin: "from marked changes",
+      },
+      {
+        id: "prompt:label-7:20261125T0100",
+        kind: "prompt",
+        at: "2026-11-25T01:00:00+00:00",
+        label: "Production → v2.4",
+        ref: "3f1c9a52-0000-4000-8000-000000000024",
+        origin: "from Prompts",
+      },
+      {
+        id: VERSION,
+        kind: "prompt",
+        at: "2026-11-24T23:00:00+00:00",
+        label: "support prompt v2.4",
+        ref: "3f1c9a52-0000-4000-8000-000000000024",
+        origin: "from Prompts",
+      },
+      {
+        id: MODEL_EVENT,
+        kind: "model",
+        at: "2026-11-26T09:00:00+00:00",
+        label: "claude-haiku-5-5",
+        origin: "from span model and provider",
+      },
+    ],
+    range: {
+      start: "2026-11-18T00:00:00.000Z",
+      end: "2026-12-02T00:00:00.000Z",
+    },
+  };
+
+  it("lists every change of the two weeks with what this run found", () => {
+    const rows = projectChanges(explanation().result, RECENT.events);
+    expect(rows.map((row) => row.label)).toEqual([
+      "Shipping FAQ",
+      "support prompt v2.4",
+      "Production → v2.4",
+      "claude-haiku-5-5",
+    ]);
+    // The version is the run's cause, under the id the run saved it at.
+    expect(rows[1]).toMatchObject({
+      id: PROMPT_EVENT,
+      key: VERSION,
+      state: "Cause",
+    });
+    // A label moved onto it is a change of its own.
+    expect(rows[2]).toMatchObject({ id: rows[2].key, state: "" });
+    expect(rows[3].state).toBe("Not it");
+    expect(rows[0].state).toBe("");
+    expect(projectChanges(explanation().result, null)).toBeNull();
+  });
+
+  it("keeps only the run's cause of its own changes the two weeks no longer hold", () => {
+    // An older explanation: the last two weeks hold only the FAQ change.
+    // "All changes (N)" counts the project's two weeks on every run, as the
+    // design defines a change; the run's cause stays listed so what it
+    // found is never missing, but the change it ruled out no longer counts
+    // (an older run read 9 beside the list's 5).
+    const rows = projectChanges(
+      explanation().result,
+      RECENT.events.slice(0, 1),
+    );
+    expect(rows.map((row) => [row.label, row.state])).toEqual([
+      ["Shipping FAQ", ""],
+      ["Prompt v2.4", "Cause"],
+    ]);
+  });
+
+  it("counts and lists the two weeks, its days in the title, and opens a row", () => {
+    const onOpenRow = vi.fn();
+    const row = document.createElement("div");
+    row.setAttribute("data-testid", "why-ruled-out-row");
+    row.setAttribute("data-event", MODEL_EVENT);
+    document.body.appendChild(row);
+    try {
+      render(
+        <ThemeProvider theme={theme}>
+          <ChangeMarkers
+            result={explanation().result}
+            from={FROM}
+            to={TO}
+            recent={RECENT}
+            onOpenRow={onOpenRow}
+          />
+        </ThemeProvider>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "All changes (4)" }));
+      const dialog = screen.getByRole("dialog", {
+        name: "All changes · Last 14 days",
+      });
+      expect(
+        within(dialog).getByTestId("why-all-changes-days"),
+      ).toHaveTextContent(/^Nov 18 – Dec 1$/);
+      const rows = within(dialog).getAllByTestId("why-all-changes-row");
+      expect(rows).toHaveLength(4);
+      // The ruled-out model has its row on the page: it opens there.
+      expect(rows[3]).toHaveAttribute("data-goes", "row");
+      fireEvent.click(rows[3]);
+      expect(onOpenRow).toHaveBeenCalledWith(MODEL_EVENT);
+    } finally {
+      row.remove();
+    }
+  });
+
+  it("opens the dot's row through the page, so it expands", () => {
+    const onOpenRow = vi.fn();
+    const row = document.createElement("div");
+    row.setAttribute("data-testid", "why-cause-row");
+    row.setAttribute("data-event", PROMPT_EVENT);
+    document.body.appendChild(row);
+    try {
+      render(
+        <ThemeProvider theme={theme}>
+          <ChangeMarkers
+            result={explanation().result}
+            from={FROM}
+            to={TO}
+            onOpenRow={onOpenRow}
+          />
+        </ThemeProvider>,
+      );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Prompt v2.4, Nov 24, 22:10 UTC, Cause",
+        }),
+      );
+      expect(onOpenRow).toHaveBeenCalledWith(PROMPT_EVENT);
     } finally {
       row.remove();
     }
@@ -634,6 +979,66 @@ describe("A release saved beside the change it names", () => {
     expect(
       screen.getByRole("button", { name: "All changes (2)" }),
     ).toBeInTheDocument();
+  });
+
+  it("dates a version shipped by a release from the release, as its dot does", () => {
+    // The spans first show v2.4 at 00:00; its release was marked at 23:59.
+    const base = explanation().result;
+    const result = explanation({
+      result: {
+        events: base.events.map((event) =>
+          event.id === PROMPT_EVENT
+            ? {
+                ...event,
+                at: "2026-11-25T00:00:00+00:00",
+                release: {
+                  label: "Prompt v2.4",
+                  at: "2026-11-24T23:59:00+00:00",
+                },
+              }
+            : event,
+        ),
+      },
+    }).result;
+    const row = allChanges(result).find((c) => c.id === PROMPT_EVENT);
+    expect(row.when).toBe("Nov 24, 23:59 UTC");
+    expect(row.day).toBe("Nov 24");
+    // Its dot's hover gives the same time as the list and its chip.
+    const dot = changeMarkers(result, RANGE).find((m) =>
+      m.events.some((e) => e.id === PROMPT_EVENT),
+    );
+    expect(dot.events.find((e) => e.id === PROMPT_EVENT).when).toBe(
+      "Nov 24, 23:59 UTC",
+    );
+    // The project's list reads the change without its release: the run's
+    // own copy dates it.
+    const prompt = result.events.find((e) => e.id === PROMPT_EVENT);
+    const listed = projectChanges(result, [{ ...prompt, release: null }]);
+    expect(listed.find((c) => c.id === PROMPT_EVENT).day).toBe("Nov 24");
+  });
+
+  it("keeps a change's own time beside a release of another name", () => {
+    // A release named otherwise is not this version shipping, as its chip
+    // reads it (landedAt), so the list keeps the spans' time.
+    const base = explanation().result;
+    const result = explanation({
+      result: {
+        events: base.events.map((event) =>
+          event.id === PROMPT_EVENT
+            ? {
+                ...event,
+                at: "2026-11-25T00:00:00+00:00",
+                release: {
+                  label: "Agent 1.9",
+                  at: "2026-11-24T20:00:00+00:00",
+                },
+              }
+            : event,
+        ),
+      },
+    }).result;
+    const row = allChanges(result).find((c) => c.id === PROMPT_EVENT);
+    expect(row.when).toBe("Nov 25, 00:00 UTC");
   });
 
   it("keeps a release of the same name days away", () => {

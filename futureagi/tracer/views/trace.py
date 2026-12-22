@@ -91,6 +91,7 @@ from tracer.serializers.filters import (
 from tracer.serializers.topics_assignments import (
     TraceListTopicQuerySerializer,
     TraceObserveListTopicQuerySerializer,
+    TraceVoiceCallListTopicQuerySerializer,
 )
 from tracer.serializers.trace import (
     TraceAgentGraphQuerySerializer,
@@ -244,6 +245,7 @@ from tracer.services.simulation_visibility import (
     resolve_simulation_filter,
 )
 from tracer.services.topics.observe_filter import (
+    TRACE_LIST_MAX_IDS,
     apply_topic_filter,
     attach_topic_meta,
     project_of_query,
@@ -1531,6 +1533,9 @@ def _eval_catalog_projects(request):
     return _project_queryset_for_request(request)
 
 
+_VOICE_ONLY_RECENT_WINDOW_DAYS = 30
+
+
 def _has_voice_conversation_roots(
     project_id: str, *, read_deadline: ReadDeadline
 ) -> bool:
@@ -1551,6 +1556,49 @@ def _has_voice_conversation_roots(
         },
     )
     return bool(result.data)
+
+
+def _has_recent_voice_only_roots(
+    project_id: str, *, read_deadline: ReadDeadline
+) -> bool:
+    """Detect whether an Observe project only has recent voice conversation roots.
+
+    Bounded to the last 30 days (matching the Observe project list window). A
+    mixed project with any recent non-conversation root span stays in standard
+    Observe mode so Trace/Span lists, bulk export, bookmarks, and score
+    analytics remain available.
+    """
+    service = V2AnalyticsQueryService()
+    read_settings = {
+        "max_threads": 1,
+        "max_memory_usage": 512 * 1024 * 1024,
+        "max_bytes_to_read": 512 * 1024 * 1024,
+        "max_result_rows": 1,
+        "read_overflow_mode": "throw",
+        "result_overflow_mode": "throw",
+        "timeout_overflow_mode": "throw",
+    }
+    non_voice = service.execute_ch_query(
+        "SELECT 1 AS present FROM spans FINAL "
+        "WHERE is_deleted = 0 AND project_id = %(project_id)s "
+        f"AND start_time >= now() - INTERVAL {_VOICE_ONLY_RECENT_WINDOW_DAYS} DAY "
+        "AND parent_span_id = '' AND observation_type != 'conversation' LIMIT 1",
+        {"project_id": project_id},
+        timeout_ms=read_deadline.remaining_ms(1_500),
+        settings=read_settings,
+    )
+    if non_voice.data:
+        return False
+    voice = service.execute_ch_query(
+        "SELECT 1 AS present FROM spans FINAL "
+        "WHERE is_deleted = 0 AND project_id = %(project_id)s "
+        f"AND start_time >= now() - INTERVAL {_VOICE_ONLY_RECENT_WINDOW_DAYS} DAY "
+        "AND parent_span_id = '' AND observation_type = 'conversation' LIMIT 1",
+        {"project_id": project_id},
+        timeout_ms=read_deadline.remaining_ms(1_500),
+        settings=read_settings,
+    )
+    return bool(voice.data)
 
 
 def _has_configured_voice_agent(project: Project) -> bool:
@@ -3621,7 +3669,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         List traces filtered by project ID and project version ID with optimized queries.
         """
         try:
-            topic_meta = apply_topic_filter(request, project_of_version)
+            topic_meta = apply_topic_filter(
+                request, project_of_version, TRACE_LIST_MAX_IDS
+            )
             query_params = request.validated_query_data
             project_version_id = str(query_params["project_version_id"])
             # Tenant gate via PG (org/workspace-scoped ProjectVersion).
@@ -4638,7 +4688,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         List traces filtered by project ID with optimized queries.
         """
         try:
-            topic_meta = apply_topic_filter(request, project_of_query)
+            topic_meta = apply_topic_filter(
+                request, project_of_query, TRACE_LIST_MAX_IDS
+            )
             export = kwargs.get("export", False) if kwargs else False
             # CH-only path doesn't honor export=True (no unbounded-walk
             # surface in TraceListQueryBuilder yet). Fail loud rather
@@ -4776,7 +4828,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
     )
     @validated_request(
         read_post=True,
-        query_serializer=TraceVoiceCallListQuerySerializer,
+        query_serializer=TraceVoiceCallListTopicQuerySerializer,
         responses={
             200: TraceVoiceCallListResponseSerializer,
             400: ApiErrorResponseSerializer,
@@ -4796,9 +4848,14 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         - project_id (required)
         - page (1-based, optional, default 1)
         - page_size (optional, default 30)
+        - topic (optional): ``<lens>:<topic id>`` narrows the list to the
+          topic's calls, as on the trace list, and names it back in
+          ``metadata.topic_filter``
         """
         project_id = ""
         try:
+            # A topic narrows the calls to its own (its newest calls' ids).
+            topic_meta = apply_topic_filter(request, project_of_query)
             validated_data = getattr(request, "validated_query_data", None)
             if not validated_data:
                 # Direct unit calls unwrap ``validated_request``. Keep those
@@ -4853,7 +4910,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             # Per-query routing gate was removed in the CH25 close-out — CH
             # is the single source of truth; CH failures propagate.
             analytics = V2AnalyticsQueryService()
-            return self._list_voice_calls_clickhouse(
+            calls = self._list_voice_calls_clickhouse(
                 request,
                 project_id,
                 validated_data,
@@ -4862,6 +4919,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 include_export_fields=bounded_export,
                 read_deadline=kwargs.get("read_deadline"),
             )
+            return attach_topic_meta(calls, topic_meta)
 
         except ListCursorError as exc:
             return self._gm.custom_error_response(

@@ -39,6 +39,7 @@ from model_hub.serializers.scores import (
 from model_hub.utils.annotation_queue_helpers import (
     DEFAULT_QUEUE_ARCHIVED_MESSAGE,
     DefaultQueueArchived,
+    get_or_create_source_queue_item,
     pinned_source_project_ids,
     resolve_default_queue_item_for_source,
     resolve_source_object,
@@ -258,6 +259,7 @@ def _auto_create_queue_items_for_default_queues(
     several projects.
     """
     from model_hub.models.annotation_queues import (
+        PROJECT_SCOPED_QUEUE_FKS,
         SOURCE_TYPE_FK_MAP,
         AnnotationQueue,
     )
@@ -361,20 +363,27 @@ def _auto_create_queue_items_for_default_queues(
     ).distinct()
 
     for queue in default_queues:
-        item, _ = QueueItem.no_workspace_objects.get_or_create(
-            queue=queue,
-            source_type=source_type,
-            **{f"{fk_field}_id": source_obj.pk},
-            deleted=False,
+        # A tracer default queue is over the source's project; the item
+        # records it, as resolve_default_queue_item_for_source does. Other
+        # default queues have no project. A queue can hold a stamped and a
+        # legacy unknown-project row for one collector ID; the shared lookup
+        # picks one instead of raising MultipleObjectsReturned.
+        project_id = queue.project_id
+        if not project_id and fk_field in PROJECT_SCOPED_QUEUE_FKS:
+            project_id = getattr(project, "id", None) or getattr(
+                source_obj, "project_id", None
+            )
+        item, _ = get_or_create_source_queue_item(
+            queue,
+            source_type,
+            source_obj.pk,
+            project_id=project_id,
             defaults={
                 "organization": source_org,
                 "workspace": queue.workspace,
-                "project_id": (
-                    getattr(project, "id", None)
-                    or getattr(source_obj, "project_id", None)
-                ),
                 "status": QueueItemStatus.PENDING.value,
             },
+            manager=QueueItem.no_workspace_objects,
         )
         scores = Score.no_workspace_objects.filter(
             source_type=source_type,

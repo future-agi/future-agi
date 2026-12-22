@@ -5,14 +5,13 @@ import (
 	"net/http"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 // An SSE error after HTTP 200 is not an empty successful completion. Both
 // OpenRouter's error object and event:error providers carry this envelope.
 // Retain a real accompanying usage report, but never synthesize one here.
-func streamErrorEnvelope(data []byte) (*models.APIError, models.StreamChunk) {
+func streamErrorEnvelope(data []byte, secrets ...string) (*models.APIError, models.StreamChunk) {
 	var envelope struct {
 		Error *struct {
 			Message string          `json:"message"`
@@ -31,7 +30,7 @@ func streamErrorEnvelope(data []byte) (*models.APIError, models.StreamChunk) {
 	if json.Unmarshal(envelope.Error.Code, &code) == nil && code >= 400 && code <= 599 {
 		status = code
 	}
-	message := privacy.RedactCredentials(envelope.Error.Message, common.ProviderRedacted)
+	message := common.RedactProviderText(envelope.Error.Message, secrets...)
 	if message == "" {
 		message = "upstream stream failed"
 	}

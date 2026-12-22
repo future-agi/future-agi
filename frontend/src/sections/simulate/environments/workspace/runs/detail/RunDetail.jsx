@@ -1915,6 +1915,7 @@ export default function RunDetail({
         stats={stats}
         blockedReason={ruleBlocked}
         diagnosisOnly={diagnosisOnly}
+        evalsUpdatedAt={identity?.evalsUpdatedAt ?? null}
         onLaunch={() => {
           setDebugging(false);
           setFixTargets(null);

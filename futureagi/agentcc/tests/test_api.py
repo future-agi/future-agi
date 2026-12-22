@@ -3316,6 +3316,20 @@ class TestAnalyticsTagGroupBy:
         }
         assert totals == {"checkout": 2, "Other": 2}
 
+    def test_usage_grouped_by_model_sums_the_tail_into_other(
+        self, auth_client, analytics_logs, monkeypatch
+    ):
+        monkeypatch.setattr(analytics_service, "MAX_USAGE_MODEL_GROUPS", 1)
+        response = auth_client.get(
+            "/agentcc/analytics/usage-timeseries/?group_by=model"
+        )
+        assert response.status_code == status.HTTP_200_OK
+        totals = {
+            name: sum(point["request_count"] for point in points)
+            for name, points in response.json()["result"]["groups"].items()
+        }
+        assert totals == {"gpt-4": 6, "Other": 4}
+
     def test_usage_other_application_never_splits_into_two_series(
         self, auth_client, organization, workspace, tagged_logs, monkeypatch
     ):

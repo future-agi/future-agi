@@ -377,7 +377,8 @@ function HubFinding({ finding: given, index }) {
             <CategoryLink
               category={category}
               color={report.colorOf(category.id)}
-              onClick={report.openCategory}
+              // Focuses the category's row below, as the share card does.
+              onClick={report.pickCategory || report.openCategory}
               maxWidth={220}
             />
           )}

@@ -22,6 +22,7 @@ from model_hub.serializers.develop_dataset import DatasetSerializer
 from model_hub.serializers.develop_dataset_contracts import (
     DevelopDatasetMessageResponseSerializer,
 )
+from model_hub.utils.workspace_scope import request_organization
 from model_hub.validators.dataset_validators import validate_dataset_name_unique
 from model_hub.views.eval_runner import EvaluationRunner
 from model_hub.views.utils.dataset_limit import dataset_add_refusal
@@ -45,7 +46,7 @@ logger = structlog.get_logger(__name__)
 
 
 def _request_organization(request):
-    return getattr(request, "organization", None) or request.user.organization
+    return request_organization(request)
 
 
 def _request_workspace_filter(request, field_name="workspace"):
@@ -71,6 +72,8 @@ def _request_workspace_filter(request, field_name="workspace"):
 
 def _request_experiment_dataset_queryset(request):
     organization = _request_organization(request)
+    if organization is None:
+        return ExperimentDatasetTable.objects.none()
     fk_scope = Q(experiment__dataset__organization=organization) & (
         _request_workspace_filter(request, field_name="experiment__dataset__workspace")
     )
@@ -123,6 +126,8 @@ class CreateDatasetFromExpView(APIView):
             model_type = data.get("model_type", ModelTypes.GENERATIVE_LLM.value)
 
             _org = _request_organization(request)
+            if _org is None:
+                return self._gm.forbidden_response("Organization context is required.")
             experiment_dataset = (
                 _request_experiment_dataset_queryset(request)
                 .filter(id=exp_dataset_id)
@@ -188,8 +193,7 @@ class CreateDatasetFromExpView(APIView):
                                 "queued_request_id",
                             ],
                         ),
-                        "organization": getattr(request, "organization", None)
-                        or request.user.organization,
+                        "organization": _org,
                     },
                 )
 
@@ -238,8 +242,7 @@ class CreateDatasetFromExpView(APIView):
                                     "template",
                                 ],
                             ),
-                            "organization": getattr(request, "organization", None)
-                            or request.user.organization,
+                            "organization": _org,
                             "template": source_eval_metric.template,
                             "config": source_eval_metric.config,
                             "user": request.user,
@@ -284,8 +287,7 @@ class CreateDatasetFromExpView(APIView):
                                     "template",
                                 ],
                             ),
-                            "organization": getattr(request, "organization", None)
-                            or request.user.organization,
+                            "organization": _org,
                             "template": source_eval_metric.template,
                             "config": source_eval_metric.config,
                             "user": request.user,

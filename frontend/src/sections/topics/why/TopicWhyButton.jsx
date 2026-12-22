@@ -14,6 +14,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
 import { paths } from "src/routes/paths";
+import { describeFilter } from "src/sections/projects/Insights/insightsScope";
 import { startExplanation, useWhyInTopics, whyListKeys } from "./whyList";
 
 const DAY = 86400000;
@@ -114,8 +115,13 @@ export default function TopicWhyButton(props) {
           state: {
             from: "topics",
             subject: { topic: true, name, lens },
-            ...(props.cohort
+            ...(props.cohort || body.topic_filters
               ? { cohort: props.cohort, scopeId: response.id }
+              : {}),
+            // The filters in words, from this page: the explanation keeps
+            // only how many there are, so its chips name them from here.
+            ...(body.topic_filters
+              ? { filterWords: body.topic_filters.map(describeFilter) }
               : {}),
           },
           replace: params.get("action") === "why",

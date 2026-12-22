@@ -4,6 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from model_hub.utils.workspace_scope import request_organization
 from simulate.models import AgentDefinition, AgentVersion
 from simulate.serializers.response.agent_setup import StoredAgentResponseSerializer
 from simulate.services.agent_setup import stored_agent_answer
@@ -33,8 +34,7 @@ class StoredAgentView(APIView):
         agents = limit_without_workspace(AgentDefinition.objects.all(), request)
         agent = agents.filter(
             id=agent_id,
-            organization=getattr(request, "organization", None)
-            or request.user.organization,
+            organization=request_organization(request),
             deleted=False,
         ).first()
         if agent is None:

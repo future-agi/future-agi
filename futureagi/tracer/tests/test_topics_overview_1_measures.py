@@ -287,6 +287,15 @@ def test_signals_are_hidden_when_only_basic_reading_ran(observe_project):
     ]
 
 
+def test_the_groups_read_in_the_designs_order(observe_project):
+    fact(observe_project, reading_mode="model")
+    catalog = measures.catalog(observe_project, "want")
+    labels = [group["label"] for group in catalog["groups"]]
+    assert labels[0] == "Built in"
+    assert labels[-1] == "Detected from behaviour"
+    assert "This grouping" not in labels
+
+
 def test_feelings_only_on_the_feel_lens_and_listed_first(observe_project):
     fact(observe_project)
     assert "feelings" not in group_ids(measures.catalog(observe_project, "want"))
@@ -299,13 +308,13 @@ def test_short_defaults_to_ended_badly_listed_first(observe_project):
     fact(observe_project)
     catalog = measures.catalog(observe_project, "short")
     assert catalog["default"] == "ended_badly"
+    # Falls short's own measure leads alone under This grouping; the rest
+    # are Built in (the design's Measure menu).
+    assert catalog["groups"][0]["label"] == "This grouping"
+    assert item_ids(catalog, "grouping") == ["ended_badly"]
     builtin = item_ids(catalog, "builtin")
-    assert builtin[:4] == [
-        "ended_badly",
-        "resolution_rate",
-        "escalation_rate",
-        "unresolved_rate",
-    ]
+    assert builtin[:3] == ["resolution_rate", "escalation_rate", "unresolved_rate"]
+    assert "ended_badly" not in builtin
     defaults = [i["id"] for g in catalog["groups"] for i in g["items"] if i["default"]]
     assert defaults == ["ended_badly"]
     assert (
@@ -437,6 +446,36 @@ def test_builtin_words_follow_the_unit():
     assert measures.builtin_words("signal_left_mid", run)[0] == "Left mid-run"
     assert measures.builtin_words("signal_left_mid", call)[0] == "Left mid-call"
     assert measures.builtin_words("cost_per_session", call)[0] == "Cost per call"
+
+
+def test_builtin_hints_speak_of_the_projects_unit():
+    session = measures.unit_words(SESSIONS, "sessions")
+    run = measures.unit_words(RUNS, "traces")
+    call = measures.unit_words(CALLS, "traces")
+    assert measures.builtin_words("signal_reasked", session)[1] == (
+        "The user sent the same request again in the session"
+    )
+    assert measures.builtin_words("signal_reasked", run)[1] == (
+        "The user sent the same request again in the run"
+    )
+    assert measures.builtin_words("frustrated_share", run)[1] == (
+        "Share of these runs where the user ended frustrated"
+    )
+    # A call is the caller's: no "user", no "session".
+    for measure_id in (
+        "resolution_rate",
+        "unresolved_rate",
+        "signal_reasked",
+        "signal_corrected",
+        "frustrated_share",
+        "satisfied_share",
+        "confused_share",
+    ):
+        hint = measures.builtin_words(measure_id, call)[1]
+        assert "user" not in hint and "session" not in hint, (measure_id, hint)
+    assert measures.builtin_words("unresolved_rate", call)[1] == (
+        "Ended without what the caller came for, or the caller hung up"
+    )
 
 
 def test_outcome_words_follow_the_unit():

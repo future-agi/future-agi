@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
@@ -153,6 +152,14 @@ func toolCallIDName(id string) string {
 // routes a prior turn from another provider). Both the Gemini API and Vertex AI
 // recognize this literal value and skip strict signature validation.
 const dummyThoughtSignature = "skip_thought_signature_validator"
+
+// IsSignedToolCallID reports whether a tool_call id carries a thoughtSignature
+// this adapter packed into it (packToolCallID), in either form: the base64url
+// "-sig-" form or the legacy "::sig::" form. Routing uses it to tell tool
+// history the native adapter can restore from history it cannot.
+func IsSignedToolCallID(id string) bool {
+	return toolCallIDSignature(id) != ""
+}
 
 type geminiFileData struct {
 	MimeType string `json:"mimeType"`
@@ -1363,7 +1370,7 @@ func parseGeminiError(status int, body []byte, secrets ...string) *models.APIErr
 	if parsed {
 		// An answer with no RPC status is coded by its HTTP status:
 		// "provider_" alone names nothing.
-		code := "provider_" + privacy.RedactCredentials(errResp.Error.Status, common.ProviderRedacted)
+		code := "provider_" + common.RedactProviderText(errResp.Error.Status, secrets...)
 		if errResp.Error.Status == "" {
 			code = fmt.Sprintf("provider_%d", status)
 		}
@@ -1371,7 +1378,7 @@ func parseGeminiError(status int, body []byte, secrets ...string) *models.APIErr
 			Status:         mapGeminiStatus(errResp.Error.Status),
 			Type:           mapGeminiErrorType(errResp.Error.Status),
 			Code:           code,
-			Message:        privacy.RedactCredentials(errResp.Error.Message, common.ProviderRedacted),
+			Message:        common.RedactProviderText(errResp.Error.Message, secrets...),
 			ProviderStatus: status,
 		}
 	}

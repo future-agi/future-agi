@@ -6194,8 +6194,8 @@ class TestExecutor:
                     call_execution.simulation_call_type
                     == CallExecution.SimulationCallType.TEXT
                 ):
-                    transcripts = call_execution.chat_messages.all().order_by(
-                        "created_at"
+                    transcripts = call_execution.chat_messages.order_by(
+                        *ChatMessageModel.TRANSCRIPT_ORDER
                     )
                 else:
                     transcripts = call_execution.transcripts.all().order_by(
@@ -6901,12 +6901,17 @@ class TestExecutor:
                             f"Error triggering error localization for evaluation {eval_config.id}: {str(e)}"
                         )
 
-                if getattr(eval_config, "status", None) != StatusType.COMPLETED.value:
-                    eval_config.status = StatusType.COMPLETED.value
-                    # Only the status: this instance was loaded before grading
-                    # began, so a full save would write back a removal or rename
-                    # made while the eval was running.
-                    eval_config.save(update_fields=["status", "updated_at"])
+                from simulate.services.scoring_status import (
+                    update_eval_config_status_if_changed,
+                )
+
+                # Only the status (and only when it actually changed): this
+                # instance was loaded before grading began, so a full save
+                # would write back a removal or rename made while the eval was
+                # running, and unconditional writes contend on the shared row.
+                update_eval_config_status_if_changed(
+                    eval_config, StatusType.COMPLETED.value
+                )
 
                 logger.info(f"Successfully completed evaluation {eval_config.id}")
             else:
@@ -6960,7 +6965,10 @@ class TestExecutor:
                 fields=list(missing.fields),
             )
         except Exception as e:  # noqa: BLE001 - persist failed eval row before re-raising
-            from simulate.services.scoring_status import locked_store_eval_row
+            from simulate.services.scoring_status import (
+                locked_store_eval_row,
+                update_eval_config_status_if_changed,
+            )
 
             logger.error(
                 "simulate_evaluation_failed",
@@ -6988,9 +6996,7 @@ class TestExecutor:
             if not stored_err and expected_reset is not None:
                 return
 
-            if getattr(eval_config, "status", None) != StatusType.FAILED.value:
-                eval_config.status = StatusType.FAILED.value
-                eval_config.save(update_fields=["status", "updated_at"])
+            update_eval_config_status_if_changed(eval_config, StatusType.FAILED.value)
 
             raise
 

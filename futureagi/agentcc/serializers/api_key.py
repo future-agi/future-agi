@@ -130,15 +130,22 @@ class AgentccAPIKeyUpdateSerializer(StrictInputSerializer):
     metadata_enforcement = serializers.ChoiceField(
         choices=AgentccAPIKey.METADATA_ENFORCEMENT_CHOICES, required=False
     )
+    # null removes the expiry.
+    expires_at = serializers.DateTimeField(required=False, allow_null=True)
 
     def validate_name(self, value):
         try:
             return validate_safe_agentcc_name(value)
         except ValueError as exc:
-            raise serializers.ValidationError(str(exc))
+            raise serializers.ValidationError(str(exc)) from exc
 
     def validate_metadata(self, value):
         return _validate_key_metadata(value)
+
+    def validate_expires_at(self, value):
+        if value is not None and value <= timezone.now():
+            raise serializers.ValidationError("Expiry must be in the future.")
+        return value
 
 
 class AgentccAPIKeyCreateSerializer(StrictInputSerializer):
@@ -172,7 +179,7 @@ class AgentccAPIKeyCreateSerializer(StrictInputSerializer):
         try:
             return validate_safe_agentcc_name(value)
         except ValueError as exc:
-            raise serializers.ValidationError(str(exc))
+            raise serializers.ValidationError(str(exc)) from exc
 
     def validate_metadata(self, value):
         return _validate_key_metadata(value)

@@ -94,6 +94,7 @@ _NOT_DEDUPED = (Status.FAILED, Status.DISCARDED)
 _RETRYABLE = (Status.FAILED, Status.PENDING)
 # What a version's reading wrote on its report, kept when the check writes its own.
 _KEPT_REPORT_KEYS = frozenset({"reading", "step", "_diagnostics", "prebuild_gate"})
+_ATTEMPT_REPORT_KEYS = frozenset({"reading", "step", "error", "_diagnostics"})
 # The environment payload's record of its default's last move by hand.
 HAND_MOVE_KEY = "agent_default_hand_move"
 # Activations turned down for a reason the environment may want to override: offered.
@@ -3698,16 +3699,22 @@ def retry_preflight(version: AgentVersion) -> bool:
             )
         # A stuck check is dated from its restart, not from when it was first asked.
         runtime.check_started_at = timezone.now()
+        update_fields = ["preflight_status", "check_started_at", "updated_at"]
         if runtime.preflight_status == Status.FAILED:
             runtime.preflight_status = Status.PENDING
             duplicate = _live_duplicate(runtime)
             if duplicate is not None:
                 raise _duplicate(duplicate)
+            if isinstance(runtime.preflight_report, Mapping):
+                runtime.preflight_report = {
+                    name: value
+                    for name, value in runtime.preflight_report.items()
+                    if name not in _ATTEMPT_REPORT_KEYS
+                }
+                update_fields.append("preflight_report")
         try:
             with transaction.atomic():
-                runtime.save(
-                    update_fields=["preflight_status", "check_started_at", "updated_at"]
-                )
+                runtime.save(update_fields=update_fields)
         except IntegrityError:
             # Another version with this identity went live meanwhile.
             raise _duplicate(_live_duplicate(runtime)) from None

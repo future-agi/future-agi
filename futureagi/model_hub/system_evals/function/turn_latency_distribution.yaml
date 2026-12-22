@@ -1,0 +1,127 @@
+eval_id: 249
+name: turn_latency_distribution
+display_name: "Turn Latency Distribution"
+description: Computes per-turn latency percentiles (p50, p95, p99) and scores tail latency against target bounds. Higher score means lower p95 latency.
+criteria: Evaluates voice turn latency distribution using p50, p95, and p99 percentiles; lower p95 latency yields a higher score.
+eval_tags:
+- Voice
+- Latency
+- Call Metrics
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  function_params_schema:
+    target_p95_ms:
+      type: number
+      default: 800.0
+      minimum: 0
+    max_p95_ms:
+      type: number
+      default: 3500.0
+      minimum: 1
+  config_params_desc:
+    output: Transcript JSON list or call payload dict (or injected via call_metrics).
+    target_p95_ms: p95 latency in ms that scores 1.0 (default 800).
+    max_p95_ms: p95 latency in ms at or above which score reaches 0.0 (default 3500).
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+        import math
+
+        def _parse_num(val, label):
+            if isinstance(val, bool):
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}")
+            try:
+                num = float(val)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}") from exc
+            if not math.isfinite(num):
+                raise ValueError(f"Non-finite numeric value for {label}: {val!r}")
+            return num
+
+        def _load_json(val):
+            if isinstance(val, str):
+                text = val.strip()
+                if not text:
+                    return None
+                try:
+                    return json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(f"Cannot parse JSON input: {exc}") from exc
+            return val
+
+        def _percentile(sorted_vals, pct):
+            if len(sorted_vals) == 1:
+                return sorted_vals[0]
+            pos = (pct / 100.0) * (len(sorted_vals) - 1)
+            lo = int(math.floor(pos))
+            hi = int(math.ceil(pos))
+            if lo == hi:
+                return sorted_vals[lo]
+            frac = pos - lo
+            return sorted_vals[lo] + frac * (sorted_vals[hi] - sorted_vals[lo])
+
+        target_p95 = _parse_num(kwargs.get("target_p95_ms", 800.0), "target_p95_ms")
+        max_p95 = _parse_num(kwargs.get("max_p95_ms", 3500.0), "max_p95_ms")
+        if target_p95 < 0 or max_p95 <= target_p95:
+            raise ValueError("Invalid bounds: max_p95_ms must exceed target_p95_ms >= 0")
+
+        metrics = _load_json(kwargs.get("call_metrics") or kwargs.get("_call_metrics"))
+        payload = _load_json(output)
+        if metrics is None and isinstance(payload, dict):
+            metrics = payload.get("call_metrics")
+
+        latencies = []
+        if isinstance(metrics, dict) and isinstance(metrics.get("turn_latencies_ms"), list):
+            for item in metrics["turn_latencies_ms"]:
+                val = _parse_num(item, "turn_latencies_ms")
+                if val < 0:
+                    raise ValueError("Turn latency must be non-negative")
+                latencies.append(val)
+
+        if not latencies:
+            turns = payload.get("transcript") if isinstance(payload, dict) else payload
+            if isinstance(turns, list):
+                for turn in turns:
+                    if isinstance(turn, dict) and turn.get("latency_ms") is not None:
+                        val = _parse_num(turn["latency_ms"], "latency_ms")
+                        if val < 0:
+                            raise ValueError("Turn latency must be non-negative")
+                        latencies.append(val)
+
+        if not latencies:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no turn latency measurements provided",
+            }
+
+        ordered = sorted(latencies)
+        p50 = _percentile(ordered, 50)
+        p95 = _percentile(ordered, 95)
+        p99 = _percentile(ordered, 99)
+
+        if p95 <= target_p95:
+            score = 1.0
+        elif p95 >= max_p95:
+            score = 0.0
+        else:
+            score = 1.0 - (p95 - target_p95) / (max_p95 - target_p95)
+        score = round(max(0.0, min(1.0, score)), 4)
+        return {
+            "score": score,
+            "reason": (
+                f"Turn latency distribution ({len(ordered)} turns): "
+                f"p50={p50:.1f} ms, p95={p95:.1f} ms, p99={p99:.1f} ms "
+                f"(target p95 <= {target_p95:g} ms, score {score:.4f})"
+            ),
+        }

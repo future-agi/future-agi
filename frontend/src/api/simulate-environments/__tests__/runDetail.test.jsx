@@ -1082,6 +1082,38 @@ describe("useRunDetail", () => {
     expect(result.current.identity.statusReason).toBe("timed_out");
   });
 
+  it("maps execution.evals_updated_at onto identity.evalsUpdatedAt for stale-diagnosis detection", async () => {
+    axios.get.mockReset();
+    axios.get.mockResolvedValue({
+      data: {
+        execution: {
+          id: "ex-evals",
+          ordinal: 3,
+          status: "completed",
+          started_at: "2026-01-14T09:12:00.000Z",
+          completed_at: "2026-01-14T09:22:00.000Z",
+          evals_updated_at: "2026-01-14T10:30:00.000Z",
+          summary: {
+            total: 15,
+            measured: 15,
+            pass_rate: 80,
+            outcomes: { passed: 12, failed: 3, error: 0, inconclusive: 0 },
+          },
+        },
+      },
+    });
+
+    const { result } = renderHook(
+      () => useRunDetail("rt1", "ex-evals", { envName: "Refund Copilot" }),
+      { wrapper: makeWrapper() },
+    );
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.identity.evalsUpdatedAt).toBe(
+      "2026-01-14T10:30:00.000Z",
+    );
+  });
+
   it("counts the run's scenarios for the Test runs tab, as its All chip does", async () => {
     axios.get.mockReset();
     axios.get.mockResolvedValue({

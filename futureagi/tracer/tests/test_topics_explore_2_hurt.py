@@ -2,14 +2,16 @@
 
 The catalog, candidate, ranking and wording helpers are pure; ``compute``
 runs with split, stats, the catalog and the topic list faked, so no database
-is needed. ``value_totals`` reads real facts.
+is needed. Only the falls-short group totals (``value_counts`` and
+``value_totals``) read real facts from the database.
 """
 
 from __future__ import annotations
 
 import sys
 import uuid
-from datetime import UTC, datetime
+from collections import Counter
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -214,6 +216,31 @@ def _fact(project, at, attrs):
         reads=1,
         read_at=at,
     )
+
+
+@pytest.mark.django_db
+def test_the_topics_checked_are_the_lists_top_level_ones(observe_project):
+    from tracer.models.topics import Topic
+
+    def make(name, **fields):
+        return Topic.objects.create(
+            project=observe_project, lens="want", name=name, status="active", **fields
+        )
+
+    refunds = make("Refund status")
+    late = make("Late refund", parent=refunds)
+    nurse = make("Speak to a nurse", expected_handoff=True)
+    make("Symptoms after a visit", parent=nurse)
+
+    # A sub-topic counts under its topic, and a hand-off topic's sub-topics
+    # never rank on their own.
+    assert hurt.load_topics(observe_project, "want", None) == {
+        str(refunds.id): "Refund status"
+    }
+    # A topic page's own read keeps the topic it asks for.
+    assert hurt.load_topics(observe_project, "want", str(late.id)) == {
+        str(late.id): "Late refund"
+    }
 
 
 @pytest.mark.django_db
@@ -453,8 +480,10 @@ def test_rank_rules(identity_bh):
     assert out[0]["gap"] == pytest.approx(-0.30)
     assert "p" not in out[0] and "mag" not in out[0]
     assert out[0]["q"] == pytest.approx(0.001)
+    # Locked: no per-attribute cap, and t4's 50 points pass Split view's rule
+    # although the test across groups does not.
     locked = hurt.rank(candidates, locked=True)
-    assert len(locked) == 4
+    assert len(locked) == 5
 
 
 def test_rank_clear_at_the_split_view_rule(identity_bh):
@@ -473,10 +502,67 @@ def test_rank_keeps_ten_and_one_per_result_field(identity_bh):
 
 def test_rank_by_ratio_on_falls_short(identity_bh):
     out = hurt.rank(
-        [cand("t1", "a", 0.1, ratio=1.4), cand("t2", "b", 0.05, ratio=4.1)], short=True
+        [
+            cand("t1", "a", 0.1, ratio=1.6),
+            cand("t2", "b", 0.05, ratio=4.1),
+            # Under 1.5x as often is not "hit hardest", however significant.
+            cand("t3", "c", 0.3, ratio=1.4),
+        ],
+        short=True,
     )
-    assert [i["ratio"] for i in out] == [4.1, 1.4]
-    assert [i["clear"] for i in out] == [True, False]
+    assert [i["ratio"] for i in out] == [4.1, 1.6]
+    assert [i["clear"] for i in out] == [True, True]
+
+
+def test_a_locked_card_flags_what_split_view_flags(identity_bh):
+    # Not significant across the test, but 26 points on 30+ sessions: Split
+    # view marks it worse, so the card locked to that attribute lists it.
+    out = hurt.rank([cand("t1", "ide", 0.26, p=0.4)], locked=True)
+    assert [i["topic_id"] for i in out] == ["t1"]
+    assert out[0]["clear"] is True
+    assert hurt.rank([cand("t1", "ide", 0.26, p=0.4)]) == []
+
+
+def test_rank_leaves_out_gaps_under_5_points(identity_bh):
+    out = hurt.rank(
+        [cand("t1", "a", 0.04), cand("t2", "b", 0.01), cand("t3", "c", 0.05)],
+        locked=True,
+    )
+    assert [i["topic_id"] for i in out] == ["t3"]
+
+
+def test_weak_rows_are_the_biggest_gaps_never_clear():
+    rows = hurt.weak_rows(
+        [
+            cand("t1", "a", 0.02),
+            cand("t1", "a", 0.03),
+            cand("t2", "b", 0.04),
+            cand("t3", "c", 0.01),
+            cand("t4", "d", 0.005),
+        ]
+    )
+    assert [(i["topic_id"], i["gap"]) for i in rows] == [
+        ("t2", -0.04),
+        ("t1", -0.03),
+        ("t3", -0.01),
+    ]
+    assert all(i["weak"] and not i["clear"] for i in rows)
+    assert all("p" not in i and "mag" not in i for i in rows)
+
+
+def test_a_value_keeps_its_own_case():
+    plan = {"key": "metadata.channel", "type": "attribute"}
+    assert hurt.friendly(plan, "iOS", "Channel") == "iOS channel"
+    assert hurt.friendly(plan, "ios", "Channel") == "iOS channel"
+    assert hurt.friendly(plan, "web", "Channel") == "Web channel"
+
+
+def test_a_split_from_suggested_takes_the_catalogs_name():
+    prop = hurt.split_prop(
+        {"key": "language", "label": "language"},
+        {"language": {"key": "language", "label": "Language"}},
+    )
+    assert prop["label"] == "Language"
 
 
 # --------------------------------------------------------------------------
@@ -606,9 +692,10 @@ def test_answer_words():
     long = {**row, "name": "Change the delivery address on an order"}
     assert hurt.answer_for([long])["text"] == "Prompt v2.4 · 55% vs 91%"
     short = {**row, "ratio": 4.1}
+    # Falls short names the topic first, then how often the group hits it.
     assert (
         hurt.answer_for([short], short=True)["text"]
-        == "Prompt v2.4 in Refund status · 4.1x"
+        == "Refund status · Prompt v2.4: 4.1x as often"
     )
     assert (
         hurt.answer_for([{**row, "clear": False}])["text"]
@@ -786,7 +873,8 @@ def test_locked_split_blocked_on_one_value(fakes):
 def test_nothing_clear_is_weak(fakes):
     out = run()
     assert out["state"] == "weak"
-    assert out["note"] == "No group is clearly worse than the rest this week."
+    # The answer says it; the note no longer says it again.
+    assert out["note"] is None
     assert out["answer"]["text"] == "No group clearly worse this week"
 
 
@@ -964,3 +1052,87 @@ def test_a_slow_read_leaves_the_budget_for_the_splits(fakes, monkeypatch, no_cac
     assert split_calls == ["prompt_version", "model", "metadata.plan_tier"]
     assert len(out["items"]) == 1
     assert [timeout for _value, timeout in no_cache] == [hurt.CACHE_S]
+
+
+# --------------------------------------------------------------------------
+# Falls short: each group's units across every topic
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_group_totals_count_every_unit_in_the_window_in_one_read(
+    observe_project, django_assert_num_queries
+):
+    from tracer.services.topics import store
+
+    started = WEEK[0] + timedelta(hours=1)
+    for attrs, n in (
+        ({"plan": "free", "retries": 0}, 4),
+        ({"plan": "team", "retries": 2.5}, 3),
+        ({"plan": "", "retries": "7"}, 1),
+        ({}, 2),
+        ({"plan": True, "retries": 10}, 1),
+    ):
+        for _ in range(n):
+            store.upsert_fact(
+                observe_project,
+                "sessions",
+                str(uuid.uuid4()),
+                started_at=started,
+                attrs=attrs,
+            )
+    # Outside the window: never counted.
+    store.upsert_fact(
+        observe_project,
+        "sessions",
+        str(uuid.uuid4()),
+        started_at=WEEK[1],
+        attrs={"plan": "free"},
+    )
+    config = SimpleNamespace(unit="sessions")
+    with django_assert_num_queries(1):
+        counts = hurt.value_counts(
+            observe_project, config, WEEK, None, ["plan", "fi.skill", "retries"]
+        )
+    assert counts[1] == 11
+    # A key whose values are never read back is left out of the read.
+    assert counts[0]["fi.skill"] == {
+        "text": Counter(),
+        "numbers": Counter(),
+        "unset": 0,
+    }
+
+    def totals(key, res):
+        return hurt.value_totals(
+            observe_project, config, WEEK, None, {"key": key}, res, counts=counts
+        )
+
+    plans = {
+        "property": {"kind": "enum"},
+        "values": [
+            {"v": "free"},
+            {"v": "team"},
+            {"v": True},
+            {"v": "__other__", "is_other": True},
+            {"v": "__unset__", "is_unset": True},
+        ],
+    }
+    # Empty text reads as not set, as split reads it.
+    assert totals("plan", plans) == (
+        {"free": 4, "team": 3, "true": 1, "__other__": 0, "__unset__": 3},
+        11,
+    )
+    retries = {
+        "property": {"kind": "buckets"},
+        "values": [
+            {"v": "q1", "cut": {"lo": None, "hi": 2.5}},
+            {"v": "q4", "cut": {"lo": 2.5, "hi": None}},
+            {"v": "__unset__", "is_unset": True},
+        ],
+    }
+    # Text that reads as a number is not a number.
+    assert totals("retries", retries) == ({"q1": 4, "q4": 4, "__unset__": 2}, 11)
+    # Read on its own, a key's totals are the same.
+    assert hurt.value_totals(
+        observe_project, config, WEEK, None, {"key": "plan"}, plans
+    ) == totals("plan", plans)

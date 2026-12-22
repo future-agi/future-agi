@@ -1,5 +1,12 @@
 import React from "react";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
@@ -11,7 +18,7 @@ vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   useFeatureAllowed: () => ({ allowed: true }),
 }));
 
-const history = vi.hoisted(() => ({ runs: [], error: null }));
+const history = vi.hoisted(() => ({ runs: [], error: null, live: [] }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("../../useInstantEval", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -22,13 +29,19 @@ vi.mock("../../useInstantEval", async (importOriginal) => ({
     error: history.error,
     refetch: vi.fn(),
   }),
-  // The hub's live questions (AskLiveGroup): none here, so the group hides.
+  // The hub's live questions (AskLiveGroup), as useLiveQuestions lists them:
+  // none unless a test sets some, so the group hides.
   useLiveQuestions: () => ({
-    tasks: [],
+    tasks: history.live,
     hasMore: false,
     isError: false,
     isLoading: false,
+    refetch: vi.fn(),
   }),
+  // Each live card's answer count.
+  useLiveTaskCount: () => 312,
+  // Their answer splits: none here.
+  useLiveSplits: () => ({}),
 }));
 import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";
@@ -90,6 +103,7 @@ function renderRail(onRecreate = vi.fn(), props = {}, inHub = false, hub = {}) {
 beforeEach(() => {
   history.runs = [];
   history.error = null;
+  history.live = [];
 });
 
 describe("history recovery", () => {
@@ -248,6 +262,102 @@ describe("the open run's card while it is answered", () => {
     ).toBeInTheDocument();
   });
 
+  // The bar fills with answers as they land; the rest stays grey.
+  it("leaves the rows not answered yet as the bar's grey remainder", () => {
+    history.runs = [
+      item({
+        taskId: "live-task",
+        status: "running",
+        unit: "sessions",
+        rows: 46,
+        answered: 5,
+        pending: 41,
+        counts: { q1: { Yes: 4, No: 1 } },
+      }),
+      item({
+        taskId: "done-task",
+        status: "completed",
+        unit: "sessions",
+        rows: 46,
+        answered: 46,
+        counts: { q1: { Yes: 40, No: 6 } },
+      }),
+    ];
+    renderRail(vi.fn(), {}, true);
+    const live = screen.getByRole("img", {
+      name: "Answers: Yes 4 · No 1 · not answered yet 41",
+    });
+    expect(within(live).getByTestId("rail-pending")).toBeInTheDocument();
+    const done = screen.getByRole("img", { name: "Answers: Yes 40 · No 6" });
+    expect(within(done).queryByTestId("rail-pending")).toBeNull();
+  });
+
+  // A run quiet for a while, or interrupted, still has rows to come.
+  it("keeps the grey remainder on a quiet or interrupted run", () => {
+    history.runs = [
+      item({
+        taskId: "quiet-task",
+        status: "running",
+        unit: "sessions",
+        rows: 500,
+        answered: 400,
+        pending: 100,
+        lastActivityAt: new Date(Date.now() - 10 * 60_000).toISOString(),
+        counts: { q1: { Yes: 300, No: 100 } },
+      }),
+      item({
+        taskId: "stalled-task",
+        status: "stalled",
+        unit: "sessions",
+        rows: 50,
+        answered: 20,
+        pending: 30,
+        counts: { q1: { Yes: 15, No: 5 } },
+      }),
+    ];
+    renderRail(vi.fn(), {}, true);
+    const quiet = screen.getByRole("img", {
+      name: "Answers: Yes 300 · No 100 · not answered yet 100",
+    });
+    expect(within(quiet).getByTestId("rail-pending")).toBeInTheDocument();
+    const stalled = screen.getByRole("img", {
+      name: "Answers: Yes 15 · No 5 · not answered yet 30",
+    });
+    expect(within(stalled).getByTestId("rail-pending")).toBeInTheDocument();
+  });
+
+  // Before the first answer lands the whole bar is the grey remainder, and
+  // the count reads as every other count on the page ("1,000").
+  it("draws an all-grey bar before a run's first answer", () => {
+    history.runs = [
+      item({
+        taskId: "new-task",
+        status: "running",
+        unit: "sessions",
+        rows: 1000,
+        answered: 0,
+        pending: 1000,
+        counts: {},
+      }),
+      item({
+        taskId: "done-empty",
+        status: "completed",
+        unit: "sessions",
+        rows: 0,
+        answered: 0,
+        counts: {},
+      }),
+    ];
+    renderRail(vi.fn(), {}, true);
+    const bar = screen.getByRole("img", {
+      name: "Answers: not answered yet 1000",
+    });
+    expect(within(bar).getByTestId("rail-pending")).toBeInTheDocument();
+    expect(screen.getByText(/0 of 1,000 answered/)).toBeInTheDocument();
+    // A finished run with no answers draws no bar.
+    expect(screen.getAllByRole("img", { name: /^Answers: / })).toHaveLength(1);
+  });
+
   it("keeps History's count for a run that isn't open", () => {
     history.runs = [
       item({
@@ -295,6 +405,242 @@ describe("the change template under the history", () => {
     expect(
       screen.queryByRole("link", { name: "Why did a number change?" }),
     ).toBeNull();
+  });
+});
+
+describe("the rail's cards inside the hub", () => {
+  const done = (extra = {}) =>
+    item({
+      taskId: "done-task",
+      status: "completed",
+      unit: "sessions",
+      rows: 1000,
+      answered: 1000,
+      createdAt: new Date().toISOString(),
+      counts: { q1: { Yes: 708, No: 292 } },
+      ...extra,
+    });
+
+  it("leads with a sample's size and age, and its Yes count", () => {
+    history.runs = [done({ isSample: true, population: 184230 })];
+    renderRail(vi.fn(), {}, true);
+    const card = screen.getByRole("link", { name: "Open the run: Resolved?" });
+    const meta = within(card).getByText("Random 1,000 · just now");
+    expect(meta).toHaveAttribute("title", "A random 1,000 of 184,230 sessions");
+    expect(within(card).getByText("708 Yes")).toBeInTheDocument();
+  });
+
+  it("marks the answer you want less of in red and the other grey, from the question's words", () => {
+    const asked = (question) => [
+      {
+        configId: "q1",
+        question,
+        labels: ["Yes", "No"],
+        answerType: "yes_no",
+      },
+    ];
+    history.runs = [
+      done(),
+      done({
+        taskId: "refund-task",
+        items: asked(
+          "Did the agent say the refund was done while the tool said pending?",
+        ),
+        counts: { q1: { Yes: 171, No: 248 } },
+      }),
+    ];
+    renderRail(vi.fn(), {}, true);
+    const bar = (name) =>
+      within(screen.getByRole("link", { name })).getByRole("img", {
+        name: /^Answers:/,
+      }).children;
+    const danger = { backgroundColor: theme.palette.status.danger.solid };
+    const grey = { backgroundColor: theme.palette.text.disabled };
+    // "Resolved?": No is the bad answer.
+    const [yes, no] = bar("Open the run: Resolved?");
+    expect(no).toHaveStyle(danger);
+    expect(yes).toHaveStyle(grey);
+    // A question about what went wrong: Yes is.
+    const [claimed, matched] = bar(/^Open the run: Did the agent say/);
+    expect(claimed).toHaveStyle(danger);
+    expect(matched).toHaveStyle(grey);
+  });
+
+  it("counts a whole view's rows by their noun", () => {
+    history.runs = [done({ rows: 49, counts: { q1: { Yes: 25, No: 24 } } })];
+    renderRail(vi.fn(), {}, true);
+    expect(screen.getByText("49 sessions · just now")).toBeInTheDocument();
+  });
+
+  it("gives a category question's top answer as its share", () => {
+    history.runs = [
+      done({
+        items: [
+          {
+            configId: "q1",
+            question: "Why did they get in touch?",
+            answerType: "category",
+            labels: ["Refunds", "Orders"],
+          },
+        ],
+        counts: { q1: { Refunds: 60, Orders: 40 } },
+      }),
+    ];
+    renderRail(vi.fn(), {}, true);
+    expect(screen.getByText("Refunds 60%")).toBeInTheDocument();
+  });
+
+  it("gives each question asked in one pass its own card", () => {
+    const run = done({
+      items: [
+        item().items[0],
+        { ...item().items[0], configId: "q2", question: "Polite?" },
+      ],
+      counts: { q1: { Yes: 3 }, q2: { No: 2 } },
+    });
+    history.runs = [run];
+    const onOpen = renderRail(
+      vi.fn(),
+      { selectedId: "done-task", selectedQuestion: "q2" },
+      true,
+    );
+    const first = screen.getByRole("link", { name: "Open the run: Resolved?" });
+    const second = screen.getByRole("link", { name: "Open the run: Polite?" });
+    expect(screen.queryByText(/more question/)).toBeNull();
+    expect(second).toHaveAttribute("aria-current", "page");
+    expect(first).not.toHaveAttribute("aria-current");
+    fireEvent.click(second);
+    expect(onOpen).toHaveBeenCalledWith(run, "q2");
+    fireEvent.click(first);
+    expect(onOpen).toHaveBeenLastCalledWith(run, undefined);
+  });
+
+  // A question answered live, as useLiveQuestions lists it.
+  const HANDOVER = "Did the agent hand over when asked?";
+  const liveTask = (taskId, question) => ({
+    taskId,
+    question,
+    status: "running",
+    unit: "traces",
+    questions: 1,
+    createdAt: "2026-12-01T17:14:00Z",
+  });
+
+  it("lists the questions answered live under Always on, after Today and before older runs", () => {
+    // Today's run, then one from October ("Older").
+    history.runs = [
+      done(),
+      item({ taskId: "old-task", status: "completed", answered: 3 }),
+    ];
+    history.live = [liveTask("live-task", HANDOVER)];
+    renderRail(vi.fn(), {}, true);
+    const headings = screen.getAllByRole("heading", { level: 2 });
+    const names = headings.map((heading) => heading.textContent);
+    expect(names.indexOf("Today")).toBeGreaterThan(-1);
+    expect(names.indexOf("Always on")).toBe(names.indexOf("Today") + 1);
+    expect(names.indexOf("Older")).toBe(names.indexOf("Always on") + 1);
+    const group = screen.getByRole("region", { name: "Always on" });
+    const card = within(group).getByRole("link", {
+      name: `Open the live question: ${HANDOVER}`,
+    });
+    expect(within(card).getByText("Live · 312 answered")).toBeInTheDocument();
+  });
+
+  it("narrows the questions answered live with the rail's search", async () => {
+    history.runs = [done()];
+    history.live = [
+      liveTask("live-task", HANDOVER),
+      liveTask("polite-task", "Was the agent polite?"),
+    ];
+    renderRail(vi.fn(), {}, true);
+    const group = screen.getByRole("region", { name: "Always on" });
+    expect(within(group).getAllByRole("link")).toHaveLength(2);
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Search past questions" }),
+      { target: { value: "hand over" } },
+    );
+    await waitFor(() =>
+      expect(within(group).getAllByRole("link")).toHaveLength(1),
+    );
+    expect(
+      within(group).getByRole("link", {
+        name: `Open the live question: ${HANDOVER}`,
+      }),
+    ).toBeInTheDocument();
+  });
+
+  // The design's words: no question matches, and the button clears the
+  // search (there is no filter to clear).
+  it("says no question matches a search, and clears the search", async () => {
+    // The server finds nothing for the search.
+    history.runs = [];
+    renderRail(vi.fn(), {}, true);
+    const box = screen.getByRole("textbox", { name: "Search past questions" });
+    fireEvent.change(box, { target: { value: "zzqx" } });
+    expect(
+      await screen.findByText("No questions match “zzqx”"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(box).toHaveValue("");
+  });
+
+  it("names its toggle by the rail's title in the hub", () => {
+    history.runs = [done()];
+    renderRail(vi.fn(), {}, true);
+    expect(
+      screen.getByRole("button", { name: "Hide questions" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Hide past questions" }),
+    ).toBeNull();
+  });
+
+  it("shows no Always on group without live questions", () => {
+    history.runs = [done()];
+    renderRail(vi.fn(), {}, true);
+    expect(screen.queryByText("Always on")).toBeNull();
+  });
+
+  it("shows no Always on group outside the hub or in the empty preview", () => {
+    history.runs = [done()];
+    history.live = [liveTask("live-task", HANDOVER)];
+    renderRail();
+    renderRail(vi.fn(), { empty: true }, true);
+    expect(screen.queryByText("Always on")).toBeNull();
+  });
+
+  it("fills its New question button beside an open run", () => {
+    renderRail(vi.fn(), { selectedId: "task-1" }, true);
+    expect(screen.getByRole("button", { name: "New question" })).toHaveClass(
+      "MuiButton-contained",
+    );
+  });
+
+  it("leaves the one filled button to the composer beside it", () => {
+    renderRail(vi.fn(), { selectedId: null }, true);
+    expect(screen.getByRole("button", { name: "New question" })).toHaveClass(
+      "MuiButton-outlined",
+    );
+  });
+
+  it("keeps one card per run with its count on Observe", () => {
+    history.runs = [
+      done({
+        isSample: true,
+        population: 184230,
+        items: [
+          item().items[0],
+          { ...item().items[0], configId: "q2", question: "Polite?" },
+        ],
+      }),
+    ];
+    renderRail();
+    expect(screen.getByText("+1 more question")).toBeInTheDocument();
+    expect(screen.queryByText(/^Random 1,000/)).toBeNull();
+    expect(screen.getByRole("button", { name: "New question" })).toHaveClass(
+      "MuiButton-outlined",
+    );
   });
 });
 
