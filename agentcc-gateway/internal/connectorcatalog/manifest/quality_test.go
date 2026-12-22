@@ -15,14 +15,49 @@ func TestIsLikelyHTMLDocsURL(t *testing.T) {
 		{"https://developers.abacum.io", true},
 		{"https://docs.vendor.com/api/index.html", true},
 		{"https://docs.vendor.com/api/reference.HTM", true},
+		{"https://docs.vendor.com/api/guide.md", true},
+		{"https://backstage.io/docs/features/software-catalog/software-catalog-api/", true},
+		{"https://goharbor.io/docs/main/build-customize-contribute/configure-swagger/", true},
+		{"https://docs.moodle.org/dev/Web_services", true},
+		{"https://prometheus.io/docs/prometheus/latest/querying/api/", true},
+		{"https://docs.vendor.com/rest/endpoints", true},
+		{"https://vendor.github.io/widget-api-docs/", true},
+		{"https://developer.vendor.com/api/v2/intro/", true},
+		{"https://vendor.dev/playground", true},
 		{"https://api.vendor.com/openapi.json", false},
 		{"https://api.vendor.com/v1/openapi.yaml", false},
+		{"https://docs.clockify.me/openapi.json", false},
+		{"https://dev.mailjet.com/_spec/openapi/openapi-mailjet.yaml", false},
+		{"https://developer.spotify.com/reference/web-api/open-api-schema.yaml", false},
+		{"https://raw.githubusercontent.com/line/line-openapi/main/messaging-api.yml", false},
 		{"https://gmail.googleapis.com/$discovery/rest?version=v1", false},
 		{"https://api.vendor.com/swagger/v2", false},
+		{"https://api.vendor.com/v2/api-docs", false},
 	}
 	for _, tc := range cases {
 		if got := IsLikelyHTMLDocsURL(tc.url); got != tc.want {
 			t.Errorf("IsLikelyHTMLDocsURL(%q) = %v, want %v", tc.url, got, tc.want)
+		}
+	}
+}
+
+func TestHasDisallowedHTMLDocsSpecURL(t *testing.T) {
+	cases := []struct {
+		app, provider, url string
+		want               bool
+	}{
+		{"auth0", "futureagi-rest", "https://auth0.com/docs/api/management/v2", false},
+		{"brave-search", "managed", "https://api.search.brave.com/app/documentation/web-search/get-started", false},
+		{"shopify", "futureagi-rest", "https://shopify.dev/docs/api/admin-graphql", false},
+		{"backstage-spotify", "futureagi-rest", "https://backstage.io/docs/features/software-catalog/software-catalog-api/", true},
+		{"harbor-registry", "futureagi-rest", "https://goharbor.io/docs/main/build-customize-contribute/configure-swagger/", true},
+		{"moodle-lms", "futureagi-rest", "https://docs.moodle.org/dev/Web_services", true},
+		{"prometheus-api", "futureagi-rest", "https://prometheus.io/docs/prometheus/latest/querying/api/", true},
+		{"acme", "futureagi-rest", "https://api.acme.test/openapi.json", false},
+	}
+	for _, tc := range cases {
+		if got := HasDisallowedHTMLDocsSpecURL(tc.app, tc.provider, tc.url); got != tc.want {
+			t.Errorf("HasDisallowedHTMLDocsSpecURL(%q, %q, %q) = %v, want %v", tc.app, tc.provider, tc.url, got, tc.want)
 		}
 	}
 }
