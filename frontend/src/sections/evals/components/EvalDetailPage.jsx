@@ -80,6 +80,7 @@ import {
 } from "../Helpers/compositeRuntimeConfig";
 import EvalFeedbackTab from "./EvalFeedbackTab";
 import EvalGroundTruthTab from "./EvalGroundTruthTab";
+import EvalAlertsTab, { buildEvalAlertCreateUrl } from "./EvalAlertsTab";
 import EvalUsageTab from "./EvalUsageTab";
 import VersionBadge from "./VersionBadge";
 import { isTypedEvalType } from "src/sections/common/EvalTypes/typedEvalTypes";
@@ -1493,6 +1494,17 @@ const EvalDetailPage = () => {
           </Box>
         </Box>
         <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
+          {evalData?.name && (
+            <Button
+              variant="outlined"
+              color="inherit"
+              size="small"
+              startIcon={<Iconify icon="solar:bell-bing-linear" width={16} />}
+              onClick={() => navigate(buildEvalAlertCreateUrl(evalData.name))}
+            >
+              Create alert
+            </Button>
+          )}
           {isSystemEval ? (
             <Typography variant="caption" color="text.disabled">
               Read-only (system eval)
@@ -1589,12 +1601,20 @@ const EvalDetailPage = () => {
         sx={{ mb: 1.5, flexShrink: 0, width: "fit-content" }}
       >
         {(evalType === "code" || isComposite || isTypedEvalType(evalType)
-          ? ["details", "usage", ...agreementTabs]
-          : ["details", "usage", "feedback", "ground_truth", ...agreementTabs]
+          ? ["details", "usage", "alerts", ...agreementTabs]
+          : [
+              "details",
+              "usage",
+              "alerts",
+              "feedback",
+              "ground_truth",
+              ...agreementTabs,
+            ]
         ).map((tab) => {
           const labels = {
             details: "Eval Details",
             usage: "Usage",
+            alerts: "Alerts",
             feedback: "Feedback",
             ground_truth: "Ground Truth",
             agreement: "Agreement",
@@ -2424,6 +2444,13 @@ const EvalDetailPage = () => {
             outputType={outputType}
             evalType={evalType}
           />
+        </Box>
+      )}
+
+      {/* ═══ Alerts Tab ═══ */}
+      {activeTab === "alerts" && (
+        <Box sx={{ flex: 1, minHeight: 0 }}>
+          <EvalAlertsTab evalName={evalData?.name || ""} />
         </Box>
       )}
 

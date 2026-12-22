@@ -282,7 +282,7 @@ describe("Your account's tools on a signed-in app", () => {
         screen.queryByRole("button", { name: "Sign in again" }),
       ).toBeNull();
       await userEvent.click(
-        within(alert).getByRole("button", { name: "Retry" }),
+        within(alert).getByRole("button", { name: "Try again" }),
       );
       expect(await screen.findByRole("status")).toHaveTextContent(
         "Listing the tools",
@@ -346,7 +346,7 @@ describe("Your account's tools on a signed-in app", () => {
       );
       expect(alert).toHaveFocus();
       expect(screen.queryByRole("listitem")).toBeNull();
-      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
       expect(screen.getByRole("button", { name: "Hide tools" })).toBeEnabled();
       const recovery = within(alert).queryByRole("button", {
         name: "Sign in again",

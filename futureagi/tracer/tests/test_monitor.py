@@ -1790,6 +1790,27 @@ class TestUserAlertMonitorDuplicateAPI:
         )
         assert copied_monitor.is_mute is False
 
+    @pytest.mark.parametrize("rule", ["earlier", "current"])
+    def test_duplicate_keeps_the_threshold_rule(
+        self, auth_client, user_alert_monitor, rule
+    ):
+        # A copy reads its thresholds in the meaning the original's are in: an
+        # "earlier" provider error-rate monitor is read on the share with no
+        # errors, a "current" one on the share with errors.
+        user_alert_monitor.metric_type = "service_provider_error_rates"
+        user_alert_monitor.threshold_rule = rule
+        user_alert_monitor.save(update_fields=["metric_type", "threshold_rule"])
+
+        response = auth_client.post(
+            "/tracer/user-alerts/duplicate/",
+            {"id": str(user_alert_monitor.id), "name": f"Copy {rule}"},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+
+        copied_monitor = UserAlertMonitor.objects.get(name=f"Copy {rule}")
+        assert copied_monitor.threshold_rule == rule
+
     def test_duplicate_monitor_rejects_duplicate_name(
         self, auth_client, user_alert_monitor
     ):

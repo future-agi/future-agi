@@ -572,7 +572,11 @@ const GuardrailCheckDialog = ({
             key={key}
             label={label}
             type="number"
-            value={value !== "" && value !== undefined ? value : field.defaultValue ?? ""}
+            value={
+              value !== "" && value !== undefined
+                ? value
+                : field.defaultValue ?? ""
+            }
             onChange={(e) =>
               handleFieldChange(
                 key,
@@ -704,6 +708,7 @@ const GuardrailCheckDialog = ({
           <TextField
             select
             label="Action"
+            size="small"
             value={form.action}
             onChange={(e) => {
               setActionRefused(false);
@@ -723,10 +728,15 @@ const GuardrailCheckDialog = ({
 
           {!hideConfidence && (
             <Stack spacing={1}>
-              <Typography variant="subtitle2" color="text.secondary">
-                Confidence Threshold: {form.confidence_threshold.toFixed(2)}
+              <Typography
+                id="guardrail-confidence-label"
+                variant="subtitle2"
+                color="text.secondary"
+              >
+                Confidence threshold: {form.confidence_threshold.toFixed(2)}
               </Typography>
               <Slider
+                aria-labelledby="guardrail-confidence-label"
                 value={form.confidence_threshold}
                 onChange={(_, v) =>
                   setForm((p) => ({ ...p, confidence_threshold: v }))
@@ -861,7 +871,7 @@ const GuardrailCheckDialog = ({
             providerMeta?.fields?.length > 0 && (
               <>
                 <Divider />
-                <Typography variant="subtitle2">Provider Settings</Typography>
+                <Typography variant="subtitle2">Provider settings</Typography>
                 {providerMeta.fields.map(renderProviderField)}
               </>
             )}

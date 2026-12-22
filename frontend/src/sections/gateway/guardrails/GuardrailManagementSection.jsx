@@ -97,7 +97,7 @@ const GuardrailConfigurationTab = () => {
                 onClick={handleSave}
                 disabled={createOrgConfig.isPending}
               >
-                {createOrgConfig.isPending ? "Saving..." : "Save & Activate"}
+                {createOrgConfig.isPending ? "Saving…" : "Save and activate"}
               </Button>
             </Stack>
           }
@@ -184,7 +184,7 @@ const GuardrailManagementSection = () => {
       title="Guardrails"
       description="Checks on the requests through this gateway, before the model is called, and on the model's answer."
     >
-      <Box sx={{ borderBottom: 1, borderColor: "divider" }}>
+      <Box>
         <CustomTabs
           value={current.id}
           onChange={(_, id) =>
