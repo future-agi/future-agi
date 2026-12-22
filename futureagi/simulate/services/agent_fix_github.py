@@ -342,10 +342,13 @@ def _title(candidate: AgentFixCandidate, files: list[ChangedFile], marks: str) -
     name = f"Epoch ({marks})" if marks else "Epoch"
     verdict = getattr(candidate, "verdict", None) or {}
     report = getattr(candidate.fix_run, "report", None) or {}
-    custom = verdict.get("pr_title") if isinstance(verdict, dict) else None
-    if not custom and isinstance(report, dict):
-        custom = report.get("pr_title")
-    structured = _clean_pr_title(custom, name=name)
+    structured = (
+        _clean_pr_title(verdict.get("pr_title"), name=name)
+        if isinstance(verdict, dict)
+        else None
+    )
+    if not structured and isinstance(report, dict):
+        structured = _clean_pr_title(report.get("pr_title"), name=name)
     if structured:
         return structured
     causes = len(_causes(candidate))

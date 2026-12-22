@@ -676,9 +676,9 @@ class TestEngineCalls:
         assert fix_run.stage == "Diagnose"
 
     def test_engine_report_persists_top_level_and_candidate_pr_title(
-        self, api_client, source_run
+        self, api_client, request
     ):
-        fix_run = _armed(_fix_run(source_run))
+        fix_run = _armed(_fix_run(request.getfixturevalue("source_run")))
         candidate = _candidate(fix_run)
 
         response = _engine(

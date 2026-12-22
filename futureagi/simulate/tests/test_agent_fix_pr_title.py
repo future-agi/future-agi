@@ -12,6 +12,7 @@ from simulate.pydantic_schemas.agent_fix import (
     CandidateUpdate,
     EngineReport,
 )
+from simulate.serializers.agent_fix import AgentFixEngineReportSerializer
 from simulate.services import agent_fix_engine, agent_fix_github
 
 
@@ -149,3 +150,83 @@ def test_title_strips_leading_epoch_prefix_with_marks() -> None:
         agent_fix_github._title(candidate, [("agent.py", 1, 0)], "")
         == "Epoch: fix refund eligibility guard"
     )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "blank_verdict_title", ["   \n\t ", "Epoch:", "Epoch (recheck):  "]
+)
+def test_title_falls_back_to_report_when_verdict_pr_title_is_blank_or_prefix_only(
+    blank_verdict_title,
+) -> None:
+    candidate = _candidate(
+        verdict={"pr_title": blank_verdict_title},
+        report={"pr_title": "fix refund eligibility guard"},
+    )
+    made = agent_fix_github._title(candidate, [("agent.py", 1, 0)], "")
+    assert made == "Epoch: fix refund eligibility guard"
+
+
+@pytest.mark.unit
+def test_engine_report_serializer_preserves_and_validates_pr_title() -> None:
+    cid = uuid4()
+    serializer = AgentFixEngineReportSerializer(
+        data={
+            "stage": "done",
+            "ending": "ready",
+            "summary": "Refund eligibility guard fixed",
+            "pr_title": "fix refund eligibility guard",
+            "candidates": [
+                {
+                    "candidate_id": str(cid),
+                    "outcome": "winner",
+                    "pr_title": "fix refund guard in refund_policy.py",
+                    "verdict": {
+                        "accepted": True,
+                        "reason": "target: 1 of 1 passed",
+                        "must_pass_regressions": [],
+                    },
+                }
+            ],
+        }
+    )
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["pr_title"] == "fix refund eligibility guard"
+    assert (
+        serializer.validated_data["candidates"][0]["pr_title"]
+        == "fix refund guard in refund_policy.py"
+    )
+    report = EngineReport.model_validate(serializer.validated_data)
+    assert report.pr_title == "fix refund eligibility guard"
+    assert report.candidates[0].pr_title == "fix refund guard in refund_policy.py"
+
+    omitted = AgentFixEngineReportSerializer(
+        data={
+            "stage": "done",
+            "candidates": [{"candidate_id": str(cid), "outcome": "pending"}],
+        }
+    )
+    assert omitted.is_valid(), omitted.errors
+    assert omitted.validated_data["pr_title"] is None
+    assert omitted.validated_data["candidates"][0]["pr_title"] is None
+
+    too_long_report = AgentFixEngineReportSerializer(
+        data={"stage": "done", "pr_title": "x" * 201}
+    )
+    assert not too_long_report.is_valid()
+    assert "pr_title" in too_long_report.errors
+
+    too_long_candidate = AgentFixEngineReportSerializer(
+        data={
+            "stage": "done",
+            "candidates": [
+                {
+                    "candidate_id": str(cid),
+                    "outcome": "pending",
+                    "pr_title": "x" * 201,
+                }
+            ],
+        }
+    )
+    assert not too_long_candidate.is_valid()
+    assert "candidates" in too_long_candidate.errors
