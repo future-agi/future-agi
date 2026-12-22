@@ -1,5 +1,6 @@
 """Tests for refusing Overview toggle/update on policy-owned guardrails."""
 
+import uuid
 from unittest.mock import patch
 
 import pytest
@@ -215,3 +216,91 @@ def test_policy_owner_for_check_returns_policy_id_and_name(
         str(policy.id),
         "Named Global Policy",
     )
+
+
+def test_standalone_and_orphaned_checks_remain_editable_with_named_policy(
+    auth_client: APIClient, organization: Organization
+) -> None:
+    policy = AgentccGuardrailPolicy.no_workspace_objects.create(
+        organization=organization,
+        name="Named Org Policy",
+        scope=AgentccGuardrailPolicy.SCOPE_GLOBAL,
+        is_active=True,
+        checks=[
+            {
+                "name": "pii-detection",
+                "enabled": True,
+                "action": "block",
+                "confidence_threshold": 0.8,
+                "config": {},
+            }
+        ],
+    )
+    orphan_policy_id = str(uuid.uuid4())
+    _seed_active_config(
+        organization,
+        {
+            "checks": {
+                "pii-detection": {
+                    "_policy": str(policy.id),
+                    "_policy_name": policy.name,
+                    "enabled": True,
+                    "action": "block",
+                    "confidence_threshold": 0.8,
+                    "config": {},
+                },
+                "custom-standalone": {
+                    "enabled": True,
+                    "action": "block",
+                    "confidence_threshold": 0.8,
+                    "config": {},
+                },
+                "orphaned-check": {
+                    "_policy": orphan_policy_id,
+                    "enabled": True,
+                    "action": "block",
+                    "confidence_threshold": 0.8,
+                    "config": {},
+                },
+            }
+        },
+    )
+    active = AgentccOrgConfig.no_workspace_objects.get(
+        organization=organization, is_active=True
+    )
+    assert policy_owner_for_check(organization, active.guardrails, "pii-detection") == (
+        str(policy.id),
+        "Named Org Policy",
+    )
+    assert (
+        policy_owner_for_check(organization, active.guardrails, "custom-standalone")
+        is None
+    )
+    assert (
+        policy_owner_for_check(organization, active.guardrails, "orphaned-check")
+        is None
+    )
+
+    with patch(GW_PUSH, return_value=True):
+        resp_policy = auth_client.post(
+            TOGGLE_URL, {"name": "pii-detection", "enabled": False}, format="json"
+        )
+        resp_standalone_toggle = auth_client.post(
+            TOGGLE_URL, {"name": "custom-standalone", "enabled": False}, format="json"
+        )
+        resp_standalone_update = auth_client.post(
+            UPDATE_URL,
+            {
+                "name": "custom-standalone",
+                "config": {"enabled": True, "action": "warn", "threshold": 0.5},
+            },
+            format="json",
+        )
+        resp_orphan_toggle = auth_client.post(
+            TOGGLE_URL, {"name": "orphaned-check", "enabled": False}, format="json"
+        )
+
+    assert resp_policy.status_code == 400, resp_policy.json()
+    assert resp_standalone_toggle.status_code == 200, resp_standalone_toggle.json()
+    assert resp_standalone_update.status_code == 200, resp_standalone_update.json()
+    assert resp_orphan_toggle.status_code == 200, resp_orphan_toggle.json()

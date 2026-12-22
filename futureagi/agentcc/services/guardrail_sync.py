@@ -623,39 +623,42 @@ def policy_owner_for_check(
     *,
     target_field: str | None = None,
 ) -> tuple[str, str] | None:
-    """Return ``(policy_id, policy_name)`` if ``check_name`` is owned by a named policy.
+    """Return ``(policy_id, policy_name)`` if owned by a live named policy.
 
-    Returns ``None`` when the check has no owning policy or belongs only to the
-    internal ``__ui_guardrails__`` quick-editor mirror policy.
+    Returns ``None`` when the check has no owning policy, belongs only to the
+    internal ``__ui_guardrails__`` quick-editor mirror policy, or points at a
+    missing or deleted policy row.
     """
     found = _find_live_guardrail_entry(
         guardrails, check_name, target_field=target_field
     )
     if found is None:
         return None
-    entry_name, entry = found
-    raw_pid = entry.get("_policy")
-    if not isinstance(raw_pid, str) or not raw_pid.strip():
+    _, entry = found
+    pid = _parse_uuid(entry.get("_policy"))
+    if pid is None:
         return None
-    pid = raw_pid.strip()
     raw_name = entry.get("_policy_name")
     if raw_name == UI_GUARDRAILS_POLICY_NAME:
         return None
-    ui_policy, _ = lock_ui_guardrails_policy(org, create=False)
-    ui_policy_id = str(ui_policy.id) if ui_policy is not None else None
-    if ui_policy_id is not None and pid == ui_policy_id:
-        return None
-    owners = preserved_policy_owners(
-        org, guardrails, exclude_policy_id=ui_policy_id, include_ui_policy=False
+    policy = (
+        AgentccGuardrailPolicy.no_workspace_objects.filter(
+            id=pid,
+            organization=org,
+            deleted=False,
+        )
+        .exclude(name=UI_GUARDRAILS_POLICY_NAME)
+        .only("id", "name")
+        .first()
     )
-    owner = lookup_preserved_owner(owners, entry_name)
-    if owner is not None:
-        resolved_name = str(
-            owner.metadata.get("_policy_name") or owner.policy.name or ""
-        ).strip()
-        return str(owner.policy.id), resolved_name
-    policy_name = raw_name.strip() if isinstance(raw_name, str) else ""
-    return pid, policy_name
+    if policy is None:
+        return None
+    resolved_name = (
+        raw_name.strip()
+        if isinstance(raw_name, str) and raw_name.strip()
+        else str(policy.name or "").strip()
+    )
+    return str(policy.id), resolved_name
 
 
 def lock_ui_guardrails_policy(
