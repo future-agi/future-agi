@@ -531,6 +531,10 @@ class TopicConfigView(TopicsLicenseRequired, APIView):
             and str(getattr(scoped, "source", "") or "") == "simulator"
         ):
             return self._gm.bad_request("A voice project's Topics reads its calls.")
+        # The first save takes the project's unit (CONTRACT C2). It may be
+        # counted in ClickHouse, so it is read before the project is locked.
+        saved = TopicConfig._base_manager.filter(project_id=scoped.id, deleted=False)
+        unit = None if saved.exists() else setup_preview.default_unit(scoped)
         with transaction.atomic():
             # The project first, then its settings, as deleting a project
             # takes them; a project deleted meanwhile gets no settings.
@@ -579,9 +583,8 @@ class TopicConfigView(TopicsLicenseRequired, APIView):
                     "The unit can only change while Topics is off.",
                     code=UNIT_LOCKED,
                 )
-            if fresh and has_unit:
-                # The first save takes the project's unit (CONTRACT C2).
-                config.unit = setup_preview.default_unit(project)
+            if fresh and has_unit and unit:
+                config.unit = unit
             if "unit" in data and has_unit:
                 config.unit = data["unit"]
                 fields.add("unit")

@@ -70,6 +70,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tracer.tasks.eval_block_alerts",
     # ClickHouse span tombstones of Postgres trace, session and version deletes
     "tracer.tasks.span_tombstones",
+    # What a trace or session delete could not finish at once
+    "tracer.tasks.trace_delete_cascade",
     # Attachment recording imports/derivatives/sweeps (no-op when disabled)
     "tracer.tasks.attachment_recordings",
     # Offloaded observe media purge (PII redaction on) and prefix sweeps

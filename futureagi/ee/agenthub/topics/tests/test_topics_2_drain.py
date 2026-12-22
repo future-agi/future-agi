@@ -15,6 +15,7 @@ from datetime import timedelta
 
 import numpy as np
 import pytest
+from django.db import connection
 from django.utils import timezone
 
 from ee.agenthub.insights.llm import InsightModelError
@@ -30,6 +31,7 @@ from tracer.models.topics import (
     TopicSessionFact,
 )
 from tracer.services.topics import erasure, store
+from tracer.tests._topics import project_is_free
 
 E1 = [1.0, 0.0, 0.0]
 TEXT = (
@@ -81,9 +83,12 @@ class Billing:
     def cap_reached(self, organization, project, *, n_units=50):
         return self.cap
 
-    def charge_units(self, organization, project, n_units, spend, source_id):
-        self.charged.append((n_units, source_id))
-        return 0.25 * n_units
+    def owe_units(self, organization, project, n_units, spend, source_id):
+        def send():
+            self.charged.append((n_units, source_id))
+            return 0.25 * n_units
+
+        return send
 
     def pause_for_credits(self, config):
         self.paused.append(str(config.pk))
@@ -270,6 +275,33 @@ def test_units_are_read_stored_sorted_and_billed(project, config, refund, world)
     assert config.embed_model == "hash-v1" and config.reading_mode == "model"
     ((units, source_id),) = world.billing.charged
     assert units == 2 and source_id.startswith(f"topics:{project.id}:live:")
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_batch_is_metered_once_the_project_is_free_again(
+    project, config, refund, world, monkeypatch
+):
+    """The usage meter is on the network, and may be slow or down: a delete, an
+    edit or a trace's arrival must not wait for it. What is owed is recorded
+    with the batch."""
+    recorded, free = [], []
+
+    class Meter(Billing):
+        def owe_units(self, *args):
+            recorded.append(connection.in_atomic_block)
+            send = super().owe_units(*args)
+
+            def sending():
+                free.append(project_is_free(project))
+                return send()
+
+            return sending
+
+    world.billing = Meter()
+    result = drain.drain_units(str(project.id), ["s1"], reason="live")
+
+    assert result["billed_credits"] == 0.25
+    assert (recorded, free) == ([True], [True])
 
 
 @pytest.mark.django_db

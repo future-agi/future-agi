@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from threading import Event
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from django.db import connection, transaction
@@ -26,20 +27,35 @@ from rest_framework import status
 
 from tfc.temporal.topics import resort
 from tracer.models.project import Project
+from tracer.models.project_version import ProjectVersion
 from tracer.models.topics import (
     Topic,
     TopicAssignment,
     TopicCentroid,
+    TopicConfig,
+    TopicEdit,
     TopicReviewItem,
     TopicSessionFact,
     TopicTaxonomyVersion,
 )
-from tracer.services.topics import erasure, store
-from tracer.tests._topics import live, switch_on, topic
+from tracer.models.trace import Trace
+from tracer.models.trace_session import TraceSession
+from tracer.services import analysis_retention, trace_delete
+from tracer.services.clickhouse.v2 import collector_tombstones
+from tracer.services.topics import erasure, map_read, setup_preview, store
+from tracer.tests._topics import live, project_is_free, switch_on, topic
 from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
 )
 from tracer.tests.test_source_deletion_fence import blocked_query, worker
+from tracer.views import trace_session
+from tracer.views.project_version import _soft_delete_project_version_tree
+from tracer.views.topics import enable as enable_views
+from tracer.views.trace import _soft_delete_trace_tree
+from tracer.views.trace_session import (
+    TraceSessionView,
+    _soft_delete_trace_session_tree,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -317,3 +333,293 @@ def test_a_suggestion_of_units_being_sorted_waits_for_the_whole_batch(
         fact.refresh_from_db()
         assert fact.lens_readings[LENS]["suggestion"] == review_id
         assert fact.assignments.get(lens=LENS).topic_id == added.id
+
+
+def _return_stranded(project, refunds):
+    """A part taken out of a split gives its units back to the split topic."""
+    split = topic(project, "All refunds")
+    Topic.objects.filter(pk=refunds.pk).update(
+        origin_ref={"split_from": str(split.pk), "removed": True}
+    )
+    return split, lambda: resort._return_stranded(project, LENS, 1, timezone.now())
+
+
+def _absorb(project, refunds):
+    """A merged suggestion's units go into the topic it was merged into."""
+    refit = pytest.importorskip("ee.agenthub.topics.refit")
+    item = TopicReviewItem.objects.create(
+        project=project,
+        lens=LENS,
+        proposed_name="Late refunds",
+        state="merged",
+        decided_at=timezone.now(),
+    )
+    TopicEdit.objects.create(
+        project=project,
+        lens=LENS,
+        op="accept",
+        payload={
+            "review_id": str(item.id),
+            "action": "merge",
+            "topic_id": str(refunds.id),
+        },
+        taxonomy_version=1,
+    )
+    TopicAssignment.objects.update(topic=None)
+    facts = TopicSessionFact.objects.values_list("pk", flat=True)
+    store.mark_suggestion(project, LENS, list(facts), item.id)
+    return refunds, lambda: refit.absorb_merged(project, LENS, timezone.now(), "m1")
+
+
+@pytest.mark.parametrize("move", [_return_stranded, _absorb])
+def test_units_moved_together_wait_for_a_removal_and_leave_out_what_it_took(
+    observe_project, move
+):
+    """The removal holds the project and then the places of its units: a move
+    of many at once must hold none of them meanwhile."""
+    refunds = topic(observe_project, "Refunds")
+    for unit_id in ("s1", "s2"):
+        _place(observe_project, _read(observe_project, unit_id), str(refunds.id))
+    into, moving = move(observe_project, refunds)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with first(lambda: _hold_project(observe_project)):
+            moved, pid = second(pool, moving)
+            assert _table(Project) in blocked_query(pid)
+            assert store.tombstone_units(str(observe_project.id), ["s1"]) == 1
+        assert moved.result(timeout=10) == 1
+
+    placed = store.assignments(observe_project, LENS)
+    assert list(placed.values_list("unit_id", "topic_id")) == [("s2", into.id)]
+
+
+# ─── The project is held briefly ─────────────────────────────────────────────
+def test_a_move_from_the_map_finds_its_units_before_it_takes_the_project(
+    auth_client, observe_project, monkeypatch
+):
+    """Finding the units a dot stands for can build the whole map, and reads
+    ClickHouse for it: a delete or a trace's arrival must not wait for that."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refunds")
+    for unit_id in ("s1", "s2"):
+        _place(observe_project, _read(observe_project, unit_id))
+    free = []
+
+    def represented_units(project, lens, dots, *, end):
+        free.append(project_is_free(observe_project))
+        return [*dots, "s2"]
+
+    monkeypatch.setattr(map_read, "represented_units", represented_units)
+    response = auth_client.post(
+        "/tracer/topics/edits/",
+        {
+            "project_id": str(observe_project.id),
+            "lens": LENS,
+            "op": "move_session",
+            "unit_ids": ["s1"],
+            "into": str(refunds.id),
+            "map_end": timezone.now().isoformat(),
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["result"]["moved"] == 2
+    assert free == [True]
+
+
+def _collector_trace(project, session):
+    trace_delete._retire_ch_only_dependents(project, [str(uuid.uuid4())])
+
+
+def _postgres_trace(project, session):
+    _soft_delete_trace_tree([Trace.objects.create(project=project, session=session)])
+
+
+def _public_postgres_trace(project, session):
+    trace = Trace.objects.create(project=project, session=session)
+    source = trace_delete.SOURCE_PUBLIC_API
+    answer = trace_delete.delete_traces(
+        project, [str(trace.id)], actor=None, source=source
+    )
+    assert answer == ([str(trace.id)], [])
+
+
+def _postgres_session(project, session):
+    _soft_delete_trace_session_tree([session])
+
+
+def _clickhouse_session(project, session):
+    TraceSession._base_manager.filter(pk=session.pk).delete()
+    view = TraceSessionView()
+    view.kwargs = {"pk": str(session.pk)}
+    view._destroy_ch_only_session(SimpleNamespace())
+
+
+def _project_version(project, session):
+    version = ProjectVersion.objects.create(project=project, name="Run", version="v1")
+    Trace.objects.create(project=project, session=session, project_version=version)
+    _soft_delete_project_version_tree([version])
+
+
+@pytest.mark.parametrize(
+    "delete",
+    [
+        _collector_trace,
+        _postgres_trace,
+        _public_postgres_trace,
+        _postgres_session,
+        _clickhouse_session,
+        _project_version,
+    ],
+)
+def test_a_delete_asks_clickhouse_about_its_sessions_before_it_takes_the_project(
+    observe_project, monkeypatch, delete
+):
+    """Which ids a session was merged with is a ClickHouse read, which can be
+    slow: no transaction is open for it, and nothing waits on the project."""
+    session = TraceSession.objects.create(project=observe_project)
+    fact = _fact(observe_project, str(session.pk))
+    asked = []
+
+    def ask(answer):
+        def read(*args):
+            asked.append((connection.in_atomic_block, project_is_free(observe_project)))
+            return answer(*args)
+
+        return read
+
+    monkeypatch.setattr(
+        collector_tombstones,
+        "session_ids_of_traces",
+        ask(lambda *args: [str(session.pk)]),
+    )
+    monkeypatch.setattr(
+        analysis_retention,
+        "_session_aliases",
+        ask(lambda ids: {str(value): str(value) for value in ids}),
+    )
+    monkeypatch.setattr(
+        trace_session,
+        "_resolve_ch_session_fields",
+        lambda *args: {"project_id": str(observe_project.id)},
+    )
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.curated_writer._get_client", Mock()
+    )
+
+    delete(observe_project, session)
+
+    assert set(asked) == {(False, True)}
+    assert TopicSessionFact._base_manager.get(pk=fact.pk).deleted
+
+
+@pytest.mark.parametrize("stored", ["none", "live", "off"])
+@pytest.mark.parametrize("change", ["enable", "settings"])
+def test_setting_topics_up_counts_and_checks_credits_before_it_takes_the_project(
+    auth_client, observe_project, monkeypatch, change, stored
+):
+    """A project's unit and its coverage are counted in ClickHouse, and its
+    credits are asked of billing: none of that while the project is held."""
+    if stored != "none":
+        TopicConfig.objects.create(
+            project=observe_project,
+            enabled=stored == "live",
+            status=stored,
+            basic_only=False,
+        )
+    asked = {}
+
+    def ask(name, answer):
+        def read(*args):
+            asked[name] = project_is_free(observe_project)
+            return answer
+
+        return read
+
+    monkeypatch.setattr(setup_preview, "default_unit", ask("unit", "traces"))
+    monkeypatch.setattr(
+        enable_views, "_coverage", ask("sorted", {"sessions_sorted": 7})
+    )
+    monkeypatch.setattr(enable_views, "_cap_reached", ask("credits", False))
+    monkeypatch.setattr(enable_views, "_start_enable", lambda *args: "workflow")
+    body = {"project_id": str(observe_project.id)}
+    if change == "enable":
+        path = "/tracer/topics/setup/enable/"
+        response = auth_client.post(path, {**body, "confirm": True}, format="json")
+        wanted = {"none": "unit", "live": "sorted", "off": "credits"}[stored]
+    else:
+        path = "/tracer/topics/config/"
+        response = auth_client.put(path, {**body, "readiness_s": 900}, format="json")
+        wanted = "unit" if stored == "none" else None
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert set(asked.values()) <= {True}
+    if wanted:
+        assert wanted in asked
+    if stored == "none":
+        assert TopicConfig.objects.get(project=observe_project).unit == "traces"
+    if (change, stored) == ("enable", "live"):
+        assert response.json()["result"]["progress"] == {"done": 7, "total": 7}
+
+
+def test_a_re_sort_lets_others_have_the_project_between_small_batches(
+    observe_project, monkeypatch
+):
+    added = _sortable(observe_project, monkeypatch)
+    for number in range(120):
+        _place(observe_project, _read(observe_project, f"s{number}"))
+    lock_project, assign, batches = store.lock_project, store.assign, []
+
+    def locking(project):
+        batches.append(0)
+        lock_project(project)
+
+    def placing(*args, **fields):
+        batches[-1] += 1
+        return assign(*args, **fields)
+
+    monkeypatch.setattr(store, "lock_project", locking)
+    monkeypatch.setattr(store, "assign", placing)
+    moved = resort.run_resort(str(observe_project.id), LENS, topic_ids=[str(added.id)])
+
+    assert moved == {"moved": 120}
+    assert sum(batches) == 120
+    # As many as a drain stores in one transaction.
+    assert max(batches) <= 50
+
+
+# ─── What is written while a removal drops quotes ────────────────────────────
+def test_dropping_a_removed_units_quotes_keeps_those_written_meanwhile(
+    observe_project,
+):
+    """Retention drops what it removed with no lock of its own, while the
+    nightly run writes new quotes, and a person asks for a new root cause,
+    under the project's: neither is put back as it was."""
+    item = TopicReviewItem.objects.create(
+        project=observe_project,
+        lens=LENS,
+        proposed_name="Late refunds",
+        quotes=[{"quote": "Old words", "session_id": "s1"}],
+    )
+    refunds = topic(
+        observe_project,
+        "Refunds",
+        root_cause={"text": "Old", "evidence": [{"quote": "q", "unit_id": "s1"}]},
+    )
+    fresh = {"text": "New", "evidence": [{"quote": "New words", "unit_id": "s2"}]}
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with first(lambda: _hold_project(observe_project)):
+            dropped, pid = second(
+                pool, lambda: erasure.scrub_quotes(observe_project.id, ["s1"])
+            )
+            assert _table(Project) in blocked_query(pid)
+            item.quotes = [{"quote": "New words", "session_id": "s2"}]
+            item.save(update_fields=["quotes"])
+            Topic.objects.filter(pk=refunds.pk).update(root_cause=fresh)
+        dropped.result(timeout=10)
+
+    item.refresh_from_db()
+    refunds.refresh_from_db()
+    assert item.quotes == [{"quote": "New words", "session_id": "s2"}]
+    assert refunds.root_cause == fresh

@@ -31,3 +31,30 @@ def retire_ch_only_dependents_task(
         cutoff=datetime.fromisoformat(cutoff) if cutoff else None,
         span_ids=span_ids or (),
     )
+
+
+@temporal_activity(max_retries=5, retry_delay=60, time_limit=300, queue="tasks_s")
+def retire_merged_session_copies_task(
+    project_id: str, session_ids: list[str], cutoff: str, whole: bool = False
+):
+    """Finish a Postgres trace or session delete that could not ask ClickHouse
+    which ids its sessions were merged with: remove what was read from them
+    under those ids. A failure raises so the activity is retried, and a
+    repeat finds nothing left. ``cutoff`` (ISO 8601) is when the delete
+    committed: an Ask run or report made since is kept."""
+    from datetime import datetime
+
+    from tracer.models.project import Project
+    from tracer.services.analysis_retention import (
+        equivalent_session_ids,
+        retire_session_copies,
+    )
+
+    if not Project.no_workspace_objects.filter(id=project_id).exists():
+        return
+    retire_session_copies(
+        project_id=project_id,
+        session_ids=equivalent_session_ids(session_ids),
+        whole=whole,
+        cutoff=datetime.fromisoformat(cutoff),
+    )

@@ -33,7 +33,7 @@ picked up by another pass:
    batch that moves it, with the topics being sorted locked for the batch;
    undoing the add (or removing the topic) puts each one back there, and a
    batch that finds its topic removed gives back what it just moved.
-   The last 30 days are read 500 at a time; each sorting topic's progress
+   The last 30 days are sorted 50 at a time; each sorting topic's progress
    counts up as it goes. A pass that finds the lens changed under it stops
    and the next pass starts over, and a pass that fails marks its topics
    finished with an error rather than leaving them sorting.
@@ -71,7 +71,9 @@ WINDOW_DAYS = 30
 # nightly refit, of the last 90).
 MERGED_DAYS = 1
 MAX_FACTS = 20000
-BATCH = 500
+# Sessions placed in one transaction, which holds the project: a drain, a
+# delete, an edit or a trace's arrival waits for it. As many as a drain takes.
+BATCH = 50
 MAX_PASSES = 3
 MAX_SEED_UNITS = 500
 DEFAULT_MIN_SIM = 0.55
@@ -588,7 +590,10 @@ def _return_stranded(project, lens: str, version: int, now) -> int:
     topic it was split from (an undo returns them at once; these are the
     ones a pass running meanwhile placed there, or a part hidden while it
     sorted). Returns how many."""
+    from django.db import transaction
+
     from tracer.models.topics import Topic, TopicAssignment
+    from tracer.services.topics import store
 
     topics = list(Topic.no_workspace_objects.filter(project=project, lens=lens))
     by_id = {str(topic.id): topic for topic in topics}
@@ -601,9 +606,11 @@ def _return_stranded(project, lens: str, version: int, now) -> int:
         rows = TopicAssignment.no_workspace_objects.filter(
             project=project, lens=lens, topic_id=topic.id
         )
-        returned += rows.update(
-            topic_id=source.id, taxonomy_version=version, updated_at=now
-        )
+        with transaction.atomic():
+            store.lock_project(project)
+            returned += rows.update(
+                topic_id=source.id, taxonomy_version=version, updated_at=now
+            )
     return returned
 
 

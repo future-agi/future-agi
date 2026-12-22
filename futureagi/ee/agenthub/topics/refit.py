@@ -309,13 +309,15 @@ def absorb_merged(
             continue
         version = int(merge.taxonomy_version)
         members = store.suggestion_units(project, lens, item.id, window=window)
-        moved += members.update(
-            topic_id=target.id,
-            distance=None,
-            assigned_by=REFIT_ASSIGNED,
-            taxonomy_version=version,
-            updated_at=now,
-        )
+        with transaction.atomic():
+            store.lock_project(project)
+            moved += members.update(
+                topic_id=target.id,
+                distance=None,
+                assigned_by=REFIT_ASSIGNED,
+                taxonomy_version=version,
+                updated_at=now,
+            )
         centre = _unit(item.centroid or None)
         if centre is not None and (item.embed_model or "") == model:
             targets.append((centre, str(target.id), version))

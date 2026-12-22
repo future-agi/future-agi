@@ -11,10 +11,12 @@ No conversations when the reply gives them.
 
 from __future__ import annotations
 
+from django.db import transaction
 from django.utils import timezone
 
 from ee.agenthub.insights import llm
 from tracer.models.topics import Topic
+from tracer.services.topics import store
 
 TEXT_CHARS = 240
 FIX_CHARS = 200
@@ -173,7 +175,8 @@ def validate(reply, summaries: list[dict]) -> dict:
 def write_root_cause(project, topic, summaries: list[dict], *, spend) -> dict:
     """Reads why the topic's units end badly and keeps it on the topic.
     Returns ``{text, evidence, fix, as_of}``, or ``{}`` (nothing stored) when
-    the reply names no cause. Model errors raise ``InsightModelError``."""
+    the reply names no cause, or when every unit it was read from has been
+    removed meanwhile. Model errors raise ``InsightModelError``."""
     summaries = list(summaries or [])[:MAX_SUMMARIES]
     reply = llm.chat_json(
         SYSTEM,
@@ -186,6 +189,27 @@ def write_root_cause(project, topic, summaries: list[dict], *, spend) -> dict:
     kept = validate(reply, summaries)
     if not kept:
         return {}
-    out = {**kept, "as_of": timezone.now().isoformat()}
-    Topic.all_objects.filter(id=topic.id).update(root_cause=out)
+    with transaction.atomic():
+        # A removal takes the project before it drops the quotes of a unit, so
+        # one that landed during the model call is seen here, and none can
+        # land between this look and the save.
+        store.lock_project(project)
+        live = _live_units(project, summaries)
+        if not live:
+            return {}
+        out = {
+            **kept,
+            "evidence": [e for e in kept["evidence"] if e["unit_id"] in live],
+            "as_of": timezone.now().isoformat(),
+        }
+        Topic.all_objects.filter(id=topic.id).update(root_cause=out)
     return out
+
+
+def _live_units(project, summaries: list[dict]) -> set[str]:
+    """The units of these summaries that have not been removed since they
+    were read (``fact_id`` names the reading: one removed and read again is
+    another)."""
+    given = {str(item.get("unit_id") or ""): item.get("fact_id") for item in summaries}
+    rows = store.facts(project, unit_ids=set(given)).values_list("unit_id", "pk")
+    return {unit_id for unit_id, pk in rows if str(given.get(unit_id) or pk) == str(pk)}

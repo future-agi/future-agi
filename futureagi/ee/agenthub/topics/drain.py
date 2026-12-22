@@ -637,17 +637,18 @@ def _drain_batch(
                 model_reads += 1
             totals["read"] += 1
         billing = totals.get("_billing")
+        send_charge = None
         if billing is not None and model_reads > 0:
-            totals["billed_credits"] += float(
-                billing.charge_units(
-                    project.organization,
-                    project,
-                    model_reads,
-                    spend,
-                    batch_source_id(project.pk, reason, batch),
-                )
-                or 0.0
+            send_charge = billing.owe_units(
+                project.organization,
+                project,
+                model_reads,
+                spend,
+                batch_source_id(project.pk, reason, batch),
             )
+    # The usage meter is on the network: never while the project is locked.
+    if send_charge is not None:
+        totals["billed_credits"] += float(send_charge() or 0.0)
 
 
 def drain_units(

@@ -16,6 +16,7 @@ events count toward the cap even while the billing system is unavailable.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import structlog
@@ -131,11 +132,26 @@ def charge_units(organization, project, n_units: int, spend, source_id: str) -> 
     sessions it read with the model. Returns the credits charged (0 off Cloud,
     for no model reads or no spend). The event id follows ``source_id``, so a
     retried batch is charged once. Never raises for a metering failure."""
+    return owe_units(organization, project, n_units, spend, source_id)()
+
+
+def _nothing_owed() -> float:
+    return 0.0
+
+
+def owe_units(
+    organization, project, n_units: int, spend, source_id: str
+) -> Callable[[], float]:
+    """``charge_units`` in two steps, for a batch stored in a transaction that
+    holds the project: what the batch owes is recorded with it, and the
+    returned call sends the charge to the usage meter, over the network, once
+    that transaction is over. What is recorded and never sent still counts
+    toward the project's cap."""
     if not applies(organization) or not n_units or n_units <= 0 or spend is None:
-        return 0.0
+        return _nothing_owed
     cost = float(getattr(spend, "cost_usd", 0) or 0)
     if cost <= 0:
-        return 0.0
+        return _nothing_owed
     event_id = str(uuid.uuid5(_EVENT_NS, f"topics:{project.id}:{source_id}"))
     from tracer.models.topics import TopicCreditEntry
 
@@ -155,26 +171,31 @@ def charge_units(organization, project, n_units: int, spend, source_id: str) -> 
             "occurred_at": _now(),
         },
     )
-    with transaction.atomic():
-        entry = TopicCreditEntry.objects.select_for_update().get(
-            pk=entry.pk, project=project
-        )
-        if entry.emitted:
-            return float(entry.credits)
-        amount = insights_billing.charge(
-            organization.id,
-            cost,
-            source=SOURCE,
-            source_id=str(source_id),
-            spend=spend,
-            event_id=event_id,
-            properties={"project_id": str(project.id), "units": int(n_units)},
-        )
-        if amount > 0:
-            entry.credits = amount
-            entry.emitted = True
-            entry.save(update_fields=["credits", "emitted"])
-        return amount
+    entry_id = entry.pk
+
+    def send() -> float:
+        with transaction.atomic():
+            owed = TopicCreditEntry.objects.select_for_update().get(
+                pk=entry_id, project=project
+            )
+            if owed.emitted:
+                return float(owed.credits)
+            amount = insights_billing.charge(
+                organization.id,
+                cost,
+                source=SOURCE,
+                source_id=str(source_id),
+                spend=spend,
+                event_id=event_id,
+                properties={"project_id": str(project.id), "units": int(n_units)},
+            )
+            if amount > 0:
+                owed.credits = amount
+                owed.emitted = True
+                owed.save(update_fields=["credits", "emitted"])
+            return amount
+
+    return send
 
 
 def cap_reached(organization, project, *, n_units: int = BATCH) -> bool:

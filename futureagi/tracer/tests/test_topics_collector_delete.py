@@ -15,8 +15,13 @@ import pytest
 from django.utils import timezone
 from rest_framework import status
 
-from tracer.models.eval_task import EvalTask, EvalTaskStatus
+from model_hub.models.develop_annotations import AnnotationsLabels
+from model_hub.models.score import Score
+from tfc.temporal.common.registry import TEMPORAL_ACTIVITY_MODULES
+from tracer.models.eval_task import EvalTask, EvalTaskStatus, RunType
 from tracer.models.insights import InsightRun
+from tracer.models.observation_span import EvalLogger, EvalTargetType
+from tracer.models.observe_comment import ObserveComment
 from tracer.models.topics import (
     Topic,
     TopicAssignment,
@@ -25,6 +30,7 @@ from tracer.models.topics import (
     TopicSessionFact,
 )
 from tracer.models.trace import Trace
+from tracer.models.trace_annotation import TraceAnnotation
 from tracer.models.trace_session import TraceSession
 from tracer.services import analysis_retention, trace_delete
 from tracer.services.clickhouse.query_builders.base import NIL_UUID
@@ -221,33 +227,109 @@ def test_deleting_one_trace_of_a_live_session_takes_the_sessions_whole_reading(
     assert sweep.scan(config, timezone.now())[0] == [session_id]
 
 
-@pytest.mark.parametrize("stored", ["clickhouse", "postgres"])
-def test_where_each_trace_is_read_a_delete_takes_its_sessions_readings(
-    observe_project, delete, stored
+def _stored(project, session, where) -> str:
+    """One more trace of the session, as a collector or the SDK stores it."""
+    if where == "clickhouse":
+        return _trace(project, str(session.id))
+    row = Trace.objects.create(project=project, name="call", session=session)
+    return str(row.id)
+
+
+def _read_by_trace(project, trace_id, session_id) -> list:
+    """What is kept of one trace read on its own: Topics' reading, an Ask run
+    over traces and one over spans, and a report over traces. Each records
+    the session the trace was in."""
+    fact = store.upsert_fact(
+        project, "traces", trace_id, attrs={"session_id": session_id}
+    )
+    span = _asked(project, "spans", uuid.uuid4().hex[:16], session_id)
+    span.instant_rows.update(trace_id=trace_id)
+    _, run, unit = report(project, timezone.now(), unit="traces")
+    unit.unit_id = trace_id
+    unit.session_id = session_id
+    unit.metrics = {
+        "source_trace_ids": [trace_id],
+        "source_session_ids": [session_id],
+    }
+    unit.save(update_fields=["unit_id", "session_id", "metrics"])
+    return [fact, _asked(project, "traces", trace_id, session_id), span, run]
+
+
+def _gone(rows) -> set:
+    return {type(row)._base_manager.get(pk=row.pk).deleted for row in rows}
+
+
+@pytest.mark.parametrize("where", ["clickhouse", "postgres"])
+def test_a_deleted_trace_leaves_what_was_read_of_its_sessions_other_traces(
+    observe_project, delete, where
 ):
-    """A project read trace by trace. Wherever the traces are stored, deleting
-    one takes the readings of its session's traces, and of no other's."""
-    sessions = [TraceSession.objects.create(project=observe_project) for _ in "ab"]
-    placed = [sessions[0], sessions[0], sessions[1]]
-    if stored == "clickhouse":
-        traces = [_trace(observe_project, str(session.id)) for session in placed]
-    else:
-        rows = [
-            Trace.objects.create(project=observe_project, name="call", session=session)
-            for session in placed
-        ]
-        traces = [str(row.id) for row in rows]
-    facts = [
-        store.upsert_fact(
-            observe_project, "traces", trace_id, attrs={"session_id": str(session.id)}
-        )
-        for trace_id, session in zip(traces, placed, strict=True)
+    """Wherever the traces are stored, deleting one takes what was read of it
+    and of its session as a whole, and nothing read of the session's other
+    trace, which is still there and would not be read again."""
+    session, other = (
+        TraceSession.objects.create(project=observe_project) for _ in "ab"
+    )
+    traces = [_stored(observe_project, of, where) for of in (session, session, other)]
+    gone, sibling, elsewhere = (
+        _read_by_trace(observe_project, trace_id, str(of.id))
+        for trace_id, of in zip(traces, (session, session, other), strict=True)
+    )
+    whole = _read(observe_project, str(session.id))
+    reported = _reported(observe_project, str(session.id))
+    _, by_user, unit = report(observe_project, timezone.now(), unit="users")
+    unit.metrics = {"source_trace_ids": [], "source_session_ids": [str(session.id)]}
+    unit.save(update_fields=["metrics"])
+
+    delete("public-traces", str(session.id), traces[:1])
+
+    assert _gone(gone) == {True}
+    assert _gone(sibling) == _gone(elsewhere) == {False}
+    _assert_gone(whole)
+    assert _gone([reported, by_user]) == {True}
+
+
+@pytest.mark.parametrize("route", ["public-thread", "session"])
+def test_a_session_deleted_whole_takes_what_was_read_of_every_trace(
+    observe_project, delete, auth_client, route
+):
+    session, other = (
+        TraceSession.objects.create(project=observe_project) for _ in "ab"
+    )
+    read = [
+        _read_by_trace(observe_project, _trace(observe_project, str(of.id)), str(of.id))
+        for of in (session, session, other)
     ]
+    if route == "session":
+        # Its traces have no Postgres row: they are found by their session.
+        response = auth_client.delete(f"/tracer/trace-session/{session.id}/")
+        assert response.status_code == status.HTTP_204_NO_CONTENT, response.content
+    else:
+        delete(route, str(session.id), [])
 
-    delete("public-traces", str(sessions[0].id), [traces[0]])
+    assert [_gone(rows) for rows in read] == [{True}, {True}, {False}]
 
-    kept = [TopicSessionFact._base_manager.get(pk=fact.pk).deleted for fact in facts]
-    assert kept == [True, True, False]
+
+@pytest.mark.parametrize("where", ["clickhouse", "postgres"])
+def test_a_deleted_trace_keeps_older_ask_runs_that_name_other_units(
+    observe_project, delete, where
+):
+    """The oldest Ask rows do not record their sessions, but each names the
+    trace or session it read: those two go, wherever the trace is stored."""
+    session = TraceSession.objects.create(project=observe_project)
+    trace_id = _stored(observe_project, session, where)
+
+    def asked(unit, row_id):
+        task = _asked(observe_project, unit, row_id, None)
+        task.instant_rows.update(source_session_ids=None)
+        return task
+
+    named = [asked("traces", trace_id), asked("sessions", str(session.id))]
+    others = [asked(unit, str(uuid.uuid4())) for unit in ("traces", "sessions")]
+
+    delete("public-traces", str(session.id), [trace_id])
+
+    assert _gone(named) == {True}
+    assert _gone(others) == {False}
 
 
 @pytest.fixture
@@ -294,8 +376,9 @@ def _transcript(client, project, unit_id):
     [
         (analysis_retention, "retire_analysis_sources"),
         (collector_tombstones, "session_ids_of_traces"),
+        (analysis_retention, "_session_aliases"),
     ],
-    ids=["removal", "session-ids"],
+    ids=["removal", "session-ids", "merged-ids"],
 )
 def test_a_cascade_that_failed_serves_nothing_and_its_retry_finishes(
     observe_project, auth_client, delete_failing, module, step
@@ -326,6 +409,120 @@ def _reported(project, session_id) -> InsightRun:
     unit.metrics = {"source_session_ids": [session_id]}
     unit.save(update_fields=["unit_id", "metrics"])
     return run
+
+
+def test_a_failed_look_up_of_merged_ids_takes_nothing_else_and_is_retried(
+    observe_project, delete_failing, monkeypatch
+):
+    """The session is stored under the id it was merged into. While ClickHouse
+    can't say so nothing is known to come from the deleted trace, so nothing
+    goes; the retry takes what was read of the session, and only that."""
+    session_id, merged, other_id = (str(uuid.uuid4()) for _ in range(3))
+    trace_id = _trace(observe_project, session_id)
+    read, other = _read(observe_project, merged), _read(observe_project, other_id)
+    run, other_run = (_reported(observe_project, of) for of in (merged, other_id))
+
+    retry = delete_failing(trace_id, analysis_retention, "_session_aliases")
+
+    for kept in (read, other):
+        _assert_kept(kept)
+    assert _gone([run, other_run]) == {False}
+
+    monkeypatch.setattr(
+        analysis_retention,
+        "_session_aliases",
+        lambda ids: {session_id: merged, merged: merged},
+    )
+    retry()
+    _assert_gone(read)
+    _assert_kept(other)
+    assert [_gone([row]) for row in (run, other_run)] == [{True}, {False}]
+
+
+@pytest.mark.parametrize(
+    ("module", "step"),
+    [
+        (collector_tombstones, "session_ids_of_traces"),
+        (analysis_retention, "_session_aliases"),
+    ],
+    ids=["session-ids", "merged-ids"],
+)
+def test_what_is_found_by_trace_id_goes_at_once_whatever_the_session_read_says(
+    observe_project,
+    organization,
+    user,
+    custom_eval_config,
+    delete_failing,
+    module,
+    step,
+):
+    """Eval results, scores, annotations, comments and the copies read by
+    trace need no session, so they never wait for one to be found."""
+    session_id, span_id = str(uuid.uuid4()), uuid.uuid4().hex[:16]
+    trace_id = _trace(observe_project, session_id)
+    task = EvalTask.objects.create(
+        project=observe_project,
+        name="Answers",
+        filters={},
+        sampling_rate=100,
+        run_type=RunType.HISTORICAL,
+        row_type="traces",
+        status=EvalTaskStatus.COMPLETED,
+    )
+    label = AnnotationsLabels.no_workspace_objects.create(
+        organization=organization,
+        workspace=observe_project.workspace,
+        project=observe_project,
+        name="quality",
+        type="numeric",
+        settings={"min": 0, "max": 1, "step_size": 0.1, "display_type": "slider"},
+    )
+    rows = [
+        EvalLogger.objects.create(
+            trace_id=trace_id,
+            observation_span_id=span_id,
+            custom_eval_config=custom_eval_config,
+            target_type=EvalTargetType.TRACE,
+            output_float=0.2,
+            eval_task_id=str(task.id),
+        ),
+        Score.no_workspace_objects.create(
+            source_type="trace",
+            trace_id=trace_id,
+            label=label,
+            value={"value": 0.7},
+            organization=organization,
+            workspace=observe_project.workspace,
+            tracer_project_id=observe_project.id,
+        ),
+        TraceAnnotation.objects.create(
+            trace_id=trace_id, annotation_label=label, annotation_value_float=0.7
+        ),
+        ObserveComment.objects.create(
+            organization=organization,
+            workspace=observe_project.workspace,
+            project=observe_project,
+            target_type="trace",
+            target_id=trace_id,
+            author=user,
+            body="Look at this one",
+        ),
+        *_read_by_trace(observe_project, trace_id, session_id),
+    ]
+    read = _read(observe_project, session_id)
+
+    retry = delete_failing(trace_id, module, step)
+
+    assert _gone(rows) == {True}
+    _assert_kept(read)
+    retry()
+    _assert_gone(read)
+
+
+def test_the_worker_that_runs_the_retries_knows_them():
+    """A queued retry is a name: one no activity module registers is started
+    and never runs."""
+    assert trace_delete_cascade.__name__ in TEMPORAL_ACTIVITY_MODULES
 
 
 def test_a_retry_keeps_what_was_asked_of_the_session_since_the_delete(

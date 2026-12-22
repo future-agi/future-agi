@@ -529,6 +529,7 @@ def failing_summaries(project, topic, now) -> list[dict]:
         out.append(
             {
                 "unit_id": fact.unit_id,
+                "fact_id": str(fact.pk),
                 "outcome": transcript.bucket(fact.outcome),
                 "summary": fact.summary or "",
                 "failure_mode": fact.failure_mode or "",

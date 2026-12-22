@@ -18,6 +18,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from django.db import connection
 from django.utils import timezone
 
 import tracer.services.topics  # noqa: F401 - the store fixture patches it
@@ -32,6 +33,7 @@ from tracer.models.topics import (
 )
 from tracer.services import instant_eval_rows as rows
 from tracer.services.topics import session_source
+from tracer.tests._topics import project_is_free
 
 pytestmark = pytest.mark.django_db
 
@@ -309,6 +311,41 @@ def test_a_unit_removed_while_discovery_reads_it_is_not_written_back(
         assert left["u1"].lens_readings == {}
     placed = facts_store.assignments(observe_project, "want")
     assert list(placed.values_list("unit_id", flat=True)) == ["u2"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_first_topics_are_metered_once_the_project_is_free_again(
+    observe_project, config, monkeypatch
+):
+    """The usage meter is on the network: what the setup read is recorded with
+    the topics, and sent after their transaction."""
+    recorded, free = [], []
+
+    class Read(FakeDiscover):
+        def discover(self, project_id, **kwargs):
+            readings = {
+                unit_id: {**reading, "reading_mode": "model"}
+                for unit_id, reading in FOUND["readings"].items()
+            }
+            return {**FOUND, "readings": readings}
+
+    def owe_units(organization, project, n_units, spend, source_id):
+        recorded.append((connection.in_atomic_block, n_units))
+        return lambda: free.append(project_is_free(observe_project))
+
+    billing = type(sys)("ee.agenthub.topics.billing")
+    billing.owe_units = owe_units
+    billing.cap_reached = lambda *args, **kwargs: False
+    monkeypatch.setitem(sys.modules, "ee.agenthub.topics.billing", billing)
+    monkeypatch.setattr("ee.agenthub.topics.billing", billing, raising=False)
+    monkeypatch.setattr("ee.agenthub.topics.drain._gate_denied", lambda org_id: False)
+    monkeypatch.setattr(enable, "_discover", Read)
+
+    enable.run_enable_discover(
+        {"project_id": str(observe_project.id), "preview_id": None, "lenses": None}
+    )
+
+    assert (recorded, free) == ([(True, 2)], [True])
 
 
 @needs_buildout

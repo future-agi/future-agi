@@ -314,6 +314,28 @@ class _Change:
         self.lens = data["lens"]
         self.now = timezone.now()
         self._next = None
+        self._moved_ids: list[str] = []
+
+    def read_first(self) -> None:
+        """What a change reads before its transaction locks the project: the
+        units a move names. Dots picked on the map (``map_end``, the end of
+        the map's window) each move every unit they stand for, not only their
+        own, and finding those can build the whole map."""
+        if self.data["op"] != "move_session":
+            return
+        raw = (
+            [self.data["session_id"]]
+            if (self.data.get("session_id") or "").strip()
+            else self.data.get("unit_ids") or []
+        )
+        self._moved_ids = _unique(_canonical(u) for u in raw)
+        map_end = self.data.get("map_end")
+        if map_end is not None and self._moved_ids:
+            from tracer.services.topics import map_read
+
+            self._moved_ids = map_read.represented_units(
+                self.project, self.lens, self._moved_ids, end=map_end
+            )
 
     # ── shared ────────────────────────────────────────────────────────────
     def next_version(self) -> int:
@@ -740,25 +762,12 @@ class _Change:
         return _Done(payload, made_ids, version, [*made_ids, str(source.id)])
 
     def move_session(self) -> _Done:
-        raw = (
-            [self.data["session_id"]]
-            if (self.data.get("session_id") or "").strip()
-            else self.data.get("unit_ids") or []
-        )
-        unit_ids = _unique(_canonical(u) for u in raw)
+        unit_ids = self._moved_ids
         into = self.data.get("into")
         target = None
         if into:
             target = self.open_target(into, "Choose a topic of this grouping.")
-        # Dots picked on the map (the end of the map's window): each moves
-        # every unit it stands for, not only its own.
-        map_end = self.data.get("map_end")
-        if map_end is not None and unit_ids:
-            from tracer.services.topics import map_read
-
-            unit_ids = map_read.represented_units(
-                self.project, self.lens, unit_ids, end=map_end
-            )
+        # Read again under the lock: a unit removed since is left out.
         facts = self.facts(unit_ids)
         if not facts:
             raise _Refused(self.gm.not_found("These sessions aren't sorted yet."))
@@ -1166,6 +1175,7 @@ class TopicEditsView(TopicsLicenseRequired, APIView):
         if op in ("add", "split") and start_resort is None:
             return self._needs_sorting()
         change = _Change(self._gm, request, project, config, data)
+        change.read_first()
         try:
             with transaction.atomic():
                 lock_project(project)

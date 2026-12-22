@@ -438,20 +438,21 @@ def _unit_data(project_id, unit: str, unit_ids: list[str], window) -> tuple:
     return tuple(read)
 
 
-def _charge(organization, project, readings: dict, spend, lenses) -> None:
-    """Bills the units read with the model (never those read in basic mode,
-    CONTRACT Q2) on Topics' own credit line."""
+def _charge(organization, project, readings: dict, spend, lenses):
+    """Records what the units read with the model owe (never those read in
+    basic mode, CONTRACT Q2) on Topics' own credit line. Returns what sends
+    it to the usage meter, to call once the transaction is over, or None."""
     read = sum(1 for r in readings.values() if r.get("reading_mode") != "basic")
     if not read:
-        return
+        return None
     try:
         from ee.agenthub.topics import billing
     except ImportError:
-        return
+        return None
     from ee.agenthub.topics.drain import batch_source_id
 
     source = batch_source_id(project.pk, "setup", [*readings, *lenses])
-    billing.charge_units(organization, project, read, spend, source)
+    return billing.owe_units(organization, project, read, spend, source)
 
 
 # ─── Step 1: the first topics ────────────────────────────────────────────────
@@ -669,6 +670,7 @@ def run_enable_discover(input: dict) -> dict:
         if requested
         else _unit_data(project.id, unit, list(readings), window)
     )
+    send_charge = None
     with transaction.atomic():
         config = store.lock_for_write(project, config)
         sorted_by_lens: dict[str, dict] = {}
@@ -704,7 +706,7 @@ def run_enable_discover(input: dict) -> dict:
                 held=held,
             )
             if not local:
-                _charge(organization, project, readings, spend, lens_ids)
+                send_charge = _charge(organization, project, readings, spend, lens_ids)
             # How the project reads is its own: a grouping split by an
             # attribute was read locally only because it needs no model.
             if readings and not by_attribute:
@@ -714,6 +716,9 @@ def run_enable_discover(input: dict) -> dict:
                     else "model"
                 )
                 config.save(update_fields=["reading_mode", "updated_at"])
+    # The usage meter is on the network: never while the project is locked.
+    if send_charge is not None:
+        send_charge()
     if input.get("initial_ids"):
         _launch_layouts(project, config, None)
     logger.info(

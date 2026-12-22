@@ -1085,17 +1085,24 @@ def _soft_delete_trace_session_tree(trace_sessions):
     """Delete sessions and their same-project descendants in one transaction."""
     from django.db.models import Q
 
-    from tracer.services.analysis_retention import retire_analysis_sources
+    from tracer.services.analysis_retention import (
+        merged_ids,
+        read_session_aliases,
+        retire_analysis_sources,
+    )
     from tracer.services.attachments.retention import (
         run_deletion_hook,
         tombstone_deleted_traces,
     )
     from tracer.services.attachments.session_deletion import sweep_deleted_sessions
+    from tracer.services.trace_delete import retire_merged_copies_later
 
     # Keep the request's project mapping before reading fresh database rows.
     authorized = {session.pk: session.project_id for session in trace_sessions}
     if not authorized:
         return
+    # A ClickHouse read, so before the projects are locked.
+    session_aliases = read_session_aliases(authorized)
 
     with transaction.atomic():
         # Match project deletion and analysis writers' project-first lock order.
@@ -1161,11 +1168,13 @@ def _soft_delete_trace_session_tree(trace_sessions):
                     project_id=project_id, session_id__in=session_ids
                 ).values_list("id", flat=True)
             )
+            merged_session_ids, unchecked = merged_ids(session_ids, session_aliases)
             retire_analysis_sources(
                 project_id=project_id,
                 trace_ids=project_trace_ids,
-                session_ids=session_ids,
+                session_ids=merged_session_ids,
             )
+            retire_merged_copies_later(project_id, unchecked, whole=True)
 
             config_scope = Q(custom_eval_config__isnull=True) | Q(
                 custom_eval_config__project_id=project_id,
@@ -1507,7 +1516,17 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             session_fields.get("canonical_session_id") or trace_session_id
         )
 
-        from tracer.services.analysis_retention import retire_analysis_sources
+        from tracer.services.analysis_retention import (
+            merged_ids,
+            read_session_aliases,
+            retire_analysis_sources,
+        )
+        from tracer.services.trace_delete import retire_merged_copies_later
+
+        # A ClickHouse read, so before the project is locked.
+        merged_session_ids, unchecked = merged_ids(
+            [canonical_session_id], read_session_aliases([canonical_session_id])
+        )
 
         # Commit the local marker and analysis cleanup together before publishing
         # the ClickHouse marker. Keep any existing overlay in its original project.
@@ -1543,8 +1562,9 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 updated_at=now,
             )
             retire_analysis_sources(
-                project_id=project_id, session_ids=[canonical_session_id]
+                project_id=project_id, session_ids=merged_session_ids
             )
+            retire_merged_copies_later(project_id, unchecked, whole=True)
             # The session list, count and export aggregate live spans, so the
             # session only leaves them once its spans are tombstoned, as the
             # public thread delete does. Queued on commit; the task widens the
