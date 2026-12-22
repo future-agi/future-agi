@@ -7,7 +7,7 @@ explorer reads the v2 fields from the request log, and an outcome event must
 be stored under its own org rather than dropped as a request with no org.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
@@ -16,6 +16,7 @@ from structlog.testing import capture_logs
 from accounts.models import Organization
 from agentcc.models import AgentccAPIKey, AgentccRequestLog, AgentccRequestOutcome
 from agentcc.services.log_ingestion import ingest_request_logs
+from agentcc.services.retention import _delete_expired_request_logs_for_org
 from ee.usage.schemas.event_types import BillingEventType
 
 TS_MS = 1_793_000_000_000
@@ -332,6 +333,27 @@ class TestLogEntryV2Columns:
         assert row.usage_estimated is False
         assert row.tags is None
 
+    @pytest.mark.parametrize("bad", ["a\x00b", "a\ud800b"])
+    @patch("ee.usage.services.emitter.emit")
+    @patch("ee.usage.deployment.DeploymentMode.is_oss", return_value=False)
+    def test_text_postgres_refuses_never_drops_the_row(
+        self, _mock_is_oss, mock_emit, organization, bad
+    ):
+        entry = _entry(
+            "req-unstorable",
+            organization,
+            **_v2_fields(end_user=bad, agent={"run_id": bad}, tags=[bad, "ok"]),
+        )
+
+        assert ingest_request_logs([entry]) == 1
+
+        row = _row("req-unstorable")
+        assert row.end_user is None
+        assert row.agent_run_id is None
+        assert row.tags == ["ok"]
+        assert row.generation_id == "gen-1"
+        assert _metered_requests(mock_emit) == 1
+
 
 @pytest.mark.integration
 class TestOutcomeEvents:
@@ -421,6 +443,45 @@ class TestOutcomeEvents:
         assert [
             log["reason"] for log in logs if log["event"] == "outcome_event_rejected"
         ] == [reason]
+
+    def test_an_unstorable_event_does_not_drop_the_rest_of_the_batch(
+        self, organization
+    ):
+        ingest_request_logs(
+            [
+                _outcome_event(
+                    organization,
+                    event_id="1f1c1f0e-1d7a-5b6e-9c1a-0f2b3c4d5e6f",
+                    agent_id="a\x00b",
+                ),
+                _outcome_event(organization),
+            ]
+        )
+
+        assert set(
+            AgentccRequestOutcome.objects.values_list("agent_id", flat=True)
+        ) == {None, "support-bot"}
+
+    def test_outcomes_are_purged_with_their_orgs_request_logs(self, organization):
+        other = Organization.objects.create(name="Other Organization")
+        occurred_at = datetime.fromtimestamp(TS_MS / 1000, UTC)
+        old_ms = TS_MS - 40 * 24 * 3600 * 1000
+        ingest_request_logs(
+            [
+                _outcome_event(organization),
+                _outcome_event(organization, event_id="old", ts_ms=old_ms),
+                _outcome_event(other, event_id="other-old", ts_ms=old_ms),
+            ]
+        )
+
+        deleted = _delete_expired_request_logs_for_org(
+            str(organization.id), occurred_at - timedelta(days=30)
+        )
+
+        assert deleted == 0  # request logs only
+        assert not AgentccRequestOutcome.objects.filter(event_id="old").exists()
+        assert AgentccRequestOutcome.objects.filter(event_id="other-old").exists()
+        assert AgentccRequestOutcome.objects.filter(organization=organization).exists()
 
     @pytest.mark.usefixtures("storage_off")
     def test_an_org_that_stores_no_logs_stores_no_outcomes(self, organization):

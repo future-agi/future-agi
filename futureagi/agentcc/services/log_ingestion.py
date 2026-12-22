@@ -1538,11 +1538,23 @@ _V2_FIT_FIELDS = frozenset(
 )
 
 
+def _storable(text):
+    """Whether Postgres can store the text: it refuses a NUL character and an
+    unpaired surrogate, and one refused value would drop the whole row."""
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        return False
+    return "\x00" not in text
+
+
 def _text(value):
-    """A text value, or None when it is absent, empty or not a scalar."""
+    """A text value, or None when it is absent, empty, not a scalar or not
+    storable."""
     if value is None or isinstance(value, bool | dict | list):
         return None
-    return str(value) or None
+    text = str(value)
+    return text if text and _storable(text) else None
 
 
 def _dict(value):
@@ -1567,7 +1579,9 @@ def _bool_or_none(value):
 def _tags(value):
     if not isinstance(value, list):
         return None
-    return [tag for tag in value if isinstance(tag, str) and tag] or None
+    return [
+        tag for tag in value if isinstance(tag, str) and tag and _storable(tag)
+    ] or None
 
 
 def _score(value):
@@ -1690,9 +1704,9 @@ def _ingest_outcome_events(events):
     contract is rejected and logged by its id and the reason, never by its
     content. Returns how many rows were offered for insert.
     """
-    orgs = {}
-    storage_off = {}
-    rows = []
+    orgs: dict[str, Any] = {}
+    storage_off: dict[str, bool] = {}
+    rows: list[AgentccRequestOutcome] = []
     for event in events:
         row, reason = _outcome_event_row(event, orgs)
         if row is None:
