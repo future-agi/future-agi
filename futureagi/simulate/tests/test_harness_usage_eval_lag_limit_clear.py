@@ -78,16 +78,12 @@ def _wire_hosted_usage(
     attempt_qs = MagicMock()
     attempt_qs.using.return_value.select_related.return_value.get.return_value = attempt
     attempt_qs.select_for_update.return_value.select_related.return_value.get.return_value = attempt
-    monkeypatch.setattr(
-        harness_usage,
-        "HostedHarnessAttempt",
-        SimpleNamespace(no_workspace_objects=attempt_qs),
+    attempt_model = SimpleNamespace(
+        no_workspace_objects=attempt_qs,
+        State=harness_usage.HostedHarnessAttempt.State,
     )
-    monkeypatch.setattr(
-        hosted_harness_ingestion,
-        "HostedHarnessAttempt",
-        SimpleNamespace(no_workspace_objects=attempt_qs),
-    )
+    monkeypatch.setattr(harness_usage, "HostedHarnessAttempt", attempt_model)
+    monkeypatch.setattr(hosted_harness_ingestion, "HostedHarnessAttempt", attempt_model)
     return attempt
 
 
