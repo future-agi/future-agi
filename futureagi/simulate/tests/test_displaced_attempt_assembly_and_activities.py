@@ -10,7 +10,15 @@ from uuid import uuid4
 
 import pytest
 
-from simulate.models import HarnessAssembledBundle, HostedHarnessJob
+from simulate.models import (
+    AgentDefinition,
+    AgentVersion,
+    HarnessAssembledBundle,
+    HarnessEnvironmentVersion,
+    HarnessSuiteVersion,
+    HostedHarnessJob,
+)
+from simulate.models.harness_versioning import VersionOrigin, VersionStatus
 from simulate.services.harness_versioning import assembly
 from simulate.services.hosted_harness import (
     create_hosted_job,
@@ -21,7 +29,7 @@ from simulate.temporal.activities.hosted_harness_gateway import (
     cancel_hosted_harness_attempt,
     recover_or_release_hosted_harness_launch,
 )
-from simulate.temporal.types.activities import (
+from simulate.temporal.types.hosted_harness_gateway import (
     HostedHarnessAttemptInput,
     HostedHarnessLaunchRecoveryInput,
 )
@@ -47,9 +55,43 @@ def _make_job_and_attempt(user, workspace, settings, *, key: str):
 
 
 def _make_pending_bundle(job: HostedHarnessJob) -> HarnessAssembledBundle:
-    bundle = HarnessAssembledBundle.objects.create(
+    agent_def = AgentDefinition.no_workspace_objects.create(
+        agent_name=f"bundle-agent-{uuid4().hex[:8]}",
+        organization=job.organization,
+        workspace=job.workspace,
+    )
+    agent_ver = AgentVersion.no_workspace_objects.create(
+        agent_definition=agent_def,
+        organization=job.organization,
+        version_number=1,
+        description="v1",
+    )
+    env_ver = HarnessEnvironmentVersion.no_workspace_objects.create(
+        job=job,
+        organization=job.organization,
+        status=VersionStatus.ACTIVE,
+        origin=VersionOrigin.AUTHORING,
+        hash="e" * 64,
+        archive_object_key="env.tar.gz",
+        archive_sha256="a" * 64,
+        archive_size=10,
+    )
+    suite_ver = HarnessSuiteVersion.no_workspace_objects.create(
+        job=job,
+        organization=job.organization,
+        status=VersionStatus.ACTIVE,
+        origin=VersionOrigin.AUTHORING,
+        hash="s" * 64,
+        archive_object_key="suite.tar.gz",
+        archive_sha256="b" * 64,
+        archive_size=10,
+    )
+    bundle = HarnessAssembledBundle._base_manager.create(
         organization=job.organization,
         job=job,
+        agent_version=agent_ver,
+        environment_version=env_ver,
+        suite_version=suite_ver,
         assembly_key=f"key-{uuid4().hex}",
         state=HarnessAssembledBundle.State.PENDING,
     )
