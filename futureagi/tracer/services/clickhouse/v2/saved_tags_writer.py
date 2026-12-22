@@ -233,6 +233,9 @@ def _get_client() -> Any:
                 password=cfg["password"] or "",
                 database=cfg["database"],
                 send_receive_timeout=15,
+                # Shared by request threads: a session id would make
+                # clickhouse-connect refuse a second in-flight call.
+                autogenerate_session_id=False,
             )
         return _client_cache["client"]
 

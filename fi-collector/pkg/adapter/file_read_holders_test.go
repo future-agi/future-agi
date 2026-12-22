@@ -971,9 +971,9 @@ func TestSplitChecksJSONTextUnderAnOrdinaryKey(t *testing.T) {
 	}
 }
 
-// Text under an ordinary key that names the namespace and does not read as a
-// JSON object or list is dropped when it looks like JSON: cut short, quoted,
-// or encoded more than twice. In a list it becomes null.
+// Text under an ordinary key that names the namespace with its containers and
+// does not read as a JSON object or list is dropped when it looks like JSON:
+// cut short, quoted, or encoded more than twice. In a list it becomes null.
 func TestSplitDropsTextThatOnlyLooksLikeJSON(t *testing.T) {
 	evidence := `{"fi.skill.files_read.path":"` + privatePath + `"}`
 	cut := evidence[:len(evidence)-2]
@@ -987,7 +987,10 @@ func TestSplitDropsTextThatOnlyLooksLikeJSON(t *testing.T) {
 		"a list opening with 1":           "[1, " + cut,
 		"a list opening with a word":      "[ true, " + cut,
 		"a list opening with NaN":         "[NaN, " + evidence + "]",
-		"quoted prose":                    `"see files_read"`,
+		"quoted prose":                    `"see fi.skill.files_read"`,
+		"nested, cut short":               `{"fi": {"n": 1, "skill": {"files_read": {"path": "` + privatePath,
+		"nested, as a Python repr":        `{'fi': {'skill': {'files_read': '` + privatePath + `'}}}`,
+		"nested, after an escaped break":  `"\nfi: {\nskill: {files_read: ` + privatePath,
 		"encoded three times":             scaleEncodedText(evidence, 2),
 		"an escaped mark, cut short":      `{"fi.skill.files` + `\` + `u005fread.path": "` + privatePath,
 	} {
@@ -1002,6 +1005,33 @@ func TestSplitDropsTextThatOnlyLooksLikeJSON(t *testing.T) {
 			assertNoPath(t, attrsString, overflow)
 			assertScaleJSON(t, attrsString, map[string]string{"kept": "yes"})
 			assertScaleJSON(t, overflow, map[string]any{"custom.items": []any{nil, "plain"}})
+		})
+	}
+}
+
+// Text that looks like JSON and does not read as an object or a list is kept
+// as sent when its files_read sits under no container: the key is the
+// sender's own. The same text under a key path that leads into the containers
+// is dropped.
+func TestSplitKeepsUnreadTextWithAFilesReadKeyOfItsOwn(t *testing.T) {
+	for name, text := range map[string]string{
+		"a Python repr":            `{'files_read': ['a.py'], 'query': 'x'}`,
+		"cut short":                `{"query": "x", "files_read": ["a.py", "b.p`,
+		"quoted prose":             `"how many files_read so far?"`,
+		"beside a skill name":      `{"skill": "pdf", "files_read": ["a.p`,
+		"beside words holding fi":  `{"file": "config.fig", "skills": 2, "files_read": ["a.p`,
+		"ending in one backslash":  `{"files_read": ["C:\`,
+		"with escapes that change": `{"files_read": "line\nskill \u0061`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			attrsString, overflow := splitAttrs(func(m pcommon.Map) {
+				m.PutStr("input.value", text)
+				m.PutEmptySlice("custom.items").AppendEmpty().SetStr(text)
+				m.PutStr("x.fi.skill", text)
+				m.PutEmptyMap("x.fi").PutStr("skill", text)
+			})
+			assertScaleJSON(t, attrsString, map[string]string{"input.value": text})
+			assertScaleJSON(t, overflow, map[string]any{"custom.items": []any{text}})
 		})
 	}
 }

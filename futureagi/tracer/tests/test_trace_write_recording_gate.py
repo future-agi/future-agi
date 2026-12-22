@@ -82,6 +82,7 @@ def test_update_metadata_replace_honours_pre_write_recording_gate(withheld: bool
         ),
         patch("tracer.services.simulation_recordings.withhold_trace_headers"),
         patch("tracer.views.trace._serve_trace_rows_without_attachments"),
+        patch("tracer.views.trace.mirror_traces_on_commit") as mirror,
     ):
         response = view.update(request, pk=TRACE_ID)
 
@@ -93,10 +94,13 @@ def test_update_metadata_replace_honours_pre_write_recording_gate(withheld: bool
         assert instance.saved_update_fields == [
             ["input", "output", "metadata", "error"]
         ]
+        # The ClickHouse copy is written again without the recording.
+        mirror.assert_called_once_with([TRACE_ID])
     else:
         assert RECORDING_URL in str(response.data["input"])
         assert RECORDING_URL in str(response.data["output"])
         assert instance.saved_update_fields == []
+        mirror.assert_not_called()
 
 
 @pytest.mark.parametrize("withheld", [True, False])
