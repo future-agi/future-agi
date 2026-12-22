@@ -1755,6 +1755,38 @@ _AESTHETIC_FORBIDDEN_KEYS: frozenset[str] = (
     _DOCUMENT_GRADE_FORBIDDEN_KEYS | _PROOF_TRACE_FORBIDDEN_KEYS
 )
 
+_CORPUS_REVEAL_SPLITS: frozenset[str] = frozenset({"train", "validation"})
+
+_CORPUS_MEDIA_KINDS: frozenset[str] = frozenset({"image", "audio"})
+
+_CORPUS_REFERENCE_FORBIDDEN_KEYS: frozenset[str] = (
+    _COMMON_SECRET_FORBIDDEN_KEYS
+    | frozenset(
+        {
+            "reference",
+            "reference_text",
+            "reference_json",
+            "reference_transcript",
+            "reference_fields",
+            "written_form",
+            "spoken_form",
+            "ground_truth",
+            "ground_truth_text",
+            "ground_truth_fields",
+            "gt",
+            "gt_text",
+            "expected",
+            "expected_text",
+            "expected_value",
+            "expected_fields",
+            "target",
+            "target_text",
+            "gold_transcript",
+            "answer_key",
+        }
+    )
+)
+
 _DESIGNWORLD_EDITORS: frozenset[str] = frozenset(
     {"figma", "canva", "photoshop", "powerpoint", "slides", "inkscape"}
 )
@@ -1764,6 +1796,7 @@ VISUAL_EVIDENCE_WITHHOLD_KEYS: tuple[str, ...] = (
     "geo_replay",
     "proof_trace",
     "aesthetic_verdict",
+    "corpus_episode",
 )
 
 _CAMEL_BOUNDARY_1_RE = re.compile(r"(.)([A-Z][a-z]+)")
@@ -2184,6 +2217,177 @@ def _sanitize_aesthetic_verdict(raw: Any) -> dict[str, Any] | None:
     return out
 
 
+def sanitize_corpus_episode_evidence(
+    episode_payload: Any,
+) -> dict[str, Any] | None:
+    """Sanitize a synthetic corpus episode payload for browser replay.
+
+    Fail-closed security invariant:
+    - ``reference`` (and any ``written_form`` / ``ground_truth`` / ``expected`` keys,
+      including inside ``field_matches``) is STRIPPED completely on the server whenever
+      ``split`` is ``"test"``, ``"blind"``, unknown, or missing, and ``reference_redacted``
+      is set to ``True``.
+    - Only when ``split`` is explicitly ``"train"`` or ``"validation"`` may ``reference``
+      be returned for debugging and inline diffs.
+    """
+    if not isinstance(episode_payload, Mapping):
+        return None
+
+    raw_split = episode_payload.get("split")
+    split = (
+        raw_split.strip().lower()
+        if isinstance(raw_split, str) and raw_split.strip()
+        else None
+    )
+    allow_reference = split in _CORPUS_REVEAL_SPLITS
+
+    raw_media = episode_payload.get("media")
+    media_map = raw_media if isinstance(raw_media, Mapping) else {}
+
+    raw_kind = episode_payload.get("media_kind") or media_map.get("kind")
+    media_kind = (
+        raw_kind.strip().lower()
+        if isinstance(raw_kind, str) and raw_kind.strip()
+        else None
+    )
+    if media_kind not in _CORPUS_MEDIA_KINDS:
+        if episode_payload.get("audio_url") or media_map.get("audio_url"):
+            media_kind = "audio"
+        elif episode_payload.get("image_url") or media_map.get("image_url"):
+            media_kind = "image"
+        else:
+            media_kind = None
+
+    raw_url = (
+        episode_payload.get("media_url")
+        or media_map.get("url")
+        or episode_payload.get("image_url")
+        or episode_payload.get("audio_url")
+        or ""
+    )
+    raw_object_key = (
+        episode_payload.get("media_object_key")
+        or media_map.get("object_key")
+        or episode_payload.get("object_key")
+    )
+    media_url = _resolve_media_url(
+        str(raw_url or ""),
+        raw_object_key if isinstance(raw_object_key, str) else None,
+    )
+
+    raw_prediction = episode_payload.get("prediction")
+    prediction: Any = None
+    if isinstance(raw_prediction, (str, int, float, bool)):
+        prediction = raw_prediction
+    elif isinstance(raw_prediction, (Mapping, list, tuple)):
+        prediction = _strip_forbidden_keys(
+            raw_prediction, _CORPUS_REFERENCE_FORBIDDEN_KEYS
+        )
+
+    raw_field_matches = episode_payload.get("field_matches")
+    field_matches: list[dict[str, Any]] = []
+    if isinstance(raw_field_matches, list):
+        for item in raw_field_matches[:200]:
+            if not isinstance(item, Mapping):
+                continue
+            source_item = (
+                item
+                if allow_reference
+                else _strip_forbidden_keys(item, _CORPUS_REFERENCE_FORBIDDEN_KEYS)
+            )
+            if not isinstance(source_item, Mapping):
+                continue
+            field_name = (
+                source_item.get("field")
+                or source_item.get("key")
+                or source_item.get("name")
+            )
+            row: dict[str, Any] = {
+                "field": str(field_name) if field_name is not None else "",
+            }
+            if "predicted" in source_item or "prediction" in source_item:
+                row["predicted"] = source_item.get(
+                    "predicted", source_item.get("prediction")
+                )
+            if allow_reference:
+                if "expected" in source_item:
+                    row["expected"] = source_item["expected"]
+                elif "reference" in source_item:
+                    row["expected"] = source_item["reference"]
+            raw_matched = source_item.get("matched")
+            if not isinstance(raw_matched, bool) and isinstance(
+                source_item.get("exact"), bool
+            ):
+                raw_matched = source_item["exact"]
+            if isinstance(raw_matched, bool):
+                row["matched"] = raw_matched
+            row_score = _finite_float_or_none(source_item.get("score"))
+            if row_score is not None:
+                row["score"] = row_score
+            field_matches.append(row)
+
+    verifier_id = _non_empty_text(episode_payload.get("verifier_id"))
+    score = _finite_float_or_none(episode_payload.get("score"))
+    passed = (
+        episode_payload["passed"]
+        if isinstance(episode_payload.get("passed"), bool)
+        else None
+    )
+    error_rate = _finite_float_or_none(episode_payload.get("error_rate"))
+    error_unit = _non_empty_text(episode_payload.get("error_unit"))
+    tts_backend = _non_empty_text(episode_payload.get("tts_backend"))
+    license_spdx = _non_empty_text(episode_payload.get("license_spdx"))
+    evaluation_only = (
+        episode_payload["evaluation_only"]
+        if isinstance(episode_payload.get("evaluation_only"), bool)
+        else None
+    )
+    caption = _non_empty_text(
+        episode_payload.get("media_caption") or episode_payload.get("caption")
+    )
+
+    has_signal = any(
+        value is not None
+        for value in (
+            media_kind,
+            media_url or None,
+            prediction,
+            split,
+            verifier_id,
+            score,
+            passed,
+            error_rate,
+            tts_backend,
+            license_spdx,
+            evaluation_only,
+        )
+    ) or bool(field_matches)
+    if not has_signal:
+        return None
+
+    out: dict[str, Any] = {
+        "media_kind": media_kind,
+        "media_url": media_url or None,
+        "prediction": prediction,
+        "split": split,
+        "reference_redacted": not allow_reference,
+        "verifier_id": verifier_id,
+        "score": score,
+        "passed": passed,
+        "error_rate": error_rate,
+        "error_unit": error_unit,
+        "field_matches": field_matches,
+        "tts_backend": tts_backend,
+        "license_spdx": license_spdx,
+        "evaluation_only": evaluation_only,
+    }
+    if caption is not None:
+        out["caption"] = caption
+    if allow_reference and episode_payload.get("reference") is not None:
+        out["reference"] = episode_payload["reference"]
+    return out
+
+
 def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
     """Project ALK visual artifacts (video, timeline, screenshots, CUA guards) onto call detail.
 
@@ -2247,6 +2451,10 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
     geo_replay = _sanitize_geo_replay(_pick_panel("geo_replay"))
     proof_trace = _sanitize_proof_trace(_pick_panel("proof_trace"))
     aesthetic_verdict = _sanitize_aesthetic_verdict(_pick_panel("aesthetic_verdict"))
+    raw_corpus_episode = _pick_panel("corpus_episode")
+    if raw_corpus_episode is None:
+        raw_corpus_episode = _pick_panel("corpus_evidence")
+    corpus_episode = sanitize_corpus_episode_evidence(raw_corpus_episode)
     surface = visual_map.get("surface")
 
     screenshots: list[dict[str, Any]] = []
@@ -2303,6 +2511,7 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
             geo_replay,
             proof_trace,
             aesthetic_verdict,
+            corpus_episode,
         ]
     ):
         return None
@@ -2468,6 +2677,7 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
         "geo_replay": geo_replay,
         "proof_trace": proof_trace,
         "aesthetic_verdict": aesthetic_verdict,
+        "corpus_episode": corpus_episode,
     }
     if remote_browser is not None:
         evidence["remote_browser"] = remote_browser

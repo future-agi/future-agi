@@ -442,8 +442,8 @@ def capture_documents(
     captured = []
     unreadable: list[tuple[str, str, int, str]] = []
     for document in staged:
-        # Audio is not parsed here: it is handed to the sandbox as uploaded.
-        if document.content_type.startswith("audio/"):
+        # Audio and images are not parsed here: they are handed to the sandbox as uploaded.
+        if document.content_type.startswith(("audio/", "image/")):
             continue
         source_id = f"src_{document.id.hex}"
         file_name = str(getattr(document, "name", "") or "").strip()

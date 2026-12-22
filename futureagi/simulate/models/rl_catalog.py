@@ -18,6 +18,7 @@ HOSTABLE_CORPUS_LICENSES: frozenset[str] = frozenset(
         "CC0-1.0",
         "CC-BY-4.0",
         "CC-BY-SA-4.0",
+        "LicenseRef-FutureAGI-Synthetic",
     }
 )
 HOSTABLE_CATALOG_LICENSES: frozenset[str] = HOSTABLE_CORPUS_LICENSES

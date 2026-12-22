@@ -49,6 +49,18 @@ AGENT_TYPE_BROWSER = "browser"
 # An agent whose contract says it needs a desktop / computer-use environment.
 AGENT_TYPE_COMPUTER = "computer"
 
+# Synthetic modality environment/corpus generators (ALK Synthetic Modality Engine).
+SYNTHETIC_MODALITY_OCR_DOCUMENT = "ocr_document"
+SYNTHETIC_MODALITY_SPEECH_ASR = "speech_asr"
+SYNTHETIC_MODALITY_MULTIMODAL_VQA = "multimodal_vqa"
+SYNTHETIC_MODALITY_PROCEDURAL_SIM = "procedural_sim"
+SYNTHETIC_MODALITIES: tuple[str, ...] = (
+    SYNTHETIC_MODALITY_OCR_DOCUMENT,
+    SYNTHETIC_MODALITY_SPEECH_ASR,
+    SYNTHETIC_MODALITY_MULTIMODAL_VQA,
+    SYNTHETIC_MODALITY_PROCEDURAL_SIM,
+)
+
 RUN_KIND_ENVIRONMENT = "environment"
 RUN_KIND_SIMULATE = "simulate"
 
