@@ -30,6 +30,12 @@ import {
   isNotRefusedQuery,
   isRefusedRead,
 } from "../../utils/workflowExecution";
+import useRunOutputSpec from "../../nodeKit/useRunOutputSpec";
+import {
+  portRendererName,
+  resolvePortRenderer,
+  resolveSummaryRenderer,
+} from "../../nodeKit/renderers";
 import NodeErrorAlert from "./NodeErrorAlert";
 
 const tryParseJson = (str) => {
@@ -160,15 +166,40 @@ PayloadContent.propTypes = {
   value: PropTypes.any,
 };
 
+// An output port through the template's run_output renderer (json default).
+const RunOutputValue = ({ value, port, runOutput }) => {
+  const Renderer = resolvePortRenderer(
+    portRendererName(runOutput, port?.port_display_name),
+  );
+  return <Renderer value={value} port={port} Default={PayloadContent} />;
+};
+
+RunOutputValue.propTypes = {
+  value: PropTypes.any,
+  port: PropTypes.object,
+  runOutput: PropTypes.object.isRequired,
+};
+
 // Used in paired mode (equal input/output counts) — renders a single payload string
-const TextCellRendererWrapper = ({ value }) => <PayloadContent value={value} />;
+const TextCellRendererWrapper = ({ value, data, runOutput }) =>
+  runOutput && data?.outputPort ? (
+    <RunOutputValue
+      value={value}
+      port={data.outputPort}
+      runOutput={runOutput}
+    />
+  ) : (
+    <PayloadContent value={value} />
+  );
 
 TextCellRendererWrapper.propTypes = {
   value: PropTypes.string,
+  data: PropTypes.object,
+  runOutput: PropTypes.object,
 };
 
 // Used in stacked mode (unequal counts) — renders array of ports vertically
-const PortListCellRenderer = ({ value }) => {
+const PortListCellRenderer = ({ value, runOutput }) => {
   const ports = value || [];
 
   if (ports.length === 0) {
@@ -201,7 +232,15 @@ const PortListCellRenderer = ({ value }) => {
         <Box key={port.portId || i}>
           {i > 0 && <Divider />}
           <Box sx={{ p: "4px 8px" }}>
-            <PayloadContent value={port.payload ?? ""} />
+            {runOutput ? (
+              <RunOutputValue
+                value={port.payload ?? ""}
+                port={port}
+                runOutput={runOutput}
+              />
+            ) : (
+              <PayloadContent value={port.payload ?? ""} />
+            )}
           </Box>
         </Box>
       ))}
@@ -211,6 +250,7 @@ const PortListCellRenderer = ({ value }) => {
 
 PortListCellRenderer.propTypes = {
   value: PropTypes.array,
+  runOutput: PropTypes.object,
 };
 
 const SkeletonCellRenderer = () => (
@@ -382,6 +422,14 @@ export default function NodeOutputDetail({
   const shouldShowErrorRow = hasErrorMessage && !hasOutputs;
   const isPairedMode = inputs.length > 0 && inputs.length === outputs.length;
 
+  // Template-driven nodes may name a renderer per output port.
+  const runOutput = useRunOutputSpec(nodeDetail?.node_template_name);
+  const SummaryRenderer = resolveSummaryRenderer(runOutput);
+  const outputCellParams = useMemo(
+    () => (runOutput ? { runOutput } : undefined),
+    [runOutput],
+  );
+
   const seconds = nodeDetail?.duration_seconds;
   let formattedDuration = null;
   if (
@@ -438,6 +486,7 @@ export default function NodeOutputDetail({
         id: `${nodeExecutionIdentifier}-${i}`,
         input: inp?.payload ?? "",
         output: outputs[i]?.payload ?? "",
+        ...(runOutput && { outputPort: outputs[i] }),
       }));
     }
 
@@ -458,6 +507,7 @@ export default function NodeOutputDetail({
     isNodeRunning,
     inputs,
     outputs,
+    runOutput,
   ]);
 
   // Column definitions
@@ -527,6 +577,7 @@ export default function NodeOutputDetail({
               minWidth: 400,
               flex: 2,
               cellRenderer: TextCellRendererWrapper,
+              ...(outputCellParams && { cellRendererParams: outputCellParams }),
             }
           : {
               field: "outputs",
@@ -534,6 +585,7 @@ export default function NodeOutputDetail({
               minWidth: 400,
               flex: 2,
               cellRenderer: PortListCellRenderer,
+              ...(outputCellParams && { cellRendererParams: outputCellParams }),
             },
       );
     }
@@ -545,6 +597,7 @@ export default function NodeOutputDetail({
     isPairedMode,
     isNodeRunning,
     inputs.length,
+    outputCellParams,
   ]);
 
   const PORT_ROW_HEIGHT = 120;
@@ -715,6 +768,16 @@ export default function NodeOutputDetail({
           }
         />
       </Box>
+
+      {SummaryRenderer && !isNodeRunning && (
+        <Box sx={{ px: 1.5, py: 1 }} data-testid="run-output-summary">
+          <SummaryRenderer
+            outputs={outputs}
+            inputs={inputs}
+            detail={nodeDetail}
+          />
+        </Box>
+      )}
 
       {hasErrorMessage && hasOutputs && (
         <NodeErrorAlert errorMessage={errorMessage} isSkipped={isNodeSkipped} />

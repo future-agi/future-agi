@@ -1129,6 +1129,11 @@ class AgentEvaluator:
         self._is_protect = ModelConfigs.is_protect(model)
         # Effective Turing alias after any runtime override (alias only).
         self._effective_model = model
+        # The model the agent's client runs on once _run_agent picks it: the
+        # managed model, a Turing alias, a multimodal upgrade or, without
+        # managed AI, the configured model. Callers store it in their records;
+        # the result keeps naming the configured model.
+        self.ran_on_model: str | None = None
         # Generic media-type flags (audio/image/pdf/video) from input detection.
         self._media_types: list[str] = []
         self._output_type = output_type
@@ -1334,6 +1339,8 @@ class AgentEvaluator:
     def _run(self, inputs: dict, *, protect_runtime: bool = False):
         """Apply per-run overrides without mixing caller context into inputs."""
         from agentic_eval.core_evals.fi_evals.base_evaluator import BatchRunResult
+
+        self.ran_on_model = None
 
         kwargs = dict(inputs)
         # Split kwargs: override values vs. template variables.
@@ -3032,6 +3039,8 @@ class AgentEvaluator:
                 "response_format",
                 None,
             )
+
+        self.ran_on_model = agent.llm_client.model
 
         # Tell the wrapper client what the per-turn iteration budget is.
         # The client uses this to inject soft hints at 70% / 90% so the

@@ -333,6 +333,17 @@ func NewKeyStore(cfg config.AuthConfig, controlPlane ...bool) *KeyStore {
 		legacyID := fmt.Sprintf("key_%d", ks.counter)
 		id := fmt.Sprintf("cfg_%d", ks.counter)
 
+		var expiresAt *time.Time
+		if keyCfg.ExpiresAt != "" {
+			t, err := time.Parse(time.RFC3339, keyCfg.ExpiresAt)
+			if err != nil {
+				ks.configRefused["invalid_expires_at"]++
+				slog.Error("config key refused", "id", id, "name", keyCfg.Name, "reason", "invalid_expires_at")
+				continue
+			}
+			expiresAt = &t
+		}
+
 		keyType := keyCfg.KeyType
 		if keyType == "" {
 			keyType = "byok"
@@ -387,10 +398,8 @@ func NewKeyStore(cfg config.AuthConfig, controlPlane ...bool) *KeyStore {
 			key.creditBalance.Store(USDToMicros(keyCfg.CreditBalance))
 		}
 
-		if keyCfg.ExpiresAt != "" {
-			if t, err := time.Parse(time.RFC3339, keyCfg.ExpiresAt); err == nil {
-				key.ExpiresAt = &t
-			}
+		if expiresAt != nil {
+			key.ExpiresAt = expiresAt
 		}
 
 		ks.byHash[hash] = key

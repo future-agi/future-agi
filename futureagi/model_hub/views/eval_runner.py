@@ -26,7 +26,10 @@ from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_evals.grounded.similarity import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
-from agentic_eval.core_evals.fi_utils.token_count_helper import known_total_cost
+from agentic_eval.core_evals.fi_utils.token_count_helper import (
+    cost_is_unknown,
+    known_total_cost,
+)
 from analytics.utils import (
     MixpanelEvents,
     MixpanelSources,
@@ -1761,7 +1764,6 @@ class EvaluationRunner:
             if BillingConfig is not None:
                 billing_config = BillingConfig.get()
             eval_cost = getattr(eval_instance, "cost", None) or {}
-            raw_llm_cost = eval_cost.get("total_cost")
             llm_cost = known_total_cost(
                 eval_cost,
                 model=getattr(self.user_eval_metric, "model", None),
@@ -1777,7 +1779,6 @@ class EvaluationRunner:
 
             # Also compute fallback cost for comparison logging
             _fallback_cost = 0
-            _fallback_pricing_source = ""
             try:
                 from agentic_eval.core_evals.fi_utils.token_count_helper import (
                     calculate_total_cost,
@@ -1791,13 +1792,8 @@ class EvaluationRunner:
                 )
                 _fallback = calculate_total_cost(_model, _token_usage)
                 _fallback_cost = _fallback.get("total_cost") or 0
-                _fallback_pricing_source = _fallback.get("pricing_source", "")
             except Exception:
                 pass
-
-            _pricing_source = (
-                eval_cost.get("pricing_source") or _fallback_pricing_source or ""
-            )
 
             logger.info(
                 "eval_cost_breakdown",
@@ -1888,7 +1884,7 @@ class EvaluationRunner:
                     # The amount charged is recorded either way (the per-run fee
                     # alone on an unpriced model); an unknown price is flagged.
                     event_props["raw_cost_usd"] = str(actual_cost)
-                    if raw_llm_cost is None and _pricing_source == "unknown":
+                    if cost_is_unknown(eval_cost):
                         event_props["pricing_source"] = "unknown"
                     emit(
                         UsageEvent(
