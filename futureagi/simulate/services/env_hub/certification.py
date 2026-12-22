@@ -498,17 +498,50 @@ def start_certification_job(
     return job
 
 
+def _next_queued_version_id(publisher_id: Any) -> uuid.UUID | None:
+    if isinstance(publisher_id, uuid.UUID):
+        resolved_publisher_id = publisher_id
+    elif isinstance(publisher_id, str) and publisher_id.strip():
+        try:
+            resolved_publisher_id = uuid.UUID(publisher_id.strip())
+        except ValueError:
+            return None
+    else:
+        return None
+    return (
+        EnvHubVersion.no_workspace_objects.filter(
+            entry__publisher_id=resolved_publisher_id,
+            certification_status=EnvHubCertification.PENDING.value,
+            deleted=False,
+            entry__deleted=False,
+        )
+        .exclude(object_key="")
+        .order_by("created_at", "id")
+        .values_list("id", flat=True)
+        .first()
+    )
+
+
 def dispatch_certification_on_commit(
-    version_id: Any,
+    version_id: Any = None,
     *,
+    publisher_id: Any = None,
     endpoint_base_url: str | None = None,
 ) -> None:
     """Schedule ``start_certification_job`` after the current DB transaction commits."""
     target_version_id = version_id
+    target_publisher_id = publisher_id
     callback_base_url = endpoint_base_url
+    if target_version_id is None and target_publisher_id is None:
+        return
 
     def _dispatch() -> None:
         if not private_publish_enabled():
+            return
+        resolved_version_id = target_version_id
+        if resolved_version_id is None and target_publisher_id is not None:
+            resolved_version_id = _next_queued_version_id(target_publisher_id)
+        if not resolved_version_id:
             return
         version = (
             EnvHubVersion.no_workspace_objects.select_related(
@@ -517,7 +550,7 @@ def dispatch_certification_on_commit(
                 "entry__owner_org",
                 "entry__owner_workspace",
             )
-            .filter(id=target_version_id, deleted=False, entry__deleted=False)
+            .filter(id=resolved_version_id, deleted=False, entry__deleted=False)
             .first()
         )
         if version is None:
@@ -530,14 +563,14 @@ def dispatch_certification_on_commit(
         except HostedHarnessError as exc:
             logger.warning(
                 "env_hub_certification_auto_dispatch_skipped",
-                version_id=str(target_version_id),
+                version_id=str(resolved_version_id),
                 code=exc.code,
                 status_code=exc.status_code,
             )
         except Exception:  # noqa: BLE001 - isolate post-commit dispatch from caller
             logger.exception(
                 "env_hub_certification_auto_dispatch_failed",
-                version_id=str(target_version_id),
+                version_id=str(resolved_version_id),
             )
 
     try:
@@ -2053,13 +2086,22 @@ def complete_env_hub_job(
             ]
         )
         schedule_job_sandbox_key_retirement(locked_job.id)
+        publisher_id = (
+            locked_version.entry.publisher_id
+            if locked_version is not None
+            else meta.get("publisher_id")
+        )
+        raw_callback_url = meta.get("callback_base_url")
+        callback_url = raw_callback_url if isinstance(raw_callback_url, str) else None
         if retry_dispatch_version_id is not None:
-            callback_url = meta.get("callback_base_url")
             dispatch_certification_on_commit(
                 retry_dispatch_version_id,
-                endpoint_base_url=callback_url
-                if isinstance(callback_url, str)
-                else None,
+                endpoint_base_url=callback_url,
+            )
+        elif publisher_id is not None:
+            dispatch_certification_on_commit(
+                publisher_id=publisher_id,
+                endpoint_base_url=callback_url,
             )
         return locked_job
 
@@ -2073,15 +2115,30 @@ def reconcile_env_hub_job_failure(job: HostedHarnessJob) -> None:
     meta = env_hub_job_of(job)
     if meta is None:
         return
+    raw_callback_url = meta.get("callback_base_url")
+    resolved_callback_url = (
+        raw_callback_url if isinstance(raw_callback_url, str) else None
+    )
     version_id = meta.get("version_id")
-    if not version_id:
-        return
     locked_version = (
         EnvHubVersion.no_workspace_objects.select_for_update(of=("self",))
+        .select_related("entry")
         .filter(id=version_id, deleted=False)
         .first()
+        if version_id
+        else None
+    )
+    publisher_id = (
+        locked_version.entry.publisher_id
+        if locked_version is not None
+        else meta.get("publisher_id")
     )
     if not _version_is_updatable_by_job(locked_version, job.id):
+        if publisher_id is not None:
+            dispatch_certification_on_commit(
+                publisher_id=publisher_id,
+                endpoint_base_url=resolved_callback_url,
+            )
         return
     assert locked_version is not None
 
@@ -2100,12 +2157,14 @@ def reconcile_env_hub_job_failure(job: HostedHarnessJob) -> None:
             ),
         )
         if retryable:
-            callback_url = meta.get("callback_base_url")
             dispatch_certification_on_commit(
                 locked_version.id,
-                endpoint_base_url=callback_url
-                if isinstance(callback_url, str)
-                else None,
+                endpoint_base_url=resolved_callback_url,
+            )
+        elif publisher_id is not None:
+            dispatch_certification_on_commit(
+                publisher_id=publisher_id,
+                endpoint_base_url=resolved_callback_url,
             )
         return
 
@@ -2141,6 +2200,11 @@ def reconcile_env_hub_job_failure(job: HostedHarnessJob) -> None:
     locked_version.save(
         update_fields=["certification_status", "certification_report", "updated_at"]
     )
+    if publisher_id is not None:
+        dispatch_certification_on_commit(
+            publisher_id=publisher_id,
+            endpoint_base_url=resolved_callback_url,
+        )
 
 
 def finish_env_hub_job(
