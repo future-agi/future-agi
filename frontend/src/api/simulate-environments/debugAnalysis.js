@@ -51,6 +51,8 @@ export function mapDebugAnalysis(raw) {
   return {
     status,
     isWorking: DEBUG_ANALYSIS_WORKING_STATES.includes(status),
+    hasCompletedReport:
+      status === "completed" || report?.execution_status === "completed",
     groupingPending: groupingIsLive(report),
     recordedAt: report?.recorded_at ?? null,
     errorMessage: raw?.error_message ?? null,
@@ -199,6 +201,7 @@ export function useDebugAnalysis(executionId, { poll = true } = {}) {
     refetch: query.refetch,
     request: () => requestMutation.mutate({ force: false }),
     rerun: () => requestMutation.mutate({ force: true }),
+    resetRequest: requestMutation.reset,
     isRequesting: requestMutation.isPending,
     requestError: requestMutation.error,
   };

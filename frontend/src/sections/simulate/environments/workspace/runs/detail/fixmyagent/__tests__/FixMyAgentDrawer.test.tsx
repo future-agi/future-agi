@@ -346,8 +346,16 @@ describe("FixMyAgentDrawer re-run after eval changes", () => {
     axios.post.mockResolvedValueOnce({
       data: {
         status: "pending",
-        report: null,
-        summary: null,
+        report: {
+          execution_status: "completed",
+          recorded_at: "2026-12-20T10:00:00Z",
+          grouping_status: "completed",
+        },
+        summary: {
+          measured_call_count: 15,
+          broken_goal_count: 1,
+          broken_call_count: 2,
+        },
         goals: [],
         one_offs: [],
       },
@@ -374,6 +382,84 @@ describe("FixMyAgentDrawer re-run after eval changes", () => {
     expect(
       screen.getByRole("button", { name: "Re-run analysis" }),
     ).toBeDisabled();
+    // Existing diagnosis stays on screen with a re-running indicator.
+    expect(await screen.findByText("Re-running diagnosis…")).toBeVisible();
+    expect(screen.getByText(/No findings for broken goals yet/)).toBeVisible();
+  });
+
+  it("shows refused 402 re-run error next to the button while keeping completed diagnosis visible", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        status: "completed",
+        report: {
+          execution_status: "completed",
+          recorded_at: "2026-12-20T10:00:00Z",
+          grouping_status: "completed",
+        },
+        summary: {
+          measured_call_count: 15,
+          broken_goal_count: 0,
+          broken_call_count: 0,
+        },
+        goals: [],
+        one_offs: [],
+      },
+    });
+    axios.post.mockRejectedValueOnce({
+      statusCode: 402,
+      message: "You have reached your Debug failures credit limit.",
+    });
+
+    const user = userEvent.setup();
+    renderDrawer();
+
+    expect(
+      await screen.findByText(/Your agent held every goal on 15 calls/),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Re-run analysis" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "You have reached your Debug failures credit limit.",
+    );
+    expect(
+      screen.getByText(/Your agent held every goal on 15 calls/),
+    ).toBeVisible();
+  });
+
+  it("shows fallback error next to the button when a re-run hits a network failure", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        status: "completed",
+        report: {
+          execution_status: "completed",
+          recorded_at: "2026-12-20T10:00:00Z",
+          grouping_status: "completed",
+        },
+        summary: {
+          measured_call_count: 15,
+          broken_goal_count: 0,
+          broken_call_count: 0,
+        },
+        goals: [],
+        one_offs: [],
+      },
+    });
+    axios.post.mockRejectedValueOnce(new Error("Network Error"));
+
+    const user = userEvent.setup();
+    renderDrawer();
+
+    expect(
+      await screen.findByText(/Your agent held every goal on 15 calls/),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Re-run analysis" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Couldn't re-run analysis. Try again.",
+    );
+    expect(
+      screen.getByText(/Your agent held every goal on 15 calls/),
+    ).toBeVisible();
   });
 
   it("disables re-run button while analysis is already running", async () => {

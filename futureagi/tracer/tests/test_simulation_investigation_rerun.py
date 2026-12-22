@@ -1,14 +1,18 @@
 """Tests for forced re-runs of Debug failures analysis after eval changes."""
 
+from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
 from django.utils import timezone
 from rest_framework import status
 
-from simulate.models import Scenarios
+from model_hub.models.evals_metric import EvalTemplate
+from simulate.models import Scenarios, SimulateEvalConfig
+from simulate.models.eval_result_store import SimulateEvalResult
 from simulate.models.run_test import RunTest
 from simulate.models.test_execution import CallExecution, TestExecution
+from simulate.views.run_results_v3 import _evals_updated_at
 from tracer.models.trace_investigation import (
     InvestigationWorkload,
     TraceInvestigationAttempt,
@@ -18,7 +22,10 @@ from tracer.models.trace_investigation import (
     TraceInvestigationReport,
     TraceInvestigationSource,
 )
-from tracer.services.simulation_investigation import ensure_simulation_investigation
+from tracer.services.simulation_investigation import (
+    debug_analysis_state,
+    ensure_simulation_investigation,
+)
 
 pytestmark = [
     pytest.mark.django_db,
@@ -48,7 +55,7 @@ def _completed_execution(organization, workspace, name: str):
     return execution, call
 
 
-def test_force_rerun_retires_reports_rearms_jobs_and_meters_usage(
+def test_force_rerun_preserves_completed_report_while_rearming_and_meters_usage(
     organization, workspace
 ):
     execution, _ = _completed_execution(organization, workspace, "rerun-completed")
@@ -56,6 +63,7 @@ def test_force_rerun_retires_reports_rearms_jobs_and_meters_usage(
     jobs = ensure_simulation_investigation(execution)
     assert len(jobs) == 1
     job = jobs[0]
+    initial_generation = job.generation
     now = timezone.now()
     attempt = TraceInvestigationAttempt.objects.create(
         job=job,
@@ -110,8 +118,54 @@ def test_force_rerun_retires_reports_rearms_jobs_and_meters_usage(
     job.refresh_from_db()
     report.refresh_from_db()
     assert job.state == TraceInvestigationJobState.WAITING
-    assert job.current_report_id is None
-    assert report.is_current is False
+    assert job.generation == initial_generation + 1
+    assert job.current_report_id == report.id
+    assert report.is_current is True
+
+    state = debug_analysis_state(execution)
+    assert state["status"] == "pending"
+    assert state["report"] is not None
+    assert state["report"]["id"] == str(report.id)
+    assert state["report"]["execution_status"] == "completed"
+
+
+def test_evals_updated_at_tracks_eval_and_verdict_changes_not_execution_saves(
+    organization, workspace
+):
+    execution, call = _completed_execution(organization, workspace, "evals-ts")
+    assert _evals_updated_at(execution) is None
+
+    # Saving the execution row itself must not move evals_updated_at.
+    execution.save(update_fields=["updated_at"])
+    assert _evals_updated_at(execution) is None
+
+    template = EvalTemplate.objects.create(
+        name="Refund check",
+        organization=organization,
+        workspace=workspace,
+    )
+    cfg = SimulateEvalConfig.objects.create(
+        run_test=execution.run_test,
+        eval_template=template,
+        name="Refund check",
+    )
+    first_ts = _evals_updated_at(execution)
+    assert first_ts is not None
+    assert first_ts >= cfg.updated_at
+
+    # A replaced verdict on a call advances evals_updated_at beyond config edit.
+    later = first_ts + timedelta(minutes=5)
+    SimulateEvalResult.objects.create(
+        organization=organization,
+        workspace=workspace,
+        origin=SimulateEvalResult.Origin.REPLACED_OWN_SCORE,
+        call_execution=call,
+        question_key=str(cfg.id),
+        state=SimulateEvalResult.State.ANSWERED,
+        replacement_id=cfg.id,
+        replaced_at=later,
+    )
+    assert _evals_updated_at(execution) == later
 
 
 def test_force_rerun_skips_when_analysis_is_already_in_flight(organization, workspace):

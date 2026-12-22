@@ -464,6 +464,7 @@ class RunExecutionSerializer(serializers.Serializer):
     status = serializers.CharField()
     started_at = serializers.DateTimeField(allow_null=True)
     completed_at = serializers.DateTimeField(allow_null=True)
+    evals_updated_at = serializers.DateTimeField(allow_null=True, required=False)
     ordinal = serializers.IntegerField(allow_null=True)
     agent_version = serializers.CharField(allow_null=True)
     environment_version = RunVersionLabelSerializer(allow_null=True, required=False)
@@ -1253,6 +1254,34 @@ def _execution_capacity_queue(job: Any) -> dict[str, Any] | None:
     return get_capacity_queue_summary(job)
 
 
+def _evals_updated_at(execution: TestExecution) -> datetime | None:
+    """Latest timestamp when an eval attached to this run or a verdict changed."""
+    from simulate.models.eval_result_store import SimulateEvalResult
+
+    config_agg = SimulateEvalConfig.all_objects.filter(
+        run_test_id=execution.run_test_id
+    ).aggregate(
+        last_config=Max("updated_at"),
+        last_deleted=Max("deleted_at"),
+        last_template=Max("eval_template__updated_at"),
+    )
+    replaced_agg = SimulateEvalResult.objects.filter(
+        call_execution__test_execution_id=execution.id,
+        origin=SimulateEvalResult.Origin.REPLACED_OWN_SCORE,
+    ).aggregate(last_replaced=Max("replaced_at"))
+    candidates = [
+        ts
+        for ts in (
+            config_agg.get("last_config"),
+            config_agg.get("last_deleted"),
+            config_agg.get("last_template"),
+            replaced_agg.get("last_replaced"),
+        )
+        if ts is not None
+    ]
+    return max(candidates) if candidates else None
+
+
 def _execution_payload(
     execution: TestExecution,
     summary: dict[str, Any],
@@ -1263,6 +1292,7 @@ def _execution_payload(
     connected_calls: int | None = None,
     coding_agent: bool = False,
     regrade_available: dict[str, Any] | None = None,
+    evals_updated_at: datetime | None = None,
     cost: dict[str, Any] | None = _UNSET,
     capacity_queue: dict[str, Any] | None = _UNSET,
 ) -> dict[str, Any]:
@@ -1309,6 +1339,7 @@ def _execution_payload(
         "status": execution.status,
         "started_at": execution.started_at,
         "completed_at": execution.completed_at,
+        "evals_updated_at": evals_updated_at,
         "ordinal": ordinal,
         "agent_version": getattr(version, "version_name", None),
         "environment_version": pinned.get("environment_version"),
@@ -1563,6 +1594,7 @@ class RunCallsV3View(APIView):
                     connected_calls=connected_calls,
                     coding_agent=is_coding_agent,
                     regrade_available=regrade_available,
+                    evals_updated_at=_evals_updated_at(execution),
                 ),
                 **run_scenario_totals(calls_page["execution_rows"], ended=ended),
             },
