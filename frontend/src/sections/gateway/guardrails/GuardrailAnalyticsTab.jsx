@@ -28,9 +28,9 @@ import {
 
 const RANGES = [
   // Labelled as the Analytics page's ranges (analytics/analyticsRange.js).
-  { value: "24h", label: "24H", title: "Last 24 hours", hours: 24 },
-  { value: "7d", label: "7D", title: "Last 7 days", hours: 24 * 7 },
-  { value: "30d", label: "30D", title: "Last 30 days", hours: 24 * 30 },
+  { value: "24h", label: "24h", title: "Last 24 hours", hours: 24 },
+  { value: "7d", label: "7d", title: "Last 7 days", hours: 24 * 7 },
+  { value: "30d", label: "30d", title: "Last 30 days", hours: 24 * 30 },
 ];
 
 // How each total is counted, shown on its label.

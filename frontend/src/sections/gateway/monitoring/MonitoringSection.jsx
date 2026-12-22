@@ -24,6 +24,7 @@ import {
   useGatewayConfig,
   useProviderHealth,
 } from "../providers/hooks/useGatewayConfig";
+import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import { GatewayGrid, GatewayPageFrame } from "../components/frame";
 import { formatMs } from "../logs/logStatus";
 import CostTotal from "../components/CostTotal";
@@ -88,7 +89,16 @@ const METRICS = [
 
 function ProviderName({ data }) {
   return (
-    <Box sx={{ minWidth: 0, lineHeight: 1.3, py: 0.5 }}>
+    <Box
+      sx={{
+        minWidth: 0,
+        height: "100%",
+        display: "flex",
+        flexDirection: "column",
+        justifyContent: "center",
+        lineHeight: 1.3,
+      }}
+    >
       <Typography typography="s1" noWrap>
         {data.display_name || data.name}
       </Typography>
@@ -240,6 +250,12 @@ export default function MonitoringSection() {
     health.refetch?.();
   };
   const providers = useMemo(() => providerRows(health.data), [health.data]);
+  // One line per row unless a provider shows its id under its display name.
+  const providerRowHeight = providers.some(
+    (row) => row.display_name && row.display_name !== row.name,
+  )
+    ? ROW_HEIGHT.twoLine
+    : ROW_HEIGHT.default;
   const retainedOverview = overview.data != null && !overview.isPlaceholderData;
 
   return (
@@ -398,8 +414,12 @@ export default function MonitoringSection() {
             columnDefs={PROVIDER_COLUMNS}
             stateKey="gateway-monitoring-providers"
             getRowId={(params) => String(params.data.id || params.data.name)}
-            height={Math.min(520, 52 + Math.max(providers.length, 3) * 48)}
-            rowHeight={48}
+            height={Math.min(
+              520,
+              TABLE_HEADER_HEIGHT.default +
+                Math.max(providers.length, 3) * providerRowHeight,
+            )}
+            rowHeight={providerRowHeight}
             emptyState={{
               icon: "providers",
               title: "No providers yet",

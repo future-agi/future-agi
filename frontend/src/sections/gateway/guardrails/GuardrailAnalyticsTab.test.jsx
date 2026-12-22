@@ -95,7 +95,7 @@ describe("Guardrails > Analytics", () => {
     const strip = await screen.findByRole("group", { name: "Last 7 days" });
     expect(await within(strip).findByText("592")).toBeInTheDocument();
     expect(await screen.findByTestId("row-pii-detection")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "24H" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "24h" })).toBeEnabled();
     expect(chart.props.series).toEqual([{ name: "Matches", data: [0, 43] }]);
   });
 
@@ -138,7 +138,7 @@ describe("Guardrails > Analytics", () => {
     const user = userEvent.setup();
     renderPage(<GuardrailAnalyticsTab gatewayId="gw-1" />);
     await screen.findByTestId("row-pii-detection");
-    await user.click(screen.getByRole("button", { name: "24H" }));
+    await user.click(screen.getByRole("button", { name: "24h" }));
     expect(
       await screen.findByRole("group", { name: "Last 24 hours" }),
     ).toBeInTheDocument();

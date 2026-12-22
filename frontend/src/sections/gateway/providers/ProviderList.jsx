@@ -11,6 +11,7 @@ import { enqueueSnackbar } from "notistack";
 
 import { useResponsive } from "src/hooks/use-responsive";
 import { typography } from "src/theme/typography";
+import { ROW_HEIGHT } from "src/theme/sizes";
 
 import {
   GatewayEmptyState,
@@ -444,8 +445,8 @@ export default function ProviderList({
           "Your organization's own calls to this provider in the last 5 minutes.",
         valueGetter: ({ data }) =>
           formatRecentFailures(data?.recentFailures, data?.recentCalls),
+        ...NUMERIC,
         minWidth: 108,
-        flex: 1,
       },
       {
         colId: "actions",
@@ -557,7 +558,7 @@ export default function ProviderList({
                 if (fromControl(event)) return;
                 setOpenId(event.data.id);
               }}
-              rowHeight={68}
+              rowHeight={ROW_HEIGHT.twoLine}
               rowStyle={{ cursor: "pointer" }}
               emptyState={{
                 variant: "no-results",

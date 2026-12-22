@@ -304,13 +304,13 @@ describe("Analytics page", () => {
     expect(
       callsTo("/agentcc/analytics/usage-timeseries/").at(-1).granularity,
     ).toBe("hour");
-    await user.click(screen.getByRole("button", { name: "30D" }));
+    await user.click(screen.getByRole("button", { name: "30d" }));
     await waitFor(() =>
       expect(
         callsTo("/agentcc/analytics/usage-timeseries/").at(-1).granularity,
       ).toBe("day"),
     );
-    await user.click(screen.getByRole("button", { name: "1H" }));
+    await user.click(screen.getByRole("button", { name: "1h" }));
     await waitFor(() =>
       expect(
         callsTo("/agentcc/analytics/usage-timeseries/").at(-1).granularity,
@@ -637,7 +637,7 @@ describe("Shared investigation window", () => {
       .mockResolvedValue();
     const first = renderAt("/dashboard/gateway/analytics");
     await screen.findByText("603");
-    await user.click(screen.getByRole("button", { name: "7D" }));
+    await user.click(screen.getByRole("button", { name: "7d" }));
     await user.click(screen.getByRole("button", { name: "Provider" }));
     await waitFor(() =>
       expect(callsTo(usagePath).at(-1).group_by).toBe("provider"),
