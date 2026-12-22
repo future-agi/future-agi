@@ -3,6 +3,7 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from unittest.mock import patch
 
 import pytest
 from rest_framework import status
@@ -557,10 +558,12 @@ def test_unknown_group_by_is_refused(user, call):
     "path", ["usage-timeseries", "cost-breakdown", "error-breakdown"]
 )
 def test_unknown_group_by_returns_400(auth_client, path):
-    response = auth_client.get(f"{ANALYTICS}{path}/?{WINDOW}&group_by=bogus")
+    with patch("agentcc.views.analytics.logger") as logger:
+        response = auth_client.get(f"{ANALYTICS}{path}/?{WINDOW}&group_by=bogus")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert "group_by must be one of" in str(response.json())
+    logger.exception.assert_not_called()
 
 
 @pytest.mark.django_db

@@ -11,6 +11,7 @@ from agentcc.request_log_scope import OrganizationRequestLogScopeMixin
 from agentcc.serializers.request_log import AgentccRequestLogSerializer
 from agentcc.serializers.request_queries import GatewayOverviewQuerySerializer
 from agentcc.services.analytics import (
+    InvalidGroupBy,
     get_cost_breakdown,
     get_error_breakdown,
     get_guardrail_overview,
@@ -108,6 +109,8 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
                 metric_buckets=self.get_metric_buckets(),
             )
             return self._gm.success_response(result)
+        except InvalidGroupBy as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception("analytics_usage_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -128,6 +131,8 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
                 metric_buckets=self.get_metric_buckets(),
             )
             return self._gm.success_response(result)
+        except InvalidGroupBy as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception("analytics_cost_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -172,6 +177,8 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
                 metric_buckets=self.get_metric_buckets(),
             )
             return self._gm.success_response(result)
+        except InvalidGroupBy as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception("analytics_error_error", error=str(e))
             return self._gm.bad_request(str(e))

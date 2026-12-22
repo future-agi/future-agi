@@ -285,6 +285,7 @@ test(
         );
         await expect(costRow.locator('[col-id="total_cost"]')).toHaveText(
           /^\$0\.050*$/,
+          { timeout: UI_READY },
         );
       });
 
@@ -310,7 +311,7 @@ test(
         ).toHaveText(uncategorisedAfter.toLocaleString("en-US"), {
           timeout: UI_READY,
         });
-        await expect(rowOf(model)).toHaveCount(0);
+        await expect(rowOf(model)).toHaveCount(0, { timeout: UI_READY });
       });
 
       await test.step("UI: the Models tab shows the model's requests", async () => {

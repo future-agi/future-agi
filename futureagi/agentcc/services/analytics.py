@@ -234,11 +234,15 @@ def _annotate_tag_group(queryset, group_by):
     )
 
 
+class InvalidGroupBy(ValueError):
+    pass
+
+
 def checked_group_by(group_by, allowed, default=None):
     if not group_by:
         return default
     if group_by not in allowed:
-        raise ValueError(f"group_by must be one of: {', '.join(sorted(allowed))}.")
+        raise InvalidGroupBy(f"group_by must be one of: {', '.join(sorted(allowed))}.")
     return group_by
 
 
