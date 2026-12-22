@@ -4791,7 +4791,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/AccountsEmptyRequest"
+                            "$ref": "#/definitions/StepUpPasskeyOptionsRequest"
                         }
                     }
                 ],
@@ -5044,7 +5044,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/AccountsEmptyRequest"
+                            "$ref": "#/definitions/StepUpSSOStartRequest"
                         }
                     }
                 ],
@@ -177456,6 +177456,14 @@
             ],
             "type": "object",
             "properties": {
+                "reason": {
+                    "title": "Reason",
+                    "description": "Why the person is re-proving themselves; written to the audit entry.",
+                    "type": "string",
+                    "enum": [
+                        "commands.run"
+                    ]
+                },
                 "credential": {
                     "title": "Credential",
                     "type": "object"
@@ -177504,16 +177512,50 @@
                 }
             }
         },
+        "StepUpPasskeyOptionsRequest": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "title": "Reason",
+                    "description": "Why the person is re-proving themselves; written to the audit entry.",
+                    "type": "string",
+                    "enum": [
+                        "commands.run"
+                    ]
+                }
+            }
+        },
         "StepUpPasswordRequest": {
             "required": [
                 "password"
             ],
             "type": "object",
             "properties": {
+                "reason": {
+                    "title": "Reason",
+                    "description": "Why the person is re-proving themselves; written to the audit entry.",
+                    "type": "string",
+                    "enum": [
+                        "commands.run"
+                    ]
+                },
                 "password": {
                     "title": "Password",
                     "type": "string",
                     "maxLength": 1024
+                }
+            }
+        },
+        "StepUpSSOStartRequest": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "title": "Reason",
+                    "description": "Why the person is re-proving themselves; written to the audit entry.",
+                    "type": "string",
+                    "enum": [
+                        "commands.run"
+                    ]
                 }
             }
         },

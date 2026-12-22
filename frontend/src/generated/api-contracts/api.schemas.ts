@@ -1467,11 +1467,23 @@ export interface SignupResponseApi {
   result: SignupResultApi;
 }
 
+/**
+ * Why the person is re-proving themselves; written to the audit entry.
+ */
+export type StepUpPasskeyVerifyRequestApiReason =
+  (typeof StepUpPasskeyVerifyRequestApiReason)[keyof typeof StepUpPasskeyVerifyRequestApiReason];
+
+export const StepUpPasskeyVerifyRequestApiReason = {
+  commandsrun: "commands.run",
+} as const;
+
 export type StepUpPasskeyVerifyRequestApiCredential = {
   [key: string]: unknown;
 };
 
 export interface StepUpPasskeyVerifyRequestApi {
+  /** Why the person is re-proving themselves; written to the audit entry. */
+  reason?: StepUpPasskeyVerifyRequestApiReason;
   credential: StepUpPasskeyVerifyRequestApiCredential;
   /**
    * @minLength 1
@@ -1499,9 +1511,51 @@ export interface StepUpErrorResponseApi {
   error_code: StepUpErrorResponseApiErrorCode;
 }
 
+/**
+ * Why the person is re-proving themselves; written to the audit entry.
+ */
+export type StepUpPasskeyOptionsRequestApiReason =
+  (typeof StepUpPasskeyOptionsRequestApiReason)[keyof typeof StepUpPasskeyOptionsRequestApiReason];
+
+export const StepUpPasskeyOptionsRequestApiReason = {
+  commandsrun: "commands.run",
+} as const;
+
+export interface StepUpPasskeyOptionsRequestApi {
+  /** Why the person is re-proving themselves; written to the audit entry. */
+  reason?: StepUpPasskeyOptionsRequestApiReason;
+}
+
+/**
+ * Why the person is re-proving themselves; written to the audit entry.
+ */
+export type StepUpPasswordRequestApiReason =
+  (typeof StepUpPasswordRequestApiReason)[keyof typeof StepUpPasswordRequestApiReason];
+
+export const StepUpPasswordRequestApiReason = {
+  commandsrun: "commands.run",
+} as const;
+
 export interface StepUpPasswordRequestApi {
+  /** Why the person is re-proving themselves; written to the audit entry. */
+  reason?: StepUpPasswordRequestApiReason;
   /** @maxLength 1024 */
   password: string;
+}
+
+/**
+ * Why the person is re-proving themselves; written to the audit entry.
+ */
+export type StepUpSSOStartRequestApiReason =
+  (typeof StepUpSSOStartRequestApiReason)[keyof typeof StepUpSSOStartRequestApiReason];
+
+export const StepUpSSOStartRequestApiReason = {
+  commandsrun: "commands.run",
+} as const;
+
+export interface StepUpSSOStartRequestApi {
+  /** Why the person is re-proving themselves; written to the audit entry. */
+  reason?: StepUpSSOStartRequestApiReason;
 }
 
 export interface StepUpSSOStartResponseApi {

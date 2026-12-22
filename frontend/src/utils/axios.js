@@ -1933,13 +1933,19 @@ export const endpoints = {
           run_id: runId,
         }),
     },
-    // Served runner routes only (src/api/develop/r4.js).
+    // Served r4 routes only (src/api/develop/r4.js).
     r4: {
       connectMachines: apiPath("/model-hub/r4/connect/machines/"),
       runActivity: (runId) =>
         apiPath("/model-hub/r4/runs/{run_id}/activity/", { run_id: runId }),
       runControl: (runId) =>
         apiPath("/model-hub/r4/runs/{run_id}/control/", { run_id: runId }),
+      runPaths: (runId) =>
+        apiPath("/model-hub/r4/runs/{run_id}/paths/", { run_id: runId }),
+      voiceSummary: (datasetId) =>
+        apiPath("/model-hub/r4/datasets/{dataset_id}/voice-summary/", {
+          dataset_id: datasetId,
+        }),
     },
     // Dataset collaboration, review corrections, invites and public review links
     // (api/develop/row-collab.js, api/develop/review.js, api/develop/review-links.js).

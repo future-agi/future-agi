@@ -1762,6 +1762,12 @@ export const AccountsSignupCreateResponse = zod.object({
 export const accountsStepUpPasskeyCreateBodySessionIdMax = 64;
 
 export const AccountsStepUpPasskeyCreateBody = zod.object({
+  reason: zod
+    .enum(["commands.run"])
+    .optional()
+    .describe(
+      "Why the person is re-proving themselves; written to the audit entry.",
+    ),
   credential: zod.looseObject({}),
   session_id: zod
     .string()
@@ -1773,7 +1779,14 @@ export const AccountsStepUpPasskeyCreateResponse = zod.object({
   stepped_up_until: zod.iso.datetime({ offset: true }),
 });
 
-export const AccountsStepUpPasskeyOptionsCreateBody = zod.object({});
+export const AccountsStepUpPasskeyOptionsCreateBody = zod.object({
+  reason: zod
+    .enum(["commands.run"])
+    .optional()
+    .describe(
+      "Why the person is re-proving themselves; written to the audit entry.",
+    ),
+});
 
 export const AccountsStepUpPasskeyOptionsCreateResponse = zod.object({
   challenge: zod.string().min(1),
@@ -1841,6 +1854,12 @@ export const AccountsStepUpPasskeyOptionsCreateResponse = zod.object({
 export const accountsStepUpPasskeyVerifyCreateBodySessionIdMax = 64;
 
 export const AccountsStepUpPasskeyVerifyCreateBody = zod.object({
+  reason: zod
+    .enum(["commands.run"])
+    .optional()
+    .describe(
+      "Why the person is re-proving themselves; written to the audit entry.",
+    ),
   credential: zod.looseObject({}),
   session_id: zod
     .string()
@@ -1855,6 +1874,12 @@ export const AccountsStepUpPasskeyVerifyCreateResponse = zod.object({
 export const accountsStepUpPasswordCreateBodyPasswordMax = 1024;
 
 export const AccountsStepUpPasswordCreateBody = zod.object({
+  reason: zod
+    .enum(["commands.run"])
+    .optional()
+    .describe(
+      "Why the person is re-proving themselves; written to the audit entry.",
+    ),
   password: zod.string().max(accountsStepUpPasswordCreateBodyPasswordMax),
 });
 
@@ -1887,7 +1912,14 @@ export const AccountsStepUpSsoCallbackListQueryParams = zod.object({
 /**
  * Start an SSO step-up for the person's own session. Nothing is stamped
  */
-export const AccountsStepUpSsoStartCreateBody = zod.object({});
+export const AccountsStepUpSsoStartCreateBody = zod.object({
+  reason: zod
+    .enum(["commands.run"])
+    .optional()
+    .describe(
+      "Why the person is re-proving themselves; written to the audit entry.",
+    ),
+});
 
 export const AccountsStepUpSsoStartCreateResponse = zod.object({
   url: zod.string().min(1),

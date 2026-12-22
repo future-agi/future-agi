@@ -2682,9 +2682,11 @@ import type {
   SplitTopicSplitSuggestResponseApi,
   StartEvalsProcessRequestApi,
   StepUpErrorResponseApi,
+  StepUpPasskeyOptionsRequestApi,
   StepUpPasskeyVerifyRequestApi,
   StepUpPasswordRequestApi,
   StepUpResponseApi,
+  StepUpSSOStartRequestApi,
   StepUpSSOStartResponseApi,
   StepUpStatusResponseApi,
   StopUserEvalRequestApi,
@@ -9168,7 +9170,7 @@ export const getAccountsStepUpPasskeyOptionsCreateUrl = () => {
 };
 
 export const accountsStepUpPasskeyOptionsCreate = async (
-  accountsEmptyRequestApi: AccountsEmptyRequestApi,
+  stepUpPasskeyOptionsRequestApi: StepUpPasskeyOptionsRequestApi,
   options?: RequestInit,
 ): Promise<accountsStepUpPasskeyOptionsCreateResponse> => {
   return apiMutator<accountsStepUpPasskeyOptionsCreateResponse>(
@@ -9177,7 +9179,7 @@ export const accountsStepUpPasskeyOptionsCreate = async (
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(accountsEmptyRequestApi),
+      body: JSON.stringify(stepUpPasskeyOptionsRequestApi),
     },
   );
 };
@@ -9465,7 +9467,7 @@ export const getAccountsStepUpSsoStartCreateUrl = () => {
  * Start an SSO step-up for the person's own session. Nothing is stamped
  */
 export const accountsStepUpSsoStartCreate = async (
-  accountsEmptyRequestApi: AccountsEmptyRequestApi,
+  stepUpSSOStartRequestApi: StepUpSSOStartRequestApi,
   options?: RequestInit,
 ): Promise<accountsStepUpSsoStartCreateResponse> => {
   return apiMutator<accountsStepUpSsoStartCreateResponse>(
@@ -9474,7 +9476,7 @@ export const accountsStepUpSsoStartCreate = async (
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(accountsEmptyRequestApi),
+      body: JSON.stringify(stepUpSSOStartRequestApi),
     },
   );
 };
