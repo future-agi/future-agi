@@ -499,11 +499,11 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 			withoutBackground := map[string]bool{}
 			res, err := h.executeProviderFailover(callCtx, callRC, fo, orgCfg, func(foCtx context.Context, providerID string, p providers.Provider, modelOverride string) error {
 				targetRP, ok := p.(providers.ResponsesProvider)
-				if !ok {
+				if background && (!ok || responsesBackgroundUnsupported(providerID, p)) {
+					withoutBackground[providerID] = true
 					return routing.SkipHop(nil, models.ReasonPolicy)
 				}
-				if background && responsesBackgroundUnsupported(providerID, p) {
-					withoutBackground[providerID] = true
+				if !ok {
 					return routing.SkipHop(nil, models.ReasonPolicy)
 				}
 				return dispatchSingle(foCtx, callRC, targetRP, providerID, modelOverride)
@@ -695,11 +695,11 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 			withoutBackground := map[string]bool{}
 			res, err := h.executeProviderFailover(callCtx, callRC, fo, orgCfg, func(foCtx context.Context, providerID string, p providers.Provider, modelOverride string) error {
 				targetRP, ok := p.(providers.ResponsesProvider)
-				if !ok {
+				if background && (!ok || responsesBackgroundUnsupported(providerID, p)) {
+					withoutBackground[providerID] = true
 					return routing.SkipHop(nil, models.ReasonPolicy)
 				}
-				if background && responsesBackgroundUnsupported(providerID, p) {
-					withoutBackground[providerID] = true
+				if !ok {
 					return routing.SkipHop(nil, models.ReasonPolicy)
 				}
 				return openSingle(foCtx, callRC, targetRP, providerID, modelOverride)

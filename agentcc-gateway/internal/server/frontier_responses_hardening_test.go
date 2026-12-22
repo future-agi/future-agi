@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -354,16 +355,18 @@ func TestServerShutdown_DrainsActiveRealtimeSessions(t *testing.T) {
 func TestResponses_BackgroundFailoverSkipsATargetWithoutBackground(t *testing.T) {
 	for name, tc := range map[string]struct {
 		first                 string // the provider of the target that is picked first
+		primaryFormat         string
 		primaryStatus         int
 		primaryOpen, noOthers bool
 		status                int
 		want                  string
 		primaryCalled         bool
 	}{
-		"primary fails":         {first: "primary", primaryStatus: 503, want: `"code":"provider_503"`, primaryCalled: true},
-		"unsupported is first":  {first: "openrouter", primaryStatus: 200, status: 200, want: `"background":true`, primaryCalled: true},
-		"primary circuit open":  {first: "primary", primaryStatus: 200, primaryOpen: true, status: 503, want: "support background=true on /v1/responses are unavailable"},
-		"no target supports it": {first: "openrouter", primaryStatus: 200, noOthers: true, status: 400, want: "background_not_supported"},
+		"primary fails":          {first: "primary", primaryStatus: 503, want: `"code":"provider_503"`, primaryCalled: true},
+		"unsupported is first":   {first: "openrouter", primaryStatus: 200, status: 200, want: `"background":true`, primaryCalled: true},
+		"primary circuit open":   {first: "primary", primaryStatus: 200, primaryOpen: true, status: 503, want: "support background=true on /v1/responses are unavailable"},
+		"other has no Responses": {first: "openrouter", primaryFormat: "anthropic", primaryStatus: 200, status: 400, want: "background_not_supported"},
+		"no target supports it":  {first: "openrouter", primaryStatus: 200, noOthers: true, status: 400, want: "background_not_supported"},
 	} {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, stream %t", name, stream), func(t *testing.T) {
@@ -393,7 +396,7 @@ func TestResponses_BackgroundFailoverSkipsATargetWithoutBackground(t *testing.T)
 				cfg.Auth.Enabled = false
 				cfg.Providers["primary"] = config.ProviderConfig{
 					BaseURL: upstream(&primaryHits, tc.primaryStatus, true),
-					APIKey:  "k1", APIFormat: "openai", Models: []string{"gpt-5"},
+					APIKey:  "k1", APIFormat: cmp.Or(tc.primaryFormat, "openai"), Models: []string{"gpt-5"},
 				}
 				cfg.Providers["openrouter"] = config.ProviderConfig{
 					BaseURL: upstream(&backupHits, http.StatusOK, false),
