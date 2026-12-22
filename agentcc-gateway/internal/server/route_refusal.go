@@ -32,7 +32,9 @@ import (
 // A request that passes gets one row for err. Either row is written by the
 // logging plugin as for a refusal inside the pipeline: the answer's status
 // and error code, error_source "gateway", and no request or response body
-// (RequestFlags.RouteRefused). When auth passed, routeRefused returns nil and
+// (RequestFlags.RouteRefused). A refusal that gets a row is also counted by
+// the prometheus plugin (agentcc_requests_total with status "error",
+// agentcc_errors_total), as a refusal inside the pipeline is. When auth passed, routeRefused returns nil and
 // the caller answers with err as before.
 func (h *Handlers) routeRefused(ctx context.Context, rc *models.RequestContext, err error) *models.APIError {
 	if rc.Flags.AdmissionDryRun != nil {
@@ -42,20 +44,25 @@ func (h *Handlers) routeRefused(ctx context.Context, rc *models.RequestContext, 
 		// RunRequestPlugins recorded apiErr on rc: the row, if any, is for
 		// the answer the caller gets.
 		if rc.Flags.KeyAuthenticated {
-			h.logRouteRefusal(ctx, rc)
+			h.recordRouteRefusal(ctx, rc)
 		}
 		return apiErr
 	}
 	rc.AddError(err)
-	h.logRouteRefusal(ctx, rc)
+	h.recordRouteRefusal(ctx, rc)
 	return nil
 }
 
-// logRouteRefusal writes the request-log row of a route-stage refusal
-// already recorded on rc.
-func (h *Handlers) logRouteRefusal(ctx context.Context, rc *models.RequestContext) {
+// recordRouteRefusal writes the request-log row of a route-stage refusal
+// already recorded on rc and counts it in the request metrics.
+func (h *Handlers) recordRouteRefusal(ctx context.Context, rc *models.RequestContext) {
 	rc.Flags.RouteRefused = true
-	h.engine.RunResponsePlugins(ctx, rc, "logging")
+	// One call per plugin: RunResponsePlugins stops after the first plugin
+	// once the request holds an error and no answer (WithheldAnswerError),
+	// which a refusal always does.
+	for _, name := range []string{"logging", "prometheus"} {
+		h.engine.RunResponsePlugins(ctx, rc, name)
+	}
 }
 
 // routeRefusal is routeRefused for a caller that writes either answer the
