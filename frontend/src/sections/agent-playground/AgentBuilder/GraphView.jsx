@@ -50,9 +50,11 @@ const MAX_ZOOM = 2;
 
 // Initial viewport
 const DEFAULT_VIEWPORT = { x: 40, y: 400, zoom: 0.8 };
+// Room under the steps for the run buttons that float above the run panel.
+const RUN_CONTROLS_CLEARANCE = 80;
 
 export default function GraphView() {
-  const { screenToFlowPosition } = useReactFlow();
+  const { screenToFlowPosition, fitView } = useReactFlow();
   const queryClient = useQueryClient();
 
   const {
@@ -77,6 +79,31 @@ export default function GraphView() {
   const nodeTypes = useCanvasNodeTypes(nodes);
   const { ensureDraft } = useSaveDraftContext();
   const isRunning = useWorkflowRunStoreShallow((s) => s.isRunning);
+  const showOutput = useWorkflowRunStoreShallow((s) => s.showOutput);
+  const outputPanelHeight = useWorkflowRunStoreShallow(
+    (s) => s.outputPanelHeight,
+  );
+
+  // The run panel and buttons float over the canvas: when the panel opens,
+  // fit the steps into the part of the canvas still visible above them.
+  const panelHeightRef = useRef(outputPanelHeight);
+  panelHeightRef.current = outputPanelHeight;
+  useEffect(() => {
+    if (!showOutput) return undefined;
+    const frame = requestAnimationFrame(() =>
+      fitView({
+        padding: {
+          top: "10%",
+          left: "10%",
+          right: "10%",
+          bottom: `${panelHeightRef.current + RUN_CONTROLS_CLEARANCE}px`,
+        },
+        maxZoom: 1,
+        duration: 200,
+      }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [showOutput, fitView]);
   const { isReadOnly } = useCanEditAgent();
   const isLocked = isRunning || isReadOnly;
 
