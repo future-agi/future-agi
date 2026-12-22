@@ -12,14 +12,6 @@ import {
   useReactFlow,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import {
-  PromptNode,
-  AgentNode,
-  EvalNode,
-  HttpRequestNode,
-  CodeExecutionNode,
-  ConditionalNode,
-} from "./nodes";
 import { AnimatedEdge } from "./edges";
 import { enqueueSnackbar } from "notistack";
 import {
@@ -27,7 +19,8 @@ import {
   useAgentPlaygroundStoreShallow,
   useWorkflowRunStoreShallow,
 } from "../store";
-import { NODE_TYPES } from "../utils/constants";
+import { useCanvasNodeTypes } from "../nodeKit/canvasNodeTypes";
+import { connectionPortFields } from "../nodeKit/payloads";
 import { useSaveDraftContext } from "./saveDraftContext";
 import { ConfirmationDialog } from "../components/ConfirmationDialog";
 import { useQueryClient } from "@tanstack/react-query";
@@ -40,15 +33,6 @@ import {
 import useAddNodeOptimistic from "./hooks/useAddNodeOptimistic";
 import useCanEditAgent from "../hooks/useCanEditAgent";
 import logger from "src/utils/logger";
-
-const nodeTypes = {
-  [NODE_TYPES.LLM_PROMPT]: PromptNode,
-  agent: AgentNode,
-  eval: EvalNode,
-  [NODE_TYPES.HTTP_REQUEST]: HttpRequestNode,
-  [NODE_TYPES.CODE_EXECUTION]: CodeExecutionNode,
-  [NODE_TYPES.CONDITIONAL]: ConditionalNode,
-};
 
 const edgeTypes = {
   animated: AnimatedEdge,
@@ -90,6 +74,7 @@ export default function GraphView() {
     setIsConnecting: state.setIsConnecting,
     setGraphData: state.setGraphData,
   }));
+  const nodeTypes = useCanvasNodeTypes(nodes);
   const { ensureDraft } = useSaveDraftContext();
   const isRunning = useWorkflowRunStoreShallow((s) => s.isRunning);
   const { isReadOnly } = useCanEditAgent();
@@ -336,6 +321,7 @@ export default function GraphView() {
             id: edgeId,
             source_node_id: connection.source,
             target_node_id: connection.target,
+            ...connectionPortFields(connection.sourceHandle),
           },
         });
         // Refetch edge mappings now that the connection exists on the backend

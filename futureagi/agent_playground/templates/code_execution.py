@@ -72,6 +72,9 @@ CODE_EXECUTION_TEMPLATE: TemplateDefinition = {
         },
         "required": ["language", "code"],
     },
+    "ui": {
+        "presentation": {"icon": "code", "color": "info", "palette_order": 40},
+    },
 }
 
 register_template(CODE_EXECUTION_TEMPLATE)

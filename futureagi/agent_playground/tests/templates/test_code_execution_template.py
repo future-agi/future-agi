@@ -33,7 +33,7 @@ REQUIRED_FIELDS = {
 @pytest.mark.unit
 class TestCodeExecutionTemplate:
     def test_has_all_required_fields(self) -> None:
-        assert set(CODE_EXECUTION_TEMPLATE.keys()) == REQUIRED_FIELDS
+        assert set(CODE_EXECUTION_TEMPLATE.keys()) - {"ui"} == REQUIRED_FIELDS
 
     def test_registered_in_registry(self) -> None:
         templates = get_all_templates()
@@ -59,7 +59,8 @@ class TestCodeExecutionTemplate:
         }
 
     def test_db_creation_and_clean(self, db) -> None:
-        template = NodeTemplate.no_workspace_objects.create(**CODE_EXECUTION_TEMPLATE)
+        stored = {k: v for k, v in CODE_EXECUTION_TEMPLATE.items() if k != "ui"}
+        template = NodeTemplate.no_workspace_objects.create(**stored)
         template.clean()
 
     def test_schema_requires_language_and_code(

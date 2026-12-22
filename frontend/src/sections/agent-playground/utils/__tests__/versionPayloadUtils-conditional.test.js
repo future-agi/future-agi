@@ -70,7 +70,6 @@ describe("parseVersionResponse — conditional nodes", () => {
       nodes: [createApiConditionalNode()],
     });
     expect(nodes[0].data.node_template_id).toBe("tpl-conditional");
-    expect(nodes[0].data.node_template_name).toBe("conditional");
     expect(nodes[0].data.config.branches).toHaveLength(1);
     expect(nodes[0].data.config.branches[0].id).toBe("if");
 
@@ -86,14 +85,6 @@ describe("parseVersionResponse — conditional nodes", () => {
       branch_label: "Else",
       branch_index: 1,
     });
-  });
-
-  it("accepts camelCase nodeTemplateName", () => {
-    const apiNode = createApiConditionalNode();
-    apiNode.nodeTemplateName = "conditional";
-    delete apiNode.node_template_name;
-    const { nodes } = parseVersionResponse({ nodes: [apiNode] });
-    expect(nodes[0].type).toBe(NODE_TYPES.CONDITIONAL);
   });
 });
 

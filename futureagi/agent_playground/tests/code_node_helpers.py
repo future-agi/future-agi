@@ -69,7 +69,8 @@ def urlopen(monkeypatch):
 
 @pytest.fixture
 def code_template(db):
-    return NodeTemplate.no_workspace_objects.create(**CODE_EXECUTION_TEMPLATE)
+    stored = {k: v for k, v in CODE_EXECUTION_TEMPLATE.items() if k != "ui"}
+    return NodeTemplate.no_workspace_objects.create(**stored)
 
 
 def respond(urlopen: mock.MagicMock, result: dict[str, Any]) -> None:
