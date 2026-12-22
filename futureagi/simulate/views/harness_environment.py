@@ -3788,6 +3788,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             name=data.get("name"),
             start_command=data.get(RunPlanEditableField.START_COMMAND.value),
             session_id=data.get(RunPlanEditableField.SESSION_ID.value),
+            allowed_egress_domains=data.get("allowed_egress_domains"),
             user=request.user,
         )
         from simulate.services.harness_failure_attribution import viewer_audience

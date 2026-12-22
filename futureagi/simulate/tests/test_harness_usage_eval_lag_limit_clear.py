@@ -45,6 +45,7 @@ def _wire_hosted_usage(
     hold_usd_fn,
 ) -> SimpleNamespace:
     job_qs = MagicMock()
+    job_qs.get.return_value = job
     job_qs.select_for_update.return_value.get.return_value = job
     monkeypatch.setattr(
         harness_usage,
@@ -131,6 +132,7 @@ def test_check_native_run_usage_clears_limit_reached_at_when_eval_hold_drains(
         save=lambda *, update_fields=None: saved.append(list(update_fields or [])),
     )
     exec_qs = MagicMock()
+    exec_qs.filter.return_value.first.return_value = execution
     exec_qs.select_for_update.return_value.filter.return_value.first.return_value = (
         execution
     )

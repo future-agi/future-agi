@@ -178,4 +178,72 @@ describe("L03 picker panel request filters", () => {
     expect(result.current.items.map((item) => item.id)).toEqual(["alpha"]);
     expect(result.current.total).toBe(1);
   });
+
+  it("forces AND and disables OR on the templates endpoint when lockedFilters are active", () => {
+    const { result } = renderHook(() =>
+      useEvalPickerData({ sourceId: null, lockedFilters }),
+    );
+    expect(result.current.supportsOrCombinator).toBe(false);
+    expect(result.current.orDisabledReason).toBeTruthy();
+
+    act(() => {
+      result.current.setFilters(
+        rowsToFilters([
+          { field: "eval_type", operator: "in", value: ["code"] },
+          { field: "tags", operator: "in", value: ["x"] },
+        ]),
+      );
+      result.current.setFilterCombinator("or");
+    });
+
+    expect(result.current.filterCombinator).toBe("and");
+    expect(useEvalsList).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        enabled: true,
+        filterCombinator: "and",
+        filters: expect.objectContaining({
+          eval_type: ["code"],
+          tags: ["x"],
+          ...lockedFilters,
+        }),
+      }),
+    );
+  });
+
+  it("allows OR on the templates endpoint when no lockedFilters are set", () => {
+    const { result } = renderHook(() =>
+      useEvalPickerData({ sourceId: null, lockedFilters: null }),
+    );
+    expect(result.current.supportsOrCombinator).toBe(true);
+    expect(result.current.orDisabledReason).toBeUndefined();
+
+    act(() => {
+      result.current.setFilters(
+        rowsToFilters([
+          { field: "eval_type", operator: "in", value: ["code"] },
+          { field: "tags", operator: "in", value: ["x"] },
+        ]),
+      );
+      result.current.setFilterCombinator("or");
+    });
+
+    expect(result.current.filterCombinator).toBe("or");
+    expect(useEvalsList).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        enabled: true,
+        filterCombinator: "or",
+      }),
+    );
+  });
+
+  it("keeps OR enabled on the scoped dataset/experiment endpoint even with lockedFilters", () => {
+    const { result } = renderHook(() =>
+      useEvalPickerData({ sourceId: "dataset-id", lockedFilters }),
+    );
+    expect(result.current.supportsOrCombinator).toBe(true);
+    expect(result.current.orDisabledReason).toBeUndefined();
+
+    act(() => result.current.setFilterCombinator("or"));
+    expect(result.current.filterCombinator).toBe("or");
+  });
 });

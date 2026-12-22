@@ -6,7 +6,7 @@ import gzip
 import io
 import json
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -124,6 +124,50 @@ def _put_raw_diagnostics(
     )
     fake_storage.objects[object_key] = body
     return body
+
+
+def _pending_preflight_version(
+    organization, workspace, name, *, report, check_started_at, preflighted_at
+):
+    agent = AgentDefinition.objects.create(
+        agent_name=name,
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        organization=organization,
+        workspace=workspace,
+    )
+    version = AgentVersion.objects.create(
+        agent_definition=agent,
+        version_number=1,
+        version_name="v1",
+        configuration_snapshot={},
+        commit_message="test",
+        organization=organization,
+        workspace=workspace,
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.create(
+        agent_version=version,
+        agent_definition=agent,
+        organization=organization,
+        workspace=workspace,
+        hash="sha256:" + uuid.uuid4().hex + uuid.uuid4().hex,
+        source_kind=HarnessAgentVersionRuntime.SourceKind.GITHUB,
+        source={"repository": f"acme/{name}"},
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PENDING,
+        check_started_at=check_started_at,
+        preflighted_at=preflighted_at,
+        preflight_report=report,
+        trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+    )
+    return version
+
+
+def _entry_texts(logs):
+    return [
+        f"{entry.get('message') or ''} {entry.get('detail') or ''}"
+        for step in logs["steps"]
+        for entry in step.get("entries") or []
+    ]
 
 
 def _make_coding_agent_key(user, workspace, environment):
@@ -2420,6 +2464,140 @@ class TestPR5700ReviewAndCIRegressions:
         assert epoch_logs["unavailable_reason"] == "not_started"
         assert epoch_logs["live"] is True
         assert epoch_logs["outcome"] == "running"
+
+    def test_a_retried_preflight_shows_only_the_running_attempt(
+        self, organization, workspace, fake_storage
+    ):
+        from simulate.services.sandbox_logs import build_version_preflight_sandbox_logs
+
+        agent = AgentDefinition.objects.create(
+            agent_name="retried-agent",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            inbound=True,
+            organization=organization,
+            workspace=workspace,
+        )
+        version = AgentVersion.objects.create(
+            agent_definition=agent,
+            version_number=1,
+            version_name="v1",
+            configuration_snapshot={},
+            commit_message="test",
+            organization=organization,
+            workspace=workspace,
+        )
+        restarted = timezone.now() - timedelta(seconds=20)
+        old_start = restarted - timedelta(minutes=65)
+        old_end = restarted - timedelta(minutes=62)
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=version,
+            agent_definition=agent,
+            organization=organization,
+            workspace=workspace,
+            hash="sha256:" + "d" * 64,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.GITHUB,
+            source={"repository": "acme/retried"},
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PENDING,
+            check_started_at=restarted,
+            preflighted_at=old_end,
+            preflight_report={
+                "reading": {
+                    "status": "failed",
+                    "message": "Gateway timeout 504",
+                    "code": "agent_reading_failed",
+                    "details": {"calls": 6, "limit": 60},
+                },
+                "step": "reading",
+                "error": "Gateway timeout 504",
+                "message": "Gateway timeout 504",
+                "checks": [{"id": "source", "status": "failed"}],
+                "_diagnostics": {
+                    "sandbox_id": "sbx-old-attempt",
+                    "started_at": old_start.isoformat(),
+                    "finished_at": old_end.isoformat(),
+                },
+            },
+            trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+        )
+
+        logs = build_version_preflight_sandbox_logs(version)
+
+        assert logs["live"] is True
+        assert logs["finished_at"] is None
+        assert logs["sandbox_id"] != "sbx-old-attempt"
+        texts = [
+            f"{entry.get('message') or ''} {entry.get('detail') or ''}"
+            for step in logs["steps"]
+            for entry in step.get("entries") or []
+        ]
+        assert texts
+        assert not [text for text in texts if "504" in text or "Model calls" in text]
+
+    def test_a_running_attempt_keeps_its_sandbox_after_its_check_is_restamped(
+        self, organization, workspace, fake_storage
+    ):
+        from simulate.services.sandbox_logs import build_version_preflight_sandbox_logs
+
+        last_ended = timezone.now() - timedelta(hours=1)
+        started = timezone.now() - timedelta(minutes=5)
+        read_done = timezone.now() - timedelta(minutes=2)
+        version = _pending_preflight_version(
+            organization,
+            workspace,
+            "restamped-agent",
+            check_started_at=timezone.now() - timedelta(seconds=30),
+            preflighted_at=last_ended,
+            report={
+                "reading": {"status": "stored", "details": {"calls": 4, "limit": 60}},
+                "step": "check",
+                "_diagnostics": {
+                    "sandbox_id": "sbx-running-attempt",
+                    "started_at": started.isoformat(),
+                    "finished_at": read_done.isoformat(),
+                },
+            },
+        )
+
+        logs = build_version_preflight_sandbox_logs(version)
+
+        assert logs["live"] is True
+        assert logs["sandbox_id"] == "sbx-running-attempt"
+        assert datetime.fromisoformat(logs["finished_at"]) == read_done
+        texts = _entry_texts(logs)
+        assert any("Sandbox started" in text for text in texts)
+        assert any("Model calls: 4 / 60" in text for text in texts)
+
+    def test_a_reading_beside_an_earlier_attempts_sandbox_does_not_draw_while_live(
+        self, organization, workspace, fake_storage
+    ):
+        from simulate.services.sandbox_logs import build_version_preflight_sandbox_logs
+
+        last_ended = timezone.now() - timedelta(hours=1)
+        version = _pending_preflight_version(
+            organization,
+            workspace,
+            "stale-stored-agent",
+            check_started_at=timezone.now() - timedelta(seconds=20),
+            preflighted_at=last_ended,
+            report={
+                "reading": {"status": "stored", "details": {"calls": 6, "limit": 60}},
+                "step": "check",
+                "_diagnostics": {
+                    "sandbox_id": "sbx-earlier-attempt",
+                    "started_at": (last_ended - timedelta(minutes=3)).isoformat(),
+                    "finished_at": last_ended.isoformat(),
+                },
+            },
+        )
+
+        logs = build_version_preflight_sandbox_logs(version)
+
+        assert logs["live"] is True
+        assert logs["sandbox_id"] == ""
+        assert logs["finished_at"] is None
+        texts = _entry_texts(logs)
+        assert texts
+        assert not [text for text in texts if "Model calls" in text]
 
     def test_malformed_log_dates_return_200_and_preserve_raw_prefix(
         self, organization, workspace, auth_client, fake_storage
