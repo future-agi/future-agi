@@ -2373,9 +2373,7 @@ def validate_org_config(config, *, stored_routing=None):
     try:
         validate_routing_fallbacks(config.routing, stored=stored_routing)
     except ValueError as e:
-        raise OrgConfigRejected(
-            f"The gateway cannot accept this config: {e}"
-        ) from None
+        raise OrgConfigRejected(f"The gateway cannot accept this config: {e}") from None
     try:
         body = _build_payload(
             str(config.organization_id),

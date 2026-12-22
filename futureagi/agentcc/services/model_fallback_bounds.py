@@ -153,8 +153,10 @@ def validate_routing_fallbacks(routing, stored=None):
                     f"{prefix}.{spelling}: must be a list of HTTP error status codes."
                 )
             for code in codes:
-                if isinstance(code, bool) or not isinstance(code, int) or not (
-                    400 <= code <= 599
+                if (
+                    isinstance(code, bool)
+                    or not isinstance(code, int)
+                    or not (400 <= code <= 599)
                 ):
                     raise ValueError(
                         f"{prefix}.{spelling}: status codes must be HTTP error "
