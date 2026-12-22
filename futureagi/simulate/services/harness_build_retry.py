@@ -40,6 +40,14 @@ from simulate.services.hosted_harness import (
     revoke_prior_attempt_credentials,
 )
 
+_NON_HARNESS_JOB_SCHEMAS = frozenset({"futureagi.skills-native-run.v1"})
+
+
+def _is_harness_build_schema(job: HostedHarnessJob) -> bool:
+    schema = getattr(job, "schema_version", HOSTED_JOB_SCHEMA_VERSION)
+    return schema not in _NON_HARNESS_JOB_SCHEMAS
+
+
 if TYPE_CHECKING:
     from accounts.models.user import User
     from simulate.services.harness_build_inputs import (
@@ -79,7 +87,7 @@ def retryable(job: HostedHarnessJob) -> bool:
     design was approved, or that had no design to approve. A build parked for a
     typed question is resumable, not retryable."""
     return (
-        job.schema_version == HOSTED_JOB_SCHEMA_VERSION
+        _is_harness_build_schema(job)
         and job.environment_id is None
         and _stopped(job)
         and not _read_for_good(job)
@@ -285,10 +293,7 @@ def _require_retryable_job(
     for_resume: bool = False,
     start_over: bool = False,
 ) -> None:
-    if (
-        job.environment_id is not None
-        or job.schema_version != HOSTED_JOB_SCHEMA_VERSION
-    ):
+    if job.environment_id is not None or not _is_harness_build_schema(job):
         if for_resume:
             raise HostedHarnessError(
                 "build_resume_not_a_build",
@@ -734,10 +739,7 @@ def resume_parked_build(
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=job.id
         )
-        if (
-            locked.environment_id is not None
-            or locked.schema_version != HOSTED_JOB_SCHEMA_VERSION
-        ):
+        if locked.environment_id is not None or not _is_harness_build_schema(locked):
             raise HostedHarnessError(
                 "build_resume_not_a_build",
                 "Only an environment's build can be resumed.",

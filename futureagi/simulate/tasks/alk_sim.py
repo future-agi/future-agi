@@ -180,6 +180,14 @@ def dispatch_worker_read(call_id: UUID | str, *, attempt: str | None = None) -> 
             mark_read(call_id, failed=True, attempt=reset)
 
 
+def _is_hosted_call(call_execution_id: str) -> bool:
+    return (
+        CallExecution.no_workspace_objects.using("default")
+        .filter(pk=call_execution_id, test_execution__hosted_harness_job__isnull=False)
+        .exists()
+    )
+
+
 @temporal_activity(
     time_limit=600,
     max_retries=CSAT_MAX_RETRIES,
@@ -189,11 +197,7 @@ def calculate_alk_voice_csat_score(
     call_execution_id: str, expected_reset: str | None = None
 ) -> None:
     close_old_connections()
-    if expected_reset is None and (
-        CallExecution.no_workspace_objects.using("default")
-        .filter(pk=call_execution_id, test_execution__hosted_harness_job__isnull=False)
-        .exists()
-    ):
+    if expected_reset is None and _is_hosted_call(call_execution_id):
         expected_reset = ""
     with force_primary() if expected_reset is not None else nullcontext():
         if (
@@ -217,7 +221,22 @@ def calculate_alk_voice_csat_score(
 
 def _score_call(call: CallExecution, expected_reset: str | None) -> None:
     def finish(status: str, error: str = "", *, score: float | None = None) -> bool:
-        if not _set_csat_state(
+        if expected_reset is None:
+            if score is not None:
+                metrics = dict(call.conversation_metrics_data or {})
+                metrics["csat_score"] = score
+                call.conversation_metrics_data = metrics
+                update_fields = ["conversation_metrics_data"]
+                # Only seed overall_score when the eval path hasn't already set it — CSAT is
+                # its own metric and must not clobber an eval-derived overall score.
+                if call.overall_score is None:
+                    call.overall_score = score
+                    update_fields.append("overall_score")
+                call.save(update_fields=update_fields)
+            args: tuple[Any, ...] = (call, status, error) if error else (call, status)
+            if not _set_csat_state(*args):
+                return False
+        elif not _set_csat_state(
             call, status, error, expected_reset=expected_reset, score=score
         ):
             return False
@@ -295,7 +314,12 @@ def _score_call(call: CallExecution, expected_reset: str | None) -> None:
                 )
             return
 
-    if not _set_csat_state(call, "running", expected_reset=expected_reset):
+    running_written = (
+        _set_csat_state(call, "running")
+        if expected_reset is None
+        else _set_csat_state(call, "running", expected_reset=expected_reset)
+    )
+    if not running_written:
         return
     try:
         if is_cua:

@@ -258,7 +258,7 @@ def test_artifact_upload_spanning_queue_commit_publishes_nothing(
         staged_key = client.put_object.call_args.kwargs["object_name"]
         assert "/.staging/" in staged_key
         client.remove_object.assert_called_once()
-        assert client.remove_object.call_args.kwargs["object_name"] == staged_key
+        assert client.remove_object.call_args.args[1] == staged_key
     job.refresh_from_db()
     assert job.current_stage == "queued" and job.credentials_revoked_through == 1
     assert not job.artifacts.exists()

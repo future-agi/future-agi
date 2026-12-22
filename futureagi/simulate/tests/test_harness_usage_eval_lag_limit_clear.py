@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from contextlib import nullcontext
+from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -11,7 +12,7 @@ from unittest.mock import MagicMock
 import pytest
 from django.utils import timezone
 
-from simulate.services import harness_usage
+from simulate.services import harness_usage, hosted_harness_ingestion
 
 pytestmark = pytest.mark.unit
 
@@ -29,6 +30,8 @@ def _make_hosted_job(*, max_credits: int = 100) -> SimpleNamespace:
         credit_unit_migrated=True,
         fix_eval_cost_usd=Decimal("0.0000"),
         limit_reached_at=None,
+        current_attempt_number=1,
+        credentials_revoked_through=0,
         payload={"metadata": {}},
         cancel_requested_at=None,
         cancel_reason="",
@@ -64,7 +67,28 @@ def _wire_hosted_usage(
     monkeypatch.setattr(
         harness_usage, "pending_eval_hold_usd", lambda _j: hold_usd_fn()
     )
-    return SimpleNamespace(id=uuid.uuid4(), job=job, job_id=job.id)
+    attempt = SimpleNamespace(
+        id=uuid.uuid4(),
+        attempt_number=1,
+        state="running",
+        expires_at=timezone.now() + timedelta(minutes=5),
+        job=job,
+        job_id=job.id,
+    )
+    attempt_qs = MagicMock()
+    attempt_qs.using.return_value.select_related.return_value.get.return_value = attempt
+    attempt_qs.select_for_update.return_value.select_related.return_value.get.return_value = attempt
+    monkeypatch.setattr(
+        harness_usage,
+        "HostedHarnessAttempt",
+        SimpleNamespace(no_workspace_objects=attempt_qs),
+    )
+    monkeypatch.setattr(
+        hosted_harness_ingestion,
+        "HostedHarnessAttempt",
+        SimpleNamespace(no_workspace_objects=attempt_qs),
+    )
+    return attempt
 
 
 def test_check_harness_usage_clears_limit_reached_at_when_eval_hold_drains(
