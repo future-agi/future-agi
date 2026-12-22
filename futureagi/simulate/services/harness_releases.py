@@ -2242,29 +2242,43 @@ def connected_agent_connection(
             or ""
         ).strip()
         if not api_key:
-            from simulate.services.voice_binding import MARKER
+            from simulate.services.agent_definition import same_endpoint
 
-            row = _own_provider_row(agent_version.id)
-            snapshot = getattr(agent_version, "configuration_snapshot", None) or {}
-            if (
-                row is not None
-                and not snapshot.get(MARKER)
-                and str(getattr(row, "provider_type", "") or "").lower()
-                in ("", "others", "vapi")
-                and not str(getattr(row, "assistant_id", "") or "").strip()
-                and not str(getattr(row, "agent_name", "") or "").strip()
-                and not str(getattr(row, "server_url", "") or "").strip()
-            ):
-                row_values = _row_values(row)
-                api_key = str(
-                    row_values.get(TARGET_API_KEY_ENV)
-                    or row_values.get("API_KEY")
-                    or row_values.get("api_key")
-                    or row_values.get("VAPI_API_KEY")
-                    or ""
-                ).strip()
-        if not api_key:
-            api_key = str(getattr(definition, "api_key", "") or "").strip()
+            if same_endpoint(config["url"], getattr(definition, "websocket_url", None)):
+                from simulate.services.voice_binding import MARKER
+
+                row = _own_provider_row(agent_version.id)
+                snapshot = getattr(agent_version, "configuration_snapshot", None) or {}
+                if (
+                    row is not None
+                    and not snapshot.get(MARKER)
+                    and str(getattr(row, "provider_type", "") or "").lower()
+                    in ("", "others", "vapi")
+                    and not str(getattr(row, "assistant_id", "") or "").strip()
+                    and not str(getattr(row, "agent_name", "") or "").strip()
+                    and not str(getattr(row, "server_url", "") or "").strip()
+                ):
+                    row_values = _row_values(row)
+                    api_key = str(
+                        row_values.get(TARGET_API_KEY_ENV)
+                        or row_values.get("API_KEY")
+                        or row_values.get("api_key")
+                        or row_values.get("VAPI_API_KEY")
+                        or ""
+                    ).strip()
+                if not api_key:
+                    api_key = str(getattr(definition, "api_key", "") or "").strip()
+        if api_key and not str(config["url"]).lower().startswith("https://"):
+            from simulate.services.agent_definition import STORED_KEY_NEEDS_HTTPS
+
+            # A stored key is only ever sent over https. Neither the key nor the
+            # URL is logged.
+            logger.warning(
+                "chat_endpoint_key_withheld",
+                reason="endpoint_not_https",
+                agent_version_id=str(agent_version.id),
+            )
+            raise _error("chat_endpoint_https_required", STORED_KEY_NEEDS_HTTPS, 409)
         if api_key:
             secret_values[ADAPTATION_TARGET_KEY_ENV] = api_key
         return (
