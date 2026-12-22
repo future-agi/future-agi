@@ -2732,11 +2732,6 @@ func (c *Config) Validate() error {
 		if !ValidMetadataEnforcement(key.MetadataEnforcement) {
 			return fmt.Errorf("invalid metadata_enforcement for key %q", key.Name)
 		}
-		if key.ExpiresAt != "" {
-			if _, err := time.Parse(time.RFC3339, key.ExpiresAt); err != nil {
-				return fmt.Errorf("invalid expires_at for key %q: must be RFC3339", key.Name)
-			}
-		}
 	}
 	if c.Server.Port < 1 || c.Server.Port > 65535 {
 		return fmt.Errorf("server.port must be between 1 and 65535, got %d", c.Server.Port)
