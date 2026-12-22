@@ -226353,7 +226353,7 @@
                 "language_model_id": {
                     "title": "Language model id",
                     "type": "string",
-                    "default": "gpt-4",
+                    "default": "gpt-4o",
                     "minLength": 1
                 },
                 "concurrency": {
@@ -239907,6 +239907,15 @@
                 },
                 "filters": {
                     "$ref": "#/definitions/EvalListFilters"
+                },
+                "filter_combinator": {
+                    "title": "Filter combinator",
+                    "type": "string",
+                    "enum": [
+                        "and",
+                        "or"
+                    ],
+                    "default": "and"
                 },
                 "sort_by": {
                     "title": "Sort by",

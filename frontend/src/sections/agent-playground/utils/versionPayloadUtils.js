@@ -130,9 +130,11 @@ export function buildVersionPayload(nodes = [], edges = [], options = {}) {
         ? { ...node.data?.config, ...node.data._initialConfig }
         : node.data?.config;
 
-      const isHttpRequest = node.type === NODE_TYPES.HTTP_REQUEST;
-      if (isHttpRequest) {
-        // HTTP request nodes keep their settings in config, not in a prompt.
+      const isConfigNode =
+        node.type === NODE_TYPES.HTTP_REQUEST ||
+        node.type === NODE_TYPES.CONDITIONAL;
+      if (isConfigNode) {
+        // Config-backed atomic nodes keep their settings in config, not in a prompt.
         apiNode.config = node.data?.config || {};
       } else {
         apiNode.prompt_template = buildPromptTemplateForApi(effectiveConfig);
@@ -141,7 +143,7 @@ export function buildVersionPayload(nodes = [], edges = [], options = {}) {
       const rawOutputPorts = (node.data?.ports || []).filter(
         (p) => p.direction === "output",
       );
-      const atomicOutputPorts = isHttpRequest
+      const atomicOutputPorts = isConfigNode
         ? rawOutputPorts
         : normalizePromptOutputPorts(rawOutputPorts, effectiveConfig);
       if (atomicOutputPorts.length > 0) {
@@ -320,6 +322,7 @@ export function parseVersionResponse(apiData) {
             direction: p.direction,
             data_schema: p.dataSchema || p.data_schema || {},
             required: p.required,
+            ...(p.metadata && { metadata: p.metadata }),
           })),
         }),
         ...(isSubgraph
@@ -346,7 +349,8 @@ export function parseVersionResponse(apiData) {
               },
               ref_graph_version_id: refGraphVersionId,
             }
-          : nodeType === NODE_TYPES.HTTP_REQUEST
+          : nodeType === NODE_TYPES.HTTP_REQUEST ||
+              nodeType === NODE_TYPES.CONDITIONAL
             ? {
                 node_template_id:
                   node.nodeTemplateId ?? node.node_template_id ?? null,
@@ -422,6 +426,9 @@ function mapApiTypeToNodeType(apiNode) {
     apiNode.nodeTemplateName ?? apiNode.node_template_name ?? null;
   if (templateName === NODE_TYPES.HTTP_REQUEST) {
     return NODE_TYPES.HTTP_REQUEST;
+  }
+  if (templateName === NODE_TYPES.CONDITIONAL) {
+    return NODE_TYPES.CONDITIONAL;
   }
   if (apiNode.type === API_NODE_TYPES.ATOMIC) {
     return NODE_TYPES.LLM_PROMPT;

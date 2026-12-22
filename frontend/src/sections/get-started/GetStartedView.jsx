@@ -65,7 +65,7 @@ const GetStartedView = () => {
     Boolean(new URLSearchParams(location.search).get("tab")),
   );
   const [currentLabel, setQueryParamState] = useSearchParams({
-    tab: "addKeys",
+    tab: menusList[0].label,
   });
   const [_showDemoModal, setShowDemoModal] = useState(false);
   const { user: _user } = useAuthContext();
@@ -241,6 +241,37 @@ const GetStartedView = () => {
     trackEvent(Events.demoVideoPageLoaded, { [PropertyName.status]: "Loaded" });
   }, [data]);
 
+  // Track step views once setup status has loaded (enum step key only).
+  const lastViewedStepRef = useRef(null);
+  useEffect(() => {
+    if (!data) return;
+    const stepKey = keySelector[currentLabel?.tab];
+    if (!stepKey || lastViewedStepRef.current === stepKey) return;
+    lastViewedStepRef.current = stepKey;
+    trackPostHogEvent("get_started_step_viewed", { step: stepKey });
+  }, [data, currentLabel?.tab, keySelector]);
+
+  // Track false -> true transitions on first-checks once per step.
+  const prevChecksRef = useRef(null);
+  const completedStepsReportedRef = useRef(new Set());
+  useEffect(() => {
+    if (!data) return;
+    const prev = prevChecksRef.current;
+    if (prev) {
+      Object.values(keySelector).forEach((stepKey) => {
+        if (
+          prev[stepKey] === false &&
+          data[stepKey] === true &&
+          !completedStepsReportedRef.current.has(stepKey)
+        ) {
+          completedStepsReportedRef.current.add(stepKey);
+          trackPostHogEvent("get_started_step_completed", { step: stepKey });
+        }
+      });
+    }
+    prevChecksRef.current = { ...data };
+  }, [data, keySelector]);
+
   const _handleClose = () => {
     setShowDemoModal(false);
   };
@@ -280,6 +311,7 @@ const GetStartedView = () => {
           data={data}
           currentLabel={currentLabel.tab}
           setCurrentLabel={setCurrentLabel}
+          refetchChecks={refetch}
         />
         <Suspense>
           <TryOutFeatures

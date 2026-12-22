@@ -1223,8 +1223,9 @@ class ConfigureEvaluationsView(APIView):
 
             ExternalEvalConfig.objects.create(
                 organization=user_organization,
+                workspace=getattr(request, "workspace", None),
                 eval_template=eval_template,
-                name=custom_eval_name,
+                name=custom_eval_name or eval_template.name,
                 config=serializer.validated_data.get("config", {}),
                 mapping=serializer.validated_data.get("inputs", {}),
                 model=serializer.validated_data.get("model_name"),

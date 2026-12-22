@@ -803,14 +803,22 @@ class TagItemsField(serializers.ListField):
     drf-yasg drops a child's swagger_schema_fields, so the array schema is set
     here; the generated contract then accepts both item shapes, as the API does.
 
-    With ``FI_SAVED_TAGS_ENABLED`` off the field checks what it checked before
-    saved tags: a list of non-blank strings.
+    With ``FI_SAVED_TAGS_ENABLED`` off the field extracts ``name`` from
+    ``{name, ...}`` dicts and validates the result as a list of non-blank
+    strings, matching the legacy Postgres-only storage shape.
     """
 
     child = StringOrObjectField()
 
     def to_internal_value(self, data: Any) -> list[Any]:
         if not saved_tags_enabled():
+            if isinstance(data, list):
+                data = [
+                    item["name"]
+                    if isinstance(item, dict) and isinstance(item.get("name"), str)
+                    else item
+                    for item in data
+                ]
             legacy = serializers.ListField(
                 child=serializers.CharField(), allow_empty=True
             )

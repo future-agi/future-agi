@@ -1,4 +1,12 @@
-import { Box, LinearProgress, Tab } from "@mui/material";
+import {
+  Box,
+  Button,
+  LinearProgress,
+  Stack,
+  Tab,
+  Typography,
+} from "@mui/material";
+import PropTypes from "prop-types";
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import React, { useState } from "react";
 import { Events, handleOnDocsClicked, trackEvent } from "src/utils/Mixpanel";
@@ -7,7 +15,6 @@ import axios, { endpoints } from "src/utils/axios";
 
 import InstructionTitle from "./InstructionTitle";
 import InstructionCodeCopy from "./InstructionCodeCopy";
-import { Button, Stack, Typography } from "@mui/material";
 import { useNavigate } from "react-router-dom";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
@@ -15,7 +22,7 @@ import CreateApiKey from "src/sections/keys/view/CreateApiKey";
 import { canManageKeys } from "src/sections/keys/view/keyAccess";
 import ObserveInstruments from "./ObserveInstuments";
 
-const NewObserve = () => {
+const NewObserve = ({ showPlaceholderHint = false, onSnippetCopy } = {}) => {
   const navigate = useNavigate();
   const { currentOrganizationRole } = useOrganization() ?? {};
   const { currentWorkspaceRole } = useWorkspace() ?? {};
@@ -101,7 +108,7 @@ const NewObserve = () => {
         <InstructionCodeCopy
           text={getCodeBySection("installation_guide")}
           language={languageTab}
-          // onCopy={() => trackEvent(Events.installDependenciesCopied)}
+          onCopy={onSnippetCopy}
         />
 
         {/* API Keys */}
@@ -147,6 +154,16 @@ const NewObserve = () => {
               </Typography>
             )}
           </Stack>
+          {showPlaceholderHint && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ display: "block", mt: 0.5 }}
+            >
+              Replace YOUR_FI_API_KEY and YOUR_FI_SECRET_KEY with the key you
+              just created.
+            </Typography>
+          )}
         </Box>
         {openCreateKey && (
           <CreateApiKey
@@ -160,7 +177,10 @@ const NewObserve = () => {
         <InstructionCodeCopy
           text={getCodeBySection("keys")}
           language={languageTab}
-          onCopy={() => trackEvent(Events.apikeys)}
+          onCopy={() => {
+            trackEvent(Events.apikeys);
+            onSnippetCopy?.();
+          }}
         />
       </Box>
 
@@ -213,6 +233,11 @@ const NewObserve = () => {
       </Box>
     </Box>
   );
+};
+
+NewObserve.propTypes = {
+  showPlaceholderHint: PropTypes.bool,
+  onSnippetCopy: PropTypes.func,
 };
 
 export default NewObserve;

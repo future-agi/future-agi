@@ -26,6 +26,7 @@ import { handleError } from "src/utils/queryErrorHandler";
 import { replayBlockProps } from "src/utils/replay-block";
 import { useNavigate } from "react-router-dom";
 import { Events, trackEvent } from "src/utils/Mixpanel";
+import { trackPostHogEvent } from "src/utils/PostHog/posthog";
 import { expiresAtFromDate } from "./keyExpiry";
 
 // KEY_NAME_EXISTS is sent as a message, with the same code as other 400s.
@@ -82,6 +83,7 @@ const CreateApiKey = ({
     onSuccess: (response) => {
       setShowKeys(true);
       trackEvent(Events.onboardingApiKeyCreated, { source });
+      trackPostHogEvent("api_key_created", { source });
       const result = response?.data?.result || {};
       const apiKey = result.api_key || result.apiKey || "";
       const secretKey = result.secret_key || result.secretKey || "";
