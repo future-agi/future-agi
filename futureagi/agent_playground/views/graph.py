@@ -1,4 +1,5 @@
 from collections.abc import Mapping
+
 import structlog
 from django.core.exceptions import ValidationError
 from django.db import transaction

@@ -287,11 +287,15 @@ def lock_activation_graphs(owner: Graph, version_id) -> tuple[Graph, GraphVersio
         )
     }
     locked_graph = locked_graphs.get(owner.pk)
-    if locked_graph is None or (
-        locked_graph.organization_id,
-        locked_graph.workspace_id,
-        locked_graph.is_template,
-    ) != expected_state:
+    if (
+        locked_graph is None
+        or (
+            locked_graph.organization_id,
+            locked_graph.workspace_id,
+            locked_graph.is_template,
+        )
+        != expected_state
+    ):
         raise Graph.DoesNotExist
 
     extra_ids = _reachable_reference_graph_ids(locked_graph, version_id) - set(
