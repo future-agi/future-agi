@@ -7,11 +7,15 @@ Every public list and detail read routes through it. Private reads filter on
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from enum import StrEnum
 from typing import Any
 
-from django.db.models import F, Q, QuerySet
+from django.db.models import Exists, F, OuterRef, Q, QuerySet
 
-from omega_hub.models import Publisher
+from omega_hub.models import AuditEvent, Publisher
+from omega_hub.permissions import is_maintainer
+from omega_hub.services import blocklist
 from simulate.models.env_hub import (
     EnvHubCertification,
     EnvHubEntry,
@@ -24,6 +28,24 @@ from simulate.models.env_hub import (
 from tfc.utils.base_viewset import withholds_workspace_rows
 
 OFFICIAL_PUBLISHER_HANDLE = "futureagi"
+
+
+class EnvHubAuditAction(StrEnum):
+    VERSION_PULLED = "env_hub.version.pulled"
+    VERSION_FORKED = "env_hub.version.forked"
+    VERSION_YANKED = "env_hub.version.yanked"
+    ENTRY_UNLISTED = "env_hub.entry.unlisted"
+    SUBMISSION_APPROVED = "env_hub.submission.approved"
+    SUBMISSION_REJECTED = "env_hub.submission.rejected"
+    ENTRY_QUARANTINED = "env_hub.entry.quarantined"
+    ENTRY_REMOVED = "env_hub.entry.removed"
+    ENTRY_RESTORED = "env_hub.entry.restored"
+    ENTRY_REPORTED = "env_hub.entry.reported"
+
+
+class EnvHubAuditTarget(StrEnum):
+    VERSION = "env_hub_version"
+    ENTRY = "env_hub_entry"
 
 DEFERRED_LIST_FIELDS: tuple[str, ...] = (
     "preview",
@@ -467,12 +489,123 @@ def entry_for_moderation(
     )
 
 
+def submission_for_maintainer(
+    submission_id: Any,
+    user: Any,
+    *,
+    bound_org_id: Any = None,
+) -> EnvHubVersion | None:
+    """Resolve a public submission for an active Hub maintainer, else None."""
+    if not is_maintainer(user, bound_org_id=bound_org_id):
+        return None
+    return (
+        EnvHubVersion.no_workspace_objects.select_related(
+            "entry",
+            "entry__publisher",
+            "entry__owner_org",
+            "entry__owner_workspace",
+            "certification_job",
+            "environment_release",
+            "suite_release",
+            "public_suite_release",
+            "reviewed_by",
+        )
+        .filter(
+            id=submission_id,
+            deleted=False,
+            entry__deleted=False,
+            entry__visibility=EnvHubVisibility.PUBLIC,
+        )
+        .first()
+    )
+
+
+def entry_for_maintainer_moderation(
+    handle: str,
+    name: str,
+    user: Any,
+    *,
+    bound_org_id: Any = None,
+) -> EnvHubEntry | None:
+    """Resolve a public entry for an active Hub maintainer's moderation action, else None."""
+    if not is_maintainer(user, bound_org_id=bound_org_id):
+        return None
+    return (
+        EnvHubEntry.no_workspace_objects.select_related(
+            "publisher",
+            "latest_version",
+            "owner_org",
+            "owner_workspace",
+        )
+        .filter(
+            deleted=False,
+            visibility=EnvHubVisibility.PUBLIC,
+            publisher__deleted=False,
+            publisher__handle=handle,
+            name=name,
+        )
+        .first()
+    )
+
+
+def public_entry_for_report(handle: str, name: str) -> EnvHubEntry | None:
+    """Resolve a publicly listed, published entry for reporting; private entries return None."""
+    return (
+        EnvHubEntry.no_workspace_objects.select_related("publisher", "latest_version")
+        .defer("latest_version__preview", "latest_version__certification_report")
+        .filter(
+            Exists(public_versions().filter(entry_id=OuterRef("pk"))),
+            deleted=False,
+            visibility=EnvHubVisibility.PUBLIC,
+            status=EnvHubEntryStatus.LISTED,
+            publisher__deleted=False,
+            publisher__suspended_at__isnull=True,
+            publisher__erased_at__isnull=True,
+            publisher__handle=handle,
+            name=name,
+        )
+        .first()
+    )
+
+
+def public_moderation_category(entry: EnvHubEntry) -> str:
+    """Return the public moderation category for a quarantined/removed entry, never a private note."""
+    if entry.status == EnvHubEntryStatus.QUARANTINED:
+        action = EnvHubAuditAction.ENTRY_QUARANTINED.value
+    elif entry.status == EnvHubEntryStatus.REMOVED:
+        action = EnvHubAuditAction.ENTRY_REMOVED.value
+    else:
+        return ""
+
+    event = (
+        AuditEvent.objects.filter(
+            target_type=EnvHubAuditTarget.ENTRY.value,
+            target_id=str(entry.id),
+            action=action,
+        )
+        .order_by("-at", "-id")
+        .only("data")
+        .first()
+    )
+    raw_category = (
+        event.data.get("category")
+        if event is not None and isinstance(event.data, Mapping)
+        else None
+    )
+    if isinstance(raw_category, str) and raw_category in blocklist.CATEGORIES:
+        return raw_category
+    return str(entry.status)
+
+
 __all__ = [
     "COMMUNITY_PUBLISHER_Q",
     "DEFERRED_LIST_FIELDS",
     "OFFICIAL_PUBLISHER_HANDLE",
     "PUBLIC_NOTICE_STATUSES",
     "PUBLIC_VERSION_FILTER_Q",
+    "EnvHubAuditAction",
+    "EnvHubAuditTarget",
+    "entry_for_maintainer_moderation",
     "entry_for_moderation",
     "is_certified_hub_version",
     "is_official_hub_version",
@@ -483,12 +616,15 @@ __all__ = [
     "private_version_for_ref",
     "private_versions",
     "private_workspace_scope_q",
+    "public_entry_for_report",
     "public_eval_cards_for_version",
     "public_latest_versions",
+    "public_moderation_category",
     "public_notice_entry",
     "public_replays_for_version",
     "public_version_for_ref",
     "public_versions",
     "public_versions_for_ref",
+    "submission_for_maintainer",
     "submission_for_organization",
 ]

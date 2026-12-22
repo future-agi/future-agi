@@ -32,6 +32,7 @@ from simulate.views.env_hub import (
     EnvHubPublicEnvironmentTasksView,
     EnvHubPublisherClaimView,
     EnvHubSubmissionDetailView,
+    EnvHubSubmissionReviewView,
     EnvHubSubmissionView,
 )
 from simulate.views.harness_named_suites import HarnessNamedSuiteViewSet
@@ -1312,6 +1313,11 @@ urlpatterns += [
         _ENV_HUB + "submissions/<uuid:submission_id>/",
         EnvHubSubmissionDetailView.as_view(),
         name="env-hub-submission-detail",
+    ),
+    path(
+        _ENV_HUB + "submissions/<uuid:submission_id>/review/",
+        EnvHubSubmissionReviewView.as_view(),
+        name="env-hub-submission-review",
     ),
     path(
         _ENV_HUB + "environments/<str:handle>/<str:name>/pull/",

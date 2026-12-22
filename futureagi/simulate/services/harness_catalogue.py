@@ -20,6 +20,7 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Count, F, Q
 
+from omega_hub.permissions import is_maintainer
 from simulate.models import (
     EnvHubVersion,
     HarnessAgentBinding,
@@ -32,6 +33,7 @@ from simulate.selectors.env_hub import (
     DEFERRED_LIST_FIELDS,
     is_certified_hub_version,
     is_official_hub_version,
+    is_public_version,
     private_latest_versions,
     public_versions,
 )
@@ -296,7 +298,10 @@ class _PrivateHubLookup:
 def _catalogue_features(*, private_registry_enabled: bool) -> dict[str, bool]:
     return {
         "private_registry": bool(private_registry_enabled),
-        "community_hub": bool(getattr(settings, "ENV_HUB_PUBLIC_PUBLISH", False)),
+        "community_hub": bool(
+            private_registry_enabled
+            and getattr(settings, "ENV_HUB_PUBLIC_PUBLISH", False)
+        ),
     }
 
 
@@ -340,6 +345,8 @@ def _hub_drawer_fields(
     organization: Any,
     *,
     private_registry_enabled: bool,
+    community_hub_enabled: bool = False,
+    user_is_maintainer: bool = False,
 ) -> dict[str, Any]:
     if not private_registry_enabled or hub_version is None:
         return {
@@ -348,9 +355,12 @@ def _hub_drawer_fields(
             "hub_name": None,
             "hub_version": None,
             "can_fork": False,
+            "can_moderate": False,
+            "can_report": False,
         }
     entry = hub_version.entry
     publisher = entry.publisher
+    is_public = is_public_version(hub_version)
     return {
         "hub_ref": f"@{publisher.handle}/{entry.name}",
         "hub_handle": publisher.handle,
@@ -361,6 +371,10 @@ def _hub_drawer_fields(
             organization,
             private_registry_enabled=private_registry_enabled,
         ),
+        "can_moderate": bool(
+            community_hub_enabled and user_is_maintainer and is_public
+        ),
+        "can_report": bool(community_hub_enabled and is_public),
     }
 
 
@@ -902,6 +916,8 @@ def _serialize_release_entry(
     hub_version: EnvHubVersion | None = None,
     source_kind_override: str | None = None,
     private_registry_enabled: bool = False,
+    community_hub_enabled: bool = False,
+    user_is_maintainer: bool = False,
 ) -> dict[str, Any]:
     raw_name = str(release["name"])
     hub_metadata = _hub_metadata_for_version(hub_version)
@@ -1105,6 +1121,8 @@ def _serialize_release_entry(
             hub_version,
             organization,
             private_registry_enabled=private_registry_enabled,
+            community_hub_enabled=community_hub_enabled,
+            user_is_maintainer=user_is_maintainer,
         ),
     }
 
@@ -1117,6 +1135,8 @@ def _serialize_hub_entry(
     usage_by_digest: dict[str, int],
     interest_by_key: dict[str, tuple[int, bool]],
     private_registry_enabled: bool,
+    community_hub_enabled: bool = False,
+    user_is_maintainer: bool = False,
 ) -> dict[str, Any]:
     entry = hub_version.entry
     publisher = entry.publisher
@@ -1175,6 +1195,8 @@ def _serialize_hub_entry(
             hub_version,
             organization,
             private_registry_enabled=private_registry_enabled,
+            community_hub_enabled=community_hub_enabled,
+            user_is_maintainer=user_is_maintainer,
         ),
     }
 
@@ -1237,6 +1259,8 @@ def _serialize_external_entry(
         "hub_name": None,
         "hub_version": None,
         "can_fork": False,
+        "can_moderate": False,
+        "can_report": False,
     }
 
 
@@ -1291,6 +1315,10 @@ def _visible_entries(
         else _PrivateHubLookup({}, {}, ())
     )
     community_versions = _community_hub_versions() if include_private_hub else ()
+    community_hub_enabled = bool(
+        include_private_hub and getattr(settings, "ENV_HUB_PUBLIC_PUBLISH", False)
+    )
+    user_is_maintainer = is_maintainer(user) if community_hub_enabled else False
     usage_by_digest = _usage_counts_by_digest(organization)
     interest_by_key = _interest_summary_by_key(organization, user)
 
@@ -1341,6 +1369,8 @@ def _visible_entries(
                 hub_version=matched_hub,
                 source_kind_override=source_kind_override,
                 private_registry_enabled=include_private_hub,
+                community_hub_enabled=community_hub_enabled,
+                user_is_maintainer=user_is_maintainer,
             )
         )
         if include_private_hub:
@@ -1376,6 +1406,8 @@ def _visible_entries(
                     usage_by_digest=usage_by_digest,
                     interest_by_key=interest_by_key,
                     private_registry_enabled=include_private_hub,
+                    community_hub_enabled=community_hub_enabled,
+                    user_is_maintainer=user_is_maintainer,
                 )
             )
             _record_seen_digests(
@@ -1403,6 +1435,8 @@ def _visible_entries(
                     usage_by_digest=usage_by_digest,
                     interest_by_key=interest_by_key,
                     private_registry_enabled=include_private_hub,
+                    community_hub_enabled=community_hub_enabled,
+                    user_is_maintainer=user_is_maintainer,
                 )
             )
             _record_seen_digests(

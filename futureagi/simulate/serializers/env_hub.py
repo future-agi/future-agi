@@ -17,6 +17,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from rest_framework import serializers
 
 from omega_hub.models import Publisher
+from omega_hub.services import blocklist
 from simulate.models.env_hub import (
     EnvHubAnswerExposure,
     EnvHubCertification,
@@ -25,6 +26,7 @@ from simulate.models.env_hub import (
     EnvHubEvalCard,
     EnvHubPackaging,
     EnvHubReplay,
+    EnvHubReviewStatus,
     EnvHubVersion,
     EnvHubVisibility,
 )
@@ -32,7 +34,7 @@ from simulate.models.harness_release import (
     HarnessEnvironmentRelease,
     HarnessSuiteRelease,
 )
-from simulate.selectors.env_hub import is_public_version
+from simulate.selectors.env_hub import is_public_version, public_moderation_category
 from simulate.services.env_hub.preview import (
     ALLOWED_WITHHELD_KINDS,
     CANONICAL_WITHHELD_KIND_ORDER,
@@ -991,9 +993,18 @@ class SubmissionCheckStatus(StrEnum):
     NOT_CHECKED = "not_checked"
 
 
+class EnvHubReviewDecision(StrEnum):
+    APPROVE = "approve"
+    REJECT = "reject"
+
+
 class EnvHubModerationAction(StrEnum):
     YANK = "yank"
     UNLIST = "unlist"
+    QUARANTINE = "quarantine"
+    REMOVE = "remove"
+    RESTORE = "restore"
+    REPORT = "report"
 
 
 _STATIC_CHECK_SPECS: tuple[tuple[str, str], ...] = (
@@ -1211,6 +1222,8 @@ def serialize_submission_status(
     version: EnvHubVersion,
     *,
     features: Mapping[str, bool],
+    can_review: bool = False,
+    can_moderate: bool = False,
 ) -> dict[str, Any]:
     """Serialize live submission status (S1-S10, C1-C8, sample, failure, digests, features)."""
     entry = version.entry
@@ -1343,6 +1356,24 @@ def serialize_submission_status(
             if version.created_at is not None
             else None
         ),
+        "review_status": str(version.review_status),
+        "reviewed_at": (
+            _format_datetime(version.reviewed_at)
+            if version.reviewed_at is not None
+            else None
+        ),
+        "review_note": version.review_note or "",
+        "can_review": bool(can_review),
+        "can_moderate": bool(can_moderate),
+        "moderation_category": public_moderation_category(entry),
+        "license_spdx": version.license_spdx or "",
+        "license_notice": version.license_notice or "",
+        "data_licenses": (
+            list(version.data_licenses)
+            if isinstance(version.data_licenses, list)
+            else []
+        ),
+        "answer_exposure": str(version.answer_exposure),
         "parent_version_id": (
             str(version.parent_version_id) if version.parent_version_id else None
         ),
@@ -1381,12 +1412,67 @@ class EnvHubForkRequestSerializer(serializers.Serializer):
     title = serializers.CharField(required=False, allow_blank=True, max_length=120)
 
 
+class EnvHubReviewRequestSerializer(serializers.Serializer):
+    decision = serializers.ChoiceField(
+        choices=tuple(item.value for item in EnvHubReviewDecision)
+    )
+    note = serializers.CharField(
+        required=False, allow_blank=True, default="", max_length=2000
+    )
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        decision = EnvHubReviewDecision(attrs["decision"])
+        note = (attrs.get("note") or "").strip()
+        if decision is EnvHubReviewDecision.REJECT and not note:
+            raise serializers.ValidationError(
+                {"note": "A non-empty note is required when rejecting a submission."}
+            )
+        attrs["note"] = note
+        return attrs
+
+
 class EnvHubModerateRequestSerializer(serializers.Serializer):
     action = serializers.ChoiceField(
         choices=tuple(action.value for action in EnvHubModerationAction)
     )
     version = serializers.CharField(required=False, allow_blank=True, max_length=32)
-    reason = serializers.CharField(required=False, allow_blank=True, max_length=280)
+    category = serializers.CharField(required=False, allow_blank=True, max_length=64)
+    note = serializers.CharField(required=False, allow_blank=True, max_length=2000)
+    reason = serializers.CharField(required=False, allow_blank=True, max_length=2000)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        action = EnvHubModerationAction(attrs["action"])
+        raw_category = (attrs.get("category") or "").strip()
+        raw_note = (attrs.get("note") or "").strip()
+        raw_reason = (attrs.get("reason") or "").strip()
+
+        if action in (EnvHubModerationAction.YANK, EnvHubModerationAction.UNLIST):
+            if len(raw_reason) > 280:
+                raise serializers.ValidationError(
+                    {"reason": "Ensure this field has no more than 280 characters."}
+                )
+            return attrs
+
+        if action in (
+            EnvHubModerationAction.QUARANTINE,
+            EnvHubModerationAction.REMOVE,
+            EnvHubModerationAction.REPORT,
+        ):
+            if raw_category not in blocklist.CATEGORIES:
+                allowed = ", ".join(blocklist.CATEGORIES)
+                raise serializers.ValidationError(
+                    {"category": f"category must be one of: {allowed}."}
+                )
+
+        if action is EnvHubModerationAction.REMOVE and not (raw_note or raw_reason):
+            raise serializers.ValidationError(
+                {"note": "A non-empty note is required to remove an entry."}
+            )
+
+        attrs["category"] = raw_category
+        attrs["note"] = raw_note
+        attrs["reason"] = raw_reason
+        return attrs
 
 
 class EnvHubPublisherClaimRequestSerializer(serializers.Serializer):
@@ -1490,16 +1576,49 @@ def serialize_fork_result(
     }
 
 
+def serialize_review_result(
+    version: EnvHubVersion,
+    *,
+    decision: EnvHubReviewDecision,
+) -> dict[str, Any]:
+    """Serialize the result of a maintainer community review decision."""
+    entry = version.entry
+    publisher = entry.publisher
+    return {
+        "id": str(version.id),
+        "ref": f"@{publisher.handle}/{entry.name}",
+        "handle": publisher.handle,
+        "name": entry.name,
+        "version": version.version,
+        "decision": decision.value,
+        "review_status": str(version.review_status),
+        "reviewed_at": (
+            _format_datetime(version.reviewed_at)
+            if version.reviewed_at is not None
+            else None
+        ),
+        "review_note": version.review_note or "",
+        "published_at": (
+            _format_datetime(version.published_at)
+            if version.published_at is not None
+            else None
+        ),
+        "entry_status": str(entry.status),
+    }
+
+
 def serialize_moderation_result(
     *,
     action: EnvHubModerationAction,
     entry: EnvHubEntry,
     version: EnvHubVersion | None,
     latest_version: EnvHubVersion | None,
+    category: str | None = None,
+    blocked_digests: Sequence[str] | None = None,
 ) -> dict[str, Any]:
-    """Serialize the outcome of a publisher `yank` or `unlist` moderation action."""
+    """Serialize the outcome of a moderation or report action without exposing private notes."""
     publisher = entry.publisher
-    return {
+    payload: dict[str, Any] = {
         "action": action.value,
         "ref": f"@{publisher.handle}/{entry.name}",
         "handle": publisher.handle,
@@ -1518,6 +1637,11 @@ def serialize_moderation_result(
             latest_version.version if latest_version is not None else None
         ),
     }
+    if category is not None:
+        payload["category"] = category
+    if blocked_digests is not None:
+        payload["blocked_digests"] = list(blocked_digests)
+    return payload
 
 
 def serialize_claimed_publisher(publisher: Publisher) -> dict[str, Any]:
@@ -1643,6 +1767,18 @@ class EnvHubSubmissionStatusResponseSerializer(serializers.Serializer):
     yanked_at = serializers.CharField(allow_null=True)
     yanked_reason = serializers.CharField(allow_blank=True)
     created_at = serializers.CharField(allow_null=True)
+    review_status = serializers.ChoiceField(choices=EnvHubReviewStatus.values)
+    reviewed_at = serializers.CharField(allow_null=True)
+    review_note = serializers.CharField(allow_blank=True)
+    can_review = serializers.BooleanField()
+    can_moderate = serializers.BooleanField()
+    moderation_category = serializers.CharField(allow_blank=True)
+    license_spdx = serializers.CharField(allow_blank=True)
+    license_notice = serializers.CharField(allow_blank=True)
+    data_licenses = serializers.ListField(
+        child=serializers.DictField(child=JsonValueField())
+    )
+    answer_exposure = serializers.ChoiceField(choices=EnvHubAnswerExposure.values)
     parent_version_id = serializers.UUIDField(allow_null=True)
     digests = EnvHubSubmissionDigestsSerializer()
     sample = EnvHubSubmissionSampleSerializer()
@@ -1711,6 +1847,22 @@ class EnvHubForkResponseSerializer(serializers.Serializer):
     digests = EnvHubForkDigestsSerializer()
 
 
+class EnvHubReviewResponseSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    ref = serializers.CharField()
+    handle = serializers.CharField()
+    name = serializers.CharField()
+    version = serializers.CharField()
+    decision = serializers.ChoiceField(
+        choices=tuple(item.value for item in EnvHubReviewDecision)
+    )
+    review_status = serializers.ChoiceField(choices=EnvHubReviewStatus.values)
+    reviewed_at = serializers.CharField(allow_null=True)
+    review_note = serializers.CharField(allow_blank=True)
+    published_at = serializers.CharField(allow_null=True)
+    entry_status = serializers.ChoiceField(choices=EnvHubEntryStatus.values)
+
+
 class EnvHubModerationResponseSerializer(serializers.Serializer):
     action = serializers.ChoiceField(
         choices=tuple(item.value for item in EnvHubModerationAction)
@@ -1723,6 +1875,10 @@ class EnvHubModerationResponseSerializer(serializers.Serializer):
     yanked_at = serializers.CharField(allow_null=True)
     yanked_reason = serializers.CharField(allow_blank=True)
     latest_version = serializers.CharField(allow_null=True)
+    category = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    blocked_digests = serializers.ListField(
+        child=serializers.CharField(), required=False
+    )
 
 
 class EnvHubPublisherClaimResponseSerializer(serializers.Serializer):
@@ -1924,7 +2080,7 @@ class EnvHubPublicEnvironmentReplaysResponseSerializer(serializers.Serializer):
 class EnvHubPublicNoticeGoneResponseSerializer(serializers.Serializer):
     schema = serializers.CharField()
     status = serializers.ChoiceField(choices=EnvHubEntryStatus.values)
-    category = serializers.ChoiceField(choices=EnvHubEntryStatus.values)
+    category = serializers.CharField()
     ref = serializers.CharField()
     handle = serializers.CharField()
     name = serializers.CharField()
@@ -2042,6 +2198,9 @@ __all__ = [
     "EnvHubPullRequestSerializer",
     "EnvHubPullResponseSerializer",
     "EnvHubPullUrlsSerializer",
+    "EnvHubReviewDecision",
+    "EnvHubReviewRequestSerializer",
+    "EnvHubReviewResponseSerializer",
     "EnvHubStaticCheckSerializer",
     "EnvHubSubmissionCheckSerializer",
     "EnvHubSubmissionDigestsSerializer",
@@ -2064,6 +2223,7 @@ __all__ = [
     "serialize_notice_entry",
     "serialize_pull_result",
     "serialize_replay",
+    "serialize_review_result",
     "serialize_submission",
     "serialize_submission_status",
     "validate_catalog_document",

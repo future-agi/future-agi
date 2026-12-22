@@ -38,11 +38,16 @@ from omega_hub.models import Publisher
 from omega_hub.permissions import (
     can_act_for_publisher,
     is_hub_token,
+    is_maintainer,
     scoped_org_id,
     uses_org_api_key,
 )
 from omega_hub.services import publishers as omega_publishers
-from omega_hub.throttles import HubAnonReadThrottle, HubSubmitThrottle
+from omega_hub.throttles import (
+    HubAnonReadThrottle,
+    HubReportWriteThrottle,
+    HubSubmitThrottle,
+)
 from simulate.models.env_hub import (
     EnvHubCertification,
     EnvHubEntry,
@@ -51,16 +56,20 @@ from simulate.models.env_hub import (
 )
 from simulate.selectors.env_hub import (
     DEFERRED_LIST_FIELDS,
+    entry_for_maintainer_moderation,
     entry_for_moderation,
     private_notice_entry,
     private_version_for_ref,
+    public_entry_for_report,
     public_eval_cards_for_version,
     public_latest_versions,
+    public_moderation_category,
     public_notice_entry,
     public_replays_for_version,
     public_version_for_ref,
     public_versions,
     public_versions_for_ref,
+    submission_for_maintainer,
     submission_for_organization,
 )
 from simulate.serializers.env_hub import (
@@ -80,6 +89,9 @@ from simulate.serializers.env_hub import (
     EnvHubPublisherClaimResponseSerializer,
     EnvHubPullRequestSerializer,
     EnvHubPullResponseSerializer,
+    EnvHubReviewDecision,
+    EnvHubReviewRequestSerializer,
+    EnvHubReviewResponseSerializer,
     EnvHubSubmissionResponseSerializer,
     EnvHubSubmissionStatusResponseSerializer,
     EnvHubSubmissionUploadSerializer,
@@ -90,6 +102,7 @@ from simulate.serializers.env_hub import (
     serialize_notice_entry,
     serialize_pull_result,
     serialize_replay,
+    serialize_review_result,
     serialize_submission,
     serialize_submission_status,
     withheld_summary_for_version,
@@ -106,6 +119,11 @@ from simulate.services.env_hub.publishing import (
     EnvHubPublishError,
     fork_version,
     pull_version,
+    quarantine_hub_entry,
+    remove_hub_entry,
+    report_hub_entry,
+    restore_hub_entry,
+    review_submission,
     unlist_hub_entry,
     yank_hub_version,
 )
@@ -232,7 +250,7 @@ def _notice_gone_response(
     payload = {
         "schema": CATALOG_SCHEMA_ID,
         "status": entry_status,
-        "category": entry_status,
+        "category": public_moderation_category(notice_entry),
         "ref": notice["ref"],
         "handle": notice["handle"],
         "name": notice["name"],
@@ -1097,13 +1115,56 @@ class EnvHubSubmissionView(APIView):
 
 
 _MAX_IDEMPOTENCY_KEY_CHARS = 255
+_MAX_MODERATE_PEEK_BYTES = 65536
+_PUBLIC_MODERATION_ACTIONS = frozenset(
+    {
+        EnvHubModerationAction.QUARANTINE,
+        EnvHubModerationAction.REMOVE,
+        EnvHubModerationAction.RESTORE,
+        EnvHubModerationAction.REPORT,
+    }
+)
+_PUBLIC_MODERATION_ACTION_VALUES = frozenset(
+    action.value for action in _PUBLIC_MODERATION_ACTIONS
+)
 
 
 def _env_hub_features() -> dict[str, bool]:
+    private_enabled = bool(getattr(settings, "ENV_HUB_PRIVATE_PUBLISH", False))
     return {
-        "private_registry": bool(getattr(settings, "ENV_HUB_PRIVATE_PUBLISH", False)),
-        "community_hub": bool(getattr(settings, "ENV_HUB_PUBLIC_PUBLISH", False)),
+        "private_registry": private_enabled,
+        "community_hub": bool(
+            private_enabled and getattr(settings, "ENV_HUB_PUBLIC_PUBLISH", False)
+        ),
     }
+
+
+def _is_session_maintainer(request: Request) -> bool:
+    if is_hub_token(request) or uses_org_api_key(request):
+        return False
+    return is_maintainer(request.user, bound_org_id=scoped_org_id(request))
+
+
+def _session_required_error(request: Request, *, action_label: str) -> Response | None:
+    if is_hub_token(request):
+        return Response(
+            build_error_envelope(
+                f"Hub tokens cannot {action_label}; use a signed-in session.",
+                status_code=status.HTTP_403_FORBIDDEN,
+                code="OMEGA_HUB_TOKEN_SCOPE",
+            ),
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    if uses_org_api_key(request):
+        return Response(
+            build_error_envelope(
+                f"A signed-in session is required to {action_label}.",
+                status_code=status.HTTP_403_FORBIDDEN,
+                code="OMEGA_HUB_SESSION_REQUIRED",
+            ),
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    return None
 
 
 def _publish_error_response(exc: EnvHubPublishError) -> Response:
@@ -1123,7 +1184,7 @@ def _private_notice_gone_response(notice_entry: EnvHubEntry) -> Response:
     return Response(
         {
             "status": entry_status,
-            "category": entry_status,
+            "category": public_moderation_category(notice_entry),
             "ref": f"@{publisher.handle}/{notice_entry.name}",
             "handle": publisher.handle,
             "name": notice_entry.name,
@@ -1227,20 +1288,140 @@ class EnvHubSubmissionDetailView(EnvHubPrivateAPIView):
             workspace = None
         else:
             organization, workspace = request_scope(request)
+
+        public_publish_enabled = bool(getattr(settings, "ENV_HUB_PUBLIC_PUBLISH", False))
+        caller_is_maintainer = public_publish_enabled and _is_session_maintainer(request)
+        bound_org_id = scoped_org_id(request)
+
         version = submission_for_organization(submission_id, organization, workspace)
+        via_maintainer = False
         if version is None:
+            if caller_is_maintainer:
+                version = submission_for_maintainer(
+                    submission_id,
+                    request.user,
+                    bound_org_id=bound_org_id,
+                )
+                via_maintainer = version is not None
+            if version is None:
+                raise NotFound(detail=_NOT_FOUND_DETAIL)
+
+        if not via_maintainer and not _can_act_for_entry_publisher(
+            request, version.entry.publisher
+        ):
+            if (
+                caller_is_maintainer
+                and version.entry.visibility == EnvHubVisibility.PUBLIC.value
+            ):
+                version = submission_for_maintainer(
+                    submission_id,
+                    request.user,
+                    bound_org_id=bound_org_id,
+                )
+                if version is None:
+                    raise NotFound(detail=_NOT_FOUND_DETAIL)
+                via_maintainer = True
+            else:
+                return Response(
+                    build_error_envelope(
+                        "Only an authorized publisher admin can view submission status.",
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        code=PackageErrorCode.PUBLISHER_FORBIDDEN.value,
+                    ),
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+        is_public_entry = version.entry.visibility == EnvHubVisibility.PUBLIC.value
+        return Response(
+            serialize_submission_status(
+                version,
+                features=_env_hub_features(),
+                can_review=bool(caller_is_maintainer and is_public_entry),
+                can_moderate=bool(caller_is_maintainer and is_public_entry),
+            ),
+            status=status.HTTP_200_OK,
+        )
+
+
+@workspace_read_only
+class EnvHubSubmissionReviewView(EnvHubPrivateAPIView):
+    """POST /simulate/api/hub/submissions/{id}/review/ — maintainer approve or reject."""
+
+    authentication_classes = [HubTokenAuthentication, APIKeyAuthentication]
+    http_method_names = ["post", "options"]
+
+    def initial(self, request: Request, *args: Any, **kwargs: Any) -> None:
+        if not getattr(settings, "ENV_HUB_PUBLIC_PUBLISH", False):
             raise NotFound(detail=_NOT_FOUND_DETAIL)
-        if not _can_act_for_entry_publisher(request, version.entry.publisher):
+        super().initial(request, *args, **kwargs)
+
+    def handle_exception(self, exc: Exception) -> Response:
+        if isinstance(exc, HubError):
+            return _hub_error_response(exc)
+        return super().handle_exception(exc)
+
+    @swagger_auto_schema(
+        request_body=EnvHubReviewRequestSerializer,
+        responses={
+            200: EnvHubReviewResponseSerializer,
+            400: ApiTextErrorResponseSerializer,
+            403: EnvHubForbiddenErrorSerializer,
+            404: ApiTextErrorResponseSerializer,
+            409: ApiTextErrorResponseSerializer,
+        },
+    )
+    def post(self, request: Request, submission_id: uuid.UUID) -> Response:
+        session_error = _session_required_error(
+            request, action_label="review submissions"
+        )
+        if session_error is not None:
+            return session_error
+
+        bound_org_id = scoped_org_id(request)
+        if not is_maintainer(request.user, bound_org_id=bound_org_id):
             return Response(
                 build_error_envelope(
-                    "Only an authorized publisher admin can view submission status.",
+                    "Only an Environment Hub maintainer can review community submissions.",
                     status_code=status.HTTP_403_FORBIDDEN,
-                    code=PackageErrorCode.PUBLISHER_FORBIDDEN.value,
+                    code="OMEGA_HUB_NOT_MAINTAINER",
                 ),
                 status=status.HTTP_403_FORBIDDEN,
             )
+
+        serializer = EnvHubReviewRequestSerializer(data=request.data or {})
+        if not serializer.is_valid():
+            return Response(
+                build_error_envelope(
+                    serializer.errors,
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                ),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        version = submission_for_maintainer(
+            submission_id,
+            request.user,
+            bound_org_id=bound_org_id,
+        )
+        if version is None:
+            raise NotFound(detail=_NOT_FOUND_DETAIL)
+
+        validated = serializer.validated_data
+        decision = EnvHubReviewDecision(validated["decision"])
+        note = validated.get("note", "")
+
+        try:
+            reviewed = review_submission(
+                version,
+                decision=decision,
+                actor=request.user,
+                note=note,
+            )
+        except EnvHubPublishError as exc:
+            return _publish_error_response(exc)
+
         return Response(
-            serialize_submission_status(version, features=_env_hub_features()),
+            serialize_review_result(reviewed, decision=decision),
             status=status.HTTP_200_OK,
         )
 
@@ -1421,9 +1602,15 @@ class EnvHubEnvironmentForkView(EnvHubPrivateAPIView):
 
 
 class EnvHubEnvironmentModerateView(EnvHubPrivateAPIView):
-    """POST /simulate/api/hub/environments/{handle}/{name}/moderate/ — publisher yank and unlist."""
+    """POST /simulate/api/hub/environments/{handle}/{name}/moderate/ — yank, unlist, quarantine, remove, restore, report."""
 
+    authentication_classes = [HubTokenAuthentication, APIKeyAuthentication]
     http_method_names = ["post", "options"]
+
+    def handle_exception(self, exc: Exception) -> Response:
+        if isinstance(exc, HubError):
+            return _hub_error_response(exc)
+        return super().handle_exception(exc)
 
     @viewer_denied("moderate an environment")
     @swagger_auto_schema(
@@ -1434,6 +1621,7 @@ class EnvHubEnvironmentModerateView(EnvHubPrivateAPIView):
             403: EnvHubForbiddenErrorSerializer,
             404: ApiTextErrorResponseSerializer,
             409: ApiTextErrorResponseSerializer,
+            429: ApiTextErrorResponseSerializer,
         },
     )
     def post(self, request: Request, handle: str, name: str) -> Response:
@@ -1447,11 +1635,149 @@ class EnvHubEnvironmentModerateView(EnvHubPrivateAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        validated = serializer.validated_data
+        action = EnvHubModerationAction(validated["action"])
+        normalized_handle = _normalize_handle(handle)
+        category = (validated.get("category") or "").strip()
+        note = (validated.get("note") or "").strip()
+        reason = (validated.get("reason") or "").strip()
+        effective_note = note or reason
+
+        if action in _PUBLIC_MODERATION_ACTIONS:
+            if not getattr(settings, "ENV_HUB_PUBLIC_PUBLISH", False):
+                raise NotFound(detail=_NOT_FOUND_DETAIL)
+
+            session_error = _session_required_error(
+                request,
+                action_label=(
+                    "report an environment"
+                    if action is EnvHubModerationAction.REPORT
+                    else "moderate a public environment"
+                ),
+            )
+            if session_error is not None:
+                return session_error
+
+            if action is EnvHubModerationAction.REPORT:
+                throttle = HubReportWriteThrottle()
+                if not throttle.allow_request(request, self):
+                    raise Throttled(wait=throttle.wait())
+
+                entry = public_entry_for_report(normalized_handle, name)
+                if entry is None:
+                    raise NotFound(detail=_NOT_FOUND_DETAIL)
+
+                try:
+                    report_hub_entry(
+                        entry,
+                        category=category,
+                        note=effective_note,
+                        actor=request.user,
+                    )
+                except EnvHubPublishError as exc:
+                    return _publish_error_response(exc)
+
+                return Response(
+                    serialize_moderation_result(
+                        action=action,
+                        entry=entry,
+                        version=None,
+                        latest_version=entry.latest_version,
+                        category=category,
+                    ),
+                    status=status.HTTP_200_OK,
+                )
+
+            bound_org_id = scoped_org_id(request)
+            if not is_maintainer(request.user, bound_org_id=bound_org_id):
+                return Response(
+                    build_error_envelope(
+                        "Only an Environment Hub maintainer can perform this moderation action.",
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        code="OMEGA_HUB_NOT_MAINTAINER",
+                    ),
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            entry = entry_for_maintainer_moderation(
+                normalized_handle,
+                name,
+                request.user,
+                bound_org_id=bound_org_id,
+            )
+            if entry is None:
+                raise NotFound(detail=_NOT_FOUND_DETAIL)
+
+            try:
+                if action is EnvHubModerationAction.QUARANTINE:
+                    updated_entry = quarantine_hub_entry(
+                        entry,
+                        category=category,
+                        note=effective_note,
+                        actor=request.user,
+                    )
+                    return Response(
+                        serialize_moderation_result(
+                            action=action,
+                            entry=updated_entry,
+                            version=None,
+                            latest_version=updated_entry.latest_version,
+                            category=category,
+                        ),
+                        status=status.HTTP_200_OK,
+                    )
+
+                if action is EnvHubModerationAction.REMOVE:
+                    updated_entry, blocked_digests = remove_hub_entry(
+                        entry,
+                        category=category,
+                        note=effective_note,
+                        actor=request.user,
+                    )
+                    return Response(
+                        serialize_moderation_result(
+                            action=action,
+                            entry=updated_entry,
+                            version=None,
+                            latest_version=updated_entry.latest_version,
+                            category=category,
+                            blocked_digests=blocked_digests,
+                        ),
+                        status=status.HTTP_200_OK,
+                    )
+
+                updated_entry = restore_hub_entry(
+                    entry,
+                    note=effective_note,
+                    actor=request.user,
+                )
+                return Response(
+                    serialize_moderation_result(
+                        action=action,
+                        entry=updated_entry,
+                        version=None,
+                        latest_version=updated_entry.latest_version,
+                    ),
+                    status=status.HTTP_200_OK,
+                )
+            except EnvHubPublishError as exc:
+                return _publish_error_response(exc)
+
+        if is_hub_token(request):
+            return Response(
+                build_error_envelope(
+                    "Hub tokens cannot moderate environments; use a signed-in session.",
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    code="OMEGA_HUB_TOKEN_SCOPE",
+                ),
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         organization, workspace = request_scope(request)
         entry = entry_for_moderation(
             organization,
             workspace,
-            _normalize_handle(handle),
+            normalized_handle,
             name,
         )
         if entry is None:
@@ -1466,10 +1792,6 @@ class EnvHubEnvironmentModerateView(EnvHubPrivateAPIView):
                 ),
                 status=status.HTTP_403_FORBIDDEN,
             )
-
-        validated = serializer.validated_data
-        action = EnvHubModerationAction(validated["action"])
-        reason = (validated.get("reason") or "").strip()
 
         try:
             if action is EnvHubModerationAction.YANK:
@@ -1506,6 +1828,37 @@ class EnvHubEnvironmentModerateView(EnvHubPrivateAPIView):
             )
         except EnvHubPublishError as exc:
             return _publish_error_response(exc)
+
+
+def _is_moderate_workspace_write_exempt(request: Any) -> bool:
+    """Skip workspace viewer write refusal for public report and maintainer moderation actions."""
+    if getattr(request, "method", None) != "POST":
+        return False
+    raw_request = getattr(request, "_request", request)
+    try:
+        raw_length = int(raw_request.META.get("CONTENT_LENGTH") or 0)
+    except (TypeError, ValueError):
+        raw_length = 0
+    if raw_length > _MAX_MODERATE_PEEK_BYTES:
+        return False
+    try:
+        raw_body = raw_request.body
+    except Exception:  # noqa: BLE001
+        return False
+    if not raw_body or len(raw_body) > _MAX_MODERATE_PEEK_BYTES:
+        return False
+    try:
+        payload = json.loads(raw_body)
+    except (UnicodeDecodeError, ValueError):
+        return False
+    if not isinstance(payload, Mapping):
+        return False
+    return payload.get("action") in _PUBLIC_MODERATION_ACTION_VALUES
+
+
+EnvHubEnvironmentModerateView.post._workspace_write_exempt_when = (
+    _is_moderate_workspace_write_exempt
+)
 
 
 class EnvHubPublisherClaimView(EnvHubPrivateAPIView):
@@ -1599,6 +1952,7 @@ __all__ = [
     "EnvHubPublicEnvironmentTasksView",
     "EnvHubPublisherClaimView",
     "EnvHubSubmissionDetailView",
+    "EnvHubSubmissionReviewView",
     "EnvHubSubmissionView",
     "PublicEnvironmentSort",
     "PublicLicenseFilter",

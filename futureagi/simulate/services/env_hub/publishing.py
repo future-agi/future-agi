@@ -26,7 +26,8 @@ from django.utils import timezone
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from omega_hub import conf as omega_hub_conf
-from omega_hub.models import Publisher
+from omega_hub.errors import HubError
+from omega_hub.models import AuditEvent, Publisher
 from omega_hub.services import audit, blocklist
 from omega_hub.services.refs import is_semver, semver_key
 from simulate.models import (
@@ -45,9 +46,11 @@ from simulate.models.env_hub import (
     EnvHubVisibility,
     UnknownLicenseSpdx,
 )
+from simulate.selectors.env_hub import EnvHubAuditAction, EnvHubAuditTarget
 from simulate.serializers.env_hub import (
     CatalogDataSource,
     CatalogLicenseScope,
+    EnvHubReviewDecision,
     derive_suite_data_source,
 )
 from simulate.services import harness_releases, harness_storage
@@ -89,19 +92,8 @@ _IN_OFFICIAL_SEED: ContextVar[bool] = ContextVar(
 
 PULL_URL_TTL_SECONDS = 600
 _MAX_YANK_REASON_CHARS = 280
+_MAX_MODERATION_NOTE_CHARS = 2000
 _MAX_HUB_NAME_CHARS = 40
-
-
-class EnvHubAuditAction(StrEnum):
-    VERSION_PULLED = "env_hub.version.pulled"
-    VERSION_FORKED = "env_hub.version.forked"
-    VERSION_YANKED = "env_hub.version.yanked"
-    ENTRY_UNLISTED = "env_hub.entry.unlisted"
-
-
-class EnvHubAuditTarget(StrEnum):
-    VERSION = "env_hub_version"
-    ENTRY = "env_hub_entry"
 
 
 class OfficialSourceKind(StrEnum):
@@ -133,8 +125,13 @@ class PublishErrorCode(StrEnum):
     VERSION_NOT_PUBLISHED = "version_not_published"
     VERSION_EXISTS = "version_exists"
     ENTRY_ALREADY_UNLISTED = "entry_already_unlisted"
+    ENTRY_ALREADY_LISTED = "entry_already_listed"
     ENTRY_VISIBILITY_CONFLICT = "entry_visibility_conflict"
     REVIEW_REQUIRED = "review_required"
+    REVIEW_NOT_ELIGIBLE = "review_not_eligible"
+    REVIEW_NOTE_REQUIRED = "review_note_required"
+    MODERATION_CATEGORY_INVALID = "moderation_category_invalid"
+    MODERATION_NOTE_REQUIRED = "moderation_note_required"
 
 
 class UnpublishedReason(StrEnum):
@@ -2506,6 +2503,463 @@ def unlist_hub_entry(
     return locked_entry
 
 
+def _validated_moderation_category(category: str) -> str:
+    try:
+        return blocklist.check_category(category)
+    except HubError as exc:
+        raise EnvHubPublishError(
+            PublishErrorCode.MODERATION_CATEGORY_INVALID,
+            exc.message or "Invalid moderation category.",
+            status_code=400,
+        ) from exc
+
+
+def _block_version_digests(
+    version: EnvHubVersion,
+    *,
+    actor: Any,
+    category: str,
+    note: str,
+) -> list[str]:
+    blocked: list[str] = []
+    package_digest = (
+        version.package_digest
+        if version.package_digest and blocklist.DIGEST.match(version.package_digest)
+        else None
+    )
+    raw_archive_hex = (version.archive_sha256 or "").removeprefix("sha256:")
+    archive_hex = (
+        raw_archive_hex
+        if raw_archive_hex and blocklist.SHA256.match(raw_archive_hex)
+        else None
+    )
+
+    need_pkg = bool(
+        package_digest and not blocklist.is_blocked(digest=package_digest)
+    )
+    need_archive = bool(
+        archive_hex and not blocklist.is_blocked(bundle_sha256=archive_hex)
+    )
+    if need_pkg and need_archive:
+        blocklist.add_bare(
+            actor,
+            digest=package_digest,
+            bundle_sha256=archive_hex,
+            category=category,
+            note=note,
+        )
+    elif need_pkg:
+        blocklist.add_bare(
+            actor,
+            digest=package_digest,
+            category=category,
+            note=note,
+        )
+    elif need_archive:
+        blocklist.add_bare(
+            actor,
+            bundle_sha256=archive_hex,
+            category=category,
+            note=note,
+        )
+
+    if package_digest:
+        blocked.append(package_digest)
+    if archive_hex:
+        blocked.append(f"sha256:{archive_hex}")
+
+    release_digests: list[str] = []
+    for candidate in (
+        version.environment_digest,
+        (
+            version.environment_release.digest
+            if version.environment_release_id
+            and version.environment_release is not None
+            else ""
+        ),
+        version.suite_digest,
+        (
+            version.suite_release.digest
+            if version.suite_release_id and version.suite_release is not None
+            else ""
+        ),
+        (
+            version.public_suite_release.digest
+            if version.public_suite_release_id
+            and version.public_suite_release is not None
+            else ""
+        ),
+    ):
+        if candidate and blocklist.DIGEST.match(candidate):
+            release_digests.append(candidate)
+
+    for rel_digest in dict.fromkeys(release_digests):
+        if not blocklist.is_blocked(digest=rel_digest):
+            blocklist.add_bare(
+                actor,
+                digest=rel_digest,
+                category=category,
+                note=note,
+            )
+        blocked.append(rel_digest)
+
+    return list(dict.fromkeys(blocked))
+
+
+@transaction.atomic
+def review_submission(
+    version: EnvHubVersion,
+    *,
+    decision: EnvHubReviewDecision,
+    actor: Any,
+    note: str = "",
+) -> EnvHubVersion:
+    """Approve or reject a certified public community submission awaiting review."""
+    cleaned_note = (note or "").strip()[:_MAX_MODERATION_NOTE_CHARS]
+    if decision is EnvHubReviewDecision.REJECT and not cleaned_note:
+        raise EnvHubPublishError(
+            PublishErrorCode.REVIEW_NOTE_REQUIRED,
+            "A non-empty note is required when rejecting a submission.",
+            status_code=400,
+        )
+
+    entry = (
+        EnvHubEntry.all_objects.select_for_update(of=("self",))
+        .select_related("publisher")
+        .get(pk=version.entry_id)
+    )
+    locked_version = (
+        EnvHubVersion.all_objects.select_for_update(of=("self",))
+        .select_related(
+            "environment_release",
+            "suite_release",
+            "public_suite_release",
+        )
+        .get(pk=version.pk)
+    )
+    locked_version.entry = entry
+
+    if entry.deleted or entry.status == EnvHubEntryStatus.REMOVED:
+        raise EnvHubPublishError(
+            PublishErrorCode.ENTRY_REMOVED,
+            f"Entry '@{entry.publisher.handle}/{entry.name}' is removed.",
+            status_code=409,
+        )
+    if (
+        entry.visibility != EnvHubVisibility.PUBLIC.value
+        or entry.publisher.tier != Publisher.Tier.COMMUNITY.value
+        or locked_version.deleted
+        or locked_version.certification_status != EnvHubCertification.CERTIFIED.value
+        or locked_version.review_status != EnvHubReviewStatus.PENDING.value
+    ):
+        raise EnvHubPublishError(
+            PublishErrorCode.REVIEW_NOT_ELIGIBLE,
+            "Only certified public community submissions awaiting review can be reviewed.",
+            status_code=409,
+        )
+
+    now = timezone.now()
+    reviewer = actor if getattr(actor, "pk", None) else None
+
+    if decision is EnvHubReviewDecision.APPROVE:
+        if entry.status == EnvHubEntryStatus.QUARANTINED:
+            raise EnvHubPublishError(
+                PublishErrorCode.ENTRY_QUARANTINED,
+                f"Entry '@{entry.publisher.handle}/{entry.name}' is quarantined.",
+                status_code=409,
+            )
+        if is_version_blocked(locked_version):
+            raise EnvHubPublishError(
+                PublishErrorCode.PACKAGE_BLOCKED,
+                "Submission digest is blocklisted and cannot be approved.",
+                status_code=409,
+            )
+
+        locked_version.review_status = EnvHubReviewStatus.APPROVED.value
+        locked_version.reviewed_by = reviewer
+        locked_version.reviewed_at = now
+        locked_version.review_note = cleaned_note
+        locked_version.save(
+            update_fields=[
+                "review_status",
+                "reviewed_by",
+                "reviewed_at",
+                "review_note",
+                "updated_at",
+            ]
+        )
+        published = publish_version(locked_version, published_at=now)
+        published.entry = entry
+        audit.record(
+            EnvHubAuditAction.SUBMISSION_APPROVED.value,
+            target_type=EnvHubAuditTarget.VERSION.value,
+            target_id=published.id,
+            actor=actor,
+            publisher=entry.publisher,
+            data={
+                "ref": f"@{entry.publisher.handle}/{entry.name}@{published.version}",
+                "decision": decision.value,
+                "note": cleaned_note,
+            },
+        )
+        return published
+
+    locked_version.review_status = EnvHubReviewStatus.REJECTED.value
+    locked_version.reviewed_by = reviewer
+    locked_version.reviewed_at = now
+    locked_version.review_note = cleaned_note
+    locked_version.save(
+        update_fields=[
+            "review_status",
+            "reviewed_by",
+            "reviewed_at",
+            "review_note",
+            "updated_at",
+        ]
+    )
+    audit.record(
+        EnvHubAuditAction.SUBMISSION_REJECTED.value,
+        target_type=EnvHubAuditTarget.VERSION.value,
+        target_id=locked_version.id,
+        actor=actor,
+        publisher=entry.publisher,
+        data={
+            "ref": f"@{entry.publisher.handle}/{entry.name}@{locked_version.version}",
+            "decision": decision.value,
+            "note": cleaned_note,
+        },
+    )
+    return locked_version
+
+
+@transaction.atomic
+def approve_submission(
+    version: EnvHubVersion,
+    *,
+    actor: Any,
+    note: str = "",
+) -> EnvHubVersion:
+    """Approve and publish a certified public community submission."""
+    return review_submission(
+        version,
+        decision=EnvHubReviewDecision.APPROVE,
+        actor=actor,
+        note=note,
+    )
+
+
+@transaction.atomic
+def reject_submission(
+    version: EnvHubVersion,
+    *,
+    actor: Any,
+    note: str,
+) -> EnvHubVersion:
+    """Reject a certified public community submission with a required note."""
+    return review_submission(
+        version,
+        decision=EnvHubReviewDecision.REJECT,
+        actor=actor,
+        note=note,
+    )
+
+
+@transaction.atomic
+def quarantine_hub_entry(
+    entry: EnvHubEntry,
+    *,
+    category: str,
+    note: str = "",
+    actor: Any = None,
+) -> EnvHubEntry:
+    """Quarantine a public entry (410 notice, reversible) and record an AuditEvent."""
+    validated_category = _validated_moderation_category(category)
+    cleaned_note = (note or "").strip()[:_MAX_MODERATION_NOTE_CHARS]
+
+    locked_entry = (
+        EnvHubEntry.all_objects.select_for_update(of=("self",))
+        .select_related("publisher", "latest_version")
+        .get(pk=entry.pk)
+    )
+    if locked_entry.deleted or locked_entry.status == EnvHubEntryStatus.REMOVED:
+        raise EnvHubPublishError(
+            PublishErrorCode.ENTRY_REMOVED,
+            f"Entry '@{locked_entry.publisher.handle}/{locked_entry.name}' is removed.",
+            status_code=409,
+        )
+    if locked_entry.status == EnvHubEntryStatus.QUARANTINED:
+        raise EnvHubPublishError(
+            PublishErrorCode.ENTRY_QUARANTINED,
+            f"Entry '@{locked_entry.publisher.handle}/{locked_entry.name}' is already quarantined.",
+            status_code=409,
+        )
+
+    locked_entry.status = EnvHubEntryStatus.QUARANTINED.value
+    locked_entry.save(update_fields=["status", "updated_at"])
+
+    audit.record(
+        EnvHubAuditAction.ENTRY_QUARANTINED.value,
+        target_type=EnvHubAuditTarget.ENTRY.value,
+        target_id=locked_entry.id,
+        actor=actor,
+        publisher=locked_entry.publisher,
+        data={
+            "ref": f"@{locked_entry.publisher.handle}/{locked_entry.name}",
+            "category": validated_category,
+            "note": cleaned_note,
+        },
+    )
+    return locked_entry
+
+
+@transaction.atomic
+def remove_hub_entry(
+    entry: EnvHubEntry,
+    *,
+    category: str,
+    note: str,
+    actor: Any = None,
+) -> tuple[EnvHubEntry, list[str]]:
+    """Remove a public entry permanently, block all version digests via blocklist.add_bare, and audit."""
+    validated_category = _validated_moderation_category(category)
+    cleaned_note = (note or "").strip()[:_MAX_MODERATION_NOTE_CHARS]
+    if not cleaned_note:
+        raise EnvHubPublishError(
+            PublishErrorCode.MODERATION_NOTE_REQUIRED,
+            "A non-empty moderation note is required to remove an entry.",
+            status_code=400,
+        )
+
+    locked_entry = (
+        EnvHubEntry.all_objects.select_for_update(of=("self",))
+        .select_related("publisher", "latest_version")
+        .get(pk=entry.pk)
+    )
+    if locked_entry.deleted or locked_entry.status == EnvHubEntryStatus.REMOVED:
+        raise EnvHubPublishError(
+            PublishErrorCode.ENTRY_REMOVED,
+            f"Entry '@{locked_entry.publisher.handle}/{locked_entry.name}' is already removed.",
+            status_code=409,
+        )
+
+    locked_entry.status = EnvHubEntryStatus.REMOVED.value
+    locked_entry.save(update_fields=["status", "updated_at"])
+
+    blocked_digests: list[str] = []
+    versions = (
+        EnvHubVersion.all_objects.select_related(
+            "environment_release",
+            "suite_release",
+            "public_suite_release",
+        )
+        .filter(entry=locked_entry)
+        .order_by("created_at", "id")
+    )
+    for version in versions:
+        blocked_digests.extend(
+            _block_version_digests(
+                version,
+                actor=actor,
+                category=validated_category,
+                note=cleaned_note,
+            )
+        )
+    unique_blocked = list(dict.fromkeys(blocked_digests))
+
+    audit.record(
+        EnvHubAuditAction.ENTRY_REMOVED.value,
+        target_type=EnvHubAuditTarget.ENTRY.value,
+        target_id=locked_entry.id,
+        actor=actor,
+        publisher=locked_entry.publisher,
+        data={
+            "ref": f"@{locked_entry.publisher.handle}/{locked_entry.name}",
+            "category": validated_category,
+            "blocked_digests": unique_blocked,
+        },
+    )
+    return locked_entry, unique_blocked
+
+
+@transaction.atomic
+def restore_hub_entry(
+    entry: EnvHubEntry,
+    *,
+    note: str = "",
+    actor: Any = None,
+) -> EnvHubEntry:
+    """Restore a quarantined or unlisted entry back to LISTED and record an AuditEvent."""
+    cleaned_note = (note or "").strip()[:_MAX_MODERATION_NOTE_CHARS]
+
+    locked_entry = (
+        EnvHubEntry.all_objects.select_for_update(of=("self",))
+        .select_related("publisher", "latest_version")
+        .get(pk=entry.pk)
+    )
+    if locked_entry.deleted or locked_entry.status == EnvHubEntryStatus.REMOVED:
+        raise EnvHubPublishError(
+            PublishErrorCode.ENTRY_REMOVED,
+            f"Entry '@{locked_entry.publisher.handle}/{locked_entry.name}' is removed and cannot be restored.",
+            status_code=409,
+        )
+    if locked_entry.status == EnvHubEntryStatus.LISTED:
+        raise EnvHubPublishError(
+            PublishErrorCode.ENTRY_ALREADY_LISTED,
+            f"Entry '@{locked_entry.publisher.handle}/{locked_entry.name}' is already listed.",
+            status_code=409,
+        )
+    publisher = locked_entry.publisher
+    if publisher.deleted or publisher.is_suspended or publisher.is_erased:
+        raise EnvHubPublishError(
+            PublishErrorCode.PUBLISHER_INACTIVE,
+            f"Publisher @{publisher.handle} is suspended or inactive.",
+            status_code=409,
+        )
+
+    previous_status = str(locked_entry.status)
+    locked_entry.status = EnvHubEntryStatus.LISTED.value
+    locked_entry.save(update_fields=["status", "updated_at"])
+    _sync_entry_latest_version(locked_entry)
+
+    audit.record(
+        EnvHubAuditAction.ENTRY_RESTORED.value,
+        target_type=EnvHubAuditTarget.ENTRY.value,
+        target_id=locked_entry.id,
+        actor=actor,
+        publisher=publisher,
+        data={
+            "ref": f"@{publisher.handle}/{locked_entry.name}",
+            "previous_status": previous_status,
+            "note": cleaned_note,
+        },
+    )
+    return locked_entry
+
+
+def report_hub_entry(
+    entry: EnvHubEntry,
+    *,
+    category: str,
+    note: str = "",
+    actor: Any = None,
+) -> AuditEvent:
+    """Record a signed-in user report on a public listed entry without altering entry status."""
+    validated_category = _validated_moderation_category(category)
+    cleaned_reason = (note or "").strip()[:_MAX_MODERATION_NOTE_CHARS]
+    return audit.record(
+        EnvHubAuditAction.ENTRY_REPORTED.value,
+        target_type=EnvHubAuditTarget.ENTRY.value,
+        target_id=entry.id,
+        actor=actor,
+        publisher=entry.publisher,
+        data={
+            "ref": f"@{entry.publisher.handle}/{entry.name}",
+            "category": validated_category,
+            "reason": cleaned_reason,
+        },
+    )
+
+
 __all__ = [
     "DEFAULT_READY_ENVIRONMENTS_PATH",
     "OFFICIAL_MANIFEST_PATH",
@@ -2529,6 +2983,7 @@ __all__ = [
     "SuiteDataSource",
     "SuiteFacts",
     "UnpublishedReason",
+    "approve_submission",
     "ensure_official_publisher",
     "fork_version",
     "is_version_blocked",
@@ -2536,9 +2991,15 @@ __all__ = [
     "official_hub_name",
     "publish_version",
     "pull_version",
+    "quarantine_hub_entry",
     "read_suite_facts",
     "register_hub_release",
+    "reject_submission",
+    "remove_hub_entry",
+    "report_hub_entry",
     "require_non_system_organization",
+    "restore_hub_entry",
+    "review_submission",
     "seed_official",
     "unlist_hub_entry",
     "unpublish_version",
