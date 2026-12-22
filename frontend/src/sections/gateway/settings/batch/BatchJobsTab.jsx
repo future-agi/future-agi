@@ -75,13 +75,11 @@ const NotReported = ({ what }) => (
 // What a batch job is, said where the tab opens.
 const BATCH_INTRO =
   "A batch job runs a list of chat completion requests through the gateway in one submission, as your organization. Follow each job here and read or export its results.";
-// When this deployment does not offer batch submission (the gateway read's
-// delegated_batch_available false; submit-batch refuses with 409 then). The
-// read gives no reason, so the sentence names both: the switch is off here,
-// or the gateway runs as a cluster. Submit stays on screen, disabled; an
-// existing job can still be opened and cancelled.
+// When console batch submission is not available (delegated_batch_available
+// is false). Submit stays hidden and an existing job can still be opened and
+// cancelled while the gateway's reported batch settings remain visible.
 const BATCH_SUBMIT_OFF =
-  "Batch submission is off on this deployment, or its gateway runs as a cluster without a shared Redis store (batch jobs need a single gateway replica, or a cluster whose replicas share a Redis store, in this version).";
+  "Batch submission from the console is not available yet.";
 
 const SAMPLE_REQUEST = {
   model: "gpt-5-mini",
