@@ -10,6 +10,10 @@ from simulate.models import Scenarios
 from simulate.models.run_test import RunTest
 from simulate.models.test_execution import CallExecution, TestExecution
 from tracer.models.trace_investigation import (
+    InvestigationWorkload,
+    TraceInvestigationAttempt,
+    TraceInvestigationAttemptStatus,
+    TraceInvestigationGroupingStatus,
     TraceInvestigationJobState,
     TraceInvestigationReport,
     TraceInvestigationSource,
@@ -52,18 +56,45 @@ def test_force_rerun_retires_reports_rearms_jobs_and_meters_usage(
     jobs = ensure_simulation_investigation(execution)
     assert len(jobs) == 1
     job = jobs[0]
+    now = timezone.now()
+    attempt = TraceInvestigationAttempt.objects.create(
+        job=job,
+        generation=job.generation,
+        worker_id="test-worker",
+        engine_version="1",
+        status=TraceInvestigationAttemptStatus.COMPLETED,
+        lease_token_digest="0" * 64,
+        lease_expires_at=now,
+        read_cutoff=now,
+        memory_snapshot_id="snap-1",
+        memory_digest="sha256:" + "0" * 64,
+        completed_at=now,
+    )
     report = TraceInvestigationReport.objects.create(
         organization=organization,
         workspace=workspace,
         project=job.project,
         source=TraceInvestigationSource.OMEGA,
         test_execution=execution,
-        workload_type=job.workload_type,
+        workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
         job=job,
+        attempt=attempt,
+        idempotency_key=f"rerun-test-{job.id}",
+        result_digest="sha256:" + "1" * 64,
+        contract_version="1",
+        evidence_digest="sha256:" + "2" * 64,
         execution_status="completed",
         outcome="failure",
+        coverage_scope="full",
+        observed_call_count=1,
+        read_complete=True,
+        model_calls=1,
+        input_tokens=10,
+        output_tokens=10,
+        cost_status="known",
+        grouping_status=TraceInvestigationGroupingStatus.NOT_REQUIRED,
         is_current=True,
-        recorded_at=timezone.now(),
+        recorded_at=now,
     )
     job.state = TraceInvestigationJobState.COMPLETED
     job.current_report = report
