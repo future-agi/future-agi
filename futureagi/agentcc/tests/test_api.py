@@ -1811,18 +1811,18 @@ class TestWebhookAPI:
         ).exists()
 
     def test_webhook_missing_gateway_id(self, api_client):
-        # No ``AGENTCC_WEBHOOK_SECRET`` configured → always 400.
+        # No ``AGENTCC_WEBHOOK_SECRET`` configured → 503 Service Unavailable.
         with patch("agentcc.views.webhook.AGENTCC_WEBHOOK_SECRET", ""):
             response = api_client.post(
                 "/agentcc/webhook/logs/",
                 {"logs": []},
                 format="json",
             )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
 
     def test_webhook_invalid_gateway_id(self, api_client, db):
         # Current webhook view ignores ``gateway_id``; an unknown one still
-        # reaches ingestion path. Without a shared secret it returns 400.
+        # reaches ingestion path. Without a shared secret it returns 503.
         with patch("agentcc.views.webhook.AGENTCC_WEBHOOK_SECRET", ""):
             response = api_client.post(
                 "/agentcc/webhook/logs/",
@@ -1832,7 +1832,7 @@ class TestWebhookAPI:
                 },
                 format="json",
             )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
 
     def test_webhook_empty_logs(self, api_client, gateway_id):
         with patch("agentcc.views.webhook.AGENTCC_WEBHOOK_SECRET", "test-secret"):
@@ -1870,13 +1870,13 @@ class TestWebhookAPI:
 
     def test_webhook_with_secret(self, api_client, gateway_id):
         with patch("agentcc.views.webhook.AGENTCC_WEBHOOK_SECRET", "my-secret"):
-            # Without secret — should fail
+            # Without secret — should fail with 401
             response = api_client.post(
                 "/agentcc/webhook/logs/",
                 {"gateway_id": str(gateway_id), "logs": []},
                 format="json",
             )
-            assert response.status_code == status.HTTP_400_BAD_REQUEST
+            assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
             # With correct secret — should succeed
             response = api_client.post(
