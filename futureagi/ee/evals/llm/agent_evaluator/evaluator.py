@@ -15,16 +15,19 @@ a structured JSON result.
 
 import asyncio
 import base64
+import contextvars
 import json
 import math
 import os
 import re
+import threading
 import time
 import uuid
+from collections.abc import Callable, Coroutine
 from contextlib import aclosing
 from datetime import UTC, datetime
 from io import BytesIO
-from typing import Any, TypeGuard
+from typing import Any, TypeGuard, TypeVar
 
 import httpx
 import jinja2
@@ -3433,22 +3436,13 @@ class AgentEvaluator:
             return agent_result
 
         # Run the async agent loop — handle both sync and async Django contexts
-        import concurrent.futures
-
-        def _run_in_thread():
-            """Run the agent in a fresh event loop via asyncio.run()."""
-            from django.db import close_old_connections
-
-            async def run_with_deadline():
-                # Cancelling the async task closes in-flight streams/backoff
-                # before returning. A Future timeout alone cannot stop a thread
-                # and used to discard successful (billable) recovery results.
-                return await asyncio.wait_for(
-                    run_async(), timeout=AGENT_RUN_TIMEOUT_SECONDS
-                )
-
-            close_old_connections()
-            return asyncio.run(run_with_deadline())
+        async def run_with_deadline() -> dict[str, Any]:
+            # Cancelling the async task closes in-flight streams/backoff
+            # before returning. A Future timeout alone cannot stop a thread
+            # and used to discard successful (billable) recovery results.
+            return await asyncio.wait_for(
+                run_async(), timeout=AGENT_RUN_TIMEOUT_SECONDS
+            )
 
         from ee.falcon_ai.llm_client import (
             RETRYABLE_MANAGED_CODES,
@@ -3461,8 +3455,7 @@ class AgentEvaluator:
         )
 
         try:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                result = pool.submit(_run_in_thread).result()
+            result = _run_async_bridge(run_with_deadline)
         except GradingError:
             raise
         except EmptyStreamError as exc:
@@ -3930,6 +3923,50 @@ class AgentEvaluator:
             return last_json
 
         return None
+
+
+_T = TypeVar("_T")
+
+
+def _run_async_bridge(
+    coro_factory: Callable[[], Coroutine[Any, Any, _T]],
+) -> _T:
+    """Run an async callable from sync code on a dedicated bridge thread.
+
+    Always isolates execution via ``asgiref.sync.async_to_sync`` on a
+    non-daemon worker thread with a copied ``contextvars`` context and
+    ``close_old_connections()`` cleanup. Running on a dedicated thread ensures
+    callers invoked from an outer event loop, including ``sync_to_async(...,
+    thread_sensitive=False)`` worker threads, never schedule onto the outer
+    loop or share its cancellation and DB-connection lifecycle.
+    """
+    from asgiref.sync import async_to_sync
+    from django.db import close_old_connections
+
+    outcome: list[_T] = []
+    error: list[BaseException] = []
+    ctx = contextvars.copy_context()
+
+    def _worker() -> None:
+        close_old_connections()
+        try:
+            outcome.append(async_to_sync(coro_factory)())
+        except BaseException as exc:  # noqa: BLE001
+            error.append(exc)
+        finally:
+            close_old_connections()
+
+    thread = threading.Thread(
+        target=ctx.run,
+        args=(_worker,),
+        name="agent-eval-async-bridge",
+        daemon=False,
+    )
+    thread.start()
+    thread.join()
+    if error:
+        raise error[0]
+    return outcome[0]
 
 
 class _EvalConversation:

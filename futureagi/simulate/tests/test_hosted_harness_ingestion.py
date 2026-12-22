@@ -452,3 +452,102 @@ def test_voice_transcript_keeps_zero_ttfw_and_rejects_negative_or_bool_timing(
     )
     assert "ttfw_ms" not in metadata
     assert "media_connected_offset_ms" not in metadata
+
+
+@pytest.mark.django_db
+def test_ingested_voice_call_duration_follows_start_and_end_times(
+    organization, workspace
+) -> None:
+    import uuid
+    from unittest.mock import patch
+
+    from simulate.models import (
+        HostedHarnessJob,
+        HostedHarnessScenario,
+        RunTest,
+        Scenarios,
+        TestExecution,
+    )
+
+    run_test = RunTest.objects.create(
+        name="Voice duration parity",
+        organization=organization,
+        workspace=workspace,
+    )
+    execution = TestExecution.objects.create(
+        run_test=run_test,
+        status=TestExecution.ExecutionStatus.RUNNING,
+    )
+    scenario = Scenarios.objects.create(
+        name="Billing",
+        source="Billing support",
+        organization=organization,
+        workspace=workspace,
+    )
+    job = HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_id=uuid.uuid4().hex,
+        idempotency_key=uuid.uuid4().hex,
+        request_digest="digest-duration",
+        schema_version="1.6",
+        seed=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=timezone.now() + timedelta(hours=1),
+        scenario_count=1,
+        payload={},
+        run_test=run_test,
+        test_execution=execution,
+    )
+    call = CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status=CallExecution.CallStatus.PENDING,
+        simulation_call_type=CallExecution.SimulationCallType.VOICE,
+    )
+    reg = HostedHarnessScenario.no_workspace_objects.create(
+        job=job, scenario_key="voice-duration-case", call_execution=call
+    )
+    body = {
+        "status": "passed",
+        "call": {
+            "started_at": "2026-12-10T10:00:00Z",
+            "ended_at": "2026-12-10T10:00:42Z",
+            "duration_ms": 120_000,
+            "turns": 2,
+            "recording_artifacts": [],
+            "transcript_artifact": None,
+        },
+        "sub_goals": [],
+        "evaluations": [],
+    }
+
+    with patch("simulate.services.hosted_harness_ingestion.transaction.on_commit"):
+        ingestion._apply_receipt_to_call(reg, body)
+
+    call.refresh_from_db()
+    assert call.duration_seconds == 42
+
+    fallback_body = {
+        "status": "passed",
+        "call": {
+            "duration_ms": 19_400,
+            "turns": 2,
+            "recording_artifacts": [],
+            "transcript_artifact": None,
+        },
+        "sub_goals": [],
+        "evaluations": [],
+    }
+    with (
+        patch("simulate.services.hosted_harness_ingestion.transaction.on_commit"),
+        patch(
+            "simulate.services.hosted_harness_ingestion.receipt_call_times",
+            return_value=(None, None),
+        ),
+    ):
+        ingestion._apply_receipt_to_call(reg, fallback_body)
+
+    call.refresh_from_db()
+    assert call.duration_seconds == 19

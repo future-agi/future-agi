@@ -351,7 +351,7 @@ const NATIVE_PRESETS = {
   },
   cohere: {
     label: "Cohere",
-    baseUrl: "https://api.cohere.ai/compatibility/v1",
+    baseUrl: "https://api.cohere.com/compatibility/v1",
     apiFormat: "openai",
     keyPlaceholder: "Enter your Cohere API key",
     supportedFormats: ["openai"],

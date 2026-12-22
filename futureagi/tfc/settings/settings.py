@@ -1458,6 +1458,23 @@ ERROR_FEED_GROUPING_LSH_NARROWING_ENABLED = os.getenv(
 # selects its infrastructure implementation independently through HOSTED_SANDBOX_PROVIDER.
 HARNESS_PUBLIC_BASE_URL = os.getenv("HARNESS_PUBLIC_BASE_URL", "")
 HARNESS_PROVIDER = os.getenv("HARNESS_PROVIDER", "hosted")
+HARNESS_GUEST_DRIVER = os.getenv("HARNESS_GUEST_DRIVER", "sandbox").strip().lower()
+ALLOW_FAKE_HARNESS_GUEST = os.getenv(
+    "ALLOW_FAKE_HARNESS_GUEST", ""
+).strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+HARNESS_FAKE_GUEST_SCRIPT = os.getenv(
+    "HARNESS_FAKE_GUEST_SCRIPT", "voice_vapi_happy"
+).strip()
+HARNESS_FAKE_GUEST_SPEED = float(os.getenv("HARNESS_FAKE_GUEST_SPEED") or "0")
+HARNESS_FAKE_GUEST_BASE_URL = os.getenv("HARNESS_FAKE_GUEST_BASE_URL", "").strip()
+HARNESS_FAKE_GUEST_CANCEL_TIMEOUT_SECONDS = float(
+    os.getenv("HARNESS_FAKE_GUEST_CANCEL_TIMEOUT_SECONDS") or "300"
+)
 HARNESS_MAX_ARTIFACT_BYTES = _env_int("HARNESS_MAX_ARTIFACT_BYTES", 5368709120)
 HOSTED_SANDBOX_PROVIDER = os.getenv("HOSTED_SANDBOX_PROVIDER", "daytona")
 ALK_HARNESS_SANDBOX_URL = os.getenv("ALK_HARNESS_SANDBOX_URL", "")
@@ -2118,6 +2135,35 @@ HARNESS_ALK_FEATURE_ORG_IDS = frozenset(
 HARNESS_AGENT_READING_ENABLED = os.getenv(
     "HARNESS_AGENT_READING_ENABLED", ""
 ).lower() in ("1", "true", "yes")
+SIMULATE_LIVE_VIEW_ENABLED = os.getenv("SIMULATE_LIVE_VIEW_ENABLED", "").lower() in (
+    "1",
+    "true",
+    "yes",
+)
+SIMULATE_LIVE_VIEW_ORG_IDS = frozenset(
+    org_id.strip()
+    for org_id in os.getenv("SIMULATE_LIVE_VIEW_ORG_IDS", "").split(",")
+    if org_id.strip()
+)
+# Publish multi-event Live View commits as a single live_run.event_batch channel
+# message instead of one live_run.event per frame. Keep False during rolling
+# deploys/rollbacks until every ASGI consumer carries live_run_event_batch.
+LIVE_VIEW_WS_BATCH_PUBLISH_ENABLED = os.getenv(
+    "LIVE_VIEW_WS_BATCH_PUBLISH_ENABLED", ""
+).lower() in ("1", "true", "yes")
+# Allowed host suffixes for Vapi live listen capability WebSocket URLs.
+LIVE_VIEW_VAPI_LISTEN_HOST_SUFFIXES = tuple(
+    suffix.strip().lower()
+    for suffix in os.getenv("LIVE_VIEW_VAPI_LISTEN_HOST_SUFFIXES", ".vapi.ai").split(
+        ","
+    )
+    if suffix.strip()
+)
+# Retention window (in days) before pruning high-volume heartbeat/scenario_turn
+# rows from simulate_hosted_harness_event for terminal jobs.
+LIVE_VIEW_EVENT_RETENTION_DAYS = max(
+    1, int(os.getenv("LIVE_VIEW_EVENT_RETENTION_DAYS", "14"))
+)
 # Charging a customer for each reading of an agent and each scan for agents. Off, nothing
 # is charged for any reading, background ones included, and one log line per reading says
 # what it would have cost. Not to be turned on until the rule for which outcomes are
@@ -2813,6 +2859,11 @@ DATA_UPLOAD_MAX_NUMBER_FIELDS = DATA_UPLOAD_MAX_NUMBER_FILES + 24
 init_sentry(component="django")
 
 # gRPC-framework settings
+# The framework passes SERVER_INTERCEPTORS as given to grpc.aio.server()
+# (grpcrunaioserver) or grpc.server() (grpcrunserver), so these are instances,
+# not import strings, and each server needs its own kind.
+from tfc.grpc_call_log import server_interceptors  # noqa: E402
+
 GRPC_FRAMEWORK = {
     "ROOT_HANDLERS_HOOK": "tracer.handlers.grpc_handlers",
     "DEFAULT_AUTHENTICATION_CLASSES": [
@@ -2822,6 +2873,10 @@ GRPC_FRAMEWORK = {
         ("grpc.max_receive_message_length", 100 * 1024 * 1024),  # 100MB
         ("grpc.max_send_message_length", 100 * 1024 * 1024),  # 100MB
     ],
+    # One "grpc_call" log line per call: method, status, duration, whether an
+    # x-api-key header was sent (never its value) and the status class. The
+    # interceptor matches the server this command runs.
+    "SERVER_INTERCEPTORS": server_interceptors(),
 }
 
 
@@ -3078,6 +3133,14 @@ JEV_MAX_RETRIES = max(0, min(int(os.getenv("JEV_MAX_RETRIES") or 2), 2))
 # TypeSafe's API for JEV_TRANSPORT=direct; empty means https://api.typesafe.ai.
 # The gateway transport never reads it.
 TYPESAFE_BASE_URL = os.getenv("TYPESAFE_BASE_URL", "").strip()
+
+# Most spans one eval re-run of a project version
+# (POST /tracer/custom-eval-config/run_evaluation/) queues; a version with more
+# spans of the tag's type is refused before anything is deleted. At least 1; a
+# missing or non-integer value keeps the default.
+RUN_EVALUATION_MAX_SPANS = max(
+    1, _admission_env_int("RUN_EVALUATION_MAX_SPANS", 10_000)
+)
 
 # Instant eval at scale (tracer/views/instant_eval_scale.py). The server refuses
 # a run above MAX_ROWS, holds one above CONFIRM_ROWS for the person to confirm

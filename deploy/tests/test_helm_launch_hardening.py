@@ -310,6 +310,17 @@ class HelmLaunchHardeningTests(unittest.TestCase):
         # NetworkPolicies are enabled in the large profile.
         self.assertTrue(any(doc.get("kind") == "NetworkPolicy" for doc in docs))
 
+    def test_notes_warn_builtin_code_evals_disabled_by_default(self) -> None:
+        notes_template = (CHART / "templates" / "NOTES.txt").read_text(encoding="utf-8")
+        marker = "{{- if $v.codeExecutor.enabled }}"
+        self.assertIn(marker, notes_template)
+        section = notes_template.split(marker, 1)[1]
+        enabled_branch, rest = section.split("{{- else }}", 1)
+        disabled_branch = rest.split("{{- end }}", 1)[0]
+        self.assertIn("built-in function evals such as is_json", disabled_branch)
+        self.assertIn("codeExecutor.enabled=true", disabled_branch)
+        self.assertNotIn("built-in function evals such as is_json", enabled_branch)
+
 
 if __name__ == "__main__":
     unittest.main()

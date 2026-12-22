@@ -10,6 +10,7 @@ const SetupStepsView = ({
   data,
   setCurrentLabel,
   currentLabel,
+  refetchChecks,
 }) => {
   return (
     <Box
@@ -48,6 +49,7 @@ const SetupStepsView = ({
         currentLabel={currentLabel}
         setCurrentLabel={setCurrentLabel}
         data={data}
+        refetchChecks={refetchChecks}
       />
     </Box>
   );
@@ -60,4 +62,5 @@ SetupStepsView.propTypes = {
   data: PropTypes.object,
   setCurrentLabel: PropTypes.func,
   currentLabel: PropTypes.string,
+  refetchChecks: PropTypes.func,
 };

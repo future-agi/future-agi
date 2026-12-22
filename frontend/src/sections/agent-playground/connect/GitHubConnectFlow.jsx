@@ -34,9 +34,10 @@ import {
 } from "src/api/integrations";
 import {
   useAgentScan,
-  useStopReplacedScan,
   useConnectAgent,
+  useConnectAvailability,
   useStartScan,
+  useStopReplacedScan,
 } from "src/api/agents/agentConnect";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { parseGitHubInput } from "src/pages/dashboard/harness/requestMapper";
@@ -492,7 +493,15 @@ PickFromGitHub.propTypes = {
   onInstall: PropTypes.func,
 };
 
-function PasteLink({ link, onLink, branch, onBranch, onCommit, onPick }) {
+function PasteLink({
+  link,
+  onLink,
+  branch,
+  onBranch,
+  onCommit,
+  onPick,
+  showPick = true,
+}) {
   const pasted = useRef(null);
   const typed = (field, onValue) => (value) => {
     onValue(value);
@@ -547,9 +556,11 @@ function PasteLink({ link, onLink, branch, onBranch, onCommit, onPick }) {
           />
         </Box>
       </Stack>
-      <TextLink onClick={onPick} sx={{ alignSelf: "flex-start" }}>
-        Pick from GitHub instead
-      </TextLink>
+      {showPick && (
+        <TextLink onClick={onPick} sx={{ alignSelf: "flex-start" }}>
+          Pick from GitHub instead
+        </TextLink>
+      )}
     </Stack>
   );
 }
@@ -560,6 +571,7 @@ PasteLink.propTypes = {
   onBranch: PropTypes.func.isRequired,
   onCommit: PropTypes.func.isRequired,
   onPick: PropTypes.func.isRequired,
+  showPick: PropTypes.bool,
 };
 
 const NO_REQUIRED = { key: "", names: [] };
@@ -610,10 +622,15 @@ export default function GitHubConnectFlow({
   const prefillProjectName =
     prefillProjectNameProp || searchParams.get("projectName") || null;
   const { enqueueSnackbar } = useSnackbar();
-  const github = useGitHubConnection({ refetchOnWindowFocus: true });
-  const connection = github.data;
+  const availability = useConnectAvailability();
+  const githubAppConfigured = availability?.data?.githubAppConfigured !== false;
+  const github = useGitHubConnection({
+    enabled: githubAppConfigured,
+    refetchOnWindowFocus: true,
+  });
+  const connection = githubAppConfigured ? github.data : null;
   const { data: installRequest } = useGitHubInstallRequest({
-    enabled: github.isSuccess && !connection,
+    enabled: githubAppConfigured && github.isSuccess && !connection,
   });
   const requestedAt = installRequest?.requested
     ? installRequest.requested_at
@@ -628,7 +645,14 @@ export default function GitHubConnectFlow({
   const [draft] = useState(
     () => (keepsDraft && readConnectDraft(undefined, draftKey)) || {},
   );
-  const [mode, setMode] = useState(draft.mode || "app");
+  const [mode, setMode] = useState(
+    githubAppConfigured ? draft.mode || "app" : "link",
+  );
+  useEffect(() => {
+    if (!githubAppConfigured && mode === "app") {
+      setMode("link");
+    }
+  }, [githubAppConfigured, mode]);
   const [repository, setRepository] = useState(draft.repository || null);
   const [branch, setBranch] = useState(draft.branch || "");
   const [link, setLink] = useState(draft.link || "");
@@ -1165,32 +1189,41 @@ export default function GitHubConnectFlow({
     body = (
       <>
         <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-          Connect GitHub to pick from your repositories, or paste a repository
-          link and start. We list the agents in it as soon as you pick one.
+          {githubAppConfigured
+            ? "Connect GitHub to pick from your repositories, or paste a repository link and start. We list the agents in it as soon as you pick one."
+            : "Paste a public repository link to start. We list the agents in it as soon as you enter one."}
         </Typography>
-        <Box
-          sx={{
-            display: "grid",
-            gap: 1,
-            gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
-          }}
-        >
-          <OptionCard
-            icon="simple-icons:github"
-            label="Connect GitHub"
-            short="Pick from a list · private repositories · fixes as pull requests"
-            selected={mode === "app"}
-            onSelect={() => setMode("app")}
-          />
-          <OptionCard
-            icon="solar:link-linear"
-            label="Paste a repo link"
-            short="Start building now · public repositories"
-            selected={mode === "link"}
-            onSelect={() => setMode("link")}
-          />
-        </Box>
-        {mode === "app" && (
+        {githubAppConfigured ? (
+          <Box
+            sx={{
+              display: "grid",
+              gap: 1,
+              gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
+            }}
+          >
+            <OptionCard
+              icon="simple-icons:github"
+              label="Connect GitHub"
+              short="Pick from a list · private repositories · fixes as pull requests"
+              selected={mode === "app"}
+              onSelect={() => setMode("app")}
+            />
+            <OptionCard
+              icon="solar:link-linear"
+              label="Paste a repo link"
+              short="Start building now · public repositories"
+              selected={mode === "link"}
+              onSelect={() => setMode("link")}
+            />
+          </Box>
+        ) : (
+          <Alert severity="info">
+            This installation has no GitHub App configured. An admin can
+            configure one (GITHUB_APP_* settings) to connect private
+            repositories.
+          </Alert>
+        )}
+        {githubAppConfigured && mode === "app" && (
           <InstallWindowNote
             installWindow={installWindow}
             onInstall={install}
@@ -1198,7 +1231,7 @@ export default function GitHubConnectFlow({
             connectedBefore={connectedAtInstall}
           />
         )}
-        {mode === "app" ? (
+        {githubAppConfigured && mode === "app" ? (
           appBody
         ) : (
           <PasteLink
@@ -1208,6 +1241,7 @@ export default function GitHubConnectFlow({
             onBranch={setLinkBranch}
             onCommit={commitLink}
             onPick={() => setMode("app")}
+            showPick={githubAppConfigured}
           />
         )}
         {found}
