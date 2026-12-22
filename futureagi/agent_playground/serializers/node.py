@@ -485,6 +485,8 @@ class TestNodeResponseSerializer(serializers.Serializer):
     status = serializers.ChoiceField(choices=["SUCCESS", "FAILED"])
     outputs = serializers.JSONField()
     error = serializers.CharField(allow_null=True)
+
+
 def _validate_config_object(value: Any) -> dict[str, Any]:
     # Reached only by fields that allow null: a null config is stored as {}.
     if value is None:

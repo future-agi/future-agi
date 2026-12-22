@@ -2409,8 +2409,6 @@ export interface NodeExecutionDataApi {
   /** @minLength 1 */
   readonly port_key?: string;
   /** @minLength 1 */
-  readonly port_display_name?: string;
-  /** @minLength 1 */
   readonly port_direction?: string;
   readonly payload?: NodeExecutionDataApiPayload;
   readonly is_valid?: boolean;
@@ -2424,8 +2422,6 @@ export interface NodeExecutionDetailResultApi {
   readonly node_name?: string;
   /** @minLength 1 */
   readonly node_type?: string;
-  /** @minLength 1 */
-  readonly node_template_name?: string;
   /** @minLength 1 */
   readonly status?: string;
   readonly started_at?: string;
@@ -2816,9 +2812,9 @@ export interface CreateNodeApi {
   node_template_id?: string;
   ref_graph_version_id?: string;
   position?: CreateNodeApiPosition;
-  config?: CreateNodeApiConfig;
   source_node_id?: string;
   prompt_template?: PromptTemplateDataApi;
+  config?: CreateNodeApiConfig;
   ports?: PortCreateApi[];
   /** List of input mappings from port display_name to source reference */
   input_mappings?: InputMappingApi[];
@@ -2920,8 +2916,8 @@ export interface UpdateNodeApi {
    */
   name?: string;
   position?: UpdateNodeApiPosition;
-  config?: UpdateNodeApiConfig;
   prompt_template?: PromptTemplateDataApi;
+  config?: UpdateNodeApiConfig;
   ref_graph_version_id?: string;
   /** List of input mappings from port display_name to source reference */
   input_mappings?: InputMappingApi[];
@@ -2962,51 +2958,6 @@ export interface UpdatePortApi {
   display_name: string;
 }
 
-export type NodeTemplatePresentationApiOutputHandles =
-  (typeof NodeTemplatePresentationApiOutputHandles)[keyof typeof NodeTemplatePresentationApiOutputHandles];
-
-export const NodeTemplatePresentationApiOutputHandles = {
-  single: "single",
-  per_port: "per_port",
-} as const;
-
-export type NodeTemplatePresentationApiRunOutput = { [key: string]: unknown };
-
-export interface NodeTemplatePresentationApi {
-  /** @minLength 1 */
-  icon: string;
-  /** @minLength 1 */
-  color: string;
-  palette_order: number;
-  output_handles: NodeTemplatePresentationApiOutputHandles;
-  /** @minLength 1 */
-  port_label: string;
-  run_output: NodeTemplatePresentationApiRunOutput;
-}
-
-export type NodeTemplateFormApiConfigSchema = { [key: string]: unknown };
-
-export type NodeTemplateFormApiUiSchema = { [key: string]: unknown };
-
-export type NodeTemplateFormApiDefaultConfig = { [key: string]: unknown };
-
-export interface NodeTemplateFormApi {
-  config_schema: NodeTemplateFormApiConfigSchema;
-  ui_schema: NodeTemplateFormApiUiSchema;
-  default_config: NodeTemplateFormApiDefaultConfig;
-}
-
-export interface NodeTemplatePortsApi {
-  derives_ports: boolean;
-}
-
-export interface NodeTemplateAvailabilityApi {
-  palette: boolean;
-  editable: boolean;
-  /** @minLength 1 */
-  reason: string;
-}
-
 export type NodeTemplateListApiCategories = { [key: string]: unknown };
 
 export interface NodeTemplateListApi {
@@ -3020,20 +2971,6 @@ export interface NodeTemplateListApi {
   /** @minLength 1 */
   readonly icon?: string;
   readonly categories?: NodeTemplateListApiCategories;
-  readonly contract_version?: number;
-  presentation?: NodeTemplatePresentationApi;
-  form?: NodeTemplateFormApi;
-  ports?: NodeTemplatePortsApi;
-  availability?: NodeTemplateAvailabilityApi;
-}
-
-export interface NodeTemplateListResultApi {
-  node_templates: NodeTemplateListApi[];
-}
-
-export interface NodeTemplateListResponseApi {
-  status?: boolean;
-  result: NodeTemplateListResultApi;
 }
 
 export type NodeTemplateDetailApiCategories = { [key: string]: unknown };
@@ -3082,37 +3019,6 @@ export interface NodeTemplateDetailApi {
   readonly output_mode?: NodeTemplateDetailApiOutputMode;
   /** JSON Schema for Node.config validation */
   readonly config_schema?: NodeTemplateDetailApiConfigSchema;
-}
-
-export type DerivePortsRequestApiConfig = { [key: string]: unknown };
-
-export interface DerivePortsRequestApi {
-  config: DerivePortsRequestApiConfig;
-}
-
-export interface DerivedInputPortApi {
-  /** @minLength 1 */
-  name: string;
-}
-
-export type DerivedOutputPortApiMetadata = { [key: string]: unknown };
-
-export interface DerivedOutputPortApi {
-  /** @minLength 1 */
-  name: string;
-  metadata: DerivedOutputPortApiMetadata;
-}
-
-export interface DerivePortsResultApi {
-  derives_ports: boolean;
-  inputs: DerivedInputPortApi[];
-  outputs: DerivedOutputPortApi[];
-  errors: string[];
-}
-
-export interface DerivePortsResponseApi {
-  status?: boolean;
-  result: DerivePortsResultApi;
 }
 
 export interface AccountPoolItemApi {
@@ -9599,6 +9505,27 @@ export interface HostedRunLimitsApi {
   max_executions_per_run: number;
 }
 
+export interface ExperimentRunSourceCapabilityApi {
+  available: boolean;
+  /** @minLength 1 */
+  reason: string;
+}
+
+export interface ExperimentRunSourceKindsApi {
+  prompt: ExperimentRunSourceCapabilityApi;
+  agent: ExperimentRunSourceCapabilityApi;
+  http: ExperimentRunSourceCapabilityApi;
+  a2a: ExperimentRunSourceCapabilityApi;
+  mcp_tool: ExperimentRunSourceCapabilityApi;
+  traces: ExperimentRunSourceCapabilityApi;
+  voice: ExperimentRunSourceCapabilityApi;
+}
+
+export interface ExperimentRunSourcesApi {
+  workspace_id: string;
+  sources: ExperimentRunSourceKindsApi;
+}
+
 export type LicenseDetailsApiLicenseType =
   (typeof LicenseDetailsApiLicenseType)[keyof typeof LicenseDetailsApiLicenseType];
 
@@ -9641,6 +9568,7 @@ export interface CapabilitiesResponseApi {
   metrics_enabled?: boolean;
   coding_agent_attempts_enabled?: boolean;
   voice_provider_import_enabled?: boolean;
+  experiment_run_sources: ExperimentRunSourcesApi;
   license?: LicenseDetailsApi;
   instance_id?: string;
 }
@@ -44034,6 +43962,7 @@ export interface HostedRunnerBlockerApi {
 
 export interface AgentConnectAvailabilityResponseApi {
   readonly reading_enabled?: boolean;
+  readonly github_app_configured?: boolean;
   readonly hosted_runner_ready?: boolean;
   readonly hosted_runner_blockers?: readonly HostedRunnerBlockerApi[];
 }
@@ -44586,6 +44515,8 @@ export interface AgentFixCandidateUpdateApi {
   candidate_id: string;
   outcome: AgentFixCandidateUpdateApiOutcome;
   verdict?: AgentFixVerdictApi;
+  /** @maxLength 200 */
+  pr_title?: string;
 }
 
 export type AgentFixEngineFailureApiOwner =
@@ -44653,6 +44584,7 @@ export interface AgentFixEngineReportApi {
   last_error?: string | null;
   stopped_at_budget?: AgentFixStoppedAtBudgetApi | null;
   checkpoint?: AgentFixEngineReportApiCheckpoint;
+  pr_title?: string | null;
 }
 
 export interface AgentFixEngineStateApi {
@@ -45005,6 +44937,8 @@ export interface EvidenceImportCaseApi {
   name: string;
   status: EvidenceImportCaseApiStatus;
   reason: string;
+  /** True when this case came from a simulated conversation rather than production traffic. */
+  simulated?: boolean;
   /** False once Observe or the dataset no longer holds the source: its provenance is unavailable, though what became of the case stands. Always true for a transcript, whose text is stored. */
   source_available: boolean;
   /** The drafted scenario's key, once drafted. */
@@ -55293,6 +55227,8 @@ export interface EvidenceImportCaseDetailApi {
   name: string;
   status: EvidenceImportCaseDetailApiStatus;
   reason: string;
+  /** True when this case came from a simulated conversation rather than production traffic. */
+  simulated?: boolean;
   /** False once Observe or the dataset no longer holds the source: its provenance is unavailable, though what became of the case stands. Always true for a transcript, whose text is stored. */
   source_available: boolean;
   /** The drafted scenario's key, once drafted. */
@@ -75532,6 +75468,8 @@ export interface FeedListRowApi {
   source: string;
   /** @minLength 1 */
   modality: string;
+  /** @minLength 1 */
+  voice_provider?: string;
   error: ErrorNameApi;
   /** @minLength 1 */
   status: string;
@@ -75834,6 +75772,8 @@ export interface OverviewResponseApi {
   pattern_summary: PatternSummaryApi;
   representative_traces: RepresentativeTraceApi[];
   representative_total?: number;
+  /** @minLength 1 */
+  voice_provider?: string;
 }
 
 export interface OverviewApiResponseApi {
@@ -94888,6 +94828,13 @@ export type AgentPlaygroundNodeTemplatesListParams = {
   limit?: number;
 };
 
+export type AgentPlaygroundNodeTemplatesList200 = {
+  count: number;
+  next?: string;
+  previous?: string;
+  results: NodeTemplateListApi[];
+};
+
 export type AgentccAccountPoolsAnalyticsListParams = {
   /**
    * @minLength 1
@@ -96521,6 +96468,19 @@ export type ModelHubDatasetOptimizationList200 = {
   next?: string;
   previous?: string;
   results: DatasetOptimizationListApi[];
+};
+
+export type ModelHubDatasetAnnotationSummaryListParams = {
+  /**
+   * Comma-separated split ids. Only rows in these splits are summarized.
+   * @minLength 1
+   */
+  split_ids?: string;
+  /**
+   * Saved dataset version, by id or number.
+   * @minLength 1
+   */
+  version?: string;
 };
 
 export type ModelHubDatasetsQueryListParams = {

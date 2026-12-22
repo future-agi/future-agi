@@ -12,6 +12,7 @@ import {
   getPayloadOverride,
   isGenericNodeType,
 } from "../../nodeKit/overrides/payloads";
+import { usesServerPorts } from "../../nodeKit/overrides/names";
 import {
   buildGenericCreateFields,
   portsFromNodeResponse,
@@ -121,8 +122,8 @@ export default function useAddNodeOptimistic() {
               .getState()
               .updateEdgeId(edgeId, nodeConnection.id);
           }
-          // Generic nodes take their ports from the server.
-          if (isGeneric) {
+          // Server-derived ports (generic and conditional nodes) come back here.
+          if (usesServerPorts(payload.type)) {
             const serverPorts = portsFromNodeResponse(apiResult);
             if (serverPorts) {
               useAgentPlaygroundStore

@@ -15,14 +15,14 @@ from agent_playground.serializers.node_template import (
     NodeTemplateListResponseSerializer,
     NodeTemplateListSerializer,
 )
-from agent_playground.templates.code_execution import (
-    CODE_EXECUTION_TEMPLATE_NAME,
-    code_node_enabled,
-)
 from agent_playground.services.handlers import get_handler
 from agent_playground.services.handlers.base import DerivedPorts
 from agent_playground.services.node_crud import template_config_errors
 from agent_playground.templates._registry import template_availability
+from agent_playground.templates.code_execution import (
+    CODE_EXECUTION_TEMPLATE_NAME,
+    code_node_enabled,
+)
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import workspace_read_allowed
 from tfc.utils.error_codes import get_error_message

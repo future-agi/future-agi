@@ -130,7 +130,9 @@ describe("conditionalNodeFormSchema", () => {
           id: "if",
           label: "If",
           logical_operator: "and",
-          conditions: [{ left: "{{a.x}}", operator: "starts_with", right: "y" }],
+          conditions: [
+            { left: "{{a.x}}", operator: "starts_with", right: "y" },
+          ],
         },
       ],
     });
@@ -372,7 +374,11 @@ describe("conditional template_format support (Mustache / Jinja2)", () => {
           label: "If",
           logical_operator: "and",
           conditions: [
-            { left: "{{A.first}} {{A.last}}", operator: "==", right: "Ada Lovelace" },
+            {
+              left: "{{A.first}} {{A.last}}",
+              operator: "==",
+              right: "Ada Lovelace",
+            },
           ],
         },
       ],
@@ -442,4 +448,23 @@ describe("conditional template_format support (Mustache / Jinja2)", () => {
       ],
     });
   });
+
+  it.each(["is_null", "is_not_null", "is_blank", "is_not_blank"])(
+    "omits right operand for %s",
+    (operator) => {
+      const config = buildConditionalConfig({
+        branches: [
+          {
+            id: "if",
+            label: "If",
+            logical_operator: "and",
+            conditions: [{ left: "{{a.msg}}", operator, right: "ignored" }],
+          },
+        ],
+      });
+      expect(config.branches[0].conditions).toEqual([
+        { left: "{{a.msg}}", operator },
+      ]);
+    },
+  );
 });

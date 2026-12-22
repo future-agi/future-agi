@@ -16,7 +16,7 @@ import { parseVersionResponse } from "../utils/versionPayloadUtils";
 import { getPromptResponseDataSchema } from "../utils/promptPortUtils";
 import _ from "lodash";
 import { useWorkflowRunStore } from "./workflow-run-store";
-import { isGenericNodeType } from "../nodeKit/overrides/names";
+import { isGenericNodeType, usesServerPorts } from "../nodeKit/overrides/names";
 import { keepEdgesWithLivePorts } from "../nodeKit/ports";
 import { portNameFromHandle } from "../nodeKit/constants";
 import {
@@ -878,14 +878,14 @@ export const useAgentPlaygroundStore = create(
       },
 
       /**
-       * Hydrate generic nodes' ports and config from a create-version response (node
-       * ids are the ones the snapshot sent). Override nodes are left as is.
+       * Hydrate server-derived ports and config (generic and conditional nodes) from a
+       * create-version response (node ids are the ones the snapshot sent).
        */
       syncGenericPortsFromResponse: (apiNodes) => {
         if (!Array.isArray(apiNodes)) return;
         apiNodes.forEach((apiNode) => {
           const node = get().nodes.find((n) => n.id === apiNode?.id);
-          if (!node || !isGenericNodeType(node.type)) return;
+          if (!node || !usesServerPorts(node.type)) return;
           const ports = portsFromNodeResponse(apiNode);
           if (ports) get().replaceNodePorts(node.id, ports);
           const config = configFromNodeResponse(apiNode);

@@ -84,7 +84,7 @@ describe("store: server-derived ports", () => {
       nodes: [
         {
           id: "n1",
-          type: "conditional",
+          type: "router",
           position: { x: 0, y: 0 },
           data: {
             label: "branch",
@@ -146,6 +146,28 @@ describe("store: server-derived ports", () => {
     useAgentPlaygroundStore.getState().syncGenericPortsFromResponse(null);
   });
 
+  it("syncGenericPortsFromResponse hydrates the conditional override", () => {
+    useAgentPlaygroundStore.setState((state) => ({
+      nodes: state.nodes.map((n) =>
+        n.id === "n1" ? { ...n, type: "conditional" } : n,
+      ),
+    }));
+    useAgentPlaygroundStore.getState().syncGenericPortsFromResponse([
+      {
+        id: "n1",
+        ports: [
+          { id: "y", display_name: "vip", direction: "output" },
+          { id: "z", display_name: "else", direction: "output" },
+        ],
+      },
+    ]);
+    const { nodes } = useAgentPlaygroundStore.getState();
+    expect(nodes[0].data.ports.map((p) => p.display_name)).toEqual([
+      "vip",
+      "else",
+    ]);
+  });
+
   it("keeps per-port source handles on connect, drops plain ones", () => {
     const { onConnect } = useAgentPlaygroundStore.getState();
     useAgentPlaygroundStore.setState({ edges: [] });
@@ -178,16 +200,9 @@ describe("store: server-derived ports", () => {
   it("creates generic nodes with config and no fake response port", () => {
     const computed = useAgentPlaygroundStore
       .getState()
-      .computeNewNodeData(
-        "web_fetch",
-        { x: 5, y: 5 },
-        "n2",
-        "tpl-http",
-        "",
-        {
-          method: "GET",
-        },
-      );
+      .computeNewNodeData("web_fetch", { x: 5, y: 5 }, "n2", "tpl-http", "", {
+        method: "GET",
+      });
     expect(computed.ports).toBeUndefined();
     expect(computed.newNode).toMatchObject({
       type: "web_fetch",

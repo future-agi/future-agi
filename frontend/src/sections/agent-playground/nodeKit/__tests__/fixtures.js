@@ -61,7 +61,7 @@ export const HTTP_TEMPLATE = {
 
 export const CONDITIONAL_TEMPLATE = {
   id: "tpl-cond",
-  name: "conditional",
+  name: "router",
   display_name: "If/Else",
   description: "Route the workflow",
   presentation: {
@@ -97,7 +97,7 @@ export const CONDITIONAL_TEMPLATE = {
 
 export const CODE_TEMPLATE_OFF = {
   id: "tpl-code",
-  name: "code_execution",
+  name: "script_runner",
   display_name: "Code",
   description: "Run code",
   presentation: {

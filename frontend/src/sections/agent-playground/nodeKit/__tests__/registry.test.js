@@ -48,8 +48,8 @@ describe("node-type registry", () => {
       form: HTTP_TEMPLATE.form,
       reason: null,
     });
-    expect(byName.conditional.presentation.output_handles).toBe("per_port");
-    expect(byName.code_execution).toMatchObject({
+    expect(byName.router.presentation.output_handles).toBe("per_port");
+    expect(byName.script_runner).toMatchObject({
       kind: NODE_KINDS.UNAVAILABLE,
       reason: "Code execution is turned off on this deployment.",
     });
@@ -62,7 +62,7 @@ describe("node-type registry", () => {
         availability: { palette: false, editable: false, reason: null },
       },
     ]);
-    expect(byName.code_execution.reason).toBe(UNAVAILABLE_REASON);
+    expect(byName.script_runner.reason).toBe(UNAVAILABLE_REASON);
   });
 
   it("adds the agent override from its palette entry, with no template", () => {
@@ -107,7 +107,7 @@ describe("palette cards", () => {
     const cards = templatesToPaletteCards(ALL_TEMPLATES);
     expect(cards.map((c) => c.id)).toEqual([
       "llm_prompt",
-      "conditional",
+      "router",
       "web_fetch",
     ]);
     expect(cards[0]).toEqual({
@@ -120,7 +120,7 @@ describe("palette cards", () => {
       color: "text.secondary",
     });
     expect(cards[1]).toEqual({
-      id: "conditional",
+      id: "router",
       node_template_id: "tpl-cond",
       title: "If/Else",
       description: "Route the workflow",
@@ -132,7 +132,7 @@ describe("palette cards", () => {
     expect(withOverridePaletteEntries(cards).map((c) => c.id)).toEqual([
       "llm_prompt",
       "agent",
-      "conditional",
+      "router",
       "web_fetch",
     ]);
     expect(withOverridePaletteEntries().map((c) => c.id)).toEqual(["agent"]);

@@ -198,6 +198,7 @@ from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
     contains_plaintext_guardrail_secret,
     mask_org_config_secrets,
+    refuse_ciphertext,
     refuse_control_characters,
     restore_mcp_secrets,
     restore_mcp_server_secrets,
@@ -1357,6 +1358,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             for field in MASKED_SECTIONS:
                 if field in config_patch:
                     refuse_control_characters(field, config_patch[field])
+                    refuse_ciphertext(field, config_patch[field])
 
             def _deep_merge(base, patch):
                 """Recursively merge patch into base. None values = delete."""
@@ -2874,6 +2876,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             name = request.validated_data["name"]
             channel = dict(request.validated_data["channel"])
             refuse_control_characters("alerting", {"channels": [channel]})
+            refuse_ciphertext("alerting", {"channels": [channel]})
 
             def updater(cfg):
                 value = edit_alert_channel(cfg.alerting, name, channel)

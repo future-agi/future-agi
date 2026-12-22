@@ -153,7 +153,6 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       ],
       "/agent-playground/node-templates/": ["get"],
       "/agent-playground/node-templates/{id}/": ["get"],
-      "/agent-playground/node-templates/{name}/derive-ports/": ["post"],
     },
     agentcc: {
       "/agentcc/account-pools/": ["get", "post"],
@@ -2908,7 +2907,6 @@ export const API_SURFACE_PATHS = Object.freeze({
   ],
   "/agent-playground/node-templates/": ["get"],
   "/agent-playground/node-templates/{id}/": ["get"],
-  "/agent-playground/node-templates/{name}/derive-ports/": ["post"],
   "/agentcc/account-pools/": ["get", "post"],
   "/agentcc/account-pools/analytics/": ["get"],
   "/agentcc/account-pools/health/": ["get"],

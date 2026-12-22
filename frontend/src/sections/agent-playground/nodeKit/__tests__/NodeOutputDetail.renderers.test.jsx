@@ -106,7 +106,7 @@ describe("NodeOutputDetail run-output renderers", () => {
       loaded: true,
     });
     detail(
-      "conditional",
+      "router",
       [{ port_id: "x", port_key: "if", payload: { taken: true } }],
       [{ port_id: "i", port_key: "in", payload: "hello" }],
     );
