@@ -156,7 +156,6 @@ type Handlers struct {
 
 	// Phase 12A: Advanced routing components.
 	complexityAnalyzer   *routing.ComplexityAnalyzer
-	raceExecutor         *routing.RaceExecutor
 	providerLockResolver *routing.ProviderLockResolver
 	accessGroupChecker   *routing.AccessGroupChecker
 	routingStrategy      string // "fastest", "adaptive", etc.
