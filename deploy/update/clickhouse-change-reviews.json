@@ -567,7 +567,7 @@
           "clickhouse:tracer_eval_logger_v2"
         ],
         "mitigation": "Whole change from the v1.68.0 and main blob. Both matched statements (DELETE FROM, ALTER TABLE) are unchanged. freeze() can page by bytes: such pages advance by keyset and stop only at an empty page, so each byte-paged freeze costs one extra empty read and one extra sequence block. The other hunk is a PostgreSQL lock-mode change on the organization row. No DDL, mutation or setting change. Rollback: revert the code.",
-        "review": "https://github.com/future-agi/future-agi/pull/7061#discussion_r4993806553",
+        "review": "https://github.com/future-agi/future-agi/pull/14761#discussion_r5012854768",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
@@ -730,7 +730,7 @@
         ],
         "mitigation": "Whole change from the v1.68.0 and main blob. The file sends no ClickHouse DDL of its own; its one matched text (DROP DATABASE) is an operator log hint about unused Temporal Postgres databases and is unchanged. main() calls the same ClickHouse steps, in the same order with the same arguments. New: migrate and seeds clear the boot fingerprint first and leave it unset when an advisory seed fails, so the next boot repeats them; a boot that skips migrate refuses a Postgres schema newer than the image before any ClickHouse step; status, telemetry and banner text. Rehearsed over a v1.68.0 volume with 3,000,000 spans. Rollback: revert the file.",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/13593#discussion_r4993864891",
+        "review": "https://github.com/future-agi/future-agi/pull/14761#discussion_r5012854006",
         "large_volume_rehearsal": true
       }
     },
@@ -769,7 +769,7 @@
         ],
         "mitigation": "Whole change from the v1.68.0 and main blob. All six CREATE DATABASE, CREATE USER and ALTER USER texts are unchanged, still IF NOT EXISTS or an idempotent password reset. New: migrate refuses when django_migrations holds rows the image lacks (two shipped v1.67.0/v1.68.0 names and one rename allowed), seed_system_personas writes missing PostgreSQL rows only, a failed seed_ready_environments is reported so it is retried, and a longer native-schema error text. Rehearsed over a v1.68.0 volume with 3,000,000 spans. Rollback: revert the file; no ClickHouse state to undo.",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/14390#discussion_r5011760039",
+        "review": "https://github.com/future-agi/future-agi/pull/14761#discussion_r5012854214",
         "large_volume_rehearsal": true
       }
     },
@@ -1157,7 +1157,7 @@
         ],
         "mitigation": "Whole change from the v1.68.0 and main blob. The same eight CREATE, DROP and ALTER statement texts. New: the native client is wrapped in guard_native_client, an optional before_write hook runs before the existing tombstone UPDATE and insert, mark_file_chunks_deleted reuses the existing metadata tombstone UPDATE scoped by knowledge base, file and organization (all three required), and two reads skip deleted = 1. Runs only on user actions, never on deploy or migrate; the UPDATE is idempotent (deleted = 0 predicate) and waits with mutations_sync = 2. Rollback: revert the code; tombstoned rows stay hidden.",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/5536#discussion_r5011954743",
+        "review": "https://github.com/future-agi/future-agi/pull/14761#discussion_r5012854424",
         "large_volume_rehearsal": true
       }
     },
@@ -1176,7 +1176,7 @@
         ],
         "mitigation": "Whole change from the v1.68.0 and main blob. Removing one knowledge-base file now tombstones its chunks (UPDATE deleted = 1) instead of ALTER DELETE. delete_kb_chunks() is a new ALTER TABLE DELETE, bound parameters, limited to one knowledge base and one organization, used only when a user deletes the whole knowledge base; it is asynchronous and removes rows for good. Both are repeatable, rewrite every part that holds a matching row, and never run on deploy or migrate. No schema change. Rollback: revert the code; chunks of a deleted knowledge base are not restored.",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/5536#discussion_r5011954746",
+        "review": "https://github.com/future-agi/future-agi/pull/14761#discussion_r5012854597",
         "large_volume_rehearsal": true
       }
     },
