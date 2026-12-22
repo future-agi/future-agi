@@ -241,6 +241,8 @@ class CreateDatasetFromExpView(APIView):
                 call_log_row_entry.save()
 
             def resolve_run_prompt(column):
+                if not column.source_id:
+                    raise OptimizerCopyRefused
                 if column.dataset_id == experiment.snapshot_dataset_id:
                     # Copied columns retain the original Column ID as provenance,
                     # not the ID of its executable RunPrompter configuration.
@@ -251,7 +253,10 @@ class CreateDatasetFromExpView(APIView):
                         deleted=False,
                     ).first()
                     if original_column is not None:
-                        if original_column.source != SourceChoices.RUN_PROMPT.value:
+                        if (
+                            original_column.source != SourceChoices.RUN_PROMPT.value
+                            or not original_column.source_id
+                        ):
                             raise OptimizerCopyRefused
                         prompt = source_prompts.get(
                             id=original_column.source_id,
@@ -568,6 +573,8 @@ class CreateDatasetFromExpView(APIView):
                     new_column = Column.objects.get(
                         id=column_id_mapping[str(column.id)], dataset=new_dataset
                     )
+                    if not new_column.source_id:
+                        raise OptimizerCopyRefused
                     run_prompt_col = RunPrompter.no_workspace_objects.get(
                         id=new_column.source_id,
                         dataset=new_dataset,

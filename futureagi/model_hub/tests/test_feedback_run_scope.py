@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from django.db import DatabaseError
 
 from model_hub.utils.feedback_run_scope import (
     STARTED_BY_PERSON,
@@ -149,7 +150,7 @@ def test_default_workspace_id_fails_closed_on_lookup_error(monkeypatch):
         class no_workspace_objects:
             @staticmethod
             def filter(**kwargs):
-                raise RuntimeError("db unavailable")
+                raise DatabaseError("db unavailable")
 
     monkeypatch.setattr("accounts.models.workspace.Workspace", _BrokenWorkspace)
     assert default_workspace_id("org-1") is None

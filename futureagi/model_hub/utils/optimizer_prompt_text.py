@@ -95,7 +95,7 @@ def _remap_optimizer_text_fragments(fragments, mapping):
         for index, char in enumerate(text)
         for offset in range(len(forms[char]))
     ]
-    edits = {}
+    edits: dict[int, list[str]] = {}
     raw_start = canonical_start = 0
     # ASCII reference syntax cannot be created by cross-character composition.
     # Character-wise normalization locates candidates, but the whole-string
