@@ -11,7 +11,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
-def _validate_threshold(value: float) -> float:
+def _validate_threshold(value: Any) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError("fail_threshold must be a finite number in [0.0, 1.0].")
     numeric = float(value)
@@ -51,9 +51,9 @@ class PresetCategory(BaseModel):
         cleaned = tuple(str(item).strip() for item in value if str(item).strip())
         return cleaned
 
-    @field_validator("fail_threshold")
+    @field_validator("fail_threshold", mode="before")
     @classmethod
-    def _validate_optional_threshold(cls, value: float | None) -> float | None:
+    def _validate_optional_threshold(cls, value: Any) -> float | None:
         if value is None:
             return None
         return _validate_threshold(value)
@@ -80,17 +80,21 @@ class CompliancePreset(BaseModel):
             raise ValueError("Field must be a non-empty string.")
         return cleaned
 
-    @field_validator("fail_threshold")
+    @field_validator("fail_threshold", mode="before")
     @classmethod
-    def _validate_default_threshold(cls, value: float) -> float:
+    def _validate_default_threshold(cls, value: Any) -> float:
         return _validate_threshold(value)
 
-    @field_validator("profiles")
+    @field_validator("profiles", mode="before")
     @classmethod
-    def _validate_profiles(cls, value: dict[str, float]) -> dict[str, float]:
+    def _validate_profiles(cls, value: Any) -> dict[str, float]:
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            raise ValueError("profiles must be a mapping.")
         validated: dict[str, float] = {}
         for key, threshold in value.items():
-            cleaned = key.strip()
+            cleaned = str(key).strip()
             if not cleaned:
                 raise ValueError("Profile name must be non-empty.")
             validated[cleaned] = _validate_threshold(threshold)
@@ -121,9 +125,7 @@ class CompliancePreset(BaseModel):
                     return category.fail_threshold
         if profile is not None:
             if profile not in self.profiles:
-                raise KeyError(
-                    f"Unknown profile {profile!r} for preset {self.id!r}."
-                )
+                raise KeyError(f"Unknown profile {profile!r} for preset {self.id!r}.")
             return self.profiles[profile]
         return self.fail_threshold
 
