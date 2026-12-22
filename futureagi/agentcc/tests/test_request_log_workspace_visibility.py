@@ -371,8 +371,10 @@ def test_workspace_member_reads_only_the_selected_workspace_feedback(scope):
         )
     client = session_client_for(actor, scope.organization, scope.second)
     assert _answered(client) == [str(scope.rows["scope-second"].pk)]
+    # The member can answer about a log of the selected workspace only.
+    assert _answer(client, scope.rows["scope-second"]).status_code == 200
     refused = _answer(client, scope.rows["scope-org-a"])
-    assert refused.status_code in (400, 403), refused.content
+    assert refused.status_code == 400, refused.content
 
 
 def _direct_request(scope, actor, **overrides):

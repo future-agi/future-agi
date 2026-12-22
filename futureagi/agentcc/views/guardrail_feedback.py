@@ -111,7 +111,9 @@ class AgentccGuardrailFeedbackViewSet(
 
     def create(self, request, *args, **kwargs):
         try:
-            serializer = AgentccGuardrailFeedbackSerializer(data=request.data)
+            serializer = AgentccGuardrailFeedbackSerializer(
+                data=request.data, context={"request": request}
+            )
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
 
