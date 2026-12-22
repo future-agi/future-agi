@@ -2265,6 +2265,17 @@ def connected_agent_connection(
                 ).strip()
         if not api_key:
             api_key = str(getattr(definition, "api_key", "") or "").strip()
+        if api_key and not str(config["url"]).lower().startswith("https://"):
+            from simulate.services.agent_definition import STORED_KEY_NEEDS_HTTPS
+
+            # A stored key is only ever sent over https. Neither the key nor the
+            # URL is logged.
+            logger.warning(
+                "chat_endpoint_key_withheld",
+                reason="endpoint_not_https",
+                agent_version_id=str(agent_version.id),
+            )
+            raise _error("chat_endpoint_https_required", STORED_KEY_NEEDS_HTTPS, 409)
         if api_key:
             secret_values[ADAPTATION_TARGET_KEY_ENV] = api_key
         return (
