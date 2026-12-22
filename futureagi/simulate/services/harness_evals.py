@@ -1272,7 +1272,7 @@ def _recordings_kept_for_run_test(run_test_id: Any) -> bool:
 
     try:
         return run_test_recordings_kept(run_test_id)
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - lookup failure reads as not kept
         logger.warning(
             "run_test_recordings_kept_unresolved",
             run_test_id=str(run_test_id),
