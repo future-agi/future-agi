@@ -225,20 +225,22 @@ const BaseNode = ({
         />
       </Box>
 
-      {/* Editable output label — outside clickable box (hidden for agent nodes) */}
-      {outputPortLabel && type !== NODE_TYPES.AGENT && (
-        <EditableLabel
-          nodeId={id}
-          portId={outputPort?.id}
-          label={outputPortLabel}
-          preview={preview || isWorkflowRunning || isReadOnly}
-          sx={{
-            left: "100%",
-            ml: 2,
-            top: "50%",
-          }}
-        />
-      )}
+      {/* Editable output label — outside clickable box (hidden for agent & conditional nodes) */}
+      {outputPortLabel &&
+        type !== NODE_TYPES.AGENT &&
+        type !== NODE_TYPES.CONDITIONAL && (
+          <EditableLabel
+            nodeId={id}
+            portId={outputPort?.id}
+            label={outputPortLabel}
+            preview={preview || isWorkflowRunning || isReadOnly}
+            sx={{
+              left: "100%",
+              ml: 2,
+              top: "50%",
+            }}
+          />
+        )}
 
       {/* Add button — only shown when node has no outgoing edges */}
       {!preview && !isWorkflowRunning && !isReadOnly && !hasOutgoingEdge && (
@@ -248,7 +250,12 @@ const BaseNode = ({
           onClick={handleAddClick}
           sx={{
             position: "absolute",
-            right: outputPortLabel && type !== NODE_TYPES.AGENT ? -140 : -50,
+            right:
+              outputPortLabel &&
+              type !== NODE_TYPES.AGENT &&
+              type !== NODE_TYPES.CONDITIONAL
+                ? -140
+                : -50,
             top: "50%",
             transform: "translateY(-50%)",
             width: 24,

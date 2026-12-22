@@ -21,7 +21,7 @@ from unittest.mock import patch
 import pytest
 from django.utils import timezone
 from rest_framework import status
-from rest_framework.test import APIClient, APITestCase
+from rest_framework.test import APITestCase
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
@@ -123,9 +123,11 @@ class EvalRunnerBaseTestCase(APITestCase):
 
     def setUp(self):
         """Set up for each test method."""
-        self.client = APIClient()
+        from conftest import WorkspaceAwareAPIClient
+
+        self.client = WorkspaceAwareAPIClient()
         self.client.force_authenticate(user=self.user)
-        self.client.credentials(HTTP_X_WORKSPACE_ID=str(self.workspace.id))
+        self.client.set_workspace(self.workspace)
         set_workspace_context(workspace=self.workspace, organization=self.organization)
 
 

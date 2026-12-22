@@ -10,6 +10,7 @@ import {
   NODE_X_OFFSET,
   PORT_KEYS,
   PORT_DIRECTION,
+  DEFAULT_CONDITIONAL_BRANCHES,
 } from "../utils/constants";
 import { parseVersionResponse } from "../utils/versionPayloadUtils";
 import { getPromptResponseDataSchema } from "../utils/promptPortUtils";
@@ -420,25 +421,36 @@ export const useAgentPlaygroundStore = create(
                   timeout: config?.timeout ?? 30,
                   retries: config?.retries ?? 0,
                 }
-              : {};
+              : type === NODE_TYPES.CONDITIONAL
+                ? {
+                    branches:
+                      config?.branches ??
+                      DEFAULT_CONDITIONAL_BRANCHES.map((branch) => ({
+                        ...branch,
+                        conditions: [...branch.conditions],
+                      })),
+                  }
+                : {};
 
         // Caller-provided config is transient — only for form population, not persisted
         const initialConfig =
           config && Object.keys(config).length > 0 ? config : null;
 
         const isAgent = type === NODE_TYPES.AGENT;
-        const ports = isAgent
-          ? undefined
-          : [
-              {
-                id: crypto.randomUUID(),
-                key: PORT_KEYS.RESPONSE,
-                display_name: generateOutputLabel(nodes),
-                direction: PORT_DIRECTION.OUTPUT,
-                data_schema: getPromptResponseDataSchema(config),
-                required: true,
-              },
-            ];
+        const isConditional = type === NODE_TYPES.CONDITIONAL;
+        const ports =
+          isAgent || isConditional
+            ? undefined
+            : [
+                {
+                  id: crypto.randomUUID(),
+                  key: PORT_KEYS.RESPONSE,
+                  display_name: generateOutputLabel(nodes),
+                  direction: PORT_DIRECTION.OUTPUT,
+                  data_schema: getPromptResponseDataSchema(config),
+                  required: true,
+                },
+              ];
 
         const newNode = {
           id: nodeId,

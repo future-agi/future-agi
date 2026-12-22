@@ -179,6 +179,41 @@ export const useTestNode = (options = {}) =>
   });
 
 /**
+ * Runs a saved code_execution node once with sample inputs. Nothing is persisted.
+ *
+ * @param {Object} payload
+ * @param {string} payload.graphId - Graph ID
+ * @param {string} payload.versionId - Version ID
+ * @param {string} payload.nodeId - Node ID
+ * @param {Object} [payload.inputs] - Sample input port values
+ * @returns {Promise<{ok: boolean, output: any, error: string|null, stdout: string, stderr: string, execution_time: number|null}>}
+ */
+export const testRunCodeNodeApi = async (payload) => {
+  const res = await axios.post(
+    endpoints.agentPlayground.testRunCodeNode(
+      payload.graphId,
+      payload.versionId,
+      payload.nodeId,
+    ),
+    {
+      inputs: payload.inputs ?? {},
+    },
+  );
+  return res.data?.result;
+};
+
+/**
+ * React Query mutation hook for test-running a code_execution node.
+ * @param {object} options - useMutation options
+ */
+export const useTestRunCodeNode = (options = {}) =>
+  useMutation({
+    mutationFn: testRunCodeNodeApi,
+    meta: { errorHandled: true },
+    ...options,
+  });
+
+/**
  * Fetches possible edge mappings for a node (available variables from connected nodes).
  * @param {string} graphId
  * @param {string} versionId
