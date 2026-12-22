@@ -7,6 +7,8 @@ only names that workspace; it never reads feedback itself.
 """
 
 import structlog
+from django.core.exceptions import ValidationError
+from django.db import DatabaseError
 
 logger = structlog.get_logger(__name__)
 
@@ -34,7 +36,7 @@ def default_workspace_id(organization_id):
             .values_list("id", flat=True)
             .first()
         )
-    except Exception:
+    except (DatabaseError, ValidationError, ValueError, TypeError):
         logger.warning("feedback_default_workspace_unavailable")
         return None
     return str(workspace_id) if workspace_id else None
