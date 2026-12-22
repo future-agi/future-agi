@@ -98,7 +98,11 @@ from model_hub.utils.utils import (
     remove_empty_text_from_messages,
 )
 from model_hub.utils.workspace_scope import request_organization
-from model_hub.views.run_prompt import TemplateRenderError, populate_placeholders
+from model_hub.views.run_prompt import (
+    LiteralSpeechMediaError,
+    TemplateRenderError,
+    populate_placeholders,
+)
 from model_hub.views.utils.disabled_code import (
     code_execution_disabled_message,
     code_refusal_applies,
@@ -1236,47 +1240,71 @@ class AddApiColumnView(APIView):
         try:
             # Process parameters
             processed_params = {}
-            for param_name, param_config in config.get("params", {}).items():
-                if param_config["type"] == "PlainText":
-                    processed_params[param_name] = param_config["value"]
-                elif param_config["type"] == "Secret":
-                    processed_params[param_name] = secret_value(param_config["value"])
-                elif param_config["type"] == "Variable":
-                    try:
-                        raw_val = param_config["value"]
-                        if "{{" in raw_val:
-                            processed_params[param_name] = self._replace_variables(
-                                raw_val, cell.row
-                            )
-                        else:
-                            processed_params[param_name] = (
-                                self._resolve_cell_value(raw_val, cell.row) or ""
-                            )
-                    except Exception as e:
-                        logger.error(f"Error replacing variable: {str(e)}")
+            raw_params = config.get("params") or {}
+            if isinstance(raw_params, dict):
+                for param_name, param_config in raw_params.items():
+                    if not isinstance(param_config, dict):
+                        processed_params[param_name] = (
+                            self._replace_variables(param_config, cell.row)
+                            if isinstance(param_config, str)
+                            and "{{" in param_config
+                            and cell
+                            and cell.row
+                            else param_config
+                        )
+                        continue
+                    param_type = param_config.get("type")
+                    param_val = param_config.get("value")
+                    if param_type == "PlainText":
+                        processed_params[param_name] = param_val
+                    elif param_type == "Secret":
+                        processed_params[param_name] = secret_value(param_val)
+                    elif param_type == "Variable":
+                        try:
+                            if isinstance(param_val, str) and "{{" in param_val:
+                                processed_params[param_name] = self._replace_variables(
+                                    param_val, cell.row
+                                )
+                            else:
+                                processed_params[param_name] = (
+                                    self._resolve_cell_value(param_val, cell.row) or ""
+                                )
+                        except Exception as e:
+                            logger.error(f"Error replacing variable: {str(e)}")
 
             # Process headers
             processed_headers = {}
-            for header_name, header_config in config.get("headers", {}).items():
-                if header_config["type"] == "PlainText":
-                    processed_headers[header_name] = header_config["value"]
-                elif header_config["type"] == "Secret":
-                    processed_headers[header_name] = secret_value(
-                        header_config["value"]
-                    )
-                elif header_config["type"] == "Variable":
-                    try:
-                        raw_val = header_config["value"]
-                        if "{{" in raw_val:
-                            processed_headers[header_name] = self._replace_variables(
-                                raw_val, cell.row
-                            )
-                        else:
-                            processed_headers[header_name] = self._resolve_cell_value(
-                                raw_val, cell.row
-                            )
-                    except Exception as e:
-                        logger.error(f"Error replacing variable: {str(e)}")
+            raw_headers = config.get("headers") or {}
+            if isinstance(raw_headers, dict):
+                for header_name, header_config in raw_headers.items():
+                    if not isinstance(header_config, dict):
+                        processed_headers[header_name] = (
+                            self._replace_variables(header_config, cell.row)
+                            if isinstance(header_config, str)
+                            and "{{" in header_config
+                            and cell
+                            and cell.row
+                            else header_config
+                        )
+                        continue
+                    header_type = header_config.get("type")
+                    header_val = header_config.get("value")
+                    if header_type == "PlainText":
+                        processed_headers[header_name] = header_val
+                    elif header_type == "Secret":
+                        processed_headers[header_name] = secret_value(header_val)
+                    elif header_type == "Variable":
+                        try:
+                            if isinstance(header_val, str) and "{{" in header_val:
+                                processed_headers[header_name] = (
+                                    self._replace_variables(header_val, cell.row)
+                                )
+                            else:
+                                processed_headers[header_name] = (
+                                    self._resolve_cell_value(header_val, cell.row)
+                                )
+                        except Exception as e:
+                            logger.error(f"Error replacing variable: {str(e)}")
 
             # Process body if it exists
             body = {}
@@ -1861,6 +1889,7 @@ class ConditionalColumnView(PlatformFeatureLimited, APIView):
                     col_id=column_id,
                     model_name=config.get("model"),
                     template_format=resolve_prompt_template_format(config),
+                    output_format=config.get("output_format"),
                 )
                 messages = remove_empty_text_from_messages(messages)
                 try:
@@ -1905,6 +1934,9 @@ class ConditionalColumnView(PlatformFeatureLimited, APIView):
 
         except TemplateRenderError:
             raise
+        except LiteralSpeechMediaError as e:
+            # The row's error, not an empty result.
+            return str(e), {"reason": str(e)}
         except Exception as e:
             traceback.print_exc()
             logger.error(f"Error processing branch: {str(e)}")

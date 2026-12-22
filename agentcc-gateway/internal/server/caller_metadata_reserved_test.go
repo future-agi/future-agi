@@ -75,7 +75,7 @@ var rf14Reserved = []string{
 	"response_content_type", "response_size_bytes",
 	// Routing evidence (several come back as x-agentcc-* response headers).
 	"routing_strategy", "routing_strategy_applied", "routing_rule",
-	"provider_locked", "provider_lock_target", "race_winner",
+	"provider_locked", "provider_lock_target",
 	"complexity_tier", "complexity_score", "complexity_source", "complexity_provider",
 	"complexity_override", "complexity_original_model",
 	"fallback_model", "fallback_provider", "failover_attempts", "failover_original_provider",

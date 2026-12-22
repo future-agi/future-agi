@@ -29,10 +29,12 @@ NO_WORKSPACE_ALLOWED_URL_NAMES = frozenset(
     {
         # The workspace switcher's list: 200 with an empty list.
         "workspace_list",
-        # The start-up user fetch: 200 with no workspace named.
+        # The start-up user and first-checks fetches.
         "user-info",
-        # The organization list and the organization switch.
+        "first-checks",
+        # The organization list, current organization, and switch.
         "organization_selection",
+        "current_organization",
         "switch_organization",
         # Accepting an invite (the link check and the join).
         "accept_invitation_email",

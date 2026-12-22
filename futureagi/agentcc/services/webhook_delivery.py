@@ -22,6 +22,12 @@ from agentcc.services.webhook_credential_access import (
 from agentcc.services.webhook_credential_storage import (
     WebhookCredentialStorageError,
 )
+from agentcc.services.webhook_hygiene import (
+    PENDING_CAP_EXCEEDED_ERROR,
+    PENDING_EXPIRED_ERROR,
+    expire_stale_pending_events,
+    pending_max_age_hours,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -51,10 +57,28 @@ def fixed_webhook_error(exc: Exception) -> str:
 
 def deliver_webhook_events(event_ids=None, org_id=None, limit=100):
     now = timezone.now()
+    max_age_hours = pending_max_age_hours()
+    if max_age_hours > 0 and not event_ids:
+        expire_stale_pending_events(now=now, org_id=org_id, max_age_hours=max_age_hours)
+
     queryset = AgentccWebhookEvent.no_workspace_objects.filter(
         status=AgentccWebhookEvent.PENDING,
         deleted=False,
     ).filter(Q(next_retry_at__isnull=True) | Q(next_retry_at__lte=now))
+
+    if max_age_hours > 0:
+        cutoff = now - timedelta(hours=max_age_hours)
+        if event_ids:
+            expired_qs = queryset.filter(id__in=event_ids, created_at__lt=cutoff)
+            if org_id:
+                expired_qs = expired_qs.filter(organization_id=org_id)
+            expired_qs.update(
+                status=AgentccWebhookEvent.DEAD_LETTER,
+                next_retry_at=None,
+                last_error=PENDING_EXPIRED_ERROR,
+                updated_at=now,
+            )
+        queryset = queryset.filter(created_at__gte=cutoff)
 
     if event_ids:
         queryset = queryset.filter(id__in=event_ids)
@@ -231,6 +255,8 @@ _PUBLIC_ERRORS = frozenset(
         WEBHOOK_REDIRECTED,
         WEBHOOK_CREDENTIALS_UNAVAILABLE,
         WEBHOOK_PRIVATE_URL_ERROR,
+        PENDING_EXPIRED_ERROR,
+        PENDING_CAP_EXCEEDED_ERROR,
     }
 )
 
