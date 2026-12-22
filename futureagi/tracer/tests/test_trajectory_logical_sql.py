@@ -844,7 +844,10 @@ def test_inline_only_scope_keeps_dev_sql_in_every_state(state):
         # the gate could not see instead of matching its preview.
         dev = "positionUTF8(toString(input), toString(%(col_1)s)) > 0"
         assert where == trajectory_sql.inline_scope_guard_sql(
-            trajectory_sql.INPUT_SIDE, dev, project_sql="project_id = %(project_id)s"
+            trajectory_sql.INPUT_SIDE,
+            dev,
+            project_sql="project_id = %(project_id)s",
+            compiled=True,
         )
         assert where.startswith(f"((({dev}) + throwIf(")
         assert "trajectory_items" not in where
@@ -884,7 +887,11 @@ def test_inline_scope_guard_tells_replica_lag_from_content_that_is_gone():
     unavailable = trajectory_sql.LOGICAL_CONTENT_UNAVAILABLE
 
     guard = trajectory_sql.inline_scope_guard_sql(
-        side, "s.input = %(q)s", "s", project_sql="s.project_id = %(project_id)s"
+        side,
+        "s.input = %(q)s",
+        "s",
+        project_sql="s.project_id = %(project_id)s",
+        compiled=True,
     )
 
     assert guard == (
@@ -919,7 +926,7 @@ def test_inline_scope_guard_tells_replica_lag_from_content_that_is_gone():
     for unscoped in ("", "1 = 1", "1=1", "1"):
         with pytest.raises(TrajectoryHydrationUnavailable) as caught:
             trajectory_sql.inline_scope_guard_sql(
-                side, "input = %(q)s", project_sql=unscoped
+                side, "input = %(q)s", project_sql=unscoped, compiled=True
             )
         assert caught.value.code == "logical_content_unscoped"
 
@@ -1407,6 +1414,7 @@ def test_system_metric_content_filter_in_an_inline_scope_is_guarded(state, colum
         trajectory_sql.CONTENT_SIDES[column],
         dev,
         project_sql="project_id = %(project_id)s",
+        compiled=True,
     )
     assert params == dev_params
     assert "trajectory_items" not in where
