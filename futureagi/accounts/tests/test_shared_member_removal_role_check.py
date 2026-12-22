@@ -210,9 +210,7 @@ def test_owner_cannot_remove_member_with_pending_admin_invite_from_only_workspac
         organization=org,
         target_email=member.email,
         level=Level.ADMIN,
-        workspace_access=[
-            {"workspace_id": str(ws.id), "level": Level.WORKSPACE_ADMIN}
-        ],
+        workspace_access=[{"workspace_id": str(ws.id), "level": Level.WORKSPACE_ADMIN}],
         invited_by=owner,
         status=InviteStatus.PENDING,
     )
