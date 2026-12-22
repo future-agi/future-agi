@@ -61,3 +61,17 @@ def test_create_draft_serializer_rejects_invalid_uuid_fields():
 
     assert not serializer.is_valid()
     assert "prompt_folder" in serializer.errors
+
+
+def test_create_draft_serializer_keeps_open_json_values():
+    serializer = PromptCreateDraftRequestSerializer(
+        data={
+            "prompt_config": [{"messages": []}],
+            "variable_names": {"topic": ["billing"]},
+            "metadata": {"tags": ["a", "b"]},
+        }
+    )
+
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["variable_names"] == {"topic": ["billing"]}
+    assert serializer.validated_data["metadata"] == {"tags": ["a", "b"]}

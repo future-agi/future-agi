@@ -129,6 +129,7 @@ from model_hub.serializers.contracts import (
 from model_hub.serializers.prompt_folder import PromptFolderSerializer
 from model_hub.serializers.prompt_requests import (
     PromptCreateDraftRequestSerializer,
+    PromptCreateDraftResponseSerializer,
     PromptRunRequestSerializer,
     PromptRunStatusQuerySerializer,
     PromptRunStatusResponseSerializer,
@@ -1581,7 +1582,13 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 f"Failed to create draft: {get_error_message('DRAFT_CREATION_FAILED')}"
             )
 
-    @validated_request(request_serializer=PromptCreateDraftRequestSerializer)
+    @validated_request(
+        request_serializer=PromptCreateDraftRequestSerializer,
+        responses={
+            200: PromptCreateDraftResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
+    )
     @action(detail=False, methods=["post"], url_path="create-draft")
     def create_draft(self, request):
         """

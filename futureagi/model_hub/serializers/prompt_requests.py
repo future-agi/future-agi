@@ -109,16 +109,42 @@ class PromptCreateDraftRequestSerializer(serializers.Serializer):
         required=False, allow_blank=True, allow_null=True, default=""
     )
     is_draft = serializers.BooleanField(required=False, default=True)
-    variable_names = serializers.DictField(
-        child=JsonValueField(), required=False, allow_null=True, default=dict
+    # The view stores both values as given, so keep them open JSON objects
+    # (the shape dev already documents) rather than narrowing their values.
+    variable_names = serializers.JSONField(
+        required=False, allow_null=True, default=dict
     )
     description = serializers.CharField(
         required=False, allow_blank=True, allow_null=True, default=""
     )
-    metadata = serializers.DictField(
-        child=JsonValueField(), required=False, allow_null=True, default=dict
-    )
+    metadata = serializers.JSONField(required=False, allow_null=True, default=dict)
     prompt_base_template = serializers.UUIDField(
         required=False, allow_null=True, default=None
     )
     prompt_folder = serializers.UUIDField(required=False, allow_null=True, default=None)
+
+
+class PromptCreateDraftResultSerializer(PromptHistoryExecutionSerializer):
+    """The new draft's v1 version details plus the template fields create_draft adds.
+
+    ``id`` and ``root_template`` are the new template's id.
+    """
+
+    created_version = serializers.CharField()
+    name = serializers.CharField()
+    description = serializers.CharField(allow_blank=True, allow_null=True)
+    root_template = serializers.UUIDField()
+
+    class Meta(PromptHistoryExecutionSerializer.Meta):
+        fields = [
+            *PromptHistoryExecutionSerializer.Meta.fields,
+            "created_version",
+            "name",
+            "description",
+            "root_template",
+        ]
+
+
+class PromptCreateDraftResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = PromptCreateDraftResultSerializer()
