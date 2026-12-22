@@ -48,7 +48,7 @@ import structlog
 from ee.agenthub.insights import clustering, facets, units
 from ee.agenthub.insights.facets import OUTCOMES
 from ee.agenthub.insights.llm import InsightModelError, InsightModelSetupError, Spend
-from ee.agenthub.topics import summarise
+from ee.agenthub.topics import attribute_lens, summarise
 from tracer.services import instant_eval_rows as rows
 from tracer.services.analysis_retention import source_time
 from tracer.services.topics import session_source
@@ -560,7 +560,8 @@ def _lens_topics(
     named_by: dict[str, str] = {}
     if lens["mode"] == "list":
         nodes = _by_label(lens, readings)
-        if keep:
+        # A grouping split by an attribute sorts by value, never by meaning.
+        if keep and not lens.get("attribute"):
             items = [
                 clustering.Item(
                     key=session_id,
@@ -675,9 +676,15 @@ def discover(
     for start in range(0, len(session_ids), LOAD_BATCH):
         batch = session_ids[start : start + LOAD_BATCH]
         loaded.update(load_units(project_id, unit, batch, redact_pii=redact_pii))
-    retained = [
-        unit_text for unit_text in loaded.values() if _retained(unit_text, cutoff)
+    # A unit whose full content could not be read (lost or corrupt
+    # deduplicated items, the kill switch) has no text and no arrival: it is
+    # counted on its own, before the retention check would call it expired.
+    readable = [
+        unit_text
+        for unit_text in loaded.values()
+        if not getattr(unit_text, "content_unavailable", False)
     ]
+    retained = [unit_text for unit_text in readable if _retained(unit_text, cutoff)]
     order = {session_id: index for index, session_id in enumerate(session_ids)}
     sessions = sorted(
         (unit_text for unit_text in retained if unit_text.content.strip()),
@@ -698,6 +705,13 @@ def discover(
     )
     if not readings and failed:
         raise InsightModelError(NOTHING_READ, unavailable=True)
+    if attribute_lens.of(resolved) and readings:
+        # A grouping split by an attribute labels each unit by its value.
+        attribute_lens.apply(
+            readings,
+            resolved,
+            attribute_lens.stored_attrs(project_id, unit, list(readings), window),
+        )
     result["summarised"] = len(readings)
     for lens in resolved:
         topics, vectors, embed_model = _lens_topics(
@@ -717,12 +731,19 @@ def discover(
             result["vectors"][lens["id"]] = vectors
     if keep:
         result["readings"] = readings
+    # Why sampled units were not summarised, by count (never their text):
+    # nothing was loaded for them, their full content could not be read,
+    # they are past retention, they have no readable text, or the read
+    # failed.
     logger.info(
         "topics_discovered",
         project_id=str(project_id),
         unit=unit,
         sampled=len(session_ids),
-        expired=len(loaded) - len(retained),
+        not_loaded=max(0, len(session_ids) - len(loaded)),
+        content_unavailable=len(loaded) - len(readable),
+        expired=len(readable) - len(retained),
+        no_text=len(retained) - len(sessions),
         summarised=len(readings),
         failed=failed,
         topics=len(result["topics"]),

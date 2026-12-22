@@ -93,6 +93,10 @@ from tracer.services.clickhouse.dashboard_read_density import (
     observe_completed_read,
     probe_candidate_estimates,
 )
+from tracer.services.clickhouse.filter_value_counts import (
+    count_system_filter_values,
+    with_value_counts,
+)
 from tracer.services.clickhouse.filter_value_reads import (
     SYSTEM_FILTER_VALUE_METRICS,
     gate_end_user_filter_values,
@@ -279,6 +283,28 @@ def _read_property_catalog_value_page(request, query_params, *, deadline):
         page_size=query_params["page_size"],
         cursor_token=query_params.get("cursor"),
     )
+
+
+def _catalog_value_counts(query_params, values, deadline) -> dict:
+    """Each listed value's sessions this week, for a System field whose
+    values the property catalog lists (Model); {} for any other property, a
+    workspace-wide read, or when the count can't be read."""
+    if query_params.get("_property_kind") != "system_attribute":
+        return {}
+    project_ids = [str(pid) for pid in query_params.get("project_ids") or []]
+    if not project_ids or not values:
+        return {}
+    try:
+        decoded = parse_property_registry_id(query_params.get("property_id"))
+        return count_system_filter_values(
+            V2AnalyticsQueryService(),
+            project_ids=project_ids,
+            metric_name=str(decoded.get("metric_name") or ""),
+            values=[option.get("value") for option in values],
+            deadline=deadline,
+        )
+    except Exception:  # noqa: BLE001 - counts are extra; the values stand
+        return {}
 
 
 class DashboardExactReadError(RuntimeError):
@@ -3603,6 +3629,10 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 }
                 for row in catalog_page.values
             ]
+            values = with_value_counts(
+                values,
+                _catalog_value_counts(query_params, values, filter_value_deadline),
+            )
             # This is a successful page of observed suggestions, not a claim
             # that every historical value or current source type was indexed.
             # A page that left out a value holding a URL whose verdict was not
@@ -4085,7 +4115,19 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                             }
                             for value in raw_values
                         ]
-                    return [{"value": value, "label": value} for value in raw_values]
+                    options = [{"value": value, "label": value} for value in raw_values]
+                    # Beside each value, the sessions that carried it this
+                    # week (fields read straight from spans; none on failure).
+                    return with_value_counts(
+                        options,
+                        count_system_filter_values(
+                            analytics,
+                            project_ids=project_ids,
+                            metric_name=metric_name,
+                            values=raw_values,
+                            deadline=filter_value_deadline,
+                        ),
+                    )
 
                 label_backed_system_metric = metric_name in {"project", "session"}
 

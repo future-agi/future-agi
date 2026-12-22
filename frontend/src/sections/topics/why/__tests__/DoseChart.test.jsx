@@ -20,7 +20,13 @@ vi.mock("src/hooks/useDeploymentMode", () => ({
 import { setTopicsTabOverride } from "../../topicsTabFlag";
 import { setWhyExplainerOverride } from "../whyExplainerFlag";
 import { REPLAY_ACTION, registerWhyAction } from "../whyActions";
-import { causeRows, countWords, doseModel, niceTicks } from "../whyApi";
+import {
+  causeRows,
+  countWords,
+  doseModel,
+  fitShare,
+  niceTicks,
+} from "../whyApi";
 import DoseChart from "../DoseChart";
 import WhyPage from "../WhyPage";
 import {
@@ -131,6 +137,9 @@ function doseWith({
       events: base.result.events.map((event) =>
         event.id === PROMPT_EVENT ? { ...event, ramp } : event,
       ),
+      // Other days than the fixture's: no same-days check, so the line is
+      // the fit through them.
+      comparisons: {},
       ...result,
     },
   });
@@ -209,19 +218,21 @@ describe("doseModel", () => {
     expect(Math.abs(model.b - (70 - 80) / (0.9 - 0.2))).toBeGreaterThan(1);
   });
 
-  it("titles the fitted line's drop, and writes the slope per 10% more rollout", () => {
+  it("titles a drop the days follow as the design does, and writes the slope per 10% on the change", () => {
     const model = modelOf(doseExplanation());
-    expect(model.title).toBe("Fitted line falls");
+    // The days sit on the fitted line, so the drop follows the rollout.
+    expect(fitShare(model.points, model.a, model.b)).toBeCloseTo(1, 6);
+    expect(model.title).toBe("Drop follows rollout");
     expect(model.sign).toBe(-1);
-    expect(model.slopeText).toBe("−2.4 points per 10% more");
+    expect(model.slopeText).toBe("Each 10% on v2.4 · −2.4 points");
   });
 
   it("titles a rise, and writes a slope in the metric's own unit", () => {
     const model = modelOf(
       doseWith({ unit: "ms", points: daily([1240, 1600, 1960]) }),
     );
-    expect(model.title).toBe("Fitted line rises");
-    expect(model.slopeText).toBe("+120 ms per 10% more");
+    expect(model.title).toBe("Rise follows rollout");
+    expect(model.slopeText).toBe("Each 10% on v2.4 · +120 ms");
   });
 
   it("keeps a small trend's direction, with the digits that show it", () => {
@@ -236,18 +247,18 @@ describe("doseModel", () => {
     // More than double across the shares seen, $0.0003 per ten points.
     const doubled = cost([0.0016, 0.0025, 0.0034]);
     expect(doubled.sign).toBe(1);
-    expect(doubled.title).toBe("Fitted line rises");
-    expect(doubled.slopeText).toBe("+$0.0003 per 10% more");
+    expect(doubled.title).toBe("Rise follows rollout");
+    expect(doubled.slopeText).toBe("Each 10% on v2.4 · +$0.0003");
     const tripled = cost([0.001, 0.0022, 0.0034]);
-    expect(tripled.title).toBe("Fitted line rises");
-    expect(tripled.slopeText).toBe("+$0.0004 per 10% more");
+    expect(tripled.title).toBe("Rise follows rollout");
+    expect(tripled.slopeText).toBe("Each 10% on v2.4 · +$0.0004");
   });
 
   it("calls only a line with no slope flat, float noise and all", () => {
     const flat = modelOf(doseWith({ points: daily([80, 80, 80]) }));
     expect(flat.sign).toBe(0);
     expect(flat.title).toBe("Flat fitted line");
-    expect(flat.slopeText).toBe("0 points per 10% more");
+    expect(flat.slopeText).toBe("Each 10% on v2.4 · 0 points");
     // One hour a day at 20%, 50% and 80%, at 0, 30 and 0: no slope, though
     // the sum's two end terms need not cancel to the last bit.
     const hourOn = (date, share) => ({ t: `${date}T09:00:00+00:00`, share });
@@ -271,11 +282,83 @@ describe("doseModel", () => {
     expect(symmetric.b).toBe(0);
   });
 
+  it("names the line's two ends as the design does", () => {
+    // 91% with none on v2.4, 91 − 24 = 67% with all on it.
+    const model = modelOf(doseExplanation());
+    expect(model.ends).toEqual({
+      start: "Others 91%",
+      end: "All on v2.4 67%",
+    });
+    // A fit that runs below what a rate can be reads at 0%.
+    const steep = modelOf(doseWith({ points: daily([40, 20, 0]) }));
+    expect(steep.ends.end).toBe("All on v2.4 0%");
+    // A unit written as a word is left to the axis; a flat line has no ends.
+    const slower = modelOf(
+      doseWith({ unit: "ms", points: daily([1240, 1600, 1960]) }),
+    );
+    // 1,000 ms with none on it, 1,000 + 1,200 with all on it.
+    expect(slower.ends).toEqual({
+      start: "Others 1,000",
+      end: "All on v2.4 2,200",
+    });
+    expect(modelOf(doseWith({ points: daily([80, 80, 80]) })).ends).toBeNull();
+    renderDose(model);
+    expect(screen.getByTestId("why-dose-end-start")).toHaveTextContent(
+      /^Others 91%$/,
+    );
+    expect(screen.getByTestId("why-dose-end-end")).toHaveTextContent(
+      /^All on v2\.4 67%$/,
+    );
+  });
+
+  it("draws the line between the same-days check's levels, so its ends say what the check says", () => {
+    // The days fit 91% → 67%, but the check on the same days reads 58%
+    // without the change and 33% with it, as Agent 1.9's page does: the
+    // line, its ends and its slope follow the check, as the design draws
+    // them, not the fit (which would read "Others 91%" beside "without 58%").
+    const base = doseExplanation().result.comparisons[PROMPT_EVENT];
+    const model = modelOf(
+      doseExplanation({
+        result: {
+          comparisons: {
+            [PROMPT_EVENT]: {
+              ...base,
+              with: { ...base.with, value: 33 },
+              without: { ...base.without, value: 58 },
+            },
+          },
+        },
+      }),
+    );
+    expect(model.fromCheck).toBe(true);
+    expect(model.a).toBeCloseTo(58, 9);
+    expect(model.b).toBeCloseTo(-25, 9);
+    expect(model.ends).toEqual({
+      start: "Others 58%",
+      end: "All on v2.4 33%",
+    });
+    expect(model.slopeText).toBe("Each 10% on v2.4 · −2.5 points");
+    // These days sit far off that line, so it is named as a line, not as
+    // the rollout being followed, and not as a fit.
+    expect(model.title).toBe("Line falls");
+    renderDose(model);
+    expect(screen.getByTestId("why-dose-end-start")).toHaveTextContent(
+      /^Others 58%$/,
+    );
+    // Days that sit on the check's line follow the rollout.
+    const onLine = modelOf(doseExplanation());
+    expect(onLine.fromCheck).toBe(true);
+    expect(onLine.title).toBe("Drop follows rollout");
+    // Without a check the line is the days' own fit.
+    expect(modelOf(doseWith()).fromCheck).toBe(false);
+  });
+
   it("brackets the waterfall's part not explained, from Before", () => {
     const model = modelOf(doseExplanation());
+    // The waterfall's whole points for a 31-point drop: −1 not explained.
     expect(model.bracket.from).toBe(92);
-    expect(model.bracket.to).toBeCloseTo(91.2, 9);
-    expect(model.bracket.text).toBe("−0.8");
+    expect(model.bracket.to).toBeCloseTo(91, 9);
+    expect(model.bracket.text).toBe("−1");
   });
 
   it("draws no bracket when the waterfall explains it all", () => {
@@ -371,14 +454,14 @@ describe("doseModel", () => {
     const model = modelOf(
       doseExplanation({ result: { cause_event_id: null } }),
     );
-    expect(model.title).toBe("Fitted line falls");
+    expect(model.title).toBe("Drop follows rollout");
     expect(model.bracket).toBeNull();
   });
 
   it("gives the cause row its dose chart, and none to a change without one", () => {
     const saved = doseExplanation();
     const [row] = causeRows(saved.result, undefined, saved.request);
-    expect(row.dose).toMatchObject({ title: "Fitted line falls" });
+    expect(row.dose).toMatchObject({ title: "Drop follows rollout" });
     const other = breakdownExplanation();
     const [plain] = causeRows(other.result, undefined, other.request);
     expect(plain.dose).toBeNull();
@@ -565,24 +648,26 @@ describe("The dose chart on the page", () => {
     expect(
       within(dose()).getByRole("heading", {
         level: 4,
-        name: "Fitted line falls",
+        name: "Drop follows rollout",
       }),
     ).toBeInTheDocument();
     expect(within(dose()).getByTestId("why-dose-answer")).toHaveTextContent(
-      /^−2\.4 points per 10% more$/,
+      /^Each 10% on v2\.4 · −2\.4 points$/,
     );
-    // The x axis is each day's mean hourly rollout, said once under it.
-    expect(within(dose()).getByTestId("why-dose-x-caption")).toHaveTextContent(
-      /^Mean hourly rollout$/,
+    // The x axis is each day's mean hourly rollout, said in the chart's
+    // label and ⓘ; the line's ends are named on the chart instead.
+    expect(within(dose()).queryByTestId("why-dose-x-caption")).toBeNull();
+    expect(within(dose()).getByTestId("why-dose-end-end")).toHaveTextContent(
+      /^All on v2\.4 67%$/,
     );
     expect(within(dose()).getAllByTestId("why-dose-dot")).toHaveLength(3);
     // Screen readers hear the days seen, and which ends are projections.
     expect(
       within(dose()).getByRole("img", {
         name:
-          "Fitted line falls: −2.4 points per 10% more, mean hourly rollout · " +
+          "Drop follows rollout: Each 10% on v2.4 · −2.4 points, mean hourly rollout · " +
           "3 days observed, 20% to 80% rollout; 0% to 20% and 80% to 100% " +
-          "extrapolated · Not explained −0.8",
+          "extrapolated · Not explained −1",
       }),
     ).toBeInTheDocument();
   });
@@ -616,21 +701,26 @@ describe("The dose chart on the page", () => {
   it("labels the bracket with the waterfall's part not explained", async () => {
     await renderPage();
     openCause();
-    expect(
-      within(dose()).getByTestId("why-dose-bracket-label"),
-    ).toHaveTextContent(/^Not explained −0\.8$/);
+    // The number alone on the chart, as the design draws it; its name in
+    // its tooltip.
+    const label = within(dose()).getByTestId("why-dose-bracket-label");
+    expect(label).toHaveTextContent(/^−1$/);
+    fireEvent.mouseOver(label);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Not explained −1",
+    );
     const bars = within(screen.getByTestId("why-waterfall"))
       .getAllByTestId("why-waterfall-value")
       .map((value) => value.textContent);
-    expect(bars).toContain("−0.8");
-    // On the 60–100 axis, from 91.2 up to Before at 92: 78% to 80% of the
-    // 180px plot, 3.6px, with a pixel at the least, never the whole plot.
+    expect(bars).toContain("−1");
+    // On the 60–100 axis, from 91 up to Before at 92: 77.5% to 80% of the
+    // 180px plot, 4.5px, with a pixel at the least, never the whole plot.
     const style = getComputedStyle(
       within(dose()).getByTestId("why-dose-bracket"),
     );
-    expect(parseFloat(style.bottom)).toBeCloseTo(78, 6);
-    expect(parseFloat(style.height)).toBeCloseTo(2, 6);
-    expect((parseFloat(style.height) / 100) * 180).toBeCloseTo(3.6, 6);
+    expect(parseFloat(style.bottom)).toBeCloseTo(77.5, 6);
+    expect(parseFloat(style.height)).toBeCloseTo(2.5, 6);
+    expect((parseFloat(style.height) / 100) * 180).toBeCloseTo(4.5, 6);
     expect(style.minHeight).toBe("1px");
   });
 
@@ -696,6 +786,8 @@ describe("The dose chart on the page", () => {
     // 10%, 90% and 11%: the fit rises a little, but the days do not follow.
     const model = modelOf(doseWith({ points: daily([10, 90, 11]) }));
     expect(model.sign).toBe(1);
+    // The days sit far from the line, so it is named as a fit only.
+    expect(fitShare(model.points, model.a, model.b)).toBeLessThan(0.1);
     expect(model.title).toBe("Fitted line rises");
     renderDose(model);
     fireEvent.mouseOver(
@@ -724,12 +816,15 @@ describe("The dose chart on the page", () => {
       { t: "2026-11-26T00:00:00+00:00", value: 79, n: 126 },
       { t: "2026-11-27T00:00:00+00:00", value: 86.2, n: 124 },
     ];
+    // Without a same-days check the line is the fit through these days.
     await renderPage(
-      doseExplanation({ result: { series: { unit: "%", points } } }),
+      doseExplanation({
+        result: { series: { unit: "%", points }, comparisons: {} },
+      }),
     );
     openCause();
     expect(within(dose()).getByRole("heading", { level: 4 })).toHaveTextContent(
-      "Fitted line rises",
+      "Rise follows rollout",
     );
     expect(within(dose()).getByTestId("why-dose-fit")).toHaveAttribute(
       "stroke",

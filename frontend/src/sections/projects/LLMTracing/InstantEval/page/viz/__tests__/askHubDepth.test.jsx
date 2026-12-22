@@ -23,6 +23,7 @@ import {
   OUTAGE_COUNT,
   QUESTIONS,
   RESOLVED,
+  SURE_OUTAGE_COUNT,
   syntheticRun,
 } from "./fixtures/syntheticRun";
 
@@ -42,6 +43,9 @@ afterAll(() => vi.useRealTimers());
 
 const theme = createTheme({ palette: palette("light"), typography });
 const run = syntheticRun();
+// The hub's What stands out lists only groups of 30 rows or more (the
+// design's floor): its tests read a run whose outage is that large.
+const sure = syntheticRun({ outage: SURE_OUTAGE_COUNT });
 const HUB = { inHub: true, projectId: "project-1", setProject: () => {} };
 
 // A chart as the Ask page mounts it, inside the Insights hub (`hub`) or on
@@ -276,7 +280,7 @@ describe("an example question asked from the composer, reopened", () => {
         }),
       ).not.toHaveAttribute("data-problem");
       unmount();
-      renderViz(AskPatterns, { questions });
+      renderViz(AskPatterns, { questions, records: sure.records });
       expect(outageChip().dataset.delta).toBe(tone);
     },
   );
@@ -286,7 +290,7 @@ describe("an example question asked from the composer, reopened", () => {
     const { container, unmount } = renderViz(AskTimeline, { questions });
     expect(container.querySelector("[data-problem]")).toBeNull();
     unmount();
-    renderViz(AskPatterns, { questions });
+    renderViz(AskPatterns, { questions, records: sure.records });
     expect(outageChip().dataset.delta).toBe("flat");
   });
 
@@ -337,9 +341,10 @@ describe("AskTimeline in the hub", () => {
   it("rings nothing when the question names no problem answer", () => {
     const { container } = renderViz(AskTimeline);
     expect(container.querySelector("[data-problem]")).toBeNull();
+    // Its tooltip only says what a click does.
     expect(
       screen.getByRole("button", { name: /^No \d+% · \d+$/ }),
-    ).not.toHaveAttribute("title");
+    ).toHaveAttribute("title", "Click to focus “No”");
   });
 
   it("rings nothing for a category question", () => {
@@ -363,21 +368,35 @@ describe("AskTimeline in the hub", () => {
 
 describe("AskPatterns in the hub", () => {
   const outageRow = () => screen.getByText(/2–5 PM/).closest("li");
+  // The hub reads the run with a 36-session outage: its floor lists 30 rows
+  // or more.
+  const renderHub = (props = {}) =>
+    renderViz(AskPatterns, { records: sure.records, ...props });
 
-  // The run's share of "No"; the outage group is 9 "No" of 9.
+  // The run's share of "No"; the outage group is 36 "No" of 36.
   const noShare = () => {
-    const answers = run.records.map((r) => r.answers[RESOLVED].answer);
+    const answers = sure.records.map((r) => r.answers[RESOLVED].answer);
     return answers.filter((a) => a === "No").length / answers.length;
   };
 
+  // The design's floor: the 9-session outage is too few to tell there.
+  it("folds a group under 30 rows into too few to tell", () => {
+    const { container } = renderViz(AskPatterns);
+    expect(screen.queryByText(/2–5 PM/)).toBeNull();
+    const quiet = [...container.querySelectorAll("[data-quiet]")];
+    expect(quiet.some((line) => /too few to tell/.test(line.textContent))).toBe(
+      true,
+    );
+  });
+
   it("gives each group a delta chip against the whole run", () => {
-    renderViz(AskPatterns);
+    renderHub();
     const chip = outageRow().querySelector("[data-delta]");
     const points = Math.round((1 - noShare()) * 100);
     expect(chip).toHaveTextContent(new RegExp(`^\\+${points}$`));
     expect(chip).toHaveAttribute(
       "title",
-      `+${points} points vs ${Math.round(noShare() * 100)}% overall`,
+      `+${points} points vs all (${Math.round(noShare() * 100)}%)`,
     );
     // No problem answer named: neither good nor bad.
     expect(chip.dataset.delta).toBe("flat");
@@ -389,25 +408,27 @@ describe("AskPatterns in the hub", () => {
   ])(
     "with %s as the problem answer, a rise in No reads %s",
     (problem, tone) => {
-      renderViz(AskPatterns, { questions: withProblem(problem) });
+      renderHub({ questions: withProblem(problem) });
       const chip = outageRow().querySelector("[data-delta]");
       expect(chip.dataset.delta).toBe(tone);
       // Good or bad is said in words too, not by colour alone.
       const title = chip.getAttribute("title");
-      expect(title).toMatch(new RegExp(` \\(${tone}\\)$`));
+      expect(title).toMatch(new RegExp(` · ${tone}$`));
     },
   );
 
   it("opens the margin of error from the keyboard", async () => {
     const user = userEvent.setup();
-    renderViz(AskPatterns);
-    const text = outageRow().querySelector("[title^='Margin of error']");
+    renderHub();
+    const text = outageRow().querySelector("[title*='Margin of error']");
     for (let i = 0; i < 40 && document.activeElement !== text; i += 1)
       // eslint-disable-next-line no-await-in-loop
       await user.tab();
     expect(text).toHaveFocus();
+    // The row's whole answer text first (its column is cut to its width),
+    // then the margin of error.
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      /^Margin of error ±\d+ points/,
+      /^\d+% .+ · \d+ of \d+ · Margin of error ±\d+ points/,
     );
   });
 
@@ -432,18 +453,18 @@ describe("AskPatterns in the hub", () => {
   });
 
   it("gives the margin of error for the group's size at the run's share", () => {
-    renderViz(AskPatterns);
-    const text = outageRow().querySelector("[title^='Margin of error']");
-    const answers = run.records.map((r) => r.answers[RESOLVED].answer);
-    const share = answers.filter((a) => a === "No").length / answers.length;
+    renderHub();
+    const text = outageRow().querySelector("[title*='Margin of error']");
+    const share = noShare();
     const points = Math.round(
-      1.96 * Math.sqrt((share * (1 - share)) / OUTAGE_COUNT) * 100,
+      1.96 * Math.sqrt((share * (1 - share)) / SURE_OUTAGE_COUNT) * 100,
     );
-    // 9 of 9 is no surer than 9 rows can be.
-    expect(points).toBeGreaterThan(20);
-    expect(text).toHaveAttribute(
-      "title",
-      `Margin of error ±${points} points (${OUTAGE_COUNT} of ${OUTAGE_COUNT})`,
+    // 36 of 36 is no surer than 36 rows can be.
+    expect(points).toBeGreaterThan(10);
+    expect(text.getAttribute("title")).toMatch(
+      new RegExp(
+        ` of ${SURE_OUTAGE_COUNT} · Margin of error ±${points} points · show these ${SURE_OUTAGE_COUNT} sessions in the table below$`,
+      ),
     );
   });
 
@@ -463,12 +484,9 @@ describe("AskPatterns in the hub", () => {
   });
 
   it("selects the group and then brings the table into view", () => {
-    const { onSelect, onShowRows } = renderViz(AskPatterns);
-    fireEvent.click(
-      within(outageRow()).getByRole("button", {
-        name: `Show ${OUTAGE_COUNT}`,
-      }),
-    );
+    const { onSelect, onShowRows } = renderHub();
+    // In the hub the whole row is the button.
+    fireEvent.click(within(outageRow()).getByRole("button"));
     expect(onSelect).toHaveBeenCalledTimes(1);
     expect(onShowRows).toHaveBeenCalledTimes(1);
   });
@@ -543,12 +561,15 @@ describe("AskPatterns in the hub", () => {
       ...rowsOn(12, [...times(5, "Yes"), "No"]),
       ...rowsOn(13, [...times(9, "Yes"), ...times(9, "No")]),
     ];
+    // Counted as the hub counts it, with its floor.
     const result = findPatterns({
       records,
       questions: [QUESTIONS[0]],
       focus: { configId: RESOLVED, answer: null },
       unit: "sessions",
       window: run.window,
+      topics: true,
+      floor: true,
     });
     expect(result.patterns).toHaveLength(0);
     expect(result.unclear).toBeGreaterThan(0);

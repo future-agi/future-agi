@@ -25,6 +25,7 @@ vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("notistack", async (importOriginal) => ({
   ...(await importOriginal()),
   enqueueSnackbar: (...args) => mocks.snack(...args),
+  closeSnackbar: () => {},
 }));
 
 vi.mock("src/utils/axios", () => ({
@@ -184,6 +185,13 @@ describe("Reports rail card legend", () => {
     );
     expect(screen.getByText("Sizing")).toBeInTheDocument();
     expect(screen.queryByText(/^\+\d+ more$/)).toBeNull();
+  });
+
+  it("fills New report in the hub as the primary button", () => {
+    renderRail({ hub: true });
+    expect(screen.getByRole("button", { name: "New report" })).toHaveClass(
+      "MuiButton-containedPrimary",
+    );
   });
 
   it("counts every hidden category, including those the bar folds into Other", async () => {
@@ -376,15 +384,55 @@ describe("Report header", () => {
       options,
     );
 
-  it("shows the unit as a chip in the hub", () => {
+  // The design's header has one unit chip; its lens and scope are the
+  // chip's tooltip, not text beside it.
+  it("shows the unit as one chip in the hub, its lens in the chip's tooltip", async () => {
     renderHeader({ hub: true });
     const unit = unitTitle(config.unit);
     const chip = screen.getByText(unit).closest(".MuiChip-root");
     expect(chip).not.toBeNull();
     const meta = screen.getByTestId("report-meta");
-    expect(meta.textContent.startsWith(unit)).toBe(false);
-    expect(meta).not.toHaveTextContent(`${unit} ·`);
-    expect(meta).toHaveTextContent("Usage");
+    expect(meta).not.toHaveTextContent(unit);
+    expect(meta).not.toHaveTextContent("Usage");
+    fireEvent.mouseOver(chip);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /^What this report reads · Usage/,
+    );
+  });
+
+  // The design's chip tooltip is "<lens> · <scope>". A scope the server
+  // saved with no label still names the days it read.
+  it("gives the run's days in the chip's tooltip when its scope has no label", async () => {
+    const year = new Date().getFullYear();
+    const run = {
+      ...config.latest_run,
+      scope: {
+        preset: "Custom",
+        filters: [],
+        window: [
+          new Date(year, 11, 13).toISOString(),
+          new Date(year, 11, 19, 23, 59, 59, 999).toISOString(),
+        ],
+      },
+    };
+    renderIn(
+      <ReportHeader
+        config={config}
+        run={run}
+        onRunNow={() => {}}
+        onEdit={() => {}}
+        onRediscover={() => {}}
+        onDelete={() => {}}
+        onDetails={() => {}}
+      />,
+      { hub: true },
+    );
+    const unit = unitTitle(config.unit);
+    const chip = screen.getByText(unit).closest(".MuiChip-root");
+    fireEvent.mouseOver(chip);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "What this report reads · Usage · Dec 13–19",
+    );
   });
 
   it("keeps the unit in the meta line on the Observe page", () => {
@@ -407,6 +455,15 @@ describe("Report header", () => {
     );
   });
 
+  it("puts Delete report after a divider in the report's menu", () => {
+    renderHeader({ hub: true });
+    fireEvent.click(
+      screen.getByRole("button", { name: "More report actions" }),
+    );
+    const remove = screen.getByRole("menuitem", { name: "Delete report" });
+    expect(remove.previousElementSibling).toHaveClass("MuiDivider-root");
+  });
+
   it("keeps Run now the filled primary action on the Observe page", () => {
     renderHeader();
     expect(screen.getByRole("button", { name: "Run now" })).toHaveClass(
@@ -422,6 +479,16 @@ describe("Report header", () => {
     fireEvent.change(input, { target: { value } });
     return input;
   };
+
+  // As the prototype: the whole name is selected, so typing replaces it.
+  it("selects the whole name when the rename opens", async () => {
+    renderHeader({ hub: true });
+    fireEvent.click(screen.getByRole("button", { name: "Rename report" }));
+    const input = nameBox();
+    await waitFor(() => expect(input).toHaveFocus());
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe(config.name.length);
+  });
 
   it("says Report renamed once the hub saves a new name", async () => {
     renderHeader({ hub: true });
@@ -506,8 +573,9 @@ describe("Edit report drawer", () => {
       options,
     );
 
+  // The design's "Save for next run" in the hub, "Save" on Observe.
   const footerOf = () =>
-    screen.getByRole("button", { name: "Save" }).parentElement;
+    screen.getByRole("button", { name: /^Save/ }).parentElement;
 
   it("says the run on screen stays as it is beside Save in the hub", () => {
     renderDrawer({ hub: true });
@@ -516,9 +584,80 @@ describe("Edit report drawer", () => {
     ).toBeInTheDocument();
   });
 
+  // The design's words: "Changes apply to the next run", Cancel and
+  // "Save for next run" (were "from the next run", Close and Save).
+  it("uses the design's subtitle and buttons in the hub", () => {
+    renderDrawer({ hub: true });
+    expect(
+      screen.getByText("Changes apply to the next run"),
+    ).toBeInTheDocument();
+    expect(
+      within(footerOf()).getByRole("button", { name: "Cancel" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Save for next run" }),
+    ).toBeInTheDocument();
+    expect(
+      within(footerOf()).queryByRole("button", { name: "Close" }),
+    ).toBeNull();
+  });
+
+  it("closes on save in the hub, with a toast that can run it now", async () => {
+    const onClose = vi.fn();
+    const onRunNow = vi.fn();
+    renderIn(
+      <EditDrawer
+        open
+        projectId="p1"
+        config={config}
+        hasRun
+        scopeLabel="Handed over"
+        onClose={onClose}
+        onRunNow={onRunNow}
+      />,
+      { hub: true },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save for next run" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(mocks.snack).toHaveBeenCalledWith(
+      "Saved. The next run uses these settings.",
+      expect.objectContaining({ variant: "success" }),
+    );
+    // The toast's Run now starts the next run.
+    const [, { action }] = mocks.snack.mock.calls[0];
+    renderIn(action("toast-1"));
+    fireEvent.click(screen.getByRole("button", { name: "Run now" }));
+    expect(onRunNow).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the scope and the sample it read, as the design does", () => {
+    renderIn(
+      <EditDrawer
+        open
+        projectId="p1"
+        config={{
+          ...config,
+          scope: { preset: "7D", label: "Past 7D", filters: [] },
+        }}
+        hasRun
+        scopeLabel="Dec 13–19"
+        sampled={1000}
+        onClose={() => {}}
+        onRunNow={() => {}}
+      />,
+      { hub: true },
+    );
+    expect(screen.getByTestId("edit-scope")).toHaveTextContent(
+      "Dec 13–19 · 1,000 sessions",
+    );
+    expect(screen.getByTestId("edit-scope")).not.toHaveTextContent("All");
+  });
+
   it("has no note for a report that has not run yet", () => {
     renderDrawer({ hub: true }, { hasRun: false });
-    expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Save for next run" }),
+    ).toBeInTheDocument();
     expect(screen.queryByText("This run stays as it is.")).toBeNull();
   });
 
@@ -535,5 +674,43 @@ describe("Edit report drawer", () => {
     renderDrawer();
     expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
     expect(screen.queryByText("This run stays as it is.")).toBeNull();
+  });
+
+  // As the design: the scope reads as it is, its editor a click away.
+  it("shows a date-and-filters scope read-only until Change scope", () => {
+    renderIn(
+      <EditDrawer
+        open
+        projectId="p1"
+        config={{
+          ...config,
+          scope: {
+            preset: "7D",
+            label: "Past 7D",
+            filters: [],
+          },
+        }}
+        hasRun
+        scopeLabel="Past 7D"
+        onClose={() => {}}
+        onRunNow={() => {}}
+      />,
+      { hub: true },
+    );
+    expect(screen.getByTestId("edit-scope")).toHaveTextContent(/^Scope/);
+    expect(screen.queryByText("Which data")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Change scope" }));
+    expect(screen.getByText("Which data")).toBeInTheDocument();
+    expect(screen.queryByTestId("edit-scope")).toBeNull();
+  });
+
+  // As the design warns under the question.
+  it("says a new question finds new categories", () => {
+    renderDrawer({ hub: true });
+    expect(
+      screen.getByText(
+        "Changing the question finds new categories on the next run.",
+      ),
+    ).toBeInTheDocument();
   });
 });

@@ -128,6 +128,7 @@ flows/insights-hub/ask-run.spec.ts	factory req=request	1	collector
 flows/insights-hub/keep-answering-sessions.spec.ts	factory req=request	2	collector
 flows/insights-hub/new-report.spec.ts	factory req=request	1	collector
 flows/insights-hub/why-explain-number.spec.ts	factory req=request	1	collector
+flows/insights-hub/why-rescore.spec.ts	factory req=request	1	collector
 flows/journeys/onboarding-org-name-reload.spec.ts	binding page,request	1	backendRequestContext
 flows/journeys/onboarding-org-name-reload.spec.ts	send request.get `${E2E.apiUrl}/accounts/organizations/`	1	reviewed first-hop expression
 flows/knowledge-base/download-boundaries.spec.ts	binding scopeActors:scopes,scopeProbe,request	1	backendRequestContext
