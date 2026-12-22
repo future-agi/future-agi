@@ -279,10 +279,7 @@ from simulate.utils.agent_optimiser import (
     populate_optimiser_run_input,
 )
 from simulate.utils.baseline import resolve_baseline_id
-from simulate.utils.csv_export import (
-    escape_csv_cell as _escape_csv_cell,
-    prepare_csv_cell,
-)
+from simulate.utils.csv_export import escape_csv_cell, prepare_csv_cell
 from simulate.utils.eval_summary import (
     _build_template_statistics,
     _calculate_final_template_summaries,
@@ -7320,6 +7317,9 @@ class RunTestExecutionsView(APIView):
             return _gm.internal_server_error_response(
                 f"Failed to retrieve test executions: {str(e)}"
             )
+
+
+_escape_csv_cell = escape_csv_cell
 
 
 class CSVExportView(APIView):
