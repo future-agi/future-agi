@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuthContext } from "src/auth/hooks";
@@ -48,6 +48,8 @@ export default function InviteAcceptExistingPage() {
   const [invite, setInvite] = useState(null);
   const [errorMsg, setErrorMsg] = useState("");
   const [leaving, setLeaving] = useState(false);
+  const submittingRef = useRef(false);
+  const acceptedRef = useRef(false);
 
   const loginRedirectUrl = `${paths.auth.jwt.login}?returnTo=${encodeURIComponent(
     location.pathname,
@@ -83,6 +85,9 @@ export default function InviteAcceptExistingPage() {
   );
 
   useEffect(() => {
+    submittingRef.current = false;
+    acceptedRef.current = false;
+
     if (authLoading) {
       setStatus("loading");
       return undefined;
@@ -136,7 +141,14 @@ export default function InviteAcceptExistingPage() {
       cancelled = true;
       controller.abort();
     };
-  }, [authLoading, authenticated, classifyError, loginRedirectUrl, navigate, token]);
+  }, [
+    authLoading,
+    authenticated,
+    classifyError,
+    loginRedirectUrl,
+    navigate,
+    token,
+  ]);
 
   const { mutate: acceptInvite, isPending } = useMutation({
     mutationFn: () =>
@@ -145,6 +157,8 @@ export default function InviteAcceptExistingPage() {
       }),
     meta: { errorHandled: true },
     onSuccess: (response) => {
+      acceptedRef.current = true;
+      submittingRef.current = false;
       const data = response?.data;
       const orgName = data?.org_name || invite?.org_name || "the organization";
       setInvite((prev) => ({
@@ -156,9 +170,20 @@ export default function InviteAcceptExistingPage() {
       enqueueSnackbar(`Joined ${orgName}`, { variant: "success" });
     },
     onError: (error) => {
+      submittingRef.current = false;
+      if (acceptedRef.current) return;
       classifyError(error);
     },
+    onSettled: () => {
+      submittingRef.current = false;
+    },
   });
+
+  const handleAcceptInvite = useCallback(() => {
+    if (submittingRef.current || acceptedRef.current || isPending) return;
+    submittingRef.current = true;
+    acceptInvite();
+  }, [acceptInvite, isPending]);
 
   const handleLogoutAndRetry = async () => {
     try {
@@ -194,10 +219,7 @@ export default function InviteAcceptExistingPage() {
 
     if (status === "redirecting") {
       return (
-        <Wait
-          title="Sign in required"
-          sub="Redirecting you to sign in…"
-        />
+        <Wait title="Sign in required" sub="Redirecting you to sign in…" />
       );
     }
 
@@ -285,7 +307,7 @@ export default function InviteAcceptExistingPage() {
         />
         {!!errorMsg && <Alert>{errorMsg}</Alert>}
         <Button
-          onClick={() => acceptInvite()}
+          onClick={handleAcceptInvite}
           busy={isPending}
           busyLabel="Accepting invitation"
         >

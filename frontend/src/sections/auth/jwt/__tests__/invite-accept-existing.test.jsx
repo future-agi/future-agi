@@ -264,6 +264,57 @@ describe("InviteAcceptExistingPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("ignores rapid double-clicks on Accept so only one POST is sent", async () => {
+    mocks.get.mockResolvedValue({
+      data: {
+        valid: true,
+        invite_id: "inv-double",
+        organization_id: "org-double",
+        org_name: "Gamma Labs",
+        email: "alice@example.com",
+        invited_by: "Carol Owner",
+      },
+    });
+    let resolvePost;
+    mocks.post.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvePost = resolve;
+        }),
+    );
+
+    renderPage();
+
+    expect(await screen.findByText("Join Gamma Labs")).toBeInTheDocument();
+    const acceptButton = screen.getByRole("button", {
+      name: "Accept invitation",
+    });
+
+    fireEvent.click(acceptButton);
+    fireEvent.click(acceptButton);
+
+    await waitFor(() => {
+      expect(mocks.post).toHaveBeenCalledTimes(1);
+    });
+
+    resolvePost({
+      data: {
+        accepted: true,
+        invite_id: "inv-double",
+        organization_id: "org-double",
+        org_name: "Gamma Labs",
+      },
+    });
+
+    expect(
+      await screen.findByText("You joined Gamma Labs"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Invite link unavailable"),
+    ).not.toBeInTheDocument();
+    expect(mocks.post).toHaveBeenCalledTimes(1);
+  });
+
   it("normalizes accept-existing invite paths in analytics helpers", () => {
     const raw =
       "https://app.example.test/auth/jwt/invitation/accept-existing/signed-tok-xyz";

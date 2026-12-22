@@ -30,6 +30,9 @@ flows/annotations/session-score-lifecycle.spec.ts	binding browser,request,scopeA
 flows/auth/email-unsubscribe-guards.spec.ts	binding page,actor,probe,request	1	backendRequestContext
 flows/auth/email-unsubscribe-guards.spec.ts	send request.post link	1	reviewed first-hop expression
 flows/auth/email-unsubscribe-guards.spec.ts	send request.post valid	2	reviewed first-hop expression
+flows/auth/existing-user-invite-accept.spec.ts	binding browser,request	1	backendRequestContext
+flows/auth/existing-user-invite-accept.spec.ts	factory anonContext=browser	1	browser; not an API context
+flows/auth/existing-user-invite-accept.spec.ts	factory authContext=browser	1	browser; not an API context
 flows/auth/first-run-existing-account.spec.ts	factory req=pwRequest	1	ApiClient
 flows/auth/google-signin.spec.ts	factory context=browser	1	browser; not an API context
 flows/auth/google-signin.spec.ts	factory req=pwRequest	1	ApiClient
