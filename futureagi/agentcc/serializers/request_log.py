@@ -25,6 +25,29 @@ def _extract_cache_similarity(obj) -> float | None:
     return None
 
 
+# Log entry v2 columns returned by the list and the detail. Each is NULL on a
+# row stored before log entry v2 (attempt_count keeps its default of 1).
+V2_LIST_FIELDS = (
+    "generation_id",
+    "attempt_count",
+    "billing_mode",
+    "credential_type",
+    "cost_source",
+    "usage_estimated",
+    "agent_framework",
+    "agent_id",
+    "agent_run_id",
+    "agent_parent_run_id",
+    "agent_root_run_id",
+    "agent_workflow",
+    "agent_step",
+    "agent_env",
+    "policy_version",
+    "policy_variant",
+    "auto_routed",
+)
+
+
 class AgentccRequestLogSerializer(serializers.ModelSerializer):
     """Lightweight serializer for list views — excludes large body fields."""
 
@@ -55,6 +78,9 @@ class AgentccRequestLogSerializer(serializers.ModelSerializer):
             "is_stream",
             "is_error",
             "error_message",
+            "error_code",
+            "error_source",
+            "error_category",
             "cache_hit",
             "cache_status",
             "cache_similarity",
@@ -68,15 +94,61 @@ class AgentccRequestLogSerializer(serializers.ModelSerializer):
             "organization",
             "workspace",
             "created_at",
+            # Log entry v2 columns the request explorer lists and filters on.
+            *V2_LIST_FIELDS,
         ]
         read_only_fields = fields
 
 
+class AgentccRequestBillingSerializer(serializers.Serializer):
+    """How a request was billed."""
+
+    mode = serializers.CharField(source="billing_mode", allow_null=True)
+    credential_type = serializers.CharField(allow_null=True)
+    billed = serializers.DecimalField(source="cost", max_digits=12, decimal_places=6)
+    cost_source = serializers.CharField(allow_null=True)
+    usage_estimated = serializers.BooleanField(allow_null=True)
+
+
+class AgentccRequestAgentSerializer(serializers.Serializer):
+    """The agent context a request carried."""
+
+    framework = serializers.CharField(source="agent_framework", allow_null=True)
+    agent_id = serializers.CharField(allow_null=True)
+    agent_version = serializers.CharField(allow_null=True)
+    run_id = serializers.CharField(source="agent_run_id", allow_null=True)
+    parent_run_id = serializers.CharField(source="agent_parent_run_id", allow_null=True)
+    root_run_id = serializers.CharField(source="agent_root_run_id", allow_null=True)
+    task_id = serializers.CharField(source="agent_task_id", allow_null=True)
+    workflow = serializers.CharField(source="agent_workflow", allow_null=True)
+    step = serializers.CharField(source="agent_step", allow_null=True)
+    step_source = serializers.CharField(source="agent_step_source", allow_null=True)
+    turn = serializers.IntegerField(source="agent_turn", allow_null=True)
+    env = serializers.CharField(source="agent_env", allow_null=True)
+    budget_scope = serializers.CharField(allow_null=True)
+    identity_source = serializers.CharField(
+        source="agent_identity_source", allow_null=True
+    )
+
+
+class AgentccRequestRoutingSerializer(serializers.Serializer):
+    """The routing policy and catalog a request was decided under."""
+
+    policy_version = serializers.CharField(allow_null=True)
+    policy_variant = serializers.CharField(allow_null=True)
+    catalog_snapshot_id = serializers.CharField(allow_null=True)
+    auto_routed = serializers.BooleanField(allow_null=True)
+
+
 class AgentccRequestLogDetailSerializer(serializers.ModelSerializer):
-    """Full serializer for detail views — includes request/response bodies."""
+    """Full serializer for detail views — includes request/response bodies
+    and the billing, agent and routing blocks."""
 
     cache_status = serializers.SerializerMethodField()
     cache_similarity = serializers.SerializerMethodField()
+    billing = AgentccRequestBillingSerializer(source="*", read_only=True)
+    agent = AgentccRequestAgentSerializer(source="*", read_only=True)
+    routing = AgentccRequestRoutingSerializer(source="*", read_only=True)
 
     def get_cache_status(self, obj) -> str | None:
         return _extract_cache_status(obj)
@@ -102,6 +174,9 @@ class AgentccRequestLogDetailSerializer(serializers.ModelSerializer):
             "is_stream",
             "is_error",
             "error_message",
+            "error_code",
+            "error_source",
+            "error_category",
             "cache_hit",
             "cache_status",
             "cache_similarity",
@@ -120,6 +195,19 @@ class AgentccRequestLogDetailSerializer(serializers.ModelSerializer):
             "organization",
             "workspace",
             "created_at",
+            *V2_LIST_FIELDS,
+            "cached_tokens",
+            "cache_write_tokens",
+            "reasoning_tokens",
+            "served_upstream_provider",
+            "content_mode",
+            "app_title",
+            "app_referer",
+            "end_user",
+            "tags",
+            "billing",
+            "agent",
+            "routing",
         ]
         read_only_fields = fields
 

@@ -103,6 +103,10 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "migrate",
         "seal_org_api_keys",
         "retire_organization_keys",
+        # Reversible retirement is a dedicated bootstrap/operator action.
+        "retire_org_keys_733",
+        "retire_gateway_keys_733",
+        "publish_retired_key_revocations",
         "hard_erase_member",
         "hard_erase_organization",
         "offboard_organization_member",
@@ -314,6 +318,9 @@ def explicit_management_mutation_authorized(argv: list[str]) -> bool:
         return search_attribute_registration_authorized(argv)
 
     command = _management_command(argv)
+    if command == "retire_org_keys_733":
+        # Unlike developer commands, retirement never uses the local-mode bypass.
+        return operator_startup_mutation_authorized(argv)
     explicit_local_mode = (
         os.getenv("NO_STARTUP_DB_MUTATIONS") == "false"
         and not hosted_startup_environment()
@@ -479,6 +486,13 @@ def guarded_management_command(argv: list[str]) -> str | None:
         argv[argv.index(command) + 1 :]
     ):
         return None
+    if command == "retire_org_keys_733":
+        retire_options = set(argv[argv.index(command) + 1 :])
+        if "--dry-run" in retire_options and retire_options <= {
+            "--dry-run",
+            "--reverse",
+        }:
+            return None
     if command == "replace_unedited_demo_rows":
         # The bare dry run prints counts only: it locks no row and writes nothing.
         if argv[argv.index(command) + 1 :] == ["--dry-run"]:

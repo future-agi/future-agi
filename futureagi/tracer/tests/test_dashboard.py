@@ -12419,9 +12419,13 @@ class TestDashboardV2RewriteRouting:
             _single_metric_config(metric)
         ).build_all_queries()[0]
 
+        from tracer.services.clickhouse.query_builders.filters import (
+            thumbs_vote_sql_expr,
+        )
+
+        vote = thumbs_vote_sql_expr("annotation_ann_metric_filter_0.value")
         assert (
-            "JSONExtract(annotation_ann_metric_filter_0.value, 'value', "
-            "'Nullable(String)') IN %(ann_metric_0_val)s"
+            f"{vote} IN ('up', 'down') AND {vote} IN %(ann_metric_0_val)s"
         ) in " ".join(sql.split())
         assert params["ann_metric_0_val"] == ["up", "down"]
 
