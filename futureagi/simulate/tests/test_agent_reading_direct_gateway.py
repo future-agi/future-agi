@@ -320,6 +320,84 @@ class TestDirectNamesDeliveryForEachReadingKind:
         _assert_direct_names_only_in_secrets_file(sbx)
         fake_client.revoke_key.assert_called_once_with(EPHEMERAL_KEY_ID)
 
+    def test_read_version_document_only_puts_direct_names_in_secrets_file_only(
+        self, settings, monkeypatch, organization, workspace
+    ):
+        _configure_env(settings, monkeypatch)
+        fake_client = _wire_gateway_client(monkeypatch)
+        agent_def = AgentDefinition.objects.create(
+            agent_name="doc-only-demo",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            inbound=True,
+            organization=organization,
+            workspace=workspace,
+        )
+        from simulate.models import AgentVersion
+
+        version = AgentVersion.objects.create(
+            agent_definition=agent_def,
+            version_number=1,
+            version_name="v1",
+            configuration_snapshot={},
+            commit_message="init",
+            organization=organization,
+            workspace=workspace,
+        )
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            agent_definition=agent_def,
+            agent_version=version,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.GITHUB,
+            source={
+                "kind": "github",
+                "repository": "acme/doc-only-demo",
+                "commit_sha": "d" * 40,
+            },
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED,
+        )
+        sbx = _RecordingSandbox(
+            files_to_read={
+                f"{agent_reading_sandbox.READING_DIR}/failure.json": json.dumps(
+                    {
+                        "domain": "agent",
+                        "stage": "understanding_agent",
+                        "code": "agent_unreadable",
+                        "message": "stop",
+                        "retryable": False,
+                        "details": {},
+                    }
+                ).encode()
+            }
+        )
+        provider = _RecordingProvider(sbx)
+        monkeypatch.setattr(agent_reading_sandbox, "_provider", lambda: provider)
+        monkeypatch.setattr(
+            agent_reading_sandbox, "require_harness_authoring", lambda _o: None
+        )
+        monkeypatch.setattr(
+            agent_reading_sandbox,
+            "acquire_source_archive",
+            lambda *_a, **_kw: (_make_archive(), "d" * 40),
+        )
+        monkeypatch.setattr(agent_reading_sandbox, "_offered_evals", lambda _rt: [])
+        monkeypatch.setattr(agent_reading_sandbox, "_bill", lambda *_a, **_kw: None)
+        monkeypatch.setattr(
+            agent_reading_sandbox, "_persist_live_diagnostics", lambda *_a, **_kw: None
+        )
+        monkeypatch.setattr(
+            agent_reading_sandbox,
+            "_persist_reading_diagnostics",
+            lambda *_a, **_kw: None,
+        )
+
+        outcome = read_version(version.id, document_only=True)
+
+        assert outcome.status == "failed"
+        assert outcome.code == "agent_unreadable"
+        _assert_direct_names_only_in_secrets_file(sbx)
+        fake_client.revoke_key.assert_called_once_with(EPHEMERAL_KEY_ID)
+
     def test_read_version_contract_puts_direct_names_in_secrets_file_only(
         self, settings, monkeypatch, organization, workspace
     ):
@@ -496,8 +574,6 @@ class TestDirectKeyParametersAndMark:
         marked_during_run: list[bool] = []
 
         def _collect(run):
-            token = run.secret_values[0]
-            del token
             uploaded = json.loads(provider.sandbox.uploads[SIMULATOR_SECRETS_PATH])
             run_token = uploaded["AGENTCC_API_KEY"]
             grant = reading_model_credentials.authorize(run_token)
@@ -690,7 +766,9 @@ class TestHostTable:
         "private_url",
         [
             "http://127.0.0.1:8080",
+            "http://127.1:8080",
             "https://10.0.0.5",
+            "http://10.1:8080",
             "http://localhost:8080",
             "http://host.docker.internal:8080",
             "https://169.254.169.254",
@@ -734,6 +812,54 @@ class TestHostTable:
         ]
         assert route_logs[0]["route"] == "backend"
         assert route_logs[0]["reason"] == "private_host"
+
+    @pytest.mark.parametrize(
+        "bad_url",
+        [
+            "not a url",
+            "ftp://gateway.example.test",
+            "http://",
+            "http://not a host",
+        ],
+    )
+    def test_non_http_or_malformed_gateway_url_omitted_and_makes_no_key(
+        self, settings, monkeypatch, bad_url
+    ):
+        _configure_env(settings, monkeypatch, gateway_url=bad_url)
+        fake_client = _wire_gateway_client(monkeypatch)
+        provider = _RecordingProvider()
+        monkeypatch.setattr(agent_reading_sandbox, "_provider", lambda: provider)
+        logged: list[tuple[str, dict[str, Any]]] = []
+        monkeypatch.setattr(
+            agent_reading_sandbox.logger,
+            "info",
+            lambda event, **fields: logged.append((event, fields)),
+        )
+
+        run_reading(
+            b"source",
+            {"job_id": "job-1", "run_id": "run-host-bad-url"},
+            args=READ_ARGS,
+            labels={"futureagi.reading": "agent"},
+            collect=lambda r: r,
+            organization_id=CUSTOMER_ORG,
+        )
+
+        [spec] = provider.specs
+        assert PLATFORM_HOST in spec.allowed_domains
+        assert GATEWAY_HOST not in spec.allowed_domains
+        assert len(spec.allowed_domains) <= 20
+        uploaded = json.loads(provider.sandbox.uploads[SIMULATOR_SECRETS_PATH])
+        assert ALK_READING_DIRECT_GATEWAY_URL not in uploaded
+        assert ALK_READING_DIRECT_GATEWAY_API_KEY not in uploaded
+        fake_client.create_key.assert_not_called()
+        route_logs = [
+            fields
+            for event, fields in logged
+            if event == "agent_reading_model_route_selected"
+        ]
+        assert route_logs[0]["route"] == "backend"
+        assert route_logs[0]["reason"] == "invalid_gateway_url"
 
     def test_row_4_host_past_cap_of_20_omitted_and_makes_no_key(
         self, settings, monkeypatch
@@ -804,6 +930,92 @@ class TestHostTable:
         assert len(spec.allowed_domains) == 20
         assert GATEWAY_HOST in spec.allowed_domains
         fake_client.create_key.assert_called_once()
+
+    def test_twenty_base_domains_already_including_gateway_keeps_direct_route_active(
+        self, settings, monkeypatch
+    ):
+        _configure_env(settings, monkeypatch, gateway_url=GATEWAY_URL)
+        # 18 other domains + gateway_host + platform_host = 20 base domains.
+        settings.ALK_HOSTED_AUTHORING_EGRESS_DOMAINS = [
+            GATEWAY_HOST,
+            *(f"host-{i}.example.test" for i in range(18)),
+        ]
+        fake_client = _wire_gateway_client(monkeypatch)
+        provider = _RecordingProvider()
+        provider.max_egress_domains = 20
+        monkeypatch.setattr(agent_reading_sandbox, "_provider", lambda: provider)
+        logged: list[tuple[str, dict[str, Any]]] = []
+        monkeypatch.setattr(
+            agent_reading_sandbox.logger,
+            "info",
+            lambda event, **fields: logged.append((event, fields)),
+        )
+
+        run_reading(
+            b"source",
+            {"job_id": "job-1", "run_id": "run-host-dedup"},
+            args=READ_ARGS,
+            labels={"futureagi.reading": "agent"},
+            collect=lambda r: r,
+            organization_id=CUSTOMER_ORG,
+        )
+
+        [spec] = provider.specs
+        assert len(spec.allowed_domains) == 20
+        assert GATEWAY_HOST in spec.allowed_domains
+        _assert_direct_names_only_in_secrets_file(provider.sandbox)
+        fake_client.create_key.assert_called_once()
+        route_logs = [
+            fields
+            for event, fields in logged
+            if event == "agent_reading_model_route_selected"
+        ]
+        assert route_logs[0]["route"] == "direct"
+
+    def test_twenty_base_domains_with_covering_wildcard_keeps_direct_route_active(
+        self, settings, monkeypatch
+    ):
+        wildcard_gateway = "https://gw.direct-fleet.test"
+        _configure_env(settings, monkeypatch, gateway_url=wildcard_gateway)
+        # 18 other domains + *.direct-fleet.test + platform_host = 20 base domains.
+        settings.ALK_HOSTED_AUTHORING_EGRESS_DOMAINS = [
+            "*.direct-fleet.test",
+            *(f"host-{i}.other.test" for i in range(18)),
+        ]
+        fake_client = _wire_gateway_client(monkeypatch)
+        provider = _RecordingProvider()
+        provider.max_egress_domains = 20
+        monkeypatch.setattr(agent_reading_sandbox, "_provider", lambda: provider)
+        logged: list[tuple[str, dict[str, Any]]] = []
+        monkeypatch.setattr(
+            agent_reading_sandbox.logger,
+            "info",
+            lambda event, **fields: logged.append((event, fields)),
+        )
+
+        run_reading(
+            b"source",
+            {"job_id": "job-1", "run_id": "run-host-wildcard"},
+            args=READ_ARGS,
+            labels={"futureagi.reading": "agent"},
+            collect=lambda r: r,
+            organization_id=CUSTOMER_ORG,
+        )
+
+        [spec] = provider.specs
+        assert len(spec.allowed_domains) == 20
+        assert "*.direct-fleet.test" in spec.allowed_domains
+        assert "gw.direct-fleet.test" not in spec.allowed_domains
+        _assert_direct_names_only_in_secrets_file(
+            provider.sandbox, expected_gateway_url=wildcard_gateway
+        )
+        fake_client.create_key.assert_called_once()
+        route_logs = [
+            fields
+            for event, fields in logged
+            if event == "agent_reading_model_route_selected"
+        ]
+        assert route_logs[0]["route"] == "direct"
 
 
 class TestKeyMintTimingAndTeardown:
@@ -911,6 +1123,48 @@ class TestKeyMintTimingAndTeardown:
         assert len(revoke_calls) == 1
         assert revoke_calls[0][0].endswith("-run-revoke-fail")
         assert revoke_calls[0][1] == EPHEMERAL_KEY_ID
+        with pytest.raises(HostedHarnessError):
+            reading_model_credentials.authorize(token)
+
+    def test_prepared_failure_after_key_mint_still_revokes_key_and_token(
+        self, settings, monkeypatch
+    ):
+        _configure_env(settings, monkeypatch)
+        fake_client = _wire_gateway_client(monkeypatch)
+        sbx = _RecordingSandbox()
+        sbx.process = SimpleNamespace(
+            exec=lambda *_a, **_kw: SimpleNamespace(exit_code=1, result="tar failed")
+        )
+        provider = _RecordingProvider(sbx)
+        monkeypatch.setattr(agent_reading_sandbox, "_provider", lambda: provider)
+        revoke_calls: list[tuple[str, str | None]] = []
+        real_revoke = agent_reading_sandbox.revoke_ephemeral_sandbox_key
+
+        def _spy_revoke(run_id: str, *, key_id: str | None = None):
+            revoke_calls.append((run_id, key_id))
+            return real_revoke(run_id, key_id=key_id)
+
+        monkeypatch.setattr(
+            agent_reading_sandbox, "revoke_ephemeral_sandbox_key", _spy_revoke
+        )
+
+        with pytest.raises(HostedHarnessError) as exc_info:
+            with _sandbox(
+                b"source",
+                {"job_id": "job-1", "run_id": "run-prepare-fail"},
+                {},
+                organization_id=CUSTOMER_ORG,
+            ):
+                pass
+
+        assert exc_info.value.code == "reading_source_prepare_failed"
+        assert provider.deleted is True
+        assert len(revoke_calls) == 1
+        assert revoke_calls[0][0].endswith("-run-prepare-fail")
+        assert revoke_calls[0][1] == EPHEMERAL_KEY_ID
+        fake_client.revoke_key.assert_called_once_with(EPHEMERAL_KEY_ID)
+        uploaded = json.loads(sbx.uploads[SIMULATOR_SECRETS_PATH])
+        token = uploaded["AGENTCC_API_KEY"]
         with pytest.raises(HostedHarnessError):
             reading_model_credentials.authorize(token)
 

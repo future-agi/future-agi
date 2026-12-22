@@ -234,6 +234,43 @@ class TestDirectRouteMark:
         assert credentials.mark_direct_route(token) is False
         assert credentials.mark_direct_route("fagi_ep_rd_unknown") is False
 
+    def test_claim_on_expired_grant_returns_false(self, monkeypatch):
+        clock = [1_700_000_000.0]
+        monkeypatch.setattr(credentials, "time", SimpleNamespace(time=lambda: clock[0]))
+        token = _mint(run_seconds=60)
+        grant = credentials.authorize(token)
+        assert credentials.mark_direct_route(token) is True
+
+        clock[0] = grant.expires_at + 1.0
+
+        assert credentials.claim_direct_route_backend_log(grant) is False
+        assert (
+            cache.get(credentials._direct_route_fallback_logged_key(grant.digest))
+            is None
+        )
+
+    def test_mark_and_claim_fail_open_on_cache_error(self, monkeypatch):
+        token = _mint(run_seconds=600)
+        grant = credentials.authorize(token)
+        assert credentials.mark_direct_route(token) is True
+
+        class _AddFails:
+            def __getattr__(self, name):
+                return getattr(cache, name)
+
+            def add(self, *_args, **_kwargs):
+                raise ConnectionError("the cache is down")
+
+        monkeypatch.setattr(credentials, "cache", _AddFails())
+        assert credentials.claim_direct_route_backend_log(grant) is False
+
+        monkeypatch.setattr(credentials, "cache", _BrokenCache())
+        assert credentials.mark_direct_route(token) is False
+        assert (
+            credentials.mark_direct_route(token, expires_at=grant.expires_at) is False
+        )
+        assert credentials.claim_direct_route_backend_log(grant) is False
+
 
 class TestRequestCheck:
     def test_only_the_runs_model_may_be_called(self):

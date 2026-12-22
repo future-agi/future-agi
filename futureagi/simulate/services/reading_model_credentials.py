@@ -1,10 +1,12 @@
 """Per-run model credentials for the agent reading and scenario-writer sandboxes.
 
-These sandboxes run next to a customer's source, so they never hold a platform gateway
-key. Each run gets its own token for the platform's model endpoint
-(``simulate.views.reading_model``) instead. The endpoint keeps the platform key on the
-server and checks every call against the token: its organization, its model allow-list,
-its spend cap and its expiry. The token is revoked when the run ends.
+These sandboxes run next to a customer's source, so they never hold the shared
+platform gateway key. Each run gets its own token for the platform's model endpoint
+(``simulate.views.reading_model``), which keeps the shared gateway key on the server
+and checks every call against the token: its organization, its model allow-list, its
+spend cap and its expiry. A reading's launch may also place a temporary, scoped
+gateway key in ``simulator-secrets.json``; both credentials are revoked when the run
+ends.
 
 The token, what it has spent and its calls in flight live in the shared cache. Spend is
 held per call in integer micro-USD with ``cache.incr``, so concurrent calls on several

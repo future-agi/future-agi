@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
-from urllib.parse import quote, quote_plus
+from urllib.parse import quote, quote_plus, urlparse
 from uuid import UUID, uuid4
 
 import structlog
@@ -60,6 +60,7 @@ from simulate.services.hosted_harness_diagnostics import (
 )
 from simulate.services.hosted_harness_gateway import (
     _CHAT_RUNTIME_PATH,
+    _PRIVATE_HOST_PATTERNS,
     _alk_source_overlay,
     _authoring_egress_domains,
     _hostname_from_url,
@@ -380,26 +381,41 @@ def _resolve_direct_gateway_egress(
     max_domains: int | None,
 ) -> tuple[set[str], str | None, str | None]:
     """Screen the gateway host against egress rules without ever refusing a launch."""
-    if not direct_gateway_url:
+    url = direct_gateway_url.strip() if isinstance(direct_gateway_url, str) else ""
+    if not url:
         return domains, None, "missing_gateway_url"
-    gateway_host = _hostname_from_url(direct_gateway_url)
-    if not gateway_host:
-        return domains, None, "missing_gateway_url"
+    try:
+        parsed = urlparse(url)
+        raw_host = parsed.hostname if parsed.scheme in ("http", "https") else None
+    except ValueError:
+        raw_host = None
+    gateway_host = raw_host.strip().lower().rstrip(".") if raw_host else ""
+    if not gateway_host or any(ch.isspace() for ch in gateway_host):
+        logger.info(
+            "agent_reading_direct_gateway_host_skipped",
+            reason="invalid_gateway_url",
+        )
+        return domains, None, "invalid_gateway_url"
     # Screen private/reserved hosts before _platform_egress_hosts, which keeps them so
     # callers fail closed; a reading degrades to the backend route instead.
+    is_private = False
     try:
         _validate_egress_host(gateway_host)
     except HostedHarnessError as exc:
-        if exc.code == "egress_domain_private":
-            logger.info(
-                "agent_reading_direct_gateway_host_skipped",
-                host=gateway_host,
-                reason="private_host",
-            )
-            return domains, None, "private_host"
+        if exc.code == "egress_domain_private" or _PRIVATE_HOST_PATTERNS.match(
+            gateway_host
+        ):
+            is_private = True
+    if is_private:
+        logger.info(
+            "agent_reading_direct_gateway_host_skipped",
+            host=gateway_host,
+            reason="private_host",
+        )
+        return domains, None, "private_host"
     platform_hosts = _platform_egress_hosts([gateway_host])
     if not platform_hosts:
-        return domains, direct_gateway_url, None
+        return domains, url, None
     candidate = domains | platform_hosts
     normalized_candidate = _normalize_egress_domains(candidate)
     if max_domains is not None and len(normalized_candidate) > max_domains:
@@ -411,8 +427,8 @@ def _resolve_direct_gateway_egress(
         )
         return domains, None, "egress_cap"
     if normalized_candidate == _normalize_egress_domains(domains):
-        return domains, direct_gateway_url, None
-    return candidate, direct_gateway_url, None
+        return domains, url, None
+    return candidate, url, None
 
 
 def _launch_spec(
@@ -461,8 +477,8 @@ def _launch_spec(
         material,
         timeout,
         token,
-        direct_gateway_url=launch.direct_gateway_url,
-        direct_fallback_reason=launch.direct_fallback_reason,
+        direct_gateway_url=getattr(launch, "direct_gateway_url", None),
+        direct_fallback_reason=getattr(launch, "direct_fallback_reason", None),
     )
 
 
