@@ -1,4 +1,5 @@
 import logging
+from typing import Any
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import validate_email
@@ -214,7 +215,7 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
             "provider", instance.provider if instance is not None else "sendgrid"
         )
         config = self._config_after_save(instance, provider, attrs)
-        errors = {}
+        errors: dict[str, Any] = {}
         recipients = attrs.get(
             "recipients", instance.recipients if instance is not None else []
         )
