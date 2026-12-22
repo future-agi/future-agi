@@ -26,11 +26,11 @@ def _create_log(organization, workspace, request_id, **fields):
     )
 
 
-def _page_through(client, url, page_size):
+def _page_through(client, url, page_size, params):
     seen: list[str] = []
     page = 1
     while True:
-        response = client.get(url, {"limit": page_size, "page": page})
+        response = client.get(url, {**params, "limit": page_size, "page": page})
         assert response.status_code == status.HTTP_200_OK, response.content
         payload = response.json()
         seen.extend(row["request_id"] for row in payload["results"])
@@ -90,7 +90,10 @@ class TestRequestLogOrderingAcrossPages:
         ]
 
         seen = _page_through(
-            auth_client, f"/agentcc/request-logs/?ordering={ordering}", page_size=2
+            auth_client,
+            "/agentcc/request-logs/",
+            page_size=2,
+            params={"ordering": ordering},
         )
 
         expected = [
@@ -115,7 +118,10 @@ class TestRequestLogOrderingAcrossPages:
         )
 
         seen = _page_through(
-            auth_client, "/agentcc/request-logs/?ordering=-status_code", page_size=1
+            auth_client,
+            "/agentcc/request-logs/",
+            page_size=1,
+            params={"ordering": "-status_code"},
         )
 
         assert seen == ["status-1", "status-2", "status-0", "status-ok"]
