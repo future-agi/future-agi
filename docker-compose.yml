@@ -526,7 +526,7 @@ services:
   # filtered public egress on CODE_EXECUTOR_EGRESS_PORTS).
   code-executor:
     # x-release-please-start-version
-    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-v1.68.0}
+    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-v1.68.1}
     # x-release-please-end
     # Network administration is available only during policy initialization.
     cap_drop: [ALL]
