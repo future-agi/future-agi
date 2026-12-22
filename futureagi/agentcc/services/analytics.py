@@ -1503,19 +1503,21 @@ def get_request_volume(queryset, period_start, period_end, granularity, zone=UTC
         if granularity in CALENDAR_GRANULARITIES
         else trunc_cls("started_at", tzinfo=UTC)
     )
-    has_error_category = any(
-        f.name == "error_category" for f in queryset.model._meta.get_fields()
-    )
-    if has_error_category:
-        refused = Q(error_category__in=REFUSED_CATEGORIES)
-        not_refused = ~refused | Q(error_category__isnull=True)
-    else:
-        refused = Q(metadata__error_category__in=REFUSED_CATEGORIES)
-        not_refused = ~refused | Q(metadata__error_category__isnull=True)
+    # Rows stored before the error_category column existed carry the category
+    # in metadata only; a row with neither is not a refusal.
+    refused = Q(refusal_category__in=REFUSED_CATEGORIES)
+    not_refused = Q(refusal_category__isnull=True) | ~refused
 
     rows = list(
         queryset.filter(started_at__gte=period_start, started_at__lte=period_end)
-        .annotate(bucket=trunc_expr)
+        .annotate(
+            bucket=trunc_expr,
+            refusal_category=Coalesce(
+                "error_category",
+                KeyTextTransform("error_category", "metadata"),
+                output_field=TextField(),
+            ),
+        )
         .values("bucket")
         .annotate(
             request_count=Count("id"),

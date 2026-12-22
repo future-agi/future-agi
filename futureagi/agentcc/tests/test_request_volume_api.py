@@ -212,6 +212,69 @@ class TestRefusedRequestsInTheVolume:
         assert (point["request_count"], point["error_count"]) == (2, 1)
         assert point["refused_count"] == 1
 
+    @pytest.mark.parametrize("params", [{}, {"error_category": "denied"}])
+    def test_a_refusal_stored_before_the_column_is_not_an_error(
+        self, auth_client, user, params
+    ):
+        """A denied tool call stored before the error_category column existed
+        has its category in metadata only."""
+        log = _log(
+            user.organization,
+            "mcp_old_denied",
+            T0 + timedelta(minutes=10),
+            model="",
+            provider="mcp",
+            status_code=0,
+            is_error=True,
+            metadata={"error_category": "denied"},
+        )
+        assert log.error_category is None
+
+        point = self._point(auth_client.get(URL, {**WINDOW, **params}), T0)
+
+        assert point["request_count"] == 1
+        assert point["error_count"] == 0
+        assert point["refused_count"] == 1
+
+    def test_other_metadata_only_categories_stay_errors(self, auth_client, user):
+        at = T0 + timedelta(minutes=10)
+        for request_id, metadata in (
+            ("old-provider", {"error_category": "provider"}),
+            ("old-other-key", {"other": "x"}),
+            ("old-null", {"error_category": None}),
+        ):
+            _log(
+                user.organization,
+                request_id,
+                at,
+                status_code=502,
+                is_error=True,
+                metadata=metadata,
+            )
+
+        point = self._point(auth_client.get(URL, WINDOW), T0)
+
+        assert (point["error_count"], point["refused_count"]) == (3, 0)
+
+    def test_the_column_wins_over_the_metadata_key(self, auth_client, user):
+        """The strip and the category filter agree on a row that has both."""
+        _log(
+            user.organization,
+            "both",
+            T0 + timedelta(minutes=10),
+            status_code=502,
+            is_error=True,
+            error_category="provider",
+            metadata={"error_category": "denied"},
+        )
+
+        point = self._point(auth_client.get(URL, WINDOW), T0)
+        assert (point["error_count"], point["refused_count"]) == (1, 0)
+        denied = self._point(
+            auth_client.get(URL, {**WINDOW, "error_category": "denied"}), T0
+        )
+        assert denied["request_count"] == 0
+
 
 @pytest.mark.integration
 @pytest.mark.api

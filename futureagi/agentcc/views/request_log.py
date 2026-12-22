@@ -121,9 +121,12 @@ V2_LIST_FILTERS = {
 
 
 def _error_category_q(categories):
-    """Rows in any of the categories: the column, or the metadata key that
-    rows stored before the column existed carry."""
-    return Q(error_category__in=categories) | Q(metadata__error_category__in=categories)
+    """Rows in any of the categories: the column, or for a row without one the
+    metadata key that rows stored before the column existed carry. The volume
+    strip (get_request_volume) reads a row's category the same way."""
+    return Q(error_category__in=categories) | Q(
+        error_category__isnull=True, metadata__error_category__in=categories
+    )
 
 
 def _apply_search(queryset, raw_query):
