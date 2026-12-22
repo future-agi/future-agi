@@ -389,10 +389,10 @@ gate key and the seen store), which turns both on: never as a side effect. */ -}
 {{- if and $gwCloudVal (ne (include "futureagi.gateway.redis" .) "true") (not (hasKey ($gw.extraEnv | default dict) "AGENTCC_REDIS_ADDRESS")) (not (dig "redis" "address" "" ($gw.config | default dict))) (not $poolMounted) -}}
 {{- $errors = append $errors "hosted/cloud gateway requires a durable Connected Accounts store: enable agentccGateway.redis, set AGENTCC_REDIS_ADDRESS, or enable agentccGateway.poolStore.persistence" -}}
 {{- end -}}
-{{- if and $v.secrets.existingSecret (not $v.secrets.gatewayPoolMasterKey) (not (hasKey ($gw.extraEnv | default dict) "GATEWAY_POOL_MASTER_KEY")) -}}
+{{- if and $gwCloudVal $v.secrets.existingSecret (not $v.secrets.gatewayPoolMasterKey) (not (hasKey ($gw.extraEnv | default dict) "GATEWAY_POOL_MASTER_KEY")) -}}
 {{- $liveAppSecret := lookup "v1" "Secret" $.Release.Namespace $v.secrets.existingSecret -}}
 {{- if and $liveAppSecret (not (hasKey ($liveAppSecret.data | default dict) "GATEWAY_POOL_MASTER_KEY")) -}}
-{{- $errors = append $errors (printf "secrets.existingSecret %q is missing GATEWAY_POOL_MASTER_KEY; add a 32-byte key to the Secret or set secrets.gatewayPoolMasterKey" $v.secrets.existingSecret) -}}
+{{- $errors = append $errors (printf "secrets.existingSecret %q is missing GATEWAY_POOL_MASTER_KEY (required when CLOUD_DEPLOYMENT=%s); add a 32-byte key to the Secret or set secrets.gatewayPoolMasterKey" $v.secrets.existingSecret $gwCloudVal) -}}
 {{- end -}}
 {{- end -}}
 {{- $gwCfg := $v.agentccGateway.config | default dict -}}

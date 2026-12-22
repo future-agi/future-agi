@@ -242,6 +242,15 @@ NOTE     The application keys (including AGENTCC_WEBHOOK_SECRET and GATEWAY_POOL
          of the eight is missing. (secrets.agentccWebhookSecret and secrets.gatewayPoolMasterKey,
          when set, provide those keys instead.)
 {{- end }}
+{{- $gwExtraEnv := $v.agentccGateway.extraEnv | default dict -}}
+{{- $gwCloud := trim (toString (dig "CLOUD_DEPLOYMENT" (dig "CLOUD_DEPLOYMENT" "" ($v.config.extraEnv | default dict)) $gwExtraEnv)) -}}
+{{- if and $v.secrets.existingSecret (not $v.secrets.gatewayPoolMasterKey) (not $gwCloud) (not (hasKey $gwExtraEnv "GATEWAY_POOL_MASTER_KEY")) }}
+
+NOTE     The gateway reads GATEWAY_POOL_MASTER_KEY from the Secret {{ $v.secrets.existingSecret }}.
+         Without it the gateway starts with a per-pod ephemeral key, and Connected Accounts
+         are lost on every restart. Add it (32 random bytes, URL-safe base64) and never
+         change it afterwards: a later release requires it.
+{{- end }}
 {{- if and $v.secrets.existingSecret (not $v.secrets.apiSecretPepper) (not (hasKey ($v.secrets.extra | default dict) "FI_API_SECRET_PEPPER")) }}
 
 NOTE     API keys are verified with FI_API_SECRET_PEPPER from the Secret {{ $v.secrets.existingSecret }}.

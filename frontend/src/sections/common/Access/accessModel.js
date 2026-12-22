@@ -91,8 +91,6 @@ export function reasonFor(perm, view) {
   const askPart = ask ? ` Ask ${ask}.` : "";
   const workspace = view.workspace?.name;
   if (perm === "manage") return `${MANAGE_WHO} can change access.${askPart}`;
-  if (me.via === "ceiling" && perm === "download")
-    return `Viewers can download only when an admin grants it.${askPart}`;
   if (me.via === "ceiling")
     return `Workspace viewers can't ${perm} datasets.${askPart}`;
   if (me.via === "workspace" && workspace) {
@@ -151,7 +149,7 @@ export const requestSentence = (req) =>
 export const ACCESS_COPY = Object.freeze({
   title: "Access",
   adminsNote:
-    "Workspace admins always have full access. Viewers get download only when you grant it.",
+    "Workspace admins always have full access. Viewers can view and download unless you set access to View.",
   restricted:
     "Restricted · only the people below and workspace admins can open this dataset.",
   addPeople: "Add people",
