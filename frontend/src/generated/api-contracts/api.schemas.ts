@@ -46909,9 +46909,46 @@ export const HarnessAgentApiCallDirection = {
   outbound: "outbound",
 } as const;
 
+export type HarnessAgentSecretReferenceApiManager =
+  (typeof HarnessAgentSecretReferenceApiManager)[keyof typeof HarnessAgentSecretReferenceApiManager];
+
+export const HarnessAgentSecretReferenceApiManager = {
+  "platform-vault": "platform-vault",
+  "platform-config": "platform-config",
+  harness_environment_file: "harness_environment_file",
+} as const;
+
+export type HarnessAgentSecretReferenceApiPurpose =
+  (typeof HarnessAgentSecretReferenceApiPurpose)[keyof typeof HarnessAgentSecretReferenceApiPurpose];
+
+export const HarnessAgentSecretReferenceApiPurpose = {
+  target_provider: "target_provider",
+  simulator_provider: "simulator_provider",
+  source_checkout: "source_checkout",
+  browser_provider: "browser_provider",
+  target_site_login: "target_site_login",
+} as const;
+
+export interface HarnessAgentSecretReferenceApi {
+  manager: HarnessAgentSecretReferenceApiManager;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  key: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  version?: string;
+  purpose: HarnessAgentSecretReferenceApiPurpose;
+}
+
 export type HarnessAgentApiConfig = { [key: string]: unknown };
 
-export type HarnessAgentApiSecretRefs = { [key: string]: SecretReferenceApi };
+export type HarnessAgentApiSecretRefs = {
+  [key: string]: HarnessAgentSecretReferenceApi;
+};
 
 /**
  * How the hosted agent is reached. Omitted for an agent connected on the Agents page: its provider, agent id and stored key are read from the version.

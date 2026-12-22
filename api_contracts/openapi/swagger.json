@@ -301022,6 +301022,49 @@
                 }
             }
         },
+        "HarnessAgentSecretReference": {
+            "required": [
+                "manager",
+                "key",
+                "purpose"
+            ],
+            "type": "object",
+            "properties": {
+                "manager": {
+                    "title": "Manager",
+                    "type": "string",
+                    "enum": [
+                        "platform-vault",
+                        "platform-config",
+                        "harness_environment_file"
+                    ]
+                },
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "purpose": {
+                    "title": "Purpose",
+                    "type": "string",
+                    "enum": [
+                        "target_provider",
+                        "simulator_provider",
+                        "source_checkout",
+                        "browser_provider",
+                        "target_site_login"
+                    ]
+                }
+            }
+        },
         "HarnessAgent": {
             "description": "How the hosted agent is reached. Omitted for an agent connected on the Agents page: its provider, agent id and stored key are read from the version.",
             "required": [
@@ -301075,7 +301118,7 @@
                     "title": "Secret refs",
                     "type": "object",
                     "additionalProperties": {
-                        "$ref": "#/definitions/SecretReference"
+                        "$ref": "#/definitions/HarnessAgentSecretReference"
                     },
                     "default": {}
                 }
