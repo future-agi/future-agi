@@ -36,7 +36,7 @@ export const allowNaApplies = ({
  * stores "latest" as the newest saved version when the experiment is saved
  * (a later version does not move the pin; the reopened card reads "V4 ·
  * pinned"); only the prototype mock resolves it when a run starts. `versionPinLabel` is the card's chip ("V4 · pinned",
- * "Latest · V4").
+ * "Latest · V4"); `versionNumber` is the version it names.
  * @param {string|null} selected  the select's value: "", "latest" or a version id
  * @param {Array<{id: string, version_number: number}>} versions  newest first
  */
@@ -46,11 +46,13 @@ export function versionPinOf(selected, versions = []) {
     return {
       versionPin: "latest",
       versionPinLabel: `Latest · V${versions[0]?.version_number ?? ""}`,
+      versionNumber: versions[0]?.version_number ?? null,
     };
   const v = versions.find((x) => x.id === selected);
   if (!v) return {};
   return {
     versionPin: `v${v.version_number}`,
     versionPinLabel: `V${v.version_number} · pinned`,
+    versionNumber: v.version_number,
   };
 }

@@ -1888,13 +1888,19 @@ asks. Unless you want that (see [Reset a password](#reset-a-password)), delete
 the line from your `.env` and run `docker compose up -d`. `./bin/install`
 warns while the line is there.
 
-**Simulation environment versioning.** `HARNESS_VERSIONING_ENABLED` is off
-by default. Before you turn it on, give the environments you already have
-their first versions (in Standalone, use `app` in place of `backend`):
+**Simulation environment versioning.** When `HARNESS_VERSIONING_ENABLED=true`,
+`bin/install`, `bin/install.ps1`, manual `bin/update apply`, and Helm
+install/upgrade automatically run `harness_versions_backfill --auto` after
+readiness/bootstrap so existing environments receive their versions without a
+manual pre-upgrade step (scheduled automatic apply does not invoke it). When
+`HARNESS_VERSIONING_ENABLED` is off, `--auto` reports `off` and makes no
+writes. A failed backfill warns and can be retried; if progress still shows
+`not_started` or a previous attempt needs retrying, run the operator command
+below (in Standalone, use `app` in place of `backend`):
 
 ```bash
 docker compose exec backend python manage.py harness_versions_backfill --check
-docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py harness_versions_backfill
+docker compose exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py harness_versions_backfill --auto
 ```
 
 `--check` changes nothing and lists what the backfill would do; fix every
@@ -1902,12 +1908,10 @@ error it reports first. The backfill writes to the database, so it runs as a
 one-off operator process: the three variables apply to that process only, and
 the running services keep `NO_STARTUP_DB_MUTATIONS=true`.
 
-On Helm: `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- python manage.py harness_versions_backfill --check`, then `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py harness_versions_backfill`.
+On Helm: `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- python manage.py harness_versions_backfill --check`, then `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py harness_versions_backfill --auto`.
 
-Then set `HARNESS_VERSIONING_ENABLED=true` in `.env` and run
-`docker compose up -d` (on Helm, set it in `config.extraEnv` and run
-`helm upgrade`). The backfill is safe to run again later, for
-example for environments that were busy the first time. See the
+The backfill is safe to run again later, for example for environments that were
+busy the first time, and respects an explicit versioning-off setting. See the
 [configuration reference](https://docs.futureagi.com/docs/self-hosting/configuration/reference)
 for the two flags that follow it.
 

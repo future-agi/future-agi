@@ -25,6 +25,7 @@ from model_hub.services.ai_eval_writer_service import (
 )
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.tenant_scope import caller_organization
 
 logger = structlog.get_logger(__name__)
 
@@ -70,6 +71,7 @@ class AIEvalWriterView(APIView):
                 language=request.validated_data.get("language"),
                 input_variables=request.validated_data.get("input_variables"),
                 current_code=request.validated_data.get("current_code", ""),
+                organization=caller_organization(request),
             )
             return self._gm.success_response(result)
 

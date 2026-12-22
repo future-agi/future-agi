@@ -145,6 +145,70 @@ func hostname(baseURL string) string {
 	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 }
 
+// chatOnlyCompatHosts are OpenAI-compatible hosts that serve /chat/completions
+// without exposing the legacy /completions endpoint and reject the OpenAI
+// top-level `metadata` field on chat requests.
+var chatOnlyCompatHosts = []string{
+	"api.groq.com",
+	"api.mistral.ai",
+	"api.perplexity.ai",
+	"api.cohere.com",
+	"api.cohere.ai",
+	"generativelanguage.googleapis.com",
+}
+
+// chatOnlyCompatTypes are provider config types for those chat-only upstreams
+// when base_url points at a proxy or test server.
+var chatOnlyCompatTypes = map[string]bool{
+	"groq":       true,
+	"mistral":    true,
+	"perplexity": true,
+	"cohere":     true,
+	"google":     true,
+	"gemini":     true,
+}
+
+func (p *Provider) isChatOnlyCompat() bool {
+	if chatOnlyCompatTypes[strings.ToLower(strings.TrimSpace(p.configType))] {
+		return true
+	}
+	for _, host := range chatOnlyCompatHosts {
+		if p.baseURLHost == host || strings.HasSuffix(p.baseURLHost, "."+host) {
+			return true
+		}
+	}
+	return false
+}
+
+// SupportsNativeTextCompletion reports whether this OpenAI-compatible upstream
+// serves the legacy /v1/completions endpoint. Chat-only upstreams return false
+// so /v1/completions translates to chat completions consistently for both
+// streaming and non-streaming requests.
+func (p *Provider) SupportsNativeTextCompletion() bool {
+	return !p.isChatOnlyCompat()
+}
+
+// prepareChatRequest builds the per-dispatch outbound request copy without
+// mutating the caller's request (which may be reused across retries/fallbacks).
+func (p *Provider) prepareChatRequest(req *models.ChatCompletionRequest, stream bool) models.ChatCompletionRequest {
+	reqCopy := common.ChatRequestForUpstream(req, p.UsesOpenRouter())
+	reqCopy.Model = resolveModelName(req.Model)
+	reqCopy.Stream = stream
+	p.normalizeMaxTokens(&reqCopy)
+	if p.isChatOnlyCompat() {
+		if _, hasMeta := reqCopy.Extra["metadata"]; hasMeta {
+			extra := make(map[string]json.RawMessage, len(reqCopy.Extra)-1)
+			for k, v := range reqCopy.Extra {
+				if k != "metadata" {
+					extra[k] = v
+				}
+			}
+			reqCopy.Extra = extra
+		}
+	}
+	return reqCopy
+}
+
 // normalizeMaxTokens rewrites max_tokens to max_completion_tokens for the official
 // OpenAI API, which rejects max_tokens on reasoning models but accepts
 // max_completion_tokens on every chat model. Setting both is also rejected, so
@@ -330,14 +394,9 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	defer p.releaseSemaphore()
 
-	// Strip provider prefix from model name.
-	actualModel := resolveModelName(req.Model)
-
-	// Project continuation state for this selected instance, not the model or ID.
-	reqCopy := common.ChatRequestForUpstream(req, p.UsesOpenRouter())
-	reqCopy.Model = actualModel
-	reqCopy.Stream = false
-	p.normalizeMaxTokens(&reqCopy)
+	// Project continuation state and upstream-specific parameters for this selected instance.
+	reqCopy := p.prepareChatRequest(req, false)
+	actualModel := reqCopy.Model
 
 	body, err := json.Marshal(&reqCopy)
 	if err != nil {
@@ -418,15 +477,12 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		}
 		defer p.releaseSemaphore()
 
-		actualModel := resolveModelName(req.Model)
-		reqCopy := common.ChatRequestForUpstream(req, p.UsesOpenRouter())
-		reqCopy.Model = actualModel
-		reqCopy.Stream = true
+		reqCopy := p.prepareChatRequest(req, true)
+		actualModel := reqCopy.Model
 		// Always collect accounting evidence, independently of whether the
 		// caller opted into usage chunks. Replace only the outbound copy's
 		// options; never mutate the caller's shared StreamOptions pointer.
 		reqCopy.StreamOptions = &models.StreamOptions{IncludeUsage: true}
-		p.normalizeMaxTokens(&reqCopy)
 
 		body, err := json.Marshal(&reqCopy)
 		if err != nil {
@@ -1290,16 +1346,30 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 		e.ProviderStatus = status
 		return e
 	}
-	// Try to parse as OpenAI / OpenRouter error format (accepting string or numeric code).
-	var errResp struct {
+	// Try to parse as OpenAI / OpenRouter / Google OpenAI-compat error format
+	// (accepting string or numeric code, and array-wrapped Google RPC envelopes).
+	type openAIErrorEnvelope struct {
 		Error struct {
 			Message string          `json:"message"`
 			Type    string          `json:"type"`
 			Code    json.RawMessage `json:"code"`
+			Status  string          `json:"status"`
 			Param   *string         `json:"param"`
 		} `json:"error"`
 	}
-	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error.Message != "" {
+	var errResp openAIErrorEnvelope
+	parsed := false
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) > 0 && trimmed[0] == '[' {
+		var arr []openAIErrorEnvelope
+		if err := json.Unmarshal(trimmed, &arr); err == nil && len(arr) > 0 && arr[0].Error.Message != "" {
+			errResp = arr[0]
+			parsed = true
+		}
+	} else if err := json.Unmarshal(trimmed, &errResp); err == nil && errResp.Error.Message != "" {
+		parsed = true
+	}
+	if parsed {
 		rawCode := strings.TrimSpace(string(errResp.Error.Code))
 		var codeStr string
 		if rawCode != "" && rawCode != "null" {
@@ -1311,6 +1381,9 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 					codeStr = rawCode
 				}
 			}
+		}
+		if errResp.Error.Status != "" && (codeStr == "" || codeStr == fmt.Sprintf("%d", status)) {
+			codeStr = errResp.Error.Status
 		}
 		errType := privacy.RedactCredentials(errResp.Error.Type, common.ProviderRedacted)
 		synthesizedType := false

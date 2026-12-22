@@ -1976,6 +1976,57 @@ if [[ "$TELEMETRY_RENDER_STATE" != on ]]; then
   telemetry_containers_notice "$project_name"
 fi
 
+# ---------------- harness versions backfill ----------------
+# Once, now that the stack is up: give existing environments their harness
+# versions. It runs as the one-shot operator command, like the bootstrap
+# (SERVICE_TYPE=bootstrap, STARTUP_DB_MUTATION_MODE=operator). Only the state
+# and counts of its last result line are printed. A failure warns and the
+# install goes on: the stack stays up, and the command can be run again.
+step "Backfilling harness versions"
+backfill_rerun="$DC exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator $APP_SVC python manage.py harness_versions_backfill --auto"
+backfill_out=""
+backfill_line=""
+backfill_state=""
+backfill_counts=""
+backfill_processed=""
+# As for create_user below: no errexit or ERR trap while it runs. Its stdin
+# is /dev/null, so it never reads input meant for the installer.
+set +eE
+trap - ERR
+if backfill_out=$($DC exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
+                    "$APP_SVC" python manage.py harness_versions_backfill --auto </dev/null 2>/dev/null); then
+  backfill_rc=0
+else
+  backfill_rc=$?
+fi
+backfill_line=$(printf '%s\n' "$backfill_out" | grep -a '^Harness versions backfill: state=' | tail -1)
+trap 'on_err $LINENO' ERR
+set -eE
+backfill_re='state=([a-z_]+)'
+if [[ "$backfill_line" =~ $backfill_re ]]; then
+  backfill_state="${BASH_REMATCH[1]}"
+fi
+for backfill_key in total processed succeeded failed skipped busy_organizations; do
+  backfill_re="[[:space:]]${backfill_key}=([0-9]+)[[:space:]]"
+  if [[ " $backfill_line " =~ $backfill_re ]]; then
+    backfill_counts+=" ${backfill_key}=${BASH_REMATCH[1]}"
+    if [[ "$backfill_key" == processed ]]; then backfill_processed="${BASH_REMATCH[1]}"; fi
+  fi
+done
+case "${backfill_rc}:${backfill_state}" in
+  0:complete) ok "Harness versions backfilled (${backfill_processed:-0} environments)" ;;
+  0:off) say "  Harness versioning is off (HARNESS_VERSIONING_ENABLED=false); no backfill" ;;
+  0:already_running) say "  A backfill is already running; check versioning status for progress." ;;
+  0:) warn "The harness versions backfill printed no result. Run it again with: $backfill_rerun" ;;
+  0:*) warn "The harness versions backfill ended with state=${backfill_state}${backfill_counts}. Run it again with: $backfill_rerun" ;;
+  *)
+    backfill_detail=""
+    if [[ -n "$backfill_state" ]]; then
+      backfill_detail=", state=${backfill_state}${backfill_counts}"
+    fi
+    warn "Harness versions backfill failed (exit ${backfill_rc}${backfill_detail}). The stack is up. It is a one-shot command in the ${APP_SVC} service; its service log: $DC logs ${APP_SVC}. Run it again with: $backfill_rerun" ;;
+esac
+
 # ---------------- create captured user ----------------
 if [[ -n "$USER_EMAIL" ]]; then
   step "Creating your account"
