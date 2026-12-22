@@ -101449,6 +101449,9 @@ export const simulateApiHarnessEnvironmentsPartialUpdateBodyStartCommandMax = 10
 
 export const simulateApiHarnessEnvironmentsPartialUpdateBodySessionIdMax = 255;
 
+export const simulateApiHarnessEnvironmentsPartialUpdateBodyAllowedEgressDomainsItemRegExp =
+  new RegExp("^(?:[A-Za-z0-9-]+\\.)*[A-Za-z0-9-]+$");
+
 export const SimulateApiHarnessEnvironmentsPartialUpdateBody = zod.object({
   name: zod
     .string()
@@ -101471,6 +101474,19 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateBody = zod.object({
     .optional()
     .describe(
       "Session ID field name used to keep conversation context across turns.",
+    ),
+  allowed_egress_domains: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .regex(
+          simulateApiHarnessEnvironmentsPartialUpdateBodyAllowedEgressDomainsItemRegExp,
+        ),
+    )
+    .optional()
+    .describe(
+      "Public hostnames allowed for outbound network access during agent runs.",
     ),
 });
 
