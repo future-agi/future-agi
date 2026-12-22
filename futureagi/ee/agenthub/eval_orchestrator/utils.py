@@ -746,7 +746,10 @@ def gather_available_resources(
                 workspace = get_current_workspace()
 
         if organization_id and getattr(user, "pk", None) is not None:
-            from ee.falcon_ai.mcp_tools import _enabled_tool_schemas
+            from ee.falcon_ai.mcp_tools import (
+                _caller_may_run_tool,
+                _enabled_tool_schemas,
+            )
             from ee.falcon_ai.models import MCPConnector
 
             mcp_workspace_id = resolve_mcp_workspace_id(organization_id, workspace)
@@ -766,6 +769,10 @@ def gather_available_resources(
                             continue
                         tool_name = tool_schema.get("name", "")
                         if not isinstance(tool_name, str) or not tool_name:
+                            continue
+                        if not _caller_may_run_tool(
+                            connector, tool_name, user, workspace
+                        ):
                             continue
                         mcp_tools.append(
                             {

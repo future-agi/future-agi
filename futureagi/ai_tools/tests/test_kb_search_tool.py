@@ -447,3 +447,67 @@ def test_context_without_workspace_gets_not_found_for_other_organization_kb(
     assert result.data is None
     assert SENTENCE not in result.content
     embedding_manager.retrieve_rag_based_examples.assert_not_called()
+
+
+def _default_workspace_kb(tool_context, embedding_manager):
+    assert tool_context.workspace.is_default
+    kb = KnowledgeBaseFile.objects.create(
+        name="Default Workspace Notes",
+        organization=tool_context.organization,
+        workspace=tool_context.workspace,
+        status=StatusType.COMPLETED.value,
+        created_by="Test User",
+    )
+    embedding_manager.retrieve_rag_based_examples.return_value = [
+        {"chunk_text": SENTENCE, "score": 0.99, "metadata": {}}
+    ]
+    return kb
+
+
+def test_member_without_workspace_seated_in_the_default_workspace_sees_its_kb(
+    tool_context, embedding_manager
+):
+    kb = _default_workspace_kb(tool_context, embedding_manager)
+    member = _member_context(tool_context, tool_context.workspace).user
+    context = ToolContext(
+        user=member, organization=tool_context.organization, workspace=None
+    )
+
+    result = _search(kb, context)
+
+    assert not result.is_error, result.content
+    assert SENTENCE in result.content
+    embedding_manager.retrieve_rag_based_examples.assert_called_once()
+
+
+def test_member_without_workspace_and_no_default_workspace_seat_gets_not_found(
+    tool_context, embedding_manager
+):
+    kb = _default_workspace_kb(tool_context, embedding_manager)
+    member = _member_context(tool_context, _workspace(tool_context, "Seat A")).user
+    context = ToolContext(
+        user=member, organization=tool_context.organization, workspace=None
+    )
+
+    result = _search(kb, context)
+
+    assert result.is_error
+    assert result.error_code == "NOT_FOUND"
+    assert SENTENCE not in result.content
+    embedding_manager.retrieve_rag_based_examples.assert_not_called()
+
+
+def test_context_without_user_or_workspace_gets_not_found(
+    tool_context, embedding_manager
+):
+    kb = _default_workspace_kb(tool_context, embedding_manager)
+    context = ToolContext(
+        user=None, organization=tool_context.organization, workspace=None
+    )
+
+    result = _search(kb, context)
+
+    assert result.is_error
+    assert result.error_code == "NOT_FOUND"
+    assert SENTENCE not in result.content
+    embedding_manager.retrieve_rag_based_examples.assert_not_called()

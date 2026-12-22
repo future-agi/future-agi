@@ -713,6 +713,7 @@ def run_billed_eval(
                 organization_id=str(organization.id),
                 workspace_id=str(workspace.id) if workspace else None,
                 version_number=version_number,
+                actor_user_id=str(user.id) if user is not None else None,
             )
         )
     except Exception as e:  # noqa: BLE001 - re-raised as StandaloneEvaluationError; class only
@@ -1315,6 +1316,7 @@ def _run_protect(
                     protect_runtime=True,
                     organization_id=str(organization.id),
                     workspace_id=str(workspace.id) if workspace else None,
+                    actor_user_id=str(user.id),
                 )
             )
         except Exception as e:  # noqa: BLE001 - re-raised as StandaloneEvaluationError; class only

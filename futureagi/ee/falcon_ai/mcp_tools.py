@@ -166,6 +166,25 @@ def _caller_connector_permissions(
     return True, can_write
 
 
+def _caller_may_run_tool(
+    connector: Any, tool_name: str, caller: Any, workspace: Any = None
+) -> bool:
+    """Whether ``caller``'s role allows ``tool_name`` on ``connector`` now.
+
+    A caller who cannot write to the workspace runs only read-only tools.
+    """
+    schemas = [
+        schema
+        for schema in connector.discovered_tools or []
+        if isinstance(schema, dict) and schema.get("name") == tool_name
+    ]
+    can_access, can_write = _caller_connector_permissions(connector, caller, workspace)
+    return can_access and (
+        can_write
+        or (bool(schemas) and all(_is_read_only_tool(schema) for schema in schemas))
+    )
+
+
 def _caller_has_connector_access(
     connector: Any, caller: Any, workspace: Any = None
 ) -> bool:
