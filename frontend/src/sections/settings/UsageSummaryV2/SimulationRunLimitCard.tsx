@@ -184,8 +184,8 @@ export default function SimulationRunLimitCard() {
                   fontVariantNumeric: "tabular-nums",
                 }}
               >
-                {parsed.value != null
-                  ? `≈ ${formatRunCreditsUsd(parsed.value)} (1 credit = $${SIMULATION_CREDIT_USD})`
+                {parsedValue != null
+                  ? `≈ ${formatRunCreditsUsd(parsedValue)} (1 credit = $${SIMULATION_CREDIT_USD})`
                   : `1 credit = $${SIMULATION_CREDIT_USD}`}
               </Typography>
               <Button

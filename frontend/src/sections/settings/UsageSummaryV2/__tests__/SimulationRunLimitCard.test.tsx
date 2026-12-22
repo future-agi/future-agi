@@ -206,10 +206,13 @@ describe("SimulationRunLimitCard", () => {
   });
 
   it("shows distinct validation messages and the dollar equivalent beside the credits field", async () => {
-    mockUseRunPolicy.mockReturnValue({
-      data: { billing_active: true, can_edit: true, max_run_credits: null },
-      isLoading: false,
-      isError: false,
+    mockGet.mockResolvedValueOnce({
+      data: {
+        max_run_credits: null,
+        updated_at: null,
+        can_edit: true,
+        billing_active: true,
+      },
     });
     const user = userEvent.setup();
     renderCard();
