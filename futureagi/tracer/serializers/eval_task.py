@@ -501,6 +501,18 @@ class EvalTaskSerializer(serializers.ModelSerializer):
     name = serializers.CharField(min_length=1, max_length=255)
     sampling_rate = serializers.FloatField(min_value=1.0, max_value=100.0)
     sampling_policy = SamplingPolicySerializer(required=False, allow_null=True)
+    weekly_spend_limit_usd = serializers.DecimalField(
+        max_digits=18,
+        decimal_places=6,
+        min_value=0,
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Soft weekly spend limit in USD: new evaluation runs stop once recorded "
+            "spend reaches this limit. Runs already in progress finish and can take "
+            "spend past it. Null means no limit. Resets Monday 00:00 UTC."
+        ),
+    )
     spans_limit = serializers.IntegerField(
         min_value=1, max_value=1000000, required=False, allow_null=True
     )
@@ -565,6 +577,7 @@ class EvalTaskSerializer(serializers.ModelSerializer):
             "filters",
             "sampling_rate",
             "sampling_policy",
+            "weekly_spend_limit_usd",
             "last_run",
             "spans_limit",
             "run_type",
@@ -724,6 +737,18 @@ class EvalTaskLoggerSerializer(serializers.ModelSerializer):
 
 class EditEvalTaskSerializer(serializers.Serializer):
     sampling_policy = SamplingPolicySerializer(required=False, allow_null=True)
+    weekly_spend_limit_usd = serializers.DecimalField(
+        max_digits=18,
+        decimal_places=6,
+        min_value=0,
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Soft weekly spend limit in USD: new evaluation runs stop once recorded "
+            "spend reaches this limit. Runs already in progress finish and can take "
+            "spend past it. Null means no limit. Resets Monday 00:00 UTC."
+        ),
+    )
     name = serializers.CharField(
         required=False, allow_blank=False, min_length=1, max_length=255
     )

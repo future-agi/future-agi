@@ -21972,6 +21972,62 @@
                         "type": "string"
                     },
                     {
+                        "name": "error_category",
+                        "in": "query",
+                        "description": "Comma-separated error categories (denied, budget, rate_limit, provider).",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "credential_type",
+                        "in": "query",
+                        "description": "Comma-separated credential types (managed, byok).",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "agent_id",
+                        "in": "query",
+                        "description": "Comma-separated agent ids.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "run_id",
+                        "in": "query",
+                        "description": "Comma-separated agent run ids.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "step",
+                        "in": "query",
+                        "description": "Comma-separated agent steps.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "policy_variant",
+                        "in": "query",
+                        "description": "Comma-separated routing policy variants (stable, candidate).",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "env",
+                        "in": "query",
+                        "description": "Comma-separated agent environments.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
                         "name": "request_id",
                         "in": "query",
                         "required": false,
@@ -22519,6 +22575,62 @@
                         "type": "string"
                     },
                     {
+                        "name": "error_category",
+                        "in": "query",
+                        "description": "Comma-separated error categories to count, as in the Errors view.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "credential_type",
+                        "in": "query",
+                        "description": "Comma-separated credential types (managed, byok).",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "agent_id",
+                        "in": "query",
+                        "description": "Comma-separated agent ids.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "run_id",
+                        "in": "query",
+                        "description": "Comma-separated agent run ids.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "step",
+                        "in": "query",
+                        "description": "Comma-separated agent steps.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "policy_variant",
+                        "in": "query",
+                        "description": "Comma-separated routing policy variants (stable, candidate).",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "env",
+                        "in": "query",
+                        "description": "Comma-separated agent environments.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
                         "name": "request_id",
                         "in": "query",
                         "required": false,
@@ -22647,14 +22759,6 @@
                     {
                         "name": "ordering",
                         "in": "query",
-                        "required": false,
-                        "type": "string",
-                        "minLength": 1
-                    },
-                    {
-                        "name": "error_category",
-                        "in": "query",
-                        "description": "Comma-separated error categories to count, as in the Errors view.",
                         "required": false,
                         "type": "string",
                         "minLength": 1
@@ -181786,6 +181890,27 @@
                     "readOnly": true,
                     "minLength": 1
                 },
+                "error_code": {
+                    "title": "Error code",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error_source": {
+                    "title": "Error source",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error_category": {
+                    "title": "Error category",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "cache_hit": {
                     "title": "Cache hit",
                     "type": "boolean",
@@ -181860,6 +181985,121 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                },
+                "generation_id": {
+                    "title": "Generation id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "attempt_count": {
+                    "title": "Attempt count",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "billing_mode": {
+                    "title": "Billing mode",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "credential_type": {
+                    "title": "Credential type",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "cost_source": {
+                    "title": "Cost source",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "usage_estimated": {
+                    "title": "Usage estimated",
+                    "type": "boolean",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "agent_framework": {
+                    "title": "Agent framework",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_id": {
+                    "title": "Agent id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_run_id": {
+                    "title": "Agent run id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_parent_run_id": {
+                    "title": "Agent parent run id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_root_run_id": {
+                    "title": "Agent root run id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_workflow": {
+                    "title": "Agent workflow",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_step": {
+                    "title": "Agent step",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_env": {
+                    "title": "Agent env",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "policy_version": {
+                    "title": "Policy version",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "policy_variant": {
+                    "title": "Policy variant",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "auto_routed": {
+                    "title": "Auto routed",
+                    "type": "boolean",
+                    "readOnly": true,
+                    "x-nullable": true
                 }
             }
         },
@@ -194905,6 +195145,184 @@
                 }
             }
         },
+        "AgentccRequestBilling": {
+            "required": [
+                "mode",
+                "credential_type",
+                "billed",
+                "cost_source",
+                "usage_estimated"
+            ],
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "credential_type": {
+                    "title": "Credential type",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "billed": {
+                    "title": "Billed",
+                    "type": "string",
+                    "format": "decimal"
+                },
+                "cost_source": {
+                    "title": "Cost source",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "usage_estimated": {
+                    "title": "Usage estimated",
+                    "type": "boolean",
+                    "x-nullable": true
+                }
+            }
+        },
+        "AgentccRequestAgent": {
+            "required": [
+                "framework",
+                "agent_id",
+                "agent_version",
+                "run_id",
+                "parent_run_id",
+                "root_run_id",
+                "task_id",
+                "workflow",
+                "step",
+                "step_source",
+                "turn",
+                "env",
+                "budget_scope",
+                "identity_source"
+            ],
+            "type": "object",
+            "properties": {
+                "framework": {
+                    "title": "Framework",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_id": {
+                    "title": "Agent id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_version": {
+                    "title": "Agent version",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "parent_run_id": {
+                    "title": "Parent run id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "root_run_id": {
+                    "title": "Root run id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "task_id": {
+                    "title": "Task id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "workflow": {
+                    "title": "Workflow",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "step": {
+                    "title": "Step",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "step_source": {
+                    "title": "Step source",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "turn": {
+                    "title": "Turn",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "env": {
+                    "title": "Env",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "budget_scope": {
+                    "title": "Budget scope",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "identity_source": {
+                    "title": "Identity source",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "AgentccRequestRouting": {
+            "required": [
+                "policy_version",
+                "policy_variant",
+                "catalog_snapshot_id",
+                "auto_routed"
+            ],
+            "type": "object",
+            "properties": {
+                "policy_version": {
+                    "title": "Policy version",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "policy_variant": {
+                    "title": "Policy variant",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "catalog_snapshot_id": {
+                    "title": "Catalog snapshot id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "auto_routed": {
+                    "title": "Auto routed",
+                    "type": "boolean",
+                    "x-nullable": true
+                }
+            }
+        },
         "AgentccRequestLogDetail": {
             "type": "object",
             "properties": {
@@ -194991,6 +195409,27 @@
                     "type": "string",
                     "readOnly": true,
                     "minLength": 1
+                },
+                "error_code": {
+                    "title": "Error code",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error_source": {
+                    "title": "Error source",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error_category": {
+                    "title": "Error category",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "cache_hit": {
                     "title": "Cache hit",
@@ -195096,6 +195535,189 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                },
+                "generation_id": {
+                    "title": "Generation id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "attempt_count": {
+                    "title": "Attempt count",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "billing_mode": {
+                    "title": "Billing mode",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "credential_type": {
+                    "title": "Credential type",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "cost_source": {
+                    "title": "Cost source",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "usage_estimated": {
+                    "title": "Usage estimated",
+                    "type": "boolean",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "agent_framework": {
+                    "title": "Agent framework",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_id": {
+                    "title": "Agent id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_run_id": {
+                    "title": "Agent run id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_parent_run_id": {
+                    "title": "Agent parent run id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_root_run_id": {
+                    "title": "Agent root run id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_workflow": {
+                    "title": "Agent workflow",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_step": {
+                    "title": "Agent step",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_env": {
+                    "title": "Agent env",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "policy_version": {
+                    "title": "Policy version",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "policy_variant": {
+                    "title": "Policy variant",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "auto_routed": {
+                    "title": "Auto routed",
+                    "type": "boolean",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "cached_tokens": {
+                    "title": "Cached tokens",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "cache_write_tokens": {
+                    "title": "Cache write tokens",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "reasoning_tokens": {
+                    "title": "Reasoning tokens",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "served_upstream_provider": {
+                    "title": "Served upstream provider",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "content_mode": {
+                    "title": "Content mode",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "app_title": {
+                    "title": "App title",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "app_referer": {
+                    "title": "App referer",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "end_user": {
+                    "title": "End user",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "tags": {
+                    "title": "Tags",
+                    "type": "object",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "billing": {
+                    "$ref": "#/definitions/AgentccRequestBilling"
+                },
+                "agent": {
+                    "$ref": "#/definitions/AgentccRequestAgent"
+                },
+                "routing": {
+                    "$ref": "#/definitions/AgentccRequestRouting"
                 }
             }
         },
@@ -308943,6 +309565,15 @@
                     "type": "string",
                     "maxLength": 255,
                     "minLength": 1
+                },
+                "allowed_egress_domains": {
+                    "description": "Public hostnames allowed for outbound network access during agent runs.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "pattern": "^(?:[A-Za-z0-9-]+\\.)*[A-Za-z0-9-]+$",
+                        "minLength": 1
+                    }
                 }
             }
         },
@@ -360774,6 +361405,13 @@
                 "sampling_policy": {
                     "$ref": "#/definitions/SamplingPolicy"
                 },
+                "weekly_spend_limit_usd": {
+                    "title": "Weekly spend limit usd",
+                    "description": "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+                    "type": "string",
+                    "format": "decimal",
+                    "x-nullable": true
+                },
                 "last_run": {
                     "title": "Last run",
                     "type": "string",
@@ -363330,6 +363968,13 @@
             "properties": {
                 "sampling_policy": {
                     "$ref": "#/definitions/SamplingPolicy"
+                },
+                "weekly_spend_limit_usd": {
+                    "title": "Weekly spend limit usd",
+                    "description": "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+                    "type": "string",
+                    "format": "decimal",
+                    "x-nullable": true
                 },
                 "name": {
                     "title": "Name",

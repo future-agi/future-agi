@@ -73,6 +73,8 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
     state; infrastructure read failures propagate to the activity's bounded
     retry policy. An entry whose evaluator call billing refuses is recorded
     ``"skipped"`` with the refusal as its reason, and nothing is evaluated.
+    So is an entry of a task whose weekly spend limit is reached, or whose
+    recorded spend this week includes an unknown cost.
 
     ``feedback_id`` is set when a user's feedback asked for the recompute
     (Recalculate on a task result): the eval is then billed and logged as a
@@ -129,6 +131,24 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
     task = EvalTask.objects.select_related("project").get(id=fresh.eval_task_id)
     task_project = task.project
     config_hash = resolved_config_hash(config)
+
+    # The task's own weekly spend limit, read from the costs recorded for its
+    # earlier entries (primary), before anything is billed. Task-level, so a
+    # composite is gated too. A database error propagates to the activity's
+    # retry rather than letting the entry run unchecked.
+    from tracer.services.eval_tasks.gates import spend_gate
+
+    over_limit = spend_gate(task)
+    if over_limit:
+        landed = mark_terminal(
+            fresh,
+            EvalEntryStatus.SKIPPED,
+            config_hash=config_hash,
+            error=False,
+            skipped_reason=over_limit,
+            epoch=run_epoch,
+        )
+        return EvalEntryStatus.SKIPPED if landed else RECLAIMED
 
     # Billing's pre-check, before anything is billed. It reads Redis and the
     # database, so like the reads above a billing outage propagates to the
@@ -345,6 +365,7 @@ def _run_for_target(
         eval_read_source("clickhouse"),
         writing_onto_entry(
             entry.id,
+            task_id=entry.eval_task_id,
             output_metadata=entry.output_metadata,
         ),
     ):
