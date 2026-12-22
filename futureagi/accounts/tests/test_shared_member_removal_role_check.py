@@ -1,6 +1,7 @@
 """Shared role check tests across single removal, bulk removal, and deactivation."""
 
 import uuid
+from unittest.mock import patch
 
 import pytest
 from rest_framework import status
@@ -216,11 +217,24 @@ def test_owner_cannot_remove_member_with_pending_admin_invite_from_only_workspac
     )
     owner_client = _client_for(owner, org, ws)
 
-    resp = owner_client.post(
-        "/accounts/user/delete/", {"user_id": str(member.id)}, format="json"
+    with patch(
+        "accounts.views.workspace_management.get_current_workspace",
+        return_value=ws,
+    ):
+        delete_resp = owner_client.post(
+            "/accounts/user/delete/", {"user_id": str(member.id)}, format="json"
+        )
+
+    assert delete_resp.status_code == status.HTTP_400_BAD_REQUEST, delete_resp.content
+    assert WorkspaceMembership.no_workspace_objects.filter(
+        user=member, workspace=ws, is_active=True, deleted=False
+    ).exists()
+
+    team_resp = owner_client.delete(
+        f"/accounts/team/users/{member.id}/?workspace_id={ws.id}"
     )
 
-    assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
+    assert team_resp.status_code == status.HTTP_400_BAD_REQUEST, team_resp.content
     assert WorkspaceMembership.no_workspace_objects.filter(
         user=member, workspace=ws, is_active=True, deleted=False
     ).exists()
