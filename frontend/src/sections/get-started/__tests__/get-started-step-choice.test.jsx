@@ -82,7 +82,7 @@ const response = (result) => ({
   request: new FakeRequest(),
 });
 
-const renderView = (seed) => {
+const renderView = (seed, route = "/dashboard/get-started") => {
   client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -91,7 +91,7 @@ const renderView = (seed) => {
     <QueryClientProvider client={client}>
       <GetStartedView />
     </QueryClientProvider>,
-    { route: "/dashboard/get-started" },
+    { route },
   );
 };
 
@@ -161,5 +161,18 @@ describe("Get started step choice", () => {
     await waitFor(() => expect(checkUpdates()).toBe(2));
     await waitFor(() => expect(openStep()).toBe("createFirstEvaluation"));
     expect(tabInUrl()).toBe("createFirstEvaluation");
+  });
+
+  it("keeps an explicit ?tab= step open even when earlier steps are incomplete", async () => {
+    renderView(
+      undefined,
+      "/dashboard/get-started?tab=SetupObsabilityInApplication",
+    );
+
+    await waitFor(() => expect(checkUpdates()).toBe(1));
+    await act(async () => {});
+
+    expect(openStep()).toBe("SetupObsabilityInApplication");
+    expect(tabInUrl()).toBe("SetupObsabilityInApplication");
   });
 });

@@ -1887,8 +1887,8 @@ class TestWhatACodingAgentReads:
             ("depends_on_timeout", START_TIMEOUT_LINE),
             (
                 "sandbox_launch_failed",
-                "Stopped — an issue occurred while running this. Run it again; "
-                "it doesn't count against the agent.",
+                "Stopped while running the agent — a temporary platform issue "
+                "occurred. Run it again; it doesn't count against the agent.",
             ),
         ],
     )

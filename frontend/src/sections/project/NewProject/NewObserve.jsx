@@ -30,6 +30,7 @@ const NewObserve = () => {
     isSuccess,
     isLoading,
     error,
+    refetch,
   } = useQuery({
     queryKey: ["keys"],
     queryFn: () =>
@@ -151,6 +152,7 @@ const NewObserve = () => {
           <CreateApiKey
             open={openCreateKey}
             onClose={() => setOpenCreateKey(false)}
+            refreshGrid={refetch}
             source="observe_step"
           />
         )}

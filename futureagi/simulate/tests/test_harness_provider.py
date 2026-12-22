@@ -406,9 +406,12 @@ def test_selected_run_creates_independent_scenario_trials_and_preserves_history(
     assert listing.status_code == 200, listing.content
     assert listing.json()["results"][0]["id"] == str(environment.id)
     assert listing.json()["count"] == 1
-    with patch(
-        "simulate.temporal.client.start_hosted_harness_gateway_workflow"
-    ) as start:
+    with (
+        override_settings(SIMULATE_LIVE_VIEW_ENABLED=True),
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start,
+    ):
         start.side_effect = RuntimeError("scheduler unavailable")
         failed_dispatch = client.post(
             f"/simulate/api/harness-environments/{environment.id}/run/",
@@ -418,12 +421,8 @@ def test_selected_run_creates_independent_scenario_trials_and_preserves_history(
             HTTP_X_WORKSPACE_ID=str(workspace.id),
         )
         assert failed_dispatch.status_code == 503
-        child = environment.simulation_runs.get(scenario_count=2)
-        assert child.state == HostedHarnessJob.State.FAILED
-        assert (
-            child.test_execution.status
-            == SimulationTestExecution.ExecutionStatus.FAILED
-        )
+        assert failed_dispatch.json()["code"] == "run_not_created"
+        assert not environment.simulation_runs.filter(scenario_count=2).exists()
 
         start.side_effect = None
         response = client.post(
@@ -438,8 +437,9 @@ def test_selected_run_creates_independent_scenario_trials_and_preserves_history(
         assert response.json()["trials"] == 2
         assert response.json()["total_calls"] == 2
         assert start.call_count == 2
-        assert start.call_args_list[0].args[0] == str(child.id)
-        assert start.call_args_list[1].args == start.call_args_list[0].args
+        child = environment.simulation_runs.get(scenario_count=2)
+        assert start.call_args_list[1].args[0] == str(child.id)
+        assert start.call_args_list[1].args[0] != start.call_args_list[0].args[0]
         child.refresh_from_db()
         child.test_execution.refresh_from_db()
         assert child.state == HostedHarnessJob.State.QUEUED
@@ -1972,6 +1972,55 @@ def test_harness_create_cors_preflight_allows_idempotency_key():
 @override_settings(HARNESS_PROVIDER="sandbox")
 def test_sandbox_provider_selected_by_setting():
     assert isinstance(get_harness_provider(), SandboxHarnessProvider)
+
+
+_SANDBOX_URL = "http://alk-sandbox.test:8788"
+
+
+def _token_checking_sandbox(token, seen):
+    """ALK's sandbox server: /health is open, every other route needs the token."""
+
+    def answer(method, url, **kwargs):
+        path = url.removeprefix(_SANDBOX_URL)
+        seen.append((method, path))
+        if path == "/health":
+            return SimpleNamespace(status_code=200, json=lambda: {"status": "ok"})
+        if kwargs["headers"].get("Authorization") == f"Bearer {token}":
+            return SimpleNamespace(status_code=200, json=lambda: [])
+        return SimpleNamespace(
+            status_code=401, json=lambda: {"detail": "invalid token"}
+        )
+
+    return answer
+
+
+@pytest.mark.parametrize(
+    ("platform_token", "configured"),
+    [(None, False), ("not-the-token", False), ("sandbox-token", True)],
+)
+def test_sandbox_health_is_configured_only_when_the_token_is_accepted(
+    monkeypatch, platform_token, configured
+):
+    monkeypatch.setenv("ALK_HARNESS_SANDBOX_URL", _SANDBOX_URL)
+    if platform_token is None:
+        monkeypatch.delenv("ALK_HARNESS_SANDBOX_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("ALK_HARNESS_SANDBOX_TOKEN", platform_token)
+    seen: list[tuple[str, str]] = []
+
+    with patch(
+        "simulate.services.harness_sandbox.requests.request",
+        side_effect=_token_checking_sandbox("sandbox-token", seen),
+    ):
+        health = SandboxHarnessProvider().health()
+
+    assert health == {
+        "configured": configured,
+        "provider": "sandbox",
+        "url": _SANDBOX_URL,
+    }
+    # /health answers without the token, so only the authenticated read can tell.
+    assert seen == [("GET", "/health"), ("GET", "/v1/jobs")]
 
 
 def test_sandbox_flatten_maps_github_source():
@@ -5219,7 +5268,21 @@ def test_all_hosted_intake_serializers_accept_fi_vars_and_reject_reserved_case_i
         assert "environment_values" in rerun_bad.errors
 
 
-@pytest.mark.parametrize("name", ["GOOGLE_API_KEY", "GROQ_API_KEY"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "GOOGLE_API_KEY",
+        "GROQ_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "MOONSHOT_API_KEY",
+        "OPENROUTER_API_KEY",
+        "TOGETHER_API_KEY",
+        "FIREWORKS_API_KEY",
+        "XAI_API_KEY",
+        "CEREBRAS_API_KEY",
+        "PERPLEXITY_API_KEY",
+    ],
+)
 def test_an_unprobed_model_key_groups_with_model_keys_and_waives_no_vertex_file(name):
     from simulate.services.harness_credential_probes import (
         LLM_API_KEYS,
@@ -6300,3 +6363,50 @@ def test_sandbox_preflight_resolves_github_ref_to_commit_sha_before_forwarding(u
     assert forwarded["github_repository"] == "acme/agent"
     assert forwarded["github_ref"] == "main"
     assert forwarded["github_commit_sha"] == resolved_sha
+
+
+def test_multi_provider_nullable_keys_satisfied_by_single_openai_key():
+    """Mindgenius-style repos with ANTHROPIC/DEEPSEEK/MOONSHOT/OPENAI nullable keys
+    join the model_provider OR-group and are satisfied when OPENAI_API_KEY is given."""
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    payload = {
+        "source": {"kind": "github", "repository": "acme/mindgenius"},
+        "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+    }
+    nullable = [
+        "ANTHROPIC_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "MOONSHOT_API_KEY",
+        "OPENAI_API_KEY",
+    ]
+    unsatisfied = _connector_credential_readiness(
+        payload,
+        nullable_source_api_keys=nullable,
+    )
+    assert unsatisfied["report"]["credential_choices"] == [
+        {
+            **_MODEL_PROVIDER_CHOICE,
+            "satisfied": False,
+            "options": [[key] for key in nullable],
+        }
+    ]
+    assert unsatisfied["missing"] == nullable
+
+    payload_with_openai = {
+        "source": {"kind": "github", "repository": "acme/mindgenius"},
+        "agent": {
+            "connector": "auto",
+            "config": {},
+            "secret_refs": {"OPENAI_API_KEY": "ref-openai"},
+        },
+    }
+    readiness = _connector_credential_readiness(
+        payload_with_openai,
+        nullable_source_api_keys=nullable,
+    )
+    assert readiness["missing"] == []
+    choices = readiness["report"]["credential_choices"]
+    assert len(choices) == 1
+    assert choices[0]["satisfied"] is True
+    assert choices[0]["options"] == [[key] for key in nullable]

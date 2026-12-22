@@ -102,6 +102,7 @@ import {
   useLegacyCursorAttributeInventory,
 } from "src/sections/projects/LLMTracing/useCursorAttributeInventory";
 import useCanEditDashboard from "./hooks/useCanEditDashboard";
+import WIDGET_TEMPLATES from "./widgetTemplates";
 import useClampedChartTooltips from "./hooks/useClampedChartTooltips";
 import { seriesColors } from "src/theme/data-colors";
 import {
@@ -2768,6 +2769,32 @@ function WidgetEditorBody() {
   const [mfValueTarget, setMfValueTarget] = useState(null); // { metricIdx, filterIdx }
   const mfValueRefs = useRef({});
   const [initialized, setInitialized] = useState(false);
+  const [templateMenuAnchor, setTemplateMenuAnchor] = useState(null);
+
+  const applyWidgetTemplate = useCallback((template) => {
+    const qc = template.queryConfig || {};
+    const cc = template.chartConfig || {};
+    setChartName(template.name || "");
+    setChartDescription(template.description || "");
+    setTimePreset(qc.timeRange?.preset || "7D");
+    setCustomDateRange(null);
+    setGranularity(qc.granularity || "day");
+    setChartType(cc.chartType || "line");
+    setMetrics(
+      (qc.metrics || []).map((m) => ({
+        ...restoreWidgetQueryItem(m, m.source || "traces", "number"),
+        filters: [],
+      })),
+    );
+    setFilters([]);
+    setBreakdowns(
+      (qc.breakdowns || []).map((b) =>
+        restoreWidgetQueryItem(b, b.source || "traces", "string"),
+      ),
+    );
+    setTemplateMenuAnchor(null);
+    setInitialized(true);
+  }, []);
   // "chart" = chart only, "split-chart" = chart bigger, "split-table" = table bigger, "table" = table only
   const [viewMode, setViewMode] = useState("split-chart");
   const [chartHeight, setChartHeight] = useState(300);
@@ -5187,6 +5214,51 @@ function WidgetEditorBody() {
           width={13}
           sx={{ color: "text.disabled", flexShrink: 0 }}
         />
+
+        {/* Starter template picker for new widgets */}
+        {!isEditing && !isReadOnly && (
+          <>
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<Iconify icon="solar:widget-add-linear" width={15} />}
+              onClick={(e) => setTemplateMenuAnchor(e.currentTarget)}
+              sx={{ flexShrink: 0 }}
+            >
+              Start from template
+            </Button>
+            <Menu
+              anchorEl={templateMenuAnchor}
+              open={Boolean(templateMenuAnchor)}
+              onClose={() => setTemplateMenuAnchor(null)}
+              slotProps={{ paper: { sx: { width: 280, maxHeight: 360 } } }}
+            >
+              {WIDGET_TEMPLATES.map((tpl) => (
+                <MenuItem
+                  key={tpl.id}
+                  onClick={() => applyWidgetTemplate(tpl)}
+                  sx={{ py: 1, alignItems: "flex-start" }}
+                >
+                  <ListItemIcon sx={{ minWidth: 32, mt: 0.25 }}>
+                    <Iconify icon={tpl.icon} width={18} />
+                  </ListItemIcon>
+                  <ListItemText
+                    primary={tpl.name}
+                    secondary={tpl.description}
+                    primaryTypographyProps={{
+                      variant: "body2",
+                      fontWeight: "fontWeightMedium",
+                    }}
+                    secondaryTypographyProps={{
+                      variant: "caption",
+                      color: "text.secondary",
+                    }}
+                  />
+                </MenuItem>
+              ))}
+            </Menu>
+          </>
+        )}
 
         {/* Inline editable name */}
         {editingName ? (

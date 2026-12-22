@@ -56,14 +56,14 @@ vi.mock("@mui/x-date-pickers/DatePicker", () => {
   return { DatePicker };
 });
 
-const renderDialog = () => {
+const renderDialog = (props = {}) => {
   const queryClient = new QueryClient({
     mutationCache: new MutationCache({ onError: handleError }),
     defaultOptions: { mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <CreateApiKey open onClose={vi.fn()} refreshGrid={vi.fn()} />
+      <CreateApiKey open onClose={vi.fn()} refreshGrid={vi.fn()} {...props} />
     </QueryClientProvider>,
   );
 };
@@ -205,8 +205,31 @@ describe("CreateApiKey", () => {
     expect(blockedAncestor).not.toBeNull();
   });
 
-  it("shows next tracing step with replay-blocked env snippet and never sends key values to trackEvent", async () => {
-    renderDialog();
+  it("keeps Done as the sole primary action by default so shared callers do not navigate away", async () => {
+    const onClose = vi.fn();
+    renderDialog({ onClose });
+
+    fireEvent.change(screen.getByLabelText(/Key name/), {
+      target: { value: "ci key" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+
+    const doneBtn = await screen.findByRole("button", { name: "Done" });
+    expect(doneBtn).toBeEnabled();
+    expect(
+      screen.queryByRole("button", { name: "Set up tracing" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Next: send your first trace"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(doneBtn);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+
+  it("shows next tracing step with replay-blocked env snippet when showTracingHandoff is enabled", async () => {
+    renderDialog({ showTracingHandoff: true, source: "keys_page" });
 
     fireEvent.change(screen.getByLabelText(/Key name/), {
       target: { value: "ci key" },

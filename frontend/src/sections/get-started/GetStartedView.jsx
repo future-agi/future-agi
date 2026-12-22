@@ -7,6 +7,7 @@ import { getStartedPage } from "./constant";
 import axios, { endpoints } from "src/utils/axios";
 import { useQuery } from "@tanstack/react-query";
 import { menuesConstant } from "./constant";
+import { useLocation } from "react-router-dom";
 import { useSearchParams } from "src/routes/hooks";
 import { ShowComponent } from "src/components/show";
 import { Loader } from "src/components/loading-screen";
@@ -59,6 +60,10 @@ const selectSetupStatus = (response) => response?.data?.result;
 
 const GetStartedView = () => {
   const { menusList, keySelector } = menuesConstant;
+  const location = useLocation();
+  const explicitTabOnMountRef = useRef(
+    Boolean(new URLSearchParams(location.search).get("tab")),
+  );
   const [currentLabel, setQueryParamState] = useSearchParams({
     tab: "addKeys",
   });
@@ -211,6 +216,10 @@ const GetStartedView = () => {
       return;
     }
     openedStepScopeRef.current = scopeKey;
+    if (explicitTabOnMountRef.current) {
+      explicitTabOnMountRef.current = false;
+      return;
+    }
     const firstIncomplete = menusList.find(
       (item) => !data?.[keySelector[item.label]],
     );

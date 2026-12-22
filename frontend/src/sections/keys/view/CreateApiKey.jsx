@@ -39,7 +39,8 @@ const CreateApiKey = ({
   refreshGrid,
   onCreated,
   showAccess = true,
-  source = "keys_page",
+  showTracingHandoff = false,
+  source = "unknown",
 }) => {
   const navigate = useNavigate();
   const [keyName, setKeyName] = useState("");
@@ -120,6 +121,8 @@ const CreateApiKey = ({
     maskedSecretKey:
       keyResult.masked_secret_key || keyResult.maskedSecretKey || "",
   };
+
+  const envSnippet = `FI_API_KEY="${keys.apiKey || ""}"\nFI_SECRET_KEY="${keys.secretKey || ""}"`;
 
   return (
     <Dialog
@@ -288,67 +291,67 @@ const CreateApiKey = ({
                   />
                 </Box>
               </Box>
-              <Divider orientation="horizontal" />
-              <Box
-                sx={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 1,
-                }}
-              >
-                <Typography variant="subtitle2" color="text.primary">
-                  Next: send your first trace
-                </Typography>
-                <Typography variant="body2" color="text.secondary">
-                  Add these environment variables to your app, then follow the
-                  tracing setup guide.
-                </Typography>
-                <Box
-                  sx={{
-                    p: 1.5,
-                    borderRadius: 1,
-                    bgcolor: "background.neutral",
-                    border: "1px solid",
-                    borderColor: "divider",
-                    display: "flex",
-                    alignItems: "flex-start",
-                    justifyContent: "space-between",
-                    gap: 1,
-                  }}
-                >
+              {showTracingHandoff && (
+                <>
+                  <Divider orientation="horizontal" />
                   <Box
-                    component="pre"
-                    data-testid="api-key-env-snippet"
                     sx={{
-                      m: 0,
-                      fontFamily: "monospace",
-                      fontSize: "0.75rem",
-                      overflowX: "auto",
-                      whiteSpace: "pre-wrap",
-                      wordBreak: "break-all",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 1,
                     }}
                   >
-                    {`FI_API_KEY="${keys.apiKey || ""}"
-FI_SECRET_KEY="${keys.secretKey || ""}"`}
+                    <Typography variant="subtitle2" color="text.primary">
+                      Next: send your first trace
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary">
+                      Add these environment variables to your app, then follow
+                      the tracing setup guide.
+                    </Typography>
+                    <Box
+                      sx={{
+                        p: 1.5,
+                        borderRadius: 1,
+                        bgcolor: "background.neutral",
+                        border: "1px solid",
+                        borderColor: "divider",
+                        display: "flex",
+                        alignItems: "flex-start",
+                        justifyContent: "space-between",
+                        gap: 1,
+                      }}
+                    >
+                      <Box
+                        component="pre"
+                        data-testid="api-key-env-snippet"
+                        sx={{
+                          m: 0,
+                          fontFamily: "monospace",
+                          fontSize: "0.75rem",
+                          overflowX: "auto",
+                          whiteSpace: "pre-wrap",
+                          wordBreak: "break-all",
+                        }}
+                      >
+                        {envSnippet}
+                      </Box>
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        sx={{ flexShrink: 0 }}
+                        onClick={() => {
+                          copyToClipboard(envSnippet);
+                          enqueueSnackbar("Snippet copied to clipboard", {
+                            variant: "success",
+                          });
+                        }}
+                      >
+                        Copy
+                      </Button>
+                    </Box>
                   </Box>
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    sx={{ flexShrink: 0 }}
-                    onClick={() => {
-                      copyToClipboard(
-                        `FI_API_KEY="${keys.apiKey || ""}"
-FI_SECRET_KEY="${keys.secretKey || ""}"`,
-                      );
-                      enqueueSnackbar("Snippet copied to clipboard", {
-                        variant: "success",
-                      });
-                    }}
-                  >
-                    Copy
-                  </Button>
-                </Box>
-              </Box>
+                </>
+              )}
             </Box>
           </ShowComponent>
         </DialogContent>
@@ -372,33 +375,46 @@ FI_SECRET_KEY="${keys.secretKey || ""}"`,
         </ShowComponent>
         <ShowComponent condition={isSecretKey}>
           <DialogActions sx={{ padding: 0, marginTop: 4 }}>
-            <Button
-              variant="outlined"
-              fullWidth
-              onClick={handleClose}
-              size="small"
-              disabled={!keyName}
-            >
-              Done
-            </Button>
-            <Button
-              type="button"
-              size="small"
-              fullWidth
-              variant="contained"
-              color="primary"
-              onClick={() => {
-                trackEvent(Events.onboardingNextStepClicked, {
-                  action: "setup_tracing",
-                });
-                handleClose();
-                navigate(
-                  "/dashboard/get-started?tab=SetupObsabilityInApplication",
-                );
-              }}
-            >
-              Set up tracing
-            </Button>
+            {showTracingHandoff ? (
+              <>
+                <Button
+                  variant="outlined"
+                  fullWidth
+                  onClick={handleClose}
+                  size="small"
+                >
+                  Done
+                </Button>
+                <Button
+                  type="button"
+                  size="small"
+                  fullWidth
+                  variant="contained"
+                  color="primary"
+                  onClick={() => {
+                    trackEvent(Events.onboardingNextStepClicked, {
+                      action: "setup_tracing",
+                    });
+                    handleClose();
+                    navigate(
+                      "/dashboard/get-started?tab=SetupObsabilityInApplication",
+                    );
+                  }}
+                >
+                  Set up tracing
+                </Button>
+              </>
+            ) : (
+              <Button
+                variant="contained"
+                color="primary"
+                fullWidth
+                onClick={handleClose}
+                size="small"
+              >
+                Done
+              </Button>
+            )}
           </DialogActions>
         </ShowComponent>
       </Box>
@@ -414,5 +430,6 @@ CreateApiKey.propTypes = {
   refreshGrid: PropTypes.func,
   onCreated: PropTypes.func,
   showAccess: PropTypes.bool,
+  showTracingHandoff: PropTypes.bool,
   source: PropTypes.string,
 };

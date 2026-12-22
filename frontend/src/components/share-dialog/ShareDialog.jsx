@@ -30,6 +30,7 @@ import useShareExpiry, {
   formatExpiryLabel,
 } from "./useShareExpiry";
 import useCopyLink from "./useCopyLink";
+import { ShareDialogFrame } from "./ShareDialogFrame";
 
 /* ── AccessOption ─────────────────────────────── */
 
@@ -130,7 +131,7 @@ const normalizedEmail = (email) => email.trim().toLowerCase();
 
 /* ── ShareDialog ──────────────────────────────── */
 
-const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
+const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
   const [emailInput, setEmailInput] = useState("");
   const [pendingInvite, setPendingInvite] = useState(null);
   const [removingId, setRemovingId] = useState(null);
@@ -929,11 +930,76 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
   );
 };
 
-ShareDialog.propTypes = {
+TracerShareDialog.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   resourceType: PropTypes.string.isRequired,
   resourceId: PropTypes.string.isRequired,
+};
+
+// A caller that manages its own link (linkState) gets the plain frame; resources
+// with a shared-link record get the full dialog.
+const ShareDialog = ({
+  open,
+  onClose,
+  resourceType,
+  resourceId,
+  linkState,
+  title,
+  subtitle,
+  children,
+}) => {
+  if (linkState) {
+    return (
+      <ShareDialogFrame
+        open={open}
+        onClose={onClose}
+        title={title}
+        subtitle={subtitle}
+        shareUrl={linkState.url}
+        loading={linkState.loading}
+        statusText={linkState.statusText}
+        copyReady={linkState.copyReady}
+        generation={linkState.generation}
+        notice={linkState.notice}
+        onNoticeAction={linkState.onNoticeAction}
+        noticeActionDisabled={linkState.noticeActionDisabled}
+      >
+        {children}
+      </ShareDialogFrame>
+    );
+  }
+  return (
+    <TracerShareDialog
+      open={open}
+      onClose={onClose}
+      resourceType={resourceType}
+      resourceId={resourceId}
+    />
+  );
+};
+
+ShareDialog.propTypes = {
+  open: PropTypes.bool.isRequired,
+  onClose: PropTypes.func.isRequired,
+  resourceType: PropTypes.string,
+  resourceId: PropTypes.string,
+  linkState: PropTypes.shape({
+    url: PropTypes.string,
+    loading: PropTypes.bool,
+    statusText: PropTypes.string,
+    copyReady: PropTypes.bool,
+    generation: PropTypes.object,
+    notice: PropTypes.shape({
+      message: PropTypes.string.isRequired,
+      action: PropTypes.string,
+    }),
+    onNoticeAction: PropTypes.func,
+    noticeActionDisabled: PropTypes.bool,
+  }),
+  title: PropTypes.string,
+  subtitle: PropTypes.node,
+  children: PropTypes.node,
 };
 
 export default ShareDialog;
