@@ -1,0 +1,14 @@
+Create evolved evaluation variations starting from the provided golden example.
+
+Target language: {language}
+Evolution strategy: {evolution}
+Requested variation count: {count}
+
+Golden input:
+{golden_input}
+
+Golden expected output:
+{golden_expected}
+
+Return a JSON array of objects, each with keys "input" (string varied prompt) and "expected" (string updated expected answer).
+Respond with valid JSON only.
