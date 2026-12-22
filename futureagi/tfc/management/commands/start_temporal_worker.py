@@ -541,14 +541,13 @@ class Command(BaseCommand):
                         client.get_workflow_handle(PHONE_NUMBER_DISPATCHER_WORKFLOW_ID)
                     )
 
-                    (
-                        call_dispatcher_result,
-                        phone_number_dispatcher_result,
-                    ) = await asyncio.gather(
+                    reload_results = await asyncio.gather(
                         call_dispatcher_workflow_handle.signal("reload"),
                         phone_number_dispatcher_workflow_handle.signal("reload"),
                         return_exceptions=True,
                     )
+                    call_dispatcher_result: object = reload_results[0]
+                    phone_number_dispatcher_result: object = reload_results[1]
 
                     if isinstance(call_dispatcher_result, Exception):
                         log.warning(
