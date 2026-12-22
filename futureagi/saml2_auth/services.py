@@ -625,7 +625,7 @@ def delete_expired_batch(model: Any, before: datetime, limit: int) -> int:
         if not ids:
             return 0
         count, _ = model.objects.filter(no_candidates, id__in=ids, **filters).delete()
-        return count
+        return int(count)
 
     ids = list(
         model.objects.select_for_update(skip_locked=True)
@@ -636,7 +636,7 @@ def delete_expired_batch(model: Any, before: datetime, limit: int) -> int:
     if not ids:
         return 0
     count, _ = model.objects.filter(id__in=ids, **filters).delete()
-    return count
+    return int(count)
 
 
 def _delete_limited(model: Any, lookup: str, before: datetime) -> None:
