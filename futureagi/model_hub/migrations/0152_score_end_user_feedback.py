@@ -45,8 +45,7 @@ _INDEX_SPECS = (
         "tmp_rev": "unique_score_span_label_null_annotator_v1_tmp",
         "col": "observation_span_id",
         "old_where": (
-            "(NOT deleted AND observation_span_id IS NOT NULL "
-            "AND annotator_id IS NULL)"
+            "(NOT deleted AND observation_span_id IS NOT NULL AND annotator_id IS NULL)"
         ),
         "new_where": (
             "(NOT deleted AND observation_span_id IS NOT NULL "
