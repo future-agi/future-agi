@@ -9604,7 +9604,7 @@ class EditAndRunUserEvalView(APIView):
 
                 has_selection = "pinned_version_id" in request_data
                 selected_version = None
-                if has_selection:
+                if has_selection and not save_as_template:
                     accessible_template = (
                         _request_eval_template_queryset(request)
                         .filter(id=eval_metric.template_id)
@@ -9618,10 +9618,6 @@ class EditAndRunUserEvalView(APIView):
                         )
                     except ValueError as exc:
                         return self._gm.bad_request(str(exc))
-                    if save_as_template and selected_version is not None:
-                        return self._gm.bad_request(
-                            "Save a new template separately before selecting its version"
-                        )
 
                 if save_as_template:
                     template = eval_metric.template

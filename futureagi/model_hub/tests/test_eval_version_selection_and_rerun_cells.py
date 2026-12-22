@@ -5,7 +5,12 @@ from uuid import uuid4
 
 import pytest
 
-from model_hub.models.choices import CellStatus, DataTypeChoices, OwnerChoices
+from model_hub.models.choices import (
+    CellStatus,
+    DataTypeChoices,
+    OwnerChoices,
+    SourceChoices,
+)
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 from model_hub.services.dataset_eval_version_selection import (
@@ -44,7 +49,7 @@ def _make_version(
 def test_selected_dataset_eval_version_resolves_none_latest_and_uuid(
     organization, workspace
 ):
-    template = _make_template(organization, workspace, "Versioned Eval")
+    template = _make_template(organization, workspace, "versioned-eval")
     v1 = _make_version(template, 1)
     v2 = _make_version(template, 2)
     _make_version(template, 3, deleted=True)
@@ -57,8 +62,8 @@ def test_selected_dataset_eval_version_resolves_none_latest_and_uuid(
 def test_selected_dataset_eval_version_rejects_deleted_foreign_and_invalid(
     organization, workspace
 ):
-    template = _make_template(organization, workspace, "Primary Eval")
-    other = _make_template(organization, workspace, "Other Eval")
+    template = _make_template(organization, workspace, "primary-eval")
+    other = _make_template(organization, workspace, "other-eval")
     deleted_v = _make_version(template, 1, deleted=True)
     other_v = _make_version(other, 1)
 
@@ -85,7 +90,10 @@ def test_give_every_rerun_row_a_cell_creates_missing_and_is_idempotent(
         model_type="GenerativeLLM",
     )
     dest_col = Column.objects.create(
-        name="dest", dataset=dataset, data_type=DataTypeChoices.TEXT.value
+        name="dest",
+        dataset=dataset,
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.EXTRACTED_JSON.value,
     )
     row1 = Row.objects.create(dataset=dataset, order=1)
     row2 = Row.objects.create(dataset=dataset, order=2)
@@ -122,7 +130,10 @@ def test_prepare_source_rerun_cells_scopes_missing_source_finalization(
         model_type="GenerativeLLM",
     )
     dest_col = Column.objects.create(
-        name="dest", dataset=dataset, data_type=DataTypeChoices.TEXT.value
+        name="dest",
+        dataset=dataset,
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.EXTRACTED_JSON.value,
     )
     row_with_source = Row.objects.create(dataset=dataset, order=1)
     row_missing_source = Row.objects.create(dataset=dataset, order=2)

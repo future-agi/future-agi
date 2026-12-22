@@ -744,11 +744,7 @@ class ExtractJsonColumnView(APIView):
         """
         from model_hub.services.extract_json_cell import extract_json_value
 
-        try:
-            close_old_connections()
-            return extract_json_value(cell.value, json_key)
-        finally:
-            close_old_connections()
+        return extract_json_value(cell.value, json_key)
 
     @validated_request(
         request_serializer=ExtractJsonColumnRequestSerializer,
