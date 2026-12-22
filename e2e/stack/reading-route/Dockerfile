@@ -1,7 +1,7 @@
 FROM mirror.gcr.io/library/python:3.11-slim
 
 ARG ALK_REPO=https://github.com/future-agi/agent-learning-kit.git
-ARG ALK_COMMIT=64b80c08296e1a8cb577bbef939d22a133318d8a
+ARG ALK_COMMIT=c76c155fdd1a38b1292f75cd7a78a196e0900b19
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git ca-certificates \
