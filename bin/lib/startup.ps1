@@ -35,14 +35,20 @@ function Get-StartupServiceState {
 }
 
 # Stops this installer's own `compose up` client and nothing else: the
-# containers keep the state they have, as when Compose's own wait times out.
-# The one place that stops Compose. Kill($true) also ends the compose plugin
-# the docker CLI started (PowerShell 7); Windows PowerShell 5.1 has only Kill().
+# containers keep the state they have. The one place that stops Compose.
+# Kill($true) also ends the compose plugin the docker CLI started (PowerShell
+# 7); Windows PowerShell 5.1 has only Kill(), so taskkill /T ends both there.
+# The wait is bounded: this never waits on a client that does not stop.
 function Stop-StartupCompose {
   param([System.Diagnostics.Process]$Process)
   if ($Process.HasExited) { return }
-  try { $Process.Kill($true) } catch { try { $Process.Kill() } catch { } }
-  try { $Process.WaitForExit() } catch { }
+  try {
+    $Process.Kill($true)
+  } catch {
+    try { Invoke-Probe { & taskkill.exe /T /F /PID $Process.Id | Out-Null } } catch { }
+    try { $Process.Kill() } catch { }
+  }
+  try { $null = $Process.WaitForExit(10000) } catch { }
 }
 
 # The project's containers and the bootstrap's last log lines, to the install log.
@@ -93,7 +99,9 @@ function Start-DistributedStack {
   $before = Get-StartupServiceState $service
   $previousKey = if ($before.Status -ne 'running') { "$($before.Id)|$($before.StartedAt)" } else { '' }
 
-  # Compose's own wait outlasts both bounds below; it only backs them up.
+  # Compose's own wait outlasts both bounds below; it only backs them up. It
+  # must not expire first: Compose then starts the services that depend on the
+  # bootstrap although the migrations are still running.
   # --ansi never selects plain progress output: Compose's redrawn display
   # would overwrite the progress lines printed here.
   $upArgs = @($DcArgs) + @('--ansi', 'never', 'up', '-d', $BuildFlag, '--wait', '--wait-timeout', [string]$composeTimeout)

@@ -39,11 +39,47 @@ startup_service_state() { # SERVICE
   fi
 }
 
+# PID and every process below it, one per line.
+startup_process_tree() { # PID
+  printf '%s\n' "$1"
+  ps -A -o pid= -o ppid= 2>/dev/null | awk -v root="$1" '
+    { parent[$1] = $2 }
+    END {
+      for (pid in parent) {
+        if (pid == root) continue
+        above = parent[pid]; depth = 0
+        while (above != root && (above in parent) && depth++ < 64) above = parent[above]
+        if (above == root) print pid
+      }
+    }' || true
+}
+
 # Stops this installer's own `compose up` client, PID, and nothing else: the
-# containers keep the state they have, as when Compose's own wait times out.
-# The one place that signals Compose.
+# containers keep the state they have. The docker CLI runs Compose as a child
+# process and, on a terminal, ignores a signal sent to itself alone (it expects
+# Ctrl-C to reach both), so the whole tree is signalled, and killed when it is
+# still there STARTUP_STOP_GRACE seconds later: this never waits on a client
+# that does not stop. The one place that signals Compose.
+STARTUP_STOP_GRACE=10
 startup_stop_compose() { # PID
-  kill "$1" 2>/dev/null || true
+  local pids pid alive waited=0
+  pids=$(startup_process_tree "$1")
+  # shellcheck disable=SC2086
+  kill $pids 2>/dev/null || true
+  while :; do
+    alive=""
+    for pid in $pids; do
+      if kill -0 "$pid" 2>/dev/null; then alive="$alive $pid"; fi
+    done
+    if [[ -z "$alive" ]]; then break; fi
+    if (( waited >= STARTUP_STOP_GRACE )); then
+      # shellcheck disable=SC2086
+      kill -KILL $alive 2>/dev/null || true
+      break
+    fi
+    sleep 1
+    waited=$(( waited + 1 ))
+  done
   wait "$1" 2>/dev/null || true
 }
 
@@ -93,7 +129,9 @@ start_distributed_stack() { # BUILD_FLAG MIGRATION_TIMEOUT READY_TIMEOUT
   IFS='|' read -r before_id before_status _ before_started <<<"$(startup_service_state "$service")"
   if [[ "$before_status" != running ]]; then previous_key="$before_id|$before_started"; fi
 
-  # Compose's own wait outlasts both bounds below; it only backs them up.
+  # Compose's own wait outlasts both bounds below; it only backs them up. It
+  # must not expire first: Compose then starts the services that depend on the
+  # bootstrap although the migrations are still running.
   # --ansi never selects plain progress output: Compose's redrawn display
   # would overwrite the progress lines printed here.
   up_args=(--ansi never up -d "$build_flag" --wait --wait-timeout "$compose_timeout")

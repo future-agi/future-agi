@@ -56,10 +56,12 @@ POWERSHELL_PIECES = {
 # The stub `docker`. The clock is the number in $FAKE_CLOCK. Before BOOT_CREATED
 # the bootstrap has no container, or with OLD_BOOT a previous run's one that
 # exited OLD_EXIT; then it is created, runs from BOOT_START, and exits BOOT_EXIT
-# at BOOT_END (never, when unset). `up` records its arguments and PID, then
-# returns UP_RC once the clock reaches UP_RETURNS_AT; without that it waits to
-# be stopped, up to a real-time ceiling after which it leaves a .leaked marker,
-# so that a leak fails the case instead of hanging it.
+# at BOOT_END (never, when unset). `up` records its arguments and PID and, like
+# the real CLI on a terminal, runs Compose as a child process and outlives a
+# TERM sent to itself alone. The child records its PID, then returns UP_RC once
+# the clock reaches UP_RETURNS_AT; without that it waits to be stopped (by KILL
+# only, with UP_DEAF), up to a real-time ceiling after which it leaves a .leaked
+# marker, so that a leak fails the case instead of hanging it.
 STUB_DOCKER = r"""#!/usr/bin/env bash
 set -u
 clock() { local now; now=$(cat "$FAKE_CLOCK" 2>/dev/null); printf '%s' "${now:-0}"; }
@@ -78,13 +80,24 @@ boot_state() {
   printf 'new1111|running|0|started-%s' "${BOOT_START:-0}"
 }
 args="$*"
+original=("$@")
 if [[ "${1:-}" == compose ]]; then
   shift
   if [[ "${1:-}" == --ansi ]]; then shift 2; fi
   case "${1:-}" in
     up)
-      printf '%s\n' "$args" >> "$UP_LOG"
       printf '%s\n' "$$" >> "$UP_PIDS"
+      if [[ -z "${STUB_PLUGIN:-}" ]]; then
+        printf '%s\n' "$args" >> "$UP_LOG"
+        trap : TERM
+        STUB_PLUGIN=1 "$0" "${original[@]}" &
+        plugin=$!
+        while :; do
+          wait "$plugin"; rc=$?
+          kill -0 "$plugin" 2>/dev/null || exit "$rc"
+        done
+      fi
+      if [[ -n "${UP_DEAF:-}" ]]; then trap '' TERM; fi
       ceiling=$(( $(date +%s) + ${UP_REAL_CEILING:-120} ))
       while (( $(date +%s) < ceiling )); do
         if [[ -n "${UP_RETURNS_AT:-}" ]] && (( $(clock) >= UP_RETURNS_AT )); then exit "${UP_RC:-0}"; fi
@@ -311,6 +324,13 @@ class StartupWaitCases:
         self.assertIn(squashed("waiting up to 10 min (INSTALL_MIGRATION_TIMEOUT_SECONDS)"), squashed(result.stdout))
         self.assert_one_up_and_none_left()
         self.assertEqual(self.ups(), ["compose --ansi never up -d --build --wait --wait-timeout 1800"])
+
+    def test_a_compose_client_that_ignores_the_stop_is_killed(self):
+        result = self.start("INSTALL_MIGRATION_TIMEOUT_SECONDS=600\n",
+                            BOOT_CREATED=5, BOOT_START=10, FAKE_STEP=60, UP_DEAF=1)
+        self.assertNotEqual(result.returncode, 0, self.tail(result))
+        self.assertIn(squashed("the INSTALL_MIGRATION_TIMEOUT_SECONDS limit (600 s)"), squashed(result.stderr))
+        self.assert_one_up_and_none_left()
 
     def test_the_rest_of_the_stack_keeps_its_own_bound_after_the_migrations(self):
         # The bootstrap finishes at 100; compose up never returns on its own.
