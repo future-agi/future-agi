@@ -72,7 +72,12 @@ class TestExecutionDebugAnalysisView(APIView):
     )
     def post(self, request, test_execution_id):
         execution = self._execution(request, test_execution_id)
-        force = str(request.query_params.get("force", "")).strip().lower() in (
+        query_params = (
+            getattr(request, "query_params", None)
+            or getattr(request, "GET", None)
+            or {}
+        )
+        force = str(query_params.get("force", "")).strip().lower() in (
             "1",
             "true",
             "yes",

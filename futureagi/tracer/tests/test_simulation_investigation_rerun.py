@@ -3,7 +3,6 @@
 from unittest.mock import patch
 
 import pytest
-from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
 
@@ -13,6 +12,7 @@ from simulate.models.test_execution import CallExecution, TestExecution
 from tracer.models.trace_investigation import (
     TraceInvestigationJobState,
     TraceInvestigationReport,
+    TraceInvestigationSource,
 )
 from tracer.services.simulation_investigation import ensure_simulation_investigation
 
@@ -53,9 +53,13 @@ def test_force_rerun_retires_reports_rearms_jobs_and_meters_usage(
     assert len(jobs) == 1
     job = jobs[0]
     report = TraceInvestigationReport.objects.create(
+        organization=organization,
+        workspace=workspace,
         project=job.project,
+        source=TraceInvestigationSource.OMEGA,
+        test_execution=execution,
+        workload_type=job.workload_type,
         job=job,
-        generation=job.generation,
         execution_status="completed",
         outcome="failure",
         is_current=True,
@@ -103,10 +107,7 @@ def test_debug_analysis_post_forwards_force_query_param(
     auth_client, organization, workspace
 ):
     execution, _ = _completed_execution(organization, workspace, "rerun-endpoint")
-    url = reverse(
-        "test-execution-debug-analysis",
-        kwargs={"test_execution_id": execution.id},
-    )
+    url = f"/simulate/test-executions/{execution.id}/debug-analysis/"
 
     with patch(
         "simulate.views.debug_analysis.ensure_simulation_investigation"
