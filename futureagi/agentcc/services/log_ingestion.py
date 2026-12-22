@@ -426,6 +426,7 @@ def _compute_cost(entry):
 
     from agentic_eval.core_evals.fi_utils.token_count_helper import (
         calculate_total_cost,
+        cost_is_unknown,
         optional_audio_seconds,
         optional_usage_count,
     )
@@ -498,7 +499,7 @@ def _compute_cost(entry):
             if result.get("pricing_source") == "default":
                 continue
             total = result.get("total_cost")
-            if total is None and result.get("pricing_source") == "unknown":
+            if cost_is_unknown(result):
                 logger.warning(
                     "gateway_unknown_model_pricing model=%s pricing_source=unknown",
                     model,

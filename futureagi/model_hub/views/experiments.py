@@ -29,6 +29,7 @@ from rest_framework.views import APIView
 from temporalio.exceptions import TemporalError
 
 from agentic_eval.core.utils.functions import normalize_val
+from agentic_eval.core_evals.fi_utils.token_count_helper import cost_is_unknown
 from model_hub.models.choices import (
     CellStatus,
     ModelChoices,
@@ -4988,7 +4989,7 @@ class DownloadExperimentsView(APIView):
                                 if total_cost is not None:
                                     costs[idx] = total_cost
                                     has_cost = True
-                                elif cost.get("pricing_source") == "unknown":
+                                elif cost_is_unknown(cost):
                                     costs[idx] = "Price unknown"
                                     has_cost = True
                             else:
