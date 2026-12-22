@@ -39,6 +39,7 @@ from simulate.selectors.evidence_import import (
     _stored,
     _texts,
     current_evidence,
+    is_call_simulated,
     is_dataset,
     is_production,
     is_simulated,
@@ -212,6 +213,7 @@ def import_review(
         + repro_counts["failed"]
     )
     repro_total = repro_pending + repro_done
+    base_simulated = is_simulated(evidence_import)
     return {
         "id": evidence_import.id,
         "source_kind": evidence_import.source_kind,
@@ -220,7 +222,7 @@ def import_review(
         "dataset_id": evidence_import.dataset_id,
         "created_at": evidence_import.created_at,
         "production": is_production(evidence_import),
-        "simulated": is_simulated(evidence_import),
+        "simulated": base_simulated,
         "drafting": evidence_import.drafting_job_id is not None or queued > 0,
         "reproducing": repro_pending > 0,
         "reproduce_trials": evidence_import.reproduce_trials,
@@ -400,6 +402,7 @@ def case_detail(
         duplicate_of=repeated.get(case.duplicate_of_id)
         if case.duplicate_of_id
         else None,
+        simulated=is_call_simulated(evidence_import, evidence),
     )
     if evidence is None:
         redaction_counts: list[dict[str, Any]] = []

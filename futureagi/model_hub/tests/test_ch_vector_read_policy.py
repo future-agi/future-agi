@@ -383,6 +383,74 @@ def test_every_vector_read_helper_uses_guarded_transport(method_name):
     assert "self.client.execute(" not in source
 
 
+def _bare_db():
+    db = object.__new__(ClickHouseVectorDB)
+    db.client = _client()
+    return db
+
+
+def test_kb_count_and_sample_reads_exclude_tombstoned_chunks():
+    db = _bare_db()
+    db.execute_read = Mock(return_value=[(0,)])
+
+    db.get_num_vectors(["a", "b"], "kb_chunks")
+    db.get_random_examples(["a", "b"], "kb_chunks", 5)
+
+    count_query = db.execute_read.call_args_list[0].args[0]
+    sample_query = db.execute_read.call_args_list[1].args[0]
+    for query in (count_query, sample_query):
+        assert "id IN ('a', 'b')" in query
+        assert "deleted = 0" in query
+
+
+def test_file_chunk_soft_delete_is_scoped_alter_update_never_delete():
+    db = _bare_db()
+
+    db.mark_file_chunks_deleted("kb_chunks", "kb-1", "file-1", "org-1")
+
+    sql = db.client.execute.call_args.args[0]
+    assert sql.startswith("ALTER TABLE kb_chunks UPDATE deleted = 1 WHERE ")
+    assert "deleted = 0" in sql
+    assert "eval_id = 'kb-1'" in sql
+    assert (
+        "has(metadata.key, 'file_id') AND "
+        "metadata.value[indexOf(metadata.key, 'file_id')] = 'file-1'"
+    ) in sql
+    assert (
+        "has(metadata.key, 'organization_id') AND "
+        "metadata.value[indexOf(metadata.key, 'organization_id')] = 'org-1'"
+    ) in sql
+    assert "ALTER TABLE kb_chunks DELETE" not in sql
+    assert "DELETE FROM" not in sql
+    assert db.client.execute.call_args.kwargs["settings"] == {"mutations_sync": 2}
+    db.client.execute.assert_called_once()
+
+
+def test_file_chunk_soft_delete_escapes_values():
+    db = _bare_db()
+
+    db.mark_file_chunks_deleted("kb_chunks", "kb-1", "f' OR 1=1 --", "org-1")
+
+    sql = db.client.execute.call_args.args[0]
+    assert "f' OR 1=1" not in sql
+    assert sql.count("'") % 2 == 0
+    # sanitize_sql_value drops quotes and '=' outright, so the payload becomes inert text.
+    assert "metadata.value[indexOf(metadata.key, 'file_id')] = 'f OR 11 --'" in sql
+
+
+@pytest.mark.parametrize(
+    "kb_id, file_id, organization_id",
+    [("", "f", "o"), ("k", "", "o"), ("k", "f", ""), ("k", "f", None)],
+)
+def test_file_chunk_soft_delete_requires_every_scope(kb_id, file_id, organization_id):
+    db = _bare_db()
+
+    with pytest.raises(ValueError, match="required"):
+        db.mark_file_chunks_deleted("kb_chunks", kb_id, file_id, organization_id)
+
+    db.client.execute.assert_not_called()
+
+
 def test_cluster_probe_uses_guarded_transport_but_writes_remain_native():
     probe_source = inspect.getsource(ClickHouseVectorDB.is_clustered)
     upsert_source = inspect.getsource(ClickHouseVectorDB.upsert_vector)

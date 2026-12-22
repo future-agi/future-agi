@@ -59,6 +59,7 @@ vi.mock("./hooks/useGuardrailPolicies", () => ({
   useDeleteGuardrailPolicy: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 vi.mock("../providers/hooks/useGatewayConfig", () => ({
+  useGatewayConfig: () => ({ data: null, isLoading: false }),
   useUpdateGuardrail: () => ({ mutate: updateGuardrail, isPending: false }),
 }));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
