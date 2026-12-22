@@ -35,6 +35,15 @@ def _response(status_code, body, text=""):
     return SimpleNamespace(status_code=status_code, json=lambda: body, text=text)
 
 
+def _page(items, kwargs):
+    """The slice GitHub returns for the ``page``/``per_page`` a call asked for."""
+    params = kwargs.get("params") or {}
+    page = int(params.get("page", 1))
+    per_page = int(params.get("per_page", 100))
+    start = (page - 1) * per_page
+    return items[start : start + per_page]
+
+
 class _GitHub:
     def __init__(self, *, installations=("42",), repositories=(), branches=()):
         self.installations = list(installations)
@@ -65,15 +74,10 @@ class _GitHub:
                 raise GitHubAppError(
                     "github_unreachable", "GitHub could not be reached", retryable=True
                 )
-            return _response(
-                200,
-                {
-                    "installations": [
-                        {"id": int(i), "account": self.account}
-                        for i in self.installations
-                    ]
-                },
-            )
+            installations = [
+                {"id": int(i), "account": self.account} for i in self.installations
+            ]
+            return _response(200, {"installations": _page(installations, kwargs)})
         if "/user/memberships/orgs/" in url:
             return _response(self.membership_status, self.membership)
         if url == f"{github_app.API_URL}/user":
@@ -101,15 +105,11 @@ class _GitHub:
         if url.endswith("/installation/repositories"):
             if self.fail_repositories:
                 return _response(502, {})
-            params = kwargs.get("params") or {}
-            page = int(params.get("page", 1))
-            per_page = int(params.get("per_page", len(self.repositories) or 100))
-            start = (page - 1) * per_page
-            return _response(
-                200, {"repositories": self.repositories[start : start + per_page]}
-            )
+            return _response(200, {"repositories": _page(self.repositories, kwargs)})
         if url.endswith("/branches"):
-            return _response(200, [{"name": name} for name in self.branches])
+            return _response(
+                200, _page([{"name": name} for name in self.branches], kwargs)
+            )
         raise AssertionError(f"unexpected GitHub call {method} {url}")
 
     def count(self, fragment):
@@ -269,6 +269,28 @@ class TestGitHubInstall:
         assert not IntegrationConnection.no_workspace_objects.filter(
             platform=IntegrationPlatform.GITHUB
         ).exists()
+        assert github.count("/applications/client-id/token") == 1
+
+    def test_callback_reads_at_most_ten_pages_of_the_users_installations(
+        self, api_client, signed_in_client, organization, workspace, user, github
+    ):
+        # 1,000 other installations fill ten pages; "42" would be on page 11.
+        github.installations = [str(i) for i in range(1000, 2000)] + ["42"]
+        state = _state(organization, workspace, user)
+
+        outcome = _callback(
+            api_client,
+            state,
+            client=signed_in_client,
+            code="code",
+            installation_id="42",
+        )
+
+        assert outcome == "error"
+        assert not IntegrationConnection.no_workspace_objects.filter(
+            platform=IntegrationPlatform.GITHUB
+        ).exists()
+        assert github.count("/user/installations") == 10
         assert github.count("/applications/client-id/token") == 1
 
     def test_callback_without_a_user_authorization_saves_nothing(
@@ -901,6 +923,21 @@ class TestSourceListing:
             {"name": "feature", "is_default": False},
             {"name": "release", "is_default": False},
         ]
+
+    def test_branches_read_at_most_ten_pages_from_github(
+        self, auth_client, github, github_connection
+    ):
+        github.repositories = [_repository(1, "acme/agent")]
+        github.branches = [f"branch-{index:04d}" for index in range(1100)]
+
+        response = auth_client.get(
+            f"{self._repositories_url(github_connection)}1/branches/"
+        )
+
+        assert response.status_code == 200
+        assert len(response.json()["result"]["branches"]) == 1000
+        assert github.count("/branches") == 10
+        assert github.count("/installation/repositories") == 1
 
     def test_branches_of_a_repository_outside_the_installation_are_not_read(
         self, auth_client, github, github_connection

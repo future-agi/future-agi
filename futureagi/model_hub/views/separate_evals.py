@@ -185,12 +185,17 @@ from model_hub.utils.eval_playground_span_context import (
 from model_hub.utils.eval_playground_span_context import (
     build_span_context as _build_span_context,
 )
+from model_hub.utils.eval_usage_queries import get_all_usage_templates
 from model_hub.utils.evals import prepare_user_eval_config
 from model_hub.utils.function_eval_params import (
     has_function_params_schema,
     normalize_eval_runtime_config,
 )
-from model_hub.utils.SQL_queries import SQLQueryHandler
+from model_hub.utils.unsaved_eval_definition import (
+    UNSAVED_DEFINITION_KEY,
+    UnsavedDefinitionError,
+    unsaved_eval_template,
+)
 from model_hub.views.utils.evals import (
     EVALUATION_FAILED_REASON,
     PLAYGROUND_CALL_ID_LOG_KEY,
@@ -2894,7 +2899,7 @@ class GetEvalTemplates(APIView):
                 sort_order = "ASC"
 
             # Paginate FIRST to get only the template IDs we need
-            rows = SQLQueryHandler.get_all_templates(
+            rows = get_all_usage_templates(
                 used_template_ids,
                 search_text,
                 (
@@ -9414,6 +9419,27 @@ class EvalPlayGroundAPIView(APIView):
                 )
             except EvalTemplate.DoesNotExist:
                 return self._gm.bad_request(get_error_message("MISSING_EVAL_TEMPLATE"))
+
+            if (
+                isinstance(runtime_config, dict)
+                and UNSAVED_DEFINITION_KEY in runtime_config
+            ):
+                # Test runs the editor's unsaved definition in memory without
+                # saving it, and without replacing it with a saved version.
+                runtime_config = dict(runtime_config)
+                unsaved = runtime_config.pop(UNSAVED_DEFINITION_KEY)
+                try:
+                    eval_template = unsaved_eval_template(eval_template, unsaved)
+                except UnsavedDefinitionError as exc:
+                    return self._gm.bad_request(str(exc))
+                use_working_copy = True
+                if isinstance(unsaved, dict) and unsaved.get("model"):
+                    gate = ee_model_gate_for_template(
+                        unsaved.get("model"),
+                        eval_type=eval_template.eval_type,
+                    )
+                    if gate is not None:
+                        return gate
 
             if _session_id and isinstance(mapping_paths, dict) and mapping_paths:
                 from tracer.models.project import Project

@@ -1,4 +1,3 @@
-import ast
 import json
 import re
 import traceback
@@ -734,34 +733,11 @@ class ExtractJsonColumnView(APIView):
 
         Raises exceptions on error to let the async task handle error status.
         """
+        from model_hub.services.extract_json_cell import extract_json_value
+
         try:
             close_old_connections()
-            if not cell.value:
-                return None
-
-            # Parse strict JSON first; fall back to Python literal for legacy cells.
-            try:
-                json_data = json.loads(cell.value)
-            except (json.JSONDecodeError, TypeError):
-                try:
-                    python_obj = ast.literal_eval(cell.value)
-                except (ValueError, SyntaxError) as e:
-                    raise ValueError(
-                        f"Invalid data format - cannot parse as JSON: {e}"
-                    ) from e
-                json_data = json.loads(json.dumps(python_obj))
-
-            # Handle nested keys using dot notation (e.g., "key1.key2")
-            value = json_data
-            for key in json_key.split("."):
-                if not isinstance(value, dict):
-                    raise ValueError(
-                        f"Cannot extract key '{key}' - parent value is not a valid JSON object"
-                    )
-                value = value.get(key, None)
-                if value is None:
-                    raise KeyError(f"Key '{key}' not found in JSON")
-            return str(value) if value is not None else None
+            return extract_json_value(cell.value, json_key)
         finally:
             close_old_connections()
 

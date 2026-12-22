@@ -94,19 +94,18 @@ def _check_source(
             "Choosing a folder isn't supported yet; connect the repository root",
             status_code=422,
         )
-    if source.get("kind") == "github":
-        from simulate.services.harness_github import take_workspace_read
-
-        take_workspace_read(workspace_id, organization_id=organization_id)
     checked = dict(source)
     if source.get("kind") == "github" and source.get("visibility") != "private":
         checked.pop("repository_id", None)
         repository_id = _require_public_repository(
-            organization_id, workspace_id, source
+            organization_id, workspace_id, source, charge_workspace_read=True
         )
         if repository_id is not None:
             checked["repository_id"] = repository_id
     if source.get("kind") == "github" and source.get("visibility") == "private":
+        from simulate.services.harness_github import take_workspace_read
+
+        take_workspace_read(workspace_id, organization_id=organization_id)
         from integrations.services.github_app import installation_connected
 
         if not installation_connected(
@@ -248,7 +247,11 @@ def _public_default_branch(
 
 
 def _require_public_repository(
-    organization_id: Any, workspace_id: Any, source: Mapping
+    organization_id: Any,
+    workspace_id: Any,
+    source: Mapping,
+    *,
+    charge_workspace_read: bool = False,
 ) -> int | None:
     from simulate.services.harness_agent_changes import validate_github_source
 
@@ -258,6 +261,7 @@ def _require_public_repository(
             organization_id=organization_id,
             workspace_id=workspace_id,
             required=True,
+            charge_workspace_read=charge_workspace_read,
         )
     except HostedHarnessError as exc:
         if exc.code != "github_private_unsupported":

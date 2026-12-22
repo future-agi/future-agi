@@ -184,6 +184,41 @@ def voice_project_ids(project_ids: list[str]) -> set[str]:
     return {str(pid) for pid in rows}
 
 
+def voice_project_providers(project_ids: list[str]) -> dict[str, str]:
+    """Map voice project_id -> configured ObservabilityProvider.provider.
+
+    Returns the raw provider slug (e.g. ``vapi``, ``retell``, ``livekit``,
+    ``others``) from the voice ``AgentDefinition``'s observability provider so
+    callers can distinguish hosted voice providers from code-based agents.
+    """
+    from simulate.models.agent_definition import AgentDefinition, AgentTypeChoices
+
+    if not project_ids:
+        return {}
+    rows = (
+        AgentDefinition.objects.filter(
+            observability_provider__project_id__in=project_ids,
+            agent_type=AgentTypeChoices.VOICE,
+        )
+        .order_by("id")
+        .values_list(
+            "observability_provider__project_id",
+            "observability_provider__provider",
+        )
+    )
+    providers: dict[str, str] = {}
+    for pid, provider in rows:
+        key = str(pid)
+        if key not in providers and provider:
+            providers[key] = str(provider)
+    return providers
+
+
+def voice_provider_for_project(project_id) -> str | None:
+    """Single-project convenience over voice_project_providers."""
+    return voice_project_providers([str(project_id)]).get(str(project_id))
+
+
 def is_voice_project(project_id) -> bool:
     """Single-project convenience over voice_project_ids."""
     return bool(voice_project_ids([str(project_id)]))
@@ -542,6 +577,7 @@ def _row_from_cluster(
     sessions: int,
     latest_trace_id: str | None,
     modality: str = "text",
+    voice_provider: str | None = None,
 ) -> FeedListRow:
     """Build a FeedListRow from a TraceErrorGroup + pre-fetched batch data."""
     assignees: list[str] = []
@@ -552,6 +588,7 @@ def _row_from_cluster(
         cluster_id=cluster.cluster_id,
         source=cluster.source or "scanner",
         modality=modality,
+        voice_provider=voice_provider,
         error=ErrorName(
             name=cluster.title or cluster.issue_category or cluster.cluster_id,
             type=cluster.issue_category or cluster.issue_group or "",
@@ -697,6 +734,7 @@ def list_clusters(
     voice_pids = voice_project_ids(
         list(dict.fromkeys(str(c.project_id) for c in clusters))
     )
+    voice_providers = voice_project_providers(sorted(voice_pids)) if voice_pids else {}
 
     rows = [
         _row_from_cluster(
@@ -706,6 +744,7 @@ def list_clusters(
             sessions=sessions_map.get(str(c.pk), 0),
             latest_trace_id=latest_trace_map.get(str(c.pk)),
             modality="voice" if str(c.project_id) in voice_pids else "text",
+            voice_provider=voice_providers.get(str(c.project_id)),
         )
         for c in clusters
     ]
@@ -785,13 +824,18 @@ def get_cluster_detail(
     users_map, sessions_map = _user_and_session_counts([cluster_pk])
     latest_trace_map = _fetch_latest_trace_id_batch([cluster_pk])
 
+    is_voice = is_voice_project(cluster.project_id)
+    voice_provider = (
+        voice_provider_for_project(cluster.project_id) if is_voice else None
+    )
     row = _row_from_cluster(
         cluster,
         trends=trends_map.get(cluster_pk, []),
         users_affected=users_map.get(cluster_pk, 0),
         sessions=sessions_map.get(cluster_pk, 0),
         latest_trace_id=latest_trace_map.get(cluster_pk),
-        modality="voice" if is_voice_project(cluster.project_id) else "text",
+        modality="voice" if is_voice else "text",
+        voice_provider=voice_provider,
     )
 
     success_trace: TracePreview | None = None
@@ -3483,6 +3527,7 @@ def get_overview(
         pattern_summary=pattern_summary,
         representative_traces=representative_traces,
         representative_total=member_total or 0,
+        voice_provider=voice_provider_for_project(cluster.project_id),
     )
 
 
