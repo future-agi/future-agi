@@ -44,6 +44,117 @@ _SECRET_MATERIAL_CODES = frozenset(
     }
 )
 
+_NATIVE_ADDON_MESSAGE = (
+    "Hosted build sandboxes install Node.js packages with lifecycle scripts "
+    "disabled (--ignore-scripts), so native addon binaries (such as bcrypt, "
+    "better-sqlite3, sqlite3, or onnxruntime-node) cannot be compiled or "
+    "downloaded during install."
+)
+_NATIVE_ADDON_ERROR_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(r"Could not locate the bindings file", re.IGNORECASE),
+        _NATIVE_ADDON_MESSAGE,
+    ),
+    (
+        re.compile(
+            r"(?:Cannot find module|ERR_MODULE_NOT_FOUND)[^\n]*?['\"`][^'\"`\n]*\.node['\"`]",
+            re.IGNORECASE,
+        ),
+        _NATIVE_ADDON_MESSAGE,
+    ),
+    (
+        re.compile(
+            r"(?:No native build was found|\bnode-gyp-build\b|\bprebuild-install\b|\bERR_DLOPEN_FAILED\b)",
+            re.IGNORECASE,
+        ),
+        _NATIVE_ADDON_MESSAGE,
+    ),
+)
+
+_RUNTIME_NODE_CODE_RE = re.compile(r"\b(runtime_node_[a-z0-9_]+)\b")
+_RUNTIME_NODE_CODE_DIAGNOSES: dict[str, tuple[str, str]] = {
+    "runtime_node_package_manager_missing": (
+        "No package.json was found in your Node.js agent's launch folder.",
+        "Add a valid package.json in the launch folder (or point the agent workdir to the package directory) and rebuild.",
+    ),
+    "runtime_node_lock_required": (
+        "Your Node.js agent requires a committed lockfile (pnpm-lock.yaml or yarn.lock) for pnpm or Yarn installs.",
+        "Commit pnpm-lock.yaml or yarn.lock at the package or workspace root and rebuild.",
+    ),
+    "runtime_node_package_manager_mismatch": (
+        "The packageManager field in package.json does not match the lockfile or workspace root package manager.",
+        "Align packageManager across the workspace root and member package.json with the committed lockfile, then rebuild.",
+    ),
+    "runtime_node_package_manager_unpinned": (
+        "Your Node.js repository uses an unpinned package manager version.",
+        "Pin the package manager version in package.json (for example, packageManager: 'pnpm@9.x') and rebuild.",
+    ),
+    "runtime_node_launcher_mismatch": (
+        "The start command uses a different package manager than the repository's lockfile.",
+        "Update the start command to use the same package manager (npm, pnpm, or yarn) as your lockfile, then rebuild.",
+    ),
+    "runtime_node_command_required": (
+        "The Node.js start command is missing or uses an unsupported launcher syntax.",
+        "Use a node entrypoint (node dist/index.js), a package.json script (npm/pnpm/yarn start or run), or an installed local binary, then rebuild.",
+    ),
+    "runtime_node_script_missing": (
+        "The start command references a package.json script that is not defined.",
+        "Define the referenced script in package.json under scripts (or update the start command) and rebuild.",
+    ),
+    "runtime_node_option_unsupported": (
+        "The Node.js start command passes a runtime flag that is not supported in hosted sandboxes.",
+        "Remove the unsupported Node.js CLI flag (supply environment variables via Environment values instead of --env-file) and rebuild.",
+    ),
+    "runtime_node_entrypoint_outside_workdir": (
+        "The Node.js entrypoint or preload file resolves outside the agent's working directory.",
+        "Keep the entry script and preload modules inside the package working directory and rebuild.",
+    ),
+    "runtime_node_workdir_outside_source": (
+        "The configured Node.js working directory resolves outside the repository root.",
+        "Set the working directory to a relative path inside the repository and rebuild.",
+    ),
+    "runtime_node_layout_unsupported": (
+        "The Node.js repository uses a nested workspace, nested lockfile, or unlisted workspace folder.",
+        "Use a single lockfile at the workspace root and list the agent package in workspaces / pnpm-workspace.yaml, then rebuild.",
+    ),
+    "runtime_node_manifest_invalid": (
+        "The Node.js package.json or workspace manifest could not be parsed.",
+        "Fix the JSON/YAML syntax error in package.json (or pnpm-workspace.yaml) and rebuild.",
+    ),
+    "runtime_node_manifest_unsafe": (
+        "A Node.js manifest or lockfile path is a symlink or escapes the repository boundary.",
+        "Replace symlinks with regular files inside the repository and rebuild.",
+    ),
+    "runtime_node_http_interface_required": (
+        "The Node.js agent must expose an HTTP interface to be validated in the sandbox.",
+        "Ensure your agent starts an HTTP server on the configured port and rebuild.",
+    ),
+    "runtime_node_python_options_invalid": (
+        "Python-only runtime options (such as extras or requirements_files) were configured for a Node.js agent.",
+        "Remove Python-specific options from the Node.js agent configuration and rebuild.",
+    ),
+    "runtime_node_pnpm_config_dependencies_unsupported": (
+        "pnpm configDependencies are not supported in hosted build sandboxes.",
+        "Remove configDependencies from package.json / pnpm-workspace.yaml and rebuild.",
+    ),
+    "runtime_node_pnpm_node_version_unsupported": (
+        "pnpm Node-version switching (use-node-version / useNodeVersion / executionEnv.nodeVersion) is not supported.",
+        "Remove pnpm Node-version switching settings so the sandbox's shipped Node.js runtime is used, then rebuild.",
+    ),
+    "runtime_node_yarn_env_files_unsupported": (
+        "Yarn .yarnrc.yml env-file directives are not supported in hosted build sandboxes.",
+        "Remove env-file references from .yarnrc.yml and provide values under Environment values instead, then rebuild.",
+    ),
+    "runtime_node_yarn_plugins_unsupported": (
+        "Custom Yarn plugins in .yarnrc.yml are not supported in hosted build sandboxes.",
+        "Remove custom plugins from .yarnrc.yml and rebuild.",
+    ),
+    "runtime_node_workspace_unbuilt": (
+        "A TypeScript package is missing compiled output and its build script is not a supported tsc/tsc-multi build.",
+        "Use a standard tsc or tsc-multi build script with a valid tsconfig.json (without compiler plugins), or commit the compiled output, then rebuild.",
+    ),
+}
+
 _AGENT_CODE_ERROR_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     *_SECRET_MATERIAL_PATTERNS,
     (
@@ -701,6 +812,19 @@ def _extract_code_evidence(
     return None, None
 
 
+def _extract_runtime_node_code(code: str, raw_texts: list[str]) -> str | None:
+    """Return the specific ``runtime_node_*`` error code from ``code`` or raw logs."""
+    if code.startswith("runtime_node_"):
+        return code
+    for text in raw_texts:
+        if not text:
+            continue
+        match = _RUNTIME_NODE_CODE_RE.search(text)
+        if match is not None:
+            return match.group(1)
+    return None
+
+
 def diagnose_build_failure(
     failure: Mapping[str, Any] | None,
     *,
@@ -857,6 +981,27 @@ def diagnose_build_failure(
             "code": code or cause,
         }
 
+    native_addon_msg, native_addon_excerpt = (
+        (None, None)
+        if harness_internal
+        else _extract_code_evidence(raw_sources, _NATIVE_ADDON_ERROR_PATTERNS, secrets)
+    )
+    if native_addon_msg is not None:
+        return {
+            "owner": "environment",
+            "title": "Node.js native addon binary is not available in the sandbox",
+            "message": _sanitize_excerpt(native_addon_msg, secrets)[:500],
+            "action_hint": (
+                "Replace the native addon with a pure-JavaScript or WebAssembly "
+                "alternative (such as bcryptjs instead of bcrypt or sql.js instead "
+                "of better-sqlite3), or package your agent in a Dockerfile that "
+                "compiles the native addon."
+            ),
+            "evidence_excerpt": native_addon_excerpt,
+            "cause": cause or None,
+            "code": "node_native_addon_unsupported",
+        }
+
     if code == "agent_type_unsupported":
         return {
             "owner": "agent_code",
@@ -989,27 +1134,44 @@ def diagnose_build_failure(
             ),
         }
 
+    runtime_node_code = (
+        None if harness_internal else _extract_runtime_node_code(code, raw_sources)
+    )
     if (
         friendly_code_msg is not None
         or code in _CODE_OWNER_CODES
-        or code.startswith("runtime_node_")
+        or runtime_node_code is not None
     ):
+        node_pair = (
+            _RUNTIME_NODE_CODE_DIAGNOSES.get(runtime_node_code)
+            if runtime_node_code is not None
+            else None
+        )
+        msg_text = (
+            node_pair[0]
+            if node_pair is not None
+            else (
+                friendly_code_msg
+                or raw_message
+                or "Your agent failed to build or start cleanly."
+            )
+        )
+        hint_text = (
+            node_pair[1]
+            if node_pair is not None
+            else (
+                "Fix this issue in your agent's code (push a fix to your repository or "
+                "upload an updated archive), then rebuild or resume."
+            )
+        )
         return {
             "owner": "agent_code",
             "title": "Issue in your agent code",
-            "message": _sanitize_excerpt(
-                friendly_code_msg
-                or raw_message
-                or "Your agent failed to build or start cleanly.",
-                secrets,
-            )[:500],
-            "action_hint": (
-                "Fix this issue in your agent's code (push a fix to your repository or "
-                "upload an updated archive), then rebuild or resume."
-            ),
+            "message": _sanitize_excerpt(msg_text, secrets)[:500],
+            "action_hint": hint_text,
             "evidence_excerpt": excerpt,
             "cause": cause or None,
-            "code": code or "agent_code_error",
+            "code": runtime_node_code or code or "agent_code_error",
         }
 
     if code == "authoring_runtime_validation_failed":
