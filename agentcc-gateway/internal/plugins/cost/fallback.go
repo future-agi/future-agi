@@ -24,6 +24,13 @@ func (p *Plugin) SetFallbackModelDB(db func() *modeldb.ModelDB) { p.fallbackDB =
 // for a BYOK attempt neither price list prices.
 func (p *Plugin) SetStatedCostProviders(f func(rc *models.RequestContext) bool) { p.statedCost = f }
 
+// prepaidKey reports whether rc's key is a managed key with its own prepaid
+// balance, told apart as credits managedKey does. Credits debits it the
+// request's cost in any billing mode, so the fallbacks never price its calls.
+func prepaidKey(rc *models.RequestContext) bool {
+	return rc.Metadata["key_type"] == "managed" && rc.Metadata["auth_key_id"] != ""
+}
+
 // priceAfterMiss prices into c the BYOK attempt a that nothing else priced:
 // from the second price list, else at the cost its response states. It
 // returns false, and leaves c as it was, when neither has one.
@@ -34,7 +41,9 @@ func (p *Plugin) SetStatedCostProviders(f func(rc *models.RequestContext) bool) 
 // that made it inapplicable.
 func (p *Plugin) priceAfterMiss(rc *models.RequestContext, a *models.Attempt, usage *models.Usage, listSource models.CostSource, serving, modality bool, orgPricing *tenant.CostTrackingConfig, c *attemptCost) bool {
 	if listSource == models.CostSourceUnpriced && p.priceFromFallbackDB(rc, a, usage, serving, modality, orgPricing, c) {
-		rc.Metadata[MetadataFallback] = FallbackCatalogue
+		if rc.Metadata[MetadataFallback] == "" { // the budget must see any stated cost in the total
+			rc.Metadata[MetadataFallback] = FallbackCatalogue
+		}
 		return true
 	}
 	if !serving {

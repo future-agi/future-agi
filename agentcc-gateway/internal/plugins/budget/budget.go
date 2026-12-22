@@ -876,7 +876,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	}
 
 	// Global budget tracking.
-	if p.enabled && p.tracker != nil {
+	if p.enabled && p.tracker != nil && !p.onlyResponsePrices(rc) {
 		if cost > 0 {
 			id := extractIdentity(rc)
 
@@ -1122,7 +1122,7 @@ func (p *Plugin) calculateCost(rc *models.RequestContext) float64 {
 
 	// Try reading from metadata first (if cost plugin already ran).
 	costStr, hasCost := rc.Metadata["cost"]
-	if costStr != "" {
+	if costStr != "" && (rc.Metadata["cost_fallback"] != "response" || p.onlyResponsePrices(rc)) {
 		if cost, err := strconv.ParseFloat(costStr, 64); err == nil {
 			return cost
 		}
@@ -1171,11 +1171,29 @@ func (p *Plugin) calculateCost(rc *models.RequestContext) float64 {
 	return cost
 }
 
+// onlyResponsePrices reports whether rc's cost is known only from its
+// response (cost_fallback "response"): the operator's table has no price for
+// its model, which would be used first. The org's own counters record such a
+// cost, since the org chose the provider. The node-wide tracker does not: one
+// org's provider could state a cost that uses up a budget every org shares.
+func (p *Plugin) onlyResponsePrices(rc *models.RequestContext) bool {
+	if rc.Metadata["cost_fallback"] != "response" {
+		return false
+	}
+	if p.pricing == nil {
+		return true
+	}
+	_, resolved := p.pricing.pricing[rc.ResolvedModel]
+	_, asked := p.pricing.pricing[rc.Model]
+	return !resolved && !asked
+}
+
 // isFreeCatalogueTokenRequest reports whether rc was priced as a stated-free
 // token model from the catalogue (cost absent, cost_source == "catalogue").
 func isFreeCatalogueTokenRequest(rc *models.RequestContext, hasCost bool) bool {
 	switch rc.EndpointType {
-	case "", "chat", "completion", "completions", "responses", "embedding":
+	case "", "chat", "completion", "completions", "responses", "messages", "embedding",
+		"anthropic_messages", "genai_generate", "genai_stream":
 		return !hasCost && rc.Metadata["cost_source"] == "catalogue"
 	default:
 		return false

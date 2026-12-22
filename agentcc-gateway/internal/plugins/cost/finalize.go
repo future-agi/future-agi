@@ -216,7 +216,7 @@ func (p *Plugin) priceAttempt(rc *models.RequestContext, a *models.Attempt, serv
 			c.source = models.CostSourceModelDB
 			return c
 		}
-		if !c.managed && p.priceAfterMiss(rc, &priced, usage, listSource, serving, modality, orgPricingSnapshot, &c) {
+		if !c.managed && !prepaidKey(rc) && p.priceAfterMiss(rc, &priced, usage, listSource, serving, modality, orgPricingSnapshot, &c) {
 			return c
 		}
 		if c.managed {
@@ -408,7 +408,9 @@ func (p *Plugin) isStatedFree(rc *models.RequestContext, a *models.Attempt, orgP
 		}
 		return db.StatedFree(alias, a.Provider, table) || db.StatedFree(wire, a.Provider, wireTable)
 	}
-	if rc.EndpointType != "" && rc.EndpointType != "chat" && rc.EndpointType != "responses" && rc.EndpointType != "messages" && rc.EndpointType != "completion" && rc.EndpointType != "completions" {
+	switch rc.EndpointType {
+	case "", "chat", "responses", "messages", "completion", "completions", "anthropic_messages", "genai_generate", "genai_stream":
+	default:
 		return false
 	}
 	if db.StatedFree(a.Model, a.Provider, table) {

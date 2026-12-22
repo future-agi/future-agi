@@ -377,7 +377,8 @@ providers:
   # proxy, a custom-named provider) is priced from the catalogue. When neither
   # it nor model_database.fallback_catalogue_url has a price for the model, a
   # numeric usage.cost in that provider's response is recorded, read as USD
-  # (OpenAI-format providers, own-key calls only; not when is_byok is true).
+  # (OpenAI-format providers, own-key calls only; not when is_byok is true, nor
+  # for a prepaid key_type: managed key).
   # Org custom pricing (cost_tracking.custom_pricing on the org) always wins.
   # A stated cost that is missing, null, non-numeric or negative falls back to
   # the catalogue; a stated 0 is recorded as 0. A non-zero stated cost that six
@@ -783,7 +784,10 @@ routing:
 # catalogue (the model database), or unpriced (no price known).
 # cost_fallback is set when the model database had no price for the model:
 # "catalogue" (priced from model_database.fallback_catalogue_url) or
-# "response" (the usage.cost of a provider other than those three).
+# "response" (the usage.cost of a provider other than those three). A
+# "response" cost counts against the org's own budgets, never the node-wide
+# budgets: section; cost_tracking.custom_pricing for the model replaces it in
+# both.
 # A provider_reported row also carries cost_reported_unit
 # (openrouter_credits | usd | usd_ticks), cost_catalogue (what the catalogue
 # would have charged), cost_is_byok ("true" on an OpenRouter BYOK call) and
@@ -1100,6 +1104,7 @@ guardrails:
 # model_database:
 #   validation_enabled: true                 # reject requests for unknown models
 #   # A second price list in LiteLLM's format, read only for an own-key call
+#   # (never one with a prepaid key_type: managed key)
 #   # whose model has no price in the first (catalogue_url). Off by default;
 #   # fetched every catalogue_sync_interval. The same URL as catalogue_url is
 #   # not fetched again.

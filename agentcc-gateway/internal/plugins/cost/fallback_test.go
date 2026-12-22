@@ -124,11 +124,14 @@ func TestCostSourceOrder(t *testing.T) {
 		{"5 the response", "acme", "nobody-lists-this", usage, "0.500000", "provider_reported", FallbackResponse},
 		{"6 no price", "acme", "nobody-lists-this", `{"prompt_tokens":1000,"completion_tokens":100}`, "", "unpriced", ""},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			rc := answeredRC(t, tc.provider, tc.model, tc.usage)
-			fallbackPlugin(store, nil).ProcessResponse(context.Background(), rc)
-			checkPriced(t, rc, tc.cost, tc.source, tc.fallback)
-		})
+		for _, endpoint := range []string{"", "chat", "completion", "responses", "messages", "anthropic_messages", "genai_generate", "genai_stream"} {
+			t.Run(tc.name+"/"+endpoint, func(t *testing.T) {
+				rc := answeredRC(t, tc.provider, tc.model, tc.usage)
+				rc.EndpointType = endpoint
+				fallbackPlugin(store, nil).ProcessResponse(context.Background(), rc)
+				checkPriced(t, rc, tc.cost, tc.source, tc.fallback)
+			})
+		}
 	}
 }
 
@@ -190,6 +193,13 @@ func TestSecondListRates(t *testing.T) {
 		rc.Metadata["model_alias"] = "half-price"
 		fallbackPlugin(nil, nil).ProcessResponse(context.Background(), rc)
 		checkPriced(t, rc, "0.000600", "catalogue", FallbackCatalogue)
+	})
+	t.Run("provider under another name than the list's", func(t *testing.T) {
+		rc := answeredRC(t, "acme_global", "new-model", `{"prompt_tokens":1000,"completion_tokens":100}`)
+		p := fallbackPlugin(nil, nil)
+		p.SetPriceTables(func(_, _ string) string { return "acme" })
+		p.ProcessResponse(context.Background(), rc)
+		checkPriced(t, rc, "0.001200", "catalogue", FallbackCatalogue)
 	})
 	t.Run("embedding", func(t *testing.T) {
 		rc := embeddingRC("new-embed", "acme", nil)
@@ -263,6 +273,30 @@ func TestResponseCostAccepted(t *testing.T) {
 				t.Errorf("unit = %q", rc.Metadata[MetadataReportedUnit])
 			}
 		})
+	}
+}
+
+// The response is the serving attempt's: its cost is counted once, not for a
+// failed attempt too.
+func TestResponseCostIsTheServingAttemptsAlone(t *testing.T) {
+	rc := answeredRC(t, "acme", "nobody-lists-this", `{"prompt_tokens":1000,"completion_tokens":100,"cost":0.5}`)
+	addAttempt(rc, models.Attempt{Provider: "acme", CredentialType: models.CredentialBYOK, Kind: models.AttemptPrimary, Outcome: models.OutcomeError, PromptTokens: 1000})
+	addAttempt(rc, models.Attempt{Provider: "acme", CredentialType: models.CredentialBYOK, Kind: models.AttemptRetry, Outcome: models.OutcomeSuccess})
+	fallbackPlugin(nil, nil).ProcessResponse(context.Background(), rc)
+	if rc.Metadata["cost"] != "0.500000" {
+		t.Errorf("metadata = %v, want a cost of 0.500000", rc.Metadata)
+	}
+}
+
+// A total that holds a stated cost says so, whatever a later attempt that
+// failed was priced from: budgets read it (cost_fallback).
+func TestStatedCostStaysMarkedAfterALaterAttempt(t *testing.T) {
+	rc := answeredRC(t, "acme", "nobody-lists-this", `{"prompt_tokens":1000,"completion_tokens":100,"cost":0.5}`)
+	addAttempt(rc, models.Attempt{Provider: "acme", CredentialType: models.CredentialBYOK, Kind: models.AttemptPrimary, Outcome: models.OutcomeSuccess})
+	addAttempt(rc, models.Attempt{Provider: "acme", Model: "new-model", CredentialType: models.CredentialBYOK, Kind: models.AttemptModelFallback, Outcome: models.OutcomeError, PromptTokens: 1000})
+	fallbackPlugin(nil, nil).ProcessResponse(context.Background(), rc)
+	if rc.Metadata["cost"] != "0.501000" || rc.Metadata[MetadataFallback] != FallbackResponse {
+		t.Errorf("metadata = %v, want 0.501000 marked as from the response", rc.Metadata)
 	}
 }
 
