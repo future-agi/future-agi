@@ -7,6 +7,7 @@ from django.http import Http404
 from django.utils import timezone
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.utils.urls import remove_query_param, replace_query_param
@@ -68,20 +69,26 @@ class AgentccSessionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
     def _out_of_range_page_response(self, request, queryset):
         total = queryset.count()
-        page_size = self.paginator.get_page_size(request) if self.paginator else None
+        paginator = self.paginator
+        page_size = (
+            paginator.get_page_size(request)
+            if isinstance(paginator, PageNumberPagination)
+            else None
+        )
         last_page = math.ceil(total / page_size) if (page_size and total > 0) else 0
         previous_url = None
-        if last_page > 1 and self.paginator is not None:
-            previous_url = replace_query_param(
-                request.build_absolute_uri(),
-                self.paginator.page_query_param,
-                last_page,
-            )
-        elif last_page == 1 and self.paginator is not None:
-            previous_url = remove_query_param(
-                request.build_absolute_uri(),
-                self.paginator.page_query_param,
-            )
+        if isinstance(paginator, PageNumberPagination):
+            if last_page > 1:
+                previous_url = replace_query_param(
+                    request.build_absolute_uri(),
+                    paginator.page_query_param,
+                    last_page,
+                )
+            elif last_page == 1:
+                previous_url = remove_query_param(
+                    request.build_absolute_uri(),
+                    paginator.page_query_param,
+                )
         return Response(
             {
                 "count": total,
