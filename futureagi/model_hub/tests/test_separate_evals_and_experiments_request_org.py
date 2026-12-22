@@ -127,13 +127,24 @@ def test_experiments_scoped_helpers_refuse_unbound_and_allow_bound():
         assert experiments._scoped_prompt_versions(unbound) == "EMPTY_PV"
         mock_pv_none.assert_called_once()
 
-    with patch(
-        "model_hub.services.dataset_permissions.visible_datasets",
-        return_value="BOUND_DS",
-    ) as mock_visible:
+    with (
+        patch(
+            "model_hub.views.experiments._request_workspace_filter",
+            return_value=experiments.Q(),
+        ),
+        patch(
+            "model_hub.views.experiments.Dataset.objects.filter",
+            return_value="FILTERED_DS",
+        ) as mock_ds_filter,
+        patch(
+            "model_hub.services.dataset_permissions.visible_datasets",
+            return_value="BOUND_DS",
+        ) as mock_visible,
+    ):
         assert experiments._scoped_dataset_queryset(bound) == "BOUND_DS"
-        mock_visible.assert_called_once()
-        assert mock_visible.call_args.kwargs["organization"] is org
+        mock_ds_filter.assert_called_once()
+        assert mock_ds_filter.call_args.kwargs["organization"] is org
+        mock_visible.assert_called_once_with(bound, "FILTERED_DS")
 
 
 def test_experiment_feedback_v2_refuses_unbound_and_allows_bound():
