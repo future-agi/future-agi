@@ -1,18 +1,23 @@
 """What the map build reads at volume, and that it draws the same map.
 
-- A group's links are counted from the drawn units (each weighted by the
-  units its dot stands for), not by a grouped join over the whole week: where
-  every unit is drawn they are the grouped join's exact shares.
+- A group's links are exact: counted by one grouped read of the week's
+  assignments in the grouping and its paired ones (``_pair_counts``), the
+  shares the old grouped join over the whole week gave, however many units
+  a dot stands for.
 - Every cluster's dots, both weeks, come from one ranked read
-  (``_sample_all``): the same rows ``_sample`` gives each cluster and week.
-- Every lobed topic's counted parts come from one read per paired grouping:
-  the counts each topic's own read gave.
+  (``_sample_all``): the same rows ``_sample`` gives each cluster and week,
+  drawn from the units the counts count.
+- Every lobed topic's counted parts come from the same paired counts: the
+  counts each topic's own read gave; a topic page of another kind counts
+  its parts from the ones its build kept.
 - A build that has lapsed is served while one rebuild runs in the
-  background.
+  background, at most REBUILD_THREADS at once in a process; storing a build
+  drops the one it replaces.
 """
 
 from __future__ import annotations
 
+import threading
 from collections import Counter, defaultdict
 from datetime import timedelta
 
@@ -194,18 +199,28 @@ def _links_world(project):
 
 
 @pytest.mark.parametrize("lens", ["want", "did"])
-def test_links_from_the_drawn_units_are_the_grouped_joins_exact_shares(
-    live_project, no_map_lobes, lens
+@pytest.mark.parametrize("sparse", [False, True], ids=["every-unit", "sampled"])
+def test_links_are_the_grouped_joins_exact_shares(
+    live_project, no_map_lobes, monkeypatch, lens, sparse
 ):
+    if sparse:
+        # A dot stands for several units, and small groups draw few dots:
+        # links counted from the dots would differ from the exact ones.
+        monkeypatch.setattr(map_read, "MAX_DOTS_WEEK", 10)
+        monkeypatch.setattr(map_read, "MIN_DOTS", 2)
+        monkeypatch.setattr(map_read, "MIN_DOTS_LAST", 1)
     _links_world(live_project)
 
     result = maps.model_for(live_project, lens)
 
     assert result["meta"]["state"] == "ok"
     # What the build keeps for topic pages is never sent.
-    assert map_read.SUBTOPIC_COUNTS not in result
-    # One dot a unit: every unit of the week is drawn.
-    assert result["meta"]["sessions_per_point"] == 1
+    assert not map_read.PRIVATE_KEYS & set(result)
+    if sparse:
+        assert result["meta"]["sessions_per_point"] > 1
+        assert any(c["dots"] < c["size"] for c in result["clusters"] if c["size"])
+    else:
+        assert result["meta"]["sessions_per_point"] == 1
     pairs = [map_read.LINK_LENS[lens], *map_read.EXTRA_LINK_LENS.get(lens, ())]
     old = {pair: _old_links(live_project, lens, pair) for pair in pairs}
     linked = 0
@@ -218,34 +233,47 @@ def test_links_from_the_drawn_units_are_the_grouped_joins_exact_shares(
     assert linked >= 3
 
 
-def test_links_are_weighted_by_the_units_each_dot_stands_for():
+def test_links_count_the_units_with_no_paired_topic_as_other():
     refunds, other = "t-refunds", map_read.OTHER
     # Topic ids that sort as named (a tie in share goes to the lower id).
     s1, s2, d1, d2 = (f"00000000-0000-0000-0000-00000000000{n}" for n in range(1, 5))
-    drawn = [
-        (refunds, {"short": s1, "did": d1}, 10.0),
-        (refunds, {"short": s2}, 10.0),
-        (refunds, {"short": None, "did": d1}, 10.0),
-        (other, {"did": d2}, 2.5),
-        (other, {"did": d1}, 7.5),
+    login = "t-login"
+    rows = [
+        # Refunds 10 units (2 of them its subtopic's), Login merged into it 2.
+        [refunds, None, None, None, 8],
+        [refunds, "t-late", None, None, 2],
+        [login, None, None, None, 2],
+        [refunds, None, "short", s1, 5],
+        [refunds, "t-late", "short", s2, 2],
+        [login, None, "short", s2, 1],
+        # A unit with no shortfall: no link in Where it falls short.
+        [refunds, None, "short", None, 3],
+        [refunds, None, "did", d1, 6],
+        # No topic in What the AI did: its Other.
+        [refunds, None, "did", None, 1],
+        # Other's 4 units: 1 with no did assignment at all.
+        [None, None, None, None, 4],
+        [None, None, "did", d2, 3],
     ]
 
-    short = map_read._links_to(drawn, "short")
-    did = map_read._links_to(drawn, "did")
+    def resolve(topic_id):
+        return refunds if topic_id == login else topic_id
 
-    # A unit with no shortfall has no link; one with no did assignment is
-    # Other there.
+    short = map_read._links_to(rows, resolve, "short")
+    did = map_read._links_to(rows, resolve, "did")
+
     assert [(link["cluster_id"], link["share"]) for link in short[refunds]] == [
-        (s1, 0.5),
-        (s2, 0.5),
+        (s1, 0.625),
+        (s2, 0.375),
     ]
+    # Refunds' 12 units: D1 6, Other 1 + the 5 with no did assignment.
     assert [(link["cluster_id"], link["share"]) for link in did[refunds]] == [
-        (d1, round(2 / 3, 4)),
-        (other, round(1 / 3, 4)),
+        (d1, 0.5),
+        (other, 0.5),
     ]
     assert [(link["cluster_id"], link["share"]) for link in did[other]] == [
-        (d1, 0.75),
-        (d2, 0.25),
+        (d2, 0.75),
+        (other, 0.25),
     ]
     # No topic of these ids: the names fall back to Other's.
     assert {link["name"] for link in did[other]} == {"Other"}
@@ -351,8 +379,9 @@ def _old_counted(project, lens, topic_id, key, value, window):
     )
 
 
+@pytest.mark.parametrize("kept", [False, True], ids=["read", "from-build"])
 def test_every_lobed_topics_parts_are_counted_as_each_topic_counted_them(
-    live_project,
+    live_project, monkeypatch, kept
 ):
     refunds = topic(live_project, "Refunds")
     late = topic(live_project, "Refund late", parent=refunds)
@@ -399,10 +428,32 @@ def test_every_lobed_topics_parts_are_counted_as_each_topic_counted_them(
         for cid, rules in pairs.items()
     }
     window = (THIS_START, NOW)
+    kept_pairs = None
+    if kept:
+        # The build's paired counts (short and did for want): only the
+        # groupings they don't hold (feel) are read.
+        lenses = map_read._paired_lenses("want")
+        kept_pairs = {
+            "lenses": list(lenses),
+            "rows": map_read._pair_counts(live_project, "want", window, lenses),
+        }
+    reads = []
+    real = map_read._pair_counts
+    monkeypatch.setattr(
+        map_read,
+        "_pair_counts",
+        lambda *args: reads.append(args[3]) or real(*args),
+    )
 
     map_read._count_parts(
-        live_project, "want", [(c, cid) for cid, c in clusters.items()], window
+        live_project,
+        "want",
+        [(c, cid) for cid, c in clusters.items()],
+        window,
+        pairs=kept_pairs,
     )
+
+    assert reads == [["feel"] if kept else ["feel", "short"]]
 
     seen = []
     for cid, rules in pairs.items():
@@ -524,3 +575,155 @@ def test_a_map_that_cannot_be_drawn_drops_the_last_build(
     assert maps.model_for(live_project)["meta"]["state"] == "ok"
     assert cache.get(key) is None
     assert maps.model_for(live_project)["meta"]["state"] == "sorting"
+
+
+def _rebuild_threads():
+    return [t for t in threading.enumerate() if t.name == "topics-map-rebuild"]
+
+
+def test_rebuilds_at_once_are_capped_per_process(monkeypatch):
+    monkeypatch.setattr(map_read, "_rebuilds", threading.BoundedSemaphore(2))
+    go = threading.Event()
+    ran = []
+
+    def work():
+        go.wait(10)
+        ran.append(1)
+
+    assert map_read._start_rebuild(work)
+    assert map_read._start_rebuild(work)
+    # Two run already: a third is held back.
+    assert not map_read._start_rebuild(work)
+    go.set()
+    for thread in _rebuild_threads():
+        thread.join(10)
+    assert ran == [1, 1]
+    # Each gave its place back.
+    assert map_read._start_rebuild(lambda: ran.append(2))
+    for thread in _rebuild_threads():
+        thread.join(10)
+    assert ran == [1, 1, 2]
+
+
+def test_a_lapsed_read_past_the_cap_is_served_and_asks_again(
+    live_project, no_map_lobes, monkeypatch
+):
+    from tracer.services.exact_aggregation_cache import (
+        claim_single_flight_slot,
+        release_single_flight_slot,
+    )
+
+    full = threading.BoundedSemaphore(1)
+    full.acquire()
+    monkeypatch.setattr(map_read, "_rebuilds", full)
+    refunds = topic(live_project, "Refund status")
+    maps.layout(live_project, "want")
+    maps.group(live_project, "want", refunds, 6, prefix="r")
+    maps.model_for(live_project)
+    _lapse(live_project)
+    maps.group(live_project, "want", refunds, 1, prefix="new", days_ago=2)
+
+    result = maps.model_for(live_project)
+
+    cluster = next(c for c in result["clusters"] if c["id"] == str(refunds.id))
+    assert cluster["size"] == 6
+    assert _rebuild_threads() == []
+    # Its rebuild slot was given back: the next read asks again.
+    slot = f"{_key(live_project)}:{map_read.REBUILD_STAMP}"
+    token = claim_single_flight_slot(slot, timeout_seconds=5)
+    assert token is not None
+    release_single_flight_slot(slot, token)
+
+
+# ─── Redis: a build drops the one it replaces ────────────────────────────────
+def test_storing_a_build_drops_the_one_it_replaces(live_project, no_map_lobes):
+    refunds = topic(live_project, "Refund status")
+    maps.layout(live_project, "want")
+    maps.group(live_project, "want", refunds, 6, prefix="r")
+    later = NOW + timedelta(hours=1)
+
+    def read(end):
+        map_read.map_model(
+            live_project,
+            "want",
+            window=(end - timedelta(days=7), end),
+            unit_ids=None,
+            topic_id=None,
+            max_points=6000,
+            compare=False,
+        )
+        fresh = (
+            f"{map_read._open_suggestions(live_project, 'want')}:"
+            f"{map_read._topics_changed(live_project, 'want')}"
+        )
+        return f"{map_read._cache_key(live_project, 'want', 'v1', end)}:{fresh}"
+
+    first = read(NOW)
+    assert cache.get(first) is not None
+    # The next hour's build drops the hour's before it, with its stamp.
+    second = read(later)
+    assert cache.get(second) is not None
+    assert cache.get(first) is None
+    assert cache.get(f"{first}:{map_read.FRESH_STAMP}") is None
+    # A past window's build replaces nothing.
+    assert read(NOW) == first
+    assert cache.get(first) is not None
+    assert cache.get(second) is not None
+    # An edit within the hour: the build from before it is dropped.
+    refunds.name = "Refunds and returns"
+    refunds.save()
+    third = read(later)
+    assert third != second
+    assert cache.get(third) is not None
+    assert cache.get(second) is None
+
+
+# ─── Count scoping: the dots are the counted units ───────────────────────────
+def test_dots_are_drawn_from_the_units_the_counts_count(live_project, no_map_lobes):
+    from tracer.models.topics import TopicSessionFact
+
+    refunds = topic(live_project, "Refund status")
+    maps.layout(live_project, "want")
+    made = maps.group(live_project, "want", refunds, 8, prefix="r")
+    # Live assignments whose facts the counts don't count: one deleted, one
+    # started before the window.
+    gone, moved = made[0], made[1]
+    TopicSessionFact._base_manager.filter(id=gone.id).update(deleted=True)
+    TopicSessionFact._base_manager.filter(id=moved.id).update(
+        started_at=NOW - timedelta(days=20)
+    )
+
+    result = maps.model_for(live_project)
+
+    cluster = next(c for c in result["clusters"] if c["id"] == str(refunds.id))
+    drawn = {
+        p["id"]
+        for p in result["points"]
+        if p["cluster_id"] == str(refunds.id) and p["day"] >= map_read.WEEK
+    }
+    assert cluster["size"] == 6
+    assert drawn == {f.unit_id for f in made[2:]}
+
+
+# ─── A topic page of another kind: its parts from the build's counts ─────────
+def test_a_behaviour_page_counts_its_parts_from_the_kept_pairs(
+    live_project, no_map_lobes, monkeypatch
+):
+    looked = topic(live_project, "Looked up the order", lens="did")
+    refunds = topic(live_project, "Refunds")
+    maps.layout(live_project, "did")
+    for f in maps.group(live_project, "did", looked, 5, prefix="d"):
+        maps.assign(live_project, "want", f, refunds)
+    passed = []
+    monkeypatch.setattr(
+        map_read,
+        "_counted_parts",
+        lambda *args, **kwargs: passed.append(kwargs.get("pairs")),
+    )
+
+    result = maps.model_for(live_project, "did", topic_id=str(looked.id))
+
+    assert not map_read.PRIVATE_KEYS & set(result)
+    assert len(passed) == 1
+    assert passed[0]["lenses"] == ["want"]
+    assert [str(looked.id), None, "want", str(refunds.id), 5] in passed[0]["rows"]

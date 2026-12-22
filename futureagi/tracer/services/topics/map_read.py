@@ -104,8 +104,7 @@ KIND_OF_LENS = {
     "feel": "feeling",
     "did": "behaviour",
 }
-# The lens each cluster's links pair with (counted over the drawn units,
-# ``_links_to``).
+# The lens each cluster's links pair with (exact counts, ``_pair_counts``).
 LINK_LENS = {"want": "short", "short": "want", "feel": "want", "did": "want"}
 # Groupings a lens also links to, after its paired one: a want topic's panel
 # lists What the AI did.
@@ -135,8 +134,19 @@ FRESH_STAMP = "fresh"
 # This week's units by topic and subtopic, kept with a build for a topic
 # page's subtopics (``_focus``) and taken off every answer (``map_model``).
 SUBTOPIC_COUNTS = "_subtopic_counts"
+# This week's units by own topic and subtopic and paired topic
+# (``_pair_counts``), kept with a build for a topic page's counted parts
+# (``_focus``) and taken off every answer.
+PAIR_COUNTS = "_pair_counts"
+PRIVATE_KEYS = frozenset({SUBTOPIC_COUNTS, PAIR_COUNTS})
 REBUILD_STAMP = "rebuild"
 REBUILD_SLOT_S = 300
+# Background rebuilds at once in one process (``_start_rebuild``); a lapsed
+# read past them is served the kept build and asks again on its next read.
+REBUILD_THREADS = 2
+# Per project and grouping: the key of the newest build kept, so storing the
+# build that replaces it drops it (``_supersede``).
+LATEST_BUILD = "topics-map-latest"
 # The built-in groupings the hub can map, then the map's own.
 MAPPED_LENSES = ("want", "short", "feel")
 MAP_ONLY_LENS = "did"
@@ -600,7 +610,10 @@ def _week_counts(
     each joined to its assignment in the grouping when it has one (Where it
     falls short: one with a topic): the facts are read once for all of it,
     and the assignments from their covering index alone
-    (``topic_asg_window_cover_idx``), with the units counted by fact."""
+    (``topic_asg_window_cover_idx``), with the units counted by fact. A
+    unit counts when its fact is live and started in the window and so does
+    its assignment; the dots are drawn from the same units
+    (``store.with_fact_scope`` on the ranked read)."""
     from django.db.models import FilteredRelation
 
     from tracer.services.topics import store
@@ -1484,7 +1497,7 @@ def map_model(
         result = _focus(project, lens, result, str(topic_id), this_start, end)
     if unit_ids is not None:
         result = _matched(project, lens, result, unit_ids, (day0, end), this_start)
-    return {key: value for key, value in result.items() if key != SUBTOPIC_COUNTS}
+    return {key: value for key, value in result.items() if key not in PRIVATE_KEYS}
 
 
 def _hour_build(
@@ -1550,6 +1563,7 @@ def _hour_build(
             # Kept for KEPT_S, fresh for ttl (its stamp): one copy serves both.
             cache.set(key, result, timeout=60 if sorting else KEPT_S)
             _mark_fresh(key, ttl)
+            _supersede(project, lens, key, end)
             if warm and not sorting:
                 _note_warm_build(key, read)
         else:
@@ -1577,9 +1591,31 @@ def _mark_fresh(key: str, ttl: int) -> None:
 
 def _drop_build(key: str) -> None:
     try:
-        cache.delete_many([key, f"{key}:{FRESH_STAMP}"])
+        cache.delete_many([key, f"{key}:{FRESH_STAMP}", f"{key}:{WARM_STAMP}"])
     except Exception:  # noqa: BLE001 - it lapses on its own
         logger.warning("topics_map_build_undropped", exc_info=True)
+
+
+def _supersede(project, lens: str, key: str, end) -> None:
+    """Notes ``key`` as the grouping's newest build kept and drops the one
+    it replaces: the build of an earlier hour, or of the same hour before
+    an edit, a decided suggestion or a new layout (another key). So the
+    builds kept for KEPT_S stay about one per project and grouping, not one
+    per hour and edit. A build of an earlier hour than the newest (a read
+    of a past window) replaces nothing and lapses on its own. Two builds
+    stored at once may leave one undropped; it lapses too."""
+    latest = f"{LATEST_BUILD}:{project.id}:{lens}"
+    hour = end.strftime("%Y-%m-%dT%H")
+    try:
+        last = cache.get(latest)
+        if isinstance(last, dict) and str(last.get("hour") or "") > hour:
+            return
+        cache.set(latest, {"key": key, "hour": hour}, timeout=KEPT_S)
+        if isinstance(last, dict) and last.get("key") and last["key"] != key:
+            old = str(last["key"])
+            cache.delete_many([old, f"{old}:{FRESH_STAMP}", f"{old}:{WARM_STAMP}"])
+    except Exception:  # noqa: BLE001 - the build it replaces lapses on its own
+        logger.warning("topics_map_superseded_undropped", exc_info=True)
 
 
 def _revalidate(project, config, lens, unit, layout, end, key: str) -> None:
@@ -1624,7 +1660,12 @@ def _revalidate(project, config, lens, unit, layout, end, key: str) -> None:
 
 def _start_rebuild(work: Callable[[], None]) -> bool:
     """Runs ``work`` on a thread of its own, with its own database
-    connections; False when no thread could be started."""
+    connections, at most REBUILD_THREADS at once in this process; False
+    when none is free or no thread could be started (the caller serves the
+    kept build, and its next read asks again)."""
+    if not _rebuilds.acquire(blocking=False):
+        logger.info("topics_map_rebuild_deferred")
+        return False
 
     def run(context) -> None:
         from django.db import connections
@@ -1632,7 +1673,10 @@ def _start_rebuild(work: Callable[[], None]) -> bool:
         try:
             context.run(work)
         finally:
-            connections.close_all()
+            try:
+                connections.close_all()
+            finally:
+                _rebuilds.release()
 
     thread = threading.Thread(
         target=run,
@@ -1644,8 +1688,13 @@ def _start_rebuild(work: Callable[[], None]) -> bool:
         thread.start()
     except RuntimeError:  # no thread to be had: the next read asks again
         logger.warning("topics_map_rebuild_thread_unstarted", exc_info=True)
+        _rebuilds.release()
         return False
     return True
+
+
+# The background rebuilds running in this process (``_start_rebuild``).
+_rebuilds = threading.BoundedSemaphore(REBUILD_THREADS)
 
 
 def _newest_read(project) -> str | None:
@@ -1996,8 +2045,16 @@ def _focus(project, lens, model: dict, topic_id: str, this_start, end) -> dict:
         counted=model.get(SUBTOPIC_COUNTS),
     )
     if focus["kind"] != "topic":
-        # A topic's parts were counted with the build, on the same week.
-        _counted_parts(project, lens, focus, topic_id, (this_start, end))
+        # A topic's parts were counted with the build, on the same week; any
+        # other kind's are counted here from the paired counts it kept.
+        _counted_parts(
+            project,
+            lens,
+            focus,
+            topic_id,
+            (this_start, end),
+            pairs=model.get(PAIR_COUNTS),
+        )
     keep = {topic_id, *(focus.get("neighbors") or [])[:FOCUS_NEIGHBOURS]}
     return {
         **model,
@@ -2025,21 +2082,22 @@ def _flag_since_layout(clusters, by_id, layout) -> None:
         )
 
 
-def _counted_parts(project, lens, focus: dict, topic_id: str, window) -> None:
+def _counted_parts(
+    project, lens, focus: dict, topic_id: str, window, pairs=None
+) -> None:
     """A topic page's failing parts named after a topic of the paired
     grouping carry the count the page's Breakdown gives that pair: the
     topic's units of the week that the paired topic also holds, counted
-    rather than added up from the dots' weights. At most MAX_LOBES counts."""
-    _count_parts(project, lens, [(focus, topic_id)], window)
+    rather than added up from the dots' weights. At most MAX_LOBES counts.
+    ``pairs`` is the build's paired counts (``PAIR_COUNTS``)."""
+    _count_parts(project, lens, [(focus, topic_id)], window, pairs=pairs)
 
 
-def _count_parts(project, lens, groups, window) -> None:
+def _count_parts(project, lens, groups, window, pairs=None) -> None:
     """``_counted_parts`` for each ``(cluster, topic id)`` of ``groups`` at
-    once: one grouped read per paired grouping for all of them (not one per
-    topic), joining the two groupings' assignments of the week on the unit's
-    fact, each side read from its covering index alone."""
-    from django.db import connections
-
+    once, from the week's paired counts (``_pair_counts``): ``pairs``
+    (``{"lenses": [...], "rows": [...]}``, as the build keeps them), and one
+    read for any paired grouping they don't hold."""
     from tracer.services.topics import store
 
     parts = []
@@ -2067,40 +2125,25 @@ def _count_parts(project, lens, groups, window) -> None:
             if target in ids:
                 ids.add(merged)
         ids_of[topic_id] = ids
-    every = sorted({tid for ids in ids_of.values() for tid in ids})
-    mine = (
-        store.assignments(project, lens, window=window, include_other=False)
-        .filter(Q(topic_id__in=every) | Q(sub_topic_id__in=every))
-        .order_by()
-        .values(c_fact=F("fact_id"), c_topic=F("topic_id"), c_sub=F("sub_topic_id"))
-    )
-    mine_sql, mine_params = store.sql_of(mine)
+    rows = list((pairs or {}).get("rows") or [])
+    held = set((pairs or {}).get("lenses") or ())
+    missing = sorted(key for key in wanted if key not in held)
+    if missing:
+        rows += [
+            row
+            for row in _pair_counts(project, lens, window, missing)
+            if row[2] is not None
+        ]
     found: Counter = Counter()
-    for key, values in wanted.items():
-        # Every paired topic of the week is counted (the ones not asked for
-        # are left out below): a read by topic would leave the covering
-        # index for the rows.
-        paired = (
-            store.assignments(project, key, window=window, include_other=False)
-            .order_by()
-            .values(p_fact=F("fact_id"), p_topic=F("topic_id"))
-        )
-        paired_sql, paired_params = store.sql_of(paired)
-        with connections[paired.db].cursor() as cursor:
-            cursor.execute(
-                f'SELECT p."p_topic", m."c_topic", m."c_sub", COUNT(*) '
-                f"FROM ({paired_sql}) AS p "
-                f'JOIN ({mine_sql}) AS m ON m."c_fact" = p."p_fact" '
-                "GROUP BY 1, 2, 3",
-                (*paired_params, *mine_params),
-            )
-            rows = cursor.fetchall()
-        for paired_topic, own_topic, own_sub, n in rows:
-            if str(paired_topic) not in values:
-                continue
-            for topic_id, ids in ids_of.items():
-                if str(own_topic) in ids or (own_sub and str(own_sub) in ids):
-                    found[(topic_id, key, str(paired_topic))] += int(n)
+    for own_topic, own_sub, paired_lens, paired_topic, n in rows:
+        # A part counts the topic's units (no Other) its paired topic holds.
+        if own_topic is None or paired_lens not in wanted:
+            continue
+        if paired_topic not in wanted[paired_lens]:
+            continue
+        for topic_id, ids in ids_of.items():
+            if own_topic in ids or (own_sub and own_sub in ids):
+                found[(topic_id, paired_lens, paired_topic)] += n
     for focus, topic_id, lobes, linked in parts:
         counted = {}
         for lobe in linked:
@@ -2159,7 +2202,7 @@ def _build(
     max_points,
 ):
     from tracer.models.topics import Topic, TopicStatus
-    from tracer.services.topics import store
+    from tracer.services.topics import analytics, store
 
     every = list(Topic.no_workspace_objects.filter(project=project, lens=lens))
     by_id = {str(t.id): t for t in every}
@@ -2206,9 +2249,25 @@ def _build(
     base = store.assignments(project, lens, window=(day0, end), include_other=True)
     if lens == "short":
         base = base.filter(topic_id__isnull=False)
-    counts, total_all, subs = _week_counts(
-        project, lens, unit, (day0, end), this_start, resolve
-    )
+    # The week counts and the paired counts are read beside each other.
+    paired_lenses = _paired_lenses(lens)
+    got: dict[str, Any] = {}
+
+    def read_counts() -> None:
+        got["counts"] = _week_counts(
+            project, lens, unit, (day0, end), this_start, resolve
+        )
+
+    def read_pairs() -> None:
+        got["pairs"] = _pair_counts(project, lens, (this_start, end), paired_lenses)
+
+    analytics.prefetch([read_counts, read_pairs])
+    if "counts" not in got:
+        read_counts()
+    if "pairs" not in got:
+        read_pairs()
+    counts, total_all, subs = got["counts"]
+    pair_rows = got["pairs"]
     for t in tops:
         counts.setdefault(str(t.id), _no_counts())
     if lens != "short":
@@ -2262,8 +2321,11 @@ def _build(
             q_this.get(island["id"], 0) for island in islands
         )
         plan.append((OTHER, "this", 2 * most, None))
+    # Dots are drawn from the units the counts count: of a live fact that
+    # started in the window (``_week_counts``), on the fact the ranked read
+    # already joins for its outcome.
     drawn = _sample_all(
-        base,
+        store.with_fact_scope(base, project, (day0, end)),
         project,
         lens,
         layout.layout_version,
@@ -2308,10 +2370,6 @@ def _build(
     )
     pts: list[dict] = []
     private: dict[str, dict] = {}
-    # This week's drawn units, each with the group its own assignment counts
-    # under, its links and the units its dot stands for: what the groups'
-    # links are counted from (_cluster_links).
-    drawn_links: list[tuple[str, dict, float]] = []
     for key, week, row in sampled:
         position = where.get(str(row["fact_id"]))
         if position is None:
@@ -2352,10 +2410,6 @@ def _build(
         if lens == "short" and point["links"].get("short") == OTHER:
             point["links"]["short"] = None
         pts.append(point)
-        if week == "this":
-            topic = row.get("topic_id")
-            own = resolve(str(topic)) if topic else OTHER
-            drawn_links.append((own, point["links"], size / dots))
         if lens == "did" and week == "this":
             _collect_did(private, key, row)
 
@@ -2389,7 +2443,7 @@ def _build(
     _flag_since_layout(clusters, by_id, layout)
     _neighbours(clusters)
     color_indexes(clusters)
-    _cluster_links(lens, clusters, drawn_links)
+    _cluster_links(lens, clusters, pair_rows, resolve)
     if lens == "feel":
         _feel_parts(project, clusters, pts)
     if topic_id:
@@ -2398,14 +2452,16 @@ def _build(
     _hook_lobes(project, lens, clusters, pts, days=meta["days"])
     # A failing part named after a topic of the paired grouping carries its
     # counted size on the hub as on the topic page (and its Breakdown), not
-    # its dots' weights added up: one count per such part, kept with the
-    # hour's build, read for every such topic at once.
+    # its dots' weights added up, from the paired counts read with the
+    # week's (a topic page of another kind counts its own from them,
+    # ``_focus``).
+    pairs = {"lenses": list(paired_lenses), "rows": pair_rows}
     lobed = [
         (cluster, str(cluster["id"]))
         for cluster in clusters
         if cluster["kind"] == "topic" and cluster.get("lobes")
     ]
-    _count_parts(project, lens, lobed, (this_start, end))
+    _count_parts(project, lens, lobed, (this_start, end), pairs=pairs)
     if lens == "did":
         _hook_regions(clusters, private)
     meta["releases"] = _releases(project, day0, end)
@@ -2446,8 +2502,9 @@ def _build(
         "clusters": clusters,
     }
     meta["highlights"] = _hook_highlights(model)
-    # Kept with the build for a topic page's subtopics; never sent.
+    # Kept with the build for a topic page's subtopics and parts; never sent.
     model[SUBTOPIC_COUNTS] = subs
+    model[PAIR_COUNTS] = pairs
     return model
 
 
@@ -2896,44 +2953,130 @@ def _stories(
     return keys[:STORY_KEYS_MAX], values
 
 
-def _cluster_links(lens, clusters, drawn) -> None:
-    """Each cluster's top 3 groups in the paired lens, by share of its units
-    this week. What users want also pairs with What the AI did (its links
-    follow, marked ``lens: "did"``), counted the same way as What the AI
-    did's own links back, so both directions agree. ``drawn`` holds this
-    week's drawn units (``_links_to``)."""
+def _paired_lenses(lens: str) -> tuple[str, ...]:
+    """The groupings a lens's links and linked parts pair with: its paired
+    one (LINK_LENS), then the ones it also links to (EXTRA_LINK_LENS)."""
     other_lens = LINK_LENS.get(lens)
     if not other_lens:
+        return ()
+    return (other_lens, *EXTRA_LINK_LENS.get(lens, ()))
+
+
+def _pair_counts(project, lens: str, window, paired_lenses) -> list[list]:
+    """This week's units of the grouping (``window``) by ``[own topic id,
+    own subtopic id, paired lens, paired topic id, units]``, exact, for the
+    groups' links (``_links_to``) and linked parts (``_count_parts``). A
+    row with no paired lens holds the units of that topic and subtopic in
+    all, paired or not; ids are None for no topic.
+
+    One grouped statement: the grouping's assignments of the week joined on
+    the unit's fact to the paired groupings' of the same week (a unit's
+    assignments all carry its fact's start), every side read from the
+    covering index alone (``topic_asg_window_cover_idx``), never the facts
+    or the assignments' rows; a unit holds at most one live assignment per
+    grouping. Where it falls short counts only units with a shortfall."""
+    from django.db import connections
+
+    from tracer.models.topics import TopicAssignment
+    from tracer.services.topics import store
+
+    own = store.assignments(project, lens, window=window, include_other=True)
+    if lens == "short":
+        own = own.filter(topic_id__isnull=False)
+    own = own.order_by().values(
+        o_fact=F("fact_id"), o_topic=F("topic_id"), o_sub=F("sub_topic_id")
+    )
+    own_sql, own_params = store.sql_of(own)
+    rows: list[list] = []
+    with connections[own.db].cursor() as cursor:
+        if paired_lenses:
+            paired = (
+                TopicAssignment.no_workspace_objects.filter(
+                    project_id=project.pk,
+                    lens__in=list(paired_lenses),
+                    started_at__gte=window[0],
+                    started_at__lt=window[1],
+                )
+                .order_by()
+                .values(p_fact=F("fact_id"), p_lens=F("lens"), p_topic=F("topic_id"))
+            )
+            paired_sql, paired_params = store.sql_of(paired)
+            cursor.execute(
+                'SELECT m."o_topic", m."o_sub", p."p_lens", p."p_topic", COUNT(*) '
+                f"FROM ({own_sql}) AS m "
+                f'JOIN ({paired_sql}) AS p ON p."p_fact" = m."o_fact" '
+                "GROUP BY 1, 2, 3, 4 "
+                'UNION ALL SELECT m."o_topic", m."o_sub", NULL, NULL, COUNT(*) '
+                f"FROM ({own_sql}) AS m GROUP BY 1, 2",
+                (*own_params, *paired_params, *own_params),
+            )
+        else:
+            cursor.execute(
+                'SELECT m."o_topic", m."o_sub", NULL, NULL, COUNT(*) '
+                f"FROM ({own_sql}) AS m GROUP BY 1, 2",
+                own_params,
+            )
+        for own_topic, own_sub, paired_lens, paired_topic, n in cursor.fetchall():
+            rows.append(
+                [
+                    str(own_topic) if own_topic else None,
+                    str(own_sub) if own_sub else None,
+                    paired_lens,
+                    str(paired_topic) if paired_topic else None,
+                    int(n),
+                ]
+            )
+    return rows
+
+
+def _cluster_links(lens, clusters, pair_rows, resolve) -> None:
+    """Each cluster's top 3 groups in the paired lens, by share of its units
+    this week (exact, ``_pair_counts``). What users want also pairs with
+    What the AI did (its links follow, marked ``lens: "did"``), counted the
+    same way as What the AI did's own links back, so both directions
+    agree."""
+    pairs = _paired_lenses(lens)
+    if not pairs:
         return
-    pairs = [other_lens, *EXTRA_LINK_LENS.get(lens, ())]
     for cluster in clusters:
         cluster["links"] = []
     for paired_lens in pairs:
-        links = _links_to(drawn, paired_lens)
+        links = _links_to(pair_rows, resolve, paired_lens)
         for cluster in clusters:
             if cluster["size"]:
                 cluster["links"].extend(links.get(cluster["id"], []))
 
 
-def _links_to(drawn, other_lens) -> dict:
-    """{cluster id: its top links in ``other_lens``}, counted over this
-    week's drawn units (``(group its own assignment counts under, its links,
-    the units its dot stands for)``), each weighted by the units its dot
-    stands for. A unit with no assignment in the other grouping is Other
-    there, except in Where it falls short, where a unit with no shortfall
-    has no link. Where every unit of the week is drawn (one dot a unit) the
-    shares are the exact counts; past that they are the dots' estimate,
-    which reads no more than the build has already read."""
+def _links_to(pair_rows, resolve, other_lens) -> dict:
+    """{cluster id: its top links in ``other_lens``}, from the week's paired
+    counts (``_pair_counts``): each unit's own topic, resolved to the group
+    it counts under, against its topic in the other grouping. A unit with
+    no assignment there, or one with no topic, is Other there, except in
+    Where it falls short, where a unit with no shortfall has no link."""
     from tracer.models.topics import Topic
 
     table: dict[str, Counter] = defaultdict(Counter)
-    for own, links, weight in drawn:
-        target = links.get(other_lens)
-        if not target:
+    matched: Counter = Counter()
+    totals: Counter = Counter()
+    for own_topic, _, paired_lens, paired_topic, n in pair_rows:
+        own = resolve(own_topic) if own_topic else OTHER
+        if paired_lens is None:
+            totals[own] += n
+            continue
+        if paired_lens != other_lens:
+            continue
+        matched[own] += n
+        if paired_topic is None:
             if other_lens == "short":
                 continue
-            target = OTHER
-        table[own][str(target)] += weight
+            paired_topic = OTHER
+        table[own][paired_topic] += n
+    if other_lens != "short":
+        # The units with no assignment in the other grouping are its Other.
+        for own, total in totals.items():
+            unpaired = total - matched[own]
+            if unpaired > 0:
+                table[own][OTHER] += unpaired
     ids = {tid for counter in table.values() for tid in counter if tid != OTHER}
     names = {
         str(k): v
