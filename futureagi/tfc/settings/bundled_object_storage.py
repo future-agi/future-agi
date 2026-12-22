@@ -7,9 +7,9 @@ default ``futureagi``, and an .env.example copied by hand gives the password
 as its placeholder ``CHANGEME-set-by-bin-install``. When every key is such a
 shipped value (``is_shipped_key``), deploy/standalone/bin/start gives the store
 a random pair, kept in KEYS_FILE, and exports it to every process it starts. A
-process it does not start, such as ``docker compose exec app python manage.py
-shell``, still has the shipped values: settings.py calls
-``apply_bundled_store_keys`` so that it signs with the store's keys too.
+process it does not start, such as ``docker compose exec app python -c ...``,
+still has the shipped values: settings.py calls ``apply_bundled_store_keys`` so
+that it signs with the store's keys too.
 bin/start and this module tell shipped values apart and read KEYS_FILE by the
 same rules. Nothing here imports Django.
 """

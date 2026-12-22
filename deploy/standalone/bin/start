@@ -179,8 +179,20 @@ resolve_standalone_object_storage_credentials() {
     || ! standalone_is_shipped_object_storage_key "$ROOT_SECRET_ACCESS_KEY"; then
     return 0
   fi
+  if [ -L "$dir" ]; then
+    fail "$dir must not be a symbolic link"
+  fi
+  if [ -e "$dir" ] && [ ! -d "$dir" ]; then
+    fail "$dir must be a directory"
+  fi
   mkdir -p "$dir" || fail "cannot create $dir for the object storage keys"
-  if chown "root:$group" "$dir" 2>/dev/null; then
+  if [ -L "$dir" ]; then
+    fail "$dir must not be a symbolic link"
+  fi
+  if [ -L "$file" ]; then
+    fail "$file must not be a symbolic link"
+  fi
+  if chown -h "root:$group" "$dir" 2>/dev/null; then
     chmod 0750 "$dir" || fail "cannot set permissions 0750 on $dir"
   else
     chmod 0700 "$dir" || fail "cannot set permissions 0700 on $dir"
@@ -197,7 +209,10 @@ resolve_standalone_object_storage_credentials() {
     [ -n "$access" ] || fail "cannot read the object storage keys back from $file"
     echo "[start] MINIO_ROOT_USER and MINIO_ROOT_PASSWORD are the defaults or CHANGEME- placeholders: the bundled object storage uses keys generated for this install, kept in $file" >&2
   fi
-  if chown "root:$group" "$file" 2>/dev/null; then
+  if [ -L "$file" ]; then
+    fail "$file must not be a symbolic link"
+  fi
+  if chown -h "root:$group" "$file" 2>/dev/null; then
     chmod 0640 "$file" || fail "cannot set permissions 0640 on $file"
   else
     chmod 0600 "$file" || fail "cannot set permissions 0600 on $file"

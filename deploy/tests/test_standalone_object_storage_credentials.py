@@ -136,8 +136,8 @@ class ObjectStorageCredentialsTests(unittest.TestCase):
         self.assertEqual(self.mode(self.keys_file), 0o640)
         self.assertEqual(self.mode(self.keys_dir), 0o750)
         chowns = self.chown_log.read_text(encoding="utf-8").splitlines()
-        self.assertIn(f"root:futureagi {self.keys_dir}", chowns)
-        self.assertIn(f"root:futureagi {self.keys_file}", chowns)
+        self.assertIn(f"-h root:futureagi {self.keys_dir}", chowns)
+        self.assertIn(f"-h root:futureagi {self.keys_file}", chowns)
         # Written whole: no temporary file is left next to it.
         names = sorted(path.name for path in self.keys_dir.iterdir())
         self.assertEqual(names, ["object-storage"])
@@ -359,6 +359,75 @@ class ObjectStorageCredentialsTests(unittest.TestCase):
         self.assertEqual(self.mode(self.keys_file), 0o600)
         access, secret = self.file_keys()
         self.assert_store_and_app_use(values, access, secret)
+
+    def test_refuses_symlink_secrets_directory_without_modifying_target(self):
+        target_dir = self.tmp / "victim-root"
+        target_dir.mkdir(mode=0o700)
+        target_dir.chmod(0o700)
+        self.keys_dir.parent.mkdir(parents=True, exist_ok=True)
+        self.keys_dir.symlink_to(target_dir)
+
+        run_env = {
+            "PATH": f"{self.stubs}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+            "LC_ALL": "C",
+            **COMPOSE_DEFAULTS,
+        }
+        result = subprocess.run(
+            [
+                "bash",
+                "-euo",
+                "pipefail",
+                "-c",
+                PROBE,
+                "test",
+                str(START_SCRIPT),
+                str(self.keys_dir),
+            ],
+            env=run_env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("symbolic link", result.stderr)
+        self.assertFalse(self.chown_log.exists())
+        self.assertEqual(self.mode(target_dir), 0o700)
+        self.assertFalse((target_dir / "object-storage").exists())
+
+    def test_refuses_symlink_keys_file_without_modifying_target(self):
+        target_file = self.tmp / "victim-file"
+        target_file.write_text("original\n", encoding="utf-8")
+        target_file.chmod(0o600)
+        self.keys_dir.mkdir(parents=True, exist_ok=True)
+        self.keys_file.symlink_to(target_file)
+
+        run_env = {
+            "PATH": f"{self.stubs}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+            "LC_ALL": "C",
+            **COMPOSE_DEFAULTS,
+        }
+        result = subprocess.run(
+            [
+                "bash",
+                "-euo",
+                "pipefail",
+                "-c",
+                PROBE,
+                "test",
+                str(START_SCRIPT),
+                str(self.keys_dir),
+            ],
+            env=run_env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("symbolic link", result.stderr)
+        self.assertEqual(target_file.read_text(encoding="utf-8"), "original\n")
+        self.assertEqual(self.mode(target_file), 0o600)
 
 
 class ObjectStorageCredentialsWiringTests(unittest.TestCase):
