@@ -12,7 +12,7 @@ import json
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
-from typing import TYPE_CHECKING, Any
+from typing import Any, cast
 
 from django.db import connections, models, router, transaction
 
@@ -88,8 +88,9 @@ def row_activity_write(using):
 
 
 class RowActivityQuerySet(models.QuerySet):
+    # _db and _hints are Django-private QuerySet members absent from django-stubs.
     def _write_database(self):
-        return self._db or router.db_for_write(self.model, **self._hints)
+        return self._db or router.db_for_write(self.model, **self._hints)  # type: ignore[attr-defined]
 
     def update(self, **kwargs):
         with row_activity_write(self._write_database()):
@@ -114,24 +115,32 @@ class RowActivityQuerySet(models.QuerySet):
     delete.queryset_only = True  # type: ignore[attr-defined]
 
 
-# Preserve every existing manager's workspace/soft-delete policy.
-ActivityObjectsManager = BaseModelManager.from_queryset(RowActivityQuerySet)
-ActivityAllObjectsManager = AllObjectsManager.from_queryset(RowActivityQuerySet)
-ActivityNoWorkspaceManager = NoWorkspaceFilterManager.from_queryset(RowActivityQuerySet)
+# Preserve every existing manager's workspace/soft-delete policy. from_queryset
+# is not needed: Django's Manager methods proxy to _queryset_class.
+class ActivityManagerMixin:
+    _queryset_class = RowActivityQuerySet
 
 
-if TYPE_CHECKING:
-    _RowActivityMixinBase = models.Model
-else:
-    _RowActivityMixinBase = object
+class ActivityObjectsManager(ActivityManagerMixin, BaseModelManager):
+    pass
 
 
-class RowActivityWriteMixin(_RowActivityMixinBase):
+class ActivityAllObjectsManager(ActivityManagerMixin, AllObjectsManager):
+    pass
+
+
+class ActivityNoWorkspaceManager(ActivityManagerMixin, NoWorkspaceFilterManager):
+    pass
+
+
+class RowActivityWriteMixin:
     def save_base(self, *args: Any, **kwargs: Any) -> Any:
         using = kwargs.get("using") or (args[3] if len(args) > 3 else None)
-        using = using or router.db_for_write(type(self), instance=self)
+        using = using or router.db_for_write(
+            cast(type[models.Model], type(self)), instance=self
+        )
         with row_activity_write(using):
-            return super().save_base(*args, **kwargs)
+            return cast(Any, super()).save_base(*args, **kwargs)
 
 
 def row_activity_requests(view_class):

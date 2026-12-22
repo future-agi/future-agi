@@ -266,9 +266,11 @@ class Column(BaseModel):
 
 
 class Row(RowActivityWriteMixin, BaseModel):
-    objects = ActivityObjectsManager()
-    all_objects = ActivityAllObjectsManager()
-    no_workspace_objects = ActivityNoWorkspaceManager()
+    # Django managers are class attributes; mypy reads these unannotated
+    # overrides of BaseModel's managers as instance variables.
+    objects = ActivityObjectsManager()  # type: ignore[misc]
+    all_objects = ActivityAllObjectsManager()  # type: ignore[misc]
+    no_workspace_objects = ActivityNoWorkspaceManager()  # type: ignore[misc]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     dataset = models.ForeignKey(Dataset, on_delete=models.CASCADE)
@@ -319,9 +321,11 @@ def validate_column_metadata(value):
 
 
 class Cell(RowActivityWriteMixin, BaseModel):
-    objects = ActivityObjectsManager()
-    all_objects = ActivityAllObjectsManager()
-    no_workspace_objects = ActivityNoWorkspaceManager()
+    # Django managers are class attributes; mypy reads these unannotated
+    # overrides of BaseModel's managers as instance variables.
+    objects = ActivityObjectsManager()  # type: ignore[misc]
+    all_objects = ActivityAllObjectsManager()  # type: ignore[misc]
+    no_workspace_objects = ActivityNoWorkspaceManager()  # type: ignore[misc]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     dataset = models.ForeignKey(
