@@ -5,8 +5,8 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-
 from tfc.utils.base_viewset import no_rows_q
+
 from tracer.views.monitor import UserAlertMonitorLogView, UserAlertMonitorView
 from tracer.views.observation_span import (
     ObservationSpanView,
@@ -69,12 +69,9 @@ def test_monitor_views_ignore_legacy_user_organization():
         assert log_view._visible_alert_queryset() == "EMPTY_ALERTS"
         mock_none.assert_called_once()
 
-    base_qs = MagicMock()
-    base_qs.none.return_value = "EMPTY_LOGS"
-    with patch(
-        "rest_framework.viewsets.ModelViewSet.get_queryset", return_value=base_qs
-    ):
-        assert log_view.get_queryset() == "EMPTY_LOGS"
+    log_qs = log_view.get_queryset()
+    assert log_qs.query.is_empty()
+    assert list(log_qs) == []
 
 
 def test_project_view_fails_closed_without_request_organization():
@@ -113,12 +110,9 @@ def test_observation_span_fails_closed_without_request_organization():
     view.request = request
     view.kwargs = {}
 
-    base_qs = MagicMock()
-    base_qs.none.return_value = "EMPTY_SPANS"
-    with patch(
-        "rest_framework.viewsets.ModelViewSet.get_queryset", return_value=base_qs
-    ):
-        assert view.get_queryset() == "EMPTY_SPANS"
+    span_qs = view.get_queryset()
+    assert span_qs.query.is_empty()
+    assert list(span_qs) == []
 
     assert view.create_otel_span(request).status_code == 403
     assert (
