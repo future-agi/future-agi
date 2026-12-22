@@ -1160,9 +1160,11 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             for name in (
                 "_ch_count_extra_pending_day_chunked",
                 "_ch_count_map_pending",
+                "_ch_newest_rows",
+                "_ch_page_keys",
                 "_ch_project_days",
+                "_ch_write_patches",
                 "_proof_rows",
-                "vapi_observability_backfill_batch",
             )
         },
     },
