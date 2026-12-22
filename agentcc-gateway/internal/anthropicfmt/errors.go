@@ -35,7 +35,7 @@ func WriteError(w http.ResponseWriter, statusCode int, errorType string, message
 			statusCode, errorType, message, code = safe.Status, ErrorType(safe), safe.Message, safe.Code
 		}
 	}
-	message = models.RedactCredentials(message)
+	message = models.RedactForCaller(message)
 	resp := struct {
 		Type  string `json:"type"`
 		Error struct {
@@ -117,9 +117,9 @@ func WriteAPIError(w http.ResponseWriter, apiErr *models.APIError) {
 				Metadata any    `json:"metadata"`
 			} `json:"error"`
 		}{Type: "error"}
-		resp.Error.Type, resp.Error.Message = errType, models.RedactCredentials(apiErr.Message)
+		resp.Error.Type, resp.Error.Message = errType, models.RedactForCaller(apiErr.Message)
 		// The provider's code and type are its own text, as its message is.
-		resp.Error.Code = models.RedactCredentials(apiErr.Code)
+		resp.Error.Code = models.RedactForCaller(apiErr.Code)
 		resp.Error.Metadata = models.RedactErrorMetadata(apiErr.Metadata)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(apiErr.Status)
@@ -144,7 +144,7 @@ type errorResponse struct {
 func apiErrorResponse(apiErr *models.APIError) errorResponse {
 	resp := errorResponse{Type: "error"}
 	resp.Error.Type = ErrorType(apiErr)
-	resp.Error.Message = models.RedactCredentials(apiErr.Message)
+	resp.Error.Message = models.RedactForCaller(apiErr.Message)
 	// Every error except a guardrail's carries its code, left out when it
 	// has none; only admission-cap refusals add metadata. A guardrail's
 	// refusal (content_blocked, guardrail_unavailable) carries its code too;
@@ -153,7 +153,7 @@ func apiErrorResponse(apiErr *models.APIError) errorResponse {
 	// upstream's own text (provider_ + its error type or status), so it is
 	// redacted as the attributed branch of WriteAPIError redacts it; a code
 	// with no credential in it, the gateway's own included, is unchanged.
-	code := models.RedactCredentials(apiErr.Code)
+	code := models.RedactForCaller(apiErr.Code)
 	if metadata, ok := apiErr.Metadata.(contract.AdmissionCapRefusalMetadata); ok {
 		resp.Error.Code, resp.Error.Metadata = code, metadata
 	} else if !isGuardrailError(apiErr) || isGuardrailRefusal(apiErr) || apiErr.Code == CodeToolResultMediaUnsupported || apiErr.Code == CodeRunBudgetUnenforceable || resp.Error.Type == timeoutErrorType {

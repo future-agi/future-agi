@@ -337,7 +337,10 @@ func ErrGuardrailUnavailable(message string) *APIError {
 // and those never pass through newAPIError. Redacting at the boundary every
 // response leaves through needs no site to remember. The type, the code and
 // the metadata's strings are redacted the same way: a provider's error answer
-// supplies them as well, as provider_type and provider_code too.
+// supplies them as well, as provider_type and provider_code too. The message,
+// the type, the code and a refusal's cause and next step also lose every value
+// registered with AddConfigSecrets (RedactForCaller), so an upstream error
+// that quotes one reaches the caller without it on every route.
 func WriteError(w http.ResponseWriter, err *APIError) {
 	if guarded, ok := w.(interface{ GuardrailError(*APIError) *APIError }); ok {
 		err = guarded.GuardrailError(err)
@@ -352,8 +355,8 @@ func WriteError(w http.ResponseWriter, err *APIError) {
 	resp := ErrorResponse{
 		Error: ErrorDetail{
 			Message:  RedactForCaller(err.Message),
-			Type:     RedactCredentials(err.Type),
-			Code:     RedactCredentials(err.Code),
+			Type:     RedactForCaller(err.Type),
+			Code:     RedactForCaller(err.Code),
 			Param:    RedactParam(err.Param),
 			Metadata: RedactErrorMetadata(err.Metadata),
 		},
@@ -361,8 +364,8 @@ func WriteError(w http.ResponseWriter, err *APIError) {
 	if err.Refusal != nil {
 		refusal := *err.Refusal
 		resp.Error.Refusal = &refusal
-		resp.Error.Cause = RedactCredentials(err.Cause)
-		resp.Error.Next = RedactCredentials(err.Next)
+		resp.Error.Cause = RedactForCaller(err.Cause)
+		resp.Error.Next = RedactForCaller(err.Next)
 	}
 	SetRetryAfter(w, err)
 	w.Header().Set("Content-Type", "application/json")

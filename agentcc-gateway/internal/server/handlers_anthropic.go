@@ -1023,7 +1023,7 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 			apiErr = &models.APIError{
 				Status:  http.StatusBadGateway,
 				Type:    models.ErrTypeServer,
-				Message: models.RedactCredentials(err.Error()),
+				Message: models.RedactForCaller(err.Error()),
 			}
 		}
 		h.setAgentccErrorHeaders(w, rc)
@@ -1340,7 +1340,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 		}
 		upstreamErr = apiErr
 		terminalEvidence = apiErr.BillingEvidence
-		if redacted := models.RedactCredentials(apiErr.Message); redacted != apiErr.Message {
+		if redacted := models.RedactForCaller(apiErr.Message); redacted != apiErr.Message {
 			wireErr := *apiErr
 			wireErr.Message = redacted
 			providerErr = &wireErr

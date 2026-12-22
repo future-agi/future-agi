@@ -945,7 +945,11 @@ relay:
 // object is what makes the OpenAI SDKs raise; without it they hand the event
 // to code that may read only text deltas, and the failure goes unseen.
 func responsesStreamErrorEvent(apiErr *models.APIError) []byte {
+	// The message, type and code can be the provider's text, and lose every
+	// registered value and URL credential, as models.WriteError's do; so do
+	// the metadata's strings (models.RedactErrorMetadata), as WriteError's do.
 	msg := models.RedactForCaller(apiErr.Message)
+	errType, code := models.RedactForCaller(apiErr.Type), models.RedactForCaller(apiErr.Code)
 	data, _ := json.Marshal(struct {
 		Type    string             `json:"type"`
 		Code    string             `json:"code"`
@@ -954,15 +958,15 @@ func responsesStreamErrorEvent(apiErr *models.APIError) []byte {
 		Error   models.ErrorDetail `json:"error"`
 	}{
 		Type:    "error",
-		Code:    apiErr.Code,
+		Code:    code,
 		Message: msg,
 		Param:   apiErr.Param,
 		Error: models.ErrorDetail{
 			Message:  msg,
-			Type:     apiErr.Type,
+			Type:     errType,
 			Param:    apiErr.Param,
-			Code:     apiErr.Code,
-			Metadata: apiErr.Metadata,
+			Code:     code,
+			Metadata: models.RedactErrorMetadata(apiErr.Metadata),
 		},
 	})
 	return []byte("event: error\ndata: " + string(data) + "\n\n")
