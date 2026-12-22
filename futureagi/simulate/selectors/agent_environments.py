@@ -126,7 +126,7 @@ def pending_composition_ids(queryset: QuerySet[HostedHarnessJob]) -> list[uuid.U
             continue
         if str(parsed) == raw:
             pending.append(parsed)
-    return pending
+    return list(dict.fromkeys(pending))
 
 
 # A build holds its agent through the version it was made from until its scenarios are submitted
