@@ -10,11 +10,13 @@ from pathlib import Path
 SCRIPT = Path(__file__).with_name("download-source.sh")
 ARCHIVE = b"pinned-archive-fixture\n"
 DIGEST = hashlib.sha256(ARCHIVE).hexdigest()
+VERSION = "7.1.6"
 MIRRORS = [
     "https://ffmpeg.org/releases",
-    "https://www.ffmpeg.org/releases",
-    "https://ffmpeg.mirror.garr.it/releases",
-    "https://www.mirrorservice.org/sites/ffmpeg.org/releases",
+    "https://distfiles.macports.org/ffmpeg",
+    "https://mirrors.mit.edu/macports/distfiles/ffmpeg",
+    "https://ftp.fau.de/macports/distfiles/ffmpeg",
+    "https://ftp.netbsd.org/pub/pkgsrc/distfiles",
 ]
 FAKE_CURL = """#!/bin/sh
 set -eu
@@ -24,7 +26,7 @@ while [ "$#" -gt 1 ]; do
 done
 printf '%s\\n' "$1" >> "$CALLS"
 case "$MODE:$1" in
-    first:*|fallback:https://www.ffmpeg.org/*|bad-first:https://www.ffmpeg.org/*)
+    first:*|fallback:https://distfiles.macports.org/*|bad-first:https://distfiles.macports.org/*)
         printf 'pinned-archive-fixture\\n' > "$output" ;;
     bad-first:*) printf 'wrong-archive\\n' > "$output" ;;
     *) printf 'partial\\n' > "$output"; exit 22 ;;
@@ -48,7 +50,7 @@ class DownloadSourceTests(unittest.TestCase):
                 MODE=mode,
             )
             result = subprocess.run(
-                ["sh", str(SCRIPT), "7.1.5", digest, str(destination)],
+                ["sh", str(SCRIPT), VERSION, digest, str(destination)],
                 env=env,
                 capture_output=True,
                 timeout=10,
@@ -64,28 +66,32 @@ class DownloadSourceTests(unittest.TestCase):
         rc, body, calls, partials = self.run_download("first")
         self.assertEqual(
             (rc, body, calls, partials),
-            (0, ARCHIVE, [MIRRORS[0] + "/ffmpeg-7.1.5.tar.xz"], []),
+            (0, ARCHIVE, [f"{MIRRORS[0]}/ffmpeg-{VERSION}.tar.xz"], []),
         )
 
     def test_failed_download_tries_next_mirror(self):
         rc, body, calls, partials = self.run_download("fallback")
         self.assertEqual((rc, body, partials), (0, ARCHIVE, []))
-        self.assertEqual(calls, [url + "/ffmpeg-7.1.5.tar.xz" for url in MIRRORS[:2]])
+        self.assertEqual(
+            calls, [f"{url}/ffmpeg-{VERSION}.tar.xz" for url in MIRRORS[:2]]
+        )
 
     def test_checksum_mismatch_also_tries_next_mirror(self):
         rc, body, calls, partials = self.run_download("bad-first")
         self.assertEqual((rc, body, partials), (0, ARCHIVE, []))
-        self.assertEqual(calls, [url + "/ffmpeg-7.1.5.tar.xz" for url in MIRRORS[:2]])
+        self.assertEqual(
+            calls, [f"{url}/ffmpeg-{VERSION}.tar.xz" for url in MIRRORS[:2]]
+        )
 
     def test_all_bad_checksums_fail_closed(self):
         rc, body, calls, partials = self.run_download("first", "0" * 64)
         self.assertEqual((rc, body, partials), (1, None, []))
-        self.assertEqual(calls, [url + "/ffmpeg-7.1.5.tar.xz" for url in MIRRORS])
+        self.assertEqual(calls, [f"{url}/ffmpeg-{VERSION}.tar.xz" for url in MIRRORS])
 
     def test_all_failed_downloads_fail_closed(self):
         rc, body, calls, partials = self.run_download("failed")
         self.assertEqual((rc, body, partials), (1, None, []))
-        self.assertEqual(calls, [url + "/ffmpeg-7.1.5.tar.xz" for url in MIRRORS])
+        self.assertEqual(calls, [f"{url}/ffmpeg-{VERSION}.tar.xz" for url in MIRRORS])
 
     def test_invalid_checksum_never_downloads(self):
         self.assertEqual(self.run_download("first", "not-a-digest"), (2, None, [], []))

@@ -12,9 +12,10 @@ candidate=$(mktemp "${destination}.XXXXXX")
 trap 'rm -f "$candidate"' EXIT HUP INT TERM
 for mirror in \
     https://ffmpeg.org/releases \
-    https://www.ffmpeg.org/releases \
-    https://ffmpeg.mirror.garr.it/releases \
-    https://www.mirrorservice.org/sites/ffmpeg.org/releases
+    https://distfiles.macports.org/ffmpeg \
+    https://mirrors.mit.edu/macports/distfiles/ffmpeg \
+    https://ftp.fau.de/macports/distfiles/ffmpeg \
+    https://ftp.netbsd.org/pub/pkgsrc/distfiles
 do
     # Truncate even after an incomplete transfer; never reuse a partial archive.
     : > "$candidate"
