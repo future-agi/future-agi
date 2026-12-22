@@ -1,5 +1,6 @@
 """Coverage for the /agentcc/org-configs/ ViewSet endpoints."""
 
+from datetime import datetime
 from unittest.mock import patch
 
 import pytest
@@ -225,7 +226,7 @@ class TestOrgConfigActivate:
         self, auth_client, user, write, gateway_answer, synced
     ):
         older = _make_config(user.organization, version=1, is_active=False)
-        _make_config(user.organization, version=2, is_active=True)
+        newer = _make_config(user.organization, version=2, is_active=True)
 
         with patch("agentcc.services.config_push.get_gateway_client") as client:
             client.return_value.set_org_config.return_value = gateway_answer
@@ -240,6 +241,10 @@ class TestOrgConfigActivate:
 
         assert response.status_code == 200, response.json()
         client.return_value.set_org_config.assert_called_once()
+        # The gateway orders pushes by this time, so a rollback needs a new one.
+        meta = client.return_value.set_org_config.call_args.args[1]["meta"]
+        assert meta["version"] == (1 if write == "activate" else 3)
+        assert datetime.fromisoformat(meta["pushed_at"]) > newer.updated_at
         result = response.json()["result"]
         assert result["gateway_synced"] is synced
         assert ("gateway_warning" in result) is not synced

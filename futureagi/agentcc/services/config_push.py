@@ -2412,6 +2412,17 @@ def validate_org_config(config, *, stored_routing=None):
         raise OrgConfigRejected(budget_err)
 
 
+def _set_org_config(client, org_id, config, payload):
+    """Push payload and return whether the gateway applied it, not kept a newer
+    config of the org."""
+    answer = client.set_org_config(org_id, payload)
+    # A gateway from before this field leaves it out: it counts as applied.
+    if isinstance(answer, dict) and answer.get("applied") is False:
+        logger.warning("config_push_not_applied", org_id=org_id, version=config.version)
+        return False
+    return True
+
+
 def push_org_config(org_id, config, *, replica_only=False):
     """
     Push an org config to the gateway.
@@ -2435,15 +2446,9 @@ def push_org_config(org_id, config, *, replica_only=False):
         if built is None:
             return False
         payload, size = built
-        answer = client.set_org_config(org_id, payload)
-        # A gateway from before this field leaves it out: it counts as applied.
-        applied = not (isinstance(answer, dict) and answer.get("applied") is False)
+        applied = _set_org_config(client, org_id, config, payload)
         if applied:
             logger.info("config_push_success", org_id=org_id, version=config.version)
-        else:
-            logger.warning(
-                "config_push_not_applied", org_id=org_id, version=config.version
-            )
         # The push reached one replica. Every other one loads the org from
         # the bulk sync, which leaves out an org over the per-org limit or
         # the shared response budget. Report not synced when the last bulk
@@ -2820,8 +2825,10 @@ def push_all_org_configs():
             if built is None:
                 failed += 1
                 continue
-            client.set_org_config(org_id, built[0])
-            success += 1
+            if _set_org_config(client, org_id, cfg, built[0]):
+                success += 1
+            else:
+                failed += 1
         except GatewayClientError as e:
             logger.warning("config_push_failed", org_id=org_id, **error_log_fields(e))
             failed += 1
