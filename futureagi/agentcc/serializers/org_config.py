@@ -28,6 +28,7 @@ from agentcc.guardrail_config_validation import (
     guardrails_remediation_error,
     mask_guardrail_config_secrets,
     redact_action_error,
+    redaction_pattern_error,
     runtime_check_actions,
 )
 from agentcc.guardrail_settings import (
@@ -99,6 +100,41 @@ def mcp_server_id_error(mcp: object, *, stored_mcp: object = None) -> str | None
                 f"mcp.servers.{server_id}: "
                 f"a server id must match {_MCP_SERVER_ID.pattern}"
             )
+    return None
+
+
+def privacy_patterns_error(
+    privacy: object, *, remedy: str = "Correct it or remove it."
+) -> str | None:
+    """Return an error naming the first redaction pattern the gateway cannot run.
+
+    Checked only while the patterns are in use, so redaction with a bad pattern
+    stored can still be turned off or moved to another mode.
+    """
+    if not isinstance(privacy, dict):
+        return None
+    try:
+        enabled = _ENABLED.validate_python(privacy.get("enabled"))
+    except ValueError:
+        # Null is off; the gateway contract refuses any other value.
+        enabled = False
+    if not enabled or privacy.get("mode") not in (None, "", "patterns"):
+        return None
+    for key in ("redact_patterns", "redactPatterns"):
+        entries = privacy.get(key)
+        if not isinstance(entries, list):
+            continue
+        for number, entry in enumerate(entries, 1):
+            pattern = entry.get("pattern") if isinstance(entry, dict) else None
+            if not isinstance(pattern, str):
+                continue
+            if reason := redaction_pattern_error(pattern):
+                name = entry.get("name")
+                label = f"'{str(name)[:64]}'" if name else f"number {number}"
+                return (
+                    f"Redaction pattern {label} cannot run on the gateway: "
+                    f"{reason}. {remedy}"
+                )
     return None
 
 
@@ -1213,6 +1249,8 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
     def validate_privacy(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("privacy must be a JSON object")
+        if reason := privacy_patterns_error(value):
+            raise serializers.ValidationError(reason)
         return value
 
     def validate_tool_policy(self, value):
