@@ -1036,11 +1036,11 @@ class TestEvalListFilterCombinator:
 
     def test_api_accepts_or_combinator_and_rejects_invalid(
         self,
-        authenticated_client,
+        auth_client,
         user_eval_template,
         agent_eval_template,
     ):
-        resp = authenticated_client.post(
+        resp = auth_client.post(
             "/model-hub/eval-templates/list/",
             data={
                 "owner_filter": "user",
@@ -1056,7 +1056,7 @@ class TestEvalListFilterCombinator:
         names = {item["name"] for item in resp.data["result"]["items"]}
         assert names == {user_eval_template.name, agent_eval_template.name}
 
-        bad = authenticated_client.post(
+        bad = auth_client.post(
             "/model-hub/eval-templates/list/",
             data={"filter_combinator": "xor"},
             format="json",
