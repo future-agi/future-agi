@@ -97,6 +97,8 @@ elif tool == "docker":
             sys.exit(17)
         if "--images" in args:
             print("futureagi/fi-collector:" + os.environ.get("FI_COLLECTOR_VERSION", "test-release"))
+        elif "--format" in args and os.environ.get("SETUP_TEST_CONFIG_JSON"):
+            print(os.environ["SETUP_TEST_CONFIG_JSON"])
     elif "pull" in args:
         pass
     elif "up" in args:
@@ -832,6 +834,36 @@ else:
                 [*prefix, "exec", "backend", "python", "manage.py", "create_user"],
             ],
         )
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "AppArmor is Linux-only")
+    def test_unloaded_executor_apparmor_profile_stops_before_pull(self):
+        # Only ./bin/install loads the profile; Docker would not start code-executor without it.
+        (self.root / "bin/lib").mkdir(parents=True)
+        shutil.copyfile(ROOT / "bin/lib/sandbox-host.sh", self.root / "bin/lib/sandbox-host.sh")
+        policy = self.root / "apparmor-policy"
+
+        def load(name, index):
+            entry = policy / f"{name}.{index}"
+            entry.mkdir(parents=True)
+            (entry / "name").write_text(name + "\n")
+
+        load("docker-default", 1)
+        config = json.dumps({"services": {"code-executor": {
+            "security_opt": ["no-new-privileges:true", "apparmor:fa-code-executor"]}}})
+        self.write_config()
+        result = self.run_setup("--non-interactive", "--confirm-initialized",
+                                SETUP_TEST_CONFIG_JSON=config, SANDBOX_APPARMOR_POLICY=str(policy))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("AppArmor profile fa-code-executor, which this host has not loaded", result.stderr)
+        self.assertIn(f"cd {shlex.quote(str(self.root))} && sudo bash bin/lib/sandbox-profile.sh --no-recreate",
+                      result.stderr)
+        self.assert_no_lifecycle()
+
+        load("fa-code-executor", 2)
+        result = self.run_setup("--non-interactive", "--confirm-initialized",
+                                SETUP_TEST_CONFIG_JSON=config, SANDBOX_APPARMOR_POLICY=str(policy))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len([c for c in self.calls() if "up" in c]), 1)
 
     def test_local_or_latest_collector_image_is_rejected_before_pull(self):
         self.write_config()
