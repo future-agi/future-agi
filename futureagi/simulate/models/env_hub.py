@@ -40,6 +40,13 @@ class EnvHubCertification(models.TextChoices):
     REJECTED = "rejected", "Rejected"
 
 
+class EnvHubReviewStatus(models.TextChoices):
+    NONE = "none", "None"
+    PENDING = "pending", "Pending"
+    APPROVED = "approved", "Approved"
+    REJECTED = "rejected", "Rejected"
+
+
 class EnvHubAnswerExposure(models.TextChoices):
     WITHHELD = "withheld", "Held-out answers are only on the platform"
     PUBLIC_UPSTREAM = "public_upstream", "Answers are public upstream"
@@ -134,6 +141,7 @@ class EnvHubEntry(BaseModel):
 class EnvHubVersion(BaseModel):
     Packaging = EnvHubPackaging
     Certification = EnvHubCertification
+    ReviewStatus = EnvHubReviewStatus
     AnswerExposure = EnvHubAnswerExposure
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -210,6 +218,21 @@ class EnvHubVersion(BaseModel):
         on_delete=models.SET_NULL,
         related_name="+",
     )
+    review_status = models.CharField(
+        max_length=16,
+        choices=ReviewStatus.choices,
+        default=ReviewStatus.NONE,
+        db_default=ReviewStatus.NONE.value,
+    )
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    review_note = models.TextField(blank=True, default="", db_default="")
     certified_at = models.DateTimeField(null=True, blank=True)
     published_at = models.DateTimeField(null=True, blank=True)
     yanked_at = models.DateTimeField(null=True, blank=True)
