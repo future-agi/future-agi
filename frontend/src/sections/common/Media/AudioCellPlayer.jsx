@@ -1,6 +1,8 @@
-// An audio value in a grid cell: MiniWaveform + duration + ▶ (shown on
-// hover and on focus). Plays on click only, never on hover; one audio at a
-// time app-wide through audioBus; leaving the page (unmount) stops it.
+// An audio value in a grid cell: ▶ + MiniWaveform + duration. The ▶ always
+// shows (quiet at rest, like every other player in the app); with no peaks
+// to draw, a soundwave icon stands in for the waveform instead of a flat
+// line. Plays on click only, never on hover; one audio at a time app-wide
+// through audioBus; leaving the page (unmount) stops it.
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, IconButton, Stack, Typography } from "@mui/material";
@@ -15,7 +17,7 @@ import {
   probeAudioMetadata,
 } from "./audioCellMedia";
 import { clockOf } from "./mediaModel";
-import MiniWaveform from "./MiniWaveform";
+import MiniWaveform, { barsOf } from "./MiniWaveform";
 
 let seq = 0;
 
@@ -47,6 +49,7 @@ export default function AudioCellPlayer({
   const [probed, setProbed] = useState({ url: null, ms: null });
 
   const failed = failedUrl === url;
+  const hasPeaks = barsOf(mediaRef?.peaks, 1).length > 0;
   const durationMs =
     initialDurationMs ?? (probed.url === url ? probed.ms : null);
 
@@ -258,10 +261,7 @@ export default function AudioCellPlayer({
       data-audio-cell={playing ? "playing" : "paused"}
       sx={{
         minWidth: 0,
-        "& .fa-audio-play": { opacity: playing ? 1 : 0 },
-        "&:hover .fa-audio-play, & .fa-audio-play:focus-visible": {
-          opacity: 1,
-        },
+        "&:hover .fa-audio-play": { color: "text.primary" },
       }}
     >
       <CustomTooltip show size="small" title={label}>
@@ -274,8 +274,7 @@ export default function AudioCellPlayer({
           sx={{
             p: 0.25,
             flexShrink: 0,
-            border: "1px solid",
-            borderColor: "divider",
+            color: playing ? "text.primary" : "text.secondary",
           }}
         >
           <Iconify
@@ -296,6 +295,18 @@ export default function AudioCellPlayer({
           width={13}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
+      ) : !hasPeaks ? (
+        <Box
+          onClick={toggle}
+          data-audio-wave="icon"
+          sx={{ cursor: "pointer", flexShrink: 0, display: "inline-flex" }}
+        >
+          <Iconify
+            icon="solar:soundwave-linear"
+            width={16}
+            sx={{ color: playing ? "primary.main" : "text.secondary" }}
+          />
+        </Box>
       ) : (
         <Box onClick={toggle} sx={{ cursor: "pointer", flexShrink: 0 }}>
           <MiniWaveform

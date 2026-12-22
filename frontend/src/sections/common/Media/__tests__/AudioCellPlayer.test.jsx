@@ -534,4 +534,50 @@ describe("AudioCellPlayer", () => {
     expect(globalThis.fetch).not.toHaveBeenCalled();
     expect(URL.createObjectURL).not.toHaveBeenCalled();
   });
+
+  // The ▶ always shows (every other audio player in the app does); with no
+  // peaks, a soundwave icon replaces the flat dashed line.
+  it("shows the play button at rest, not only on hover", () => {
+    render(
+      <AudioCellPlayer
+        mediaRef={{
+          kind: "audio",
+          url: "https://x.test/a.mp3",
+          duration_ms: 5000,
+        }}
+      />,
+    );
+    const play = screen.getByRole("button", { name: "Play audio" });
+    expect(play).toBeVisible();
+    expect(window.getComputedStyle(play).opacity).not.toBe("0");
+  });
+
+  it("shows a soundwave icon, not a flat line, when there are no peaks", () => {
+    const { container } = render(
+      <AudioCellPlayer
+        mediaRef={{
+          kind: "audio",
+          url: "https://x.test/a.mp3",
+          duration_ms: 5000,
+        }}
+      />,
+    );
+    expect(container.querySelector('[data-audio-wave="icon"]')).not.toBeNull();
+    expect(container.querySelector("[data-mini-waveform]")).toBeNull();
+  });
+
+  it("draws the waveform when peaks exist", () => {
+    const { container } = render(
+      <AudioCellPlayer
+        mediaRef={{
+          kind: "audio",
+          url: "https://x.test/a.mp3",
+          duration_ms: 5000,
+          peaks: [0.2, 0.8, 0.5, 0.3],
+        }}
+      />,
+    );
+    expect(container.querySelector("[data-mini-waveform] rect")).not.toBeNull();
+    expect(container.querySelector('[data-audio-wave="icon"]')).toBeNull();
+  });
 });
