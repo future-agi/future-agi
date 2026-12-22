@@ -9599,6 +9599,27 @@ export interface HostedRunLimitsApi {
   max_executions_per_run: number;
 }
 
+export interface ExperimentRunSourceCapabilityApi {
+  available: boolean;
+  /** @minLength 1 */
+  reason: string;
+}
+
+export interface ExperimentRunSourceKindsApi {
+  prompt: ExperimentRunSourceCapabilityApi;
+  agent: ExperimentRunSourceCapabilityApi;
+  http: ExperimentRunSourceCapabilityApi;
+  a2a: ExperimentRunSourceCapabilityApi;
+  mcp_tool: ExperimentRunSourceCapabilityApi;
+  traces: ExperimentRunSourceCapabilityApi;
+  voice: ExperimentRunSourceCapabilityApi;
+}
+
+export interface ExperimentRunSourcesApi {
+  workspace_id: string;
+  sources: ExperimentRunSourceKindsApi;
+}
+
 export type LicenseDetailsApiLicenseType =
   (typeof LicenseDetailsApiLicenseType)[keyof typeof LicenseDetailsApiLicenseType];
 
@@ -9641,6 +9662,7 @@ export interface CapabilitiesResponseApi {
   metrics_enabled?: boolean;
   coding_agent_attempts_enabled?: boolean;
   voice_provider_import_enabled?: boolean;
+  experiment_run_sources: ExperimentRunSourcesApi;
   license?: LicenseDetailsApi;
   instance_id?: string;
 }
@@ -44034,6 +44056,7 @@ export interface HostedRunnerBlockerApi {
 
 export interface AgentConnectAvailabilityResponseApi {
   readonly reading_enabled?: boolean;
+  readonly github_app_configured?: boolean;
   readonly hosted_runner_ready?: boolean;
   readonly hosted_runner_blockers?: readonly HostedRunnerBlockerApi[];
 }
@@ -44586,6 +44609,8 @@ export interface AgentFixCandidateUpdateApi {
   candidate_id: string;
   outcome: AgentFixCandidateUpdateApiOutcome;
   verdict?: AgentFixVerdictApi;
+  /** @maxLength 200 */
+  pr_title?: string;
 }
 
 export type AgentFixEngineFailureApiOwner =
@@ -44653,6 +44678,7 @@ export interface AgentFixEngineReportApi {
   last_error?: string | null;
   stopped_at_budget?: AgentFixStoppedAtBudgetApi | null;
   checkpoint?: AgentFixEngineReportApiCheckpoint;
+  pr_title?: string | null;
 }
 
 export interface AgentFixEngineStateApi {
@@ -45005,6 +45031,8 @@ export interface EvidenceImportCaseApi {
   name: string;
   status: EvidenceImportCaseApiStatus;
   reason: string;
+  /** True when this case came from a simulated conversation rather than production traffic. */
+  simulated?: boolean;
   /** False once Observe or the dataset no longer holds the source: its provenance is unavailable, though what became of the case stands. Always true for a transcript, whose text is stored. */
   source_available: boolean;
   /** The drafted scenario's key, once drafted. */
@@ -55293,6 +55321,8 @@ export interface EvidenceImportCaseDetailApi {
   name: string;
   status: EvidenceImportCaseDetailApiStatus;
   reason: string;
+  /** True when this case came from a simulated conversation rather than production traffic. */
+  simulated?: boolean;
   /** False once Observe or the dataset no longer holds the source: its provenance is unavailable, though what became of the case stands. Always true for a transcript, whose text is stored. */
   source_available: boolean;
   /** The drafted scenario's key, once drafted. */
@@ -75532,6 +75562,8 @@ export interface FeedListRowApi {
   source: string;
   /** @minLength 1 */
   modality: string;
+  /** @minLength 1 */
+  voice_provider?: string;
   error: ErrorNameApi;
   /** @minLength 1 */
   status: string;
@@ -75834,6 +75866,8 @@ export interface OverviewResponseApi {
   pattern_summary: PatternSummaryApi;
   representative_traces: RepresentativeTraceApi[];
   representative_total?: number;
+  /** @minLength 1 */
+  voice_provider?: string;
 }
 
 export interface OverviewApiResponseApi {
@@ -96521,6 +96555,19 @@ export type ModelHubDatasetOptimizationList200 = {
   next?: string;
   previous?: string;
   results: DatasetOptimizationListApi[];
+};
+
+export type ModelHubDatasetAnnotationSummaryListParams = {
+  /**
+   * Comma-separated split ids. Only rows in these splits are summarized.
+   * @minLength 1
+   */
+  split_ids?: string;
+  /**
+   * Saved dataset version, by id or number.
+   * @minLength 1
+   */
+  version?: string;
 };
 
 export type ModelHubDatasetsQueryListParams = {
