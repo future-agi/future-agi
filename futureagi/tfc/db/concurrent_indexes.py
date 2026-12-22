@@ -921,6 +921,8 @@ def _parse_key_item(
             f"Unconsumed tokens in key item: {expr_tokens[parser.pos :]!r}"
         )
 
+    dir_norm: str | None
+    nulls_norm: str | None
     if method == "btree":
         dir_norm = direction or "asc"
         nulls_norm = nulls or ("first" if dir_norm == "desc" else "last")
