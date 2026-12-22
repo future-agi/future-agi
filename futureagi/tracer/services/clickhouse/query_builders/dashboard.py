@@ -3617,7 +3617,16 @@ class DashboardQueryBuilder:
         trace_execute: "EvidenceExecute | None" = None,
         memo: dict[Any, Any] | None = None,
     ) -> list[tuple[dict, list[dict]]]:
-        """Gate URL-bearing dashboard breakdown labels by trace recording verdicts."""
+        """Gate URL-bearing dashboard breakdown labels by trace recording verdicts.
+
+        A row whose label holds a URL is kept only when every URL-bearing part
+        has a source trace that keeps its recordings. Rows that are withheld or
+        cannot be verified (a slot with no span source such as an annotation
+        label or an end user, a label that does not split into the breakdown
+        slots, a failed or timed-out lookup, a read-only lane) are dropped. The
+        metric keeps its completeness, so the widget still renders every other
+        row instead of failing the whole query.
+        """
         if not self.breakdowns or not metric_results:
             return metric_results
         has_url_row = any(
@@ -3648,7 +3657,6 @@ class DashboardQueryBuilder:
             widen_on_miss = metric_type == "eval_metric"
             needed: dict[tuple[int, str, str], list[str]] = {}
             parsed_rows: list[tuple[dict, bool, list[str] | None]] = []
-            metric_incomplete = False
 
             for row in rows:
                 raw_label = row.get("breakdown_value")
@@ -3656,12 +3664,10 @@ class DashboardQueryBuilder:
                     parsed_rows.append((row, False, None))
                     continue
                 if not slots:
-                    metric_incomplete = True
                     parsed_rows.append((row, True, None))
                     continue
                 parts = [raw_label] if len(slots) == 1 else raw_label.split(" / ")
                 if len(parts) != len(slots):
-                    metric_incomplete = True
                     parsed_rows.append((row, True, None))
                     continue
                 row_checkable = True
@@ -3675,7 +3681,6 @@ class DashboardQueryBuilder:
                         )
                     else:
                         row_checkable = False
-                        metric_incomplete = True
                 parsed_rows.append((row, True, parts if row_checkable else None))
 
             served_by_slot: dict[int, frozenset[str]] = {}
@@ -3696,7 +3701,6 @@ class DashboardQueryBuilder:
 
                     spec = system_metric_url_source_spec(slot_key)
                     if spec is None:
-                        metric_incomplete = True
                         continue
                     value_sql, held_sql, use_tag_array = spec
 
@@ -3716,8 +3720,6 @@ class DashboardQueryBuilder:
                     memo=active_memo,
                 )
                 served_by_slot[slot_idx] = verdicts.served
-                if not verdicts.complete:
-                    metric_incomplete = True
 
             filtered_rows: list[dict] = []
             for row, is_url_row, row_parts in parsed_rows:
@@ -3733,14 +3735,7 @@ class DashboardQueryBuilder:
                 ):
                     filtered_rows.append(row)
 
-            if metric_incomplete:
-                updated_info = dict(metric_info)
-                updated_info["query_complete"] = False
-                updated_info["query_status"] = "degraded"
-                updated_info["query_error_code"] = "query_failed"
-                gated_results.append((updated_info, filtered_rows))
-            else:
-                gated_results.append((metric_info, filtered_rows))
+            gated_results.append((metric_info, filtered_rows))
 
         return gated_results
 
