@@ -100,9 +100,12 @@ describe("configured quickstart routes", () => {
     expect(byKey.vercel.code).toContain('"@ai-sdk/openai"');
     expect(byKey.vercel.code).toContain("createOpenAI");
     expect(byKey.vercel.code).toContain(`baseURL: "${URL}"`);
-    expect(byKey.omega.code).toContain('"@future-agi/omega"');
-    expect(byKey.omega.code).toContain("createAgent");
-    expect(byKey.omega.code).toContain(`baseURL: "${URL}"`);
+    expect(byKey.omega.code).toContain('"@future-agi/omega-sdk"');
+    expect(byKey.omega.code).toContain("import { agent, runAgent }");
+    expect(byKey.omega.code).toContain("await runAgent(assistant");
+    expect(byKey.omega.code).toContain(`AGENTCC_BASE_URL=${URL}`);
+    expect(byKey.omega.code).not.toContain('"@future-agi/omega"');
+    expect(byKey.omega.code).not.toContain("createAgent");
   });
 });
 

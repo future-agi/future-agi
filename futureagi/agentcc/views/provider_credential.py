@@ -10,6 +10,7 @@ import structlog
 from django.db import DataError, transaction
 from django.http import Http404
 from django.utils import timezone
+from drf_yasg.utils import swagger_auto_schema
 from requests.exceptions import InvalidHeader
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
@@ -125,6 +126,7 @@ def _validate_header_api_key(api_key: object) -> None:
         not isinstance(api_key, str)
         or not api_key
         or api_key != api_key.strip()
+        or not api_key.isascii()
         or _HEADER_CONTROL_CHARS_RE.search(api_key) is not None
     ):
         raise ValueError(_INVALID_CREDENTIAL_FORMAT_ERROR)
@@ -139,8 +141,8 @@ PROVIDER_REDIRECT_MESSAGE = (
     "and redirects are not followed. Check the Base URL and API Path Prefix."
 )
 _MALFORMED_SAVED_KEY = (
-    "The saved provider credential is malformed (it has surrounding whitespace "
-    "or a line break); rotate it."
+    "The saved provider credential is malformed (it has surrounding whitespace, "
+    "a line break or a character that is not plain ASCII); rotate it."
 )
 
 
@@ -156,7 +158,9 @@ def _refuse_provider_redirect(response):
 
 def _malformed_key(api_key):
     """Whether api_key would be refused as (part of) an HTTP header value."""
-    return api_key != api_key.strip() or not api_key.isprintable()
+    return (
+        api_key != api_key.strip() or not api_key.isascii() or not api_key.isprintable()
+    )
 
 
 def _provider_url_auth_values(base_url):
@@ -616,6 +620,10 @@ class AgentccProviderCredentialViewSet(
         except (Http404, NotFound):
             return self._gm.not_found("Provider credential not found")
 
+    @swagger_auto_schema(
+        request_body=AgentccProviderCredentialCreateSerializer,
+        runtime_request_validation=True,
+    )
     def create(self, request, *args, **kwargs):
         try:
             serializer = AgentccProviderCredentialCreateSerializer(data=request.data)
@@ -698,6 +706,10 @@ class AgentccProviderCredentialViewSet(
                 f"The provider credential could not be saved ({type(e).__name__})."
             )
 
+    @swagger_auto_schema(
+        request_body=AgentccProviderCredentialUpdateSerializer,
+        runtime_request_validation=True,
+    )
     def update(self, request, *args, **kwargs):
         return self.partial_update(request, *args, **kwargs)
 
@@ -713,6 +725,10 @@ class AgentccProviderCredentialViewSet(
         except AgentccProviderCredential.DoesNotExist:
             raise NotFound() from None
 
+    @swagger_auto_schema(
+        request_body=AgentccProviderCredentialUpdateSerializer,
+        runtime_request_validation=True,
+    )
     def partial_update(self, request, *args, **kwargs):
         try:
             # Resolve the object before any write or gateway push. A missing or

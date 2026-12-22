@@ -3564,6 +3564,7 @@ export function PropertyPicker({
             // offered only after the frozen retained catalog is exhausted.
             enabled:
               enableExactAttributeLookup &&
+              filtered.length === 0 &&
               ((exactAttributeDiscoveryTerminal &&
                 !effectiveHasNextAttributePage) ||
                 unifiedCatalogSearchExhausted),
@@ -3577,6 +3578,7 @@ export function PropertyPicker({
       exactAttributeDiscoveryTerminal,
       effectiveAttributeLoading,
       effectiveHasNextAttributePage,
+      filtered.length,
       hasCategorySidebar,
       propertiesWithExactAttribute,
       search,
