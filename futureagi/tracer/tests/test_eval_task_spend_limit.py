@@ -573,3 +573,135 @@ class TestRunEntrySpendLimit:
 
         assert run_entry(entry) == EvalEntryStatus.COMPLETED
         assert _costs(eval_task) == [(entry.id, None)]
+
+
+_CREATE = "/tracer/eval-task/"
+_UPDATE = "/tracer/eval-task/update_eval_task/"
+
+
+@pytest.fixture
+def no_workflow(monkeypatch):
+    """Creates and edits save the task without starting its workflow."""
+    monkeypatch.setattr(
+        "tracer.views.eval_task.start_eval_task_workflow_sync",
+        lambda task, **_kwargs: f"eval-task-{task.id}",
+    )
+
+
+def _stored_limit(task_id):
+    return EvalTask.objects.values_list("weekly_spend_limit_usd", flat=True).get(
+        id=task_id
+    )
+
+
+@pytest.mark.django_db
+class TestLimitIsStored:
+    """The limit a caller sends is the one the gate reads."""
+
+    def _create(self, client, project, config, **extra):
+        return client.post(
+            _CREATE,
+            {
+                "project": str(project.id),
+                "name": "Limited task",
+                "run_type": "continuous",
+                "sampling_rate": 100,
+                "evals": [str(config.id)],
+                **extra,
+            },
+            format="json",
+        )
+
+    def _update(self, client, task, **extra):
+        return client.patch(
+            _UPDATE,
+            {"eval_task_id": str(task.id), "edit_type": "edit_rerun", **extra},
+            format="json",
+        )
+
+    def test_create_stores_the_limit(
+        self, auth_client, project, custom_eval_config, no_workflow
+    ):
+        response = self._create(
+            auth_client, project, custom_eval_config, weekly_spend_limit_usd=12.5
+        )
+        assert response.status_code == 200, response.content
+        assert _stored_limit(response.json()["result"]["id"]) == Decimal("12.5")
+
+    def test_create_without_a_limit_stores_none(
+        self, auth_client, project, custom_eval_config, no_workflow
+    ):
+        response = self._create(auth_client, project, custom_eval_config)
+        assert response.status_code == 200, response.content
+        assert _stored_limit(response.json()["result"]["id"]) is None
+
+    def test_a_negative_limit_is_refused(
+        self, auth_client, project, custom_eval_config, eval_task, no_workflow
+    ):
+        response = self._create(
+            auth_client, project, custom_eval_config, weekly_spend_limit_usd=-1
+        )
+        assert response.status_code == 400
+        assert "weekly_spend_limit_usd" in response.content.decode()
+        response = self._update(auth_client, eval_task, weekly_spend_limit_usd=-1)
+        assert response.status_code == 400
+        assert _stored_limit(eval_task.id) is None
+
+    def test_update_stores_keeps_and_removes_the_limit(
+        self, auth_client, eval_task, no_workflow
+    ):
+        response = self._update(auth_client, eval_task, weekly_spend_limit_usd=12.5)
+        assert response.status_code == 200, response.content
+        assert _stored_limit(eval_task.id) == Decimal("12.5")
+
+        # An edit that does not name the limit leaves it alone.
+        response = self._update(auth_client, eval_task, name="Renamed")
+        assert response.status_code == 200, response.content
+        assert _stored_limit(eval_task.id) == Decimal("12.5")
+
+        # An explicit null removes it.
+        response = self._update(auth_client, eval_task, weekly_spend_limit_usd=None)
+        assert response.status_code == 200, response.content
+        assert _stored_limit(eval_task.id) is None
+
+    def test_public_create_stores_and_shows_the_limit(
+        self, auth_client, project, custom_eval_config, no_workflow
+    ):
+        response = auth_client.post(
+            f"/tracer/public/v1/projects/{project.id}/eval-tasks/",
+            {
+                "name": "Limited public task",
+                "eval_config_ids": [str(custom_eval_config.id)],
+                "sampling_rate": 100,
+                "run_type": "continuous",
+                "weekly_spend_limit_usd": 12.5,
+            },
+            format="json",
+        )
+        assert response.status_code == 201, response.content
+        body = response.json()
+        assert body["weekly_spend_limit_usd"] == "12.5"
+        assert _stored_limit(body["id"]) == Decimal("12.5")
+
+    def test_a_limit_set_through_the_api_stops_the_next_run(
+        self,
+        auth_client,
+        no_workflow,
+        fee,
+        allow_usage,
+        observation_span,
+        custom_eval_config,
+        eval_task,
+        priced_run_eval,
+        cost_log,
+    ):
+        _seed_cost(eval_task, "12.50")
+        response = self._update(auth_client, eval_task, weekly_spend_limit_usd=12.5)
+        assert response.status_code == 200, response.content
+        entry = _entry(eval_task, observation_span, custom_eval_config)
+
+        assert run_entry(entry) == EvalEntryStatus.SKIPPED
+        entry.refresh_from_db()
+        assert entry.skipped_reason == SPEND_REASON
+        assert priced_run_eval.requests == []
+        assert cost_log == []
