@@ -2920,7 +2920,7 @@ def _section_present(section, names):
 
 def _managed_models_enabled(config):
     """True when the org, or its rollout candidate, opts in to managed models."""
-    managed_models = config.managed_models
+    managed_models = getattr(config, "managed_models", None)
     if isinstance(managed_models, dict) and managed_models.get("enabled") is True:
         return True
     routing = config.routing if isinstance(config.routing, dict) else {}
