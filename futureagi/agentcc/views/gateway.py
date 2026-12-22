@@ -107,10 +107,12 @@ from agentcc.serializers.contracts import (
 from agentcc.serializers.org_config import (
     InvalidKeyPolicy,
     MissingEvalId,
+    MissingGuardrailCredentials,
     futureagi_checks,
     mcp_server_id_error,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
+    validate_guardrail_credentials,
     validate_inline_key_policies,
 )
 from agentcc.serializers.provider_credential import (
@@ -426,6 +428,11 @@ def _validate_guardrail_edit(
             futureagi_checks(previous), futureagi_checks(cfg.guardrails)
         )
         prepare_inline_policy_eval_ids(previous, cfg.guardrails)
+        validate_guardrail_credentials(
+            previous,
+            cfg.guardrails,
+            organization_id=cfg.organization_id,
+        )
         if on_validated is not None:
             on_validated(previous, cfg)
 
@@ -1522,7 +1529,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except (MissingEvalId, InvalidKeyPolicy) as e:
+        except (MissingEvalId, MissingGuardrailCredentials, InvalidKeyPolicy) as e:
             return self._gm.bad_request(e.detail)
         except (MCPCredentialNotKept, MCPTextRefused) as e:
             # Worded from field paths only, never a value.
@@ -2163,7 +2170,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except MissingEvalId as e:
+        except (MissingEvalId, MissingGuardrailCredentials) as e:
             return self._gm.bad_request(e.detail)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("toggle_guardrail_error", e)
@@ -2366,7 +2373,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except MissingEvalId as e:
+        except (MissingEvalId, MissingGuardrailCredentials) as e:
             return self._gm.bad_request(e.detail)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("update_guardrail_error", e)
