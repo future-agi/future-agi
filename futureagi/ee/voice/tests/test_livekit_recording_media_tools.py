@@ -548,6 +548,7 @@ def test_feeder_retry_preserves_completed_preupgrade_call(
 
     from ee.voice.services.livekit.service import PROVIDER_KEY
     from simulate.models.test_execution import CallExecution, CallTranscript
+    from simulate.repositories.call_execution import CallExecutionRepository
     from simulate.serializers.test_execution import CallExecutionDetailSerializer
 
     # Before recording_source, all four keys included the call and timestamp,
@@ -593,6 +594,27 @@ def test_feeder_retry_preserves_completed_preupgrade_call(
             setattr(call, field, value)
         return 1
 
+    async def merge_provider_data(
+        _call_id,
+        provider_key,
+        updates,
+        *,
+        preserve_keys=("workflow_id",),
+        scalar_updates=None,
+        only_if_unset_scalars=None,
+    ):
+        bucket = dict(call.provider_call_data.get(provider_key) or {})
+        preserved = {k: bucket[k] for k in preserve_keys if k in bucket}
+        bucket.update(updates)
+        bucket.update(preserved)
+        call.provider_call_data[provider_key] = bucket
+        for field, value in (scalar_updates or {}).items():
+            setattr(call, field, value)
+        for field, value in (only_if_unset_scalars or {}).items():
+            if not getattr(call, field, None):
+                setattr(call, field, value)
+        return True
+
     # Model the old worker truthfully: polling finds no remaining raw object,
     # and a conditional update would really change the saved playback fields.
     unavailable = AsyncMock()
@@ -603,6 +625,11 @@ def test_feeder_retry_preserves_completed_preupgrade_call(
             CallExecution.objects,
             "select_related",
             return_value=MagicMock(aget=AsyncMock(return_value=call)),
+        ),
+        patch.object(
+            CallExecutionRepository,
+            "merge_provider_call_data",
+            new=AsyncMock(side_effect=merge_provider_data),
         ),
         patch.object(CallExecution.objects, "filter") as writes,
         patch.object(CallTranscript.objects, "filter") as transcripts,
