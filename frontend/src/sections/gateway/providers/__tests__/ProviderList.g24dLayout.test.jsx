@@ -85,11 +85,12 @@ describe("Providers layout", () => {
     expect(getComputedStyle(edit).height).toBe("32px");
   });
 
-  it("1440: the pinned actions column has left padding", () => {
+  it("1440: the actions column sits in the row while the columns fit, with left padding", () => {
     setNarrow(false);
     render(<ProviderList rows={ROWS} loading={false} gatewayId="g" canWrite />);
     const col = lastGrid.props.columnDefs.find((c) => c.colId === "actions");
-    expect(col.pinned).toBe("right");
+    // It pins right only once the columns overflow the grid.
+    expect(col.pinned).not.toBe("right");
     expect(parseInt(col.cellStyle?.paddingLeft, 10)).toBeGreaterThanOrEqual(12);
   });
 });

@@ -23,6 +23,7 @@ import {
   GatewayPageFrame,
   GatewayStatusChip,
 } from "../../components/frame";
+import { fieldRowSx } from "../../components/frame/fieldRow";
 import StackedRowCards from "../../components/StackedRowCards";
 import StackedCardsSkeleton from "../../components/StackedCardsSkeleton";
 import useCardLayout from "../../components/useCardLayout";
@@ -117,13 +118,7 @@ export default function ModelCatalogPage() {
   );
   const { canEdit: canWrite } = useGatewayAdmin();
   const data = useCatalogRows();
-  const {
-    status,
-    catalog,
-    providers,
-    providerAccessState,
-    rows,
-  } = data;
+  const { status, catalog, providers, providerAccessState, rows } = data;
   const {
     filters,
     sort,
@@ -253,7 +248,6 @@ export default function ModelCatalogPage() {
         facets={facets}
         filters={filters}
         onChange={setFilter}
-        onClear={isFiltered(filters) ? clearFilters : undefined}
         onClose={compact ? () => setFacetsOpen(false) : undefined}
       />
     );
@@ -381,6 +375,7 @@ export default function ModelCatalogPage() {
                   flexWrap: "wrap",
                   alignItems: "center",
                   gap: 1.25,
+                  ...fieldRowSx,
                 }}
               >
                 <TextField
@@ -408,7 +403,11 @@ export default function ModelCatalogPage() {
                   )}
                 </TextField>
                 {isFiltered(filters) && (
-                  <Button size="small" onClick={clearFilters}>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={clearFilters}
+                  >
                     Clear filters
                   </Button>
                 )}
@@ -570,12 +569,13 @@ export default function ModelCatalogPage() {
                   severity="warning"
                   action={
                     <Button
+                      variant="outlined"
                       color="inherit"
                       size="small"
                       disabled={status.isFetching}
                       onClick={() => status.refetch()}
                     >
-                      Try model status again
+                      Try again
                     </Button>
                   }
                 >
@@ -588,12 +588,13 @@ export default function ModelCatalogPage() {
                   severity="warning"
                   action={
                     <Button
+                      variant="outlined"
                       color="inherit"
                       size="small"
                       disabled={catalog.isFetching}
                       onClick={() => catalog.refetch()}
                     >
-                      Try catalog again
+                      Try again
                     </Button>
                   }
                 >
@@ -609,12 +610,13 @@ export default function ModelCatalogPage() {
                   action={
                     providerAccessState === "error" ? (
                       <Button
+                        variant="outlined"
                         color="inherit"
                         size="small"
                         disabled={providers.isFetching}
                         onClick={() => providers.refetch()}
                       >
-                        Try provider access again
+                        Try again
                       </Button>
                     ) : undefined
                   }

@@ -531,8 +531,11 @@ class BoxdProcess:
         log_path, exit_path = command_paths(command_token)
         isolate = False
         if request.steps:
+            probe_cmd = f"test -f {ISOLATION_MARKER}"
+            if request.isolation_probe:
+                probe_cmd = f"{probe_cmd} && {request.isolation_probe}"
             try:
-                probe = self.exec(f"test -f {ISOLATION_MARKER}")
+                probe = self.exec(probe_cmd)
             except Exception as exc:
                 # The entrypoint itself was never sent, so nothing started.
                 raise SandboxCommandNotSentError(
@@ -549,7 +552,11 @@ class BoxdProcess:
                 )
         if isolate:
             wrapped = isolated_session_command(
-                request.steps, self._os_user, log_path, exit_path
+                request.steps,
+                self._os_user,
+                log_path,
+                exit_path,
+                lock_work=request.lock_work,
             )
             user = "root"
         else:
