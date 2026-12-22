@@ -8962,6 +8962,13 @@ export const AgentccGatewaysConfigResponse = zod.object({
         content_mode: zod.string().optional(),
       })
       .optional(),
+    guardrail_pipeline: zod
+      .object({
+        enabled: zod.boolean(),
+        fail_open: zod.boolean().optional(),
+        mode: zod.string().min(1).optional(),
+      })
+      .optional(),
     gateway: zod.object({
       status: zod.string().min(1),
       deployment_profile: zod.enum(["hosted", "self-hosted"]).optional(),
@@ -37941,6 +37948,7 @@ export const modelHubDevelopsEditRunPromptColumnCreateBodyConfigDefault = {
   output_format: null,
   concurrency: null,
 };
+export const modelHubDevelopsEditRunPromptColumnCreateBodyScopeDefault = `all`;
 
 export const ModelHubDevelopsEditRunPromptColumnCreateBody = zod.object({
   dataset_id: zod.guid(),
@@ -38054,6 +38062,12 @@ export const ModelHubDevelopsEditRunPromptColumnCreateBody = zod.object({
         .nullable(),
     })
     .default(modelHubDevelopsEditRunPromptColumnCreateBodyConfigDefault),
+  scope: zod
+    .enum(["all", "changed", "failed"])
+    .default(modelHubDevelopsEditRunPromptColumnCreateBodyScopeDefault)
+    .describe(
+      "Rows to re-run on save: every row, only rows whose inputs or execution settings changed since their output was generated, or only rows whose output failed.",
+    ),
 });
 
 export const ModelHubDevelopsEditRunPromptColumnCreateResponse = zod.object({

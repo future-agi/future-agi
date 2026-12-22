@@ -912,13 +912,15 @@ class TestLoginAfterOrgRemovalAndReinvite:
 
 
 @pytest.mark.django_db
-def test_login_accepts_pending_invite_from_another_org(api_client, user, organization):
-    """Logging in accepts a pending invite the user has not joined yet.
+def test_login_does_not_auto_accept_pending_invite_from_another_org(
+    api_client, user, organization
+):
+    """Logging in leaves a pending invite to another org untouched.
 
-    The invite email tells an existing user to sign in. Login calls
-    invite.accept for that pending invite, so the membership becomes active
-    when the user signs in.
+    Existing users explicitly accept pending invitations via the invite-accept
+    link instead of joining implicitly during sign-in.
     """
+    from accounts.invite_tokens import make_existing_user_invite_token
     from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 
     other = Organization.objects.create(name="Inviting Org")
@@ -964,20 +966,36 @@ def test_login_accepts_pending_invite_from_another_org(api_client, user, organiz
     workspace_membership = WorkspaceMembership.no_workspace_objects.get(
         user=user, workspace=other_ws
     )
-    assert membership.is_active is True
-    assert workspace_membership.is_active is True
-    assert invite.status == InviteStatus.ACCEPTED
+    assert membership.is_active is False
+    assert workspace_membership.is_active is False
+    assert invite.status == InviteStatus.PENDING
     home = OrganizationMembership.no_workspace_objects.get(
         user=user, organization=organization
     )
     assert home.is_active is True
 
+    # Explicit acceptance with the signed token activates the memberships.
+    token = make_existing_user_invite_token(user, invite)
+    authed = APIClient()
+    authed.credentials(HTTP_AUTHORIZATION=f"Bearer {resp.json()['access']}")
+    accept_resp = authed.post(
+        "/accounts/organization/invite/accept/", {"token": token}, format="json"
+    )
+    assert accept_resp.status_code == status.HTTP_200_OK
+    membership.refresh_from_db()
+    workspace_membership.refresh_from_db()
+    invite.refresh_from_db()
+    assert membership.is_active is True
+    assert workspace_membership.is_active is True
+    assert invite.status == InviteStatus.ACCEPTED
+
 
 @pytest.mark.django_db
-def test_login_with_only_a_pending_invite_signs_into_that_org(
+def test_login_with_only_a_pending_invite_requires_explicit_accept(
     api_client, user, organization
 ):
-    """A user whose only membership is a pending invite gets into that org."""
+    """A user with only a pending invite stays unjoined until explicit accept."""
+    from accounts.invite_tokens import make_existing_user_invite_token
     from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 
     OrganizationMembership.no_workspace_objects.filter(
@@ -1000,14 +1018,25 @@ def test_login_with_only_a_pending_invite_signs_into_that_org(
 
     resp = _login(api_client, user.email)
     assert resp.status_code == status.HTTP_200_OK
-    assert resp.json().get("requires_org_setup") is not True
+    assert resp.json().get("requires_org_setup") is True
 
+    membership.refresh_from_db()
+    invite.refresh_from_db()
+    assert membership.is_active is False
+    assert invite.status == InviteStatus.PENDING
+
+    # Explicit acceptance activates the membership using the session from login.
+    token = make_existing_user_invite_token(user, invite)
+    authed = APIClient()
+    authed.credentials(HTTP_AUTHORIZATION=f"Bearer {resp.json()['access']}")
+    accept_resp = authed.post(
+        "/accounts/organization/invite/accept/", {"token": token}, format="json"
+    )
+    assert accept_resp.status_code == status.HTTP_200_OK
     membership.refresh_from_db()
     invite.refresh_from_db()
     assert membership.is_active is True
     assert invite.status == InviteStatus.ACCEPTED
-    user.refresh_from_db()
-    assert user.config.get("currentOrganizationId") == str(other.id)
 
 
 # ---------------------------------------------------------------------------
