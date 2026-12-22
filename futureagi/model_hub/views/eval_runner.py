@@ -3160,8 +3160,6 @@ class EvaluationRunner:
         optional_key_set = set(optional_keys or [])
         if keys_to_check and not is_user_custom_eval:
             for key in keys_to_check:
-                if key in optional_key_set:
-                    continue
                 mapping_config = (
                     mappings.get(key) if isinstance(mappings, dict) else None
                 )
@@ -3174,9 +3172,13 @@ class EvaluationRunner:
                         raise EvalConfigError(
                             f"Invalid mapping for '{key}'. Please check your input mapping."
                         )
+                    if key in optional_key_set:
+                        continue
                     raise EvalConfigError(
                         f"No input received for '{key}'. Please check your input."
                     )
+                if key in optional_key_set:
+                    continue
                 # Map back from key to row value via the ordered lists.
                 value = mapping[required_field.index(key)]
                 if is_empty_value(value):
