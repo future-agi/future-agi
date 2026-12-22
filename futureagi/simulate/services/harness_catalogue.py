@@ -9,19 +9,30 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from enum import StrEnum
 from typing import Any
 from urllib.parse import urlsplit
 
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Q
+from django.db.models import Count, F, Q
 
+from omega_hub.models import Publisher
 from simulate.models import (
+    EnvHubVersion,
     HarnessAgentBinding,
     HarnessCatalogueExternalEntry,
     HarnessCatalogueInterest,
     HarnessEnvironmentRelease,
+)
+from simulate.models.env_hub import EnvHubEntryStatus, EnvHubVisibility
+from simulate.selectors.env_hub import DEFERRED_LIST_FIELDS, public_versions
+from simulate.services.env_hub.publishing import (
+    OFFICIAL_PUBLISHER_HANDLE,
+    EnvHubPublishError,
+    official_hub_name,
 )
 from simulate.services.harness_releases import (
     base_suite_of as _base_suite_of,
@@ -143,42 +154,356 @@ _NORMALIZE_NAME_RE = re.compile(r"[^a-z0-9]+")
 _EXTERNAL_LINK_SUPPORT_NOTE = "Added by link. We haven't read or tested an adapter for it yet, so it can't run here."
 
 
-@dataclass(frozen=True)
-class _ReadyEnvironmentMetadata:
-    agent_type: str
-    task_type: str
-    category: str
+class _HubCatalogueKey(StrEnum):
+    AGENT_TYPE = "agent_type"
+    TASK_TYPE = "task_type"
+    CATEGORY = "category"
 
 
-KNOWN_READY_METADATA: dict[str, _ReadyEnvironmentMetadata] = {
-    "banking": _ReadyEnvironmentMetadata(
-        agent_type="chat", task_type="transactions_billing", category="banking"
+class _HubAgentType(StrEnum):
+    VOICE = "voice"
+    CHAT = "chat"
+    CODING = "coding"
+    BROWSER = "browser"
+    MCP = "mcp"
+
+
+class _HubModality(StrEnum):
+    AUDIO = "audio"
+    VOICE = "voice"
+    CODING = "coding"
+    BROWSER = "browser"
+    DESKTOP = "desktop"
+    MCP = "mcp"
+    TEXT = "text"
+    CHAT = "chat"
+
+
+class _HubTaskType(StrEnum):
+    CUSTOMER_SUPPORT = "customer_support"
+    SCHEDULING = "scheduling"
+    TRANSACTIONS_BILLING = "transactions_billing"
+    KNOWLEDGE_SEARCH = "knowledge_search"
+    CLAIMS_INTAKE = "claims_intake"
+    OPERATIONS_LOGISTICS = "operations_logistics"
+    CODING_TERMINAL = "coding_terminal"
+    HR_IT_OPS = "hr_it_ops"
+    SALES_CRM = "sales_crm"
+
+
+class _HubDomain(StrEnum):
+    BANKING = "banking"
+    HEALTHCARE = "healthcare"
+    RETAIL = "retail"
+    INSURANCE = "insurance"
+    LOGISTICS = "logistics"
+    HR = "hr"
+    IT_OPS = "it_ops"
+    SALES = "sales"
+    SOFTWARE = "software"
+    SAAS = "saas"
+    KNOWLEDGE = "knowledge"
+    GENERAL = "general"
+
+
+class _SchedulingSignal(StrEnum):
+    SCHEDULING = "scheduling"
+    APPOINTMENT = "appointment"
+
+
+_MODALITY_AGENT_TYPE_PRIORITY: tuple[tuple[frozenset[str], _HubAgentType], ...] = (
+    (
+        frozenset({_HubModality.AUDIO.value, _HubModality.VOICE.value}),
+        _HubAgentType.VOICE,
     ),
-    "clinic_scheduling": _ReadyEnvironmentMetadata(
-        agent_type="voice", task_type="scheduling", category="healthcare"
+    (frozenset({_HubModality.CODING.value}), _HubAgentType.CODING),
+    (
+        frozenset({_HubModality.BROWSER.value, _HubModality.DESKTOP.value}),
+        _HubAgentType.BROWSER,
     ),
-    "hr": _ReadyEnvironmentMetadata(
-        agent_type="chat", task_type="hr_it_ops", category="hr"
+    (frozenset({_HubModality.MCP.value}), _HubAgentType.MCP),
+    (
+        frozenset({_HubModality.TEXT.value, _HubModality.CHAT.value}),
+        _HubAgentType.CHAT,
     ),
-    "internal_it": _ReadyEnvironmentMetadata(
-        agent_type="chat", task_type="hr_it_ops", category="it_ops"
-    ),
-    "internal_knowledge": _ReadyEnvironmentMetadata(
-        agent_type="chat", task_type="knowledge_search", category="knowledge"
-    ),
-    "retail": _ReadyEnvironmentMetadata(
-        agent_type="chat", task_type="customer_support", category="retail"
-    ),
-    "saas_subscriptions": _ReadyEnvironmentMetadata(
-        agent_type="chat", task_type="transactions_billing", category="saas"
-    ),
-    "sales_intake": _ReadyEnvironmentMetadata(
-        agent_type="chat", task_type="sales_crm", category="sales"
-    ),
-    "service_scheduling": _ReadyEnvironmentMetadata(
-        agent_type="voice", task_type="scheduling", category="general"
-    ),
+)
+
+_SCHEDULING_DOMAINS: frozenset[str] = frozenset(
+    {_HubDomain.HEALTHCARE.value, _HubDomain.GENERAL.value}
+)
+
+_SCHEDULING_SIGNALS: tuple[_SchedulingSignal, ...] = (
+    _SchedulingSignal.SCHEDULING,
+    _SchedulingSignal.APPOINTMENT,
+)
+
+_DOMAIN_TASK_TYPE: Mapping[str, _HubTaskType] = {
+    _HubDomain.RETAIL.value: _HubTaskType.CUSTOMER_SUPPORT,
+    _HubDomain.BANKING.value: _HubTaskType.TRANSACTIONS_BILLING,
+    _HubDomain.SAAS.value: _HubTaskType.TRANSACTIONS_BILLING,
+    _HubDomain.HR.value: _HubTaskType.HR_IT_OPS,
+    _HubDomain.IT_OPS.value: _HubTaskType.HR_IT_OPS,
+    _HubDomain.KNOWLEDGE.value: _HubTaskType.KNOWLEDGE_SEARCH,
+    _HubDomain.SALES.value: _HubTaskType.SALES_CRM,
+    _HubDomain.INSURANCE.value: _HubTaskType.CLAIMS_INTAKE,
+    _HubDomain.LOGISTICS.value: _HubTaskType.OPERATIONS_LOGISTICS,
+    _HubDomain.SOFTWARE.value: _HubTaskType.CODING_TERMINAL,
 }
+
+
+@dataclass(frozen=True, slots=True)
+class _HubReleaseMetadata:
+    agent_type: str | None = None
+    task_type: str | None = None
+    category: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _HubVersionLookup:
+    by_release_id: Mapping[str, EnvHubVersion]
+    by_official_digest: Mapping[str, EnvHubVersion]
+    by_digest: Mapping[str, EnvHubVersion]
+    by_official_name: Mapping[str, EnvHubVersion]
+
+
+def _official_hub_name_or_none(raw_name: str) -> str | None:
+    normalized = _normalize_name(raw_name)
+    if not normalized:
+        return None
+    try:
+        return official_hub_name(normalized)
+    except EnvHubPublishError:
+        return None
+
+
+def _agent_type_from_modalities(modalities: object) -> str | None:
+    if not isinstance(modalities, (list, tuple)):
+        return None
+    normalized = {
+        item.strip().lower() for item in modalities if isinstance(item, str)
+    }
+    for modality_set, agent_type in _MODALITY_AGENT_TYPE_PRIORITY:
+        if normalized & modality_set:
+            return agent_type.value
+    return None
+
+
+def _task_type_from_hub_row(
+    hub_version: EnvHubVersion,
+    *,
+    agent_type: str | None,
+    domain: str,
+) -> str | None:
+    entry_text = (
+        f"{hub_version.entry.title or ''} {hub_version.entry.summary or ''}"
+    ).lower()
+    if any(signal.value in entry_text for signal in _SCHEDULING_SIGNALS) or (
+        agent_type == _HubAgentType.VOICE.value and domain in _SCHEDULING_DOMAINS
+    ):
+        return _HubTaskType.SCHEDULING.value
+
+    mapped_task_type = _DOMAIN_TASK_TYPE.get(domain)
+    if mapped_task_type is not None:
+        return mapped_task_type.value
+
+    if agent_type == _HubAgentType.CODING.value:
+        return _HubTaskType.CODING_TERMINAL.value
+
+    return None
+
+
+def _hub_metadata_for_version(
+    hub_version: EnvHubVersion | None,
+) -> _HubReleaseMetadata:
+    if hub_version is None:
+        return _HubReleaseMetadata()
+
+    raw_agent_type = _agent_type_from_modalities(hub_version.modalities)
+    agent_type = raw_agent_type if raw_agent_type in AGENT_TYPE_LABELS else None
+
+    normalized_domain = (hub_version.domain or "").strip().lower()
+    category = normalized_domain if normalized_domain in CATEGORY_LABELS else None
+
+    raw_task_type = _task_type_from_hub_row(
+        hub_version,
+        agent_type=agent_type,
+        domain=normalized_domain,
+    )
+    task_type = raw_task_type if raw_task_type in TASK_TYPE_LABELS else None
+
+    return _HubReleaseMetadata(
+        agent_type=agent_type,
+        task_type=task_type,
+        category=category,
+    )
+
+
+def _hub_versions_for_releases(
+    releases: Sequence[Mapping[str, Any]],
+) -> _HubVersionLookup:
+    if not releases:
+        return _HubVersionLookup({}, {}, {}, {})
+
+    release_ids = [item["id"] for item in releases if item.get("id")]
+    release_digests = [
+        str(item["digest"]) for item in releases if item.get("digest")
+    ]
+    official_names = [
+        hub_name
+        for item in releases
+        if item.get("system")
+        and (hub_name := _official_hub_name_or_none(str(item.get("name") or "")))
+        is not None
+    ]
+
+    lookup_filter = Q()
+    if release_ids:
+        lookup_filter |= Q(environment_release_id__in=release_ids)
+    if release_digests:
+        lookup_filter |= Q(environment_digest__in=release_digests)
+    if official_names:
+        lookup_filter |= Q(
+            entry__publisher__handle=OFFICIAL_PUBLISHER_HANDLE,
+            entry__name__in=official_names,
+            entry__latest_version_id=F("id"),
+        )
+    if not lookup_filter:
+        return _HubVersionLookup({}, {}, {}, {})
+
+    versions = (
+        public_versions()
+        .defer(*DEFERRED_LIST_FIELDS)
+        .filter(lookup_filter, yanked_at__isnull=True)
+        .order_by("-semver_key", "-published_at", "-id")
+    )
+
+    by_release_id: dict[str, EnvHubVersion] = {}
+    by_official_digest: dict[str, EnvHubVersion] = {}
+    by_digest: dict[str, EnvHubVersion] = {}
+    by_official_name: dict[str, EnvHubVersion] = {}
+    for hub_version in versions:
+        is_official = (
+            hub_version.entry.publisher.handle == OFFICIAL_PUBLISHER_HANDLE
+        )
+        if hub_version.environment_release_id is not None:
+            by_release_id.setdefault(
+                str(hub_version.environment_release_id), hub_version
+            )
+        if hub_version.environment_digest:
+            if is_official:
+                by_official_digest.setdefault(
+                    hub_version.environment_digest, hub_version
+                )
+            by_digest.setdefault(hub_version.environment_digest, hub_version)
+        if is_official and hub_version.entry.latest_version_id == hub_version.id:
+            by_official_name.setdefault(hub_version.entry.name, hub_version)
+
+    lookup = _HubVersionLookup(
+        by_release_id=by_release_id,
+        by_official_digest=by_official_digest,
+        by_digest=by_digest,
+        by_official_name=by_official_name,
+    )
+
+    unresolved_system_releases = [
+        item
+        for item in releases
+        if bool(item.get("system")) and _resolve_hub_version(item, lookup) is None
+    ]
+    if not unresolved_system_releases:
+        return lookup
+
+    fallback_release_ids = [
+        item["id"] for item in unresolved_system_releases if item.get("id")
+    ]
+    fallback_digests = [
+        str(item["digest"])
+        for item in unresolved_system_releases
+        if item.get("digest")
+    ]
+    fallback_official_names = [
+        hub_name
+        for item in unresolved_system_releases
+        if (hub_name := _official_hub_name_or_none(str(item.get("name") or "")))
+        is not None
+    ]
+
+    fallback_filter = Q()
+    if fallback_release_ids:
+        fallback_filter |= Q(environment_release_id__in=fallback_release_ids)
+    if fallback_digests:
+        fallback_filter |= Q(environment_digest__in=fallback_digests)
+    if fallback_official_names:
+        fallback_filter |= Q(entry__name__in=fallback_official_names)
+    if not fallback_filter:
+        return lookup
+
+    fallback_versions = (
+        EnvHubVersion.no_workspace_objects.select_related(
+            "entry", "entry__publisher"
+        )
+        .defer(*DEFERRED_LIST_FIELDS)
+        .filter(
+            fallback_filter,
+            deleted=False,
+            yanked_at__isnull=True,
+            published_at__isnull=True,
+            entry__deleted=False,
+            entry__visibility=EnvHubVisibility.PUBLIC,
+            entry__status=EnvHubEntryStatus.LISTED,
+            entry__publisher__handle=OFFICIAL_PUBLISHER_HANDLE,
+            entry__publisher__tier=Publisher.Tier.OFFICIAL,
+            entry__publisher__deleted=False,
+            entry__publisher__suspended_at__isnull=True,
+            entry__publisher__erased_at__isnull=True,
+        )
+        .order_by("-semver_key", "-updated_at", "-id")
+    )
+
+    unresolved_release_id_strs = {
+        str(release_id) for release_id in fallback_release_ids
+    }
+    unresolved_digest_set = set(fallback_digests)
+    unresolved_official_name_set = set(fallback_official_names)
+    for hub_version in fallback_versions:
+        if (
+            hub_version.environment_release_id is not None
+            and str(hub_version.environment_release_id)
+            in unresolved_release_id_strs
+        ):
+            by_release_id.setdefault(
+                str(hub_version.environment_release_id), hub_version
+            )
+        if (
+            hub_version.environment_digest
+            and hub_version.environment_digest in unresolved_digest_set
+        ):
+            by_official_digest.setdefault(
+                hub_version.environment_digest, hub_version
+            )
+        if hub_version.entry.name in unresolved_official_name_set:
+            by_official_name.setdefault(hub_version.entry.name, hub_version)
+
+    return lookup
+
+
+def _resolve_hub_version(
+    release: Mapping[str, Any],
+    hub_lookup: _HubVersionLookup,
+) -> EnvHubVersion | None:
+    release_id = str(release.get("id") or "")
+    if release_id and release_id in hub_lookup.by_release_id:
+        return hub_lookup.by_release_id[release_id]
+    digest = str(release.get("digest") or "")
+    if bool(release.get("system")):
+        if digest and digest in hub_lookup.by_official_digest:
+            return hub_lookup.by_official_digest[digest]
+        hub_name = _official_hub_name_or_none(str(release.get("name") or ""))
+        if hub_name is not None and hub_name in hub_lookup.by_official_name:
+            return hub_lookup.by_official_name[hub_name]
+    if digest and digest in hub_lookup.by_digest:
+        return hub_lookup.by_digest[digest]
+    return None
 
 
 @dataclass(frozen=True)
@@ -471,10 +796,10 @@ def _serialize_release_entry(
     manifest: dict[str, Any],
     usage_by_digest: dict[str, int],
     interest_by_key: dict[str, tuple[int, bool]],
+    hub_version: EnvHubVersion | None = None,
 ) -> dict[str, Any]:
     raw_name = str(release["name"])
-    normalized = _normalize_name(raw_name)
-    known = KNOWN_READY_METADATA.get(normalized)
+    hub_metadata = _hub_metadata_for_version(hub_version)
     catalogue = release.get("catalogue") or {}
     metadata = manifest.get("metadata") or {}
     is_system = bool(release.get("system"))
@@ -533,30 +858,34 @@ def _serialize_release_entry(
         release_status = "locked" if can_run else "preview"
 
     raw_agent_type = (
-        catalogue.get("agent_type")
-        or metadata.get("agent_type")
+        catalogue.get(_HubCatalogueKey.AGENT_TYPE.value)
+        or metadata.get(_HubCatalogueKey.AGENT_TYPE.value)
         or catalogue.get("channel")
     )
-    if raw_agent_type in AGENT_TYPE_LABELS:
-        agent_type: str | None = str(raw_agent_type)
-    elif known is not None:
-        agent_type = known.agent_type
+    if hub_metadata.agent_type is not None:
+        agent_type: str | None = hub_metadata.agent_type
+    elif raw_agent_type in AGENT_TYPE_LABELS:
+        agent_type = str(raw_agent_type)
     else:
-        agent_type = "chat"
+        agent_type = _HubAgentType.CHAT.value
 
-    raw_task_type = catalogue.get("task_type") or metadata.get("task_type")
-    if raw_task_type in TASK_TYPE_LABELS:
-        task_type: str | None = str(raw_task_type)
-    elif known is not None:
-        task_type = known.task_type
+    raw_task_type = catalogue.get(_HubCatalogueKey.TASK_TYPE.value) or metadata.get(
+        _HubCatalogueKey.TASK_TYPE.value
+    )
+    if hub_metadata.task_type is not None:
+        task_type: str | None = hub_metadata.task_type
+    elif raw_task_type in TASK_TYPE_LABELS:
+        task_type = str(raw_task_type)
     else:
         task_type = None
 
-    raw_category = catalogue.get("category") or metadata.get("category")
-    if raw_category in CATEGORY_LABELS:
-        category: str | None = str(raw_category)
-    elif known is not None:
-        category = known.category
+    raw_category = catalogue.get(_HubCatalogueKey.CATEGORY.value) or metadata.get(
+        _HubCatalogueKey.CATEGORY.value
+    )
+    if hub_metadata.category is not None:
+        category: str | None = hub_metadata.category
+    elif raw_category in CATEGORY_LABELS:
+        category = str(raw_category)
     else:
         category = "general"
 
@@ -692,6 +1021,7 @@ def _visible_entries(organization, workspace, user) -> list[dict[str, Any]]:
         ).values("id", "created_at", "manifest"):
             release_meta[str(row["id"])] = (row["created_at"], row["manifest"] or {})
 
+    hub_lookup = _hub_versions_for_releases(releases)
     usage_by_digest = _usage_counts_by_digest(organization)
     interest_by_key = _interest_summary_by_key(organization, user)
 
@@ -705,6 +1035,7 @@ def _visible_entries(organization, workspace, user) -> list[dict[str, Any]]:
                 manifest=manifest,
                 usage_by_digest=usage_by_digest,
                 interest_by_key=interest_by_key,
+                hub_version=_resolve_hub_version(release, hub_lookup),
             )
         )
 
