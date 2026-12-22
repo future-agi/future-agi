@@ -166,7 +166,14 @@ def _merge_track_view(lk, tenant, identity, fields, merged):
                 "tracks": _source_tracks(lk, tenant, origin, fields),
             }
             receipts.update(
-                {k: _TrackReceipt(**origin, url=v) for k, v in previous.items()}
+                {
+                    k: _TrackReceipt(
+                        call_id=origin["call_id"],
+                        egress_id=origin["egress_id"],
+                        url=v,
+                    )
+                    for k, v in previous.items()
+                }
             )
     if merged:
         history[identity["egress_id"]] = {
@@ -178,7 +185,16 @@ def _merge_track_view(lk, tenant, identity, fields, merged):
         updated["recording_scope"] = {**tenant, "call_id": identity["call_id"]}
     visible.update(merged)
     updated["recording"] = visible
-    receipts.update({k: _TrackReceipt(**identity, url=v) for k, v in merged.items()})
+    receipts.update(
+        {
+            k: _TrackReceipt(
+                call_id=identity["call_id"],
+                egress_id=identity["egress_id"],
+                url=v,
+            )
+            for k, v in merged.items()
+        }
+    )
     if receipts:
         updated["verified_recording_tracks"] = receipts
     else:
@@ -1092,7 +1108,8 @@ class LivekitService(VoiceServiceBlueprint):
 
         # fetch_and_store_call_data may already have replaced egress_id. Bind
         # the outputs to their source independently of that mutable field.
-        identity = _RecordingSource(call_id=call_id_str, egress_id=egress_id)
+        egress_str = egress_id if isinstance(egress_id, str) else ""
+        identity = _RecordingSource(call_id=call_id_str, egress_id=egress_str)
         fields = {
             "stereo": "stereo_recording_url",
             "combined": "recording_url",
@@ -1208,12 +1225,14 @@ class LivekitService(VoiceServiceBlueprint):
             prepare_key=None,
             expected_intent=None,
             discovery_failed=False,
-        ):
+        ) -> RecordingUrls:
             # Only the read/compare/update is retried. Never hold a row lock
             # over LiveKit, S3, or the activity's subsequent cost lookup.
             cas_misses = 0
             while True:
-                current = await CallExecution.objects.aget(id=call_execution_id)
+                current = await CallExecution.objects.select_related(
+                    "test_execution__run_test"
+                ).aget(id=call_execution_id)
                 data = current.provider_call_data or {}
                 lk = data.get(PROVIDER_KEY, {})
                 source = lk.get("recording_source")
@@ -1424,7 +1443,7 @@ class LivekitService(VoiceServiceBlueprint):
                 result.provider_call_data = changes.get("provider_call_data", data)
                 return result
 
-        async def cleanup(snapshot, object_key=None):
+        async def cleanup(snapshot, object_key=None) -> RecordingUrls:
             complete = snapshot["recording"]
             if snapshot.get("recording_cleanup_success") == _CleanupConfirmation(
                 **identity, recording=complete

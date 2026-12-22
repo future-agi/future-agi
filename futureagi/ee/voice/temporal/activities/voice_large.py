@@ -1207,7 +1207,7 @@ async def fetch_and_persist_call_result(
                 )
 
             pending_provider_merges: list[tuple[str, dict[str, object]]] = []
-            if recording_urls.recording_fields_persisted is True:
+            if getattr(recording_urls, "recording_fields_persisted", False) is True:
                 # Use the engine's fresh snapshot for costs, not for a second
                 # recording write after another egress may have arrived.
                 if recording_urls.provider_call_data is not None:

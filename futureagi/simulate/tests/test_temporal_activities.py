@@ -1652,6 +1652,7 @@ class TestFetchAndPersistCallResultActivity:
             del lk["recording"], lk["recording_source"]
         await CallExecution.objects.filter(pk=call_id).aupdate(
             provider_call_data={"livekit": lk},
+            call_metadata={"external_runner": "alk"},
             recording_url=tracks["combined"] if cleanup_only else None,
             stereo_recording_url=None if preexisting else tracks["stereo"],
             recording_available=not preexisting,
@@ -1898,9 +1899,11 @@ class TestFetchAndPersistCallResultActivity:
             ) as manager,
         ):
             voice = manager.return_value
+            service = LivekitService()
+            voice.engine = service
             voice.fetch_and_store_call_data = AsyncMock(return_value=(2, True, True))
             voice.extract_and_persist_recordings = (
-                LivekitService().extract_and_persist_recordings
+                service.extract_and_persist_recordings
             )
             voice.extract_costs = AsyncMock(return_value=CostBreakdown())
             yield SimpleNamespace(
@@ -2617,11 +2620,12 @@ class TestFetchAndPersistCallResultActivity:
             # writer then publishes the new tracks.
             await _handle_egress_ended(
                 MagicMock(
+                    room=None,
                     egress_info=MagicMock(
                         room_name=room,
                         egress_id="EG_2",
                         file_results=[MagicMock(filename="raw/two.ogg")],
-                    )
+                    ),
                 )
             )
             current = await CallExecution.objects.aget(pk=call_id)
