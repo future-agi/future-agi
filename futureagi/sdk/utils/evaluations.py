@@ -297,6 +297,35 @@ def _run_evaluation(run_params, eval_model, eval_instance, runner):
     return response
 
 
+def _metadata_with_ran_on_model(result):
+    """The evaluator's metadata for the stored evaluation, with the model an
+    agent evaluator's client ran on added under ``ran_on_model``.
+
+    An agent evaluator's metadata is a JSON object string, and no SDK response
+    returns the stored metadata. Any other evaluator's metadata is kept as is.
+    """
+    ran_on_model = getattr(getattr(result, "evaluator", None), "ran_on_model", None)
+    if not isinstance(ran_on_model, str) or not ran_on_model:
+        return result.metadata
+    return json.dumps({**json.loads(result.metadata), "ran_on_model": ran_on_model})
+
+
+def stored_ran_on_model(metadata: object) -> str | None:
+    """The model a stored evaluation's metadata says its agent ran on, or None.
+
+    The metadata is a JSON object string, a dict, or anything else an older
+    evaluator stored; whatever it is, reading it never raises, and only a
+    model name comes back.
+    """
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except ValueError:
+            return None
+    value = metadata.get("ran_on_model") if isinstance(metadata, dict) else None
+    return value if isinstance(value, str) else None
+
+
 def _run_composite_eval(
     eval_template,
     inputs,
@@ -763,7 +792,7 @@ def run_billed_eval(
             "runtime": result.runtime,
             "model": result.model_used,
             "metrics": result.metrics,
-            "metadata": result.metadata,
+            "metadata": _metadata_with_ran_on_model(result),
             "output": result.output_type,
             "value": result.value,
         }
