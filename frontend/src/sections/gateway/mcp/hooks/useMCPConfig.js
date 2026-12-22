@@ -104,6 +104,7 @@ export function useRemoveMCPServer() {
         server_id: serverId,
       }),
     refreshMCPServers,
+    { errorToast: "Could not remove the server. Try again." },
   );
 }
 

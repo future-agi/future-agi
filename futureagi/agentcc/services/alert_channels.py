@@ -10,7 +10,8 @@ headers. A URL or header value sent back as a read shows it (with
 ``ENCRYPTED_SENTINEL``) keeps the stored value, by the same rule as every
 other org config save: only while the channel's type and URL stay as stored.
 Renaming a channel renames it in every rule that notifies it, so the rules
-keep sending to it.
+keep sending to it. ``without_removed_channels`` does the same for a save
+that deletes a channel: the name leaves every rule in the same write.
 
 ``send_stored_channel_test`` asks the gateway to send one sample alert
 through a saved channel, and ``channel_test_result`` reads its answer.
@@ -161,13 +162,42 @@ def edit_alert_channel(alerting, original_name, changes):
     return section
 
 
-def _rename_in_rules(section, old, new):
+def _rule_entries(section):
     rules = section.get("rules")
     if isinstance(rules, dict):
         rules = list(rules.values())
-    for rule in rules if isinstance(rules, list) else []:
-        if isinstance(rule, dict) and isinstance(rule.get("channels"), list):
-            rule["channels"] = [new if c == old else c for c in rule["channels"]]
+    return [
+        rule
+        for rule in (rules if isinstance(rules, list) else [])
+        if isinstance(rule, dict) and isinstance(rule.get("channels"), list)
+    ]
+
+
+def _rename_in_rules(section, old, new):
+    for rule in _rule_entries(section):
+        rule["channels"] = [new if c == old else c for c in rule["channels"]]
+
+
+def without_removed_channels(stored, alerting):
+    """``alerting`` with each channel ``stored`` held and it does not taken
+    out of every rule that notifies it.
+
+    A save that deletes a channel writes the channels without it. Its rules
+    would still name it, and the gateway logs ``alert channel not found`` and
+    sends those alerts nowhere. Removing the name in the same write keeps the
+    rules sending to the channels they have left, as a rename follows into
+    the rules (``edit_alert_channel``). ``alerting`` is not changed in place.
+    """
+    if not isinstance(alerting, dict) or not isinstance(stored, dict):
+        return alerting
+    kept = {name for _, _, name in _entries(alerting.get("channels"))}
+    removed = {name for _, _, name in _entries(stored.get("channels"))} - kept
+    if not removed:
+        return alerting
+    section = copy.deepcopy(alerting)
+    for rule in _rule_entries(section):
+        rule["channels"] = [c for c in rule["channels"] if c not in removed]
+    return section
 
 
 def stored_channel_is_off(alerting, name):

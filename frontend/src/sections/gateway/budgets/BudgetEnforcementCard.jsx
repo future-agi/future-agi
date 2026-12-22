@@ -122,10 +122,7 @@ const BudgetEnforcementCard = ({ gatewayId, budgets, sectionsEnforced }) => {
               { allowPermissionDenied: true },
             ),
           );
-          enqueueSnackbar(
-            `Failed to update budgets${error?.message ? `: ${error.message}` : ""}`,
-            { variant: "error" },
-          );
+          // useUpdateConfig toasts a failed save with the server's reason.
         },
       },
     );
