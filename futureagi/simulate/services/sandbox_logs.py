@@ -833,9 +833,12 @@ def _iso(dt: datetime | None) -> str | None:
     return dt.isoformat() if dt is not None else None
 
 
-def _before(value: Any, moment: datetime | None) -> bool:
-    parsed = _parse_dt(value)
-    return moment is not None and parsed is not None and parsed < moment
+def _from_an_earlier_attempt(meta: Mapping[str, Any], last_ended: Any) -> bool:
+    stamp = _parse_dt(
+        meta.get("started_at") or meta.get("captured_at") or meta.get("finished_at")
+    )
+    ended = _parse_dt(last_ended)
+    return stamp is not None and ended is not None and stamp <= ended
 
 
 def _duration_ms_between(start: datetime | None, end: datetime | None) -> int | None:
@@ -3494,11 +3497,8 @@ def build_version_preflight_sandbox_logs(
     meta = _ephemeral_meta(report)
     Status = HarnessAgentVersionRuntime.PreflightStatus
     live = runtime.preflight_status == Status.PENDING
-    attempt_started = _parse_dt(runtime.check_started_at) if live else None
-    if _before(
-        meta.get("started_at") or meta.get("captured_at") or meta.get("finished_at"),
-        attempt_started,
-    ):
+    stale_attempt = live and _from_an_earlier_attempt(meta, runtime.preflighted_at)
+    if stale_attempt:
         meta = {}
     if (
         runtime.preflight_status == Status.PENDING
@@ -3547,8 +3547,6 @@ def build_version_preflight_sandbox_logs(
         or _parse_dt(meta.get("finished_at"))
         or (None if live else _parse_dt(runtime.preflighted_at))
     )
-    if _before(finished_at, attempt_started):
-        finished_at = None
     cleaned_at = _parse_dt((diagnostics or {}).get("cleaned_at")) or _parse_dt(
         meta.get("cleaned_at")
     )
@@ -3582,7 +3580,11 @@ def build_version_preflight_sandbox_logs(
             if isinstance(report.get("reading"), Mapping)
             else None
         )
-        if live and reading is not None and reading.get("status") == "failed":
+        if (
+            live
+            and reading is not None
+            and (stale_attempt or reading.get("status") == "failed")
+        ):
             reading = None
         checks = (
             report.get("checks")

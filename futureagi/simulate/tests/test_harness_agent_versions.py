@@ -913,6 +913,9 @@ class TestPreflight:
         kept = {
             "source_scan": {"files": ["agent.py"], "env": ["OPENAI_API_KEY"]},
             "activation": {"environment_id": str(environment.id), "outcome": "held"},
+            "checks": [{"id": "source", "status": "passed"}],
+            "prebuild_gate": {"status": "passed"},
+            "_ready_environment_reading": {"environment_id": str(environment.id)},
         }
         HarnessAgentVersionRuntime.no_workspace_objects.filter(agent_version=a2).update(
             preflight_status="failed",
