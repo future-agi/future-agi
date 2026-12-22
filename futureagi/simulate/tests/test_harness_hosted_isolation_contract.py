@@ -788,10 +788,10 @@ def test_start_chat_in_sandbox_twice_never_relocks_work(monkeypatch):
 
     for idx in range(2):
         lease = gateway._start_chat_in_sandbox(
-            job,
-            conversation,
-            attempt,
-            client.sandbox,
+            job=job,
+            conversation=conversation,
+            attempt=attempt,
+            sandbox=client.sandbox,
             endpoint_base_url="https://platform.example.com",
             claim_ref=f"claim-{idx}",
             start_fence=f"fence-{idx}",
