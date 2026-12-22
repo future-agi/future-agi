@@ -106,13 +106,12 @@ def _in_environment_exists(workspace: Any) -> Q:
     listed_ws = deduplicate_environment_rows(listed_environment_jobs()).filter(
         in_scope(workspace)
     )
-    return (
-        Exists(
-            listed_ws.filter(
-                run_test__deleted=False, run_test__agent_definition_id=OuterRef("pk")
-            )
+    return Exists(
+        listed_ws.filter(
+            run_test__deleted=False, run_test__agent_definition_id=OuterRef("pk")
         )
-        | Exists(
+    ) | (
+        Exists(
             listed_ws.filter(
                 run_test__isnull=True, agent_version__agent_definition_id=OuterRef("pk")
             )
@@ -444,7 +443,8 @@ def _owned_environment_rows(
     by_owner: dict[UUID, list[tuple[Any, ...]]] = {}
     tested: dict[UUID, bool] = {}
     for row in rows:
-        run_test_id, agent_version_id = row[3], row[4]
+        run_test_id: UUID | None = row[3]
+        agent_version_id: UUID | None = row[4]
         if run_test_id is not None:
             owner = rt_to_agent.get(run_test_id)
         elif agent_version_id is not None:
