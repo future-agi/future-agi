@@ -1288,6 +1288,8 @@ def runnable_eval_configs(run_test_id) -> QuerySet[SimulateEvalConfig]:
     qs = SimulateEvalConfig.objects.filter(
         run_test_id=run_test_id, deleted=False, harness_managed=False
     ).exclude(Q(mapping__isnull=True) | Q(mapping={}))
+    if hasattr(run_test_id, "resolve_expression"):
+        return qs
     from simulate.utils.recording_visibility import run_test_recordings_kept
 
     if run_test_recordings_kept(run_test_id):

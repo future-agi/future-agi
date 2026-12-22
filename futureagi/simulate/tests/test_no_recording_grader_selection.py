@@ -171,3 +171,150 @@ def test_standalone_grader_and_completion_skip_recording_configs_when_no_recordi
         _check_eval_completion(call, eval_config_ids=None, run_test=run_test)
         call.refresh_from_db()
         assert call.call_metadata.get("eval_completed") is True
+@pytest.mark.django_db
+def test_runnable_eval_configs_accepts_outer_ref_in_subquery(
+    organization, workspace, user
+) -> None:
+    from django.db.models import Count, IntegerField, OuterRef, Subquery
+    from django.db.models.functions import Coalesce
+    from model_hub.models import EvalTemplates
+    from simulate.models import AgentFixRun, RunTest, SimulateEvalConfig
+    from simulate.selectors.agent_fix import with_spend
+
+    run_test = RunTest.objects.create(
+        name="OuterRef no-recording env",
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    tpl_rec = EvalTemplates.objects.create(
+        name="outerref-audio-check",
+        organization=organization,
+        workspace=workspace,
+    )
+    tpl_txt = EvalTemplates.objects.create(
+        name="outerref-text-check",
+        organization=organization,
+        workspace=workspace,
+    )
+    SimulateEvalConfig.objects.create(
+        run_test=run_test,
+        eval_template=tpl_rec,
+        name="outerref-audio-check",
+        mapping=RECORDING_MAPPING,
+        organization=organization,
+        workspace=workspace,
+    )
+    SimulateEvalConfig.objects.create(
+        run_test=run_test,
+        eval_template=tpl_txt,
+        name="outerref-text-check",
+        mapping=TEXT_MAPPING,
+        organization=organization,
+        workspace=workspace,
+    )
+
+    with patch(
+        "simulate.utils.recording_visibility.run_test_recordings_kept",
+        return_value=False,
+    ):
+        row = (
+            RunTest.objects.filter(id=run_test.id)
+            .annotate(
+                eval_count=Coalesce(
+                    Subquery(
+                        runnable_eval_configs(OuterRef("id"))
+                        .values("run_test_id")
+                        .annotate(total=Count("id"))
+                        .values("total")
+                    ),
+                    0,
+                    output_field=IntegerField(),
+                )
+            )
+            .get()
+        )
+        assert row.eval_count == 2
+        assert list(with_spend(AgentFixRun.no_workspace_objects.none())) == []
+
+
+@pytest.mark.django_db
+def test_native_pending_eval_hold_matches_runnable_configs_when_no_recordings(
+    organization, workspace, user
+) -> None:
+    from decimal import Decimal
+
+    from django.conf import settings
+    from model_hub.models import EvalTemplates
+    from simulate.models import (
+        CallExecution,
+        RunTest,
+        SimulateEvalConfig,
+        TestExecution,
+    )
+    from simulate.services.harness_usage import native_pending_eval_hold_usd
+
+    run_test = RunTest.objects.create(
+        name="No-recording billing env",
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    te = TestExecution.objects.create(
+        run_test=run_test,
+        organization=organization,
+        workspace=workspace,
+    )
+    CallExecution.objects.create(
+        test_execution=te,
+        organization=organization,
+        workspace=workspace,
+        duration_seconds=30,
+        call_metadata={},
+    )
+    tpl_rec = EvalTemplates.objects.create(
+        name="billing-audio-check",
+        organization=organization,
+        workspace=workspace,
+    )
+    tpl_txt = EvalTemplates.objects.create(
+        name="billing-text-check",
+        organization=organization,
+        workspace=workspace,
+    )
+    SimulateEvalConfig.objects.create(
+        run_test=run_test,
+        eval_template=tpl_rec,
+        name="billing-audio-check",
+        mapping=RECORDING_MAPPING,
+        organization=organization,
+        workspace=workspace,
+    )
+    SimulateEvalConfig.objects.create(
+        run_test=run_test,
+        eval_template=tpl_txt,
+        name="billing-text-check",
+        mapping=TEXT_MAPPING,
+        organization=organization,
+        workspace=workspace,
+    )
+
+    per_eval_usd = Decimal(
+        str(getattr(settings, "AGENT_FIX_WORST_CASE_USD_PER_EVAL", "0.02"))
+    )
+
+    with patch(
+        "simulate.utils.recording_visibility.run_test_recordings_kept",
+        return_value=False,
+    ):
+        assert len(runnable_eval_config_ids(run_test.id)) == 1
+        hold_no_rec = native_pending_eval_hold_usd(te, include_asking_call=False)
+        assert hold_no_rec == per_eval_usd.quantize(Decimal("0.0001"))
+
+    with patch(
+        "simulate.utils.recording_visibility.run_test_recordings_kept",
+        return_value=True,
+    ):
+        assert len(runnable_eval_config_ids(run_test.id)) == 2
+        hold_with_rec = native_pending_eval_hold_usd(te, include_asking_call=False)
+        assert hold_with_rec == (Decimal(2) * per_eval_usd).quantize(Decimal("0.0001"))
