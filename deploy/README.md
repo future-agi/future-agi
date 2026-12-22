@@ -221,10 +221,16 @@ listed under "Your own ClickHouse" in
 
 The production overlay runs the native job inspect-only, so after pulling this
 release that job reports `"ready": false` with
-`"pending_upgrades": ["native:040_trajectory_store"]` and exits 1. Every job
-that waits on it, including `clickhouse-cdc-bootstrap`, then blocks boot until
-you apply it once. With `./bin/update --production`, run it as one of the
-release's initialization jobs, between `apply --stage` and `apply` (see
+`"pending_upgrades": ["native:040_trajectory_store"]` and exits 1. The overlay
+also runs `clickhouse-cdc-bootstrap` inspect-only, and this release adds two
+CDC upgrades, `cdc_006_datasets_experiments_v2_fields.sql` and
+`cdc_007_dataset_status_and_failure_reason.sql`, so that job reports
+`"ready": false` with `"derived_upgrade_required": true` and exits 1 until
+they are applied. Both jobs block boot (the backend and
+`metrics-schema-bootstrap` wait for them) until you apply each one once: the
+native job first, then the CDC job (step 4 of the first-install steps). With
+`./bin/update --production`, run them as the release's initialization jobs,
+after step 1, between `apply --stage` and `apply` (see
 [Upgrading a production install](#upgrading-a-production-install)); the final
 `apply` then restarts onto the release:
 
@@ -236,9 +242,21 @@ $COMPOSE run --rm \
   clickhouse-native-bootstrap --phase native --apply
 $COMPOSE run --rm \
   clickhouse-native-bootstrap --phase native   # expect "ready": true
+# The CDC upgrades: waits for the PeerDB mirrors, then applies them.
+$COMPOSE run --rm \
+  clickhouse-cdc-bootstrap --phase cdc --apply --wait-for-mirrors --timeout 900
+$COMPOSE run --rm \
+  clickhouse-cdc-bootstrap --phase cdc --wait-for-mirrors --timeout 900
+# expect "ready": true from the last command
 # Then restart: ./bin/update --production apply, or, for a manual update
 # without bin/update, $COMPOSE up -d
 ```
+
+The two CDC upgrades add `description`, `metadata`, `tags`, `folder_id`,
+`status` and `failure_reason` to the ClickHouse `model_hub_dataset` table and
+`value_updated_at` to `model_hub_score`, each with `ADD COLUMN IF NOT EXISTS`.
+That is a metadata change: no part is rewritten and no data is backfilled. Each
+is recorded once applied, so running the same command again changes nothing.
 
 The upgrade runs only the packaged `CREATE TABLE IF NOT EXISTS trajectory_items`
 and a six-column `ADD COLUMN IF NOT EXISTS` with constant defaults. That is a
@@ -862,6 +880,48 @@ together before initialization or apply; copying the overlay alone is not suffic
 If your `deploy/.env.production` predates the required `BASE_URL`, add it first
 (`BASE_URL=https://<api-host>`, the public HTTPS address of the API): Compose
 refuses to start the production overlay without it.
+
+On a Linux host with AppArmor, `code-executor` now runs unprivileged under the
+`fa-code-executor` AppArmor profile, and Docker does not start it until the
+host has loaded that profile. Load it once from the checkout of the release,
+before you apply: `sudo bash bin/lib/sandbox-profile.sh --no-recreate` (it
+leaves the running `code-executor` to the update). `./bin/update --production`
+and `deploy/setup.sh` refuse to restart while it is not loaded. To opt out, set
+`CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed` (once loaded) or
+`unconfined` in `deploy/.env.production`.
+
+The UI (`FRONTEND_PORT`, `3000`) and LLM gateway (`AGENTCC_GATEWAY_PORT`,
+`8090`) now listen on `127.0.0.1` unless `deploy/.env.production` sets
+`FI_UI_BIND` and `FI_GATEWAY_BIND`; releases up to v1.68.0 listened on every
+interface. `./bin/update --production apply --stage` keeps an install that
+listened on every interface as it was (it writes `0.0.0.0` and says so), but
+this manual upgrade and `deploy/setup.sh` do not. The manual upgrade says
+nothing; `deploy/setup.sh`, on an existing file, prints a notice naming
+whichever of the two variables the file leaves unset, and writes neither (set
+it to `127.0.0.1` to keep the default and silence the notice).
+
+- **Not affected:** a TLS proxy on the same host that forwards to
+  `localhost:3000` or `127.0.0.1:3000`, as in the Caddy and nginx examples
+  in "Reverse proxy + TLS" above.
+- **Affected:** a proxy or load balancer on another machine; a proxy in a
+  container that reaches the host's port through the Docker bridge or the
+  host's address; SDKs and other clients that call the gateway on `:8090` from
+  another machine. After the upgrade they get connection refused.
+
+To keep the old behaviour, add these lines to `deploy/.env.production` before
+the `up` below (or run `$COMPOSE up -d --no-build` again after adding them):
+
+```
+FI_UI_BIND=0.0.0.0
+FI_GATEWAY_BIND=0.0.0.0   # only if callers on other machines use :8090
+```
+
+Both ports serve plain HTTP, and `0.0.0.0` publishes them on every interface
+of the host. Docker's published ports bypass host firewalls such as `ufw`, so
+restrict them to the proxy's address with your cloud firewall, security group
+or the `DOCKER-USER` chain, and keep them off the internet (the pre-flight
+checklist below: the frontend is not exposed publicly on port 3000). Leave
+both unset (or `127.0.0.1`) when the proxy runs on the host.
 
 ```bash
 COMPOSE="python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \

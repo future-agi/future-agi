@@ -452,11 +452,8 @@ class CustomTokenRefreshView(APIView):
     def post(self, request, *args, **kwargs):
         try:
             validated_data = request.validated_data
-            # Recaptcha verification
-            recaptcha_token = validated_data.get("recaptcha_response", "")
-            if not verify_recaptcha(recaptcha_token, action="refresh"):
-                logger.warning("refresh_recaptcha_failed")
-                return self._gm.bad_request("Verification failed.")
+            # Refresh is authenticated by the refresh token itself; legacy
+            # recaptcha_response fields are accepted by the serializer and ignored.
 
             # The web app's refresh token is in the fi_refresh cookie, which
             # accounts/middleware/refresh_cookie.py reads; other clients send it.

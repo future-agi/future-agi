@@ -200,7 +200,13 @@ class TestCapabilitiesEndpointOSSvsEnterprise:
         assert data["display_mode"] == DisplayMode.ENTERPRISE.value
         features = data["features"]
         for fid, fdef in FEATURE_REGISTRY.items():
-            if fdef.rollout_product is not None or fdef.readiness_part is not None:
+            # Rollout products, readiness parts and flag-gated (dark launched)
+            # features follow their own switch, not the license.
+            if (
+                fdef.rollout_product is not None
+                or fdef.readiness_part is not None
+                or fdef.flag_setting is not None
+            ):
                 continue
             assert features[fid]["allowed"] is True, f"{fid} should unlock with EE key"
 

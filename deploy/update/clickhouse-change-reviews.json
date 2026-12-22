@@ -736,8 +736,8 @@
     },
     {
       "path": "futureagi/tfc/management/commands/bootstrap_install.py",
-      "before_sha256": "b92f73cbc876f4df2ae393f10db8b4d651b12584ab58d6408fb79f7580481bf0",
-      "after_sha256": "71cd1413caa75636211e85db51d4622476f43771acdaaa87ca8db4d784afa735",
+      "before_sha256": "71cd1413caa75636211e85db51d4622476f43771acdaaa87ca8db4d784afa735",
+      "after_sha256": "811009aa93a4b7d4bf19e4d2f70d69718702c1fbf765b6fc1554277e27963964",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -767,9 +767,9 @@
           "clickhouse:spans",
           "clickhouse:trajectory_items"
         ],
-        "mitigation": "Release-span row, v1.68.0 blob to dev head, for the dev -> main release, whose pull request compares with main and reads no review history. Reviewed the whole v1.68.0-to-head diff: no ClickHouse statement changes; the CREATE DATABASE, CREATE USER and ALTER USER texts are byte-identical, only shifted. Changes: a guard reads Postgres django_migrations for applied migrations unknown on disk (known-renames/historical allowlist, explicit FI_ALLOW_UNKNOWN_MIGRATIONS override) so an older image refuses a newer schema; migrate_and_seed() returns the advisory steps that failed so the boot reruns them next time; ready_environments() reports failure; the native-schema failure hint names ALTER on spans, which the 040 step needs (six constant-default columns, metadata only; rehearsed 14 Dec 2026 on 10M spans, 0.27 s, parts, bytes and checksums unchanged). No step order or argument change; no ClickHouse schema or data change.",
+        "mitigation": "No ClickHouse statement, schema, table, query, or data changes. Only migrate_and_seed() adds call(\"seed_system_personas\", log) immediately after seed_system_evals (and updates the step 3 docstring) to match bootstrap_postgres. seed_system_personas is idempotent, runs under an advisory lock, and writes only missing system Persona rows in PostgreSQL without touching ClickHouse; all existing ClickHouse CREATE DATABASE, CREATE USER, ALTER USER, and native-schema texts are byte-identical. Rollback: revert the file; no ClickHouse state is altered.",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/13496#discussion_r4992540440",
+        "review": "https://github.com/future-agi/future-agi/pull/14390#discussion_r5011760039",
         "large_volume_rehearsal": true
       }
     },
@@ -1412,6 +1412,26 @@
         "mitigation": "No DDL or mutation statement change: the two ALTER TABLE {table_name} UPDATE deleted = 1 statements at lines 51 and 140 are untouched, and every caller on dev passes 'events' (clickhouse:events). Only the missing-record branch in update_eval_record changed to raise ValueError instead of inserting a UUID-only row; rollback is a revert.",
         "reviewer": "nik13",
         "review": "https://github.com/future-agi/future-agi/pull/13916#discussion_r4997949791",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/tracer/queries/error_clustering.py",
+      "before_sha256": "5d7c5f805e0641450e447037da9d1a1849e5e7158f1e2bfceb471b159f939074",
+      "after_sha256": "fcaa8b06b37cbbcb783a39896fcc152e07f0151eff5170e6ba401df2caf54848",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change",
+          "clickhouse_mutation"
+        ],
+        "tables": [
+          "clickhouse:error_embeddings",
+          "clickhouse:cluster_centroids"
+        ],
+        "mitigation": "No ClickHouse statement is added, removed or edited: the pre-existing ALTER TABLE error_embeddings UPDATE deleted = 1 and INSERT INTO error_embeddings in mark_embeddings_as_clustered, and the INSERT INTO cluster_centroids upserts, are untouched. The change writes ErrorClusterTraces.trace_id directly instead of a loaded Trace and drops the Postgres analysis__trace join, so analyses of traces with no Postgres row are clustered. No stored data or ClickHouse behavior change; rollback is code-only.",
+        "reviewer": "nik13",
+        "review": "https://github.com/future-agi/future-agi/pull/14454#discussion_r5011126431",
         "large_volume_rehearsal": true
       }
     }

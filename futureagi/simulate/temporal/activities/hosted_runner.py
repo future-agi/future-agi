@@ -923,11 +923,11 @@ def _is_child_env_allowed(key: str) -> bool:
     return key in _CHILD_ENV_ALLOW_EXACT or key.startswith(_CHILD_ENV_ALLOW_PREFIXES)
 
 
-# Worker env names the DID lease helper may see: interpreter and runtime
-# basics, plus the LiveKit and lease-store names it is given. No admin token or
-# provider key is on this list. The helper ($ALK_SIM_SLOT_LEASE_SCRIPT) is kept
-# outside this repository and its own environment reads are not yet read; a
-# follow-up checks them against this list. A test pins the list here.
+# Worker env names the DID lease helper may see: interpreter, TLS/proxy, and
+# runtime basics, plus the lease-store paths it reads. The helper
+# ($ALK_SIM_SLOT_LEASE_SCRIPT) does not read LiveKit, carrier, or admin
+# credentials from this environment, so none are forwarded. A test pins the
+# list here.
 _DID_LEASE_ENV_ALLOW_EXACT = frozenset(
     {
         "PATH",
@@ -953,9 +953,6 @@ _DID_LEASE_ENV_ALLOW_EXACT = frozenset(
         "https_proxy",
         "no_proxy",
         "all_proxy",
-        "LIVEKIT_URL",
-        "LIVEKIT_API_KEY",
-        "LIVEKIT_API_SECRET",
         "SIM_SLOT_LEASE_STORE",
         # Lease store of the Telnyx pool. The helper reads carrier API keys
         # from its own configuration, never from this environment.
