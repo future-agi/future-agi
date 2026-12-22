@@ -69,11 +69,8 @@ function listResponse(
 }
 
 async function resultsOf<T>(response: Response): Promise<T[]> {
-  const body = (await response.json()) as {
-    results?: T[];
-    result?: { results?: T[] };
-  };
-  return body.result?.results ?? body.results ?? [];
+  const body = (await response.json()) as Paginated<T>;
+  return body.results;
 }
 
 test(
@@ -103,7 +100,7 @@ test(
         "the sessions endpoint reports the idle session closed with closed_reason idle and the live one active, both with first and last request times equal to their request's start and a 30 minute idle timeout",
         "status=closed returns only the idle session and status=active only the live one",
         "Sessions shows the idle session Closed with its idle reason and the live one Active, each with its Last request time, and the Status filter keeps only the matching session",
-        "the export with max_rows 3 of 25 matching requests answers 200 with exactly the first 3 requests in the list order, one above the match count returns all 25, and max_rows 0 is refused",
+        "the export with max_rows 3 of 25 matching requests answers 200 with exactly the first 3 requests in the list order, a cap of 1000 returns all 25, and max_rows 0 is refused",
       ],
     }),
   },
@@ -112,8 +109,8 @@ test(
     page.setDefaultTimeout(UI_READY);
     const req = await newBackendRequest();
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
-    const application = `e2e-gw58-app-${suffix}`;
-    const sessionPrefix = `e2e-gw58-${suffix}`;
+    const application = `e2e-gw61-app-${suffix}`;
+    const sessionPrefix = `e2e-gw61-${suffix}`;
     const idleSession = `${sessionPrefix}-idle`;
     const liveSession = `${sessionPrefix}-live`;
     const now = Date.now();
@@ -123,8 +120,8 @@ test(
     const tied = Array.from({ length: TIED_ROWS }, (_, index) => {
       const n = String(index).padStart(2, "0");
       return {
-        requestId: `e2e-gw58-${suffix}-${n}`,
-        model: `e2e-gw58-model-${suffix}-${n}`,
+        requestId: `e2e-gw61-${suffix}-${n}`,
+        model: `e2e-gw61-model-${suffix}-${n}`,
       };
     });
     const tiedIds = tied.map((row) => row.requestId);
@@ -133,7 +130,7 @@ test(
     try {
       const created = await actor.api.post<{
         result: { id: string; gateway_key_id: string };
-      }>("/agentcc/api-keys/", { name: `e2e-gw58-${suffix}` });
+      }>("/agentcc/api-keys/", { name: `e2e-gw61-${suffix}` });
       const gatewayKeyId = created.result.gateway_key_id;
 
       const entry = (

@@ -101,6 +101,26 @@ class TestRequestLogOrderingAcrossPages:
         ]
         assert seen == expected
 
+    def test_unsorted_rows_stored_at_one_time_page_without_repeats(
+        self, auth_client, organization, workspace
+    ):
+        logs = [
+            _create_log(organization, workspace, f"unsorted-{index}")
+            for index in range(5)
+        ]
+        AgentccRequestLog.no_workspace_objects.filter(
+            id__in=[log.id for log in logs]
+        ).update(created_at=timezone.now())
+
+        seen = _page_through(
+            auth_client, "/agentcc/request-logs/", page_size=2, params={}
+        )
+
+        expected = [
+            log.request_id for log in sorted(logs, key=lambda log: log.id, reverse=True)
+        ]
+        assert seen == expected
+
     def test_ties_on_the_sorted_column_list_newest_first(
         self, auth_client, organization, workspace
     ):

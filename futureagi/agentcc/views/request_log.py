@@ -410,6 +410,8 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
                     _effective_cost=effective_cost_expression()
                 )
             queryset = queryset.order_by(*LOG_ORDERINGS[ordering])
+        else:
+            queryset = queryset.order_by("-created_at", "-id")
 
         return queryset
 
