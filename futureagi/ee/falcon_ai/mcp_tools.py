@@ -102,19 +102,12 @@ def _json_type_to_python(spec: dict) -> type:
 
 def _enabled_tool_schemas(connector):
     # An empty selection means all currently discovered tools are enabled.
-    enabled = set(connector.enabled_tool_names or [])
-    for schema in connector.discovered_tools or []:
+    enabled = set(getattr(connector, "enabled_tool_names", None) or [])
+    for schema in getattr(connector, "discovered_tools", None) or []:
         if isinstance(schema, dict) and (
             not enabled or schema.get("name", "") in enabled
         ):
             yield schema
-
-
-def _find_enabled_tool_schema(connector, tool_name: str) -> dict | None:
-    for schema in _enabled_tool_schemas(connector):
-        if isinstance(schema, dict) and schema.get("name") == tool_name:
-            return schema
-    return None
 
 
 def _is_read_only_tool(tool_schema: object) -> bool:
@@ -128,6 +121,20 @@ def _is_read_only_tool(tool_schema: object) -> bool:
         annotations.get("readOnlyHint") is True
         and annotations.get("destructiveHint") is not True
     )
+
+
+def _tool_name_is_read_only(connector: Any, tool_name: str) -> bool:
+    """Whether ``tool_name`` on ``connector`` is unambiguously read-only.
+
+    A server can list one name more than once; the name is read-only only when
+    every enabled schema with it is, and not at all when none is enabled.
+    """
+    schemas = [
+        schema
+        for schema in _enabled_tool_schemas(connector)
+        if schema.get("name") == tool_name
+    ]
+    return bool(schemas) and all(_is_read_only_tool(schema) for schema in schemas)
 
 
 def _caller_connector_permissions(
@@ -167,22 +174,25 @@ def _caller_connector_permissions(
 
 
 def _caller_may_run_tool(
-    connector: Any, tool_name: str, caller: Any, workspace: Any = None
+    connector: Any,
+    tool_name: str,
+    caller: Any,
+    workspace: Any = None,
+    *,
+    permissions: tuple[bool, bool] | None = None,
 ) -> bool:
     """Whether ``caller``'s role allows ``tool_name`` on ``connector`` now.
 
     A caller who cannot write to the workspace runs only read-only tools.
+    A tool name listed more than once counts as read-only only when every
+    enabled listing for it is read-only.
     """
-    schemas = [
-        schema
-        for schema in connector.discovered_tools or []
-        if isinstance(schema, dict) and schema.get("name") == tool_name
-    ]
-    can_access, can_write = _caller_connector_permissions(connector, caller, workspace)
-    return can_access and (
-        can_write
-        or (bool(schemas) and all(_is_read_only_tool(schema) for schema in schemas))
+    can_access, can_write = (
+        permissions
+        if permissions is not None
+        else _caller_connector_permissions(connector, caller, workspace)
     )
+    return can_access and (can_write or _tool_name_is_read_only(connector, tool_name))
 
 
 def _caller_has_connector_access(
@@ -349,16 +359,11 @@ class MCPToolWrapper(BaseTool):
             raise AttemptRefused(
                 f"Tool '{self._remote_tool_name}' is no longer available in this workspace."
             )
-        can_access, can_write = _caller_connector_permissions(
+        if not _caller_may_run_tool(
             connector,
+            self._remote_tool_name,
             getattr(context, "user", None),
             getattr(context, "workspace", None),
-        )
-        if not can_access or (
-            not can_write
-            and not _is_read_only_tool(
-                _find_enabled_tool_schema(connector, self._remote_tool_name)
-            )
         ):
             MCPConnectorProxy.evict_sessions(self._connector.pk)
             raise AttemptRefused(
@@ -513,18 +518,28 @@ def load_mcp_tools(organization, workspace=None, user=_UNSET) -> list[MCPToolWra
 
         tools = []
         for connector in connectors:
+            permissions: tuple[bool, bool] | None = None
             if effective_user is not None:
-                can_access, can_write = _caller_connector_permissions(
+                permissions = _caller_connector_permissions(
                     connector, effective_user, workspace
                 )
-                if not can_access:
+                if not permissions[0]:
                     continue
-            else:
-                can_write = True
+            seen_tool_names: set[str] = set()
             for tool_schema in _enabled_tool_schemas(connector):
-                if not can_write and not _is_read_only_tool(tool_schema):
-                    continue
                 tool_name = tool_schema.get("name", "")
+                if tool_name:
+                    if tool_name in seen_tool_names:
+                        continue
+                    seen_tool_names.add(tool_name)
+                if effective_user is not None and not _caller_may_run_tool(
+                    connector,
+                    tool_name,
+                    effective_user,
+                    workspace,
+                    permissions=permissions,
+                ):
+                    continue
 
                 try:
                     wrapper = MCPToolWrapper(connector, tool_schema)
