@@ -1674,15 +1674,19 @@ S3 storage (`STORAGE_BACKEND=s3` or `gcs`) need nothing.
 Until it runs, object storage stays off and the rest of the app keeps running:
 uploads fail, and the app container's health check, which also probes object
 storage on `:9005`, fails, so Docker reports the container unhealthy once the
-check's start period ends. `./bin/update` never runs the migration. A manual
-`./bin/update apply` does not react to that health state: it leaves the
-release running with object storage off, and you run the script yourself, as
-below. An automatic update (enrolled with `./bin/update setup --mode apply`)
-waits for every container to report healthy, which the app container does not
-while object storage is off, so the update fails its readiness check and the
-updater restores the backup it took and starts the release you came from
-again ([When the new version fails: automatic
-restore](deploy/update/README.md#when-the-new-version-fails-automatic-restore)).
+check's start period ends. `./bin/update` never runs the migration, but a
+manual `./bin/update apply` checks for it before it restarts anything: while
+the `app-data` volume still holds MinIO's files (or a migration that stopped
+part way), it stops, puts the version keys in `.env` back, keeps the release
+you came from running with your files, and prints the command below. Run the
+script, then `./bin/update apply` again. `./bin/install` and a plain
+`docker compose up -d` do not check: they start this release with object
+storage off until you run the script. An automatic update (enrolled with
+`./bin/update setup --mode apply`) waits for every container to report
+healthy, which the app container does not while object storage is off, so
+the update fails its readiness check and the updater restores the backup it
+took and starts the release you came from again ([When the new version
+fails: automatic restore](deploy/update/README.md#when-the-new-version-fails-automatic-restore)).
 With automatic updates on, run the script for this release and then
 `./bin/update apply` by hand. The container's log shows
 
