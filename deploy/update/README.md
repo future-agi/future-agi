@@ -29,6 +29,17 @@ keeps them on rollback (older releases ignore them). The empty value means
 every IPv4 and IPv6 interface; a port that was published on IPv4 only or IPv6
 only gets `0.0.0.0` or `::`. See `host_binds.py`.
 
+Another keeps the LLM gateway starting: from v1.68.0 it refuses an
+`AGENTCC_ADMIN_TOKEN` or `AGENTCC_INTERNAL_API_KEY` that is a `CHANGEME-`
+placeholder or contains a default published in this repository, and a
+Distributed install made before `./bin/install` generated them leaves both
+empty, so Compose hands the published defaults to the app and the gateway. A
+manual, non-production `apply` (not `--stage`, not an automatic update, which
+refuses with `required_env_missing`) writes a new 64-hex value for each such
+key, and for an empty one on Distributed, in its own env commit after the
+backup, as `./bin/install` does. Nothing but the env file keeps either value.
+See `gateway_tokens.py`.
+
 ## What an update does
 
 1. **Verify the release.** Each release publishes `future-agi-update-manifest.json`
@@ -967,7 +978,7 @@ verified but not qualified for this particular installation.
 | `platform_not_rehearsed` | The exact transition was not rehearsed on this host's platform (for example arm64). |
 | `deployment_files_mismatch` | The checkout's Compose or bootstrap files differ from the authenticated retained deployment or the enrolled baseline. |
 | `unsupported_installation`, `ownership_unconfirmed` | The topology, profiles, restart policy, mount/volume layout or Docker-project ownership is outside the supported contract or cannot be proved. |
-| `required_env_missing` | The install's env file lacks a setting required by the candidate release, or `FI_API_SECRET_PEPPER` / `FI_API_SECRET_PEPPERS_RETIRED` is exported in the process environment or has unsafe `.env` syntax that cannot be safely decoded for rotation (an unset, empty, published-default or `CHANGEME-` pepper in a valid `.env` is rotated automatically during the update, retiring the previous value in `FI_API_SECRET_PEPPERS_RETIRED`). |
+| `required_env_missing` | The install's env file lacks a setting required by the candidate release, or `FI_API_SECRET_PEPPER` / `FI_API_SECRET_PEPPERS_RETIRED` is exported in the process environment or has unsafe `.env` syntax that cannot be safely decoded for rotation (an unset, empty, published-default or `CHANGEME-` pepper in a valid `.env` is rotated automatically during the update, retiring the previous value in `FI_API_SECRET_PEPPERS_RETIRED`), or `AGENTCC_ADMIN_TOKEN` / `AGENTCC_INTERNAL_API_KEY` holds a value the LLM gateway refuses (a `CHANGEME-` placeholder or one containing a default published in this repository). Automatic updates never replace those two: run `./bin/update apply` by hand once, which gives the install new ones before the rollout, as `./bin/install` does. |
 | `configuration_changed` | `.env`, the Compose configuration, the running images or the recorded setup changed since setup or the last automatic update. |
 | `image_digest_mismatch` | A running or prefetched image does not match the digest authenticated by the signed manifest. |
 | `running_versions_unknown`, `mixed_running_versions` | The updater cannot establish one coherent version for the running app images. |

@@ -55,7 +55,7 @@ from pathlib import Path, PurePosixPath
 from typing import (Any, Callable, Collection, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, TextIO,
                     Tuple)
 
-from . import envfile, executor_token, host_binds, mcp_state_keys, pepper
+from . import envfile, executor_token, gateway_tokens, host_binds, mcp_state_keys, pepper
 from .contracts import AutomationGuard, GuardBoundary, LockedContext, ReasonCode
 from .floating import ALLOW_VARIABLE, floating_allowed, floating_images
 from .install import COMPONENT_VARIABLES, PRODUCTION_ENV, Installation, component_for
@@ -1796,6 +1796,67 @@ class Updater:
         self.say(f"Set {mcp_state_keys.NAME} in its own env commit before the rollout")
         return True
 
+    def _gateway_tokens_pending(self) -> List[str]:
+        """The gateway credentials gateway_tokens' rule replaces here (GatewayTokensRefused on a shell export)."""
+
+        return gateway_tokens.pending(self.installation.env, self.installation.environ,
+                                      distributed=self.installation.mode == "distributed")
+
+    def _gateway_tokens_refusal(self, *, stage: bool = False) -> None:
+        """Refuse what the gateway credential step must not do here (Blocked; GuardRefused when unattended).
+
+        Production keeps both in the file deploy/setup.sh writes, and `--stage`
+        restarts nothing, so neither is checked there. An unattended run never
+        writes them: it refuses with required_env_missing while the gateway
+        would refuse either, and the operator runs `bin/update apply` by hand
+        once. A manual run refuses a shell export the rule would replace, which
+        Compose would prefer to the env file.
+        """
+
+        if self.installation.production or stage:
+            return
+        try:
+            names = self._gateway_tokens_pending()
+        except gateway_tokens.GatewayTokensRefused as exc:
+            if self.automation_guard is not None:
+                from .orchestrator import GuardRefused
+                raise GuardRefused(ReasonCode.REQUIRED_ENV_MISSING) from None
+            raise Blocked(str(exc)) from None
+        if names and self.automation_guard is not None:
+            from .orchestrator import GuardRefused
+            raise GuardRefused(ReasonCode.REQUIRED_ENV_MISSING)
+
+    def _set_gateway_tokens(self) -> bool:
+        """Give an install whose gateway credentials the gateway refuses new ones, in an env commit of its own.
+
+        gateway_tokens' rule (bin/install's). Manual, non-production runs that
+        restart containers only, after the refusals and the backup, before the
+        update's env snapshot, so a rollback of that snapshot keeps them (any
+        release accepts them). Returns whether it wrote anything.
+        """
+
+        if self.installation.production or self.automation_guard is not None:
+            return False
+        try:
+            names = self._gateway_tokens_pending()
+            if not names:
+                return False
+            literal = {name: envfile.Literal(gateway_tokens.new_token()) for name in names}
+        except gateway_tokens.GatewayTokensRefused as exc:
+            raise Blocked(f"{exc}") from None
+        path = self._env_path()
+        recovery = envfile.recovery_record(path, literal)
+        try:
+            with signals_as_interrupt():
+                envfile.write_changes(path, literal, recovery=recovery)
+        except envfile.EnvCommitError as exc:
+            raise UpdateError(f"{exc}. Setting {' and '.join(names)} stopped before the rollout") from exc
+        self.installation.reload_env()
+        # A later failure's text may quote the new values: receipts scrub them too.
+        self.state.secrets = secret_values(self.installation.env)
+        self.say(gateway_tokens.set_text(names, self._env_name()))
+        return True
+
     def _set_host_binds(self, containers: List[Dict[str, Any]]) -> bool:
         """One manual env commit before the rollout: keep the UI and gateway on every interface (host_binds)."""
 
@@ -1935,6 +1996,7 @@ class Updater:
                     self._backup_preflight(backup_command, allow_no_backup)
             self._pepper_refusal(stage=stage)
             self._executor_token_refusal(stage=stage)
+            self._gateway_tokens_refusal(stage=stage)
             if not dry_run:
                 self._mcp_state_keys_refusal()
         except Blocked as exc:
@@ -2657,6 +2719,7 @@ class Updater:
             if not stage and self.automation_guard is None:
                 self._set_pepper()
                 self._set_executor_token()
+                self._set_gateway_tokens()
             env_changes = dict(plan["env_changes"])
             found_values = {var: self.installation.env.get(var) for var in env_changes}
             # A key the stopped update did not change was, before it, what this run found.
