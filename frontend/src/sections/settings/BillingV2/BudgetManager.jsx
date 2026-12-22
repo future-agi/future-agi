@@ -269,13 +269,18 @@ export default function BudgetManager() {
     packageAnswered && billingPackage.budget_notices_delivered === false;
   const thisPeriod = currentPeriod();
 
+  const refreshBudgetsAndSpendLimit = () => {
+    queryClient.invalidateQueries({ queryKey: ["v2-budgets"] });
+    queryClient.invalidateQueries({ queryKey: ["v2-spend-limit"] });
+  };
+
   const createMutation = useMutation({
     mutationFn: (data) => {
       if (!canEdit) throw new Error("Organization Owner or Admin required");
       return axios.post(endpoints.settings.v2.budgets, data);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["v2-budgets"] });
+      refreshBudgetsAndSpendLimit();
       setDialogOpen(false);
       enqueueSnackbar("Budget created", { variant: "success" });
     },
@@ -289,7 +294,7 @@ export default function BudgetManager() {
       return axios.put(endpoints.settings.v2.budgetDetail(id), data);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["v2-budgets"] });
+      refreshBudgetsAndSpendLimit();
       setDialogOpen(false);
       enqueueSnackbar("Budget updated", { variant: "success" });
     },
@@ -303,7 +308,7 @@ export default function BudgetManager() {
       return axios.delete(endpoints.settings.v2.budgetDetail(id));
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["v2-budgets"] });
+      refreshBudgetsAndSpendLimit();
       setDeleteOpen(false);
       enqueueSnackbar("Budget deleted", { variant: "success" });
     },
