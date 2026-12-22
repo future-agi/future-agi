@@ -967,8 +967,8 @@ def _topics_reader_connections(environ) -> int:
     Unset, it follows the web processes of this container (GRANIAN_WORKERS,
     one by default): 32 for one, 16 each for two, 12 each up to eight, then
     their share of 96, never under 2. A filtered topic page and All projects
-    read about as fast with 12 as with 32, and a third to a half slower with
-    4. Every replica holds as many again: see deploy/env-reference.toml."""
+    read about as fast with 12 as with 32, and about a third slower with 4.
+    Every replica holds as many again: see deploy/env-reference.toml."""
     try:
         workers = max(1, int(str(environ.get("GRANIAN_WORKERS") or "1").strip()))
     except ValueError:

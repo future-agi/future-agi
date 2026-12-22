@@ -828,7 +828,7 @@ def _scopes(
             found[name] = value
         if ahead is not None:
             # The row's own reads want the database's parallel workers these
-            # hold: started beside them, the row took 2 s longer.
+            # hold: they start once these are done.
             ahead.wait()
     if not span_too:
         return found["now"], found.get("before")
