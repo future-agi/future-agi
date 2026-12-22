@@ -22,9 +22,16 @@ const CAPTURE_VIEWPORTS = [
 const TEMPLATES_PATH = '/dashboard/simulate/environments/templates';
 const TRAIN_FROM_SITE_URL = `${TEMPLATES_PATH}?hub=@futureagi/retail&intent=train`;
 const UNKNOWN_HUB_FROM_SITE_URL = `${TEMPLATES_PATH}?hub=@futureagi/does-not-exist-e2e&intent=train`;
+const RETAIL_ENTRY_KEY = 'futureagi:retail';
 const RETAIL_TITLE = 'Retail Customer Support';
-const CLINIC_SCHEDULING_ENTRY_KEY = 'futureagi:clinic_scheduling';
-const SERVICE_SCHEDULING_ENTRY_KEY = 'futureagi:service_scheduling';
+
+// Pinned from frontend/src/sections/simulate/environments/catalogue/CatalogueEntryDrawer.jsx.
+const DRAWER_METADATA_TEST_ID = 'entry-drawer-metadata';
+const DRAWER_METADATA_KEY = {
+  AGENT_TYPE: 'agent_type',
+  CATEGORY: 'category',
+  LICENCE: 'licence',
+} as const;
 
 // Pinned from frontend/src/sections/simulate/environments/buildDrawer/starts/ReadyEnvironmentPanel.jsx.
 const READY_USE_FOOTER_TEST_ID = 'ready-use-footer';
@@ -36,6 +43,7 @@ const OFFICIAL_HANDLE = 'futureagi';
 const RETAIL_NAME = 'retail';
 const RETAIL_VERSION = '1.0.0';
 const RETAIL_SEMVER_KEY = '000001.000000.000000';
+const RETAIL_LICENSE_SPDX = 'Apache-2.0';
 const RETAIL_ENV_DIGEST = `sha256:e2e1${'0'.repeat(59)}1`;
 const RETAIL_SUITE_DIGEST = `sha256:e2e2${'0'.repeat(59)}2`;
 const RETAIL_PACKAGE_DIGEST = `sha256:e2e3${'0'.repeat(59)}3`;
@@ -319,12 +327,47 @@ async function captureResponsiveThemes(
   await page.setViewportSize(DESKTOP_VIEWPORT);
 }
 
+async function assertRetailDrawerMetadataVisible(
+  entryDrawer: Locator,
+): Promise<void> {
+  const metadataStrip = entryDrawer.getByTestId(DRAWER_METADATA_TEST_ID);
+  const agentTypeBadge = metadataStrip.locator(
+    `[data-metadata-key="${DRAWER_METADATA_KEY.AGENT_TYPE}"]`,
+  );
+  const categoryBadge = metadataStrip.locator(
+    `[data-metadata-key="${DRAWER_METADATA_KEY.CATEGORY}"]`,
+  );
+  const licenceBadge = metadataStrip.locator(
+    `[data-metadata-key="${DRAWER_METADATA_KEY.LICENCE}"]`,
+  );
+
+  await expect(metadataStrip).toBeVisible({ timeout: UI_READY });
+  await expect(agentTypeBadge).toBeVisible({ timeout: UI_READY });
+  await expect(agentTypeBadge).toHaveText('Agent type: Chat', { timeout: UI_READY });
+  await expect(categoryBadge).toBeVisible({ timeout: UI_READY });
+  await expect(categoryBadge).toHaveText('Category: Retail', { timeout: UI_READY });
+  await expect(licenceBadge).toBeVisible({ timeout: UI_READY });
+  await expect(licenceBadge).toHaveText(`Licence: ${RETAIL_LICENSE_SPDX}`, {
+    timeout: UI_READY,
+  });
+}
+
 async function assertMobileDrawerFooterLayout(
   page: Page,
   entryDrawer: Locator,
 ): Promise<void> {
   await page.setViewportSize(MOBILE_VIEWPORT);
 
+  const metadataStrip = entryDrawer.getByTestId(DRAWER_METADATA_TEST_ID);
+  const agentTypeBadge = metadataStrip.locator(
+    `[data-metadata-key="${DRAWER_METADATA_KEY.AGENT_TYPE}"]`,
+  );
+  const categoryBadge = metadataStrip.locator(
+    `[data-metadata-key="${DRAWER_METADATA_KEY.CATEGORY}"]`,
+  );
+  const licenceBadge = metadataStrip.locator(
+    `[data-metadata-key="${DRAWER_METADATA_KEY.LICENCE}"]`,
+  );
   const footer = entryDrawer.getByTestId(READY_USE_FOOTER_TEST_ID);
   const adaptButton = entryDrawer.getByRole('button', {
     name: ADAPT_BUTTON_LABEL,
@@ -335,22 +378,38 @@ async function assertMobileDrawerFooterLayout(
     exact: true,
   });
 
+  await expect(metadataStrip).toBeVisible({ timeout: UI_READY });
+  await expect(agentTypeBadge).toBeVisible({ timeout: UI_READY });
+  await expect(categoryBadge).toBeVisible({ timeout: UI_READY });
+  await expect(licenceBadge).toBeVisible({ timeout: UI_READY });
   await expect(footer).toBeVisible({ timeout: UI_READY });
   await expect(adaptButton).toBeVisible({ timeout: UI_READY });
   await expect(runButton).toBeVisible({ timeout: UI_READY });
 
   await expect(async () => {
+    const metadataBox = await metadataStrip.boundingBox();
+    const agentTypeBox = await agentTypeBadge.boundingBox();
+    const categoryBox = await categoryBadge.boundingBox();
+    const licenceBox = await licenceBadge.boundingBox();
     const footerBox = await footer.boundingBox();
     const adaptBox = await adaptButton.boundingBox();
     const runBox = await runButton.boundingBox();
 
-    expect(footerBox).not.toBeNull();
-    expect(adaptBox).not.toBeNull();
-    expect(runBox).not.toBeNull();
-
-    for (const box of [footerBox!, adaptBox!, runBox!]) {
-      expect(box.x).toBeGreaterThanOrEqual(0);
-      expect(box.x + box.width).toBeLessThanOrEqual(MOBILE_VIEWPORT.width);
+    const boxes = [
+      metadataBox,
+      agentTypeBox,
+      categoryBox,
+      licenceBox,
+      footerBox,
+      adaptBox,
+      runBox,
+    ];
+    for (const boundingBox of boxes) {
+      expect(boundingBox).not.toBeNull();
+      expect(boundingBox!.x).toBeGreaterThanOrEqual(0);
+      expect(boundingBox!.x + boundingBox!.width).toBeLessThanOrEqual(
+        MOBILE_VIEWPORT.width,
+      );
     }
     expect(runBox!.y).toBeGreaterThanOrEqual(adaptBox!.y + adaptBox!.height - 1);
   }).toPass({ timeout: THEME_SETTLE_TIMEOUT });
@@ -360,16 +419,22 @@ async function assertMobileDrawerFooterLayout(
     const surfaceElement = drawerElement.querySelector(
       '[data-catalogue-surface="entry-drawer"]',
     );
+    const headerElement = surfaceElement?.children?.[0] ?? drawerElement;
     const scrollBodyElement = surfaceElement?.children?.[1] ?? drawerElement;
     return {
       drawerScrollWidth: drawerElement.scrollWidth,
       drawerClientWidth: drawerElement.clientWidth,
+      headerScrollWidth: headerElement.scrollWidth,
+      headerClientWidth: headerElement.clientWidth,
       bodyScrollWidth: scrollBodyElement.scrollWidth,
       bodyClientWidth: scrollBodyElement.clientWidth,
     };
   });
   expect(overflowMetrics.drawerScrollWidth).toBeLessThanOrEqual(
     overflowMetrics.drawerClientWidth,
+  );
+  expect(overflowMetrics.headerScrollWidth).toBeLessThanOrEqual(
+    overflowMetrics.headerClientWidth,
   );
   expect(overflowMetrics.bodyScrollWidth).toBeLessThanOrEqual(
     overflowMetrics.bodyClientWidth,
@@ -387,23 +452,23 @@ test(
       id: 'HUB-E2E-003',
       area: 'env-hub',
       userGoal:
-        'A signed-out customer follows the RL Environment Hub "Train on Future AGI" link for @futureagi/retail, signs in through the login page, lands on the templates catalogue with the retail drawer open on Use with my agent, and zero backend resources are created before a click',
+        'A signed-out customer follows the RL Environment Hub "Train on Future AGI" link for @futureagi/retail, signs in through the login page, lands on the templates catalogue with the retail drawer open on Use with my agent showing Agent type, Category, and Licence, and zero backend resources are created before a click',
       steps: [
         'seed official @futureagi/retail release pair and published Hub entry/version in Postgres',
         'follow the external "Train on Future AGI" link while signed out and confirm AuthGuard redirects to /auth/jwt/login with returnTo preserved',
         'sign in through the login form using actor credentials',
-        'confirm landing on /dashboard/simulate/environments/templates?hub=@futureagi/retail&intent=train with the retail ready-environment drawer open on Use with my agent and responsive 390 px footer stacking',
-        'follow an unknown official hub link and confirm the catalogue renders with no drawer, no error alert, and Voice badges on clinic_scheduling and service_scheduling',
+        'confirm landing on /dashboard/simulate/environments/templates?hub=@futureagi/retail&intent=train with the retail drawer open on Use with my agent, entry-drawer-metadata badges visible, and responsive 390 px metadata and footer layout',
+        'follow an unknown official hub link and confirm the catalogue renders Retail Customer Support with no drawer and no error alert',
         'assert zero mutation requests to /simulate/, zero environments created for the actor org, and matching official Hub rows in Postgres',
       ],
       browserChecks: [
         'signed-out visit to /dashboard/simulate/environments/templates?hub=@futureagi/retail&intent=train redirects to /auth/jwt/login with the exact returnTo query param',
-        'post-login landing opens the Retail Customer Support drawer with Use with my agent active (aria-selected="true") and footer buttons stacked within the 390 px viewport',
-        'unknown hub query param renders the catalogue without opening a drawer or showing an error alert, and clinic_scheduling and service_scheduling display Voice (not Chat)',
+        'post-login landing opens the Retail Customer Support drawer showing entry-drawer-metadata badges (Agent type: Chat, Category: Retail, Licence: Apache-2.0), Use with my agent active (aria-selected="true"), and metadata and footer buttons within the 390 px viewport without horizontal overflow',
+        'unknown hub query param renders the catalogue with Retail Customer Support visible, no open drawer, and no error alert',
       ],
       backendChecks: [
         'zero POST/PUT/PATCH/DELETE requests are sent to /simulate/ during or after sign-in',
-        'zero simulate_hosted_harness_job rows exist in Postgres for actor.organizationId',
+        'zero simulate_hosted_harness_job and simulate_harness_agent_binding rows exist in Postgres for actor.organizationId',
         'backing official @futureagi/retail rows exist in simulate_env_hub_entry and simulate_env_hub_version in Postgres',
       ],
     }),
@@ -481,6 +546,7 @@ test(
         await expect(entryDrawer.getByText('Ready to run', { exact: true })).toBeVisible({
           timeout: UI_READY,
         });
+        await assertRetailDrawerMetadataVisible(entryDrawer);
         await expect(
           entryDrawer.getByRole('tab', { name: 'Use with my agent' }),
         ).toHaveAttribute('aria-selected', 'true', { timeout: UI_READY });
@@ -512,31 +578,16 @@ test(
         await expect(
           page.getByRole('heading', { name: 'Catalogue' }),
         ).toBeVisible({ timeout: UI_READY });
-        await expect(
-          page.getByText(RETAIL_TITLE, { exact: true }),
-        ).toBeVisible({ timeout: UI_READY });
+        const retailCard = page.locator(`li[data-entry-key="${RETAIL_ENTRY_KEY}"]`);
+        await expect(retailCard).toBeVisible({ timeout: UI_READY });
+        await expect(retailCard.getByText(RETAIL_TITLE, { exact: true })).toBeVisible({
+          timeout: UI_READY,
+        });
+        await expect(retailCard.getByText('Chat', { exact: true })).toBeVisible({
+          timeout: UI_READY,
+        });
         await expect(entryDrawer).toHaveCount(0);
         await expect(page.getByRole('alert')).toHaveCount(0);
-
-        const clinicCard = page.locator(
-          `li[data-entry-key="${CLINIC_SCHEDULING_ENTRY_KEY}"]`,
-        );
-        const serviceCard = page.locator(
-          `li[data-entry-key="${SERVICE_SCHEDULING_ENTRY_KEY}"]`,
-        );
-        await expect(clinicCard).toBeVisible({ timeout: UI_READY });
-        await expect(clinicCard.getByText('Voice', { exact: true })).toBeVisible({
-          timeout: UI_READY,
-        });
-        await expect(clinicCard.getByText('Chat', { exact: true })).toHaveCount(0);
-        await expect(clinicCard).not.toContainText('Chat');
-
-        await expect(serviceCard).toBeVisible({ timeout: UI_READY });
-        await expect(serviceCard.getByText('Voice', { exact: true })).toBeVisible({
-          timeout: UI_READY,
-        });
-        await expect(serviceCard.getByText('Chat', { exact: true })).toHaveCount(0);
-        await expect(serviceCard).not.toContainText('Chat');
 
         await captureResponsiveThemes(page, testInfo, 'B5b-03-unknown-hub-no-drawer');
       },

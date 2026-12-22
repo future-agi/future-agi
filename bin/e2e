@@ -101,11 +101,11 @@ export E2E_GATEWAY_INTERNAL_KEY="$AGENTCC_INTERNAL_API_KEY"
 
 BUILD_TARGETS="backend|frontend|collector|executor|all|standalone|standalone-app"
 
-backend_port() { grep '^BACKEND_PORT=' "$ENV_FILE" | cut -d= -f2; }
-ch_port() { grep '^CH_HTTP_PORT=' "$ENV_FILE" | cut -d= -f2; }
+backend_port() { printf '%s' "${BACKEND_PORT:-$(grep '^BACKEND_PORT=' "$ENV_FILE" | cut -d= -f2)}"; }
+ch_port() { printf '%s' "${CH_HTTP_PORT:-$(grep '^CH_HTTP_PORT=' "$ENV_FILE" | cut -d= -f2)}"; }
 # As Compose resolves it: exported in the shell, else from the env file.
 ch_password() { printf '%s' "${CH_PASSWORD:-$(grep '^CH_PASSWORD=' "$ENV_FILE" | cut -d= -f2)}"; }
-frontend_port() { grep '^FRONTEND_PORT=' "$ENV_FILE" | cut -d= -f2; }
+frontend_port() { printf '%s' "${FRONTEND_PORT:-$(grep '^FRONTEND_PORT=' "$ENV_FILE" | cut -d= -f2)}"; }
 standalone_tag() { grep '^FUTURE_AGI_VERSION=' "$ROOT/e2e/stack/standalone-e2e.env" | cut -d= -f2; }
 
 # The OSS bootstraps create no Metrics ClickHouse schema (docs/derived-metrics.rst

@@ -28,8 +28,14 @@ const RETAIL_ENTRY_KEY = 'futureagi:retail';
 const RETAIL_TITLE = 'Retail Customer Support';
 const CLINIC_SCHEDULING_HUB_NAME = 'clinic-scheduling';
 const CLINIC_SCHEDULING_ENTRY_KEY = 'futureagi:clinic_scheduling';
-const SERVICE_SCHEDULING_HUB_NAME = 'service-scheduling';
-const SERVICE_SCHEDULING_ENTRY_KEY = 'futureagi:service_scheduling';
+
+// Pinned from frontend/src/sections/simulate/environments/catalogue/CatalogueEntryDrawer.jsx.
+const DRAWER_METADATA_TEST_ID = 'entry-drawer-metadata';
+const DRAWER_METADATA_KEY = {
+  AGENT_TYPE: 'agent_type',
+  CATEGORY: 'category',
+  LICENCE: 'licence',
+} as const;
 
 // Pinned from frontend/src/sections/simulate/environments/buildDrawer/starts/ReadyEnvironmentPanel.jsx.
 const READY_USE_FOOTER_TEST_ID = 'ready-use-footer';
@@ -41,6 +47,9 @@ const OFFICIAL_HANDLE = 'futureagi';
 const RETAIL_NAME = 'retail';
 const RETAIL_VERSION = '1.0.0';
 const RETAIL_SEMVER_KEY = '000001.000000.000000';
+const RETAIL_LICENSE_SPDX = 'Apache-2.0';
+const RETAIL_LICENSE_NOTICE =
+  'Copyright Future AGI. Licensed under the Apache License, Version 2.0.';
 const RETAIL_ENV_DIGEST = `sha256:e2e1${'0'.repeat(59)}1`;
 const RETAIL_SUITE_DIGEST = `sha256:e2e2${'0'.repeat(59)}2`;
 const RETAIL_PACKAGE_DIGEST = `sha256:e2e3${'0'.repeat(59)}3`;
@@ -87,6 +96,8 @@ interface CatalogueEntryPayload {
   task_type_label: string | null;
   category: string | null;
   category_label: string | null;
+  license_spdx: string | null;
+  license_notice: string;
   support_status: string;
   support_label: string;
   can_run: boolean;
@@ -107,6 +118,7 @@ interface SeededReadyHubRow {
   version_id: string;
   domain: string;
   modalities: string[];
+  license_spdx: string;
   environment_release_id: string | null;
   suite_release_id: string | null;
   published_at: string | null;
@@ -360,12 +372,47 @@ async function captureResponsiveThemes(
   await page.setViewportSize(DESKTOP_VIEWPORT);
 }
 
+async function assertRetailDrawerMetadataVisible(
+  entryDrawer: Locator,
+): Promise<void> {
+  const metadataStrip = entryDrawer.getByTestId(DRAWER_METADATA_TEST_ID);
+  const agentTypeBadge = metadataStrip.locator(
+    `[data-metadata-key="${DRAWER_METADATA_KEY.AGENT_TYPE}"]`,
+  );
+  const categoryBadge = metadataStrip.locator(
+    `[data-metadata-key="${DRAWER_METADATA_KEY.CATEGORY}"]`,
+  );
+  const licenceBadge = metadataStrip.locator(
+    `[data-metadata-key="${DRAWER_METADATA_KEY.LICENCE}"]`,
+  );
+
+  await expect(metadataStrip).toBeVisible({ timeout: UI_READY });
+  await expect(agentTypeBadge).toBeVisible({ timeout: UI_READY });
+  await expect(agentTypeBadge).toHaveText('Agent type: Chat', { timeout: UI_READY });
+  await expect(categoryBadge).toBeVisible({ timeout: UI_READY });
+  await expect(categoryBadge).toHaveText('Category: Retail', { timeout: UI_READY });
+  await expect(licenceBadge).toBeVisible({ timeout: UI_READY });
+  await expect(licenceBadge).toHaveText(`Licence: ${RETAIL_LICENSE_SPDX}`, {
+    timeout: UI_READY,
+  });
+}
+
 async function assertMobileDrawerFooterLayout(
   page: Page,
   entryDrawer: Locator,
 ): Promise<void> {
   await page.setViewportSize(MOBILE_VIEWPORT);
 
+  const metadataStrip = entryDrawer.getByTestId(DRAWER_METADATA_TEST_ID);
+  const agentTypeBadge = metadataStrip.locator(
+    `[data-metadata-key="${DRAWER_METADATA_KEY.AGENT_TYPE}"]`,
+  );
+  const categoryBadge = metadataStrip.locator(
+    `[data-metadata-key="${DRAWER_METADATA_KEY.CATEGORY}"]`,
+  );
+  const licenceBadge = metadataStrip.locator(
+    `[data-metadata-key="${DRAWER_METADATA_KEY.LICENCE}"]`,
+  );
   const footer = entryDrawer.getByTestId(READY_USE_FOOTER_TEST_ID);
   const adaptButton = entryDrawer.getByRole('button', {
     name: ADAPT_BUTTON_LABEL,
@@ -376,22 +423,38 @@ async function assertMobileDrawerFooterLayout(
     exact: true,
   });
 
+  await expect(metadataStrip).toBeVisible({ timeout: UI_READY });
+  await expect(agentTypeBadge).toBeVisible({ timeout: UI_READY });
+  await expect(categoryBadge).toBeVisible({ timeout: UI_READY });
+  await expect(licenceBadge).toBeVisible({ timeout: UI_READY });
   await expect(footer).toBeVisible({ timeout: UI_READY });
   await expect(adaptButton).toBeVisible({ timeout: UI_READY });
   await expect(runButton).toBeVisible({ timeout: UI_READY });
 
   await expect(async () => {
+    const metadataBox = await metadataStrip.boundingBox();
+    const agentTypeBox = await agentTypeBadge.boundingBox();
+    const categoryBox = await categoryBadge.boundingBox();
+    const licenceBox = await licenceBadge.boundingBox();
     const footerBox = await footer.boundingBox();
     const adaptBox = await adaptButton.boundingBox();
     const runBox = await runButton.boundingBox();
 
-    expect(footerBox).not.toBeNull();
-    expect(adaptBox).not.toBeNull();
-    expect(runBox).not.toBeNull();
-
-    for (const box of [footerBox!, adaptBox!, runBox!]) {
-      expect(box.x).toBeGreaterThanOrEqual(0);
-      expect(box.x + box.width).toBeLessThanOrEqual(MOBILE_VIEWPORT.width);
+    const boxes = [
+      metadataBox,
+      agentTypeBox,
+      categoryBox,
+      licenceBox,
+      footerBox,
+      adaptBox,
+      runBox,
+    ];
+    for (const boundingBox of boxes) {
+      expect(boundingBox).not.toBeNull();
+      expect(boundingBox!.x).toBeGreaterThanOrEqual(0);
+      expect(boundingBox!.x + boundingBox!.width).toBeLessThanOrEqual(
+        MOBILE_VIEWPORT.width,
+      );
     }
     expect(runBox!.y).toBeGreaterThanOrEqual(adaptBox!.y + adaptBox!.height - 1);
   }).toPass({ timeout: THEME_SETTLE_TIMEOUT });
@@ -401,16 +464,22 @@ async function assertMobileDrawerFooterLayout(
     const surfaceElement = drawerElement.querySelector(
       '[data-catalogue-surface="entry-drawer"]',
     );
+    const headerElement = surfaceElement?.children?.[0] ?? drawerElement;
     const scrollBodyElement = surfaceElement?.children?.[1] ?? drawerElement;
     return {
       drawerScrollWidth: drawerElement.scrollWidth,
       drawerClientWidth: drawerElement.clientWidth,
+      headerScrollWidth: headerElement.scrollWidth,
+      headerClientWidth: headerElement.clientWidth,
       bodyScrollWidth: scrollBodyElement.scrollWidth,
       bodyClientWidth: scrollBodyElement.clientWidth,
     };
   });
   expect(overflowMetrics.drawerScrollWidth).toBeLessThanOrEqual(
     overflowMetrics.drawerClientWidth,
+  );
+  expect(overflowMetrics.headerScrollWidth).toBeLessThanOrEqual(
+    overflowMetrics.headerClientWidth,
   );
   expect(overflowMetrics.bodyScrollWidth).toBeLessThanOrEqual(
     overflowMetrics.bodyClientWidth,
@@ -420,35 +489,34 @@ async function assertMobileDrawerFooterLayout(
 }
 
 test(
-  'HUB-E2E-002: In-app Environment Catalogue reads official Hub metadata for retail and opens its drawer',
+  'HUB-E2E-002: In-app Environment Catalogue reads published Hub metadata and licence for retail while withholding unpublished Hub rows',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
       id: 'HUB-E2E-002',
       area: 'env-hub',
       userGoal:
-        'A signed-in customer opens Environments -> Catalogue via the UI, sees seeded official Voice/Scheduling environments and retail enriched with Hub-sourced metadata, and opens the retail ready-environment drawer with a responsive 390 px footer',
+        'A signed-in customer opens Environments -> Catalogue via the UI, sees published official @futureagi/retail enriched strictly from public_versions() (with unpublished Hub rows excluded) and opens the retail drawer showing Agent type, Category, and Licence cleanly at desktop and 390 px viewports',
       steps: [
-        'verify postgres-schema-bootstrap already seeded official @futureagi/clinic-scheduling and @futureagi/service-scheduling Hub rows without manual insertion',
-        'seed official @futureagi/retail release pair and published EnvHubEntry/EnvHubVersion in Postgres without hardcoded manifest category/agent_type',
+        'verify postgres-schema-bootstrap seeded unpublished @futureagi/clinic-scheduling Hub row (published_at IS NULL) without manual insertion',
+        'seed official @futureagi/retail release pair and published EnvHubEntry/EnvHubVersion in Postgres without hardcoded manifest category/agent_type/task_type',
         'sign in through the sign-in page',
         'navigate to Environments from the sidebar and open the Environment Catalogue via Browse all',
-        'verify catalogue API metadata for retail, clinic_scheduling, and service_scheduling, then filter by Agent type Voice and Task type Scheduling',
-        'clear filters, filter by Agent type Chat and Category Retail, and inspect the retail card',
-        'open the retail drawer, confirm details on screen, and verify 390 px footer stacking and zero horizontal overflow',
+        'verify catalogue API returns Hub-sourced Agent type, Task type, Category, and Licence for published retail while excluding unpublished clinic-scheduling Hub metadata',
+        'filter by Hub-sourced Agent type Chat, Task type Customer support, and Category Retail, and inspect the retail card',
+        'open the retail drawer, verify Agent type, Category, and Licence metadata badges on screen before screenshot capture, and assert 390 px metadata and footer layout without horizontal overflow',
         'verify backing Postgres Hub tables for retail',
       ],
       browserChecks: [
-        'Environments -> Catalogue opens inside the right-hand drawer with Retail Customer Support and Clinic scheduling (Voice) visible',
-        'Agent type = Voice and Task type = Scheduling filters produce active chips and retain Clinic scheduling (Voice) and Service scheduling (Voice)',
-        'Agent type = Chat and Category = Retail filters produce active chips and retain Retail Customer Support with its Chat badge',
-        'clicking Retail Customer Support opens the ready-environment drawer showing Retail Customer Support, Ready to run, Use with my agent, chat agent prompt, and release retail',
-        'at 390 px width, the ready-use-footer and both Adapt/Run buttons stay within the 390 px viewport, stack vertically, and produce no horizontal drawer overflow',
+        'Environments -> Catalogue opens inside the right-hand drawer with Retail Customer Support and Clinic scheduling visible',
+        'Agent type = Chat, Task type = Customer support, and Category = Retail filters produce active chips, retain Retail Customer Support with its Chat badge, and exclude unpublished clinic_scheduling',
+        'clicking Retail Customer Support opens the ready-environment drawer showing entry-drawer-metadata badges (Agent type: Chat, Category: Retail, Licence: Apache-2.0), Ready to run, Use with my agent, chat agent prompt, and release retail',
+        'at 390 px width, the metadata strip, its 3 badges, the ready-use-footer, and both Adapt/Run buttons stay within the 390 px viewport, stack vertically, and produce no horizontal drawer overflow',
       ],
       backendChecks: [
-        'Postgres simulate_env_hub_entry and simulate_env_hub_version already contain bootstrap-seeded @futureagi/clinic-scheduling (healthcare, audio) and @futureagi/service-scheduling (general, audio) rows with status=listed and environment_release_id IS NOT NULL',
-        'GET /simulate/api/harness-releases/catalogue/ returns futureagi:clinic_scheduling (Voice/Scheduling/Healthcare), futureagi:service_scheduling (Voice/Scheduling/General), and futureagi:retail (Chat/Customer support/Retail)',
-        'Postgres simulate_env_hub_entry and simulate_env_hub_version hold the published @futureagi/retail row with domain, modalities, license_spdx, and data_licenses',
+        'Postgres simulate_env_hub_entry and simulate_env_hub_version hold bootstrap-seeded unpublished @futureagi/clinic-scheduling (published_at IS NULL, domain=healthcare, license_spdx=Apache-2.0, environment_release_id IS NOT NULL)',
+        'GET /simulate/api/harness-releases/catalogue/ returns Hub-sourced metadata and licence (Chat, Customer support, Retail, Apache-2.0, license_notice) for published futureagi:retail and returns license_spdx=null (and empty license_notice) for unpublished futureagi:clinic_scheduling',
+        'Postgres simulate_env_hub_entry and simulate_env_hub_version hold the published @futureagi/retail row with domain, modalities, license_spdx, license_notice, and data_licenses',
       ],
     }),
   },
@@ -458,7 +526,7 @@ test(
     await page.setViewportSize(DESKTOP_VIEWPORT);
     await page.emulateMedia({ colorScheme: 'light' });
 
-    const bootstrapVoiceHubRows = await probe.pg<SeededReadyHubRow>(
+    const bootstrapUnpublishedHubRows = await probe.pg<SeededReadyHubRow>(
       `SELECT e.id::text AS entry_id,
               e.name,
               e.visibility,
@@ -466,6 +534,7 @@ test(
               v.id::text AS version_id,
               v.domain,
               v.modalities,
+              v.license_spdx,
               v.environment_release_id::text AS environment_release_id,
               v.suite_release_id::text AS suite_release_id,
               v.published_at::text AS published_at
@@ -474,36 +543,23 @@ test(
            ON v.entry_id = e.id AND v.deleted = false AND v.yanked_at IS NULL
          JOIN omega_hub_publisher p ON p.id = e.publisher_id
         WHERE p.handle = $1
-          AND e.name IN ($2, $3)
+          AND e.name = $2
           AND e.deleted = false
-        ORDER BY e.name, v.semver_key DESC, v.updated_at DESC`,
-      [OFFICIAL_HANDLE, CLINIC_SCHEDULING_HUB_NAME, SERVICE_SCHEDULING_HUB_NAME],
+        ORDER BY v.semver_key DESC, v.updated_at DESC`,
+      [OFFICIAL_HANDLE, CLINIC_SCHEDULING_HUB_NAME],
     );
-    const clinicHubRow = bootstrapVoiceHubRows.find(
-      (row) => row.name === CLINIC_SCHEDULING_HUB_NAME,
-    );
-    const serviceHubRow = bootstrapVoiceHubRows.find(
-      (row) => row.name === SERVICE_SCHEDULING_HUB_NAME,
-    );
+    const clinicHubRow = bootstrapUnpublishedHubRows[0];
     expect(clinicHubRow).toBeDefined();
     expect(clinicHubRow).toMatchObject({
       name: CLINIC_SCHEDULING_HUB_NAME,
       visibility: 'public',
       status: 'listed',
       domain: 'healthcare',
+      license_spdx: RETAIL_LICENSE_SPDX,
+      published_at: null,
     });
     expect(clinicHubRow?.modalities).toContain('audio');
     expect(clinicHubRow?.environment_release_id).toBeTruthy();
-
-    expect(serviceHubRow).toBeDefined();
-    expect(serviceHubRow).toMatchObject({
-      name: SERVICE_SCHEDULING_HUB_NAME,
-      visibility: 'public',
-      status: 'listed',
-      domain: 'general',
-    });
-    expect(serviceHubRow?.modalities).toContain('audio');
-    expect(serviceHubRow?.environment_release_id).toBeTruthy();
 
     const seeded = await seedOfficialRetail(probe, actor.organizationId);
     await testInfo.attach('seeded', {
@@ -512,18 +568,12 @@ test(
         organizationId: actor.organizationId,
         workspaceId: actor.workspaceId,
         ...seeded,
-        bootstrapSeededVoiceHub: {
+        bootstrapUnpublishedHub: {
           clinicScheduling: {
             entryId: clinicHubRow?.entry_id,
             versionId: clinicHubRow?.version_id,
             environmentReleaseId: clinicHubRow?.environment_release_id,
             publishedAt: clinicHubRow?.published_at,
-          },
-          serviceScheduling: {
-            entryId: serviceHubRow?.entry_id,
-            versionId: serviceHubRow?.version_id,
-            environmentReleaseId: serviceHubRow?.environment_release_id,
-            publishedAt: serviceHubRow?.published_at,
           },
         },
       }),
@@ -568,12 +618,9 @@ test(
     const clinicCard = catalogueDrawer.locator(
       `li[data-entry-key="${CLINIC_SCHEDULING_ENTRY_KEY}"]`,
     );
-    const serviceCard = catalogueDrawer.locator(
-      `li[data-entry-key="${SERVICE_SCHEDULING_ENTRY_KEY}"]`,
-    );
 
     await test.step(
-      'open Catalogue, verify API Hub metadata, and filter Voice + Scheduling',
+      'open Catalogue, verify strict public_versions() Hub metadata and licence, and filter by Hub facets',
       async () => {
         const catalogueResponsePromise = page.waitForResponse(
           (response) =>
@@ -611,39 +658,27 @@ test(
           task_type_label: 'Customer support',
           category: 'retail',
           category_label: 'Retail',
+          license_spdx: RETAIL_LICENSE_SPDX,
+          license_notice: RETAIL_LICENSE_NOTICE,
           support_status: 'ready_to_run',
           support_label: 'Ready to run',
           can_run: true,
           system: true,
         });
 
+        // Unpublished bootstrap Hub rows (published_at IS NULL) must not leak public Hub metadata.
         const clinicApiEntry = catalogueBody.results.find(
           (entry) => entry.entry_key === CLINIC_SCHEDULING_ENTRY_KEY,
         );
         expect(clinicApiEntry).toMatchObject({
           entry_key: CLINIC_SCHEDULING_ENTRY_KEY,
           source_kind: 'futureagi',
-          agent_type: 'voice',
-          agent_type_label: 'Voice',
-          task_type: 'scheduling',
-          task_type_label: 'Scheduling',
-          category: 'healthcare',
-          category_label: 'Healthcare',
-          system: true,
-        });
-
-        const serviceApiEntry = catalogueBody.results.find(
-          (entry) => entry.entry_key === SERVICE_SCHEDULING_ENTRY_KEY,
-        );
-        expect(serviceApiEntry).toMatchObject({
-          entry_key: SERVICE_SCHEDULING_ENTRY_KEY,
-          source_kind: 'futureagi',
-          agent_type: 'voice',
-          agent_type_label: 'Voice',
-          task_type: 'scheduling',
-          task_type_label: 'Scheduling',
+          task_type: null,
+          task_type_label: null,
           category: 'general',
           category_label: 'General',
+          license_spdx: null,
+          license_notice: '',
           system: true,
         });
 
@@ -653,59 +688,22 @@ test(
         });
         await expect(retailCard).toBeVisible({ timeout: UI_READY });
         await expect(clinicCard).toBeVisible({ timeout: UI_READY });
-        await expect(clinicCard.getByText('Voice', { exact: true })).toBeVisible({
-          timeout: UI_READY,
-        });
-        await expect(clinicCard.getByText('Chat', { exact: true })).toHaveCount(0);
 
-        await catalogueDrawer.getByRole('combobox', { name: 'Agent type' }).click();
-        await page.getByRole('option', { name: /^Voice\b/ }).click();
-        await catalogueDrawer.getByRole('combobox', { name: 'Task type' }).click();
-        await page.getByRole('option', { name: /^Scheduling\b/ }).click();
-
-        const chipBar = catalogueDrawer.getByLabel('Active filters');
-        await expect(chipBar.getByText('Agent type: Voice', { exact: true })).toBeVisible({
-          timeout: UI_READY,
-        });
-        await expect(chipBar.getByText('Task type: Scheduling', { exact: true })).toBeVisible({
-          timeout: UI_READY,
-        });
-        await expect(catalogueDrawer.getByLabel('Updating catalogue')).toBeHidden({
-          timeout: UI_READY,
-        });
-        await expect(clinicCard).toBeVisible({ timeout: UI_READY });
-        await expect(clinicCard.getByText('Voice', { exact: true })).toBeVisible({
-          timeout: UI_READY,
-        });
-        await expect(clinicCard.getByText('Chat', { exact: true })).toHaveCount(0);
-        await expect(serviceCard).toBeVisible({ timeout: UI_READY });
-        await expect(serviceCard.getByText('Voice', { exact: true })).toBeVisible({
-          timeout: UI_READY,
-        });
-        await expect(serviceCard.getByText('Chat', { exact: true })).toHaveCount(0);
-        await expect(retailCard).toHaveCount(0);
-      },
-      { timeout: 2 * UI_READY },
-    );
-
-    await test.step(
-      'clear filters, filter by Hub-sourced Chat + Retail, and capture catalogue screenshots',
-      async () => {
-        const chipBar = catalogueDrawer.getByLabel('Active filters');
-        await chipBar.getByRole('button', { name: 'Clear all', exact: true }).click();
-        await expect(chipBar).toHaveCount(0, { timeout: UI_READY });
-        await expect(catalogueDrawer.getByLabel('Updating catalogue')).toBeHidden({
-          timeout: UI_READY,
-        });
-        await expect(retailCard).toBeVisible({ timeout: UI_READY });
-
-        // Select Hub-sourced Agent type (Chat) and Category (Retail) facets.
+        // Select Hub-sourced Agent type (Chat), Task type (Customer support), and Category (Retail).
         await catalogueDrawer.getByRole('combobox', { name: 'Agent type' }).click();
         await page.getByRole('option', { name: /^Chat\b/ }).click();
+        await catalogueDrawer.getByRole('combobox', { name: 'Task type' }).click();
+        await page.getByRole('option', { name: /^Customer support\b/ }).click();
         await catalogueDrawer.getByRole('combobox', { name: 'Category' }).click();
         await page.getByRole('option', { name: /^Retail\b/ }).click();
 
+        const chipBar = catalogueDrawer.getByLabel('Active filters');
         await expect(chipBar.getByText('Agent type: Chat', { exact: true })).toBeVisible({
+          timeout: UI_READY,
+        });
+        await expect(
+          chipBar.getByText('Task type: Customer support', { exact: true }),
+        ).toBeVisible({
           timeout: UI_READY,
         });
         await expect(chipBar.getByText('Category: Retail', { exact: true })).toBeVisible({
@@ -719,7 +717,6 @@ test(
         await expect(retailCard).toContainText('Chat');
         await expect(retailCard).toContainText('Ready to run');
         await expect(clinicCard).toHaveCount(0);
-        await expect(serviceCard).toHaveCount(0);
 
         await captureResponsiveThemes(page, testInfo, 'B5-02-catalogue-open');
       },
@@ -727,7 +724,7 @@ test(
     );
 
     await test.step(
-      'open the retail drawer, verify details, and assert 390 px footer stacking without overflow',
+      'open the retail drawer, verify Agent type/Category/Licence metadata, and assert 390 px layout without overflow',
       async () => {
         await retailCard.getByRole('button', { name: `Open ${RETAIL_TITLE}` }).click();
 
@@ -741,6 +738,7 @@ test(
         await expect(entryDrawer.getByText('Ready to run', { exact: true })).toBeVisible({
           timeout: UI_READY,
         });
+        await assertRetailDrawerMetadataVisible(entryDrawer);
         await expect(
           entryDrawer.getByRole('tab', { name: 'Use with my agent' }),
         ).toHaveAttribute('aria-selected', 'true', { timeout: UI_READY });
@@ -768,6 +766,7 @@ test(
       domain: string;
       modalities: string[];
       license_spdx: string;
+      license_notice: string;
       data_licenses: Array<{ scope: string; spdx: string }>;
       environment_release_id: string;
       suite_release_id: string;
@@ -776,7 +775,7 @@ test(
       `SELECT e.id::text AS entry_id, e.visibility, e.status,
               e.latest_version_id::text AS latest_version_id,
               v.id::text AS version_id, v.domain, v.modalities,
-              v.license_spdx, v.data_licenses,
+              v.license_spdx, v.license_notice, v.data_licenses,
               v.environment_release_id::text AS environment_release_id,
               v.suite_release_id::text AS suite_release_id,
               v.published_at::text AS published_at
@@ -795,15 +794,16 @@ test(
       version_id: seeded.versionId,
       domain: 'retail',
       modalities: ['text', 'tools'],
-      license_spdx: 'Apache-2.0',
+      license_spdx: RETAIL_LICENSE_SPDX,
+      license_notice: RETAIL_LICENSE_NOTICE,
       environment_release_id: seeded.environmentReleaseId,
       suite_release_id: seeded.suiteReleaseId,
     });
     expect(hubRows[0]?.published_at).toBeTruthy();
     expect(hubRows[0]?.data_licenses).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ scope: 'package', spdx: 'Apache-2.0' }),
-        expect.objectContaining({ scope: 'data', spdx: 'Apache-2.0' }),
+        expect.objectContaining({ scope: 'package', spdx: RETAIL_LICENSE_SPDX }),
+        expect.objectContaining({ scope: 'data', spdx: RETAIL_LICENSE_SPDX }),
       ]),
     );
   },
