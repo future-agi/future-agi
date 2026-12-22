@@ -987,6 +987,7 @@ def _mustache_get_key(key: str, scopes: list[Any], warn: bool = False) -> Any:
     value = _mustache_lookup(key, scopes)
     if value is _MUSTACHE_NOT_FOUND:
         return ""
+    _reject_media_value(value)
     if key == ".":
         return value
     if callable(value):

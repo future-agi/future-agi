@@ -117,6 +117,10 @@ def openai_provider_key(db, organization):
 def add_custom_model(organization, workspace, user, model, provider):
     from model_hub.models.custom_models import CustomAIModel
 
+    key_config = {"key": "tts-media-synthetic"}
+    if provider == "azure":
+        key_config["api_base"] = "https://tts-media.openai.azure.com"
+
     return CustomAIModel.objects.create(
         user_model_id=model,
         provider=provider,
@@ -125,7 +129,7 @@ def add_custom_model(organization, workspace, user, model, provider):
         organization=organization,
         workspace=workspace,
         user=user,
-        key_config={"key": "tts-media-synthetic"},
+        key_config=key_config,
     )
 
 
@@ -350,10 +354,15 @@ class TestPreviewRejectsMediaColumns:
         user,
         dataset,
         columns,
+        openai_provider_key,
         speech_boundary,
         media_fetch,
         model,
     ):
+        if model == "neuphonic-tts":
+            ApiKey.objects.create(
+                provider="neuphonic", organization=organization, key=PROVIDER_KEY
+            )
         if model == "tts-media-voice":
             add_custom_model(organization, workspace, user, model, "openai")
         if model == "azure/gpt-4o-audio-preview-voice":
@@ -774,13 +783,27 @@ class TestPreviewStillSpeaksText:
         speech_boundary,
         media_fetch,
     ):
+        import base64
+
         # gpt-4o-audio-preview (an organization model) is a completion-audio
         # model, not literal speech: the renderer's existing media handling
-        # applies unchanged, including its audio-input capability check.
+        # applies unchanged (fetching the audio column into input_audio and
+        # calling litellm.completion rather than rejecting on the speech lane).
         add_custom_model(
             organization, workspace, user, "gpt-4o-audio-preview", "openai"
         )
-        with patch("litellm.completion") as completion:
+        result = SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(
+                        audio=SimpleNamespace(
+                            data=base64.b64encode(SILENT_WAV).decode("ascii")
+                        )
+                    )
+                )
+            ]
+        )
+        with patch("litellm.completion", return_value=result) as completion:
             response = preview(
                 auth_client,
                 dataset,
@@ -790,10 +813,17 @@ class TestPreviewStillSpeaksText:
                 ),
             )
 
-        assert response.json()["result"]["responses"] == [
-            "Model gpt-4o-audio-preview does not support audio input."
+        assert response.json()["result"]["responses"] == [SPOKEN_AUDIO_URL]
+        media_fetch.audio.assert_called_once_with(
+            RECORDING_URL, method="GET", timeout=120
+        )
+        completion.assert_called_once()
+        sent_parts = [
+            part
+            for msg in completion.call_args.kwargs["messages"]
+            for part in msg["content"]
         ]
-        completion.assert_not_called()
+        assert any(part.get("type") == "input_audio" for part in sent_parts)
         speech_boundary.assert_not_called()
 
 
