@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
@@ -853,7 +852,7 @@ func parseAnthropicError(status int, body []byte, secrets ...string) *models.API
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error.Message != "" {
 		// An answer with no error type (an OpenAI-shaped body, say) is
 		// coded by its HTTP status: "provider_" alone names nothing.
-		code := "provider_" + privacy.RedactCredentials(errResp.Error.Type, common.ProviderRedacted)
+		code := "provider_" + common.RedactProviderText(errResp.Error.Type, secrets...)
 		if errResp.Error.Type == "" {
 			code = fmt.Sprintf("provider_%d", status)
 		}
@@ -861,7 +860,7 @@ func parseAnthropicError(status int, body []byte, secrets ...string) *models.API
 			Status:         mapAnthropicStatus(status, errResp.Error.Type),
 			Type:           mapAnthropicErrorType(errResp.Error.Type),
 			Code:           code,
-			Message:        privacy.RedactCredentials(errResp.Error.Message, common.ProviderRedacted),
+			Message:        common.RedactProviderText(errResp.Error.Message, secrets...),
 			ProviderStatus: status,
 		}
 	}

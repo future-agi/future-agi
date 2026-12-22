@@ -876,6 +876,14 @@ def build_invite_accept_link(user, *, offer=None, mailbox_only=False):
     return f"{settings.APP_BASE_URL}/auth/jwt/invitation/accept/{uid}/{token}"
 
 
+def build_existing_user_invite_accept_link(user, offer):
+    """Build the invite-accept link for an existing active user."""
+    from accounts.invite_tokens import make_existing_user_invite_token
+
+    token = make_existing_user_invite_token(user, offer)
+    return f"{settings.APP_BASE_URL}/auth/jwt/invitation/accept-existing/{token}"
+
+
 def build_invite_links(invites):
     """Map each home organization's exact pending offer to its activation link."""
     from tfc.ee_gating import is_oss
@@ -1021,6 +1029,13 @@ def send_invite_email(
                 )
         else:
             context["invite_link"] = build_invite_accept_link(existing)
+    elif (
+        offer is not None
+        and offer.status == InviteStatus.PENDING
+        and offer.organization_id == organization.pk
+        and offer.accepted_by_id in (None, existing.pk)
+    ):
+        context["invite_link"] = build_existing_user_invite_accept_link(existing, offer)
 
     recipient = existing.email
     user_id = str(existing.pk)

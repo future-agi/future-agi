@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
@@ -34,13 +33,17 @@ type bedrockStreamState struct {
 	// and writes, which inputTokens does not count.
 	cacheReadTokens  int
 	cacheWriteTokens int
+	// secrets are the provider's own keys, removed exactly from a stream
+	// error's text.
+	secrets []string
 }
 
-func newBedrockStreamState(model string) *bedrockStreamState {
+func newBedrockStreamState(model string, secrets ...string) *bedrockStreamState {
 	return &bedrockStreamState{
 		model:                     model,
 		created:                   time.Now().Unix(),
 		blockIndexToToolCallIndex: make(map[int]int),
+		secrets:                   secrets,
 	}
 }
 
@@ -184,7 +187,7 @@ type bedrockStreamChunk struct {
 func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*models.StreamChunk, bool, error) {
 	messageType := msg.Headers[":message-type"]
 	if messageType == "exception" {
-		errMsg := privacy.RedactCredentials(string(msg.Payload), common.ProviderRedacted)
+		errMsg := common.RedactProviderText(string(msg.Payload), s.secrets...)
 		if len(errMsg) > 500 {
 			errMsg = errMsg[:500] + "..."
 		}

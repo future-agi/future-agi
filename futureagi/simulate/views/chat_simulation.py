@@ -14,7 +14,7 @@ from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
-from accounts.utils import get_request_organization
+from model_hub.utils.workspace_scope import request_organization
 from simulate.constants.installation_guide import CHAT_SDK_CODE, INSTALLATION_GUIDE
 from simulate.models import (
     CallExecution,
@@ -235,9 +235,9 @@ class RunTestNameView(APIView):
     def get(self, request, run_test_name, *args, **kwargs):
         try:
             # Get the organization from the authenticated user
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = request_organization(request)
+            if not organization:
+                return self.gm.not_found("Organization not found for the user.")
 
             # Same workspace scope as chat-execute, so the id returned here is
             # one the caller can run; another workspace's run test of the same
@@ -308,9 +308,7 @@ class RunTestChatExecutionView(APIView):
         """Execute a test run"""
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return self.gm.not_found("Organization not found for the user.")
@@ -418,6 +416,9 @@ class TestExecutionChatBatchView(APIView):
             # Scoped to the caller's organization and workspace, as send-message
             # is: another workspace's run reads exactly like a missing one, and
             # nothing below (the hosted-run refusal included) sees it.
+            organization = request_organization(request)
+            if not organization:
+                return self.gm.not_found("Organization not found for the user.")
             try:
                 test_execution = TestExecution.objects.select_related(
                     "run_test", "run_test__agent_definition", "agent_version"
@@ -425,7 +426,7 @@ class TestExecutionChatBatchView(APIView):
                     run_test_workspace_filter(request, "run_test"),
                     id=test_execution_id,
                     deleted=False,
-                    run_test__organization=get_request_organization(request),
+                    run_test__organization=organization,
                     run_test__deleted=False,
                 )
             except TestExecution.DoesNotExist:
@@ -749,7 +750,7 @@ class ChatSendMessageView(APIView):
         to make retries within the same chat session idempotent.
         """
         try:
-            user_organization = get_request_organization(request)
+            user_organization = request_organization(request)
             if not user_organization:
                 return self.gm.not_found("Organization not found for the user.")
 
@@ -850,8 +851,7 @@ class ChatSendMessageView(APIView):
                 if "sdk_send_key" in send_options and not asks_initiate:
                     replay = lookup_sdk_chat_send(
                         call_execution=call_execution,
-                        organization=getattr(request, "organization", None)
-                        or request.user.organization,
+                        organization=user_organization,
                         workspace=request.workspace,
                         sdk_send_key=send_options["sdk_send_key"],
                         messages=chat_request.messages or [],
@@ -977,8 +977,7 @@ class ChatSendMessageView(APIView):
                 try:
                     message = initiate_chat(
                         call_execution=call_execution,
-                        organization=getattr(request, "organization", None)
-                        or request.user.organization,
+                        organization=user_organization,
                         workspace=request.workspace,
                         claimed_at=claimed_at,
                     )
@@ -1013,8 +1012,7 @@ class ChatSendMessageView(APIView):
                 if "sdk_send_key" in send_options:
                     replay = lookup_sdk_chat_send(
                         call_execution=call_execution,
-                        organization=getattr(request, "organization", None)
-                        or request.user.organization,
+                        organization=user_organization,
                         workspace=request.workspace,
                         sdk_send_key=send_options["sdk_send_key"],
                         messages=chat_request.messages or [],
@@ -1073,8 +1071,7 @@ class ChatSendMessageView(APIView):
                         if "sdk_send_key" in send_options:
                             replay = lookup_sdk_chat_send(
                                 call_execution=call_execution,
-                                organization=getattr(request, "organization", None)
-                                or request.user.organization,
+                                organization=user_organization,
                                 workspace=request.workspace,
                                 sdk_send_key=send_options["sdk_send_key"],
                                 messages=chat_request.messages,
@@ -1096,8 +1093,7 @@ class ChatSendMessageView(APIView):
 
             response = send_message_to_chat(
                 call_execution=call_execution,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=user_organization,
                 workspace=request.workspace,
                 messages=chat_request.messages,
                 metrics=chat_request.metrics,
@@ -1156,9 +1152,7 @@ class ChatSDKCodeView(APIView):
     def get(self, request, run_test_id, *args, **kwargs):
         """Get the SDK code with placeholders filled"""
         try:
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return self.gm.bad_request("Organization not found for the user")

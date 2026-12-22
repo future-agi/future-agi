@@ -60,6 +60,14 @@ vi.mock("src/auth/hooks", async (importOriginal) => ({
 }));
 
 vi.mock("../AddIntegrationWizard", () => ({ default: () => null }));
+vi.mock("../webhooks/WebhooksSection", () => ({
+  default: ({ workspaceRouteId }) => (
+    <div
+      data-testid="webhooks-section"
+      data-workspace-route-id={workspaceRouteId || ""}
+    />
+  ),
+}));
 
 const posted = [];
 
@@ -411,5 +419,45 @@ describe("IntegrationsList GitHub install request", () => {
     expect(
       screen.getByRole("button", { name: "Cancel request" }),
     ).toBeEnabled();
+  });
+});
+
+describe("IntegrationsList Webhooks section", () => {
+  it("mounts WebhooksSection on org settings", () => {
+    renderWithRouter(
+      <QueryClientProvider client={new QueryClient()}>
+        <Routes>
+          <Route
+            path="/dashboard/settings/integrations"
+            element={<IntegrationsList />}
+          />
+        </Routes>
+      </QueryClientProvider>,
+      { route: "/dashboard/settings/integrations" },
+    );
+
+    expect(screen.getByTestId("webhooks-section")).toHaveAttribute(
+      "data-workspace-route-id",
+      "",
+    );
+  });
+
+  it("passes workspaceId to WebhooksSection on workspace settings", () => {
+    renderWithRouter(
+      <QueryClientProvider client={new QueryClient()}>
+        <Routes>
+          <Route
+            path="/dashboard/settings/workspace/:workspaceId/integrations"
+            element={<IntegrationsList />}
+          />
+        </Routes>
+      </QueryClientProvider>,
+      { route: "/dashboard/settings/workspace/ws-9/integrations" },
+    );
+
+    expect(screen.getByTestId("webhooks-section")).toHaveAttribute(
+      "data-workspace-route-id",
+      "ws-9",
+    );
   });
 });

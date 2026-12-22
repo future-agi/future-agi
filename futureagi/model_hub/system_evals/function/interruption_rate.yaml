@@ -1,0 +1,152 @@
+eval_id: 251
+name: interruption_rate
+display_name: "Interruption Rate"
+description: Measures agent-over-user interruption events per minute of call duration. Higher score means fewer interruptions.
+criteria: Evaluates how infrequently the agent interrupts the caller per minute; zero interruptions yields 1.0.
+eval_tags:
+- Voice
+- Latency
+- Call Metrics
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  function_params_schema:
+    max_interruptions_per_min:
+      type: number
+      default: 3.0
+      minimum: 0.1
+  config_params_desc:
+    output: Transcript JSON list or call payload dict (or injected via call_metrics).
+    max_interruptions_per_min: Interruption rate per minute at or above which score reaches 0.0 (default 3.0).
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+        import math
+
+        def _parse_num(val, label):
+            if isinstance(val, bool):
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}")
+            try:
+                num = float(val)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}") from exc
+            if not math.isfinite(num):
+                raise ValueError(f"Non-finite numeric value for {label}: {val!r}")
+            return num
+
+        def _parse_bool(val, label):
+            if isinstance(val, bool):
+                return val
+            if isinstance(val, (int, float)) and val in (0, 1):
+                return bool(val)
+            if isinstance(val, str):
+                norm = val.strip().lower()
+                if norm in ("true", "yes", "1"):
+                    return True
+                if norm in ("false", "no", "0"):
+                    return False
+            raise ValueError(f"Invalid boolean value for {label}: {val!r}")
+
+        def _load_json(val):
+            if isinstance(val, str):
+                text = val.strip()
+                if not text:
+                    return None
+                try:
+                    return json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(f"Cannot parse JSON input: {exc}") from exc
+            return val
+
+        max_rate = _parse_num(
+            kwargs.get("max_interruptions_per_min", 3.0),
+            "max_interruptions_per_min",
+        )
+        if max_rate <= 0:
+            raise ValueError("max_interruptions_per_min must be positive")
+
+        metrics = _load_json(kwargs.get("call_metrics") or kwargs.get("_call_metrics"))
+        payload = _load_json(output)
+        if metrics is None and isinstance(payload, dict):
+            metrics = payload.get("call_metrics")
+
+        interruptions = None
+        duration_sec = None
+        if isinstance(metrics, dict):
+            if metrics.get("interruption_count") is not None:
+                interruptions = _parse_num(
+                    metrics["interruption_count"], "interruption_count"
+                )
+            elif metrics.get("interruptions") is not None:
+                interruptions = _parse_num(metrics["interruptions"], "interruptions")
+            if metrics.get("duration_seconds") is not None:
+                duration_sec = _parse_num(
+                    metrics["duration_seconds"], "duration_seconds"
+                )
+            elif metrics.get("duration_ms") is not None:
+                duration_sec = _parse_num(metrics["duration_ms"], "duration_ms") / 1000.0
+
+        turns = payload.get("transcript") if isinstance(payload, dict) else payload
+        if interruptions is None and isinstance(turns, list):
+            count = 0
+            found_turn = False
+            min_start = None
+            max_end = None
+            prev_user_end = None
+            for turn in turns:
+                if not isinstance(turn, dict):
+                    continue
+                found_turn = True
+                role = str(turn.get("role") or "").strip().lower()
+                start_ms = turn.get("start_ms")
+                end_ms = turn.get("end_ms")
+                s_val = _parse_num(start_ms, "start_ms") if start_ms is not None else None
+                e_val = _parse_num(end_ms, "end_ms") if end_ms is not None else None
+                if s_val is not None:
+                    min_start = s_val if min_start is None else min(min_start, s_val)
+                if e_val is not None:
+                    max_end = e_val if max_end is None else max(max_end, e_val)
+                if role in ("user", "caller"):
+                    if e_val is not None:
+                        prev_user_end = e_val
+                elif role in ("assistant", "agent"):
+                    if "interrupted_user" in turn and turn["interrupted_user"] is not None:
+                        if _parse_bool(turn["interrupted_user"], "interrupted_user"):
+                            count += 1
+                    elif prev_user_end is not None and s_val is not None and s_val < prev_user_end:
+                        count += 1
+            if found_turn and (duration_sec is not None or (min_start is not None and max_end is not None)):
+                interruptions = float(count)
+                if duration_sec is None and min_start is not None and max_end is not None:
+                    duration_sec = (max_end - min_start) / 1000.0
+
+        if interruptions is None or duration_sec is None:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): interruption count and call duration are required",
+            }
+        if interruptions < 0 or duration_sec <= 0:
+            raise ValueError(
+                "Invalid metrics: interruption count must be >= 0 and duration > 0"
+            )
+
+        rate_per_min = interruptions / (duration_sec / 60.0)
+        score = round(max(0.0, min(1.0, 1.0 - (rate_per_min / max_rate))), 4)
+        return {
+            "score": score,
+            "reason": (
+                f"Interruption rate: {rate_per_min:.2f}/min "
+                f"({int(interruptions)} events over {duration_sec:.1f}s; "
+                f"max {max_rate:g}/min, score {score:.4f})"
+            ),
+        }
