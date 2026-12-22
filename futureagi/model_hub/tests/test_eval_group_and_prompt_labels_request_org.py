@@ -14,19 +14,20 @@ pytestmark = pytest.mark.unit
 
 
 def _unbound_request(**extra):
-    return SimpleNamespace(
-        organization=None,
-        workspace=None,
-        user=SimpleNamespace(
+    attrs = {
+        "organization": None,
+        "workspace": None,
+        "user": SimpleNamespace(
             id="user-1",
             is_authenticated=True,
             organization=SimpleNamespace(id="legacy-org"),
         ),
-        data={},
-        query_params={},
-        validated_query_data={"name": None, "page_size": 10, "page_number": 0},
-        **extra,
-    )
+        "data": {},
+        "query_params": {},
+        "validated_query_data": {"name": None, "page_size": 10, "page_number": 0},
+    }
+    attrs.update(extra)
+    return SimpleNamespace(**attrs)
 
 
 def test_eval_group_endpoints_refuse_without_request_organization():

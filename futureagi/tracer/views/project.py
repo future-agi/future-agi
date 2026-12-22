@@ -22,7 +22,10 @@ from rest_framework.viewsets import ModelViewSet
 
 from accounts.models.user import User
 from accounts.services.organization_access import is_organization_admin
-from model_hub.utils.workspace_scope import request_organization
+from model_hub.utils.workspace_scope import (
+    request_organization,
+    request_organization as get_request_organization,
+)
 from tfc.middleware.db_health_check import db_connection_required
 from tfc.middleware.query_timeout import monitor_query_performance
 from tfc.permissions.utils import is_workspace_admin
@@ -1490,7 +1493,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             if not project:
                 return finish(self._gm.bad_request("Project not found."))
 
-            _org = request_organization(request)
+            _org = get_request_organization(request)
             if _org is None:
                 return finish(
                     self._gm.forbidden_response("Organization context is required.")
@@ -1840,7 +1843,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                             code="service_unavailable",
                         )
                     )
-                _org = request_organization(request)
+                _org = get_request_organization(request)
                 if _org is None:
                     return finish(
                         self._gm.forbidden_response("Organization context is required.")

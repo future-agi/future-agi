@@ -19,19 +19,20 @@ pytestmark = pytest.mark.unit
 
 
 def _unbound_request(**extra):
-    return SimpleNamespace(
-        organization=None,
-        workspace=None,
-        user=SimpleNamespace(
+    attrs = {
+        "organization": None,
+        "workspace": None,
+        "user": SimpleNamespace(
             id="user-1",
             is_authenticated=True,
             organization=SimpleNamespace(id="legacy-org"),
         ),
-        data={},
-        query_params={},
-        validated_data={"id": "mon-1"},
-        **extra,
-    )
+        "data": {},
+        "query_params": {},
+        "validated_data": {"id": "mon-1"},
+    }
+    attrs.update(extra)
+    return SimpleNamespace(**attrs)
 
 
 def test_monitor_views_ignore_legacy_user_organization():
@@ -40,7 +41,10 @@ def test_monitor_views_ignore_legacy_user_organization():
     monitor_view = UserAlertMonitorView()
     monitor_view.request = request
     assert monitor_view._current_organization() is None
-    assert monitor_view.create(request).status_code == 403
+    assert (
+        inspect.unwrap(UserAlertMonitorView.create)(monitor_view, request).status_code
+        == 403
+    )
     assert (
         inspect.unwrap(UserAlertMonitorView.duplicate)(
             monitor_view, request
@@ -48,7 +52,12 @@ def test_monitor_views_ignore_legacy_user_organization():
         == 403
     )
     assert monitor_view.metric_options(request).status_code == 403
-    assert monitor_view.preview(request).status_code == 403
+    assert (
+        inspect.unwrap(UserAlertMonitorView.preview_graph)(
+            monitor_view, request
+        ).status_code
+        == 403
+    )
 
     log_view = UserAlertMonitorLogView()
     log_view.request = request
