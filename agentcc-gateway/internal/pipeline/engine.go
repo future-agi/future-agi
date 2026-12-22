@@ -532,6 +532,15 @@ func (e *Engine) runPostPlugins(ctx context.Context, rc *models.RequestContext, 
 	ctx = models.WithRequestContext(ctx, rc)
 
 	isCacheHit := rc.Flags.CacheHit || (rc.Flags.ShortCircuited && strings.HasPrefix(rc.Metadata["cache_status"], "hit"))
+	if rc.Response != nil || rc.EmbeddingResponse != nil || rc.ImageResponse != nil ||
+		rc.TranscriptionResp != nil || rc.TranslationResp != nil || rc.RerankResponse != nil ||
+		rc.SearchResponse != nil || rc.OCRResponse != nil || rc.DecisionResponse != nil {
+		rc.Flags.ResponsePayloadObserved = true
+	}
+	// Snapshot provider counters before any policy can withdraw a response.
+	if !isCacheHit {
+		rc.CaptureProviderUsage()
+	}
 	var blocked *models.APIError
 
 	// Phase 1: Sequential post-plugins (e.g., cost → credits dependency chain).
@@ -688,6 +697,7 @@ func (e *Engine) publish(ctx context.Context, rc *models.RequestContext, isCache
 	}
 	return blocked
 }
+
 // PluginCount returns the number of registered plugins.
 func (e *Engine) PluginCount() int {
 	return len(e.plugins)
