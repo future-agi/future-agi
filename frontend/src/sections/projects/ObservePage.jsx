@@ -107,6 +107,8 @@ const ObservePage = React.memo(() => {
   useEffect(() => {
     if (unavailable && unavailableId !== linkedViewId) {
       setUnavailableId(linkedViewId);
+      lastHydratedTabRef.current = null;
+      setHydratedTab(null);
       removeSavedViewFromCache(queryClient, linkedViewId);
       setActiveViewConfig(null);
       resetTabStore();
@@ -163,18 +165,22 @@ const ObservePage = React.memo(() => {
   // changes; the value for `tab=view-<id>` is stable across saved-views
   // refetches so we don't churn the apply effect on every mutation invalidate.
   const lastHydratedTabRef = useRef(null);
+  const [hydratedTab, setHydratedTab] = useState(null);
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const tab = params.get("tab");
     if (!tab || !tab.startsWith("view-")) {
       lastHydratedTabRef.current = null;
+      setHydratedTab(null);
       return;
     }
     if (lastHydratedTabRef.current === tab) return;
     const view = viewDetail.data;
     if (viewDetail.isPending || viewDetail.isError) return;
     if (!view?.config) return;
+    if (view.id != null && String(view.id) !== linkedViewId) return;
     lastHydratedTabRef.current = tab;
+    setHydratedTab(tab);
     setActiveViewConfig(view.config);
     const route =
       view.tab_type === "users" || view.tab_type === "user_detail"
@@ -195,6 +201,7 @@ const ObservePage = React.memo(() => {
     }
   }, [
     location.search,
+    linkedViewId,
     viewDetail.data,
     viewDetail.isPending,
     viewDetail.isError,
@@ -484,9 +491,11 @@ const ObservePage = React.memo(() => {
             </Button>
           </Box>
         ) : isNamedLink &&
-          (!viewDetail.data ||
-            lastHydratedTabRef.current !== `view-${linkedViewId}`) ? (
-          <TabContentLoader />
+          (!viewDetail.data || hydratedTab !== `view-${linkedViewId}`) ? (
+          <LoadingScreen
+            variant="orbit"
+            sx={{ minHeight: "60vh", backgroundColor: "background.paper" }}
+          />
         ) : (
           <TabErrorBoundary resetKey={currentRouteSegment}>
             <Outlet />
