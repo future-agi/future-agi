@@ -1540,7 +1540,7 @@ describe("GitHubConnectFlow", () => {
 
   it("renders a widened branch picker with full branch name title in GitHub App mode", () => {
     const longBranch = "feat/connected-agent-branch-picker-full-name";
-    githubState.data = { id: "conn-1", display_name: "acme" };
+    githubState.data = { id: "conn-1", status: "active", display_name: "acme" };
     startAt({
       mode: "app",
       repository: {
