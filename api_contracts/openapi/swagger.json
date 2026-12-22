@@ -21820,7 +21820,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/AgentccProviderCredential"
+                            "$ref": "#/definitions/AgentccProviderCredentialCreate"
                         }
                     }
                 ],
@@ -21828,7 +21828,7 @@
                     "201": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/AgentccProviderCredential"
+                            "$ref": "#/definitions/AgentccProviderCredentialCreate"
                         }
                     },
                     "default": {
@@ -21840,7 +21840,8 @@
                 },
                 "tags": [
                     "agentcc"
-                ]
+                ],
+                "x-runtime-request-validation": true
             },
             "parameters": []
         },
@@ -21911,7 +21912,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/AgentccProviderCredential"
+                            "$ref": "#/definitions/AgentccProviderCredentialUpdate"
                         }
                     }
                 ],
@@ -21919,7 +21920,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/AgentccProviderCredential"
+                            "$ref": "#/definitions/AgentccProviderCredentialUpdate"
                         }
                     },
                     "default": {
@@ -21931,7 +21932,8 @@
                 },
                 "tags": [
                     "agentcc"
-                ]
+                ],
+                "x-runtime-request-validation": true
             },
             "patch": {
                 "operationId": "agentcc_provider-credentials_partial_update",
@@ -21942,7 +21944,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/AgentccProviderCredential"
+                            "$ref": "#/definitions/AgentccProviderCredentialUpdate"
                         }
                     }
                 ],
@@ -21950,7 +21952,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/AgentccProviderCredential"
+                            "$ref": "#/definitions/AgentccProviderCredentialUpdate"
                         }
                     },
                     "default": {
@@ -21962,7 +21964,8 @@
                 },
                 "tags": [
                     "agentcc"
-                ]
+                ],
+                "x-runtime-request-validation": true
             },
             "delete": {
                 "operationId": "agentcc_provider-credentials_delete",
@@ -197233,6 +197236,155 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                }
+            }
+        },
+        "AgentccProviderCredentialCreate": {
+            "required": [
+                "provider_name",
+                "credentials"
+            ],
+            "type": "object",
+            "properties": {
+                "provider_name": {
+                    "title": "Provider name",
+                    "type": "string",
+                    "maxLength": 100,
+                    "minLength": 1
+                },
+                "display_name": {
+                    "title": "Display name",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "credentials": {
+                    "title": "Credentials",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "base_url": {
+                    "title": "Base url",
+                    "type": "string",
+                    "format": "uri",
+                    "default": "",
+                    "maxLength": 500,
+                    "minLength": 1
+                },
+                "api_format": {
+                    "title": "Api format",
+                    "type": "string",
+                    "default": "openai",
+                    "maxLength": 50,
+                    "minLength": 1
+                },
+                "models_list": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "default": []
+                },
+                "default_timeout_seconds": {
+                    "title": "Default timeout seconds",
+                    "type": "integer",
+                    "default": 60,
+                    "maximum": 2147483647,
+                    "minimum": 0
+                },
+                "max_concurrent": {
+                    "title": "Max concurrent",
+                    "type": "integer",
+                    "default": 100,
+                    "maximum": 2147483647,
+                    "minimum": 0
+                },
+                "conn_pool_size": {
+                    "title": "Conn pool size",
+                    "type": "integer",
+                    "default": 100,
+                    "maximum": 2147483647,
+                    "minimum": 0
+                },
+                "extra_config": {
+                    "title": "Extra config",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "default": {}
+                }
+            }
+        },
+        "AgentccProviderCredentialUpdate": {
+            "type": "object",
+            "properties": {
+                "credentials": {
+                    "title": "Credentials",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "display_name": {
+                    "title": "Display name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "base_url": {
+                    "title": "Base url",
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 500
+                },
+                "api_format": {
+                    "title": "Api format",
+                    "type": "string",
+                    "maxLength": 50,
+                    "minLength": 1
+                },
+                "models_list": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "default_timeout_seconds": {
+                    "title": "Default timeout seconds",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 0
+                },
+                "max_concurrent": {
+                    "title": "Max concurrent",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 0
+                },
+                "conn_pool_size": {
+                    "title": "Conn pool size",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 0
+                },
+                "extra_config": {
+                    "title": "Extra config",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "is_active": {
+                    "title": "Is active",
+                    "type": "boolean"
                 }
             }
         },
