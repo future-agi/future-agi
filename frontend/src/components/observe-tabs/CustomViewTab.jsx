@@ -17,6 +17,7 @@ const CustomViewTab = ({
   isActive,
   isDirty,
   isRenaming,
+  canManage = true,
   onClick,
   onClose,
   onContextMenu,
@@ -70,6 +71,7 @@ const CustomViewTab = ({
       <ButtonBase
         onClick={() => onClick(tabKey)}
         onContextMenu={(e) => {
+          if (!canManage) return;
           e.preventDefault();
           onContextMenu(e.clientX, e.clientY, view.id);
         }}
@@ -132,7 +134,7 @@ const CustomViewTab = ({
             {view.name}
           </Typography>
         )}
-        {!isRenaming && (
+        {canManage && !isRenaming && (
           <Iconify
             className="close-btn"
             icon="solar:close-linear"
@@ -195,6 +197,7 @@ CustomViewTab.propTypes = {
   isActive: PropTypes.bool.isRequired,
   isDirty: PropTypes.bool,
   isRenaming: PropTypes.bool,
+  canManage: PropTypes.bool,
   onClick: PropTypes.func.isRequired,
   onClose: PropTypes.func.isRequired,
   onContextMenu: PropTypes.func.isRequired,

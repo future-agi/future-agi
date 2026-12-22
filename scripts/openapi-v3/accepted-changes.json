@@ -1,1 +1,30 @@
-[]
+[
+  {
+    "change": "POST /model-hub/prompt-templates/create-draft/ | new-required-request-property | added the new required request property `prompt_config`",
+    "reason": "PR #14500 (issue #14499): PromptTemplateViewSet.create_draft already rejected missing or empty prompt_config with HTTP 400; documenting prompt_config as required aligns the OpenAPI schema with existing runtime validation."
+  },
+  {
+    "change": "POST /model-hub/prompt-templates/create-draft/ | request-property-removed | removed the request property `placeholders`",
+    "reason": "PR #14500 (issue #14499): create_draft never read placeholders; dev documented it only because the request schema previously reused PromptTemplate."
+  },
+  {
+    "change": "POST /model-hub/prompt-templates/create-draft/ | response-success-status-removed | removed the success response with the status `201`",
+    "reason": "PR #14500 (issue #14499): create_draft has always returned HTTP 200 via success_response; the documented 201 status was inaccurate."
+  },
+  {
+    "change": "GET /model-hub/annotation-queues/{queue_id}/items/{id}/annotations/ | response-property-enum-value-added | added the new `end_user` enum value to the `result/items/score_source` response property for the response status `200`",
+    "reason": "PR #14714 (issue #14713): Omega 1.0 end-user feedback scores add ScoreSource.END_USER ('end_user'), intentionally expanding score_source response enums."
+  },
+  {
+    "change": "GET /model-hub/scores/for-source/ | response-property-enum-value-added | added the new `end_user` enum value to the `result/items/score_source` response property for the response status `200`",
+    "reason": "PR #14714 (issue #14713): Omega 1.0 end-user feedback scores add ScoreSource.END_USER ('end_user'), intentionally expanding score_source response enums."
+  },
+  {
+    "change": "POST /model-hub/scores/ | response-property-enum-value-added | added the new `end_user` enum value to the `result/score_source` response property for the response status `200`",
+    "reason": "PR #14714 (issue #14713): Omega 1.0 end-user feedback scores add ScoreSource.END_USER ('end_user'), intentionally expanding score_source response enums."
+  },
+  {
+    "change": "POST /model-hub/scores/bulk/ | response-property-enum-value-added | added the new `end_user` enum value to the `result/scores/items/score_source` response property for the response status `200`",
+    "reason": "PR #14714 (issue #14713): Omega 1.0 end-user feedback scores add ScoreSource.END_USER ('end_user'), intentionally expanding score_source response enums."
+  }
+]

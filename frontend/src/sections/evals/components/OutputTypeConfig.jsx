@@ -46,6 +46,21 @@ const OutputTypeConfig = ({
   const radioDisabled = disabled || categoryLocked;
   const [duplicateErrors, setDuplicateErrors] = useState({});
 
+  // Direction of the score scale for the Scoring output type. Default: higher
+  // score is better (1 = good/green, 0 = bad/red). For negative-meaning evals
+  // (e.g. toxicity, hallucination) the user flips this so a lower score is the
+  // good outcome and the badge roles invert. Creation-time hint only.
+  const [lowerIsBetter, setLowerIsBetter] = useState(false);
+
+  const scoreBadgeRole = useCallback(
+    (score) => {
+      const isGood = lowerIsBetter ? score <= 0.3 : score >= 0.7;
+      const isMid = lowerIsBetter ? score <= 0.7 : score >= 0.3;
+      return isGood ? "success" : isMid ? "warning" : "danger";
+    },
+    [lowerIsBetter],
+  );
+
   // Add an empty row — user types the label inline
   const handleAddEmptyRow = useCallback(
     (defaultScore = 0.5) => {
@@ -233,8 +248,28 @@ const OutputTypeConfig = ({
                 sx={{ mb: 1, display: "block" }}
               >
                 Create a list of predefined categories. Each choice maps to a
-                score between 0 and 1.
+                score between 0 and 1. All choices and scores must be unique.
               </Typography>
+
+              {/* Score direction — flips the colour scale for negative metrics */}
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    size="small"
+                    checked={lowerIsBetter}
+                    onChange={(e) => setLowerIsBetter(e.target.checked)}
+                    disabled={disabled}
+                    sx={{ mt: -0.25 }}
+                  />
+                }
+                label={
+                  <Typography variant="caption" color="text.secondary">
+                    On for metrics where a low score is good (e.g. toxicity) —
+                    flips the colours so 0 is green and 1 is red.
+                  </Typography>
+                }
+                sx={{ alignItems: "flex-start", mb: 1.5, mx: 0 }}
+              />
 
               {Object.entries(choiceScores || {}).map(([label, score]) => (
                 <Box
@@ -280,13 +315,7 @@ const OutputTypeConfig = ({
                   />
                   {/* Same bands as before the design system: 0.7 and up passes, below 0.3 fails. */}
                   <StatusBadge
-                    role={
-                      score >= 0.7
-                        ? "success"
-                        : score >= 0.3
-                          ? "warning"
-                          : "danger"
-                    }
+                    role={scoreBadgeRole(score)}
                     label={score.toFixed(1)}
                     variant="badge"
                     dot={false}

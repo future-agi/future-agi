@@ -196,7 +196,7 @@ def test_sync_final_fallback_vertex_then_openai_by_modality(
     else:
         messages = _build_sonnet_messages(modality)
 
-    monkeypatch.setattr(LLM, "_update_cost", lambda self, *args, **kwargs: None)
+    monkeypatch.setattr(LLM, "_record_call", lambda self, *args, **kwargs: None)
 
     # The product wraps each attempt in ``except Exception``, which would swallow
     # anything a check raised inside the stand-in below. So the stand-in only
@@ -239,7 +239,7 @@ def test_async_final_fallback_vertex_then_openai_by_modality(
     else:
         messages = _build_sonnet_messages(modality)
 
-    monkeypatch.setattr(LLM, "_update_cost", lambda self, *args, **kwargs: None)
+    monkeypatch.setattr(LLM, "_record_call", lambda self, *args, **kwargs: None)
 
     # See the sync test: the stand-in only records; the checks run after the call.
     recorded_calls: list[dict] = []

@@ -2926,6 +2926,7 @@ class Workflows(unittest.TestCase):
             "test_image_standards.py",
             "test_image_size_budget.py",
             "test_image_scan.py",
+            "test_image_release_backend_gate.py",
         ):
             self.assertIn(f"-p '{module}'", runs)
         self.assertIn("PyYAML", runs)

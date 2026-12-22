@@ -10,6 +10,8 @@ import {
   GRAPH_LOADING_MESSAGE,
   QUERY_FAILED_RETRY_MESSAGE,
 } from "src/utils/queryReadState";
+import { setSkillTracesOverride } from "src/sections/skills/runtime/skillTracesFlag";
+import { OBSERVE_SKILL_COPY } from "../../skillFilters";
 import GraphSection from "../GraphSection";
 
 vi.mock("react-apexcharts", () => ({
@@ -145,29 +147,73 @@ function renderGraph({ selectedTab = "trace", filters = [] } = {}) {
 
 describe("GraphSection exact graph boundary", () => {
   it("toggles the contracted split without reusing an unsplit snapshot", async () => {
-    const version = "00000000-0000-4000-8000-000000000001";
-    axios.post.mockImplementation(async (_url, body) => ({ data: { status: true, result: {
-      metric_name: "Root latency p95", query_complete: true, query_exact: true,
-      query_status: "complete", query_sampled: false,
-      ...(body.split_by ? {
-        split_by: "skill_version", data: [], totals_note: "cohorts overlap; not additive",
-        series: [{ version_id: version, label: "Example v1", data: [{
-          timestamp: "2026-08-02T00:00:00Z", value: 456, traces: 12, incomplete: 0,
-        }] }],
-      } : { data: [{ timestamp: "2026-08-02T00:00:00Z", value: 123, primary_traffic: 12 }] }),
-    } } }));
-    renderGraph({ filters: [{ column_id: "skill.version_id", filter_config: {
-      col_type: "SKILL", filter_type: "text", filter_op: "equals", filter_value: version,
-    } }] });
-    fireEvent.click(screen.getByRole("button", { name: "Select latency" }));
-    await waitFor(() => expect(screen.getByTestId("apex-chart")).toHaveAttribute("data-primary-first-y", "123"));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Split by skill version" }));
-    await waitFor(() => expect(axios.post.mock.calls.some((call) => call[1].split_by === "skill_version")).toBe(true));
-    expect(await screen.findAllByText("Example v1")).toHaveLength(2);
-    expect(screen.getByTestId("apex-chart")).toHaveAttribute("data-primary-first-y", "456");
-    fireEvent.click(screen.getByRole("checkbox", { name: "Split by skill version" }));
-    await waitFor(() => expect(screen.getByTestId("apex-chart")).toHaveAttribute("data-primary-first-y", "123"));
-    expect(screen.queryByText("Example v1")).not.toBeInTheDocument();
+    setSkillTracesOverride(true);
+    try {
+      const version = "00000000-0000-4000-8000-000000000001";
+      axios.post.mockImplementation(async (_url, body) => ({ data: { status: true, result: {
+        metric_name: "Root latency p95", query_complete: true, query_exact: true,
+        query_status: "complete", query_sampled: false,
+        ...(body.split_by ? {
+          split_by: "skill_version", data: [], totals_note: "cohorts overlap; not additive",
+          series: [{ version_id: version, label: "Example v1", data: [{
+            timestamp: "2026-08-02T00:00:00Z", value: 456, traces: 12, incomplete: 0,
+          }] }],
+        } : { data: [{ timestamp: "2026-08-02T00:00:00Z", value: 123, primary_traffic: 12 }] }),
+      } } }));
+      renderGraph({ filters: [{ column_id: "skill.version_id", filter_config: {
+        col_type: "SKILL", filter_type: "text", filter_op: "equals", filter_value: version,
+      } }] });
+      fireEvent.click(screen.getByRole("button", { name: "Select latency" }));
+      await waitFor(() => expect(screen.getByTestId("apex-chart")).toHaveAttribute("data-primary-first-y", "123"));
+      fireEvent.click(screen.getByRole("checkbox", { name: "Split by skill version" }));
+      await waitFor(() => expect(axios.post.mock.calls.some((call) => call[1].split_by === "skill_version")).toBe(true));
+      expect(await screen.findAllByText("Example v1")).toHaveLength(2);
+      expect(screen.getByTestId("apex-chart")).toHaveAttribute("data-primary-first-y", "456");
+      fireEvent.click(screen.getByRole("checkbox", { name: "Split by skill version" }));
+      await waitFor(() => expect(screen.getByTestId("apex-chart")).toHaveAttribute("data-primary-first-y", "123"));
+      expect(screen.queryByText("Example v1")).not.toBeInTheDocument();
+    } finally {
+      setSkillTracesOverride(null);
+    }
+  });
+
+  it("pauses the graph without sending a POST when skill traces are off and a SKILL filter is present", () => {
+    setSkillTracesOverride(false);
+    try {
+      const version = "00000000-0000-4000-8000-000000000001";
+      renderGraph({
+        filters: [
+          {
+            column_id: "skill.version_id",
+            filter_config: {
+              col_type: "SKILL",
+              filter_type: "text",
+              filter_op: "equals",
+              filter_value: version,
+            },
+          },
+          {
+            column_id: "status",
+            filter_config: {
+              col_type: "SYSTEM_METRIC",
+              filter_type: "text",
+              filter_op: "equals",
+              filter_value: "OK",
+            },
+          },
+        ],
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Select latency" }));
+      expect(axios.post).not.toHaveBeenCalled();
+      expect(
+        screen.getByText(OBSERVE_SKILL_COPY.skillsUnavailable),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("checkbox", { name: "Split by skill version" }),
+      ).not.toBeInTheDocument();
+    } finally {
+      setSkillTracesOverride(null);
+    }
   });
   beforeEach(() => {
     vi.clearAllMocks();

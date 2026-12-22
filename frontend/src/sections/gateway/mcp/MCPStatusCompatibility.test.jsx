@@ -118,7 +118,7 @@ describe("Gateway MCP status compatibility", () => {
     };
     render(<GuardrailsTab gatewayId="default" />);
 
-    expect(screen.getByText("Allowed Servers")).toBeInTheDocument();
+    expect(screen.getAllByText("Allowed servers").length).toBeGreaterThan(0);
     expect(screen.getByText("browser_smoke_mcp")).toBeInTheDocument();
   });
 

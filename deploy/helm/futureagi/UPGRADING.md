@@ -59,6 +59,29 @@ missing objects and breaks legacy fallback reads.
 - **Rolling upgrade order.** Every `backend`, worker and `fi-collector` runs this release first; this release authenticates both legacy plaintext rows and `hmac-sha256$` hashes. The chart's `<release>-post-upgrade` Job then seals the keys with `reconcile_oss_upgrade_data --phase post-rollout`. Upgrade with `--wait` (or with Argo CD / Flux health gating) so the Job starts once the updated Deployments are ready; without `--wait` it starts as soon as the manifests are applied, while earlier-release pods may still serve (see [Post-rollout credential backfill](#post-rollout-credential-backfill)). Upgrade any collector the chart does not manage to this release before the upgrade.
 - **Before rolling back to an earlier release.** Earlier releases compare `secret_key = <plaintext>` directly in SQL and cannot authenticate sealed `enc::` rows. Before a Helm or image rollback (and before reversing `accounts` migration `0044_orgapikey_seal_secret_key`), stop this release's writers (`backend`, workers, `fi-collector`), run `seal_org_api_keys --reverse` while `INTEGRATION_ENCRYPTION_KEY` is still configured, then roll back, as [Restoring API key secrets before a rollback](#restoring-api-key-secrets-before-a-rollback) shows. For Compose installs, see [update/README.md](../../update/README.md#roll-back).
 
+### Code executor confinement (`codeExecutor.enabled=true`)
+
+`<release>-code-executor` no longer runs with `privileged: true`. With the
+default `codeExecutor.confinement: profiles`, its pod requests the seccomp
+profile `localhostProfile: futureagi/fa-code-executor.json` and the AppArmor
+profile `localhost/fa-code-executor`. A node without those files cannot start
+the new pod (`CreateContainerError`, or blocked by AppArmor). The rolling
+update then stalls with the previous pods still serving code evals, and `helm
+upgrade --wait` (or Argo CD / Flux health) does not finish. Before upgrading
+an install that sets `codeExecutor.enabled=true`, do one of these:
+
+1. Install `files/seccomp/fa-code-executor.json` as
+   `/var/lib/kubelet/seccomp/futureagi/fa-code-executor.json` on every node
+   that can schedule the code executor. Load `deploy/apparmor/fa-code-executor`
+   (`-abi3` on AppArmor 3.x) into AppArmor on the same nodes.
+2. Or, on managed node pools where you cannot place node files (stock
+   GKE/EKS/AKS), set `codeExecutor.confinement=relaxed`. The pod stays
+   non-privileged, with `Unconfined` seccomp and `unconfined` AppArmor.
+
+Nodes must also allow unprivileged user namespaces. See the
+[chart README](README.md#upgrading). Installs with `codeExecutor.enabled=false`,
+the default, are unaffected.
+
 ### Check network defaults
 
 `networkPolicy.enabled` now defaults to `true`, and `ALLOWED_HOSTS` and
@@ -77,12 +100,14 @@ Review four release changes before upgrading an existing release:
    (32 random bytes, URL-safe base64). Chart-generated Secrets add and preserve this
    key automatically on upgrade. If you manage your own Secret via
    `secrets.existingSecret` (including Argo CD / Flux installs created with the
-   earlier seven-key template), the chart always mounts `GATEWAY_POOL_MASTER_KEY`
-   as a required `secretKeyRef` (never `optional: true`) for both cloud and
-   self-hosted installs so the gateway pod fails fast instead of starting with a
-   per-pod ephemeral key and losing encrypted Connected Accounts on restart. Before
-   upgrading, add `GATEWAY_POOL_MASTER_KEY` to your `secrets.existingSecret` or pass
-   `secrets.gatewayPoolMasterKey`.
+   earlier seven-key template), the chart marks `GATEWAY_POOL_MASTER_KEY` as
+   `optional: true` for self-hosted installs so the gateway pod upgrades cleanly
+   with a per-pod ephemeral key instead of stalling in `CreateContainerConfigError`.
+   With that ephemeral key, Connected Accounts are lost on every gateway restart,
+   and `helm install`/`helm upgrade` print a NOTE about it. Hosted/cloud mode
+   (`CLOUD_DEPLOYMENT`) always requires the key. A later release will require it
+   for self-hosted installs too, so add `GATEWAY_POOL_MASTER_KEY` to your
+   `secrets.existingSecret` (or pass `secrets.gatewayPoolMasterKey`) now.
 2. **Stricter `ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS` rules.** The chart now
    refuses wildcard `config.allowedHosts: "*"` or `config.corsAllowedOrigins: "*"`
    whenever a public URL, Ingress, or Gateway API route is configured, and requires
@@ -123,6 +148,16 @@ Review four release changes before upgrading an existing release:
      pods. If an old writer accidentally salt-wrapped an `enc::` row, new pods
      unwrap it transparently on read and `encrypt_provider_credentials --repair`
      (or normal backfill) normalizes it to a single `enc::` ciphertext.
+5. **Gateway webhook headers and signing secrets are stored encrypted.** New and
+   edited webhooks keep them only in the encrypted columns. The post-rollout step
+   encrypts webhooks saved earlier and reports counts under
+   `webhook_credentials`; it needs a persistent `INTEGRATION_ENCRYPTION_KEY` and
+   can be run again. v1.68.0 and earlier read and write only the plaintext
+   columns. During the rollout, a pod of such a release sends a webhook that a new
+   pod created or edited without its headers and signature, and a header or secret
+   change saved by an old pod on that webhook is not used. Avoid editing webhooks
+   until every old pod has exited. After a rollback to such a release, enter the
+   headers and secret of webhooks changed since the upgrade again.
 
 ### Django admin defaults (`config.adminEnabled` and `config.adminRequire2fa`)
 

@@ -132,6 +132,12 @@ class GatewayHealthErrorResponseSerializer(AgentccErrorResponseSerializer):
         }
 
 
+class GatewayConfigProviderKeyHintSerializer(serializers.Serializer):
+    fragment = serializers.CharField(allow_null=True)
+    added_by_role = serializers.CharField(allow_null=True, required=False)
+    added_at = serializers.DateTimeField(allow_null=True, required=False)
+
+
 class GatewayConfigProviderSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     name = serializers.CharField()
@@ -150,6 +156,8 @@ class GatewayConfigProviderSerializer(serializers.Serializer):
     default_timeout = serializers.IntegerField(allow_null=True)
     max_concurrent = serializers.IntegerField(allow_null=True)
     conn_pool_size = serializers.IntegerField(allow_null=True)
+    has_api_key = serializers.BooleanField(required=False)
+    key_hint = GatewayConfigProviderKeyHintSerializer(required=False, allow_null=True)
 
 
 class GatewayStatusSerializer(serializers.Serializer):

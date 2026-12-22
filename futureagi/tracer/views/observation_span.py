@@ -1646,6 +1646,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             logger.exception(
                 "span_detail_request_failed",
                 span_id=str(kwargs.get("pk") or ""),
+                outcome="server_error",
                 error_type=type(exc).__name__,
             )
             if physical_reference:
@@ -1654,7 +1655,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     "The selected span could not be verified. Please retry.",
                     code="span_reference_unavailable",
                 )
-            return self._gm.bad_request("Span details could not be loaded")
+            return self._gm.internal_server_error_response(
+                "Span details could not be loaded"
+            )
 
     def _retrieve_clickhouse(
         self,

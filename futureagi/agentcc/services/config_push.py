@@ -75,6 +75,7 @@ from agentcc.services.credential_manager import (
     secret_keys_in,
 )
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
+from agentcc.services.provider_key_hint import KEY_HINT_FIELD
 from agentcc.services.routing_policy_merge import apply_routing_policies
 from tfc.temporal.drop_in import temporal_activity
 from tfc.utils.general_methods import GeneralMethods
@@ -975,8 +976,8 @@ def _normalize_provider_extra_config(provider_name, extra_config):
             # Only ever a fallback for the encrypted credentials; see
             # _extra_config_secret_fallback.
             continue
-        if key in _MODEL_DISCOVERY_EXTRA_CONFIG_KEYS:
-            # Model Hub's stored model listing, never a gateway setting.
+        if key in _MODEL_DISCOVERY_EXTRA_CONFIG_KEYS or key == KEY_HINT_FIELD:
+            # Model Hub's stored model listing or server key hint, never a gateway setting.
             continue
         if key in _PROVIDER_INPUT_FIELDS:
             normalized[key] = value
