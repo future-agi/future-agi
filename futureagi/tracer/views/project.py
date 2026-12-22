@@ -22,7 +22,7 @@ from rest_framework.viewsets import ModelViewSet
 
 from accounts.models.user import User
 from accounts.services.organization_access import is_organization_admin
-from accounts.utils import get_request_organization
+from model_hub.utils.workspace_scope import request_organization
 from tfc.middleware.db_health_check import db_connection_required
 from tfc.middleware.query_timeout import monitor_query_performance
 from tfc.permissions.utils import is_workspace_admin
@@ -385,7 +385,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     serializer_class = ProjectSerializer
 
     def _request_organization(self):
-        return get_request_organization(self.request) or self.request.user.organization
+        return request_organization(self.request)
 
     def _workspace_scope_q(self):
         workspace = getattr(self.request, "workspace", None)
@@ -409,9 +409,12 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         return models.Q(workspace=workspace)
 
     def _project_scope_queryset(self):
+        organization = self._request_organization()
+        if organization is None:
+            return Project.no_workspace_objects.none()
         return Project.no_workspace_objects.filter(
             self._workspace_scope_q(),
-            organization=self._request_organization(),
+            organization=organization,
         )
 
     def _get_project_in_scope(self, project_id):
@@ -628,9 +631,13 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     is not None
                 ):
                     return self._gm.bad_request(RESERVED_PROJECT_NAME_MESSAGE)
+                organization = request_organization(self.request)
+                if organization is None:
+                    return self._gm.forbidden_response(
+                        "Organization context is required."
+                    )
                 project = serializer.save(
-                    organization=getattr(self.request, "organization", None)
-                    or self.request.user.organization,
+                    organization=organization,
                     workspace=getattr(self.request, "workspace", None),
                     config=get_default_project_version_config(),
                 )
@@ -1483,7 +1490,11 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             if not project:
                 return finish(self._gm.bad_request("Project not found."))
 
-            _org = get_request_organization(request) or request.user.organization
+            _org = request_organization(request)
+            if _org is None:
+                return finish(
+                    self._gm.forbidden_response("Organization context is required.")
+                )
             _org_id = str(_org.id)
             analytics = V2AnalyticsQueryService()
             if not analytics.supports_per_query_read_settings:
@@ -1829,7 +1840,11 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                             code="service_unavailable",
                         )
                     )
-                _org = get_request_organization(request) or request.user.organization
+                _org = request_organization(request)
+                if _org is None:
+                    return finish(
+                        self._gm.forbidden_response("Organization context is required.")
+                    )
                 builder = UserDetailTimeSeriesQueryBuilderV2(
                     project_id=project_id,
                     organization_id=str(_org.id),
