@@ -52,8 +52,9 @@ class TestTraceListBuildAggregateQuery:
                 {
                     "column_id": "trace_name",
                     "filter_config": {
-                        "filter_type": "string",
-                        "filter_op": "eq",
+                        "col_type": "SYSTEM_METRIC",
+                        "filter_type": "text",
+                        "filter_op": "equals",
                         "filter_value": "checkout",
                     },
                 }
