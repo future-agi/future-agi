@@ -184,7 +184,9 @@ def deterministic_sum_sql(expr: str) -> str:
 
     Zero non-NULL inputs return sum() itself (NULL for Nullable with no
     GROUP BY, 0 for Float64), so the empty and all-NULL results and the type
-    are unchanged. groupArray skips NULL exactly as sum() does.
+    are unchanged. groupArray skips NULL exactly as sum() does. Intended for
+    per-session and per-trace cost groups (typically tens to low hundreds of
+    rows per group).
     """
     return (
         f"if(count({expr}) = 0, sum({expr}), "
@@ -199,6 +201,7 @@ def usage_aggregate_sql(
     source_summary: str | None = None,
     known_cost_fact: str | None = None,
     materialized: bool = False,
+    deterministic_cost: bool = True,
 ) -> str:
     """Aggregate light, latest-live span rows of ONE (project, trace) group.
 
@@ -252,6 +255,11 @@ def usage_aggregate_sql(
                 [groupArray(tuple({values}))]
             ) AS trace_usage_metrics
         """
+    cost_sum_expr = (
+        ordered_float_sum_sql("arrayMap(s -> s.5, billable_usage_spans)")
+        if deterministic_cost
+        else "arraySum(s -> s.5, billable_usage_spans)"
+    )
     if materialized:
         capture = (
             ", arrayExists(s -> s.10, usage_spans), "
@@ -265,7 +273,7 @@ def usage_aggregate_sql(
                     arrayMap(billable_usage_spans ->
                         arrayMap(cost_unknown -> tuple(cost_unknown,
                             if(cost_unknown, CAST(NULL, 'Nullable(Float64)'),
-                                {ordered_float_sum_sql("arrayMap(s -> s.5, billable_usage_spans)")}),
+                                {cost_sum_expr}),
                             arraySum(s -> s.6, billable_usage_spans),
                             arraySum(s -> s.7, billable_usage_spans),
                             arraySum(s -> s.8, billable_usage_spans) {capture}),

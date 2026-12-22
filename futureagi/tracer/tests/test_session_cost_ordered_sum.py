@@ -71,6 +71,14 @@ V2_COST_AGGREGATE: Final[str] = (
 AGGREGATE_SELECT: Final[str] = (
     "min(start_time) AS session_start, "
     "max(end_time) AS session_end, "
+    "dateDiff('millisecond', min(start_time), max(end_time)) / 1000.0 AS duration, "
+    "max(session_usage_cost) AS total_cost, "
+    "max(session_usage_tokens) AS total_tokens, "
+    "uniqExact(trace_id) AS traces_count"
+)
+SAMPLING_AGGREGATE_SELECT: Final[str] = (
+    "min(start_time) AS session_start, "
+    "max(end_time) AS session_end, "
     "dateDiff('second', min(start_time), max(end_time)) AS duration, "
     "max(session_usage_cost) AS total_cost, "
     "max(session_usage_tokens) AS total_tokens, "
@@ -265,7 +273,7 @@ def test_simple_count_without_an_aggregate_filter_has_no_cost_sum() -> None:
 
 
 @pytest.mark.parametrize("column", ["total_cost", "total_tokens"])
-def test_sampling_snapshot_rollup_uses_the_helper(column: str) -> None:
+def test_sampling_snapshot_rollup_keeps_legacy_plain_sum(column: str) -> None:
     clean = validate_policy(
         {
             "version": 1,
@@ -297,9 +305,10 @@ def test_sampling_snapshot_rollup_uses_the_helper(column: str) -> None:
         },
     )
     sql, _ = SamplingQuery(task, clean, "v", NOW).members()
-    _assert_every_cost_sum_is_ordered(sql, columns=("usage_cost",))
     flat = " ".join(sql.split())
-    assert f"{DETERMINISTIC_SUM_OF_USAGE_COST}) AS session_usage_cost" in flat
+    assert "sumKahan" not in flat
+    assert "sum(usage_cost)) AS session_usage_cost" in flat
+    assert PLAIN_PER_TRACE_COST in flat
 
 
 @pytest.mark.parametrize(
@@ -324,6 +333,13 @@ def test_root_fallback_and_aggregate_select_text() -> None:
     )
     assert SessionListQueryBuilder._AGGREGATE_SELECT == AGGREGATE_SELECT
     assert SessionListQueryBuilderV2._AGGREGATE_SELECT == AGGREGATE_SELECT
+    assert (
+        SessionListQueryBuilder._SAMPLING_AGGREGATE_SELECT == SAMPLING_AGGREGATE_SELECT
+    )
+    assert (
+        SessionListQueryBuilderV2._SAMPLING_AGGREGATE_SELECT
+        == SAMPLING_AGGREGATE_SELECT
+    )
 
 
 def test_user_list_known_cost_reducer_is_unchanged() -> None:
