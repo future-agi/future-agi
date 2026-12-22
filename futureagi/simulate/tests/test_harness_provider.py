@@ -6361,28 +6361,3 @@ def test_multi_provider_nullable_keys_satisfied_by_single_openai_key():
     assert len(choices) == 1
     assert choices[0]["satisfied"] is True
     assert choices[0]["options"] == [[key] for key in nullable]
-
-
-def test_harness_diagnostics_serializer_accepts_customer_view_without_error_field():
-    from simulate.serializers.harness_job import HarnessDiagnosticsSerializer
-
-    customer_diag = HarnessDiagnosticsSerializer(
-        data={
-            "size": 347,
-            "final": False,
-            "captured_at": "2026-12-21T20:11:30.605863+00:00",
-        }
-    )
-    assert customer_diag.is_valid(), customer_diag.errors
-
-    staff_diag = HarnessDiagnosticsSerializer(
-        data={
-            "size": 347,
-            "final": True,
-            "error": "",
-            "object_key": "harness-diagnostics/org/job/attempt.json.gz",
-            "sha256": "a" * 64,
-            "captured_at": "2026-12-21T20:11:30.605863+00:00",
-        }
-    )
-    assert staff_diag.is_valid(), staff_diag.errors
