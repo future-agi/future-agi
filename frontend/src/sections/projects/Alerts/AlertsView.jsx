@@ -1,4 +1,5 @@
 import React, { lazy, Suspense, useEffect, useRef } from "react";
+import PropTypes from "prop-types";
 import { Box } from "@mui/material";
 import { useAlertStore } from "./store/useAlertStore";
 import { useParams } from "react-router";
@@ -22,7 +23,7 @@ const CreateAlertsDrawer = lazy(
   () => import("./components/CreateAlertsDrawer"),
 );
 
-export default function AlertsView() {
+export default function AlertsView({ isMainPage = false }) {
   const {
     openCreateAlerts,
     handleCloseCreateAlert,
@@ -54,6 +55,8 @@ export default function AlertsView() {
     };
   }, [initializeWithObserveId, observeId, selectedProject, setHasData]);
 
+  const effectiveMainPage = isMainPage || mainPage;
+
   useEffect(() => {
     if (searchParams.get("create") !== "1") return;
     const metricTypeParam = searchParams.get("metric_type") || "";
@@ -69,7 +72,7 @@ export default function AlertsView() {
       setPrefillMetric(metricParam);
     }
     setCurrentTab(metricTypeParam ? 1 : 0);
-    if (mainPage && !selectedProject && !observeId) {
+    if ((effectiveMainPage || !observeId) && !selectedProject) {
       handleOpenProjectModal();
     } else {
       handleStartCreatingAlerts();
@@ -86,7 +89,7 @@ export default function AlertsView() {
     handleChangeAlertType,
     setPrefillMetric,
     setCurrentTab,
-    mainPage,
+    effectiveMainPage,
     selectedProject,
     observeId,
     handleOpenProjectModal,
@@ -162,3 +165,7 @@ export default function AlertsView() {
     </Box>
   );
 }
+
+AlertsView.propTypes = {
+  isMainPage: PropTypes.bool,
+};

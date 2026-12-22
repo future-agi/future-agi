@@ -134,7 +134,7 @@ const EvalAlertsTab = ({ evalName = "" }) => {
           <Button
             variant="contained"
             size="small"
-            startIcon={<Iconify icon="solar:bell-bing-bold" width={16} />}
+            startIcon={<Iconify icon="solar:bell-bing-linear" width={16} />}
             onClick={handleCreateAlert}
           >
             Create alert
@@ -164,7 +164,7 @@ const EvalAlertsTab = ({ evalName = "" }) => {
               <Button
                 variant="contained"
                 size="small"
-                startIcon={<Iconify icon="solar:bell-bing-bold" width={16} />}
+                startIcon={<Iconify icon="solar:bell-bing-linear" width={16} />}
                 onClick={handleCreateAlert}
               >
                 Create alert

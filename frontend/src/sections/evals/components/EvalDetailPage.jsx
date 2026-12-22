@@ -1499,7 +1499,7 @@ const EvalDetailPage = () => {
               variant="outlined"
               color="inherit"
               size="small"
-              startIcon={<Iconify icon="solar:bell-bing-bold" width={16} />}
+              startIcon={<Iconify icon="solar:bell-bing-linear" width={16} />}
               onClick={() => navigate(buildEvalAlertCreateUrl(evalData.name))}
             >
               Create alert

@@ -1,9 +1,66 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import React from "react";
+import PropTypes from "prop-types";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchPrefillEvaluation } from "../components/AlertSettingsForm";
 import {
   resetAlertStoreState,
   useAlertStore,
 } from "../store/useAlertStore";
+import Alerts from "src/sections/alerts/Alerts";
+
+vi.mock("react-helmet-async", () => ({
+  Helmet: ({ children }) => <>{children}</>,
+}));
+
+vi.mock("../components/AlertsListView/AlertsListView", () => ({
+  default: () => <div data-testid="alerts-list-stub" />,
+}));
+
+vi.mock("../components/EmptyAlerts", () => ({
+  default: () => <div data-testid="empty-alerts-stub" />,
+}));
+
+vi.mock("../components/CreateAlertsDrawer", () => ({
+  default: ({ open }) =>
+    open ? <div data-testid="create-alerts-drawer-stub" /> : null,
+}));
+
+vi.mock("../components/ConfirmAlertsDialog", () => ({
+  default: () => null,
+}));
+
+vi.mock("src/components/page-header", () => ({
+  default: ({ title }) => <h1>{title}</h1>,
+}));
+
+vi.mock("src/sections/alerts/component/SelectProject", () => {
+  const SelectProjectStub = ({ open, onChange, onAction, onClose }) =>
+    open ? (
+      <div data-testid="select-project-modal-stub">
+        <button
+          type="button"
+          onClick={() => {
+            onChange("proj-1");
+            onAction();
+          }}
+        >
+          Confirm project
+        </button>
+        <button type="button" onClick={onClose}>
+          Cancel project
+        </button>
+      </div>
+    ) : null;
+  SelectProjectStub.propTypes = {
+    open: PropTypes.bool,
+    onChange: PropTypes.func,
+    onAction: PropTypes.func,
+    onClose: PropTypes.func,
+  };
+  return { default: SelectProjectStub };
+});
 
 describe("matchPrefillEvaluation", () => {
   const evaluations = [
@@ -76,5 +133,75 @@ describe("useAlertStore prefillMetric lifecycle", () => {
     useAlertStore.getState().setPrefillMetric("Groundedness");
     resetAlertStoreState();
     expect(useAlertStore.getState().prefillMetric).toBe("");
+  });
+});
+
+describe("Alerts main page URL prefill ordering", () => {
+  beforeEach(() => {
+    resetAlertStoreState();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.runOnlyPendingTimers();
+    vi.useRealTimers();
+    resetAlertStoreState();
+  });
+
+  it("opens SelectProject first on /dashboard/alerts?create=1 and opens step 2 with prefillMetric after confirming", () => {
+    render(
+      <MemoryRouter
+        initialEntries={[
+          "/dashboard/alerts?create=1&metric_type=evaluation_metrics&metric=Tone+Check",
+        ]}
+      >
+        <Routes>
+          <Route path="/dashboard/alerts" element={<Alerts />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(useAlertStore.getState()).toMatchObject({
+      openSelectProjectModal: true,
+      openCreateAlerts: false,
+      alertType: "evaluation_metrics",
+      prefillMetric: "Tone Check",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirm project" }));
+    act(() => {
+      vi.advanceTimersByTime(150);
+    });
+
+    expect(useAlertStore.getState()).toMatchObject({
+      openSelectProjectModal: false,
+      openCreateAlerts: true,
+      selectedProject: "proj-1",
+      currentTab: 1,
+      alertType: "evaluation_metrics",
+      prefillMetric: "Tone Check",
+    });
+  });
+
+  it("clears prefillMetric when cancelling SelectProject", () => {
+    render(
+      <MemoryRouter
+        initialEntries={[
+          "/dashboard/alerts?create=1&metric_type=evaluation_metrics&metric=Tone+Check",
+        ]}
+      >
+        <Routes>
+          <Route path="/dashboard/alerts" element={<Alerts />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(useAlertStore.getState().prefillMetric).toBe("Tone Check");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel project" }));
+    expect(useAlertStore.getState()).toMatchObject({
+      openSelectProjectModal: false,
+      openCreateAlerts: false,
+      prefillMetric: "",
+    });
   });
 });
