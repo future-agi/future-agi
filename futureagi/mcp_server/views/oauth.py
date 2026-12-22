@@ -983,20 +983,23 @@ class MCPOAuthTokenView(APIView):
                 error_description="Authorize again to renew this grant",
             )
 
-        token_expires_at = None
+        token_expires_at: datetime | None = None
         raw_expires_at = payload.get("expires_at")
         if raw_expires_at is not None:
-            if not isinstance(raw_expires_at, str):
-                return self._invalid_token_response(
-                    request,
-                    error="invalid_grant",
-                    status=400,
-                    reason="invalid_refresh_token",
-                    error_description="Authorize again to renew this grant",
-                )
-            try:
-                token_expires_at = datetime.fromisoformat(raw_expires_at)
-            except ValueError:
+            if isinstance(raw_expires_at, datetime):
+                token_expires_at = raw_expires_at
+            elif isinstance(raw_expires_at, str):
+                try:
+                    token_expires_at = datetime.fromisoformat(raw_expires_at)
+                except ValueError:
+                    return self._invalid_token_response(
+                        request,
+                        error="invalid_grant",
+                        status=400,
+                        reason="invalid_refresh_token",
+                        error_description="Authorize again to renew this grant",
+                    )
+            else:
                 return self._invalid_token_response(
                     request,
                     error="invalid_grant",

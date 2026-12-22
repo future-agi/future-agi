@@ -22,6 +22,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
+from uuid import UUID
 
 import structlog
 from django.core.exceptions import ValidationError
@@ -158,11 +159,13 @@ def _mint(
 
 
 def revoke_family(
-    family: MCPOAuthRefreshFamily | Any,
+    family: MCPOAuthRefreshFamily | UUID | str,
     reason: str,
     now: datetime | None = None,
 ) -> None:
-    family_id = family.pk if hasattr(family, "pk") else family
+    family_id: UUID | str = (
+        family.pk if isinstance(family, MCPOAuthRefreshFamily) else family
+    )
     MCPOAuthRefreshFamily.objects.using(DEFAULT_DB_ALIAS).filter(
         pk=family_id, revoked_at__isnull=True
     ).update(revoked_at=now or timezone.now(), revoked_reason=reason)
@@ -326,6 +329,96 @@ def rotate_refresh_token(
     normalized_token_expiry = _normalize_utc(token_expires_at)
     access_minter = mint_access_token or generate_oauth_token
 
+    # Mint the successor access token outside the MCPConnection row lock so a
+    # concurrent connection revocation can commit while minting is in flight,
+    # and the locked re-check below aborts cleanly instead of deadlocking.
+    pre_access_token: str | None = None
+    pre_access_expires_at: datetime | None = None
+    preflight_family = record.family
+    if (
+        preflight_family.client_id == client_id
+        and preflight_family.revoked_at is None
+        and record.used_at is None
+        and record.expires_at > now
+        and (normalized_token_expiry is None or normalized_token_expiry > now)
+    ):
+        preflight_conn = (
+            MCPConnection.no_workspace_objects.using(DEFAULT_DB_ALIAS)
+            .select_related("user", "organization")
+            .filter(
+                pk=preflight_family.connection_id,
+                user_id=user_id,
+                organization_id=org_id,
+                is_active=True,
+                deleted=False,
+            )
+            .first()
+        )
+        if (
+            preflight_conn is not None
+            and preflight_conn.workspace_id is not None
+            and preflight_conn.user.is_active
+            and session_hash_matches(preflight_conn.user, session_hash)
+        ):
+            pre_ws, pre_ws_ok = resolve_accessible_workspace(
+                preflight_conn.user,
+                preflight_conn.organization,
+                preflight_conn.workspace_id,
+            )
+            if (
+                preflight_conn.user.get_membership_level(preflight_conn.organization)
+                is not None
+                and pre_ws_ok
+                and pre_ws is not None
+                and (
+                    expected_connection_id is None
+                    or str(preflight_conn.pk) == str(expected_connection_id)
+                )
+                and (
+                    expected_generation is None
+                    or connection_generation_matches(
+                        preflight_conn.pk,
+                        expected_generation,
+                        connection=preflight_conn,
+                    )
+                )
+                and connection_api_key_is_usable(
+                    preflight_conn, expected_api_key_id=expected_api_key_id
+                )
+            ):
+                pre_scope = (
+                    list(preflight_family.scope)
+                    if preflight_family.scope is not None
+                    else list(scope)
+                )
+                pre_gen = (
+                    str(expected_generation)
+                    if expected_generation is not None
+                    else ensure_connection_generation(
+                        preflight_conn.pk, connection=preflight_conn
+                    )
+                )
+                if expected_api_key_id is not None:
+                    pre_api_key_id: str | None = str(expected_api_key_id)
+                elif preflight_conn.api_key_id is not None:
+                    pre_api_key_id = str(preflight_conn.api_key_id)
+                else:
+                    pre_api_key_id = None
+                pre_access_token, pre_access_expires_at = access_minter(
+                    user_id=user_id,
+                    org_id=org_id,
+                    workspace_id=str(pre_ws.id),
+                    client_id=client_id,
+                    scope=pre_scope,
+                    session_hash=preflight_conn.user.get_session_auth_hash(),
+                    connection_id=preflight_conn.pk,
+                    connection_generation=pre_gen,
+                    api_key_id=pre_api_key_id,
+                    db_backed=True,
+                    refresh_family_id=str(preflight_family.pk),
+                )
+
+    now = timezone.now()
     with transaction.atomic():
         # Always lock MCPConnection before MCPOAuthRefreshFamily (matching
         # authorization-code exchange) to prevent AB/BA deadlocks.
@@ -365,7 +458,11 @@ def rotate_refresh_token(
                     user_id=str(user_id),
                     family_id=str(family.pk),
                 )
-            return RefreshRotation(error_reason="refresh_token_revoked")
+            return RefreshRotation(
+                error_reason="refresh_token_revoked",
+                count_invalid_attempt=family.revoked_reason
+                not in (CONNECTION_REVOKED, "api_key_revoked", "principal_revoked"),
+            )
 
         if record.used_at is not None:
             revoke_family(family, REUSE, now)
@@ -471,19 +568,23 @@ def rotate_refresh_token(
             now=now,
             mint_token=mint_refresh_token,
         )
-        access_token, access_expires_at = access_minter(
-            user_id=user_id,
-            org_id=org_id,
-            workspace_id=str(workspace.id),
-            client_id=client_id,
-            scope=consented_scope,
-            session_hash=user_session_hash,
-            connection_id=locked.pk,
-            connection_generation=active_generation,
-            api_key_id=active_api_key_id,
-            db_backed=True,
-            refresh_family_id=str(family.pk),
-        )
+        if pre_access_token is not None and pre_access_expires_at is not None:
+            access_token = pre_access_token
+            access_expires_at = pre_access_expires_at
+        else:
+            access_token, access_expires_at = access_minter(
+                user_id=user_id,
+                org_id=org_id,
+                workspace_id=str(workspace.id),
+                client_id=client_id,
+                scope=consented_scope,
+                session_hash=user_session_hash,
+                connection_id=locked.pk,
+                connection_generation=active_generation,
+                api_key_id=active_api_key_id,
+                db_backed=True,
+                refresh_family_id=str(family.pk),
+            )
 
         updated = (
             MCPConnection.no_workspace_objects.using(DEFAULT_DB_ALIAS)
