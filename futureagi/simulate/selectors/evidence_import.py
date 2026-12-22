@@ -349,18 +349,24 @@ def simulated_source_ids(
     """Return ``source_id`` values whose calls originated from our simulator.
 
     A voice provider's Observe project can hold both real production calls and
-    simulated calls placed against the same assistant.  Match each call's
-    provider call IDs (for example ``vapi.call_id`` / ``retell.call_id``)
-    against ``CallExecution`` records in the same organization.
+    simulated calls placed against the same assistant.  Sources whose root span
+    carries a canonical simulation mark (``fi.simulation.origin`` /
+    ``fi.simulator.call_execution_id``) are classified as simulated directly;
+    remaining sources fall back to matching provider call IDs against
+    ``CallExecution`` records in the same organization.
     """
     if is_simulated(evidence_import):
         return frozenset(evidence.keys())
     if is_declared(evidence_import) or evidence_import.project is None:
         return frozenset()
+    marked_ids: set[str] = set()
     ids_by_source: dict[str, set[str]] = {}
     all_candidate_ids: set[str] = set()
     for source_id, source in evidence.items():
         if source is None:
+            continue
+        if getattr(source, "marked_simulated", False):
+            marked_ids.add(source_id)
             continue
         candidates = set(getattr(source, "provider_call_ids", ()))
         if evidence_import.source_kind == EvidenceImport.SourceKind.CALL:
@@ -369,7 +375,7 @@ def simulated_source_ids(
             ids_by_source[source_id] = candidates
             all_candidate_ids.update(candidates)
     if not all_candidate_ids:
-        return frozenset()
+        return frozenset(marked_ids)
     from simulate.models import CallExecution
 
     org_id = evidence_import.project.organization_id
@@ -391,11 +397,14 @@ def simulated_source_ids(
         if cust_id:
             matched_ids.add(cust_id)
     if not matched_ids:
-        return frozenset()
+        return frozenset(marked_ids)
     return frozenset(
-        source_id
-        for source_id, candidates in ids_by_source.items()
-        if candidates & matched_ids
+        marked_ids
+        | {
+            source_id
+            for source_id, candidates in ids_by_source.items()
+            if candidates & matched_ids
+        }
     )
 
 
@@ -1057,9 +1066,10 @@ def evidence_digest(evidence: SourceEvidence) -> str:
     # it was before dataset rows brought one, so its stored fingerprint still holds.
     if held["expected"] is None and not held["expected_truncated"]:
         del held["expected"], held["expected_truncated"]
-    # Provider call ids are routing metadata, not case content; omit them
-    # so existing stored fingerprints keep matching after upgrade.
+    # Provider call ids and simulation marks are provenance metadata, not case
+    # content; omit them so existing stored fingerprints keep matching after upgrade.
     held.pop("provider_call_ids", None)
+    held.pop("marked_simulated", None)
     body = json.dumps(held, sort_keys=True, default=str)
     return hashlib.sha256(body.encode()).hexdigest()
 

@@ -573,7 +573,13 @@ def test_an_observe_sources_fingerprint_is_the_one_it_was_imported_with():
     before = {
         field: value
         for field, value in asdict(evidence).items()
-        if field not in ("expected", "expected_truncated")
+        if field
+        not in (
+            "expected",
+            "expected_truncated",
+            "provider_call_ids",
+            "marked_simulated",
+        )
     }
     stored = hashlib.sha256(
         json.dumps(before, sort_keys=True, default=str).encode()

@@ -30,6 +30,7 @@ from tracer.services.clickhouse.v2.span_reader import (
     merge_span_attributes,
 )
 from tracer.services.instant_eval_rows import agent_text, message_text
+from tracer.services.simulation_visibility import is_marked_span_attributes
 from tracer.utils.pii_scrubber import (
     BINARY_MARKER,
     MEDIA_MARKER,
@@ -127,6 +128,7 @@ class SourceEvidence:
     expected: str | None = None
     expected_truncated: bool = False
     provider_call_ids: tuple[str, ...] = ()
+    marked_simulated: bool = False
 
 
 def observe_evidence(
@@ -318,7 +320,22 @@ def _evidence(
         tool_calls_truncated=calls_truncated,
         labels=labels,
         provider_call_ids=_extract_provider_call_ids(roots),
+        marked_simulated=_has_simulation_mark(roots),
     )
+
+
+def _has_simulation_mark(roots: list[CHSpan]) -> bool:
+    """Return True when any root span carries a canonical simulation mark."""
+    for root in roots:
+        attrs = merge_span_attributes(
+            getattr(root, "attrs_string", None),
+            getattr(root, "attrs_number", None),
+            getattr(root, "attrs_bool", None),
+            getattr(root, "attributes_extra", None),
+        )
+        if is_marked_span_attributes(attrs):
+            return True
+    return False
 
 
 _PROVIDER_CALL_ID_KEYS = (
