@@ -136,7 +136,7 @@ class TestAgentccAPIKeyAtomicRotate:
             gateway_key_id="gw-warn-new-1",
         )
         mock_bridge.provision_key.return_value = (replacement, "sk-agentcc-new-2")
-        mock_bridge.revoke_key.return_value = (source, True)
+        mock_bridge.revoke_key.side_effect = lambda key: (key, True)
 
         response = auth_client.post(
             "/agentcc/api-keys/",
@@ -153,6 +153,8 @@ class TestAgentccAPIKeyAtomicRotate:
         assert rotation["status"] == AgentccAPIKey.REVOKED
         assert rotation["gateway_revocation_confirmed"] is False
         assert "gateway could not be reached" in rotation["warning"]
+        source.refresh_from_db()
+        assert source.status == AgentccAPIKey.REVOKED
 
     @patch("agentcc.views.api_key.auth_bridge")
     def test_rotate_refuses_revoked_key_without_creating_orphan(
