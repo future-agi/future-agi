@@ -1127,6 +1127,52 @@ def _module_link_allowed(
         return can_reference_graph_version(owner_graph, ref_version)
 
 
+MODULE_RETRY_VERSION_MESSAGE = (
+    "The module node's child run, made by an earlier attempt, is of another "
+    "version than the one this run names. It was not started."
+)
+
+
+def _existing_child_run(parent_graph_execution_id: str, module_node_id: str):
+    """The child run an earlier setup attempt made for this module node run."""
+    from agent_playground.models import GraphExecution
+
+    return (
+        GraphExecution.no_workspace_objects.using("default")
+        .filter(
+            parent_node_execution__graph_execution_id=UUID(parent_graph_execution_id),
+            parent_node_execution__node_id=UUID(module_node_id),
+        )
+        .order_by("created_at")
+        .first()
+    )
+
+
+def _fail_module_node_on_retry(
+    parent_graph_execution_id: str, module_node_id: str, message: str
+) -> dict:
+    """Fail a module node run whose retry cannot go on; the child run is untouched."""
+    from agent_playground.models import NodeExecution
+    from agent_playground.models.choices import NodeExecutionStatus
+
+    NodeExecution.no_workspace_objects.filter(
+        graph_execution_id=UUID(parent_graph_execution_id),
+        node_id=UUID(module_node_id),
+        status=NodeExecutionStatus.RUNNING,
+    ).update(
+        status=NodeExecutionStatus.FAILED,
+        completed_at=timezone.now(),
+        error_message=message,
+    )
+    return {
+        "child_graph_execution_id": "",
+        "child_graph_version_id": "",
+        "module_node_id": module_node_id,
+        "status": "FAILED",
+        "error": message,
+    }
+
+
 def _module_refusal(module_node_id: str) -> dict:
     """The result of a module setup step whose link was refused."""
     from agent_playground.utils.graph_validation import REFERENCE_NOT_FOUND_MESSAGE
@@ -1333,6 +1379,29 @@ def _setup_module_execution_sync(
                     parent_graph_execution_id, parent_graph_version_id, module_node
                 ):
                     raise ValueError(REFERENCE_NOT_FOUND_MESSAGE)
+
+                # A retry finds the child run the first attempt made (it commits
+                # with the module node's row and the inputs, so one exists only if
+                # they do) and returns it as it is.  A second child run would
+                # leave the first one with nobody to start it, and a child run
+                # already started must not be started or reset.
+                existing = _existing_child_run(
+                    parent_graph_execution_id, module_node_id
+                )
+                if existing is not None:
+                    if existing.graph_version_id != child_graph_version_id:
+                        return _fail_module_node_on_retry(
+                            parent_graph_execution_id,
+                            module_node_id,
+                            MODULE_RETRY_VERSION_MESSAGE,
+                        )
+                    return {
+                        "child_graph_execution_id": str(existing.id),
+                        "child_graph_version_id": str(existing.graph_version_id),
+                        "module_node_id": module_node_id,
+                        "input_payload": module_inputs,
+                        "status": "SUCCESS",
+                    }
 
                 parent_node_execution, _ = (
                     NodeExecution.no_workspace_objects.update_or_create(
