@@ -16,6 +16,7 @@ from accounts.services.auth_security_rate import (
 )
 from accounts.services.signin_unlock import (
     build_signin_unlock_url,
+    consume_owner_signin_pass,
     consume_signin_unlock_token,
     is_account_signin_blocked,
     issue_signin_unlock_token,
@@ -158,3 +159,97 @@ class TestSigninUnlockService:
         assert (
             url == "https://app.example.test/auth/jwt/unlock-account?token=tok_abc123"
         )
+
+    def test_keep_account_block_grants_single_use_owner_pass_only_for_redeeming_peer(
+        self, organization
+    ):
+        owner_ip = "198.51.100.42"
+        other_ip = "203.0.113.99"
+        user = User.objects.create_user(
+            email="scoped-pass@example.com",
+            password="Strong-Password-123!",
+            name="Scoped Pass",
+            organization=organization,
+        )
+        _block_account(user.email, client_ip=other_ip)
+        token = issue_signin_unlock_token(user)
+        assert token is not None
+
+        ok, unlocked_email = consume_signin_unlock_token(
+            token, client_ip=owner_ip, keep_account_block=True
+        )
+        assert ok is True
+        assert unlocked_email == user.email
+
+        # Account-wide block remains active for every other peer.
+        assert is_account_signin_blocked(user.email) is True
+        assert reserve_account_attempt(user.email) is None
+        assert consume_owner_signin_pass(user.email, other_ip) is False
+
+        # Owner peer gets exactly one pass.
+        assert consume_owner_signin_pass(user.email, owner_ip) is True
+        assert consume_owner_signin_pass(user.email, owner_ip) is False
+
+    def test_login_view_honors_owner_pass_while_blocking_other_peers(
+        self, organization, settings
+    ):
+        from rest_framework.test import APIClient
+
+        settings.FRONTEND_URL = "https://app.example.test"
+        owner_ip = "198.51.100.55"
+        other_ip = "203.0.113.88"
+        password = "Strong-Password-123!"
+        user = User.objects.create_user(
+            email="login-unlock-flow@example.com",
+            password=password,
+            name="Login Unlock Flow",
+            organization=organization,
+        )
+        _block_account(user.email, client_ip=other_ip)
+
+        client = APIClient()
+        with (
+            patch("accounts.views.user.verify_recaptcha", return_value=True),
+            patch("accounts.views.user.get_auth_peer", return_value=other_ip),
+        ):
+            blocked_resp = client.post(
+                "/accounts/login/",
+                {"email": user.email, "password": password},
+                format="json",
+            )
+        assert blocked_resp.status_code == 400
+        assert blocked_resp.json()["result"]["error_code"] == "LOGIN_ACCOUNT_BLOCKED"
+
+        # Issue and redeem an owner-scoped unlock token for owner_ip.
+        token = issue_signin_unlock_token(user)
+        assert token is not None
+        ok, _ = consume_signin_unlock_token(
+            token, client_ip=owner_ip, keep_account_block=True
+        )
+        assert ok is True
+
+        # Other peer stays blocked.
+        with (
+            patch("accounts.views.user.verify_recaptcha", return_value=True),
+            patch("accounts.views.user.get_auth_peer", return_value=other_ip),
+        ):
+            still_blocked = client.post(
+                "/accounts/login/",
+                {"email": user.email, "password": password},
+                format="json",
+            )
+        assert still_blocked.status_code == 400
+        assert still_blocked.json()["result"]["error_code"] == "LOGIN_ACCOUNT_BLOCKED"
+
+        # Owner peer can sign in once using the granted pass.
+        with (
+            patch("accounts.views.user.verify_recaptcha", return_value=True),
+            patch("accounts.views.user.get_auth_peer", return_value=owner_ip),
+        ):
+            owner_resp = client.post(
+                "/accounts/login/",
+                {"email": user.email, "password": password},
+                format="json",
+            )
+        assert owner_resp.status_code == 200
+
