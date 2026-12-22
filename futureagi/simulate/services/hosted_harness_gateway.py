@@ -15034,13 +15034,14 @@ class HostedHarnessGateway:
         """Settle a design whose process exited 0 or 2 from its `design-output` (contract §7.9),
         then clean up through the normal attempt protocol, which reads its spend first."""
         from simulate.services.harness_designs import (
-            DESIGN_OUTPUT_MAX_BYTES,
             complete_design,
             design_output_dir_for,
+            design_output_max_bytes_for,
             unpack_output,
         )
 
         output_dir = design_output_dir_for(attempt.job)
+        max_bytes = design_output_max_bytes_for(attempt.job)
         sandbox = self.client.get(
             str(attempt.provider_ref), request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
         )
@@ -15048,7 +15049,7 @@ class HostedHarnessGateway:
             f"mkdir -p {output_dir} && "
             f"tar -czf /tmp/design.tar.gz -C {output_dir} . && "
             '{ test "$(stat -c %s /tmp/design.tar.gz)" '
-            f"-le {DESIGN_OUTPUT_MAX_BYTES} || (exit {_ADAPTATION_TOO_LARGE_EXIT}); }}",
+            f"-le {max_bytes} || (exit {_ADAPTATION_TOO_LARGE_EXIT}); }}",
             timeout=180,
         )
         if packed.exit_code and packed.exit_code != _ADAPTATION_TOO_LARGE_EXIT:
@@ -15058,11 +15059,18 @@ class HostedHarnessGateway:
                 status_code=502,
                 retryable=True,
             )
+        if packed.exit_code == _ADAPTATION_TOO_LARGE_EXIT:
+            logger.warning(
+                "design output archive exceeded max_bytes attempt=%s output_dir=%s max_bytes=%s",
+                attempt.id,
+                output_dir,
+                max_bytes,
+            )
         body = (
             None
             if packed.exit_code
             else _read_packed_archive(
-                attempt, sandbox, "/tmp/design.tar.gz", DESIGN_OUTPUT_MAX_BYTES
+                attempt, sandbox, "/tmp/design.tar.gz", max_bytes
             )
         )
         if body is None:
@@ -15071,8 +15079,14 @@ class HostedHarnessGateway:
             job = complete_design(attempt, None)
         else:
             try:
-                scratch = unpack_output(body)
-            except (tarfile.TarError, OSError, EOFError, zlib.error):
+                scratch = unpack_output(body, max_bytes=max_bytes)
+            except (tarfile.TarError, OSError, EOFError, zlib.error) as exc:
+                logger.warning(
+                    "design output unpack failed attempt=%s max_bytes=%s error=%s",
+                    attempt.id,
+                    max_bytes,
+                    exc,
+                )
                 # Too large, or unreadable: reading it again would end the same way.
                 job = complete_design(attempt, None)
             else:
