@@ -97583,7 +97583,11 @@ export const SimulateApiHarnessAdaptationsCreateBody = zod.object({
         .record(
           zod.string(),
           zod.object({
-            manager: zod.enum(["platform-vault", "platform-config"]),
+            manager: zod.enum([
+              "platform-vault",
+              "platform-config",
+              "harness_environment_file",
+            ]),
             key: zod
               .string()
               .min(1)
@@ -128338,7 +128342,11 @@ export const SimulateApiHarnessJobsCreateBody = zod.object({
         .record(
           zod.string(),
           zod.object({
-            manager: zod.enum(["platform-vault", "platform-config"]),
+            manager: zod.enum([
+              "platform-vault",
+              "platform-config",
+              "harness_environment_file",
+            ]),
             key: zod
               .string()
               .min(1)
@@ -128961,7 +128969,11 @@ export const SimulateApiHarnessJobsPreflightBody = zod.object({
         .record(
           zod.string(),
           zod.object({
-            manager: zod.enum(["platform-vault", "platform-config"]),
+            manager: zod.enum([
+              "platform-vault",
+              "platform-config",
+              "harness_environment_file",
+            ]),
             key: zod
               .string()
               .min(1)
