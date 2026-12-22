@@ -6,13 +6,16 @@ is the number of provider calls and charges a user would pay for.
 """
 
 import json
+import re
 from concurrent.futures import Future
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
 
+from agentic_eval.core_evals.run_prompt import litellm_response
 from model_hub.models.choices import (
     CellStatus,
     DatasetSourceChoices,
@@ -26,6 +29,8 @@ from model_hub.models.openai_tools import Tools
 from model_hub.models.run_prompt import RunPrompter
 from model_hub.services import selective_rerun
 from model_hub.services.selective_rerun import (
+    PROMPT_OR_CONFIG_SETTINGS,
+    RUNNER_SETTINGS,
     input_fingerprints,
     save_fingerprints,
     selected_rows,
@@ -40,6 +45,12 @@ pytestmark = pytest.mark.django_db
 
 ADD_URL = "/model-hub/develops/add_run_prompt_column/"
 EDIT_URL = "/model-hub/develops/edit_run_prompt_column/"
+CONFIG_URL = "/model-hub/develops/retrieve_run_prompt_column_config/"
+FORM_PAYLOADS = Path(__file__).parent / "run_prompt_form"
+RUNNER_SOURCE = Path(litellm_response.__file__).parent
+# Read by the runner, but always passed by the row runner or used only to label
+# the trace, so they never change a row's output.
+RUN_IDENTITY_KEYS = {"dataset_id", "run_id", "experiment_id", "source"}
 
 
 class _InlineExecutor:
@@ -198,6 +209,16 @@ def edit(client, data, scope=None, **changes):
     return client.post(EDIT_URL, edit_payload(data, scope, **changes), format="json")
 
 
+def form_payloads(data, form):
+    """Load one recorded form case with this dataset's ids in place."""
+    loaded = []
+    for part in ("api", "form"):
+        text = (FORM_PAYLOADS / f"{form}.{part}.json").read_text()
+        text = text.replace("question-column", str(data.question.id))
+        loaded.append(json.loads(text.replace("dataset-1", str(data.dataset.id))))
+    return loaded
+
+
 def fingerprints(data):
     return input_fingerprints(data.output, [str(row.id) for row in data.rows])
 
@@ -324,81 +345,36 @@ class TestScopedEditBilling:
         assert len(billing.provider_calls) == 3
         assert len(billing.charges) == 3
 
-    def test_saving_a_new_column_unedited_bills_nothing(
-        self, auth_client, data, billing
+    @pytest.mark.parametrize("form", ["llm", "reasoning", "tts", "image"])
+    def test_form_saves_without_a_real_change_bill_nothing(
+        self, auth_client, data, billing, form
     ):
-        """The create form saves the picked model row; the edit form rebuilds it."""
-        listed = auth_client.get("/model-hub/api/models_list/", {"name": "gpt-4"})
-        assert listed.status_code == 200, listed.content
-        row = listed.json()["results"][0]
-        messages = [
-            {"role": "user", "content": [{"type": "text", "text": "{{Question}}"}]}
-        ]
-        config = {
-            "model": "gpt-4",
-            "messages": messages,
-            "output_format": "string",
-            "response_format": "text",
-            "concurrency": 1,
-        }
-        picked = {
-            **row,
-            "modelName": row["model_name"],
-            "isAvailable": row["is_available"],
-            "logoUrl": row["logo_url"],
-            "voice_id": "",
-            "model_type": "llm",
-            "temperature": 1,
-            "max_tokens": 200,
-        }
-        created = auth_client.post(
-            ADD_URL,
-            {
-                "dataset_id": str(data.dataset.id),
-                "name": "Second answer",
-                "config": {**config, "run_prompt_config": picked},
-            },
-            format="json",
-        )
+        """Replays what the real forms send; runPromptFormPayloads.test.jsx
+        records it and fails when the forms start sending something else."""
+        api, sent = form_payloads(data, form)
+        created = auth_client.post(ADD_URL, sent["created"], format="json")
         assert created.status_code == 200, created.content
-        assert len(billing.provider_calls) == 3
-        assert len(billing.charges) == 3
-        column = Column.objects.get(name="Second answer", dataset=data.dataset)
-        saved = auth_client.get(
-            "/model-hub/develops/retrieve_run_prompt_column_config/",
-            {"column_id": str(column.id)},
-        )
+        assert len(billing.provider_calls) == len(billing.charges) == 3
+        column = Column.objects.get(name="Answer 2", dataset=data.dataset)
+        saved = auth_client.get(CONFIG_URL, {"column_id": str(column.id)})
         assert saved.status_code == 200, saved.content
-        stored = saved.json()["result"]["config"]["run_prompt_config"]
+        # The edit form was recorded on top of this response.
+        assert saved.json()["result"]["config"] == api["saved"]
 
-        response = auth_client.post(
-            EDIT_URL,
-            {
-                "dataset_id": str(data.dataset.id),
-                "column_id": str(column.id),
-                "name": "Second answer",
-                "scope": "changed",
-                "config": {
-                    **config,
-                    "run_prompt_config": {
-                        "modelName": "gpt-4",
-                        "providers": stored["providers"],
-                        "isAvailable": stored["isAvailable"],
-                        "logoUrl": stored["logoUrl"],
-                        "voice_id": "",
-                        "model_type": stored["model_type"],
-                        "temperature": stored["temperature"],
-                        "max_tokens": stored["max_tokens"],
-                    },
-                },
-            },
-            format="json",
-        )
+        # A rename sends other keys than an untouched save, in both directions.
+        for save in ("edited", "renamed", "edited", "renamed"):
+            payload = {**sent[save], "column_id": str(column.id)}
+            assert payload["scope"] == "changed"
+            response = auth_client.post(EDIT_URL, payload, format="json")
+            assert response.status_code == 200, response.content
+            assert response.json()["result"] == "No rows need rerunning", save
+            assert len(billing.provider_calls) == len(billing.charges) == 3, save
 
+        # The same payload with a real edit does re-run and bill the rows.
+        payload["config"]["messages"][-1]["content"][0]["text"] += " briefly"
+        response = auth_client.post(EDIT_URL, payload, format="json")
         assert response.status_code == 200, response.content
-        assert response.json()["result"] == "No rows need rerunning"
-        assert len(billing.provider_calls) == 3
-        assert len(billing.charges) == 3
+        assert len(billing.provider_calls) == len(billing.charges) == 6
 
     def test_a_new_row_without_output_is_changed(self, auth_client, data, billing):
         before = run_all(auth_client, data, billing)
@@ -662,16 +638,102 @@ class TestFingerprints:
         Tools.objects.filter(id=tool.id).update(description="Look up a customer")
         assert fingerprints(data) != first
 
-    def test_display_only_settings_do_not_change_fingerprints(self, data):
+    def test_form_state_does_not_change_fingerprints(self, data):
         first = fingerprints(data)
         RunPrompter.objects.filter(id=data.prompt.id).update(
             concurrency=7,
             name="Other",
-            run_prompt_config={"logoUrl": "x", "isAvailable": True, "voice_id": ""},
+            run_prompt_config={
+                "logoUrl": "x",
+                "isAvailable": True,
+                "outputFormat": "string",
+                "voice_id": "",
+                "booleans": {},
+                "dropdowns": {},
+                "reasoning": {},
+                "keyterms": [],
+            },
         )
         assert fingerprints(data) == first
         RunPrompter.objects.filter(id=data.prompt.id).update(temperature=0.1)
         assert fingerprints(data) != first
+
+    @pytest.mark.parametrize(
+        ("saved", "resaved"),
+        [
+            ({"response_format": "json"}, {"response_format": "json_object"}),
+            (
+                {"run_prompt_config": {"template_format": "jinja"}},
+                {"run_prompt_config": {"template_format": "jinja2"}},
+            ),
+            (
+                {
+                    "run_prompt_config": {
+                        "reasoning": {
+                            "dropdowns": {"reasoningEffort": "low"},
+                            "showReasoningProcess": True,
+                        }
+                    }
+                },
+                {
+                    "run_prompt_config": {
+                        "reasoning": {
+                            "dropdowns": {"reasoning_effort": "low"},
+                            "sliders": {},
+                            "show_reasoning_process": True,
+                        }
+                    }
+                },
+            ),
+        ],
+    )
+    def test_two_spellings_of_one_setting_match(self, data, saved, resaved):
+        prompts = RunPrompter.objects.filter(id=data.prompt.id)
+        unset = fingerprints(data)
+        prompts.update(**saved)
+        first = fingerprints(data)
+        assert first != unset
+        prompts.update(**resaved)
+        assert fingerprints(data) == first
+
+    def test_an_empty_message_added_by_the_form_is_not_a_change(self, data):
+        first = fingerprints(data)
+        empty = {"role": "system", "content": [{"type": "text", "text": ""}]}
+        RunPrompter.objects.filter(id=data.prompt.id).update(
+            messages=[empty, *data.prompt.messages]
+        )
+        assert fingerprints(data) == first
+
+    def test_every_runner_setting_changes_fingerprints(self, data):
+        first = fingerprints(data)
+        for key in RUNNER_SETTINGS:
+            RunPrompter.objects.filter(id=data.prompt.id).update(
+                run_prompt_config={key: 0}
+            )
+            assert fingerprints(data) != first, key
+
+    def test_every_setting_the_runner_reads_is_fingerprinted(self):
+        """A key missing from the list would leave its rows out of "changed"."""
+        config = r"\b(?:run_prompt_config|cfg|config)"
+        reads = re.compile(
+            rf'{config}(?:\.get\(|\[)\s*"(\w+)"|"(\w+)"\s+in\s+(?:self\.)?{config}\b'
+        )
+        found = {
+            first or second
+            for path in RUNNER_SOURCE.rglob("*.py")
+            if "tests" not in path.parts and path.name != "otel_spans.py"
+            for first, second in reads.findall(path.read_text())
+        }
+        assert {"voice_id", "max_tokens", "size", "speed", "reasoning"} <= found
+        covered = {"reasoning", *PROMPT_OR_CONFIG_SETTINGS, *RUN_IDENTITY_KEYS}
+        assert found - covered == RUNNER_SETTINGS
+
+    def test_no_model_list_field_is_a_runner_setting(self, auth_client):
+        """The create form saves the picked row, and the edit form drops it."""
+        listed = auth_client.get("/model-hub/api/models_list/", {"name": "gpt-4"})
+        assert listed.status_code == 200, listed.content
+        row = set(listed.json()["results"][0])
+        assert not row & {*RUNNER_SETTINGS, *PROMPT_OR_CONFIG_SETTINGS}
 
     def test_running_cells_are_never_acknowledged(self, data):
         Cell.objects.create(

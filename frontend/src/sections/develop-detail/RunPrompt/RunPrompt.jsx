@@ -2374,7 +2374,12 @@ const RunPrompt = () => {
           savedReasoning,
           "dropdowns",
         ),
-        showReasoningProcess: savedReasoning?.showReasoningProcess ?? true,
+        // Saved as snake_case (buildRunPromptConfig); without it an unedited
+        // save would turn the reasoning back on.
+        showReasoningProcess:
+          savedReasoning?.show_reasoning_process ??
+          savedReasoning?.showReasoningProcess ??
+          true,
       }
     : null;
 

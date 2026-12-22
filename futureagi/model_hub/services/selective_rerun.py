@@ -20,37 +20,76 @@ from model_hub.models.choices import CellStatus, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Row
 from model_hub.models.generated_input_snapshot import GeneratedInputSnapshot
 from model_hub.models.run_prompt import RunPrompter
+from model_hub.utils.prompt_config import (
+    canonical_template_format,
+    resolve_prompt_template_format,
+)
+from model_hub.utils.utils import remove_empty_text_from_messages
 
-# Prompt settings the runner never reads: derived variables are extracted from
-# finished outputs, and the rest is the model list row the picker copies in (the
-# model itself is hashed from the prompt). The create form saves the whole row,
-# the edit form rebuilds a few keys of it, and prices or availability move, so
-# hashing them would mark unchanged rows as changed.
-NON_EXECUTION_PROMPT_SETTINGS = frozenset(
+# The run_prompt_config keys the runner and its speech, transcription and image
+# providers read. Everything else a form saves there is its own state (the model
+# list row the picker copies, "outputFormat", the "booleans" and "dropdowns"
+# maps) and differs between the create form, an untouched edit form and a
+# renamed one, so hashing it would re-run and bill unchanged rows. A test
+# compares this list with the keys the runner's source reads.
+RUNNER_SETTINGS = frozenset(
     {
-        "derived_variables",
-        "best_for",
-        "credentialMode",
-        "credential_mode",
-        "cutoff",
-        "isAvailable",
-        "is_available",
-        "label",
-        "latency",
-        "logoUrl",
-        "logo_url",
-        "mode",
-        "modelName",
-        "model_name",
-        "model_type",
-        "payer",
-        "pricing",
-        "provider",
-        "providers",
-        "rate_limits",
-        "type",
-        "use_case",
-        "value",
+        "apply_text_normalization",
+        "audio",
+        "audioConfig",
+        "audio_encoding",
+        "bit_rate",
+        "container",
+        "description",
+        "diarization_threshold",
+        "diarize",
+        "eager_eot_threshold",
+        "emotion",
+        "encoding",
+        "entity_detection",
+        "eot_threshold",
+        "eot_timeout_ms",
+        "format",
+        "keyterm",
+        "keyterms",
+        "lang",
+        "language",
+        "language_code",
+        "length",
+        "max_tokens",
+        "mip_opt_out",
+        "modalities",
+        "model",
+        "n",
+        "num_speakers",
+        "output_format",
+        "phonemize_between_brackets",
+        "quality",
+        "reduce_latency",
+        "repetition_penalty",
+        "return_durations",
+        "sample_rate",
+        "sample_rate_hertz",
+        "samplingRate",
+        "sampling_rate",
+        "seed",
+        "similarity_boost",
+        "size",
+        "speaking_rate",
+        "speed",
+        "speed_alpha",
+        "stability",
+        "steps",
+        "style",
+        "tag_audio_events",
+        "timestamp_type",
+        "timestamps_granularity",
+        "trailing_silence",
+        "use_speaker_boost",
+        "version",
+        "voice",
+        "voice_id",
+        "volume",
     }
 )
 
@@ -72,13 +111,29 @@ FAILED_CELL_STATUSES = (CellStatus.ERROR.value, "fail", "failed")
 FINGERPRINT_BATCH_SIZE = 1000
 
 
+def _reasoning_settings(settings):
+    """Return the three reasoning values the runner reads, in either spelling."""
+    reasoning = settings.get("reasoning") or {}
+    dropdowns = reasoning.get("dropdowns") or {}
+    sliders = reasoning.get("sliders") or {}
+    return [
+        dropdowns.get("reasoning_effort") or dropdowns.get("reasoningEffort"),
+        sliders.get("thinking_budget") or sliders.get("thinkingBudget"),
+        bool(
+            reasoning.get("show_reasoning_process")
+            or reasoning.get("showReasoningProcess")
+        ),
+    ]
+
+
 def generation_config(column):
     """Return the execution settings that decide a Run Prompt row's output."""
     prompt = RunPrompter.objects.get(id=column.source_id, dataset_id=column.dataset_id)
     settings = prompt.run_prompt_config or {}
     config: dict[str, object] = {
         "model": prompt.model,
-        "messages": prompt.messages,
+        # The runner drops empty parts too; the edit form pads short prompts.
+        "messages": remove_empty_text_from_messages(prompt.messages or []),
         "tool_choice": prompt.tool_choice,
         "output_format": prompt.output_format,
         "tools": sorted(
@@ -89,16 +144,21 @@ def generation_config(column):
         "run_prompt_config": {
             key: value
             for key, value in settings.items()
-            if key not in NON_EXECUTION_PROMPT_SETTINGS
-            and key not in PROMPT_OR_CONFIG_SETTINGS
-            and value not in (None, "")
+            if key in RUNNER_SETTINGS and value not in (None, "", {}, [])
         },
+        "reasoning": _reasoning_settings(settings),
+        "template_format": canonical_template_format(
+            resolve_prompt_template_format(settings)
+        ),
     }
     for name in PROMPT_OR_CONFIG_SETTINGS:
         value = getattr(prompt, name)
         value = settings.get(name) if value is None else value
         # A saved 1 is read back from the prompt's float column as 1.0.
         config[name] = float(value) if isinstance(value, int) else value
+    if config["response_format"] == "json":
+        # The edit form saves the runner's other spelling of the same format.
+        config["response_format"] = "json_object"
     return config
 
 
