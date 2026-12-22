@@ -26464,8 +26464,8 @@ export interface ExperimentDetailV2Api {
   readonly max_concurrency?: number;
   readonly prompt_configs?: string;
   /** An experiment from before snapshots keeps its prompts only inline:
-  one entry per prompt and model, for a copy to run them. Empty for any
-  other experiment. Reading creates nothing. */
+          one entry per prompt and model, for a copy to run them. Empty for any
+          other experiment. Reading creates nothing. */
   readonly inline_prompt_configs?: readonly InlinePromptConfigOutputApi[];
   readonly agent_configs?: string;
   readonly http_configs?: readonly HttpExperimentConfigOutputApi[];
@@ -26639,8 +26639,8 @@ export interface ExperimentUpdateV2ResultApi {
   readonly max_concurrency?: number;
   readonly prompt_configs?: string;
   /** An experiment from before snapshots keeps its prompts only inline:
-  one entry per prompt and model, for a copy to run them. Empty for any
-  other experiment. Reading creates nothing. */
+          one entry per prompt and model, for a copy to run them. Empty for any
+          other experiment. Reading creates nothing. */
   readonly inline_prompt_configs?: readonly InlinePromptConfigOutputApi[];
   readonly agent_configs?: string;
   readonly http_configs?: readonly HttpExperimentConfigOutputApi[];

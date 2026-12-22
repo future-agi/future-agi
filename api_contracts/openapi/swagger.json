@@ -212681,7 +212681,8 @@
                 "is_default": {
                     "title": "Is default",
                     "type": "boolean",
-                    "readOnly": true
+                    "readOnly": true,
+                    "default": false
                 },
                 "labels": {
                     "type": "array",
@@ -248294,7 +248295,7 @@
                     "readOnly": true
                 },
                 "inline_prompt_configs": {
-                    "description": "An experiment from before snapshots keeps its prompts only inline:\none entry per prompt and model, for a copy to run them. Empty for any\nother experiment. Reading creates nothing.",
+                    "description": "An experiment from before snapshots keeps its prompts only inline:\n        one entry per prompt and model, for a copy to run them. Empty for any\n        other experiment. Reading creates nothing.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/InlinePromptConfigOutput"
@@ -248668,7 +248669,7 @@
                     "readOnly": true
                 },
                 "inline_prompt_configs": {
-                    "description": "An experiment from before snapshots keeps its prompts only inline:\none entry per prompt and model, for a copy to run them. Empty for any\nother experiment. Reading creates nothing.",
+                    "description": "An experiment from before snapshots keeps its prompts only inline:\n        one entry per prompt and model, for a copy to run them. Empty for any\n        other experiment. Reading creates nothing.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/InlinePromptConfigOutput"
