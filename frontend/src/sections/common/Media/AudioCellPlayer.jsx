@@ -12,7 +12,7 @@ import React, {
 } from "react";
 import PropTypes from "prop-types";
 import { Box, IconButton, Stack, Typography } from "@mui/material";
-import { useTheme } from "@mui/material/styles";
+import { alpha, useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { NUM_SX } from "src/sections/common/format/fmt";
@@ -316,7 +316,9 @@ export default function AudioCellPlayer({
         >
           <MiniWaveform
             peaks={peaks}
-            restColor={hasPeaks ? undefined : theme.palette.text.disabled}
+            restColor={
+              hasPeaks ? undefined : alpha(theme.palette.text.secondary, 0.3)
+            }
             width={width}
             height={20}
             progress={progress}
