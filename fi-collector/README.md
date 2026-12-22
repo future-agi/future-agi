@@ -776,6 +776,10 @@ like the collector, and:
   ones: the rollup views on `spans` would count a re-inserted row twice.
   Span inserts are sent once, never retried: a failed batch goes to the
   remainder, whose replay checks again;
+- stamps each span it inserts with a new `_version`, the time of the replay.
+  Continuous evaluation tasks and live sampling policies find new spans by
+  that clock and have passed the time of the failed insert, so the replayed
+  spans are evaluated like newly arrived ones. Curated rows keep theirs;
 - keeps in the remainder (`trace_deleted`) the spans and `traces` rows of a
   trace with a tombstoned span, so a trace a user deleted is not brought back;
 - refuses rows older than `--max-age` (120 days by default), which retention
@@ -803,7 +807,9 @@ inserts.
 
 By hand, use `clickhouse-client`, setting both input settings explicitly
 rather than relying on the server's or the user profile's defaults, and
-reconcile the file against the table first (see below):
+reconcile the file against the table first (see below). Spans inserted this
+way keep their old `_version`, so continuous evaluation tasks do not pick them
+up; use the tool when they should be evaluated:
 
 ```bash
 clickhouse-client --database "$FI_CH_DATABASE" \

@@ -20,6 +20,7 @@ import requests
 import structlog
 from anthropic import AnthropicBedrock, AsyncAnthropic, AsyncAnthropicBedrock
 from clickhouse_driver import Client
+from clickhouse_driver.errors import ErrorCodes, ServerException
 from google import genai
 from google.genai.types import HttpOptions
 from openai import (
@@ -166,17 +167,28 @@ def _is_gateway_timeout(exc: Exception) -> bool:
     return False
 
 
+# No install step creates llm_logs, so a new installation has no such table.
+# Once ClickHouse says so, completions stop connecting for it and look again
+# after this many seconds.
+_LLM_LOGS_RECHECK_SECONDS = 600
+_llm_logs_missing_until = 0.0
+
+
 def log_to_clickhouse(log_data: LogData) -> None:
     """
     Log LLM usage data to ClickHouse database.
 
+    Best-effort: a failure is logged and never raised. Nothing is sent while
+    the ``llm_logs`` table is known to be missing.
+
     Args:
         log_data: Dictionary containing log information including timestamp, model name,
                  service name, request/response bodies, token counts, and response time.
-
-    Raises:
-        Exception: If there's an error connecting to or writing to ClickHouse.
     """
+    global _llm_logs_missing_until  # noqa: PLW0603 - one process-wide retry time
+
+    if time.monotonic() < _llm_logs_missing_until:
+        return
     try:
         client = Client(**get_clickhouse_client_kwargs())
 
@@ -205,6 +217,10 @@ def log_to_clickhouse(log_data: LogData) -> None:
             },
         )
     except Exception as e:
+        if isinstance(e, ServerException) and e.code == ErrorCodes.UNKNOWN_TABLE:
+            _llm_logs_missing_until = time.monotonic() + _LLM_LOGS_RECHECK_SECONDS
+            logger.info("llm_usage_log_table_missing")
+            return
         logger.exception("Error logging to ClickHouse: %s", str(e))
         # Don't raise the exception to prevent disrupting the main flow
         # but log it for monitoring purposes

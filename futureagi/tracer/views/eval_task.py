@@ -622,10 +622,18 @@ def _hydrate_usage_aggregation_rows(candidate_ids, *, span_start=None, span_end=
         deleted=False,
         observation_span_id__isnull=False,
     )
+    if span_start is not None or span_end is not None:
+        # The collector stores spans in ClickHouse only, so most results have no
+        # Postgres span to join. Those are placed by their own creation time,
+        # the clock the rest of this endpoint uses.
+        rows_qs = rows_qs.alias(
+            usage_row_time=Coalesce("observation_span__created_at", "created_at")
+        )
+    # In a Q, because mypy's Django plugin rejects an alias as a filter keyword.
     if span_start is not None:
-        rows_qs = rows_qs.filter(observation_span__created_at__gte=span_start)
+        rows_qs = rows_qs.filter(Q(usage_row_time__gte=span_start))
     if span_end is not None:
-        rows_qs = rows_qs.filter(observation_span__created_at__lte=span_end)
+        rows_qs = rows_qs.filter(Q(usage_row_time__lte=span_end))
     _ensure_usage_aggregation_json_bounded(rows_qs)
     return list(
         rows_qs.order_by("-created_at", "-id").values(
@@ -2917,8 +2925,9 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             # Soft-deleted rows are excluded (intentional departure from the
             # legacy path) so rollups reflect the user's current view of
             # the data. For compatibility, optional explicit bounds apply
-            # inclusively to the linked span's created_at. With no explicit
-            # bounds this stays task-wide and avoids a span join entirely.
+            # inclusively to the linked span's created_at, or to the result's
+            # own when the span has no Postgres row. With no explicit bounds
+            # this stays task-wide and avoids a span join entirely.
             #
             # Spans-only semantics: session-target rows (``observation_span_id
             # IS NULL``) are excluded from both aggregations so the row set
