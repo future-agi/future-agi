@@ -290,9 +290,7 @@ def test_malformed_key_fails_the_command_after_the_summary(organization):
         INTEGRATION_ENCRYPTION_KEY_EPHEMERAL=False,
     ):
         with pytest.raises(CommandError, match="webhook_credentials"):
-            call_command(
-                "reconcile_oss_upgrade_data", phase="post-rollout", stdout=out
-            )
+            call_command("reconcile_oss_upgrade_data", phase="post-rollout", stdout=out)
     assert "webhook_credentials" in json.loads(out.getvalue())["skipped_steps"]
 
 
