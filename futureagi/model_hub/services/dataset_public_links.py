@@ -177,20 +177,16 @@ def _feedback(dataset, items):
         score_source="human",
     ).select_related("queue_item", "annotator", "label")
     for annotation in annotations:
-        queue_item = annotation.queue_item
-        if queue_item is None:  # the filter above requires a queue item
-            continue
+        row_id = annotation.queue_item.dataset_row_id
         key = (
-            queue_item.dataset_row_id,
+            row_id,
             annotation.label_id,
             annotation.annotator_id,
             annotation.queue_item_id,
         )
         if key in seen:
             continue
-        by_row.setdefault(legacy[queue_item.dataset_row_id], []).append(
-            entry_for(annotation)
-        )
+        by_row.setdefault(legacy[row_id], []).append(entry_for(annotation))
     return {"by_row": by_row}
 
 
