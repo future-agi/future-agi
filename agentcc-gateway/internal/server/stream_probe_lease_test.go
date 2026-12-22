@@ -1,7 +1,7 @@
 package server
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -15,7 +15,6 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/translation"
 )
@@ -133,7 +132,7 @@ func TestStreamSettlesItsHalfOpenProbe(t *testing.T) {
 
 // halfOpenServer is a gateway whose targets for model m are the servers in
 // order, with every circuit of theirs half-open.
-func halfOpenServer(t *testing.T, plugins []pipeline.Plugin, servers ...*httptest.Server) (*httptest.Server, func(provider string) routing.CircuitState) {
+func halfOpenServer(t *testing.T, servers ...*httptest.Server) (*httptest.Server, func(provider string) routing.CircuitState) {
 	t.Helper()
 	cfg := config.DefaultConfig()
 	cfg.Providers = map[string]config.ProviderConfig{}
@@ -147,7 +146,7 @@ func halfOpenServer(t *testing.T, plugins []pipeline.Plugin, servers ...*httptes
 		targets[i] = config.RoutingTargetConfig{Provider: name, Weight: 1}
 	}
 	cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{"m": targets}
-	srv, gateway := adaptiveServer(t, cfg, plugins...)
+	srv, gateway := adaptiveServer(t, cfg)
 	breakers := srv.handlers.healthMonitor.CircuitBreakerRegistry()
 	for name := range cfg.Providers {
 		openReconciliationBreaker(t, breakers.Get(name))
@@ -157,51 +156,51 @@ func halfOpenServer(t *testing.T, plugins []pipeline.Plugin, servers ...*httptes
 	return gateway, func(provider string) routing.CircuitState { return breakers.Get(provider).State() }
 }
 
-func streamMessages(t *testing.T, gateway *httptest.Server) *http.Response {
-	t.Helper()
-	resp, err := gateway.Client().Post(gateway.URL+"/v1/messages", "application/json",
+func messagesStreamRequest(ctx context.Context) *http.Request {
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages",
 		strings.NewReader(`{"model":"m","stream":true,"max_tokens":5,"messages":[{"role":"user","content":"hi"}]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want 200", resp.StatusCode)
-	}
-	return resp
+	req.Header.Set("Content-Type", "application/json")
+	return req
 }
 
 // Each target the stream tried settles its own place: the first one failed
 // before the stream started, the second one served it.
 func TestStreamFailoverSettlesBothProbes(t *testing.T) {
-	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }))
+	var badCalls atomic.Int32
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost { // not the model list the gateway reads at its start
+			badCalls.Add(1)
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
 	t.Cleanup(bad.Close)
 	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { writeProbeResponse(w, true, "ok") }))
 	t.Cleanup(good.Close)
-	gateway, state := halfOpenServer(t, nil, bad, good)
-	resp := streamMessages(t, gateway)
-	_, _ = io.Copy(io.Discard, resp.Body)
-	resp.Body.Close()
+	gateway, state := halfOpenServer(t, bad, good)
+	answer := httptest.NewRecorder()
+	gateway.Config.Handler.ServeHTTP(answer, messagesStreamRequest(context.Background()))
+	if answer.Code != http.StatusOK || badCalls.Load() != 1 {
+		t.Fatalf("status = %d after %d calls to the first target, want 200 after 1", answer.Code, badCalls.Load())
+	}
 	if first, second := state("p0"), state("p1"); first != routing.StateOpen || second != routing.StateClosed {
 		t.Fatalf("circuits = %v, %v; want open for the target that failed and closed for the one that served", first, second)
 	}
 }
 
-// waitsForCallerToLeave holds the post-plugins until the caller has gone.
-type waitsForCallerToLeave struct{ left chan bool }
-
-func (waitsForCallerToLeave) Name() string  { return "waits-for-caller-to-leave" }
-func (waitsForCallerToLeave) Priority() int { return 1000 }
-func (waitsForCallerToLeave) ProcessRequest(context.Context, *models.RequestContext) pipeline.PluginResult {
-	return pipeline.ResultContinue()
+// leavesOnMessageStop is a caller that has gone by the time the gateway's write
+// of message_stop returns.
+type leavesOnMessageStop struct {
+	*httptest.ResponseRecorder
+	leave context.CancelFunc
+	left  bool
 }
-func (p waitsForCallerToLeave) ProcessResponse(ctx context.Context, _ *models.RequestContext) pipeline.PluginResult {
-	select {
-	case <-ctx.Done():
-		p.left <- true
-	case <-time.After(5 * time.Second):
-		p.left <- false
+
+func (w *leavesOnMessageStop) Write(b []byte) (int, error) {
+	if bytes.Contains(b, []byte("event: message_stop")) {
+		w.left = true
+		w.leave()
 	}
-	return pipeline.ResultContinue()
+	return w.ResponseRecorder.Write(b)
 }
 
 // A caller that closes on message_stop has a whole answer, so the stream is the
@@ -209,22 +208,16 @@ func (p waitsForCallerToLeave) ProcessResponse(ctx context.Context, _ *models.Re
 func TestMessagesStreamCountsWhenTheCallerClosesOnMessageStop(t *testing.T) {
 	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { writeProbeResponse(w, true, "ok") }))
 	t.Cleanup(good.Close)
-	plugin := waitsForCallerToLeave{left: make(chan bool, 1)}
-	gateway, state := halfOpenServer(t, []pipeline.Plugin{plugin}, good, good)
-	resp := streamMessages(t, gateway)
-	for lines := bufio.NewScanner(resp.Body); lines.Scan(); {
-		if lines.Text() == "event: message_stop" {
-			break
-		}
+	gateway, state := halfOpenServer(t, good, good)
+	ctx, leave := context.WithCancel(context.Background())
+	defer leave()
+	caller := &leavesOnMessageStop{ResponseRecorder: httptest.NewRecorder(), leave: leave}
+	gateway.Config.Handler.ServeHTTP(caller, messagesStreamRequest(ctx))
+	if !caller.left {
+		t.Fatalf("fixture: no message_stop in %d %s", caller.Code, caller.Body)
 	}
-	resp.Body.Close()
-	if !<-plugin.left {
-		t.Fatal("fixture: the gateway did not see the caller leave")
-	}
-	for deadline := time.Now().Add(3 * time.Second); state("p0") != routing.StateClosed; time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("circuit = %v, want closed", state("p0"))
-		}
+	if got := state("p0"); got != routing.StateClosed {
+		t.Fatalf("circuit = %v, want closed", got)
 	}
 }
 
