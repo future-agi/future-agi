@@ -128,20 +128,62 @@ def test_a_project_never_read_whole_is_kept_as_long_as_one_that_is(
 def test_a_read_that_could_not_answer_now_is_tried_again_soon(
     monkeypatch, cache, moved
 ):
-    changes(monkeypatch, unread=("prompt",))
-    assert ask()["clickable"] is False
+    # Two tool changes fit, and prompt changes were never read: it says so.
+    changes(monkeypatch, fits=2, unread=("prompt",))
+    ref = ask()
+    assert (ref["fits"], ref["clickable"]) == (2, True)
+    assert (ref["unread"], ref["unchecked"]) == (["prompt"], [])
+    assert WhyRefSerializer(data=ref).is_valid(raise_exception=True)
     assert cache.ttls() == [lookup.UNCHECKED_CACHE_S]
+    # The kept answer says it too.
+    assert ask()["unread"] == ["prompt"]
     cache.kept.clear()
     cache.seconds.clear()
+    # A read that failed whole is not "nothing fits": no lane was read.
     changes(monkeypatch, error=ReadDeadlineExceeded("events"))
-    assert ask()["clickable"] is False
+    ref = ask()
+    assert (ref["fits"], ref["clickable"]) == (0, False)
+    assert ref["unread"] == list(events.COLLECTORS)
+    assert WhyRefSerializer(data=ref).is_valid(raise_exception=True)
     assert cache.ttls() == [lookup.UNCHECKED_CACHE_S]
     # With no analytics cluster there is nothing to try again.
     cache.kept.clear()
     cache.seconds.clear()
     changes(monkeypatch, error=events.NotConnected())
-    assert ask()["clickable"] is False
+    ref = ask()
+    assert (ref["clickable"], ref["unread"]) == (False, [])
     assert cache.ttls() == [lookup.LOOKUP_CACHE_S]
+
+
+def test_a_lane_unread_again_is_still_tried_again_soon(monkeypatch, cache, moved):
+    """An outage an hour of answers apart, or in a project whose speech is
+    never checked, is no more lasting than the first."""
+    changes(monkeypatch, unchecked=("speech",))
+    ask()
+    for minutes in (2, 40):
+        cache.lapse()
+        changes(monkeypatch, unchecked=("speech",), unread=("prompt",))
+        ask(NOW + timedelta(minutes=minutes))
+        assert cache.ttls() == [lookup.UNCHECKED_CACHE_S]
+    # Without the outage, its answers are kept as long as whole ones.
+    cache.lapse()
+    changes(monkeypatch, unchecked=("speech",))
+    ask(NOW + timedelta(minutes=41))
+    assert cache.ttls() == [lookup.LOOKUP_CACHE_S]
+
+
+def test_a_miss_a_whole_read_follows_was_a_passing_one(monkeypatch, cache, moved):
+    changes(monkeypatch, unchecked=("speech",))
+    ask()
+    changes(monkeypatch)
+    cache.lapse()
+    ask(NOW + timedelta(minutes=5))
+    assert cache.ttls() == [lookup.LOOKUP_CACHE_S]
+    # Missed again within the hour: the first of its own.
+    changes(monkeypatch, unchecked=("speech",))
+    cache.lapse()
+    ask(NOW + timedelta(minutes=40))
+    assert cache.ttls() == [lookup.UNCHECKED_CACHE_S]
 
 
 def test_a_number_that_held_rests_on_no_change(monkeypatch, cache, moved):
@@ -153,7 +195,23 @@ def test_a_number_that_held_rests_on_no_change(monkeypatch, cache, moved):
 
 def test_each_project_is_noted_on_its_own(cache):
     one, other = SimpleNamespace(pk=uuid4()), SimpleNamespace(pk=uuid4())
+    missed = lookup._Read(("speech",), (), timedelta(days=7))
     late = NOW + timedelta(minutes=5)
-    assert lookup._kept_s(one, False, 600, NOW) == lookup.UNCHECKED_CACHE_S
-    assert lookup._kept_s(one, False, 600, late) == 600
-    assert lookup._kept_s(other, False, 600, late) == lookup.UNCHECKED_CACHE_S
+    assert lookup._kept_s(one, missed, 600, NOW) == lookup.UNCHECKED_CACHE_S
+    assert lookup._kept_s(one, missed, 600, late) == 600
+    assert lookup._kept_s(other, missed, 600, late) == lookup.UNCHECKED_CACHE_S
+
+
+def test_a_shorter_read_that_fits_the_cap_forgets_no_longer_one(cache):
+    """The week is over the read's cap every time, and three days of it are
+    not: the days read whole in between do not send the week's read back to
+    once a minute."""
+    project = SimpleNamespace(pk=uuid4())
+    week = lookup._Read(("speech",), (), timedelta(days=7))
+    days = lookup._Read(span=timedelta(days=3))
+    kept = []
+    for minute in range(0, 12, 2):
+        now = NOW + timedelta(minutes=minute)
+        kept.append(lookup._kept_s(project, week, 300, now))
+        assert lookup._kept_s(project, days, 300, now) == 300
+    assert kept == [lookup.UNCHECKED_CACHE_S] + [300] * 5

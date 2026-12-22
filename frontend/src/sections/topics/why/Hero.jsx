@@ -264,9 +264,11 @@ export default function Hero({
           rulers={rulers}
         />
         {/* Under "All changes (N)", at the marker row's right end: what its
-            count leaves out. */}
+            count leaves out, or why it has none. */}
         <PartialNote
           parts={recent.events ? recent.partial : []}
+          short={recent.short}
+          unread={recent.unread}
           data-testid="why-hero-partial"
           sx={{ textAlign: "right" }}
         />

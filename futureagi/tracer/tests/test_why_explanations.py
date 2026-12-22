@@ -419,6 +419,34 @@ def test_a_saved_answer_keeps_what_its_events_read_left_unchecked(
 
 
 @pytest.mark.django_db
+def test_a_model_lane_known_only_by_unread_speech_is_not_called_not_connected(
+    observe_project, services, monkeypatch
+):
+    """No LLM span names a model and the voice spans went unread: whether
+    the project records speech models is not known, so the lane could not be
+    read, counted once, and is not offered to be connected."""
+    others = [lane for lane in lanes.LANES if lane != "model"]
+    found = {
+        "sources": lanes.source_states(dict.fromkeys(others, "from fixtures")),
+        "events": [],
+        "unchecked": ["speech"],
+    }
+    monkeypatch.setattr(events, "collect", lambda *_, **__: dict(found))
+    explanation = _explanation(observe_project)
+    for run in RUNS:
+        run(str(explanation.id))
+    explanation.refresh_from_db()
+    assert explanation.status == COMPLETED
+    kept = {row["source"]: row["state"] for row in explanation.result["lanes"]}
+    assert kept["model"] == lanes.UNAVAILABLE
+    [model] = [r for r in explanation.result["sources"] if r["source"] == "model"]
+    assert model["state"] == explain.NOT_TESTED
+    assert model["word"] == "Could not be read for this window"
+    sentence = explanation.result["verdict"]["sentence"]
+    assert sentence.endswith("but 1 source could not be read.")
+
+
+@pytest.mark.django_db
 def test_a_metric_the_reads_cannot_split_is_explained_by_timing_alone(
     observe_project, services
 ):

@@ -25,6 +25,7 @@ import {
   occurrenceOf,
   partialNote,
   partialParts,
+  unreadNote,
   readRange,
   roleOf,
   sparkModel,
@@ -233,9 +234,42 @@ describe("fetchRecentRead", () => {
     await expect(fetchRecentRead("p1", RANGE)).resolves.toEqual({
       events: [],
       partial: [],
+      unread: [],
     });
     expect(partialParts({ events: [] })).toEqual([]);
     expect(partialParts(null)).toEqual([]);
+  });
+
+  it("names the lanes that could not be read, and lists no changes", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: {
+        result: {
+          sources: [
+            { source: "prompt", state: "unavailable" },
+            { source: "tool", state: "connected" },
+          ],
+          events: [event("a", "tool", "2026-11-25T00:00:00Z")],
+          unchecked: [],
+        },
+      },
+    });
+    await expect(fetchRecentRead("p1", RANGE)).resolves.toEqual({
+      events: null,
+      partial: [],
+      unread: ["Prompt"],
+    });
+  });
+});
+
+describe("unreadNote", () => {
+  it("names the lanes of the two weeks that could not be read", () => {
+    expect(unreadNote(["Prompt"])).toBe(
+      "Prompt changes of the last 14 days could not be read",
+    );
+    // The whole read failed.
+    expect(unreadNote([])).toBe(
+      "Changes of the last 14 days could not be read",
+    );
   });
 });
 

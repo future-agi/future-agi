@@ -132,6 +132,9 @@ class WhyRefSerializer(serializers.Serializer):
     # The parts of a lane that count leaves out, as the events read names
     # them ("speech"): their read ran out of budget.
     unchecked = UncheckedPartsField()
+    # The lanes that count leaves out, as they could not be read just now:
+    # every lane an events read covers when the whole read failed.
+    unread = serializers.ListField(child=serializers.ChoiceField(choices=list(LANES)))
 
 
 class WhyLookupResultSerializer(serializers.Serializer):

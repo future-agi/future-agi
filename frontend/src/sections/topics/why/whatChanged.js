@@ -6,6 +6,7 @@ import { apiPath } from "src/api/contracts/api-surface";
 import { CHANGE_COUNT_STALE_MS } from "./useChangeCount";
 import {
   LANE_LABEL,
+  LANE_WORD,
   STATE,
   STATE_ORDER,
   STATE_WORD,
@@ -147,9 +148,28 @@ export function partialNote(parts) {
   return `${named} changes not checked: too much data`;
 }
 
+/** Lanes as the page names them: ["Prompt", "Tool"]. */
+export function laneWords(lanes) {
+  return (Array.isArray(lanes) ? lanes : [])
+    .map((lane) => LANE_WORD[lane])
+    .filter(Boolean);
+}
+
 /**
- * `{ events, partial }`: the change events as fetchRecentChanges reads
- * them, and the parts of a lane the read left unchecked (partialParts).
+ * The note for two weeks whose changes could not all be read, naming the
+ * lanes not read: "Prompt changes of the last 14 days could not be read";
+ * "Changes of …" when the whole read failed.
+ */
+export function unreadNote(unread) {
+  const named = (Array.isArray(unread) ? unread : []).join(" and ");
+  const what = named ? `${named} changes` : "Changes";
+  return `${what} of the last ${ALL_CHANGES_DAYS} days could not be read`;
+}
+
+/**
+ * `{ events, partial, unread }`: the change events as fetchRecentChanges
+ * reads them, the parts of a lane the read left unchecked (partialParts)
+ * and the lanes it could not read (laneWords).
  */
 export async function fetchRecentRead(projectId, range, signal) {
   const response = await axios.get(apiPath("/tracer/why/events/"), {
@@ -158,21 +178,20 @@ export async function fetchRecentRead(projectId, range, signal) {
   });
   const result = response?.data?.result;
   const partial = partialParts(result);
-  const sources = result?.sources;
-  if (
-    Array.isArray(sources) &&
-    sources.some((source) => source?.state === "unavailable")
-  ) {
-    return { events: null, partial };
-  }
+  const failed = (Array.isArray(result?.sources) ? result.sources : []).filter(
+    (source) => source?.state === "unavailable",
+  );
+  const unread = laneWords(failed.map((source) => source.source));
+  if (failed.length > 0) return { events: null, partial, unread };
   const events = result?.events;
   // An answer with no list says nothing about the week: not known, not none.
-  if (!Array.isArray(events)) return { events: null, partial };
+  if (!Array.isArray(events)) return { events: null, partial, unread };
   return {
     events: events
       .filter(hasId)
       .sort((a, b) => (timeOf(a.at) ?? LAST) - (timeOf(b.at) ?? LAST)),
     partial,
+    unread,
   };
 }
 
@@ -180,10 +199,11 @@ export async function fetchRecentRead(projectId, range, signal) {
  * `{ events, range, loading }`: the last two weeks' changes, or null
  * events when they are not to be shown (not read, still reading, the read
  * failed, or a source could not be read). Null events once the read is done
- * mean whether there were changes is not known. `loading` is true while
- * they are being read, so a count of them is not given early. `partial`
- * names the parts of a lane the read left unchecked (partialParts), [] when
- * none or not read.
+ * mean whether there were changes is not known: `short` is then true, and
+ * `unread` names the lanes that could not be read (laneWords), [] when the
+ * whole read failed. `loading` is true while they are being read, so a
+ * count of them is not given early. `partial` names the parts of a lane the
+ * read left unchecked (partialParts), [] when none or not read.
  */
 export function useRecentChanges(projectId, { enabled = true } = {}) {
   const on = enabled && Boolean(projectId);
@@ -204,11 +224,15 @@ export function useRecentChanges(projectId, { enabled = true } = {}) {
   const done = on && query.status === "success";
   const events = done ? query.data?.events : null;
   const partial = done ? query.data?.partial : null;
+  const unread = done ? query.data?.unread : null;
+  const loading = on && query.status === "pending";
   return {
     events: Array.isArray(events) ? events : null,
     partial: Array.isArray(partial) ? partial : [],
+    unread: Array.isArray(unread) ? unread : [],
+    short: on && !loading && !Array.isArray(events),
     range,
-    loading: on && query.status === "pending",
+    loading,
   };
 }
 

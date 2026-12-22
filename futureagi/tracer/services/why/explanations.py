@@ -831,12 +831,19 @@ def collect_events(explanation_id: str) -> None:
 
 def _lane_rows(found: dict) -> list[dict]:
     """The lanes' states an events read found, as a snapshot keeps them: the
-    lane it read without one of its parts says which (``unchecked``)."""
+    lane it read without one of its parts says which (``unchecked``). With
+    nothing seen in the rest of it, whether the project has the lane is not
+    known: it could not be read, rather than not connected."""
     parts = found.get("unchecked") or []
-    return [
-        {**row, "unchecked": parts} if parts and row["source"] == MODEL_LANE else row
-        for row in found["sources"]
-    ]
+
+    def kept(row: dict) -> dict:
+        if not parts or row["source"] != MODEL_LANE:
+            return row
+        if row["state"] == lanes.NOT_CONNECTED:
+            return {**row, "state": lanes.UNAVAILABLE}
+        return {**row, "unchecked": parts}
+
+    return [kept(row) for row in found["sources"]]
 
 
 def _with_recorded(found: dict, earlier: dict) -> dict:

@@ -952,6 +952,40 @@ describe("All changes from the project's two weeks", () => {
     expect(screen.queryByTestId("why-all-changes-partial")).toBeNull();
   });
 
+  it("does not count the run's own changes as all of them when a lane went unread", () => {
+    const own = allChanges(explanation().result);
+    render(
+      <ThemeProvider theme={theme}>
+        <ChangeMarkers
+          result={explanation().result}
+          from={FROM}
+          to={TO}
+          recent={{
+            events: null,
+            range: null,
+            partial: [],
+            short: true,
+            unread: ["Prompt"],
+          }}
+        />
+      </ThemeProvider>,
+    );
+    expect(screen.queryByRole("button", { name: /All changes \(/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "All changes" }));
+    // The list says whose changes it holds, and what could not be read.
+    const dialog = screen.getByRole("dialog", {
+      name: "Changes this explanation found",
+    });
+    expect(
+      within(dialog).getByTestId("why-all-changes-partial"),
+    ).toHaveTextContent(
+      /^Prompt changes of the last 14 days could not be read$/,
+    );
+    expect(within(dialog).getAllByTestId("why-all-changes-row")).toHaveLength(
+      own.length,
+    );
+  });
+
   it("opens the dot's row through the page, so it expands", () => {
     const onOpenRow = vi.fn();
     const row = document.createElement("div");

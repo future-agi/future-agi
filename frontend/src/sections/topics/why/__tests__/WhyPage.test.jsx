@@ -1169,8 +1169,24 @@ describe("The fork chart", () => {
     unmount();
     // Nothing to say when the two weeks were read whole.
     state.recent = { events, partial: [], range: null };
-    renderPage();
+    const whole = renderPage();
     expect(screen.queryByTestId("why-hero-partial")).toBeNull();
+    whole.unmount();
+    // The two weeks could not all be read: no count, and why.
+    state.recent = {
+      events: null,
+      partial: [],
+      short: true,
+      unread: ["Prompt"],
+      range: null,
+    };
+    renderPage();
+    expect(
+      screen.getByRole("button", { name: "All changes" }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("why-hero-partial")).toHaveTextContent(
+      /^Prompt changes of the last 14 days could not be read$/,
+    );
   });
 
   it("lines the markers up with the plot once the chart reports it", () => {

@@ -6,7 +6,12 @@ import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
 import { liveTopicHref } from "../explore/live/liveModel";
 import { CHANGE_COUNT_STALE_MS } from "./useChangeCount";
-import { allChangesWindow, partialParts, readRange } from "./whatChanged";
+import {
+  allChangesWindow,
+  laneWords,
+  partialParts,
+  readRange,
+} from "./whatChanged";
 import { CONFIDENCE_WORD, formatWhen } from "./whyApi";
 import { useWhyExplainerFlag } from "./whyExplainerFlag";
 
@@ -29,6 +34,19 @@ export function refOpens(ref) {
   return isText(ref?.explanation_id) || ref?.clickable === true;
 }
 
+// Which changes a count by timing leaves out: the parts of a lane left
+// unchecked and the lanes that could not be read ("prompt and speech changes
+// not checked"), by number past two ("changes from 6 sources not checked").
+function leftOut(ref) {
+  const names = [...laneWords(ref.unread), ...partialParts(ref)];
+  if (names.length === 0) return "";
+  const named =
+    names.length > 2
+      ? `changes from ${names.length} sources`
+      : `${names.join(" and ").toLowerCase()} changes`;
+  return `${named} not checked`;
+}
+
 /**
  * The cause and how sure, as the explainer says them: "Prompt v2.4 ·
  * Likely". Without a cause, how many changes fit by timing ("2 changes fit
@@ -46,10 +64,9 @@ export function refLine(ref) {
   }
   const fits = Number(ref.fits);
   if (Number.isFinite(fits) && fits > 0) {
-    const left = partialParts(ref).join(" and ").toLowerCase();
     return [
       `${fits} change${fits === 1 ? "" : "s"} fit by timing`,
-      left && `${left} changes not checked`,
+      leftOut(ref),
     ]
       .filter(Boolean)
       .join(" · ");
