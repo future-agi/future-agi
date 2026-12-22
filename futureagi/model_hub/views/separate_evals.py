@@ -2488,6 +2488,8 @@ class CellErrorLocalizerView(APIView):
             from model_hub.models.error_localizer_model import ErrorLocalizerTask
 
             org = _request_organization(request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
             try:
                 cell = Cell.objects.select_related("dataset").get(
                     id=cell_id, deleted=False
@@ -5881,6 +5883,8 @@ class CompositeEvalDetailView(APIView):
                 return self._gm.bad_request(format_request_error(e))
 
             organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
 
             # Fetch parent composite — must exist and be a composite
             try:
