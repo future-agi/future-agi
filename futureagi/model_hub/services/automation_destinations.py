@@ -374,11 +374,15 @@ def select_unreceipted(rule, project, workspace, user, cap):
 def evaluate_dataset_rule(rule, user, *, dry_run=False, cap=10000):
     from model_hub.services import bulk_selection
     from model_hub.utils.annotation_queue_helpers import (
+        _CH_TRACE_ID_BATCH,
         AUTOMATION_RULE_MATCH_LIMIT_ERROR,
         _automation_rule_filter_error_message,
         _automation_scope_refusal,
         _queue_source_workspace_q,
         _update_rule_stats,
+    )
+    from tracer.services.clickhouse.read_budget import (
+        is_clickhouse_api_read_unavailable_error,
     )
 
     try:
@@ -425,31 +429,44 @@ def evaluate_dataset_rule(rule, user, *, dry_run=False, cap=10000):
                 if rule.source_type == "trace":
                     from tracer.services.clickhouse.v2 import get_reader
 
+                    # A run selects up to ``cap`` traces; that many ids inlined
+                    # into one statement exceed ClickHouse's max_query_size.
+                    # Keep only the ids: a root also carries its input/output.
+                    root_ids: dict[str, None] = {}
+                    found_traces: set[str] = set()
                     with get_reader() as reader:
-                        roots = reader.roots_by_trace_ids(
-                            selected,
-                            project_id=str(project.pk),
-                            org_id=str(rule.organization_id),
-                        )
-                    if {str(span.trace_id) for span in roots} != set(selected):
+                        for start in range(0, len(selected), _CH_TRACE_ID_BATCH):
+                            for root in reader.roots_by_trace_ids(
+                                selected[start : start + _CH_TRACE_ID_BATCH],
+                                project_id=str(project.pk),
+                                org_id=str(rule.organization_id),
+                            ):
+                                found_traces.add(str(root.trace_id))
+                                root_ids[str(root.id)] = None
+                    if found_traces != set(selected):
                         raise ValueError(
                             "One or more selected traces are unavailable in this project."
                         )
-                    span_ids = list(dict.fromkeys(str(span.id) for span in roots))
+                    span_ids = list(root_ids)
                     if len(span_ids) > cap:
                         raise ValueError(AUTOMATION_RULE_MATCH_LIMIT_ERROR)
                 write_dataset_spans(
                     span_ids, dataset, rule.column_span_mapping, project
                 )
                 record_receipts(rule, selected, project.pk)
-    except (
-        bulk_selection.BulkSelectionReadIncomplete,
-        bulk_selection.BulkSelectionAmbiguousIdentity,
-        TimeoutError,
-        ValueError,
-    ) as exc:
+    except Exception as exc:
         # Expected read/identity failures surface after the write savepoint has
         # rolled back; driver text stays out of the public result.
+        if not isinstance(
+            exc,
+            (
+                bulk_selection.BulkSelectionReadIncomplete,
+                bulk_selection.BulkSelectionAmbiguousIdentity,
+                TimeoutError,
+                ValueError,
+            ),
+        ) and not is_clickhouse_api_read_unavailable_error(exc):
+            raise
         logger.warning(
             "automation_rule_dataset_destination_failed",
             rule_id=str(rule.pk),

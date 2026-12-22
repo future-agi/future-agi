@@ -177,6 +177,7 @@ from model_hub.utils.annotation_queue_helpers import (
     resolve_source_object,
     resolve_source_objects_bulk,
     source_belongs_to_item_organization,
+    source_read_project_ids,
 )
 from model_hub.utils.score_recording_gate import ScoreRecordingGate
 from model_hub.utils.utils import send_message_to_channel
@@ -207,6 +208,7 @@ from tracer.models.observation_span import EvalLogger
 from tracer.models.project import Project
 from tracer.models.span_notes import SpanNotes
 from tracer.models.trace import Trace
+from tracer.services.clickhouse.application_read_policy import application_read_context
 from tracer.services.clickhouse.list_cursor import (
     ListCursorError,
     cursor_scope_for_request,
@@ -215,7 +217,6 @@ from tracer.services.clickhouse.list_cursor import (
     list_cursor_boundary_fingerprint,
 )
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
-from tracer.services.clickhouse.v2.query_settings import ch_query_settings
 
 logger = structlog.get_logger(__name__)
 
@@ -5859,27 +5860,34 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 for src in sources
                 if src["source_type"] == "trace"
             ]
-            # A pin reads only the drawer's copy, so the default queue offered
-            # is that copy's project's, not an arbitrary copy's.
-            _span_pin = pinned_by_type.get("observation_span")
-            _trace_pin = pinned_by_type.get("trace")
             if _span_source_ids or _trace_source_ids:
                 from tracer.services.clickhouse.v2 import get_reader as _gr_bulk
 
+                # A pin reads only the drawer's copy, so the default queue
+                # offered is that copy's project's, not an arbitrary copy's.
+                # Without one, only the caller's projects can answer. Both
+                # types take the request's one pin, so either stands for it.
+                _source_projects = source_read_project_ids(
+                    pinned_by_type.get(
+                        "observation_span" if _span_source_ids else "trace"
+                    ),
+                    organization=request.organization,
+                    workspace=getattr(request, "workspace", None),
+                )
                 with _gr_bulk() as _reader_bulk:
                     if _span_source_ids:
                         _ch_scope_by_span = _reader_bulk.scope_by_ids(
-                            _span_source_ids, project_ids=_span_pin
+                            _span_source_ids, project_ids=_source_projects
                         )
                     # root_ids_by_trace_ids reads an empty project list unscoped.
-                    if _trace_source_ids and _trace_pin != []:
+                    if _trace_source_ids and _source_projects != []:
                         _ch_project_by_trace = {
                             tid: pid
                             for tid, (
                                 _root_id,
                                 pid,
                             ) in _reader_bulk.root_ids_by_trace_ids(
-                                _trace_source_ids, project_ids=_trace_pin
+                                _trace_source_ids, project_ids=_source_projects
                             ).items()
                         }
 
@@ -7065,14 +7073,11 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         resolved_ids = result.ids
         fk_field = get_fk_field_name(source_type)
         _add_items_deadline_checkpoint(deadline)
-        remaining_ms = (
-            deadline.remaining_ms(floor_ms=1) if deadline is not None else None
-        )
-        with ch_query_settings(
-            **(
-                {"max_execution_time": remaining_ms / 1000}
-                if remaining_ms is not None
-                else {}
+        # The read policy zeroes a max_execution_time query setting; only this
+        # context makes ClickHouse stop a statement at the request deadline.
+        with application_read_context(
+            execution_cap_ms=(
+                deadline.remaining_ms(floor_ms=1) if deadline is not None else None
             )
         ):
             (
@@ -7086,6 +7091,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 organization=request.organization,
                 workspace=getattr(request, "workspace", None),
                 project_id=project_id,
+                deadline=deadline,
             )
         _add_items_deadline_checkpoint(deadline)
         errors = (

@@ -206,7 +206,13 @@ def is_source_available_for_annotation(source_type, source_obj):
 
 
 def filter_available_source_ids_for_annotation(
-    source_type, source_ids, *, organization=None, workspace=None, project_id=None
+    source_type,
+    source_ids,
+    *,
+    organization=None,
+    workspace=None,
+    project_id=None,
+    deadline=None,
 ):
     """Split resolved filter-mode trace IDs into available / unavailable.
 
@@ -216,9 +222,11 @@ def filter_available_source_ids_for_annotation(
     :func:`_batch_ch_trace_roots`, scoped by ``project_id`` (the filter selection is
     per-project). A trace with no CH root reads as available (it was never resolvable
     as in-progress). FAIL OPEN on a CH error — a transient read must not silently
-    drop every add. ``organization`` / ``workspace`` are already applied upstream by
-    ``resolve_filtered_trace_ids``. Returns ``(available_ids, unavailable_count,
-    unavailable_message, previews_by_id)`` preserving input order. Never query PG.
+    drop every add; a caller with a ``deadline`` must check it again afterwards,
+    because a read stopped by it fails open too. ``organization`` / ``workspace``
+    are already applied upstream by ``resolve_filtered_trace_ids``. Returns
+    ``(available_ids, unavailable_count, unavailable_message, previews_by_id)``
+    preserving input order. Never query PG.
 
     ``previews_by_id`` ({trace_id: payload}) hands the caller the grid preview built
     from the roots this function already read, so the add path can persist
@@ -233,6 +241,7 @@ def filter_available_source_ids_for_annotation(
         ordered_ids,
         project_id=str(project_id) if project_id else None,
         caller="add_items",
+        deadline=deadline,
     )
 
     def _available(trace_id):
@@ -1220,6 +1229,22 @@ def pinned_source_project_ids(
     )
 
 
+def source_read_project_ids(pinned_project_ids, *, organization=None, workspace=None):
+    """Projects a ClickHouse read of a bare trace / span id looks in.
+
+    The pin when there is one, else every project the caller can reach: another
+    tenant can hold a copy of the same id, and an unscoped read may answer with
+    that copy only. ``None`` (no limit) when the caller can reach more than
+    ``_MAX_SOURCE_SCOPE_PROJECTS``; callers compare the project they get back.
+    """
+    if pinned_project_ids is not None:
+        return pinned_project_ids
+    project_ids, over_cap = _org_workspace_project_scope(
+        organization=organization, workspace=workspace
+    )
+    return None if over_cap else project_ids
+
+
 def _tenant_scoped_project(project_id, *, organization=None, workspace=None):
     """Tenant gate for CH-resolved collector sources: return the PG ``Project`` for
     *project_id* iff accessible to the org/workspace, else ``None``. ``organization``
@@ -1780,7 +1805,12 @@ _CH_TRACE_ID_BATCH = 500
 
 
 def _batch_ch_trace_roots(
-    trace_ids, *, project_id=None, caller="render", raise_on_error=False
+    trace_ids,
+    *,
+    project_id=None,
+    caller="render",
+    raise_on_error=False,
+    deadline=None,
 ):
     """Batch CH read of each trace's root span for a render/availability path:
     ``{str(trace_id): CHSpan}`` over *trace_ids* (chunked, LEAN).
@@ -1797,6 +1827,7 @@ def _batch_ch_trace_roots(
     *project_id* is omitted the ``trace_ids`` are already tenant-scoped by the caller.
     CH error → ``{}`` (FAIL OPEN — the per-item branch then does its own point-read
     or renders the ``deleted`` sentinel), or re-raised with ``raise_on_error``.
+    No chunk starts after ``deadline`` (optional); running out is a read error too.
     Backs :class:`CollectorSourceCache` so a list page over CH traces does one read
     per chunk, not one per item."""
     if not trace_ids:
@@ -1809,6 +1840,8 @@ def _batch_ch_trace_roots(
     try:
         with get_reader() as reader:
             for start in range(0, len(ids), _CH_TRACE_ID_BATCH):
+                if deadline is not None:
+                    deadline.remaining_ms(floor_ms=1)
                 chunk = ids[start : start + _CH_TRACE_ID_BATCH]
                 for span in reader.roots_by_trace_ids(
                     chunk,

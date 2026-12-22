@@ -22,7 +22,10 @@ import Iconify from "src/components/iconify";
 import { useScoresForSource, useBulkCreateScores } from "src/api/scores/scores";
 import LabelInput from "src/sections/annotations/queues/annotate/label-input";
 import AddLabelDrawer from "src/components/traceDetailDrawer/AddLabelDrawer";
-import { useGetOrCreateDefaultQueue } from "src/api/annotation-queues/annotation-queues";
+import {
+  extractErrorMessage,
+  useGetOrCreateDefaultQueue,
+} from "src/api/annotation-queues/annotation-queues";
 import ContentSkeleton from "src/components/content-skeleton";
 
 // ---------------------------------------------------------------------------
@@ -70,6 +73,7 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
   const [labelNotes, setLabelNotes] = useState({});
   const [addLabelDrawerOpen, setAddLabelDrawerOpen] = useState(false);
   const [queueLabels, setQueueLabels] = useState([]);
+  const [queueError, setQueueError] = useState("");
   const [labelsFetchKey, setLabelsFetchKey] = useState(0);
   const getOrCreateDefault = useGetOrCreateDefaultQueue();
 
@@ -102,7 +106,14 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
       {
         onSuccess: (response) => {
           const result = response.data?.result || response.data;
+          setQueueError("");
           setQueueLabels(result?.labels || []);
+        },
+        // Without the queue the labels are unknown, not absent.
+        onError: (error) => {
+          setQueueError(
+            extractErrorMessage(error, "Couldn't load the annotation labels."),
+          );
         },
       },
     );
@@ -229,7 +240,7 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
     return (
       <Box sx={{ textAlign: "center", py: 3 }}>
         <Typography variant="body2" color="text.secondary">
-          No annotation labels added to this project.
+          {queueError || "No annotation labels added to this project."}
         </Typography>
         {projectId && (
           <>

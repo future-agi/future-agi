@@ -36,6 +36,7 @@ from model_hub.utils.annotation_queue_helpers import (
     resolve_source_object,
     resolve_source_organization_and_workspace,
     source_project,
+    source_read_project_ids,
     span_source_trace_id,
     tracer_project_id_for_source,
 )
@@ -977,9 +978,14 @@ class ScoreViewSet(viewsets.ModelViewSet):
             # FK that's still in PG). Read the lean ``scope_by_ids`` projection
             # (project_id + trace_id only): pulling the full span row here blows
             # the shared ClickHouse memory limit (code 241) on fat voice spans.
+            read_project_ids = source_read_project_ids(
+                pinned_project_ids,
+                organization=request.organization,
+                workspace=getattr(request, "workspace", None),
+            )
             with get_reader() as reader:
                 span_scope = reader.scope_by_ids(
-                    [str(source_id)], project_ids=pinned_project_ids
+                    [str(source_id)], project_ids=read_project_ids
                 ).get(str(source_id))
             span_belongs_to_org = False
             trace_id = None
