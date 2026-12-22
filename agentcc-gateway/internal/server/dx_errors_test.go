@@ -270,6 +270,10 @@ func TestDXInvalidJSONNamesNoGoTypes(t *testing.T) {
 		`{"error":{"message":"Invalid JSON in request body: the body must be a JSON object, not a number.","type":"invalid_request_error","param":null,"code":"invalid_json"}}`)
 	expectDXAnswer(t, g.chat(t, `{"model":"gpt-4o","messages":"hi"}`, nil), http.StatusBadRequest,
 		`{"error":{"message":"Invalid JSON in request body: \"messages\" must be an array, not a string.","type":"invalid_request_error","param":null,"code":"invalid_json"}}`)
+	expectDXAnswer(t, g.chat(t, `{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}],"extra_body":{"temperature":"hot"}}`, nil), http.StatusBadRequest,
+		`{"error":{"message":"extra_body does not fit the request: \"temperature\" must be a number, not a string.","type":"invalid_request_error","param":"extra_body","code":"invalid_extra_body"}}`)
+	expectDXAnswer(t, dxRequest(g.srv, http.MethodPost, "/v1/batches", `{"requests":"hi"}`, map[string]string{"Authorization": "Bearer " + managedOrgKey}), http.StatusBadRequest,
+		`{"error":{"message":"invalid JSON: \"requests\" must be an array, not a string.","type":"invalid_request_error","param":null,"code":"invalid_request"}}`)
 	// A syntax error keeps encoding/json's description, which names only JSON.
 	expectDXAnswer(t, g.chat(t, `{"model": "gpt-4o", "messages": [`, nil), http.StatusBadRequest,
 		`{"error":{"message":"Invalid JSON in request body: unexpected end of JSON input","type":"invalid_request_error","param":null,"code":"invalid_json"}}`)
