@@ -72,9 +72,6 @@ from decimal import Decimal
 
 from django.db import migrations, transaction
 
-# The reviewer's GitHub login and the pull-request review-comment URL are
-# filled in by the reviewer. scripts/check_update_safety.py refuses this file
-# until both are real.
 UPDATE_SAFETY = {
     "schema_version": 1,
     "risk_classes": ["data_migration"],
@@ -90,8 +87,8 @@ UPDATE_SAFETY = {
         "restores the saved operator and numbers exactly. Rehearse forward and "
         "reverse in the real upgrade/restore run."
     ),
-    "reviewer": "",
-    "review": "",
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/14688#discussion_r5012052324",
     "large_volume_rehearsal": True,
 }
 
