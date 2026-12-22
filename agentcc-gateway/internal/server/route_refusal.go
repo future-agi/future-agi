@@ -15,25 +15,47 @@ import (
 // logging plugin has seen the request.
 //
 // The key is checked first, by the pipeline's own first plugins (the IP ACL,
-// then auth): a request that does not pass gets their refusal, returned here
-// for the caller to answer with instead of err, and no request-log row, so
-// the gateway never writes a row to an organization's log for a request it
-// has not authenticated. A request that passes gets one row, written by the
-// logging plugin as for a refusal inside the pipeline: err's status and
-// error code, error_source "gateway", and no request or response body
-// (RequestFlags.RouteRefused). Then routeRefused returns nil and the caller
-// answers with err as before.
+// then auth). A request they refuse gets their refusal, returned here for
+// the caller to answer with instead of err. Whether it also gets a
+// request-log row depends on how far the key got:
+//
+//   - The key did not authenticate (no key, an unknown, revoked, expired or
+//     inactive key, the IP ACL, a key store that cannot answer): no row, so
+//     the gateway never writes a row to an organization's log for a request
+//     it has not authenticated.
+//   - The key authenticated and auth refused it on the key's own policy (a
+//     model outside its allowed_models, its allowed_ips, its provider list):
+//     one row for that refusal, with the key's id and org, as the pipeline
+//     logs the same refusal (RequestFlags.KeyAuthenticated). Without it,
+//     the org never sees the 403 and its error alerts never fire (TH-15424).
+//
+// A request that passes gets one row for err. Either row is written by the
+// logging plugin as for a refusal inside the pipeline: the answer's status
+// and error code, error_source "gateway", and no request or response body
+// (RequestFlags.RouteRefused). When auth passed, routeRefused returns nil and
+// the caller answers with err as before.
 func (h *Handlers) routeRefused(ctx context.Context, rc *models.RequestContext, err error) *models.APIError {
 	if rc.Flags.AdmissionDryRun != nil {
 		return nil
 	}
 	if apiErr := h.engine.RunRequestPlugins(ctx, rc, "ipacl", "auth"); apiErr != nil {
+		// RunRequestPlugins recorded apiErr on rc: the row, if any, is for
+		// the answer the caller gets.
+		if rc.Flags.KeyAuthenticated {
+			h.logRouteRefusal(ctx, rc)
+		}
 		return apiErr
 	}
 	rc.AddError(err)
+	h.logRouteRefusal(ctx, rc)
+	return nil
+}
+
+// logRouteRefusal writes the request-log row of a route-stage refusal
+// already recorded on rc.
+func (h *Handlers) logRouteRefusal(ctx context.Context, rc *models.RequestContext) {
 	rc.Flags.RouteRefused = true
 	h.engine.RunResponsePlugins(ctx, rc, "logging")
-	return nil
 }
 
 // routeRefusal is routeRefused for a caller that writes either answer the

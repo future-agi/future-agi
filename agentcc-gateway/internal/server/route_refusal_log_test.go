@@ -34,6 +34,8 @@ const (
 	rrlKey      = "sk-agentcc-rrl-org-key-0123456789abcdef"
 	rrlGroupKey = "sk-agentcc-rrl-group-key-0123456789abcd"
 	rrlBadKey   = "sk-agentcc-rrl-not-a-key-0123456789abcd"
+	rrlModelKey = "sk-agentcc-rrl-model-key-0123456789abcd"
+	rrlExpKey   = "sk-agentcc-rrl-expired-key-0123456789ab"
 )
 
 // rrlGateway is a gateway with the auth and logging plugins, its request log
@@ -53,6 +55,8 @@ func rrlGateway(t *testing.T) (srv *Server, up *plUpstream, entries func() []map
 	cfg.Auth.Keys = []config.AuthKeyConfig{
 		{Name: "rrl", Key: rrlKey, Owner: "t", KeyType: "byok", Metadata: map[string]string{"org_id": rrlOrg}},
 		{Name: "rrl-groups", Key: rrlGroupKey, Owner: "t", KeyType: "byok", Metadata: map[string]string{"org_id": rrlOrg, "access_groups": "small"}},
+		{Name: "rrl-models", Key: rrlModelKey, Owner: "t", KeyType: "byok", Models: []string{"other-model"}, Metadata: map[string]string{"org_id": rrlOrg}},
+		{Name: "rrl-expired", Key: rrlExpKey, Owner: "t", KeyType: "byok", ExpiresAt: "2020-01-01T00:00:00Z", Models: []string{"other-model"}, Metadata: map[string]string{"org_id": rrlOrg}},
 	}
 	cfg.Routing.AccessGroups = config.AccessGroupsConfig{"small": {Models: []string{"other-model"}}}
 	off := false
@@ -337,5 +341,61 @@ func TestRouteRefusalLogLeavesLockedServedRowsAlone(t *testing.T) {
 		t.Fatalf("served row has no request_body")
 	} else if b, err := json.Marshal(raw); err != nil || json.Unmarshal(b, &body) != nil {
 		t.Fatalf("served row request_body unreadable: %v", raw)
+	}
+}
+
+// TH-15424: a key that authenticates but asks for a model outside its
+// allowed_models is refused by the auth plugin itself (403
+// model_not_permitted). That refusal is a policy refusal of a known key, so
+// it gets one row naming the key and its org, which Django needs to ingest
+// it (key_org_id) and to fire error.occurred.
+func TestRouteRefusalModelNotPermittedGetsOneRow(t *testing.T) {
+	for _, req := range []rrlRequest{
+		rrlJSON("chat", "/v1/chat/completions", plChatBody),
+		rrlJSON("chat stream", "/v1/chat/completions", `{"model":"m-chat","stream":true,"messages":[{"role":"user","content":"hi"}]}`),
+		rrlJSON("embeddings", "/v1/embeddings", `{"model":"m-chat","input":"hi"}`),
+		rrlJSON("messages", "/v1/messages", `{"model":"m-chat","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`),
+	} {
+		t.Run(req.name, func(t *testing.T) {
+			srv, up, entries := rrlGateway(t)
+			w := rrlDo(srv, req, rrlModelKey, "")
+			if w.Code != http.StatusForbidden {
+				t.Fatalf("-> %d %s, want 403", w.Code, w.Body.String())
+			}
+			if calls := up.snapshot(); len(calls) != 0 {
+				t.Fatalf("upstream calls = %q, want none", calls)
+			}
+			wantCode := "model_not_permitted"
+			if strings.HasPrefix(req.path, "/v1/messages") {
+				wantCode = ""
+			}
+			row := rrlOneRefusalRow(t, w, entries(), wantCode)
+			if row["auth_key_id"] == "" || row["model"] != "m-chat" {
+				t.Errorf("row auth_key_id = %v, model = %v; want the key's id and the requested model", row["auth_key_id"], row["model"])
+			}
+			meta, _ := row["metadata"].(map[string]any)
+			if meta["key_org_id"] != rrlOrg {
+				t.Errorf("row metadata key_org_id = %v, want %q (metadata %v)", meta["key_org_id"], rrlOrg, meta)
+			}
+			if meta["auth_key_id"] != row["auth_key_id"] {
+				t.Errorf("row metadata auth_key_id = %v, want %v", meta["auth_key_id"], row["auth_key_id"])
+			}
+		})
+	}
+}
+
+// A key past its expires_at does not authenticate, whatever its model list:
+// 401 and no row, even for a model the key could not use anyway.
+func TestRouteRefusalExpiredKeyGetsNoRow(t *testing.T) {
+	srv, up, entries := rrlGateway(t)
+	w := rrlDo(srv, rrlJSON("chat", "/v1/chat/completions", plChatBody), rrlExpKey, "")
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("-> %d %s, want 401", w.Code, w.Body.String())
+	}
+	if calls := up.snapshot(); len(calls) != 0 {
+		t.Fatalf("upstream calls = %q, want none", calls)
+	}
+	if rows := entries(); len(rows) != 0 {
+		t.Fatalf("%d request-log rows for an expired key, want none: %v", len(rows), rows)
 	}
 }
