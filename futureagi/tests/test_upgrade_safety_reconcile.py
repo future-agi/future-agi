@@ -122,7 +122,10 @@ def test_saved_view_and_null_end_user_id_tolerant_readers():
     )
     serialized = SavedViewListSerializer(view).data
     assert serialized["name"] == "Legacy View"
-    assert "revision" not in serialized
+    assert serialized["revision"] == 1
+    assert serialized["is_owner"] is False
+    assert serialized["can_edit"] is False
+    assert serialized["can_delete"] is False
 
     # Seed traces & spans with both non-null end_user and collector-redacted NULL end_user (#9482)
     end_user = EndUser.objects.create(
