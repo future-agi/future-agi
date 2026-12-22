@@ -2093,49 +2093,15 @@ def _account_deletion_error(
     *,
     check_dependents: bool = True,
 ) -> str | None:
-    from django.db.models import Exists
-    from django.db.models.functions import Collate, Lower
-
-    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
     from accounts.models.organization_membership import OrganizationMembership
+    from accounts.services.organization_access import (
+        can_manage_member,
+        pending_invite_levels,
+    )
 
     # The caller holds both account locks. Take invite locks before membership
     # locks, in the same order as organization role changes.
-    pending = OrganizationInvite.objects.select_for_update().filter(
-        organization=organization,
-        status=InviteStatus.PENDING,
-    )
-    if target.email.isascii():
-        mailbox = target.email.lower()
-        siblings = (
-            User.objects.alias(mailbox=Lower(Collate("email", "C")))
-            .filter(mailbox=mailbox)
-            .exclude(pk=target.pk)
-        )
-        target_levels: list[int] = list(
-            pending.alias(mailbox=Lower(Collate("target_email", "C")))
-            .filter(
-                Q(accepted_by_id=target.pk)
-                | (
-                    Q(accepted_by__isnull=True)
-                    & (
-                        Q(target_email=target.email)
-                        | (Q(mailbox=mailbox) & ~Exists(siblings))
-                    )
-                )
-            )
-            .order_by("pk")
-            .values_list("level", flat=True)
-        )
-    else:
-        target_levels = list(
-            pending.filter(
-                Q(accepted_by_id=target.pk)
-                | Q(accepted_by__isnull=True, target_email=target.email)
-            )
-            .order_by("pk")
-            .values_list("level", flat=True)
-        )
+    target_levels = pending_invite_levels(target, organization, for_update=True)
     # Rank and organization scope are decided from the same locked history,
     # including rows that can be restored in place.
     actor_membership = Q(user=actor, organization=organization, deleted=False)
@@ -2164,10 +2130,15 @@ def _account_deletion_error(
             target_levels.append(legacy_level)
 
     if (
-        actor_level < Level.ADMIN
-        or not target_levels
+        not target_levels
         or min(target_levels) <= 0
-        or (actor_level < Level.OWNER and actor_level <= max(target_levels))
+        or not can_manage_member(
+            actor,
+            target,
+            organization,
+            actor_level=actor_level,
+            target_level=max(target_levels),
+        )
     ):
         return "You cannot delete a user at or above your own level."
     if has_other_membership or (

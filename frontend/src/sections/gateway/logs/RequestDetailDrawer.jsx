@@ -67,7 +67,12 @@ import MetricStrip from "src/components/metric-strip";
 import { actionName } from "../guardrails/catalog/actions";
 import { ruleLabel } from "../guardrails/catalog/rule-model";
 import { CopyRuleId } from "../guardrails/logs/RuleIdentity";
-import { BILLING_MODE_LABEL, providerLabel } from "../utils/providerLabel";
+import {
+  BILLING_MODE_LABEL,
+  isManagedMode,
+  providerLabel,
+} from "../utils/providerLabel";
+import { providerDisplayName } from "../providers/providerDisplayName";
 import { GatewayContext } from "../context/GatewayContext";
 import { useApiKeys } from "../keys/hooks/useApiKeys";
 
@@ -938,7 +943,12 @@ const RequestDetailDrawer = ({
             )}
             <span>{resolved}</span>
             {log.provider && (
-              <span>· {providerLabel(log.provider, billingMode)}</span>
+              <span>
+                ·{" "}
+                {isManagedMode(billingMode)
+                  ? providerLabel(log.provider, billingMode)
+                  : providerDisplayName({ name: log.provider })}
+              </span>
             )}
             <span>
               · <EventTime value={log.started_at} />

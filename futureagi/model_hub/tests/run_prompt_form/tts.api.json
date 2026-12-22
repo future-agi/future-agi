@@ -1,0 +1,144 @@
+{
+  "model_type": "tts",
+  "row": {
+    "model_name": "eleven_multilingual_v2",
+    "providers": "elevenlabs",
+    "is_available": true,
+    "logo_url": null,
+    "best_for": [
+      "voice generation"
+    ],
+    "use_case": null,
+    "cutoff": null,
+    "rate_limits": {
+      "requests_per_minute": 10
+    },
+    "latency": 300,
+    "pricing": {
+      "input_per_1M_characters": 330.0
+    },
+    "type": "tts"
+  },
+  "voices": {
+    "default": "Alicia",
+    "voices": [
+      {
+        "value": "Alicia",
+        "label": "Alicia"
+      }
+    ]
+  },
+  "model_params": {
+    "sliders": [
+      {
+        "label": "stability",
+        "min": 0.0,
+        "max": 1.0,
+        "step": 0.01,
+        "default": 0.5
+      },
+      {
+        "label": "similarity_boost",
+        "min": 0.0,
+        "max": 1.0,
+        "step": 0.01,
+        "default": 0.75
+      },
+      {
+        "label": "style",
+        "min": 0.0,
+        "max": 1.0,
+        "step": 0.01,
+        "default": 0.0
+      }
+    ],
+    "boolean": [
+      {
+        "label": "use_speaker_boost",
+        "default": true
+      }
+    ],
+    "dropdowns": [
+      {
+        "label": "output_format",
+        "options": [
+          "mp3_22050_32",
+          "mp3_44100_128"
+        ],
+        "default": "mp3_44100_128"
+      }
+    ]
+  },
+  "saved": {
+    "dataset_id": "dataset-1",
+    "name": "Answer 2",
+    "model": "eleven_multilingual_v2",
+    "messages": [
+      {
+        "role": "system",
+        "content": [
+          {
+            "text": "",
+            "type": "text"
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "text": "Reply to {{Question}}",
+            "type": "text"
+          }
+        ]
+      }
+    ],
+    "temperature": null,
+    "frequency_penalty": null,
+    "presence_penalty": null,
+    "max_tokens": null,
+    "top_p": null,
+    "response_format": "text",
+    "tool_choice": null,
+    "tools": [],
+    "output_format": "audio",
+    "concurrency": 5,
+    "run_prompt_config": {
+      "type": "tts",
+      "style": 0,
+      "voice": "Alicia",
+      "cutoff": null,
+      "latency": 300,
+      "logoUrl": "/assets/provider-logos/elevenlabs.svg",
+      "pricing": {
+        "input_per_1M_characters": 330
+      },
+      "best_for": [
+        "voice generation"
+      ],
+      "booleans": {},
+      "logo_url": "/assets/provider-logos/elevenlabs.svg",
+      "use_case": null,
+      "voice_id": "Alicia",
+      "dropdowns": {
+        "outputFormat": "mp3_44100_128"
+      },
+      "modelName": "eleven_multilingual_v2",
+      "modelType": "",
+      "providers": "elevenlabs",
+      "stability": 0.5,
+      "model_name": "eleven_multilingual_v2",
+      "model_type": "tts",
+      "isAvailable": true,
+      "rate_limits": {
+        "requests_per_minute": 10
+      },
+      "is_available": true,
+      "similarityBoost": 0.75,
+      "temperature": null,
+      "frequency_penalty": null,
+      "presence_penalty": null,
+      "top_p": null
+    }
+  }
+}

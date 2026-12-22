@@ -649,7 +649,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			// A failing upstream sends an error object in place of a chunk. Read it
 			// through parseStreamError/parseError so Vertex bodies that echo the
 			// bearer token are withheld, and drop a token the upstream rejected.
-			if apiErr := parseStreamError(data); apiErr != nil || isStreamErrorEvent(data) {
+			if apiErr := parseStreamError(data, p.apiKey, sentSecret); apiErr != nil || isStreamErrorEvent(data) {
 				if apiErr == nil {
 					apiErr = p.parseError(http.StatusBadGateway, []byte(data), sentSecret)
 					apiErr.ProviderStatus = 0
@@ -770,7 +770,7 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 				return nil, resp.StatusCode, withheld
 			}
 		}
-		return nil, resp.StatusCode, common.NativeHTTPError(resp.StatusCode, respBody)
+		return nil, resp.StatusCode, common.NativeHTTPError(resp.StatusCode, respBody, p.apiKey, sentSecret)
 	}
 
 	body := resp.Body
@@ -820,6 +820,9 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 				return nil, resp.StatusCode, nil
 			}
 		}
+		// The adapter's own keys go first, exactly: the shared patterns do not
+		// know every key's shape, and may rewrite only part of one.
+		respBody = []byte(models.RemoveNamedSecrets(string(respBody), p.apiKey, sentSecret))
 		respBody = streaming.RedactErrorEvent(streaming.Event{Raw: respBody}).Raw
 	}
 

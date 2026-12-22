@@ -185,16 +185,12 @@ rotate_published_api_secret_pepper() {
   ok "Rotated FI_API_SECRET_PEPPER (the previous value moved to retired)"
 }
 
+# What bin/install generates comes from deploy/secrets-manifest.toml, through
+# the generated bin/lib/secrets-manifest.sh (scripts/secrets_manifest.py).
 # FI_API_SECRET_PEPPER is handled separately below (generated fresh on new
 # installs; rotated with the previous value retired on upgrades).
-INSTALL_SECRETS=(
-  SECRET_KEY
-  PG_PASSWORD
-  MINIO_ROOT_PASSWORD
-  AGENTCC_INTERNAL_API_KEY
-  AGENTCC_ADMIN_TOKEN
-  CH_PASSWORD
-)
+. "${BASH_SOURCE[0]%/*}/secrets-manifest.sh"
+INSTALL_SECRETS=("${MANIFEST_FRESH_SECRETS[@]}")
 
 # Sets _CLICKHOUSE_RUNNING_PASSWORD to the container's value, or empty on
 # installs whose release ignored CH_PASSWORD. Fails if it cannot inspect one.
