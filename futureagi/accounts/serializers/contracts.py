@@ -101,7 +101,6 @@ class TokenRefreshRequestSerializer(serializers.Serializer):
     # (accounts/middleware/refresh_cookie.py).
     refresh = serializers.CharField(required=False, allow_blank=True)
     recaptcha_response = serializers.CharField(required=False, allow_blank=True)
-    localhost_bypass = serializers.BooleanField(required=False, default=False)
 
 
 class TimezoneRequestSerializer(serializers.Serializer):
