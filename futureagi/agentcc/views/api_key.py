@@ -140,6 +140,7 @@ class AgentccAPIKeyViewSet(
             messages.append(f"{field}: {', '.join(str(e) for e in field_errors)}")
         return "; ".join(messages)
 
+    @swagger_auto_schema(request_body=AgentccAPIKeyCreateSerializer)
     def create(self, request, *args, **kwargs):
         try:
             serializer = AgentccAPIKeyCreateSerializer(data=request.data)
