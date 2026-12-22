@@ -21528,8 +21528,26 @@
         "/agentcc/org-configs/bulk/": {
             "get": {
                 "operationId": "agentcc_org-configs_bulk_list",
-                "description": "Bulk endpoint for gateway startup sync.\nReturns all active org configs keyed by org ID, plus the ids of orgs whose\npayload cannot be built (any error but a transient one), or has no room in\nthe response budget. A transient error (database, timeout, connection)\nfails the request (503) instead.\nAuthenticated by admin token (not user JWT).",
-                "parameters": [],
+                "description": "Bulk endpoint for gateway startup sync.\nReturns all active org configs keyed by org ID, plus the ids of orgs whose\npayload cannot be built (any error but a transient one), or has no room in\nthe response budget. A transient error (database, timeout, connection)\nfails the request (503) instead.\n\nWith ``limit`` the orgs come in pages, in org id order. A page ends at\n``limit`` orgs, or before the org that would take it over the response\nbudget, so no org is left out for the size of the others. While more orgs\nremain, ``next_after_id`` is the ``after_id`` of the next page.\n\nAuthenticated by admin token (not user JWT).",
+                "parameters": [
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Most orgs to return in one page. Without it, every org is returned in one answer.",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 500,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "after_id",
+                        "in": "query",
+                        "description": "Return the orgs after this org id: the next_after_id of the page before. Needs limit.",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -21552,7 +21570,9 @@
                 },
                 "tags": [
                     "agentcc"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": []
         },
@@ -196849,6 +196869,12 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "next_after_id": {
+                    "title": "Next after id",
+                    "description": "The after_id of the next page. Sent only with limit, while more orgs remain.",
+                    "type": "string",
+                    "format": "uuid"
                 }
             }
         },

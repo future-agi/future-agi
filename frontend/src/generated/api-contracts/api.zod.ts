@@ -13929,8 +13929,32 @@ Returns all active org configs keyed by org ID, plus the ids of orgs whose
 payload cannot be built (any error but a transient one), or has no room in
 the response budget. A transient error (database, timeout, connection)
 fails the request (503) instead.
+
+With ``limit`` the orgs come in pages, in org id order. A page ends at
+``limit`` orgs, or before the org that would take it over the response
+budget, so no org is left out for the size of the others. While more orgs
+remain, ``next_after_id`` is the ``after_id`` of the next page.
+
 Authenticated by admin token (not user JWT).
  */
+export const agentccOrgConfigsBulkListQueryLimitMax = 500;
+
+export const AgentccOrgConfigsBulkListQueryParams = zod.object({
+  limit: zod
+    .number()
+    .min(1)
+    .max(agentccOrgConfigsBulkListQueryLimitMax)
+    .optional()
+    .describe(
+      "Most orgs to return in one page. Without it, every org is returned in one answer.",
+    ),
+  after_id: zod
+    .guid()
+    .optional()
+    .describe(
+      "Return the orgs after this org id: the next_after_id of the page before. Needs limit.",
+    ),
+});
 
 export const AgentccOrgConfigsBulkListResponse = zod.object({
   status: zod.boolean(),
@@ -13959,6 +13983,12 @@ export const AgentccOrgConfigsBulkListResponse = zod.object({
     .array(zod.string().min(1))
     .describe(
       "Orgs with an active config that could not be built. The gateway keeps their last good config instead of dropping them.",
+    ),
+  next_after_id: zod
+    .guid()
+    .optional()
+    .describe(
+      "The after_id of the next page. Sent only with limit, while more orgs remain.",
     ),
 });
 
