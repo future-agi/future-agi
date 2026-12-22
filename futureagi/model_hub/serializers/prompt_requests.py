@@ -1,5 +1,7 @@
 """Request contracts for prompt-template operations."""
 
+from typing import Any
+
 from rest_framework import serializers
 
 from model_hub.serializers.experiments import (
@@ -146,7 +148,7 @@ class PromptCreateDraftResultSerializer(PromptHistoryExecutionSerializer):
         # This only describes a response, so skip the model's
         # (original_template, template_version) uniqueness check: the row it
         # describes already exists.
-        validators = []
+        validators: list[Any] = []
 
 
 class PromptCreateDraftResponseSerializer(serializers.Serializer):
