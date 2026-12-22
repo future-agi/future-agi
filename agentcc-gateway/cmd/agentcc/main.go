@@ -1048,6 +1048,7 @@ func buildBudgetPlugin(cfg *config.Config, tenantStore *tenant.Store, redisBudge
 	}
 	pricing := budgetplugin.NewPricingLookup(cfg.CostTracking.CustomPricing)
 	p := budgetplugin.New(tracker, pricing, cfg.Budgets.Enabled, tenantStore)
+	p.SetMaxCallTime(cfg.Server.MaxRequestTimeout)
 	sharedGlobal := false
 	if redisBudgetStore != nil {
 		p.SetRedisBudget(redisBudgetStore)

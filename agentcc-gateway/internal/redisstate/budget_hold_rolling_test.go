@@ -279,10 +279,11 @@ func TestReserveHoldLoneCallNeedsAnUnspentLimit(t *testing.T) {
 // budget when its time runs out.
 func TestReserveHoldLeftBehindExpires(t *testing.T) {
 	r := newRollingBudget(t)
-	if !r.newReserve("left", 1, 50*time.Millisecond, true) || r.newReserve("next", 0.5, time.Minute, true) {
+	r.store.at = time.Date(2026, 5, 4, 12, 0, 0, 0, time.UTC)
+	if !r.newReserve("left", 1, time.Minute, true) || r.newReserve("next", 0.5, time.Minute, true) {
 		t.Fatal("want the whole limit held and the next call refused")
 	}
-	time.Sleep(60 * time.Millisecond)
+	r.store.at = r.store.at.Add(2 * time.Minute)
 	if !r.newReserve("later", 0.5, time.Minute, true) {
 		t.Fatal("the hold outlived its time")
 	}

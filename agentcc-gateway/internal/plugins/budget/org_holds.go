@@ -1,6 +1,7 @@
 package budget
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -11,7 +12,31 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-const orgHoldTTL = 2 * time.Minute
+const (
+	// orgHoldGrace is how long a hold outlives its call's deadline: the time
+	// the call has to settle.
+	orgHoldGrace = 30 * time.Second
+	// defaultMaxCallTime bounds a call with no deadline where the server's own
+	// ceiling is not set (SetMaxCallTime).
+	defaultMaxCallTime = 5 * time.Minute
+)
+
+// SetMaxCallTime gives the plugin server.max_request_timeout, the longest a
+// call may run; set it before the gateway serves.
+func (p *Plugin) SetMaxCallTime(d time.Duration) { p.maxCallTime = d }
+
+// orgHoldTTL is how long a shared hold of the call under ctx lives when no
+// release arrives: past the end of the call, or a long call would run without
+// one.
+func (p *Plugin) orgHoldTTL(ctx context.Context) time.Duration {
+	if deadline, ok := ctx.Deadline(); ok {
+		return max(time.Until(deadline), 0) + orgHoldGrace
+	}
+	if p.maxCallTime > 0 {
+		return p.maxCallTime + orgHoldGrace
+	}
+	return defaultMaxCallTime + orgHoldGrace
+}
 
 type orgPendingHold struct {
 	counter    *orgBudgetCounter
@@ -207,7 +232,7 @@ func holdsFullRefusal(rc *models.RequestContext, level, key, period string, limi
 // blocking levels checked in checkOrgHierarchicalBudgets. Caller must hold
 // hc.reserveMu. Returns a refusal error (and rolls back any partial holds) if
 // a cross-replica Redis hold rejects the request.
-func (p *Plugin) placeOrgHolds(rc *models.RequestContext, pending []orgPendingHold, now time.Time) *models.APIError {
+func (p *Plugin) placeOrgHolds(ctx context.Context, rc *models.RequestContext, pending []orgPendingHold, now time.Time) *models.APIError {
 	if len(pending) == 0 {
 		return nil
 	}
@@ -229,7 +254,9 @@ func (p *Plugin) placeOrgHolds(rc *models.RequestContext, pending []orgPendingHo
 		if durable != nil {
 			holdID = fmt.Sprintf("obh-%p-%d-%d", p, now.UnixNano(), p.orgHoldSeq.Add(1))
 			durableKey = redisKeyPart(h.key)
-			_, allowed, ok := durable.ReserveHold(h.orgID, h.level, durableKey, h.period, h.model, holdID, h.amount, h.limit, h.modelLimit, orgHoldTTL, h.admitLone)
+			_, allowed, ok := durable.ReserveHold(h.orgID, h.level, durableKey, h.period, h.model, holdID, h.amount, h.limit, h.modelLimit, p.orgHoldTTL(ctx), h.admitLone)
+			// With no answer (!ok) the script may still have run: the id is
+			// kept, so the release takes back what it may hold.
 			if ok && !allowed {
 				rollback()
 				limit := h.limit
@@ -239,9 +266,6 @@ func (p *Plugin) placeOrgHolds(rc *models.RequestContext, pending []orgPendingHo
 				// Another replica may have spent the limit since it was read
 				// here; the retry is then told so.
 				return holdsFullRefusal(rc, h.level, h.key, h.period, limit, now)
-			}
-			if !ok {
-				holdID = ""
 			}
 		}
 

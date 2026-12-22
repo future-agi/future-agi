@@ -58,7 +58,8 @@ type Plugin struct {
 	now          func() time.Time   // the clock; time.Now outside tests
 
 	// estimate is the worst-case cost of a call (SetAdmissionEstimator).
-	estimate func(rc *models.RequestContext) CallEstimate
+	estimate    func(rc *models.RequestContext) CallEstimate
+	maxCallTime time.Duration // SetMaxCallTime
 
 	unpricedWarned      sync.Map     // model -> struct{}: models already warned about
 	unpricedWarnedCount atomic.Int32 // size of unpricedWarned, for the cap
@@ -442,7 +443,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		if orgID != "" {
 			orgCfg := p.tenantStore.Get(orgID)
 			if orgCfg != nil && orgCfg.Budgets != nil && orgCfg.Budgets.Enabled {
-				if err := p.checkOrgHierarchicalBudgets(orgCfg.Budgets, orgID, rc); err != nil {
+				if err := p.checkOrgHierarchicalBudgets(ctx, orgCfg.Budgets, orgID, rc); err != nil {
 					return pipeline.ResultError(err)
 				}
 			}
@@ -506,7 +507,7 @@ func enforcedLevel(lc *tenant.BudgetLevelConfig) bool {
 }
 
 // checkOrgHierarchicalBudgets checks all per-org budget levels and returns an error if blocked.
-func (p *Plugin) checkOrgHierarchicalBudgets(budgets *tenant.BudgetsConfig, orgID string, rc *models.RequestContext) *models.APIError {
+func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, budgets *tenant.BudgetsConfig, orgID string, rc *models.RequestContext) *models.APIError {
 	hc := p.getOrgHierarchy(orgID)
 	id := extractIdentity(rc)
 	now := p.clock()
@@ -601,7 +602,7 @@ func (p *Plugin) checkOrgHierarchicalBudgets(budgets *tenant.BudgetsConfig, orgI
 
 	// Atomically place in-flight holds on all blocking levels before releasing
 	// reserveMu so concurrent bursts cannot overshoot a hard budget.
-	if err := p.placeOrgHolds(rc, pendingHolds, now); err != nil {
+	if err := p.placeOrgHolds(ctx, rc, pendingHolds, now); err != nil {
 		return err
 	}
 
@@ -747,7 +748,8 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 		}
 	}
 
-	if blocks && holdAmt > 0 {
+	// A level with no total limit and none for this model limits nothing here.
+	if blocks && holdAmt > 0 && (c.limit > 0 || bookedLimit > 0) {
 		*pendingHolds = append(*pendingHolds, orgPendingHold{
 			counter:    bc,
 			orgID:      c.orgID,
