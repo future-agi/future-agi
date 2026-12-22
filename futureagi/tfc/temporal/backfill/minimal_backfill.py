@@ -1,15 +1,22 @@
 """Resumable Temporal backfill for historical Vapi recordings.
 
-Source URL state is the ledger. No billing, manifests, or auxiliary status tables.
+Source URL state is the ledger. No billing, manifests, auxiliary status or staging
+tables.
 
-ClickHouse observability updates use ReplacingMergeTree version-bump inserts:
-- attrs Map columns via mapUpdate(s.map, patch_map) with patch-only staging
+ClickHouse observability updates add a new version of a ReplacingMergeTree row:
+- A page activity picks the rows of a batch: their identity and version. The
+  workflow records the page, so every attempt of the batch works on those rows.
+- One INSERT ... SELECT rewrites them from the table itself, joined to patches sent
+  with that statement. A row is rewritten only while its newest version is the one
+  the page read, and gets that version + 1, so any later update or delete wins.
+- attrs Map columns via mapUpdate(s.map, patch_map) with patch-only rows
 - attributes_extra (String JSON after migration 013) via exact URL rewrite only
   when the old URL is present in the text
 """
 
 from __future__ import annotations
 
+import contextvars
 import copy
 import json
 import os
@@ -18,12 +25,15 @@ import threading
 import time
 import urllib.parse
 import uuid
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import Any, NoReturn
 
 from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
+from temporalio.exceptions import ApplicationError
 
 PATHS = {
     "mono_combined": (
@@ -50,10 +60,33 @@ TOP_FIELD = {"mono_combined": "recording_url", "stereo": "stereo_recording_url"}
 # ``.r2.dev`` matches any public R2 bucket. That is acceptable: these markers only
 # select rows to rehost, and a direct URL is fetched through ``safe_fetch``.
 VAPI_HOST_MARKERS = ("storage.vapi.ai", "api.vapi.ai", ".r2.dev")
-RUN_ID_RE = re.compile(r"^[A-Za-z0-9_]+$")
 _SAFE_CALL_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _API_RATE_LOCK = threading.Lock()
 _API_NEXT_REQUEST_AT = 0.0
+# How often a blocked ClickHouse statement heartbeats, well inside the batch's
+# 2 minute heartbeat timeout.
+HEARTBEAT_SECONDS = 20.0
+# Rows per ClickHouse batch. A batch then spans at most 100 daily partitions, the
+# most ClickHouse accepts in one insert by default.
+MAX_PAGE_ROWS = 100
+# The ``spans`` sort key: FINAL keeps the newest row of each.
+SPANS_SORT_KEY = (
+    "project_id, observation_type, service_name, "
+    "toStartOfHour(start_time), trace_id, id"
+)
+# One live row: the sort key with the exact start_time (see
+# ``collector_tombstones``, where one span id can have several). start_time travels
+# as the UTC text ClickHouse prints, because the driver cuts a bound datetime to
+# whole seconds.
+SPAN_IDENTITY_SQL = "observation_type,service_name,toString(start_time),trace_id,id"
+# The patches of a batch, sent as external data with the statement that uses them.
+PATCH_TABLE = "_vapi_backfill_patches"
+# Typed JSON columns of ``spans``. ClickHouse 25.3 cannot hash the JSON type, so the
+# proof gate hashes their text, which lists the paths in sorted order.
+JSON_COLUMNS = frozenset({"resource_attrs", "metadata"})
+# How long one page activity may walk empty days before the next one goes on, well
+# inside its 20 minute timeout.
+PAGE_SCAN_SECONDS = 600.0
 
 
 @dataclass
@@ -65,10 +98,12 @@ class VapiBackfillInput:
     shards: int = 1
     shard: int = 0
     batch_size: int = 100
-    # ClickHouse keyset cursor
+    # ClickHouse keyset cursor: the identity of the last row of the page before
     cursor_time: str | None = None
     cursor_id: str | None = None
     cursor_trace_id: str | None = None
+    cursor_type: str | None = None
+    cursor_service: str | None = None
     # map = cheap attrs Map scan; extra = day-chunked attributes_extra-only scan
     ch_scan_phase: str = "map"
     cursor_day: str | None = None
@@ -93,12 +128,15 @@ class VapiBackfillInput:
 @dataclass
 class VapiBackfillResult:
     processed: int = 0
+    # simulation: artifacts rewritten; observability: span rows written
     changed: int = 0
     skipped: int = 0
     fatal: int = 0
     cursor_time: str | None = None
     cursor_id: str | None = None
     cursor_trace_id: str | None = None
+    cursor_type: str | None = None
+    cursor_service: str | None = None
     ch_scan_phase: str = "map"
     cursor_day: str | None = None
     ce_cursor_time: str | None = None
@@ -107,6 +145,92 @@ class VapiBackfillResult:
     snap_cursor_id: str | None = None
     done: bool = True
     errors: list[str] = field(default_factory=list)
+
+
+# Where the next batch starts, carried from a result to the next input as a set.
+CURSOR_FIELDS = (
+    "cursor_time",
+    "cursor_id",
+    "cursor_trace_id",
+    "cursor_type",
+    "cursor_service",
+    "ch_scan_phase",
+    "cursor_day",
+    "ce_cursor_time",
+    "ce_cursor_id",
+    "snap_cursor_time",
+    "snap_cursor_id",
+)
+
+
+def _cursors(source: VapiBackfillInput | VapiBackfillResult) -> dict[str, Any]:
+    return {name: getattr(source, name) for name in CURSOR_FIELDS}
+
+
+@dataclass
+class VapiSpanKey:
+    """One ``spans`` row of a page: its identity and the version the page read."""
+
+    observation_type: str
+    service_name: str
+    start_time: str
+    trace_id: str
+    span_id: str
+    version: int
+
+    @property
+    def identity(self) -> tuple[str, ...]:
+        """The values of ``SPAN_IDENTITY_SQL``, in its order."""
+        return (
+            self.observation_type,
+            self.service_name,
+            self.start_time,
+            self.trace_id,
+            self.span_id,
+        )
+
+
+@dataclass
+class VapiSpanPage:
+    """The rows of one batch, and a result with no counts: where the next starts."""
+
+    keys: list[VapiSpanKey] = field(default_factory=list)
+    result: VapiBackfillResult = field(default_factory=VapiBackfillResult)
+
+
+@dataclass
+class SpanPatch:
+    """The change to one row. ``extra`` is the whole new text, or None to keep it."""
+
+    key: VapiSpanKey
+    patch_map: dict[str, str]
+    extra: str | None = None
+
+
+@contextmanager
+def _heartbeats(*details: Any) -> Iterator[None]:
+    """Heartbeat from a helper thread while this one waits for ClickHouse.
+
+    The helper runs in a copy of this thread's context, where
+    ``activity.heartbeat`` finds the activity it belongs to.
+    """
+    stop = threading.Event()
+    context = contextvars.copy_context()
+
+    def beat() -> None:
+        while not stop.wait(HEARTBEAT_SECONDS):
+            try:
+                context.run(activity.heartbeat, *details)
+            except Exception:  # noqa: BLE001 - one missed beat must not end the rest
+                continue
+
+    helper = threading.Thread(target=beat, name="vapi-backfill-heartbeat", daemon=True)
+    helper.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        helper.join()
 
 
 def _get(value: dict[str, Any], path: tuple[str, ...]) -> Any:
@@ -970,12 +1094,21 @@ def _json_replace(raw: str, replacements: dict[str, str]) -> tuple[str, bool]:
     return json.dumps(rewritten, separators=(",", ":"), ensure_ascii=False), changed
 
 
-def _mapping_table(run_id: str, shard: int) -> str:
-    if not RUN_ID_RE.fullmatch(run_id):
-        raise ValueError("invalid run_id")
-    if shard < 0:
-        raise ValueError("invalid shard")
-    return f"backfill_mapping_{run_id}_{shard}"
+def _require_spans_engine(ch: Any) -> None:
+    """Refuse a ``spans`` table where FINAL would not settle the newest row.
+
+    The rewrite relies on it. Plain, Replicated and Shared ReplacingMergeTree
+    tables qualify; a Distributed table or another sort key does not.
+    """
+    rows = ch.execute(
+        "SELECT engine, sorting_key FROM system.tables WHERE database=currentDatabase() AND name='spans'"
+    )
+    engine, sorting_key = rows[0] if rows else ("", "")
+    if not engine.endswith("ReplacingMergeTree") or sorting_key != SPANS_SORT_KEY:
+        raise RuntimeError(
+            "Vapi recording backfill needs a ReplacingMergeTree spans table sorted "
+            f"by ({SPANS_SORT_KEY}); found {engine or 'no table'} ({sorting_key})"
+        )
 
 
 def _ch_shape(ch: Any) -> tuple[str, str | None, str, str, str]:
@@ -984,8 +1117,8 @@ def _ch_shape(ch: Any) -> tuple[str, str | None, str, str, str]:
     shape = detect_spans_table_shape(ch.execute)
     if shape not in {"v1", "v2"}:
         raise RuntimeError(f"Unsupported spans shape {shape}")
-    # v1 uses _peerdb_version counters. Stamping time.time_ns() would dominate
-    # later CDC and can resurrect soft-deleted rows. Prod is v2-only.
+    # v1 uses _peerdb_version counters, so the version after the one read can be the
+    # next change's own, a soft delete included. Prod is v2-only.
     if shape == "v1":
         raise RuntimeError(
             "Vapi recording backfill requires spans v2 (_version); "
@@ -1051,7 +1184,192 @@ def _ch_scan_settings(*, max_memory_bytes: int | None = None) -> dict[str, Any]:
         # Prefer external spill over abort when possible.
         "max_bytes_before_external_group_by": memory // 2,
         "max_bytes_before_external_sort": memory // 2,
+        # A skip index on is_deleted could hide a newer deleted row from FINAL.
+        "use_skip_indexes_if_final": 0,
     }
+
+
+def _ch_key_scope(
+    project_id: str, keys: list[VapiSpanKey]
+) -> tuple[str, dict[str, Any]]:
+    """Narrow a ``spans`` read to the sort keys of these rows.
+
+    Safe before FINAL: every version of a row shares its sort key. The exact
+    start_time is left out, since a newer row of the same sort key can differ in it.
+    """
+    return (
+        "project_id=%(project)s AND toDate(start_time) IN %(days)s "
+        "AND toStartOfHour(start_time) IN %(hours)s "
+        "AND observation_type IN %(types)s AND service_name IN %(services)s "
+        "AND trace_id IN %(traces)s AND id IN %(ids)s",
+        {
+            "project": project_id,
+            "days": tuple(dict.fromkeys(key.start_time[:10] for key in keys)),
+            "hours": tuple(
+                dict.fromkeys(f"{key.start_time[:13]}:00:00" for key in keys)
+            ),
+            "types": tuple(dict.fromkeys(key.observation_type for key in keys)),
+            "services": tuple(dict.fromkeys(key.service_name for key in keys)),
+            "traces": tuple(dict.fromkeys(key.trace_id for key in keys)),
+            "ids": tuple(dict.fromkeys(key.span_id for key in keys)),
+        },
+    )
+
+
+def _ch_newest_rows(
+    execute: Callable[..., Any],
+    *,
+    columns: list[str],
+    project_id: str,
+    keys: list[VapiSpanKey],
+    version_col: str,
+    deleted_col: str,
+) -> dict[tuple[str, ...], tuple[Any, ...]]:
+    """``{identity: (version, *columns)}`` of these rows, newest version, live only."""
+    scope, params = _ch_key_scope(project_id, keys)
+    rows = execute(
+        f"SELECT {','.join([SPAN_IDENTITY_SQL, version_col, *columns])} "
+        f"FROM spans FINAL PREWHERE {scope} WHERE {deleted_col}=0",
+        params,
+        settings=_ch_scan_settings(),
+    )
+    return {tuple(row[:5]): (int(row[5]), *row[6:]) for row in rows}
+
+
+def _ch_page_keys(
+    ch: Any,
+    *,
+    inp: VapiBackfillInput,
+    predicate: str,
+    version_col: str,
+    deleted_col: str,
+    limit: int,
+    after: tuple[str, ...] | None,
+    day: str | None = None,
+) -> list[VapiSpanKey]:
+    """Pending rows after the cursor, newest first. Returns keys, never payloads."""
+    scope = "project_id=%(project)s"
+    params: dict[str, Any] = {
+        "project": inp.project_id,
+        "shards": inp.shards,
+        "shard": inp.shard,
+        "limit": limit,
+    }
+    if day is not None:
+        scope += " AND toDate(start_time)=toDate(%(day)s)"
+        params["day"] = day
+    keyset = ""
+    if after is not None:
+        names = ("time", "trace", "id", "type", "service")
+        params.update(zip(names, after, strict=True))
+        keyset = (
+            "AND (start_time,trace_id,id,observation_type,service_name) < "
+            "(toDateTime64(%(time)s, 6, 'UTC'),%(trace)s,%(id)s,%(type)s,%(service)s)"
+        )
+    # PREWHERE prunes the project before evaluating Map values.
+    rows = ch.execute(
+        f"SELECT {SPAN_IDENTITY_SQL},{version_col} FROM spans FINAL "
+        f"PREWHERE {scope} "
+        f"WHERE {deleted_col}=0 "
+        f"AND cityHash64(trace_id) %% %(shards)s=%(shard)s "
+        f"AND {predicate} {keyset} "
+        "ORDER BY start_time DESC,trace_id DESC,id DESC,"
+        "observation_type DESC,service_name DESC LIMIT %(limit)s",
+        params,
+        settings=_ch_scan_settings(),
+    )
+    return [
+        VapiSpanKey(kind, service, start, trace, span, int(version))
+        for kind, service, start, trace, span, version in rows
+    ]
+
+
+def _ch_write_patches(
+    ch: Any,
+    *,
+    patches: list[SpanPatch],
+    stored: list[str],
+    active: str,
+    extra: str | None,
+    map_type: str,
+    version_col: str,
+    deleted_col: str,
+    project_id: str,
+) -> dict[tuple[str, ...], int]:
+    """Write a new version of each patched row; return the newest versions after.
+
+    FINAL picks the newest row of each sort key before deleted rows are dropped,
+    and the join then keeps a row only at the version its patch was made from, so
+    a row updated or deleted since is left alone. ``version + 1`` is below the
+    version of any later write, so one that lands during or after this statement
+    wins too.
+
+    The patches are external data of the statement: nothing stays on the server,
+    and any replica can run it. The read-back uses the same connection, so it
+    reads the server that wrote.
+    """
+    keys = [patch.key for patch in patches]
+    scope, params = _ch_key_scope(project_id, keys)
+    expressions = []
+    for col in stored:
+        if col == active:
+            # Official Map helper: keep existing keys, overwrite patch keys.
+            expressions.append(f"mapUpdate(s.{active}, m.patch_map)")
+        elif extra and col == extra:
+            expressions.append(f"if(m.extra_changed = 1, m.extra, s.{extra})")
+        elif col == version_col:
+            expressions.append("m.read_version + 1")
+        else:
+            expressions.append(f"s.{col}")
+    statement = (
+        f"INSERT INTO spans ({','.join(stored)}) SELECT {','.join(expressions)} "
+        f"FROM (SELECT {','.join(stored)} FROM spans FINAL PREWHERE {scope} "
+        f"WHERE {deleted_col}=0) AS s INNER JOIN {PATCH_TABLE} AS m "
+        "ON s.observation_type=m.observation_type AND s.service_name=m.service_name "
+        "AND s.start_time=toDateTime64(m.start_time, 6, 'UTC') "
+        "AND s.trace_id=m.trace_id AND s.id=m.span_id "
+        f"AND s.{version_col}=m.read_version"
+    )
+    table = {
+        "name": PATCH_TABLE,
+        "structure": [
+            ("observation_type", "String"),
+            ("service_name", "String"),
+            ("start_time", "String"),
+            ("trace_id", "String"),
+            ("span_id", "String"),
+            ("read_version", "UInt64"),
+            ("patch_map", map_type),
+            ("extra", "String"),
+            ("extra_changed", "UInt8"),
+        ],
+        "data": [
+            (
+                *patch.key.identity,
+                patch.key.version,
+                patch.patch_map,
+                patch.extra or "",
+                int(patch.extra is not None),
+            )
+            for patch in patches
+        ],
+    }
+    with ch.connection() as connection:
+        connection.execute(
+            statement,
+            params,
+            external_tables=[table],
+            settings=_ch_scan_settings(),
+        )
+        newest = _ch_newest_rows(
+            connection.execute,
+            columns=[],
+            project_id=project_id,
+            keys=keys,
+            version_col=version_col,
+            deleted_col=deleted_col,
+        )
+    return {identity: row[0] for identity, row in newest.items()}
 
 
 def _ch_project_days(ch: Any, *, project_id: str, deleted_col: str) -> list[str]:
@@ -1131,7 +1449,11 @@ def _proof_light_select(
     if extra:
         light.append(extra)
     ignored = set(light)
-    others = [col for col in stored if col not in ignored]
+    others = [
+        f"toJSONString({col})" if col in JSON_COLUMNS else col
+        for col in stored
+        if col not in ignored
+    ]
     # Hash remaining wide columns server-side so Python never materializes them.
     other_hash = f"cityHash64(tuple({', '.join(others)}))" if others else "toUInt64(0)"
     return light, other_hash
@@ -1145,21 +1467,21 @@ def _proof_rows(
     extra: str | None,
     version_col: str,
     project_id: str,
-    span_ids: list[str],
-) -> dict[str, tuple[Any, ...]]:
+    keys: list[VapiSpanKey],
+) -> dict[tuple[str, ...], tuple[Any, ...]]:
     """Load only id/map/extra/version + server-side hash of all other columns."""
-    if not span_ids:
+    if not keys:
         return {}
     light, other_hash = _proof_light_select(stored, active, extra, version_col)
+    scope, params = _ch_key_scope(project_id, keys)
     rows = ch.execute(
-        f"SELECT {', '.join(light)}, {other_hash} AS other_hash "
-        f"FROM spans FINAL "
-        f"PREWHERE project_id=%(project)s AND id IN %(ids)s",
-        {"project": project_id, "ids": tuple(span_ids)},
+        f"SELECT {', '.join(light)}, {other_hash} AS other_hash, {SPAN_IDENTITY_SQL} "
+        f"FROM spans FINAL PREWHERE {scope}",
+        params,
         settings=_ch_scan_settings(),
     )
-    # row layout: light... + other_hash
-    return {str(row[0]): row for row in rows}
+    # row layout: light... + other_hash + identity
+    return {tuple(row[-5:]): row for row in rows}
 
 
 def _assert_ch_gate_clear(ch: Any) -> None:
@@ -1188,8 +1510,8 @@ def _verify_proof_gate(
     active: str,
     extra: str | None,
     project_id: str,
-    before: dict[str, tuple[Any, ...]],
-    mappings: list[dict[str, Any]],
+    before: dict[tuple[str, ...], tuple[Any, ...]],
+    patches: list[SpanPatch],
     version_col: str = "_version",
 ) -> None:
     """Validate mapUpdate patches + optional attributes_extra exact rewrite.
@@ -1199,7 +1521,6 @@ def _verify_proof_gate(
     input/output/raw payloads.
     """
     _assert_ch_gate_clear(ch)
-    expected_ids = [item["span_id"] for item in mappings]
     after = _proof_rows(
         ch,
         stored=stored,
@@ -1207,27 +1528,27 @@ def _verify_proof_gate(
         extra=extra,
         version_col=version_col,
         project_id=project_id,
-        span_ids=expected_ids,
+        keys=[item.key for item in patches],
     )
-    expected = {item["span_id"]: item for item in mappings}
     light, _ = _proof_light_select(stored, active, extra, version_col)
-    # layout: id, active, version, [extra], other_hash
+    # layout: id, active, version, [extra], other_hash, identity
     idx_active = 1
     idx_version = 2
     idx_extra = 3 if extra else None
-    idx_hash = len(light)  # last
-    missing = [span_id for span_id in expected_ids if span_id not in after]
+    idx_hash = len(light)
+    missing = [item.key.span_id for item in patches if item.key.identity not in after]
     if missing:
         raise RuntimeError(f"Proof gate lost spans: {missing[:5]}")
-    for span_id, item in expected.items():
-        new_row = after[span_id]
-        old_row = before.get(span_id)
+    for item in patches:
+        span_id = item.key.span_id
+        new_row = after[item.key.identity]
+        old_row = before.get(item.key.identity)
         if old_row is not None and old_row[idx_hash] != new_row[idx_hash]:
             raise RuntimeError(
                 f"Proof gate changed unrelated wide columns on {span_id}"
             )
         new_map = dict(new_row[idx_active] or {})
-        patch = dict(item.get("patch_map") or {})
+        patch = item.patch_map
         for key, value in patch.items():
             if new_map.get(key) != value:
                 raise RuntimeError(f"Proof gate map patch miss on {span_id}:{key}")
@@ -1239,8 +1560,8 @@ def _verify_proof_gate(
                         f"Proof gate map clobbered unrelated key {key} on {span_id}"
                     )
         if extra and idx_extra is not None:
-            if int(item.get("extra_changed") or 0):
-                if new_row[idx_extra] != item["extra"]:
+            if item.extra is not None:
+                if new_row[idx_extra] != item.extra:
                     raise RuntimeError(
                         f"Proof gate attributes_extra mismatch on {span_id}"
                     )
@@ -1248,12 +1569,127 @@ def _verify_proof_gate(
                 raise RuntimeError(
                     f"Proof gate unexpectedly rewrote attributes_extra on {span_id}"
                 )
-        if int(new_row[idx_version]) < int(item["version"]):
+        if int(new_row[idx_version]) <= item.key.version:
             raise RuntimeError(f"Proof gate version did not win on {span_id}")
 
 
+def _page(
+    keys: list[VapiSpanKey],
+    *,
+    phase: str,
+    day: str | None = None,
+    last: VapiSpanKey | None = None,
+    done: bool = False,
+) -> VapiSpanPage:
+    """A page whose next one starts after ``last``, or fresh in ``phase``/``day``."""
+    result = VapiBackfillResult(done=done, ch_scan_phase=phase, cursor_day=day)
+    if last is not None:
+        result.cursor_time = last.start_time
+        result.cursor_trace_id = last.trace_id
+        result.cursor_id = last.span_id
+        result.cursor_type = last.observation_type
+        result.cursor_service = last.service_name
+    return VapiSpanPage(keys=keys, result=result)
+
+
+@activity.defn(name="vapi-observability-backfill-page")
+def vapi_observability_backfill_page(inp: VapiBackfillInput) -> VapiSpanPage:
+    """Pick the rows of the next batch. Reads only.
+
+    Never more rows than the run's limit still allows. The workflow hands the
+    same page to every attempt of the batch, so a retry cannot go past it. After
+    ``PAGE_SCAN_SECONDS`` of days without rows the page is empty but not done, and
+    the next one goes on from the following day.
+    """
+    from tracer.services.clickhouse.client import get_clickhouse_client
+
+    if not inp.project_id:
+        raise ValueError("--project-id is required for observability")
+    phase = inp.ch_scan_phase or "map"
+    limit = min(inp.batch_size, MAX_PAGE_ROWS)
+    if inp.limit is not None:
+        limit = min(limit, inp.limit - inp.processed)
+    if limit <= 0:
+        return _page([], phase=phase, done=True)
+    after = (
+        (
+            inp.cursor_time,
+            inp.cursor_trace_id or "",
+            inp.cursor_id or "",
+            inp.cursor_type or "",
+            inp.cursor_service or "",
+        )
+        if inp.cursor_time
+        else None
+    )
+    scan_until = time.monotonic() + PAGE_SCAN_SECONDS
+    with _heartbeats():
+        ch = get_clickhouse_client()
+        active, extra, _, version_col, deleted_col = _ch_shape(ch)
+        _require_spans_engine(ch)
+        map_pending = _ch_map_predicate(active)
+        cursor_day = inp.cursor_day
+        if phase == "map":
+            keys = _ch_page_keys(
+                ch,
+                inp=inp,
+                predicate=map_pending,
+                version_col=version_col,
+                deleted_col=deleted_col,
+                limit=limit,
+                after=after,
+            )
+            if len(keys) >= limit:
+                return _page(keys, phase="map", last=keys[-1])
+            if keys and extra:
+                return _page(keys, phase="extra")
+            # Nothing left in the map: the extra phase starts from its newest day.
+            after = cursor_day = None
+        else:
+            keys = []
+        if not extra:
+            return _page(keys, phase="map", done=True)
+        days = _ch_project_days(ch, project_id=inp.project_id, deleted_col=deleted_col)
+        if cursor_day is not None:
+            # Resume from current day inclusive, then older days.
+            days = [day for day in days if day <= cursor_day]
+        for index, day in enumerate(days):
+            # Map-negative + extra-positive on a single partition day only.
+            keys = _ch_page_keys(
+                ch,
+                inp=inp,
+                predicate=f"NOT {map_pending} AND {_ch_extra_predicate(extra)}",
+                version_col=version_col,
+                deleted_col=deleted_col,
+                limit=limit,
+                # The cursor belongs to the day it was taken in.
+                after=after if day == cursor_day else None,
+                day=day,
+            )
+            if len(keys) >= limit:
+                return _page(keys, phase="extra", day=day, last=keys[-1])
+            older = days[index + 1 :]
+            if keys or (older and time.monotonic() >= scan_until):
+                return _page(
+                    keys,
+                    phase="extra",
+                    day=older[0] if older else None,
+                    done=not older,
+                )
+        return _page([], phase="extra", done=True)
+
+
 @activity.defn(name="vapi-observability-backfill-batch")
-def vapi_observability_backfill_batch(inp: VapiBackfillInput) -> VapiBackfillResult:
+def vapi_observability_backfill_batch(
+    inp: VapiBackfillInput, page: VapiSpanPage
+) -> VapiBackfillResult:
+    """Rehost and rewrite the recordings of one page.
+
+    Safe to repeat: a row an earlier attempt wrote carries the page's version + 1
+    and is counted, not written again. A row at any other version was updated or
+    deleted since the page was read; it is left as it is, and a later run picks it
+    up if it is still pending.
+    """
     from simulate.temporal.utils.async_storage import (
         _existing_rehosted_audio,
         _rehost_object_key_base,
@@ -1262,150 +1698,53 @@ def vapi_observability_backfill_batch(inp: VapiBackfillInput) -> VapiBackfillRes
 
     if not inp.project_id:
         raise ValueError("--project-id is required for observability")
-    scope_project_id: str = inp.project_id
-    if not RUN_ID_RE.fullmatch(inp.run_id):
-        raise ValueError("invalid run_id")
-    ch = get_clickhouse_client()
-    active, extra, map_type, version_col, deleted_col = _ch_shape(ch)
-    remaining = (
-        inp.batch_size
-        if inp.limit is None
-        else min(inp.batch_size, inp.limit - inp.processed)
-    )
-    if remaining <= 0:
-        return VapiBackfillResult(done=True, ch_scan_phase=inp.ch_scan_phase)
+    out = replace(page.result, errors=[])
 
-    columns = ["id", "project_id", "trace_id", "start_time", version_col, active] + (
-        [extra] if extra else []
-    )
-    phase = inp.ch_scan_phase or "map"
-    cursor_day = inp.cursor_day
-    rows: list[tuple] = []
-    scan_settings = _ch_scan_settings()
-
-    def _keyset(params: dict[str, Any]) -> str:
-        if (
-            inp.cursor_time
-            and inp.cursor_trace_id
-            and inp.cursor_id
-            and (phase == "map" or cursor_day is not None)
-        ):
-            # Only apply keyset when staying inside the same phase/day.
-            params.update(
-                time=inp.cursor_time, trace=inp.cursor_trace_id, id=inp.cursor_id
-            )
-            return "AND (start_time,trace_id,id) < (%(time)s,%(trace)s,%(id)s)"
-        return ""
-
-    if phase == "map":
-        params = {
-            "project": inp.project_id,
-            "shards": inp.shards,
-            "shard": inp.shard,
-            "limit": remaining,
-        }
-        cursor = _keyset(params)
-        # PREWHERE prunes deleted/project before evaluating Map values.
-        rows = ch.execute(
-            f"SELECT {','.join(columns)} FROM spans FINAL "
-            f"PREWHERE project_id=%(project)s "
-            f"WHERE {deleted_col}=0 "
-            f"AND cityHash64(trace_id) %% %(shards)s=%(shard)s "
-            f"AND {_ch_map_predicate(active)} {cursor} "
-            "ORDER BY start_time DESC,trace_id DESC,id DESC LIMIT %(limit)s",
-            params,
-            settings=scan_settings,
+    def keep(span: VapiSpanKey) -> None:
+        out.skipped += 1
+        out.errors.append(
+            f"span:{span.span_id}: updated or deleted since it was read; left as it is"
         )
-        if not rows and extra:
-            phase = "extra"
-            cursor_day = None
-            # Clear map keyset so extra phase starts from newest day.
-            inp = VapiBackfillInput(
-                **{
-                    **inp.__dict__,
-                    "cursor_time": None,
-                    "cursor_id": None,
-                    "cursor_trace_id": None,
-                }
-            )
 
-    if phase == "extra" and extra and remaining > 0 and not rows:
-        days = _ch_project_days(
-            ch, project_id=scope_project_id, deleted_col=deleted_col
+    with _heartbeats():
+        ch = get_clickhouse_client()
+        active, extra, map_type, version_col, deleted_col = _ch_shape(ch)
+        _require_spans_engine(ch)
+        newest = _ch_newest_rows(
+            ch.execute,
+            columns=["toString(project_id)", active, *([extra] if extra else [])],
+            project_id=inp.project_id,
+            keys=page.keys,
+            version_col=version_col,
+            deleted_col=deleted_col,
         )
-        if cursor_day is not None:
-            # Resume from current day inclusive, then older days.
-            days = [day for day in days if day <= cursor_day]
-        for day in days:
-            params = {
-                "project": inp.project_id,
-                "shards": inp.shards,
-                "shard": inp.shard,
-                "limit": remaining,
-                "day": day,
-            }
-            # Fresh day → no keyset; same day resume → keyset.
-            use_keyset = cursor_day == day and inp.cursor_time
-            cursor = ""
-            if use_keyset and inp.cursor_trace_id and inp.cursor_id:
-                params.update(
-                    time=inp.cursor_time,
-                    trace=inp.cursor_trace_id,
-                    id=inp.cursor_id,
+    clock = time.time_ns()
+    patches: list[SpanPatch] = []
+    for span in page.keys:
+        row = newest.get(span.identity)
+        if row is not None and row[0] == span.version + 1:
+            if inp.proof_gate:
+                raise ApplicationError(
+                    "Proof gate: an earlier attempt wrote rows it did not verify; "
+                    "start a new run",
+                    non_retryable=True,
                 )
-                cursor = "AND (start_time,trace_id,id) < (%(time)s,%(trace)s,%(id)s)"
-            # Map-negative + extra-positive on a single partition day only.
-            day_rows = ch.execute(
-                f"SELECT {','.join(columns)} FROM spans FINAL "
-                f"PREWHERE project_id=%(project)s AND toDate(start_time)=toDate(%(day)s) "
-                f"WHERE {deleted_col}=0 "
-                f"AND cityHash64(trace_id) %% %(shards)s=%(shard)s "
-                f"AND NOT {_ch_map_predicate(active)} "
-                f"AND {_ch_extra_predicate(extra)} {cursor} "
-                "ORDER BY start_time DESC,trace_id DESC,id DESC LIMIT %(limit)s",
-                params,
-                settings=scan_settings,
-            )
-            if day_rows:
-                rows = day_rows
-                cursor_day = day
-                break
-            cursor_day = None  # exhausted this day
-            # Do not carry map/extra keyset across days.
-            inp = VapiBackfillInput(
-                **{
-                    **inp.__dict__,
-                    "cursor_time": None,
-                    "cursor_id": None,
-                    "cursor_trace_id": None,
-                }
-            )
-
-    out = VapiBackfillResult(
-        done=not rows,
-        ch_scan_phase=phase if rows else ("extra" if phase == "extra" else "map"),
-        cursor_day=cursor_day if rows else None,
-    )
-    if not rows:
-        # Finished map and (if present) all extra days.
-        out.done = True
-        out.ch_scan_phase = "extra" if extra else "map"
-        return out
-    out.cursor_id, out.cursor_trace_id, out.cursor_time = (
-        str(rows[-1][0]),
-        str(rows[-1][2]),
-        rows[-1][3].isoformat(),
-    )
-    out.ch_scan_phase = phase
-    out.cursor_day = cursor_day
-    mappings: list[dict[str, Any]] = []
-    for row in rows:
-        span_id, project_id, _, _, version, attrs = row[:6]
-        attrs, raw_extra = dict(attrs or {}), (row[6] if extra else "{}")
+            out.changed += 1
+            out.processed += 1
+            continue
+        # A version at or ahead of the clock leaves no room under the next delete,
+        # which is stamped with the clock or this version + 1.
+        if row is None or row[0] != span.version or span.version + 1 >= clock:
+            keep(span)
+            out.processed += 1
+            continue
+        span_id, project_id = span.span_id, row[1]
+        attrs, raw_extra = dict(row[2] or {}), (row[3] if extra else "{}")
         extra_call_id, extra_urls = _extra_artifacts(raw_extra)
         call_id = _ch_call_id(attrs, extra_call_id)
         replacements: dict[str, str] = {}
         patch_map: dict[str, str] = {}
+        would_change = False
         for kind, keys in CH_KEYS.items():
             activity.heartbeat(out.processed, out.changed, out.fatal)
             old = next(
@@ -1426,7 +1765,7 @@ def vapi_observability_backfill_batch(inp: VapiBackfillInput) -> VapiBackfillRes
                 activity.heartbeat(out.processed, out.changed, out.fatal)
                 continue
             if inp.dry_run:
-                out.changed += 1
+                would_change = True
                 activity.heartbeat(out.processed, out.changed, out.fatal)
                 continue
             try:
@@ -1458,18 +1797,19 @@ def vapi_observability_backfill_batch(inp: VapiBackfillInput) -> VapiBackfillRes
                     # Drop recording bytes immediately — never hold batch audio in RAM.
                     audio = None
                 replacements[old] = new
-                # Stage only changed Map keys; CH applies mapUpdate server-side.
+                # Send only changed Map keys; CH applies mapUpdate server-side.
                 for key_name in keys:
                     if attrs.get(key_name) == old:
                         patch_map[key_name] = new
-                out.changed += 1
             except Exception as exc:
                 if _is_retryable(exc):
                     raise
                 out.fatal += 1
                 out.errors.append(f"span:{span_id}:{kind}: {type(exc).__name__}: {exc}")
             activity.heartbeat(out.processed, out.changed, out.fatal)
-        if replacements and not inp.dry_run:
+        if would_change:
+            out.changed += 1
+        if replacements:
             raw_extra_text = raw_extra or "{}"
             # attributes_extra is String JSON. Only rewrite exact URL values;
             # URLs embedded in non-target strings remain unchanged.
@@ -1479,42 +1819,21 @@ def vapi_observability_backfill_batch(inp: VapiBackfillInput) -> VapiBackfillRes
                 rewritten_extra, extra_changed = _json_replace(
                     raw_extra_text, replacements
                 )
-            mappings.append(
-                {
-                    "batch_seq": inp.batch_seq,
-                    "span_id": str(span_id),
-                    "patch_map": patch_map,
-                    "extra": rewritten_extra if extra_changed else "",
-                    "extra_changed": 1 if extra_changed else 0,
-                    "version": max(time.time_ns(), int(version) + 1),
-                }
+            patches.append(
+                SpanPatch(
+                    key=span,
+                    patch_map=patch_map,
+                    extra=rewritten_extra if extra_changed else None,
+                )
             )
         out.processed += 1
         activity.heartbeat(out.processed, out.changed, out.fatal)
-    if mappings:
+    if not patches:
+        return out
+
+    with _heartbeats(out.processed, out.changed, out.fatal):
         if inp.proof_gate:
             _assert_ch_gate_clear(ch)
-        table = _mapping_table(inp.run_id, inp.shard)
-        # Patch-only staging: mapUpdate merges changed keys; extra is rewritten
-        # only when extra_changed=1 (String JSON, not typed JSON column).
-        ch.execute(
-            f"CREATE TABLE IF NOT EXISTS {table} ("
-            f"batch_seq UInt64, span_id String, patch_map {map_type}, "
-            f"extra String, extra_changed UInt8, version UInt64"
-            f") ENGINE=MergeTree ORDER BY (batch_seq,span_id)"
-        )
-        ch.insert(
-            table,
-            mappings,
-            [
-                "batch_seq",
-                "span_id",
-                "patch_map",
-                "extra",
-                "extra_changed",
-                "version",
-            ],
-        )
         stored = [
             row[0]
             for row in ch.execute(
@@ -1528,103 +1847,58 @@ def vapi_observability_backfill_batch(inp: VapiBackfillInput) -> VapiBackfillRes
                 active=active,
                 extra=extra,
                 version_col=version_col,
-                project_id=scope_project_id,
-                span_ids=[item["span_id"] for item in mappings],
+                project_id=inp.project_id,
+                keys=[patch.key for patch in patches],
             )
             if inp.proof_gate
             else {}
         )
-        expressions = []
-        for col in stored:
-            if col == active:
-                # Official Map helper: keep existing keys, overwrite patch keys.
-                expressions.append(f"mapUpdate(s.{active}, m.patch_map) AS {col}")
-            elif extra and col == extra:
-                expressions.append(
-                    f"if(m.extra_changed = 1, m.extra, s.{extra}) AS {col}"
-                )
-            elif col == version_col:
-                expressions.append(f"m.version AS {col}")
-            else:
-                expressions.append(f"s.{col}")
-        ch.execute(
-            f"INSERT INTO spans ({','.join(stored)}) SELECT {','.join(expressions)} "
-            f"FROM spans AS s INNER JOIN {table} AS m "
-            f"ON s.id=m.span_id AND m.batch_seq=%(batch)s "
-            f"WHERE s.project_id=%(project)s AND s.{deleted_col}=0 "
-            f"ORDER BY s.id, s.{version_col} DESC "
-            f"LIMIT 1 BY s.id",
-            {"batch": inp.batch_seq, "project": inp.project_id},
-            settings={"max_execution_time": 120} if inp.proof_gate else None,
+        versions = _ch_write_patches(
+            ch,
+            patches=patches,
+            stored=stored,
+            active=active,
+            extra=extra,
+            map_type=map_type,
+            version_col=version_col,
+            deleted_col=deleted_col,
+            project_id=inp.project_id,
         )
-        if inp.proof_gate:
-            _verify_proof_gate(
-                ch=ch,
-                stored=stored,
-                active=active,
-                extra=extra,
-                project_id=scope_project_id,
-                before=before,
-                mappings=mappings,
-                version_col=version_col,
-            )
-    # Map phase not exhausted until a short page AND extra phase is finished.
-    if phase == "map":
-        if len(rows) >= remaining:
-            out.done = False
-            out.ch_scan_phase = "map"
-        elif extra:
-            # Switch to day-chunked extra-only scan on the next activity call.
-            out.done = False
-            out.ch_scan_phase = "extra"
-            out.cursor_day = None
-            out.cursor_time = None
-            out.cursor_id = None
-            out.cursor_trace_id = None
-        else:
-            out.done = True
-    else:
-        # Extra phase: short page means try older days on next call via cursor_day.
-        if len(rows) >= remaining:
-            out.done = False
-            out.ch_scan_phase = "extra"
-            out.cursor_day = cursor_day
-        else:
-            # Exhausted this day; advance to older days on next call.
-            days = _ch_project_days(
-                ch, project_id=scope_project_id, deleted_col=deleted_col
-            )
-            older = [day for day in days if cursor_day is None or day < cursor_day]
-            if older:
-                out.done = False
-                out.ch_scan_phase = "extra"
-                out.cursor_day = older[0]
-                out.cursor_time = None
-                out.cursor_id = None
-                out.cursor_trace_id = None
+        written: list[SpanPatch] = []
+        unwritten = 0
+        for patch in patches:
+            version = versions.get(patch.key.identity)
+            if version == patch.key.version + 1:
+                written.append(patch)
+            elif version == patch.key.version:
+                unwritten += 1
             else:
-                out.done = True
-                out.ch_scan_phase = "extra"
+                keep(patch.key)
+        if unwritten:
+            # Still at the version read, so no other write explains it.
+            raise RuntimeError(
+                f"Rewrite wrote {len(written)} of {len(patches)} rows; "
+                f"{unwritten} unchanged rows were not written"
+            )
+        out.changed += len(written)
+        if inp.proof_gate:
+            try:
+                _verify_proof_gate(
+                    ch=ch,
+                    stored=stored,
+                    active=active,
+                    extra=extra,
+                    project_id=inp.project_id,
+                    before=before,
+                    patches=written,
+                    version_col=version_col,
+                )
+            except Exception as exc:
+                # The rows are written: a retry could not check them again.
+                raise ApplicationError(
+                    f"Proof gate failed after writing: {exc}", non_retryable=True
+                ) from exc
     return out
-
-
-# Retries for the staging-table drop. After these the drop gives up: on a
-# failed or cancelled run the original error still ends the run, and an operator
-# drops the table by hand.
-DROP_MAPPING_RETRY_POLICY = RetryPolicy(
-    initial_interval=timedelta(seconds=2),
-    backoff_coefficient=2.0,
-    maximum_interval=timedelta(minutes=1),
-    maximum_attempts=5,
-)
-
-
-@activity.defn(name="vapi-drop-observability-mapping")
-def drop_observability_mapping(run_id: str, shard: int = 0) -> None:
-    from tracer.services.clickhouse.client import get_clickhouse_client
-
-    table = _mapping_table(run_id, shard)
-    get_clickhouse_client().execute(f"DROP TABLE IF EXISTS {table}")
 
 
 @activity.defn(name="vapi-backfill-reconcile-sample")
@@ -1635,8 +1909,14 @@ def reconcile_backfill_sample(inp: VapiBackfillInput) -> dict[str, Any]:
     - map_pending: cheap Map-only count (safe all-project)
     - extra_pending: day-chunked count of extra-only rows (per project)
     - spans_pending: map_pending + extra_pending
+
+    Without a project id the counts cover every project, and ``scope`` says so.
     """
-    report: dict[str, Any] = {"source": inp.source, "project_id": inp.project_id}
+    report: dict[str, Any] = {
+        "source": inp.source,
+        "project_id": inp.project_id,
+        "scope": "one project" if inp.project_id else "all projects",
+    }
     if inp.source == "simulation":
         from simulate.models.test_execution import CallExecution, CallExecutionSnapshot
 
@@ -1703,7 +1983,6 @@ class VapiMinimalBackfillWorkflow:
     def __init__(self) -> None:
         self.paused = False
         self.cancelled = False
-        self.mapping_dropped = False
         self.progress: dict[str, Any] = {"state": "starting"}
 
     @workflow.signal
@@ -1731,47 +2010,12 @@ class VapiMinimalBackfillWorkflow:
         # A method, not the attribute: a signal can set it while awaiting.
         return self.cancelled
 
-    async def _cleanup(self, inp: VapiBackfillInput) -> None:
-        if inp.source == "observability" and not inp.dry_run:
-            await workflow.execute_activity(
-                drop_observability_mapping,
-                args=[inp.run_id, inp.shard],
-                task_queue="backfill",
-                start_to_close_timeout=timedelta(minutes=2),
-                # Bounded: with Temporal's default (unlimited) retries, a drop that
-                # keeps failing (ClickHouse down, an invalid run_id) would keep the
-                # run Running forever instead of ending with its own error.
-                retry_policy=DROP_MAPPING_RETRY_POLICY,
-            )
-        self.mapping_dropped = True
-
     @workflow.run
     async def run(self, inp: VapiBackfillInput) -> VapiBackfillResult:
+        # ApplicationError ends the run as failed. Any other exception type would
+        # only fail the workflow task, which Temporal repeats without end.
         if inp.source not in {"simulation", "observability"}:
-            raise ValueError("invalid source")
-        try:
-            return await self._run_batches(inp)
-        except workflow.ContinueAsNewError:
-            # The next run carries on with the same staging table.
-            raise
-        except BaseException:
-            # A batch that failed after its retries, a cancel through Temporal
-            # (CancelledError) or any other exit still drops this run's staging
-            # table; nothing else removes it. run_id and shard never change
-            # across the run, so the input names the table.
-            if not self.mapping_dropped:
-                try:
-                    await self._cleanup(inp)
-                except Exception:  # noqa: BLE001 - keep the original failure
-                    # The bounded drop retries are used up; the operator drops
-                    # backfill_mapping_<run_id>_<shard> by hand.
-                    workflow.logger.warning(
-                        "vapi backfill: could not drop the staging table",
-                        extra={"run_id": inp.run_id, "shard": inp.shard},
-                    )
-            raise
-
-    async def _run_batches(self, inp: VapiBackfillInput) -> VapiBackfillResult:
+            raise ApplicationError("invalid source", non_retryable=True)
         state = inp
         batches_in_history = 0
         self.progress = {
@@ -1787,23 +2031,17 @@ class VapiMinimalBackfillWorkflow:
         while True:
             await workflow.wait_condition(lambda: not self.paused or self.cancelled)
             if self.cancelled:
-                await self._cleanup(state)
                 return VapiBackfillResult(
                     processed=state.processed,
                     changed=state.changed,
                     skipped=state.skipped,
                     fatal=state.fatal,
                     errors=state.errors,
-                    cursor_time=state.cursor_time,
-                    cursor_id=state.cursor_id,
-                    cursor_trace_id=state.cursor_trace_id,
-                    ch_scan_phase=state.ch_scan_phase,
-                    cursor_day=state.cursor_day,
-                    ce_cursor_time=state.ce_cursor_time,
-                    ce_cursor_id=state.ce_cursor_id,
-                    snap_cursor_time=state.snap_cursor_time,
-                    snap_cursor_id=state.snap_cursor_id,
+                    **_cursors(state),
                 )
+            # A simulation batch picks its own rows, so a second attempt would go on
+            # to rows past the limit: with a limit it gets one attempt.
+            one_attempt = state.source == "simulation" and state.limit is not None
             batch_options: dict[str, Any] = {
                 "task_queue": "backfill",
                 "start_to_close_timeout": timedelta(minutes=20),
@@ -1812,7 +2050,7 @@ class VapiMinimalBackfillWorkflow:
                     initial_interval=timedelta(seconds=2),
                     backoff_coefficient=2.0,
                     maximum_interval=timedelta(minutes=2),
-                    maximum_attempts=5,
+                    maximum_attempts=1 if one_attempt else 5,
                 ),
             }
             started_at = workflow.now()
@@ -1822,9 +2060,18 @@ class VapiMinimalBackfillWorkflow:
                     vapi_simulation_backfill_batch, state, **batch_options
                 )
             else:
-                batch = await workflow.execute_activity(
-                    vapi_observability_backfill_batch, state, **batch_options
+                # The page is in the history before the batch starts, so each
+                # attempt of the batch gets the same rows.
+                page = await workflow.execute_activity(
+                    vapi_observability_backfill_page, state, **batch_options
                 )
+                batch = page.result
+                if page.keys:
+                    batch = await workflow.execute_activity(
+                        vapi_observability_backfill_batch,
+                        args=[state, page],
+                        **batch_options,
+                    )
             elapsed = max((workflow.now() - started_at).total_seconds(), 0.001)
             totals: dict[str, Any] = {
                 "processed": state.processed + batch.processed,
@@ -1848,30 +2095,24 @@ class VapiMinimalBackfillWorkflow:
                 state.limit is not None and totals["processed"] >= state.limit
             )
             if batch.done or reached_limit:
-                await self._cleanup(state)
+                # A skipped row was not rewritten, so it proves nothing.
                 if state.proof_gate and (
-                    totals["processed"] != state.proof_gate or totals["fatal"] > 0
+                    totals["processed"] != state.proof_gate
+                    or totals["fatal"] > 0
+                    or totals["skipped"] > 0
                 ):
-                    raise RuntimeError(
+                    raise ApplicationError(
                         f"Proof gate failed: expected {state.proof_gate} rows, "
-                        f"processed={totals['processed']}, fatal={totals['fatal']}"
+                        f"processed={totals['processed']}, fatal={totals['fatal']}, "
+                        f"skipped={totals['skipped']}",
+                        non_retryable=True,
                     )
-                return VapiBackfillResult(
-                    **totals,
-                    cursor_time=batch.cursor_time,
-                    cursor_id=batch.cursor_id,
-                    cursor_trace_id=batch.cursor_trace_id,
-                    ch_scan_phase=batch.ch_scan_phase,
-                    cursor_day=batch.cursor_day,
-                    ce_cursor_time=batch.ce_cursor_time,
-                    ce_cursor_id=batch.ce_cursor_id,
-                    snap_cursor_time=batch.snap_cursor_time,
-                    snap_cursor_id=batch.snap_cursor_id,
-                    errors=errors,
-                )
+                return VapiBackfillResult(**totals, **_cursors(batch), errors=errors)
             fatal_breach = batch.processed > 0 and batch.fatal / batch.processed > 0.05
             throughput_breach = (
                 state.min_records_per_second > 0
+                # A page of empty days has no rows to measure.
+                and batch.processed > 0
                 and elapsed >= 60
                 and batch.processed / elapsed < state.min_records_per_second * 0.5
             )
@@ -1879,16 +2120,8 @@ class VapiMinimalBackfillWorkflow:
                 **{
                     **state.__dict__,
                     **totals,
+                    **_cursors(batch),
                     "errors": errors,
-                    "cursor_time": batch.cursor_time,
-                    "cursor_id": batch.cursor_id,
-                    "cursor_trace_id": batch.cursor_trace_id,
-                    "ch_scan_phase": batch.ch_scan_phase,
-                    "cursor_day": batch.cursor_day,
-                    "ce_cursor_time": batch.ce_cursor_time,
-                    "ce_cursor_id": batch.ce_cursor_id,
-                    "snap_cursor_time": batch.snap_cursor_time,
-                    "snap_cursor_id": batch.snap_cursor_id,
                     "batch_seq": state.batch_seq + 1,
                 }
             )
@@ -1902,36 +2135,14 @@ class VapiMinimalBackfillWorkflow:
                 )
                 await workflow.wait_condition(lambda: not self.paused or self.cancelled)
                 if self._cancel_requested():
-                    await self._cleanup(state)
                     return VapiBackfillResult(
-                        **totals,
-                        errors=errors,
-                        cursor_time=state.cursor_time,
-                        cursor_id=state.cursor_id,
-                        cursor_trace_id=state.cursor_trace_id,
-                        ch_scan_phase=state.ch_scan_phase,
-                        cursor_day=state.cursor_day,
-                        ce_cursor_time=state.ce_cursor_time,
-                        ce_cursor_id=state.ce_cursor_id,
-                        snap_cursor_time=state.snap_cursor_time,
-                        snap_cursor_id=state.snap_cursor_id,
+                        **totals, **_cursors(state), errors=errors
                     )
             if self.paused or self.cancelled:
                 await workflow.wait_condition(lambda: not self.paused or self.cancelled)
                 if self._cancel_requested():
-                    await self._cleanup(state)
                     return VapiBackfillResult(
-                        **totals,
-                        errors=errors,
-                        cursor_time=state.cursor_time,
-                        cursor_id=state.cursor_id,
-                        cursor_trace_id=state.cursor_trace_id,
-                        ch_scan_phase=state.ch_scan_phase,
-                        cursor_day=state.cursor_day,
-                        ce_cursor_time=state.ce_cursor_time,
-                        ce_cursor_id=state.ce_cursor_id,
-                        snap_cursor_time=state.snap_cursor_time,
-                        snap_cursor_id=state.snap_cursor_id,
+                        **totals, **_cursors(state), errors=errors
                     )
             batches_in_history += 1
             if (
@@ -1948,7 +2159,7 @@ def get_workflows() -> list[type]:
 def get_activities() -> list[Any]:
     return [
         vapi_simulation_backfill_batch,
+        vapi_observability_backfill_page,
         vapi_observability_backfill_batch,
-        drop_observability_mapping,
         reconcile_backfill_sample,
     ]

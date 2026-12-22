@@ -1,6 +1,7 @@
 import os
 import re
 import uuid
+from datetime import timedelta
 
 from django.core.management.base import BaseCommand, CommandError
 from temporalio.common import WorkflowIDReusePolicy
@@ -35,10 +36,27 @@ class Command(BaseCommand):
         parser.add_argument("--project-id")
         parser.add_argument("--dry-run", action="store_true")
         parser.add_argument("--proof-gate", type=int, choices=(10, 100, 1000))
-        parser.add_argument("--limit", type=int)
+        parser.add_argument(
+            "--limit",
+            type=int,
+            help=(
+                "Most rows the run may process. With --source simulation, a batch "
+                "that fails then ends the run instead of being repeated."
+            ),
+        )
         parser.add_argument("--shards", type=int, default=1)
         parser.add_argument("--batch-size", type=int, default=100)
         parser.add_argument("--run-id")
+        parser.add_argument(
+            "--max-hours",
+            type=int,
+            default=24,
+            help=(
+                "Temporal ends the run this many hours after it is started, waiting "
+                "for a worker and pauses included (default 24). A new run continues "
+                "with what is still pending."
+            ),
+        )
         parser.add_argument(
             "--min-records-per-second",
             type=float,
@@ -49,6 +67,12 @@ class Command(BaseCommand):
         if options["action"] == "reconcile":
             # Observability without --project-id = safe map-only all-project scan.
             # With --project-id = map + day-chunked attributes_extra counts.
+            if not options["project_id"]:
+                self.stdout.write(
+                    self.style.WARNING(
+                        "No --project-id: these counts cover all projects"
+                    )
+                )
             report = reconcile_backfill_sample(
                 VapiBackfillInput(
                     source=options["source"],
@@ -81,6 +105,8 @@ class Command(BaseCommand):
             raise CommandError("--batch-size must be between 1 and 100")
         if options["limit"] is not None and options["limit"] < 1:
             raise CommandError("--limit must be positive")
+        if not 1 <= options["max_hours"] <= 168:
+            raise CommandError("--max-hours must be between 1 and 168")
         if options["source"] == "observability" and not options["project_id"]:
             raise CommandError("--project-id is required for observability")
         if options["project_id"]:
@@ -93,6 +119,12 @@ class Command(BaseCommand):
         if options["proof_gate"] and options["shards"] != 1:
             raise CommandError(
                 "--proof-gate requires --shards 1 so its row count is exact"
+            )
+        if options["limit"] is not None and options["proof_gate"]:
+            raise CommandError("--proof-gate sets its own row limit; drop --limit")
+        if options["limit"] is not None and options["shards"] != 1:
+            raise CommandError(
+                "--limit requires --shards 1: each shard would apply it on its own"
             )
         if options["min_records_per_second"] < 0:
             raise CommandError("--min-records-per-second cannot be negative")
@@ -137,6 +169,8 @@ class Command(BaseCommand):
                     # Fail closed: never terminate an in-flight backfill by ID reuse.
                     cancel_existing=False,
                     id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE_FAILED_ONLY,
+                    # A run no worker picked up must not start days later.
+                    execution_timeout=timedelta(hours=options["max_hours"]),
                 )
                 started.append(workflow_id)
                 self.stdout.write(self.style.SUCCESS(f"Started {workflow_id}"))
