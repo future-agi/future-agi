@@ -775,7 +775,16 @@ jobs:
         working-directory: .
         env:
           DEV_SHA: ${{ github.event.pull_request.base.sha || 'origin/dev' }}
-        run: bash scripts/openapi-v3/check-changes.sh "$DEV_SHA"
+        # The checkout is the PR merge commit with depth 2. When dev moves
+        # between the event and the merge ref, the event's base sha is not
+        # in that history; HEAD^1 is the dev commit this run merges into.
+        run: |
+          base="$DEV_SHA"
+          if ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            echo "::notice::$base is not in this checkout; comparing against HEAD^1 (the dev side of the merge commit)."
+            base="$(git rev-parse HEAD^1)"
+          fi
+          bash scripts/openapi-v3/check-changes.sh "$base"
 
       # The Swagger check leaves the regenerated schema in the working tree;
       # refresh the MCP manifest from it and publish only those two files.
