@@ -19,7 +19,14 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
-from tracer.services.topics import changes, release_attribution, scope, split, store
+from tracer.services.topics import (
+    analytics,
+    changes,
+    release_attribution,
+    scope,
+    split,
+    store,
+)
 from tracer.tests._topics import live, topic
 
 pytestmark = pytest.mark.django_db
@@ -173,6 +180,22 @@ def test_goal_rules():
     assert changes.count_goal(100, 98) == 70
 
 
+def test_a_concentration_counts_the_points_between_the_rates_it_shows():
+    # QA: "Go is 20 points lower" sat beside 41% vs 62% (41.3 vs 61.7); the
+    # reader subtracting the shown numbers gets 21.
+    why = "Language = Go is 20 points lower on Write a DB migration"
+    assert (
+        changes._shown_points(why, 0.413, 0.617)
+        == "Language = Go is 21 points lower on Write a DB migration"
+    )
+    # Halves round up, as the card prints them (0.125 is 13%).
+    assert changes._shown_points(why, 0.125, 0.33).startswith(
+        "Language = Go is 20 points"
+    )
+    # A reason with no points is kept as it is.
+    assert changes._shown_points("Plan = Free", 0.1, 0.3) == "Plan = Free"
+
+
 # ── Built-in lens stories ───────────────────────────────────────────────────
 def test_a_drop_after_an_attributed_release_is_the_hero(observe_project, monkeypatch):
     live(observe_project)
@@ -211,6 +234,8 @@ def test_a_drop_after_an_attributed_release_is_the_hero(observe_project, monkeyp
     assert all(point["measure"] == point["value"] for point in first["series"])
     assert first["filtered_note"] is None
     assert first["tooltip"].startswith("Resolution rate 92% to 61% this week.")
+    # Its fix can be simulated, and the tooltip says so.
+    assert first["tooltip"].endswith(", where a fix can be tested.")
 
 
 def test_a_short_window_still_names_the_release_its_chart_shows(
@@ -318,6 +343,74 @@ def test_an_expected_handoff_is_never_concentrated_or_the_hero(
         assert card["kind"] == "concentration"
         assert card["title"] == "Speak to a nurse: worst on English"
         assert result["hero_id"] == card["id"]
+
+
+def test_a_concentrated_card_draws_the_group_against_the_rest(
+    observe_project, monkeypatch
+):
+    # It showed only the topic's own rate and its week's change; the group
+    # against the rest of its topic is what it is about.
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    refill = topic(observe_project, "Prescription refill")
+    booking = topic(observe_project, "Book an appointment")
+    many(observe_project, refunds, 100, 61)
+    many(observe_project, refunds, 100, 92, started_at=LAST_WEEK)
+    many(observe_project, refill, 100, 20)
+    many(observe_project, refill, 100, 20, started_at=LAST_WEEK)
+    many(observe_project, booking, 100, 95)
+    many(observe_project, booking, 100, 95, started_at=LAST_WEEK)
+    monkeypatch.setattr(
+        split,
+        "suggest",
+        lambda *args, **kwargs: [
+            {
+                "gap": -0.2,
+                "why": "Version = Concierge 3.1 is 20 points lower on Prescription refill",
+                "label": "Version",
+                "group_value": 0.1,
+                "rest_value": 0.3,
+            }
+        ],
+    )
+
+    result = cards(observe_project)
+    card = by_topic(result)[str(refill.id)]
+    assert card["kind"] == "concentration"
+    assert result["hero_id"] != card["id"]
+    assert card["value"] == {
+        "now": pytest.approx(0.1),
+        "before": pytest.approx(0.3),
+        "unit": "pct",
+        "delta": pytest.approx(-0.2),
+    }
+
+
+def test_the_catch_all_other_is_never_concentrated_or_the_hero(
+    observe_project, monkeypatch
+):
+    live(observe_project)
+    other = topic(observe_project, "Other")
+    booking = topic(observe_project, "Book an appointment")
+    many(observe_project, other, 100, 20)
+    many(observe_project, other, 100, 20, started_at=LAST_WEEK)
+    many(observe_project, booking, 100, 95)
+    many(observe_project, booking, 100, 95, started_at=LAST_WEEK)
+    monkeypatch.setattr(
+        split,
+        "suggest",
+        lambda *args, **kwargs: [
+            {"gap": -0.21, "why": "clinic = Downtown is 21 points lower"}
+        ],
+    )
+
+    result = cards(observe_project)
+    card = by_topic(result).get(str(other.id))
+    # Nobody can fix Other as a topic: no "worst on" card, never the hero.
+    assert card is None or card["kind"] != "concentration"
+    assert result["hero_id"] is None or (
+        card is None or result["hero_id"] != card["id"]
+    )
 
 
 def test_a_new_topic_card(observe_project):
@@ -447,6 +540,186 @@ def test_the_cost_card_without_a_cheaper_model_has_no_estimate(observe_project):
     assert card["value"]["before"] is None
 
 
+def test_the_cost_card_says_costs_the_most_only_on_the_biggest_spend(
+    observe_project,
+):
+    # QA (coding): the list marked Refactor a module "Costs the most" while
+    # the cheaper-route card gave the same chip to Explain this code.
+    live(observe_project)
+    status = topic(observe_project, "Order status")
+    many(observe_project, status, 100, 100, metrics={"cost_usd": 0.1})
+    refactor = topic(observe_project, "Refactor a module")
+    many(observe_project, refactor, 100, 30, metrics={"cost_usd": 0.5})
+    card = by_topic(cards(observe_project))[str(status.id)]
+    assert card["kind"] == "cost"
+    # Not the list's biggest spend, and no cheaper model serves it: neither
+    # "Costs the most" nor "Could run cheaper" (whose tip names one).
+    assert card["chip"] == "worth_a_look"
+
+
+def test_the_cost_card_says_could_run_cheaper_where_a_cheaper_model_serves_it(
+    observe_project,
+):
+    live(observe_project)
+    status = topic(observe_project, "Order status")
+    for model, cost in (("big", 0.1), ("small", 0.04)):
+        many(
+            observe_project,
+            status,
+            50,
+            50,
+            metrics={"cost_usd": cost},
+            attrs={"model": model},
+        )
+    refactor = topic(observe_project, "Refactor a module")
+    many(observe_project, refactor, 100, 30, metrics={"cost_usd": 0.5})
+    card = by_topic(cards(observe_project))[str(status.id)]
+    assert card["kind"] == "cost"
+    assert card["chip"] == "cheaper"
+
+
+def test_the_cost_card_follows_the_lists_spend_share_rule(observe_project):
+    # The list marks the top spend "Costs the most" only when it holds 20%
+    # of the spend: here Order status is the biggest at 18%, so the list
+    # marks none and the card does not say it either.
+    live(observe_project)
+    status = topic(observe_project, "Order status")
+    for model, cost in (("big", 0.14), ("small", 0.06)):
+        many(
+            observe_project,
+            status,
+            50,
+            50,
+            metrics={"cost_usd": cost},
+            attrs={"model": model},
+        )
+    for name in ("Billing", "Returns", "Shipping", "Coupons", "Accounts"):
+        other = topic(observe_project, name)
+        many(observe_project, other, 100, 100, metrics={"cost_usd": 0.09})
+    rows = analytics.topic_rows(
+        observe_project,
+        "want",
+        window=WINDOW,
+        compare="prev7",
+        measure_id="resolution_rate",
+        unit_ids=None,
+    )
+    assert not [row for row in rows if "costs_most" in row["chips"]]
+    card = by_topic(cards(observe_project))[str(status.id)]
+    assert card["kind"] == "cost"
+    assert card["chip"] == "cheaper"
+
+
+def test_the_cheaper_route_comes_before_worst_on_cards(observe_project, monkeypatch):
+    # The design's coding overview: a drop, a new topic, then the cost card
+    # (data.js whatChanged). Two "worst on" topics filled the last slots
+    # before, so the cheaper route never showed.
+    live(observe_project)
+    fresh = topic(observe_project, "Fix CI", first_seen_at=NOW - timedelta(days=2))
+    many(observe_project, fresh, 40, 30)
+    for name, resolved in (("Speak to a nurse", 20), ("Billing question", 30)):
+        worse = topic(observe_project, name)
+        many(observe_project, worse, 100, resolved)
+        many(observe_project, worse, 100, resolved, started_at=LAST_WEEK)
+    status = topic(observe_project, "Order status")
+    many(
+        observe_project,
+        status,
+        200,
+        200,
+        metrics={"cost_usd": 0.1},
+        attrs={"model": "big"},
+    )
+    monkeypatch.setattr(
+        split,
+        "suggest",
+        lambda *args, **kwargs: [
+            {
+                "gap": -0.11,
+                "why": "language = English is 11 points lower than the rest",
+                "label": "English",
+            }
+        ],
+    )
+
+    result = cards(observe_project)
+
+    assert [card["kind"] for card in result["cards"]] == [
+        "new",
+        "cost",
+        "concentration",
+    ]
+    assert by_topic(result)[str(status.id)]["chip"] == "costs_most"
+
+
+def test_the_coding_overview_reads_a_drop_a_new_topic_and_the_cost_card(
+    observe_project, monkeypatch
+):
+    # The design's coding set (data.js codingContent): a drop, a new topic,
+    # then the cost card, with two "worst on" topics left out. The live
+    # coding project has that shape: Upgrade a dependency dropped, Fix CI is
+    # new, and Explain this code is the well-served, high-volume spend.
+    live(observe_project)
+    upgrade = topic(observe_project, "Upgrade a dependency")
+    many(observe_project, upgrade, 100, 40)
+    many(observe_project, upgrade, 100, 90, started_at=LAST_WEEK)
+    fresh = topic(observe_project, "Fix CI", first_seen_at=NOW - timedelta(days=2))
+    many(observe_project, fresh, 40, 30)
+    for name, resolved in (("Write a DB migration", 20), ("Add an endpoint", 30)):
+        worse = topic(observe_project, name)
+        many(observe_project, worse, 100, resolved)
+        many(observe_project, worse, 100, resolved, started_at=LAST_WEEK)
+    explain = topic(observe_project, "Explain this code")
+    many(
+        observe_project,
+        explain,
+        200,
+        200,
+        metrics={"cost_usd": 0.1},
+        attrs={"model": "big"},
+    )
+    monkeypatch.setattr(
+        split,
+        "suggest",
+        lambda *args, **kwargs: [
+            {
+                "gap": -0.11,
+                "why": "repo = Go is 11 points lower than the rest",
+                "label": "Go",
+            }
+        ],
+    )
+
+    result = cards(observe_project)
+
+    assert [card["kind"] for card in result["cards"]] == [
+        "regression",
+        "new",
+        "cost",
+    ]
+    assert [card["topic_id"] for card in result["cards"]] == [
+        str(upgrade.id),
+        str(fresh.id),
+        str(explain.id),
+    ]
+
+
+def test_a_count_story_leads_though_its_rate_fell(observe_project):
+    # Two and a half times as many a day, though fewer of them end badly:
+    # on falls short the count is the story, so it still leads with
+    # Simulate fix (only a count that fell would not).
+    live(observe_project)
+    broke = topic(observe_project, "Said done, tool failed", lens="short")
+    many(observe_project, broke, 100, 50, lens="short")
+    many(observe_project, broke, 40, 4, lens="short", started_at=LAST_WEEK)
+    result = cards(observe_project, lens="short")
+    first = result["cards"][0]
+    assert first["kind"] == "regression"
+    assert first["value"]["unit"] == "count"
+    assert result["hero_id"] == first["id"]
+    assert first["action"]["id"] == "simulate_fix"
+
+
 def test_a_count_drop_on_falls_short(observe_project):
     live(observe_project)
     broke = topic(observe_project, "Said done, tool failed", lens="short")
@@ -521,6 +794,24 @@ def test_at_most_three_cards_each_topic_once(observe_project):
     assert [card["id"] for card in result["cards"]] == ["c1", "c2", "c3"]
 
 
+def test_a_topic_that_clearly_got_better_is_never_the_hero(observe_project):
+    # Still below the project's level, but up 30 points on the week before:
+    # it is not the one to fix first, and offers no Simulate fix.
+    live(observe_project)
+    billing = topic(observe_project, "Billing question")
+    login = topic(observe_project, "Login")
+    many(observe_project, billing, 100, 40)
+    many(observe_project, billing, 100, 10, started_at=LAST_WEEK)
+    many(observe_project, login, 100, 95)
+    many(observe_project, login, 100, 95, started_at=LAST_WEEK)
+
+    result = cards(observe_project)
+    card = by_topic(result).get(str(billing.id))
+    assert card is not None
+    assert result["hero_id"] is None
+    assert card["action"]["id"] == "open_topic"
+
+
 def test_feel_cards_are_never_the_hero(observe_project):
     live(observe_project)
     calm = topic(observe_project, "Calm", lens="feel")
@@ -530,6 +821,10 @@ def test_feel_cards_are_never_the_hero(observe_project):
     assert result["cards"][0]["kind"] == "regression"
     assert result["hero_id"] is None
     assert result["cards"][0]["action"]["id"] == "open_topic"
+    # It only opens its topic, so it never says a fix can be tested there.
+    tooltip = result["cards"][0]["tooltip"]
+    assert "where a fix can be tested" not in tooltip
+    assert tooltip.endswith("times sessions.")
 
 
 # ── Filtered notes (F123) ───────────────────────────────────────────────────
@@ -576,7 +871,8 @@ def test_filtered_to_the_release_only_there_is_no_before(observe_project, monkey
     assert first["filtered_note"] == "Filtered to v2.4 only, so there is no before"
     assert first["marker"] is None
     assert first["value"]["before"] is None
-    assert first["title"] == "Refund status dropped"
+    # With no before there is no drop to name: the card names the topic.
+    assert first["title"] == "Refund status"
 
 
 def test_filters_that_leave_the_release_out(observe_project, monkeypatch):
@@ -682,12 +978,88 @@ def test_filtered_to_a_prompt_release_by_the_version_it_names(
     )
     assert first["marker"] is None
     assert first["value"]["before"] is None
-    assert first["title"] == "Refund status dropped"
+    # With no before there is no drop to name: the card names the topic.
+    assert first["title"] == "Refund status"
+
+
+# A release late in the week before leaves the filter units there too, all
+# after the release (123 on the demo): they were read as the before, the
+# drop vanished and the card with it.
+def test_a_filter_on_the_release_reads_no_before_from_units_after_it(
+    observe_project, monkeypatch
+):
+    live(observe_project)
+    attributed(monkeypatch, name="Prompt v2.4", version="v2.4")
+    refunds = topic(observe_project, "Refund status")
+    now_facts = many(
+        observe_project, refunds, 100, 61, attrs={"prompt_version": "v2.4"}
+    )
+    many(
+        observe_project,
+        refunds,
+        100,
+        92,
+        started_at=LAST_WEEK,
+        attrs={"prompt_version": "v2.3"},
+    )
+    after = many(
+        observe_project,
+        refunds,
+        40,
+        24,
+        started_at=LAST_WEEK,
+        attrs={"prompt_version": "v2.4"},
+    )
+    kept = {f.unit_id for f in now_facts}
+    kept_after = {f.unit_id for f in after}
+    fake_scope(
+        monkeypatch, lambda window: kept if window[1] > WINDOW[0] else kept_after
+    )
+    first = cards(observe_project, unit_ids=kept, filters=PROMPT_FILTER)["cards"][0]
+    assert (
+        first["filtered_note"] == "Filtered to Prompt v2.4 only, so there is no before"
+    )
+    assert first["value"]["before"] is None
+    assert first["title"] == "Refund status"
+
+
+def test_a_version_filter_holds_one_value_to_name_a_release():
+    assert changes._pinned_versions(PROMPT_FILTER) == {"v2.4"}
+    assert changes._pinned_versions(FILTER) == {"v2.4"}
+    two = [
+        {
+            "column_id": "prompt_version",
+            "filter_config": {
+                "filter_type": "text",
+                "filter_op": "in",
+                "filter_value": ["v2.3", "v2.4"],
+            },
+        }
+    ]
+    assert changes._pinned_versions(two) == set()
+    assert changes._release_kept({"name": "Prompt v2.4", "version": "v2.4"}, {"v2.4"})
+    assert changes._release_kept({"name": "v2.4", "version": ""}, {"v2.4"})
+    assert not changes._release_kept({"name": "v2.5", "version": ""}, {"v2.4"})
+    assert not changes._release_kept(None, {"v2.4"})
 
 
 def test_no_cards_without_topics(observe_project):
     live(observe_project)
     assert cards(observe_project) == {"hero_id": None, "cards": []}
+
+
+def test_filters_that_keep_no_unit_read_no_cards(observe_project, monkeypatch):
+    # An attribute no session carries narrows to no unit, in every window:
+    # the change cards read empty instead of failing.
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    many(observe_project, refunds, 100, 61, user_id="u1")
+    many(observe_project, refunds, 100, 92, started_at=LAST_WEEK, user_id="u2")
+    fake_scope(monkeypatch, lambda window: set())
+
+    result = cards(observe_project, unit_ids=set(), filters=FILTER)
+
+    assert result == {"hero_id": None, "cards": []}
 
 
 # ── Which units carry a prompt release ──────────────────────────────────────
@@ -725,3 +1097,121 @@ def test_a_prompt_release_is_read_on_the_units_by_its_prompt_version(
     on, off = population.sides(unseen)
     assert population.facts.filter(on).count() == 70
     assert population.facts.filter(off).count() == 0
+
+
+def test_a_release_gap_reads_both_sides_at_once(observe_project):
+    """Both sides' units and measure come from one grouped read: the same
+    counts and measures.value() each side's own reads give."""
+    from tracer.services.topics import measures
+
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    many(observe_project, refunds, 40, 20, attrs={"prompt_version": "v2.4"})
+    many(observe_project, refunds, 30, 27, attrs={"prompt_version": "v2.3"})
+    many(observe_project, refunds, 5, 5, attrs={})
+    population = release_attribution._Population(observe_project, "want", WINDOW)
+    release = {
+        "id": "m1",
+        "name": "Prompt v2.4",
+        "at": NOW - timedelta(days=3),
+        "version": "v2.4",
+    }
+    on, off = population.sides(release)
+    facts = population.topic_facts(str(refunds.id))
+    for measure_id in ("resolution_rate", "ended_badly"):
+        assert release_attribution._sides(facts, on, off, measure_id) == {
+            1: (40, measures.value(measure_id, facts.filter(on))),
+            0: (30, measures.value(measure_id, facts.filter(off))),
+        }
+    # 50% on the release against 90% off it: 40 points worse.
+    assert release_attribution._rate_gap(facts, on, off, "resolution_rate") == (
+        "rate_gap"
+    )
+    # No units on either side: no rule.
+    assert (
+        release_attribution._rate_gap(
+            population.facts.none(), on, off, "resolution_rate"
+        )
+        is None
+    )
+
+
+def test_an_eval_measure_names_no_release_while_its_eval_changed(
+    observe_project, monkeypatch
+):
+    """With Measure = an eval whose definition changed inside the days read
+    (Tone v4), a release's units are scored by two rulers, so no release is
+    named for the eval's own step; another eval, or a rate, reads as before."""
+    found = [{"id": "m1", "name": "Prompt v2.4", "at": NOW - timedelta(days=3)}]
+    monkeypatch.setattr(release_attribution, "markers_in", lambda *args: found)
+
+    def collect(project, start, end, kinds=None):
+        assert kinds == {"eval"}
+        return {"events": [{"kind": "eval", "diff": {"config_id": "ABC-1"}}]}
+
+    monkeypatch.setattr(release_attribution.why_events, "collect", collect)
+    evaluated = []
+
+    def evaluate(*args):
+        evaluated.append(args)
+        return [{**found[0], "attributed": True, "rule": "rate_gap"}]
+
+    monkeypatch.setattr(release_attribution, "_evaluate", evaluate)
+    unread = [{**found[0], "attributed": False, "rule": None}]
+    tone = "eval:abc-1"
+    one = release_attribution.attribute(
+        observe_project, "want", str(uuid.uuid4()), window=WINDOW, measure_id=tone
+    )
+    assert one == unread
+    ids = [str(uuid.uuid4()), str(uuid.uuid4())]
+    many = release_attribution.attribute_many(
+        observe_project, "want", ids, window=WINDOW, measure_id=tone
+    )
+    assert many == {ids[0]: unread, ids[1]: unread}
+    assert evaluated == []
+    assert not release_attribution._eval_changed(observe_project, "eval:xyz", *WINDOW)
+    assert not release_attribution._eval_changed(
+        observe_project, "resolution_rate", *WINDOW
+    )
+
+
+def test_a_topics_releases_are_attributed_at_once(observe_project, monkeypatch):
+    """Each of the newest releases is read on its own (its units, then its
+    sides), so they are read at once; the answer is each release's own, in
+    the releases' order."""
+    from tracer.services.topics import analytics
+
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    many(observe_project, refunds, 40, 20, attrs={"prompt_version": "v2.4"})
+    many(observe_project, refunds, 30, 27, attrs={"prompt_version": "v2.3"})
+    population = release_attribution._Population(observe_project, "want", WINDOW)
+    found = [
+        {"id": "m0", "name": "Prompt v2.2", "at": NOW - timedelta(days=6)},
+        {"id": "m1", "name": "Prompt v2.4", "at": NOW - timedelta(days=3)},
+        {"id": "m2", "name": "Prompt v2.5", "at": NOW - timedelta(days=1)},
+    ]
+    for release, version in zip(found, ("v2.2", "v2.4", "v2.5"), strict=True):
+        release["version"] = version
+    real = analytics.prefetch
+    batches: list[int] = []
+
+    def counted(calls, **kwargs):
+        batches.append(len(calls))
+        real(calls, **kwargs)
+
+    monkeypatch.setattr(analytics, "prefetch", counted)
+    monkeypatch.setattr(release_attribution, "ATTRIBUTE_NEWEST", 2)
+
+    items = release_attribution._evaluate(
+        population, str(refunds.id), found, "resolution_rate"
+    )
+
+    # The newest two, at once; the oldest is not evaluated.
+    assert batches == [2]
+    assert [(item["id"], item["rule"]) for item in items] == [
+        ("m0", None),
+        ("m1", "rate_gap"),
+        ("m2", None),
+    ]
+    assert [item["attributed"] for item in items] == [False, True, False]

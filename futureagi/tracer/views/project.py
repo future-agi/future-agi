@@ -39,6 +39,7 @@ from tfc.utils.base_viewset import (
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tracer.db_routing import DATABASE_FOR_PROJECT_LIST
+from tracer.models.attachment import AttachmentScope
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.project import Project, ProjectSourceChoices
@@ -274,15 +275,24 @@ def _project_has_voice_calls(
 
     Simulator projects always use the voice call grid without touching ClickHouse.
     Empty or probe-unavailable projects (``has_traces is not True``) short-circuit
-    to ``False`` without an extra ClickHouse read. SDK-instrumented voice projects
-    probe ClickHouse via the bounded 30-day ``_has_recent_voice_only_roots`` helper
-    (requiring recent conversation roots and no recent non-conversation roots so
-    mixed text+voice projects keep standard Trace/Span mode) and fail open to
-    ``False`` on errors.
+    to ``False`` without an extra ClickHouse read. Observe projects with private
+    trace media attachments enabled (``AttachmentScope.enabled=True``) stay in
+    standard Trace/Span mode so ``TraceDetailDrawerV2`` and its attachment-backed
+    Conversation + span inspection panels remain reachable. Other SDK-instrumented
+    voice projects probe ClickHouse via the bounded 30-day
+    ``_has_recent_voice_only_roots`` helper (requiring recent conversation roots
+    and no recent non-conversation roots so mixed text+voice projects keep
+    standard Trace/Span mode) and fail open to ``False`` on errors.
     """
     if getattr(project, "source", None) == ProjectSourceChoices.SIMULATOR.value:
         return True
     if has_traces is not True:
+        return False
+    if AttachmentScope.objects.filter(
+        project_id=project.id,
+        organization_id=project.organization_id,
+        enabled=True,
+    ).exists():
         return False
     try:
         from tracer.views.trace import _has_recent_voice_only_roots

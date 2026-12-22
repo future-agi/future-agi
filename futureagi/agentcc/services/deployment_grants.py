@@ -14,6 +14,8 @@ only by EE's per-org service credential (never a person's session).
 - Revoke: revokes the grant's gateway key through the normal path; the
   gateway's key sync picks it up within 60 seconds. Revoking or rotating the
   parent revokes its grants in the same transaction (``revoke_grants_of``).
+- Expiry: a grant never outlives its parent. An earlier expiry on the parent
+  shortens its live grants in the same transaction (``key_expiry_changed``).
 - Grants do not count toward ``agent_key_cap_reached`` (FA-4 adds their caps)
   and carry the grant budget (cap in dollars, period "grant", FA-3).
 
@@ -53,7 +55,8 @@ them in this order, skips the ones it does not need, and never goes back:
 
 The mint takes 1, 2, 3 (then creates 5). The workspace-deactivate cascade
 takes 2, then 4, then 5. The parent revoke and rotation take 3, then 4, then 5
-(through ``revoke_grants_of``). EE's DELETE (``revoke``), the credential
+(through ``revoke_grants_of``), and so does an expiry edit of the parent
+(``key_expiry_changed``; an edit of a grant key takes 4 then 5). EE's DELETE (``revoke``), the credential
 revoke and retire cascades (``revoke_org_grants``, 1, 4, 5) and the console
 revoke of a grant key (``lock_grant_of`` first, then the key's row; also
 ``auth_bridge.revoke_key`` and ``delete_key``) take 4 then 5. ``tests/test_deployment_grant_r3_locks.py`` asserts the mint's, the
@@ -893,6 +896,30 @@ def key_revoked(key: AgentccAPIKey) -> list[str]:
         api_key_id=key.pk,
     ).update(revoked_at=timezone.now(), revoked_reason=REASON_KEY_REVOKED)
     return revoke_grants_of(key)
+
+
+def key_expiry_changed(key: AgentccAPIKey) -> None:
+    """Call in the transaction that saved ``key``'s new expiry, after
+    ``lock_grant_of(key)``: no live grant it is the parent of outlives it, and
+    if ``key`` is itself a grant's key, that grant's row says the same. An
+    expiry only ever moves earlier here. The gateway reads the changed keys on
+    its next key sync."""
+    if key.expires_at is None:
+        return
+    grants = (
+        AgentccDeploymentGrant.objects.select_for_update()
+        .filter(Q(parent_key=key) | Q(api_key=key), revoked_at__isnull=True)
+        .order_by("pk")
+    )
+    for grant in grants:
+        ends = min(grant.expires_at, key.expires_at)
+        if grant.expires_at != ends:
+            grant.expires_at = ends
+            grant.save(update_fields=["expires_at"])
+        grant_key = key if grant.api_key_id == key.pk else grant.api_key
+        if grant_key.expires_at is None or grant_key.expires_at > ends:
+            grant_key.expires_at = ends
+            grant_key.save(update_fields=["expires_at", "updated_at"])
 
 
 def revoke_workspace_grants(workspace) -> list[str]:

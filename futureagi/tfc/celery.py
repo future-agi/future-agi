@@ -164,6 +164,17 @@ celery_app.conf.beat_schedule = {
         "schedule": 86400,
     },
     # ==========================================================================
+    # AGENTCC WEBHOOKS - OSS-safe Celery Beat fallback (also scheduled in Temporal)
+    # ==========================================================================
+    "agentcc_process_webhook_events": {
+        "task": "agentcc.process_webhook_events",
+        "schedule": 30,
+    },
+    "agentcc_maintain_webhook_events": {
+        "task": "agentcc.maintain_webhook_events",
+        "schedule": 3600,
+    },
+    # ==========================================================================
     # SDK SCHEDULES - Migrated to Temporal (on-demand execution)
     # ==========================================================================
     # "run_async_evals": REMOVED - SDK evaluations now execute on-demand via

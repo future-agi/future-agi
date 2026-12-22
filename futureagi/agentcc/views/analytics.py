@@ -21,6 +21,7 @@ from agentcc.services.analytics import (
     get_model_comparison,
     get_overview_kpis,
     get_usage_timeseries,
+    latency_percentiles,
     parse_time_range,
 )
 from tfc.utils.api_contracts import validated_request
@@ -238,10 +239,6 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
         from django.db.models.functions import TruncDay, TruncHour  # noqa: PLC0415
         from django.utils import timezone  # noqa: PLC0415
 
-        from agentcc.services.analytics import (  # noqa: PLC0415
-            MAX_PERCENTILE_SAMPLE,
-            _compute_percentiles,
-        )
         from agentcc.services.attribution_enrichment import (  # noqa: PLC0415
             api_key_info_for,
             format_iso_utc,
@@ -284,14 +281,7 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
         total_requests = totals["total_requests"] or 0
         error_count = totals["error_count"] or 0
 
-        latency_samples = list(
-            qs.order_by("latency_ms").values_list("latency_ms", flat=True)[
-                :MAX_PERCENTILE_SAMPLE
-            ]
-        )
-        p95_latency_ms = round(
-            float(_compute_percentiles(latency_samples, (0.95,))[0.95]), 2
-        )
+        p95_latency_ms = latency_percentiles(qs, (0.95,))[0.95] or 0.0
 
         trunc_expr = (
             TruncHour("started_at") if range_key == "24h" else TruncDay("started_at")

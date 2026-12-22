@@ -129,6 +129,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     # org retention enforcement (gateway logs, eval results, simulation recordings)
     "tfc.temporal.schedules.agentcc_mcp_approvals",
     "tfc.temporal.schedules.agentcc_retention",
+    "tfc.temporal.schedules.agentcc_webhooks",
     "tfc.temporal.schedules.data_retention",
     # Self-hosted deployment registration and usage heartbeat
     "tfc.temporal.schedules.deployment_telemetry",

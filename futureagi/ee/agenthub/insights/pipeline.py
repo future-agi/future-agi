@@ -37,7 +37,7 @@ from django.db.models import F
 from django.utils import timezone
 
 from ee.agenthub.insights import agent as insight_agent
-from ee.agenthub.insights import billing, clustering, report
+from ee.agenthub.insights import billing, clustering, contrast, report
 from ee.agenthub.insights.agent import InsightEngineMismatch
 from ee.agenthub.insights.facets import clean_attributes, extract, included, lens_for
 from ee.agenthub.insights.llm import (
@@ -374,6 +374,9 @@ def create_run(
                     unit_id=str(entry["id"]),
                     user_id=str(entry.get("user_id") or "")[:255],
                     time=_parse_time(entry.get("time")),
+                    # The group of a report that compares two (its split's
+                    # side), kept through the read (``prepare``).
+                    metrics=contrast.group_metrics(entry.get("group")),
                 )
                 for entry in sampled
             ]
@@ -467,7 +470,10 @@ def prepare(run_id: str) -> list[int]:
             unit.session_id = (text.session_id or "")[:255]
             unit.time = _aware(text.time) or unit.time
             source_times.append(_aware(text.source_created_at))
-            unit.metrics = text.metrics
+            unit.metrics = {
+                **(text.metrics or {}),
+                **contrast.group_metrics(contrast.unit_group(unit.metrics)),
+            }
             ready.append(unit.pk)
     if run.unit == "calls":
         # The unit keeps only a generic sentence, so the reason a call could
@@ -1189,6 +1195,20 @@ def finish(run_id: str) -> dict:
         )
     )
     contents = {str(k): v or "" for k, v in contents.items()}
+    # A report that compares two groups says what differs between them, from
+    # both groups' units. The agent writes on its own models, so its runs
+    # keep the statements the numbers write.
+    compared = contrast.compare_of(run.scope)
+    if compared is not None:
+        result["contrast"] = contrast.contrast(
+            run,
+            result,
+            units,
+            contents,
+            spend,
+            compared,
+            use_model=not insight_agent.is_omega(insight_agent.pinned(run.settings)),
+        )
     if not run.settings.get("question"):
         run.settings = {
             **run.settings,

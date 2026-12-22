@@ -10,6 +10,7 @@ import {
   Alert,
   Box,
   Button,
+  Divider,
   IconButton,
   InputBase,
   ListItemIcon,
@@ -29,6 +30,7 @@ import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { useRouter } from "src/routes/hooks";
 import { paths } from "src/routes/paths";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
+import { UNITS } from "src/sections/projects/observePopulation";
 import {
   VIEWER_CANT_RUN,
   useCanStartRuns,
@@ -37,6 +39,7 @@ import AskPanel from "./AskPanel";
 import CategoryExplorer from "./CategoryExplorer";
 import CategoryTable from "./CategoryTable";
 import ChangeCards from "./ChangeCards";
+import CompareGroups from "./CompareGroups";
 import EditDrawer from "./EditDrawer";
 import ExamplePanel from "./ExamplePanel";
 import Findings from "./Findings";
@@ -58,7 +61,7 @@ import {
   useInsightsRun,
 } from "./insightsApi";
 import { buildSegments, resultTops } from "./insightsDistribution";
-import { normalizeFindings, verificationNote } from "./insightsFindings";
+import { checksText } from "./insightsFindings";
 import { formatCount, runOutcome, runReadAny } from "./insightsFormat";
 import { useCancellable } from "./insightsHooks";
 import { isRunActive, lensFor, unitTitle } from "./insightsLenses";
@@ -116,6 +119,8 @@ function InlineName({ config, question }) {
           value={value}
           onChange={(event) => setValue(event.target.value.slice(0, 255))}
           onBlur={save}
+          // The whole name is selected on open, so typing replaces it.
+          onFocus={(event) => event.target.select?.()}
           onKeyDown={(event) => {
             // Enter commits through blur, so the name is saved once.
             if (event.key === "Enter") event.currentTarget.blur();
@@ -206,9 +211,9 @@ export function ReportHeader({
   const canRun = useCanStartRuns();
   const { inHub } = useInsightsHub();
   const lens = lensFor(run?.settings?.lens || config.lens);
-  const scope = shownScopeLabel(
-    run?.scope?.label ? run.scope : config.latest_run?.scope,
-  );
+  // The run's own scope, labelled or not, else the report's latest run's.
+  const scope =
+    shownScopeLabel(run?.scope) || shownScopeLabel(config.latest_run?.scope);
   return (
     <Stack
       direction="row"
@@ -235,12 +240,19 @@ export function ReportHeader({
           flexWrap="wrap"
           sx={{ mt: 0.5 }}
         >
-          {/* In the hub, what the report reads is a chip before the meta line. */}
+          {/* In the hub, what the report reads is one chip, as the design
+              has it: its lens and the run's scope are the chip's tooltip. */}
           {inHub && (
             <ToneChip
               label={unitTitle(config.unit)}
               icon="solar:layers-minimalistic-linear"
-              title="What this report reads"
+              title={[
+                "What this report reads",
+                lens.key === "custom" ? "Custom question" : lens.title,
+                scope,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
               sx={{ mr: 1 }}
             />
           )}
@@ -252,11 +264,12 @@ export function ReportHeader({
               typography: "s1",
               color: "text.subtitle",
               fontVariantNumeric: "tabular-nums",
+              "&:empty": { display: "none" },
             }}
           >
             {!inHub && `${unitTitle(config.unit)} · `}
-            {lens.key === "custom" ? "Custom question" : lens.title}
-            {scope && (
+            {!inHub && (lens.key === "custom" ? "Custom question" : lens.title)}
+            {!inHub && scope && (
               <>
                 {" · "}
                 <Tooltip describeChild arrow title="What this run read">
@@ -266,7 +279,7 @@ export function ReportHeader({
             )}
             {summaryIncomplete(run) && (
               <>
-                {" · "}
+                {inHub ? "" : " · "}
                 <Tooltip
                   describeChild
                   arrow
@@ -381,6 +394,10 @@ export function ReportHeader({
               secondaryTypographyProps={{ variant: "caption" }}
             />
           </MenuItem>
+          {/* The destructive item, after a divider as the design's menu
+              has it. The design system keeps it plain: red is only on the
+              confirm button. */}
+          <Divider />
           <MenuItem
             disabled={!canRun}
             onClick={() => {
@@ -436,11 +453,10 @@ function HubRunMeta({ run, config, meta, summary, engine }) {
       : meta;
   const full = meta.join(" · ");
   const short = shortened.join(" · ");
-  const count = normalizeFindings(summary).length;
-  // The verdict is read from where the run's engine records it, as the
-  // findings read it.
-  const checks =
-    count > 0 ? verificationNote(summary, count, engine).text : undefined;
+  // How the findings held up, as the design's Checks row and the ⓘ's
+  // tooltip read it: "3 findings verified · 0 dropped". The verdict is read
+  // from where the run's engine records it, as the findings read it.
+  const checks = checksText(summary, engine) || undefined;
   const line = (
     <Typography
       component="span"
@@ -549,6 +565,12 @@ export function ReportBody({
       </Box>
       {categories.length > 0 && (
         <>
+          {/* A before/after report from a change explanation: each
+              category's share in either group. */}
+          <CompareGroups
+            run={run}
+            unitPlural={UNITS[run.unit]?.plural || "sessions"}
+          />
           <ChangeCards changes={result.changes} />
           <Highlights highlights={result.summary?.highlights} />
           <CategoryTable
@@ -653,7 +675,15 @@ export default function ReportPage({
   const canRun = useCanStartRuns();
   const configQuery = useInsightsConfig(configId);
   const config = configQuery.data;
-  const effectiveRunId = runId || config?.latest_run?.id;
+  // Until the report itself reads, its latest run as the list of reports
+  // read it: the run is read beside the report, not after it.
+  const listed = config
+    ? null
+    : queryClient
+        .getQueryData(insightsKeys.configs(projectId))
+        ?.find?.((item) => item?.id === configId);
+  const effectiveRunId =
+    runId || (config ? config.latest_run?.id : listed?.latest_run?.id);
   const runQuery = useInsightsRun(effectiveRunId);
   const run = runQuery.data;
   const model = useReportModel(
@@ -687,6 +717,9 @@ export default function ReportPage({
       runId: run?.id,
       unit: run?.unit || config?.unit,
       openCategory,
+      // In the hub a category named on the page (a finding's chip, the
+      // share card) is focused in the table below, as the design does.
+      pickCategory,
       openExample,
     }),
     [
@@ -696,6 +729,7 @@ export default function ReportPage({
       run?.unit,
       config?.unit,
       openCategory,
+      pickCategory,
       openExample,
     ],
   );
@@ -930,7 +964,10 @@ export default function ReportPage({
           projectId={projectId}
           config={config}
           hasRun={Boolean(run || latest)}
-          scopeLabel={run?.scope?.label || latest?.scope?.label}
+          scopeLabel={
+            shownScopeLabel(run?.scope) || shownScopeLabel(latest?.scope)
+          }
+          sampled={run?.sample_size ?? latest?.sample_size}
           onClose={() => setEditing(false)}
           onRunNow={() => {
             setEditing(false);

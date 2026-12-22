@@ -9,18 +9,26 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
+import { Link as RouterLink } from "react-router-dom";
 import Iconify from "src/components/iconify";
+import { paths } from "src/routes/paths";
 import AlsoMoved from "./AlsoMoved";
 import { PairedBars } from "./ChipPopover";
 import DoseChart from "./DoseChart";
+import LaneDetail from "./LaneDetail";
 import ModelTable from "./ModelTable";
 import PromptDiff from "./PromptDiff";
+import { ReleaseNotes, ReleaseTools } from "./ReleaseDetail";
+import RequestShares from "./RequestShares";
+import { flashSx, useLeadFocus } from "./leadFocus";
 import { LANE_ICON, formatPart, formatSpan, sourceTip } from "./whyApi";
 
 // One row per measured part under the waterfall: the change's icon, name
 // and when it landed (from the first to the last of changes that landed
-// together), "Part cause" when it is not the cause, the points it
-// explains (the waterfall's rounded value) and the two groups on the same
+// together), "Part cause" when it is not the cause (with "Open explanation"
+// when that part, a topic, has its own saved explanation of the same
+// number), the points it explains (the waterfall's rounded value) and the
+// two groups on the same
 // days. The name's tooltip says which source it came from and when it
 // landed; the name takes the focus, so the keyboard reaches it too. A row with more to show opens
 // from its name: a prompt change's old → new lines, how the number followed
@@ -52,89 +60,104 @@ function doseWorse(sign, delta, worse) {
   return !worse;
 }
 
-// A release's notes as text. Only an http(s) address links, and it opens
-// apart from the page.
-export function ReleaseNotes({ notes }) {
-  if (!notes?.length) return null;
+// Whether this part is for the worse: as the whole change when it pulls the
+// same way, the other way when it pulls against it; null when neither is
+// known.
+function partWorse(shown, delta, worse) {
+  if (worse === null || typeof shown !== "number" || !delta) return null;
+  return shown * delta > 0 ? worse : !worse;
+}
+
+// The changes a row of changes that landed together stands for, one line
+// each: its lane's icon, its name and when it landed, then its gateway
+// rule or document and its release notes. The page cannot split the part
+// between them, so each has no points of its own.
+function JointMembers({ members, noun }) {
   return (
-    <Box data-testid="why-release-notes">
-      <Typography
-        variant="s3"
-        component="p"
-        sx={{ color: "text.tertiary", mb: 0.5 }}
-      >
-        Release notes
+    <Stack gap={1} data-testid="why-joint-members">
+      <Typography variant="s3" sx={{ color: "text.secondary" }}>
+        These changes landed together, so their parts cannot be told apart.
       </Typography>
-      <Stack component="ul" gap={0.25} sx={{ m: 0, p: 0, listStyle: "none" }}>
-        {notes.map((note) => (
-          <Stack
-            key={note.key}
-            component="li"
-            direction="row"
-            alignItems="baseline"
-            gap={1}
-            data-testid="why-release-note"
-            sx={{ minWidth: 0 }}
-          >
-            <Typography
-              variant="s3"
-              component="span"
-              sx={{ color: "text.tertiary", flexShrink: 0 }}
-            >
-              {note.name}
+      {members.map((member) => (
+        <Stack key={member.id} gap={0.5} data-testid="why-joint-member">
+          <Stack direction="row" alignItems="center" gap={1}>
+            <Iconify
+              icon={LANE_ICON[member.lane] ?? "solar:info-circle-linear"}
+              width={13}
+              aria-hidden
+              sx={{ color: "text.secondary", flexShrink: 0 }}
+            />
+            <Typography variant="s1" sx={{ fontWeight: 500 }}>
+              {member.label}
             </Typography>
-            {note.href ? (
-              <Link
-                href={note.href}
-                target="_blank"
-                rel="noopener noreferrer"
-                variant="s1"
-                underline="hover"
-                sx={{ overflowWrap: "anywhere", minWidth: 0 }}
-              >
-                {note.text}
-              </Link>
-            ) : (
-              <Typography
-                variant="s1"
-                component="span"
-                sx={{ overflowWrap: "anywhere", minWidth: 0 }}
-              >
-                {note.text}
+            {member.at && (
+              <Typography variant="s3" sx={{ color: "text.tertiary" }}>
+                {formatSpan(member.at)}
               </Typography>
             )}
           </Stack>
-        ))}
-      </Stack>
-    </Box>
+          <LaneDetail detail={member.detail ?? null} noun={noun} />
+          <ReleaseNotes notes={member.notes ?? []} />
+        </Stack>
+      ))}
+    </Stack>
   );
 }
 
-ReleaseNotes.propTypes = {
-  notes: PropTypes.arrayOf(
+JointMembers.propTypes = {
+  members: PropTypes.arrayOf(
     PropTypes.shape({
-      key: PropTypes.string.isRequired,
-      name: PropTypes.string.isRequired,
-      text: PropTypes.string.isRequired,
-      href: PropTypes.string,
+      id: PropTypes.string.isRequired,
+      label: PropTypes.string.isRequired,
+      lane: PropTypes.string,
+      at: PropTypes.string,
+      detail: PropTypes.object,
+      notes: PropTypes.array,
     }),
   ).isRequired,
+  noun: PropTypes.string,
 };
 
-function CauseRow({ row, unit, digits, delta, worse }) {
+function CauseRow({
+  row,
+  unit,
+  digits,
+  delta,
+  worse,
+  focus = null,
+  noun = "traces",
+  projectId = null,
+}) {
   const [open, setOpen] = useState(false);
   const bodyId = useId();
   const diff = row.diff ?? [];
   const alsoMoved = row.alsoMoved ?? [];
   const table = row.modelTable ?? null;
   const notes = row.notes ?? [];
+  const tools = row.tools ?? null;
+  const toolCount = (tools?.added?.length ?? 0) + (tools?.removed?.length ?? 0);
   const dose = row.dose ?? null;
+  const shares = row.shares ?? [];
+  const detail = row.detail ?? null;
+  // Changes that landed together: what each one is, when it landed, and
+  // its rule, document or notes.
+  const members = row.members ?? [];
   const expandable =
+    members.length > 0 ||
     diff.length > 0 ||
     alsoMoved.length > 0 ||
     Boolean(table) ||
     notes.length > 0 ||
+    toolCount > 0 ||
+    shares.length > 0 ||
+    Boolean(detail) ||
     !!dose;
+  const { ref, flash } = useLeadFocus(
+    focus,
+    row.eventIds ?? (row.eventId ? [row.eventId] : []),
+    setOpen,
+    expandable,
+  );
   const lane = row.lanes[0];
   const tip = sourceTip(row.lanes, row.at, row.until);
   const when = formatSpan(row.at, row.until);
@@ -163,10 +186,18 @@ function CauseRow({ row, unit, digits, delta, worse }) {
   );
   return (
     <Box
+      ref={ref}
       data-testid="why-cause-row"
-      data-event={row.eventId ?? undefined}
+      // A row of changes that landed together is found by its first, so
+      // its waterfall bar opens it as a single change's bar does.
+      data-event={row.eventId ?? row.eventIds?.[0] ?? undefined}
       data-open={expandable && open ? "true" : undefined}
-      sx={{ borderBottom: "1px solid", borderColor: "divider" }}
+      data-flash={flash ? "true" : undefined}
+      sx={{
+        borderBottom: "1px solid",
+        borderColor: "divider",
+        ...flashSx(flash),
+      }}
     >
       <Stack
         direction="row"
@@ -237,6 +268,19 @@ function CauseRow({ row, unit, digits, delta, worse }) {
         {!row.cause && (
           <Chip size="small" variant="outlined" label="Part cause" />
         )}
+        {!row.cause && row.explanationId && projectId && (
+          <Link
+            component={RouterLink}
+            to={paths.dashboard.insightsHub.why(projectId, row.explanationId)}
+            variant="s2"
+            underline="hover"
+            aria-label={`Open the explanation of ${row.label}`}
+            data-testid="why-cause-story"
+            sx={{ flexShrink: 0 }}
+          >
+            Open explanation
+          </Link>
+        )}
         <Typography
           variant="s1"
           data-testid="why-cause-points"
@@ -258,6 +302,8 @@ function CauseRow({ row, unit, digits, delta, worse }) {
             unit={unit}
             width={200}
             compact
+            worse={partWorse(row.shown, delta, worse)}
+            noun={noun}
           />
         )}
       </Stack>
@@ -268,7 +314,16 @@ function CauseRow({ row, unit, digits, delta, worse }) {
           data-testid="why-cause-body"
           sx={{ pl: 3.5, pb: 1.5 }}
         >
-          {diff.length > 0 && <PromptDiff lines={diff} title={row.diffTitle} />}
+          {members.length > 0 && <JointMembers members={members} noun={noun} />}
+          {diff.length > 0 && (
+            <PromptDiff
+              lines={diff}
+              title={row.diffTitle}
+              kind={row.diffKind === "eval" ? "eval" : "prompt"}
+            />
+          )}
+          <LaneDetail detail={detail} noun={noun} />
+          <RequestShares rows={shares} />
           {dose && (
             <DoseChart
               model={dose}
@@ -283,6 +338,7 @@ function CauseRow({ row, unit, digits, delta, worse }) {
             <AlsoMoved items={alsoMoved} />
           )}
           <ReleaseNotes notes={notes} />
+          <ReleaseTools tools={tools} />
         </Stack>
       )}
     </Box>
@@ -295,6 +351,9 @@ CauseRow.propTypes = {
   digits: PropTypes.number,
   delta: PropTypes.number,
   worse: PropTypes.bool,
+  focus: PropTypes.object,
+  noun: PropTypes.string,
+  projectId: PropTypes.string,
 };
 
 export default function CauseRows({
@@ -303,6 +362,9 @@ export default function CauseRows({
   digits = 0,
   delta = 0,
   worse = null,
+  focus = null,
+  noun = "traces",
+  projectId = null,
 }) {
   if (!rows.length) return null;
   return (
@@ -315,6 +377,9 @@ export default function CauseRows({
           digits={digits}
           delta={delta}
           worse={worse}
+          focus={focus}
+          noun={noun}
+          projectId={projectId}
         />
       ))}
     </Box>
@@ -337,7 +402,14 @@ CauseRows.propTypes = {
       alsoMoved: PropTypes.array,
       modelTable: PropTypes.object,
       notes: PropTypes.array,
+      tools: PropTypes.object,
       dose: PropTypes.object,
+      // A gateway's rule or a knowledge-base document (laneDetail).
+      detail: PropTypes.object,
+      // A new kind of request's cause: each topic's share before and after.
+      shares: PropTypes.array,
+      // A topic part's own saved explanation of the same number.
+      explanationId: PropTypes.string,
     }),
   ).isRequired,
   unit: PropTypes.string,
@@ -346,4 +418,13 @@ CauseRows.propTypes = {
   /** The whole change, which way the parts pull. */
   delta: PropTypes.number,
   worse: PropTypes.bool,
+  /**
+   * `{ eventId, n }`: the change a strip chip was double-clicked on; its
+   * row opens, scrolls into view and is highlighted.
+   */
+  focus: PropTypes.shape({ eventId: PropTypes.string, n: PropTypes.number }),
+  /** What the groups' counts count: "traces", or a topic's "sessions". */
+  noun: PropTypes.string,
+  /** The explanation's project, for a part's link to its own explanation. */
+  projectId: PropTypes.string,
 };

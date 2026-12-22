@@ -1116,20 +1116,22 @@ class UserListAPIView(APIView):
                 organization=organization, is_active=True
             )
             bound_key = _is_workspace_bound_key(request)
+            list_org_role = _user_list_membership_role(memberships)
             if bound_key:
                 # Organization admins have access without a workspace membership.
                 include_by_role = org_admin_q()
-                list_org_role = _user_list_membership_role(memberships)
             else:
-                include_by_role = Q(
-                    user__organization_role__in=[
-                        OrganizationRoles.OWNER,
-                        OrganizationRoles.ADMIN,
-                        OrganizationRoles.MEMBER,
-                        OrganizationRoles.MEMBER_VIEW_ONLY,
-                    ]
+                include_by_role = (
+                    org_admin_q()
+                    | Q(level__in=[Level.MEMBER, Level.VIEWER])
+                    | Q(
+                        level__isnull=True,
+                        role__in=[
+                            OrganizationRoles.MEMBER,
+                            OrganizationRoles.MEMBER_VIEW_ONLY,
+                        ],
+                    )
                 )
-                list_org_role = F("organization_role")
             org_user_ids = memberships.filter(
                 Q(user_id__in=workspace_user_ids) | include_by_role
             ).values("user_id")
@@ -1297,7 +1299,11 @@ class UserListAPIView(APIView):
             serializer = UserListSerializer(
                 paginated_users,
                 many=True,
-                context={"request": request, "use_list_org_role": bound_key},
+                context={
+                    "request": request,
+                    "organization": organization,
+                    "use_list_org_role": True,
+                },
             )
 
             # Add workspace context to response
@@ -2803,11 +2809,12 @@ class ManageTeamView(APIView):
                     user["status"] = "Active"
 
                 # Add membership type information
+                resolved_org_role = user_obj.get_organization_role(organization)
                 if user_obj.organization == organization:
                     user["membership_type"] = "primary"
-                    # Return workspace role if organization_role is None, otherwise return org role
-                    if user_obj.organization_role:
-                        user["role"] = user_obj.organization_role
+                    # Return org role when set, else fall back to workspace role
+                    if resolved_org_role:
+                        user["role"] = resolved_org_role
                     elif workspace:
                         # Try to get workspace role
                         try:
@@ -2823,13 +2830,7 @@ class ManageTeamView(APIView):
                         user["role"] = None
                 else:
                     user["membership_type"] = "invited"
-                    try:
-                        membership = OrganizationMembership.objects.get(
-                            user=user_obj, organization=organization, is_active=True
-                        )
-                        user["role"] = membership.role
-                    except OrganizationMembership.DoesNotExist:
-                        user["role"] = "Unknown"
+                    user["role"] = resolved_org_role or "Unknown"
 
                 # Keep organization_role scoped to this organization rather than
                 # leaking the member's legacy home-organization role text.

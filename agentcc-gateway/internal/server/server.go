@@ -714,16 +714,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		}
 	}
 
-	// Fastest-response (race) mode.
-	if cfg.Routing.DefaultStrategy == "fastest" || cfg.Routing.Fastest.MaxConcurrent > 0 {
-		handlers.raceExecutor = routing.NewRaceExecutor(
-			cfg.Routing.Fastest.MaxConcurrent,
-			cfg.Routing.Fastest.CancelDelay,
-			cfg.Routing.Fastest.ExcludedProviders,
-		)
-		slog.Info("fastest-response (race) mode enabled",
-			"max_concurrent", cfg.Routing.Fastest.MaxConcurrent,
-		)
+	// Fastest-response (race) mode is accepted, and does not race.
+	if routing.CanonicalStrategy(cfg.Routing.DefaultStrategy) == "fastest" || cfg.Routing.Fastest.MaxConcurrent > 0 {
+		slog.Warn("fastest-response (race) mode is not available: default_strategy \"fastest\" runs as round-robin and routing.fastest has no effect")
 	}
 
 	// Decision calls by internal callers take only a base_url from config.yaml.
@@ -1256,6 +1249,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	middleware.LogTrustedProxyWarnings(cfg)
 	handler = middleware.TrustedClientIP(clientIPs)(handler)
 	handler = middleware.LicenseAuth(cfg.LicenseAuth, redisstate.NewLicenseStore(redisClient), authEnabled)(handler)
+	// In front of every reader of a gateway key. The internal service gate is
+	// further out and still sees the header as it was sent.
+	handler = middleware.CanonicalBearerScheme(handler)
 	handler = s.runtimeTokenMiddleware(handler) // runs before license auth
 	handler = s.connectorTriggerDispatcher(handler, clientIPs)
 	serviceAuth, serviceErr := middleware.NewInternalServiceAuth(cfg.Security.InternalListenAddr, tenantStore)
@@ -1266,6 +1262,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			models.WriteError(w, models.ErrServiceUnavailable("Internal service configuration invalid"))
 		})
 	}
+	// Outside every reader of the body: handlers, license auth, the trigger
+	// ingress and the guards above.
+	handler = hideBodyReadAddresses(handler)
 	handler = middleware.RequestID(handler)
 	if cfg.CORS.Enabled {
 		handler = middleware.CORS(cfg.CORS)(handler)
@@ -1307,7 +1306,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	if adminAddr != "" {
 		var adminHandler http.Handler = adminRouter
 		adminHandler = s.trustedAccountPoolAdminMiddleware(adminHandler)
+		adminHandler = middleware.CanonicalBearerScheme(adminHandler)
 		adminHandler = middleware.Timeout(cfg.Server.MaxRequestTimeout)(adminHandler)
+		adminHandler = hideBodyReadAddresses(adminHandler)
 		adminHandler = middleware.RequestID(adminHandler)
 		adminHandler = middleware.Recovery(adminHandler)
 		adminHandler = middleware.SecurityHeaders(cfg.Server.SecurityHeaders)(adminHandler)

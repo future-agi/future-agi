@@ -236,8 +236,9 @@ def run_sweep_candidates(input: dict) -> dict:
         "watermark": hi.isoformat() if complete else None,
     }
     # Decided here, in a step every pass runs anyway, so a project that will
-    # not be warmed starts nothing once its pass is done.
-    if _warm_due(project, config):
+    # not be warmed starts nothing once its pass is done. The same warm
+    # reads the maps and All projects ahead (``warm``).
+    if _warm_due(project, config) or _ahead_due(project, config):
         result["warm"] = True
     if unit_ids:
         from tracer.models.topics import TopicTaxonomyVersion
@@ -327,19 +328,54 @@ def _warm_due(project, config) -> bool:
 
 def run_warm_explore(input: dict) -> dict:
     """``{"warmed"}``: the copies of the landing's Who is hit hardest worked
-    out ahead (``hurt_snapshot``). None for a project that is not live, whose
-    organization may not use Topics or its Explore views, whose landing was
-    not read in the last 7 days, or that was warmed in the last 5 minutes:
-    each is checked again, since the pass may have taken a while."""
+    out ahead (``hurt_snapshot``), and the reads ahead of every grouping's
+    map build and of All projects for the hour (``warm``). None for a
+    project that is not live, whose organization may not use Topics, whose
+    landing (and All projects) was not read in the last 7 days, or that was
+    warmed in the last 5 minutes; Who is hit hardest needs Explore on too.
+    Each is checked again, since the pass may have taken a while."""
     from tracer.services.topics.explore import hurt_snapshot
 
     project = _scheduled_project(input)
     if project is None:
         return {"warmed": 0}
     config = _config(project)
-    if not _warm_due(project, config) or not topics_allowed(project.organization):
+    explore_due = _warm_due(project, config)
+    ahead_due = _ahead_due(project, config)
+    if not (explore_due or ahead_due) or not topics_allowed(project.organization):
         return {"warmed": 0}
-    return {"warmed": hurt_snapshot.warm_project(project, config, _now())}
+    import time
+
+    now = _now()
+    started = time.monotonic()
+    warmed = hurt_snapshot.warm_project(project, config, now) if explore_due else 0
+    if explore_due:
+        # The landing's other Explore views, in what is left of the same
+        # deadline; kept as the views' own answers, not counted here.
+        from tracer.services.topics.explore import ahead
+
+        ahead.warm(
+            project,
+            config,
+            now,
+            deadline=started + hurt_snapshot.WARM_DEADLINE_S,
+        )
+    if ahead_due:
+        from tracer.services.topics import warm
+
+        warmed += warm.warm_ahead(project, config, now)
+    return {"warmed": warmed}
+
+
+def _ahead_due(project, config) -> bool:
+    """Whether the project's map builds or its organization's All projects
+    should be read ahead now (``tracer.services.topics.warm``). Never
+    raises."""
+    from tracer.services.topics import warm
+
+    if config is None or not config.enabled or config.status != LIVE:
+        return False
+    return warm.due(project, config)
 
 
 def run_mark_paused(input: dict) -> dict:

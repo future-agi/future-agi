@@ -817,6 +817,9 @@ class TraceVoiceCallListResponseSerializer(serializers.Serializer):
         r"^[0-9a-f]{64}$", required=False
     )
     query_applied_filter_count = serializers.IntegerField(required=False, min_value=0)
+    # Only with a ``topic``: the topic the calls are narrowed to, as
+    # ``metadata.topic_filter`` (tracer.serializers.topics_assignments).
+    metadata = JsonObjectField(required=False)
 
 
 _DETAIL_PROJECT_ID_HELP = (

@@ -31,6 +31,7 @@ import HarnessToEnvironment from "../../components/harness-to-environment";
 import LegacyMetricsRedirect from "../../components/legacy_metrics_redirect";
 import { dashboardRoutes } from "../dashboard";
 import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
+import ObserveToHub from "src/sections/insights-hub/ObserveToHub";
 import InsightsHubLanding from "src/sections/insights-hub/InsightsHubLanding";
 
 function findChildRoute(route, path) {
@@ -102,6 +103,14 @@ describe("dashboard route registry", () => {
     const element = findChildRoute(observeRoute, path)?.element;
     expect(element?.type).toBe(CapabilityGate);
     expect(element.props.feature).toBe(feature);
+  });
+
+  // With the Insights hub on, a project's Ask and Insights open the hub. The
+  // redirect wraps the project page, so it runs before that page mounts.
+  it("wraps the observe project page in the hub redirect", () => {
+    const [dashboardRoute] = dashboardRoutes(null, null, { isCloud: false });
+    const observeRoute = findChildRoute(dashboardRoute, "observe/:observeId");
+    expect(observeRoute?.element?.type).toBe(ObserveToHub);
   });
 
   // The Insights hub mounts the same pages in the same gates as Observe.
