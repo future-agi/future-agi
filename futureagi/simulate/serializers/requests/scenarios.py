@@ -187,9 +187,7 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
         if value is None:
             return value
         request = self.context.get("request")
-        organization = (
-            request_organization(request) if request is not None else None
-        )
+        organization = request_organization(request) if request is not None else None
         problem = script_url_error(value, getattr(organization, "id", None))
         if problem:
             raise serializers.ValidationError(problem)

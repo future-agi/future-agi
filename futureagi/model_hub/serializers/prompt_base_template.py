@@ -97,11 +97,7 @@ class PromptBaseTemplateSerializer(serializers.ModelSerializer):
         user_organization = (
             request_organization(request) if request is not None else None
         )
-        if (
-            not request
-            or not hasattr(request, "user")
-            or not user_organization
-        ):
+        if not request or not hasattr(request, "user") or not user_organization:
             raise serializers.ValidationError("User organization not found")
         workspace = getattr(request, "workspace", None)
 
