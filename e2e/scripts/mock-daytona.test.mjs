@@ -349,3 +349,311 @@ test('Daytona serves environment_sources prepare and accept operations over proc
   assert.equal(missingHead.exitCode, 1);
   assert.match(missingHead.result, /futureagi-path-absent/);
 });
+
+async function freePort() {
+  const listener = net.createServer();
+  listener.listen(0, '127.0.0.1');
+  await once(listener, 'listening');
+  const { port } = listener.address();
+  await new Promise((resolve) => listener.close(resolve));
+  return port;
+}
+
+async function startMockDaytona(t, extraEnv = {}) {
+  const port = await freePort();
+  const child = spawn(process.execPath, ['e2e/stack/mock-daytona/server.mjs'], {
+    cwd: new URL('../../', import.meta.url),
+    env: { ...process.env, PORT: String(port), ...extraEnv },
+    stdio: 'pipe',
+  });
+  let errors = '';
+  child.stderr.on('data', (data) => { errors += data; });
+  t.after(async () => { const ended = once(child, 'exit'); child.kill(); await ended; });
+  const base = `http://127.0.0.1:${port}`;
+  for (let attempt = 0; ; attempt++) {
+    try { await fetch(`${base}/health`); break; } catch {
+      assert.ok(attempt < 100, errors || 'mock did not start');
+      await delay(25);
+    }
+  }
+  return { base, port };
+}
+
+test('Daytona exposes /_debug/sandboxes tracking active sandboxes across create and delete', async (t) => {
+  const { base } = await startMockDaytona(t);
+  const initial = await (await fetch(`${base}/_debug/sandboxes`)).json();
+  assert.deepEqual(initial, { count: 0, sandboxes: [] });
+
+  const one = await (await fetch(`${base}/api/sandbox`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ labels: {} }),
+  })).json();
+  const two = await (await fetch(`${base}/api/sandbox`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ labels: {} }),
+  })).json();
+
+  const active = await (await fetch(`${base}/_debug/sandboxes`)).json();
+  assert.equal(active.count, 2);
+  assert.deepEqual(new Set(active.sandboxes), new Set([one.id, two.id]));
+
+  await fetch(`${base}/api/sandbox/${one.id}`, { method: 'DELETE' });
+  const afterOne = await (await fetch(`${base}/_debug/sandboxes`)).json();
+  assert.deepEqual(afterOne, { count: 1, sandboxes: [two.id] });
+
+  await fetch(`${base}/api/sandbox/${two.id}`, { method: 'DELETE' });
+  const afterAll = await (await fetch(`${base}/_debug/sandboxes`)).json();
+  assert.deepEqual(afterAll, { count: 0, sandboxes: [] });
+});
+
+test('Daytona scale mode posts fenced events, artifacts, receipts and manifest to PLATFORM_URL after boot delay', async (t) => {
+  const received = { events: [], artifacts: [], results: [], manifests: [] };
+  const http = await import('node:http');
+  const platform = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const raw = Buffer.concat(chunks);
+    const entry = {
+      method: req.method,
+      path: req.url,
+      auth: req.headers.authorization,
+      fence: req.headers['x-harness-fence'],
+      headers: req.headers,
+      body: req.method === 'PUT' ? raw : JSON.parse(raw.toString('utf8') || '{}'),
+    };
+    if (req.url.endsWith('/events/')) received.events.push(entry);
+    else if (req.url.endsWith('/results/')) received.results.push(entry);
+    else if (req.url.endsWith('/artifacts/manifest/')) received.manifests.push(entry);
+    else if (req.url.includes('/artifacts/')) received.artifacts.push(entry);
+    res.writeHead(req.method === 'PUT' ? 201 : 200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ accepted: true, duplicate: false }));
+  });
+  platform.listen(0, '127.0.0.1');
+  await once(platform, 'listening');
+  t.after(() => platform.close());
+
+  const { base } = await startMockDaytona(t, {
+    MOCK_DAYTONA_SCALE_MODE: '1',
+    MOCK_DAYTONA_BOOT_MIN_MS: '30',
+    MOCK_DAYTONA_BOOT_MAX_MS: '60',
+    MOCK_DAYTONA_SEED: 'scale-j1-seed',
+    PLATFORM_URL: `http://127.0.0.1:${platform.address().port}`,
+  });
+
+  const post = async (path, data) => {
+    const response = await fetch(base + path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+    });
+    assert.equal(response.status, 200, await response.clone().text());
+    return response.json();
+  };
+
+  const box = await post('/api/sandbox', { labels: { 'futureagi.job': '11111111-1111-4111-8111-111111111111' } });
+  const jobId = '11111111-1111-4111-8111-111111111111';
+  const attemptId = '22222222-2222-4222-8222-222222222222';
+  const scenarioId = '33333333-3333-4333-8333-333333333333';
+  const capToken = 'scale-cap-token-never-leaked';
+  const capFence = 'scale-cap-fence-1';
+
+  const form = new FormData();
+  form.append('files[0].path', '/work/job.json');
+  form.append('files[0].file', new Blob([JSON.stringify({
+    job_id: jobId,
+    artifact_level: 'traces',
+    metadata: { provided_bundle: true },
+    scenarios: [{ scenario_key: 'sc-1', scenario_id: scenarioId }],
+  })]), 'job.json');
+  form.append('files[1].path', '/run/futureagi/capabilities.json');
+  form.append('files[1].file', new Blob([JSON.stringify({
+    schema_version: 'futureagi.attempt-capability.v1',
+    job_id: jobId,
+    attempt_id: attemptId,
+    attempt_number: 1,
+    fence: capFence,
+    token: capToken,
+    endpoints: {
+      events: `https://platform.e2e.invalid/simulate/api/harness/attempts/${attemptId}/events/`,
+      results: `https://platform.e2e.invalid/simulate/api/harness/attempts/${attemptId}/results/`,
+      artifacts: `https://platform.e2e.invalid/simulate/api/harness/attempts/${attemptId}/artifacts/`,
+    },
+  })]), 'capabilities.json');
+  assert.equal((await fetch(`${base}/toolbox/${box.id}/files/bulk-upload`, { method: 'POST', body: form })).status, 200);
+
+  await post(`/toolbox/${box.id}/process/session`, { sessionId: 'alk-harness' });
+  const startedAt = Date.now();
+  const { cmdId } = await post(`/toolbox/${box.id}/process/session/alk-harness/exec`, {
+    command: 'python -m fi.alk.harness.hosted_entrypoint /work/job.json',
+    runAsync: true,
+  });
+
+  // Poll until the background guest lifecycle completes after the seeded boot delay.
+  let cmdStatus;
+  for (let i = 0; i < 80; i++) {
+    cmdStatus = await (await fetch(`${base}/toolbox/${box.id}/process/session/alk-harness/command/${cmdId}`)).json();
+    if (cmdStatus.exitCode !== undefined) break;
+    await delay(25);
+  }
+  assert.equal(cmdStatus.exitCode, 0);
+  assert.ok(Date.now() - startedAt >= 25, 'expected boot delay before completion');
+
+  // Verify fenced callbacks, required manifest kinds, canonical digests, and token hygiene.
+  const allEvents = received.events.flatMap((batch) => batch.body.events);
+  assert.ok(allEvents.some((e) => e.type === 'stage_changed' && e.stage === 'running'));
+  assert.ok(allEvents.some((e) => e.type === 'terminal' && e.stage === 'completed' && e.payload.stage === 'completed'));
+  for (const batch of received.events) {
+    assert.equal(batch.auth, `Bearer ${capToken}`);
+    assert.equal(batch.fence, capFence);
+    assert.equal(batch.body.schema_version, 'futureagi.harness-event.v1');
+    for (const evt of batch.body.events) {
+      assert.equal(evt.digest, 'sha256:' + createHash('sha256').update(canonical(evt.payload)).digest('hex'));
+    }
+  }
+  assert.equal(received.results.length, 1);
+  const receipt = received.results[0].body;
+  assert.equal(receipt.schema_version, 'futureagi.harness-result.v1');
+  assert.equal(receipt.scenario_key, 'sc-1');
+  assert.equal(receipt.scenario_id, scenarioId);
+  assert.equal(receipt.status, 'passed');
+  const { digest: receiptDigest, ...receiptUnsigned } = receipt;
+  assert.equal(receiptDigest, 'sha256:' + createHash('sha256').update(canonical(receiptUnsigned)).digest('hex'));
+
+  const artifactKinds = new Set(received.artifacts.map((a) => a.headers['x-artifact-kind']));
+  assert.ok(artifactKinds.has('build') && artifactKinds.has('result') && artifactKinds.has('log') && artifactKinds.has('transcript'));
+
+  assert.equal(received.manifests.length, 1);
+  const manifest = received.manifests[0].body;
+  assert.equal(manifest.schema_version, 'futureagi.harness-manifest.v1');
+  assert.equal(manifest.complete, true);
+  const { digest: manifestDigest, ...manifestUnsigned } = manifest;
+  assert.equal(manifestDigest, 'sha256:' + createHash('sha256').update(canonical(manifestUnsigned)).digest('hex'));
+  const journalDump = JSON.stringify(await (await fetch(`${base}/journal`)).json());
+  assert.ok(!journalDump.includes(capToken), 'capability token must never be journaled');
+});
+
+test('Daytona scale mode serves signed preview URL and HTTPS ORS endpoints with X-Mock-Delay-Ms', async (t) => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const https = await import('node:https');
+
+  const tlsDir = mkdtempSync(join(tmpdir(), 'mock-daytona-tls-'));
+  t.after(() => rmSync(tlsDir, { recursive: true, force: true }));
+  const keyPath = join(tlsDir, 'server.key');
+  const certPath = join(tlsDir, 'server.crt');
+  execFileSync('openssl', [
+    'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+    '-keyout', keyPath, '-out', certPath, '-days', '1',
+    '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1',
+  ], { stdio: 'ignore' });
+
+  const tlsPort = await freePort();
+  const { base } = await startMockDaytona(t, {
+    MOCK_DAYTONA_SCALE_MODE: '1',
+    MOCK_DAYTONA_TLS_PORT: String(tlsPort),
+    MOCK_DAYTONA_TLS_CERT: certPath,
+    MOCK_DAYTONA_TLS_KEY: keyPath,
+    MOCK_DAYTONA_PREVIEW_ORIGIN: `https://127.0.0.1:${tlsPort}`,
+    MOCK_DAYTONA_ORS_MIN_MS: '5',
+    MOCK_DAYTONA_ORS_MAX_MS: '15',
+    MOCK_DAYTONA_SEED: 'scale-j7-seed',
+  });
+
+  const ca = readFileSync(certPath);
+  const httpsRequest = (method, targetUrl, headers = {}, body = null) => new Promise((resolve, reject) => {
+    const req = https.request(targetUrl, { method, headers, ca }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({
+        status: res.statusCode,
+        headers: res.headers,
+        text: Buffer.concat(chunks).toString('utf8'),
+      }));
+    });
+    req.on('error', reject);
+    if (body !== null) req.write(typeof body === 'string' ? body : JSON.stringify(body));
+    req.end();
+  });
+
+  const box = await (await fetch(`${base}/api/sandbox`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ labels: { 'futureagi.rl_session': '1' } }),
+  })).json();
+
+  // Start rl-serve session with bearer token in env exports (as DaytonaProcessProxy builds it).
+  const rlToken = 'rl-sandbox-secret-token';
+  assert.equal((await fetch(`${base}/toolbox/${box.id}/process/session`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: 'rl-serve' }),
+  })).status, 200);
+  assert.equal((await fetch(`${base}/toolbox/${box.id}/process/session/rl-serve/exec`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      command: `export ALK_SANDBOX_TOKEN='${rlToken}' ALK_SANDBOX_PORT=8788 && python -m fi.alk.harness.sandbox_server`,
+      runAsync: true,
+    }),
+  })).status, 200);
+
+  // Exact Daytona SDK 0.207.0 signed preview URL route and SignedPortPreviewUrl schema.
+  const previewResp = await fetch(`${base}/api/sandbox/${box.id}/ports/8788/signed-preview-url?expiresInSeconds=3600`);
+  assert.equal(previewResp.status, 200);
+  const preview = await previewResp.json();
+  assert.equal(preview.sandboxId, box.id);
+  assert.equal(preview.port, 8788);
+  assert.ok(typeof preview.token === 'string' && preview.token.length > 0);
+  assert.equal(preview.url, `https://127.0.0.1:${tlsPort}/preview/${box.id}`);
+
+  // 1. GET /health
+  const health = await httpsRequest('GET', `${preview.url}/health`);
+  assert.equal(health.status, 200);
+  assert.equal(JSON.parse(health.text).isolation, 'per_user');
+
+  const authHeaders = { Authorization: `Bearer ${rlToken}`, 'Content-Type': 'application/json' };
+  // 2. POST /rl/serve
+  const served = await httpsRequest('POST', `${preview.url}/rl/serve`, authHeaders, {
+    environment: 'support-env',
+    bundle_root: '/work/rl-sandbox/bundle',
+    roster: { 'task-1': 'train', 'task-2': 'train' },
+  });
+  assert.equal(served.status, 200);
+  assert.equal(JSON.parse(served.text).environment, 'support-env');
+
+  // 3. POST /create_session -> SSE task_id
+  const createdSession = await httpsRequest('POST', `${preview.url}/create_session`, authHeaders, {});
+  assert.equal(createdSession.status, 200);
+  assert.match(createdSession.text, /event: task_id\ndata: \S+/);
+  const sid = createdSession.text.match(/event: task_id\ndata: (\S+)/)[1];
+
+  // 4. GET /tasks
+  const tasks = await httpsRequest('GET', `${preview.url}/tasks`, { ...authHeaders, 'X-Session-ID': sid });
+  assert.equal(tasks.status, 200);
+  assert.deepEqual(JSON.parse(tasks.text).tasks, ['task-1', 'task-2']);
+
+  // 5. POST /create
+  const episode = await httpsRequest('POST', `${preview.url}/create`, { ...authHeaders, 'X-Session-ID': sid }, {
+    task_spec: 'task-1',
+  });
+  assert.equal(episode.status, 200);
+
+  // 6. POST /support-env/prompt with X-Mock-Delay-Ms
+  const promptResp = await httpsRequest('POST', `${preview.url}/support-env/prompt`, { ...authHeaders, 'X-Session-ID': sid }, {});
+  assert.equal(promptResp.status, 200);
+  assert.ok(Number(promptResp.headers['x-mock-delay-ms']) >= 5 && Number(promptResp.headers['x-mock-delay-ms']) <= 15);
+  assert.ok(JSON.parse(promptResp.text).blocks[0].text.length > 0);
+
+  // 7. POST /support-env/call SSE with X-Mock-Delay-Ms
+  const callResp = await httpsRequest('POST', `${preview.url}/support-env/call`, { ...authHeaders, 'X-Session-ID': sid }, {
+    name: 'say', input: { text: 'hello' },
+  });
+  assert.equal(callResp.status, 200);
+  assert.ok(Number(callResp.headers['x-mock-delay-ms']) >= 5 && Number(callResp.headers['x-mock-delay-ms']) <= 15);
+  assert.match(callResp.headers['content-type'], /text\/event-stream/);
+  const dataLine = callResp.text.split('\n').find((l) => l.startsWith('data:'));
+  assert.equal(JSON.parse(dataLine.slice(5).trim()).ok, true);
+
+  // 8. POST /delete
+  const deleted = await httpsRequest('POST', `${preview.url}/delete`, { ...authHeaders, 'X-Session-ID': sid }, {});
+  assert.equal(deleted.status, 200);
+
+  // Unknown/deleted sandbox returns 404 on preview.
+  await fetch(`${base}/api/sandbox/${box.id}`, { method: 'DELETE' });
+  const gone = await httpsRequest('GET', `${preview.url}/health`);
+  assert.equal(gone.status, 404);
+});

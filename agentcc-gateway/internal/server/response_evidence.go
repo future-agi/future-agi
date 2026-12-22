@@ -118,6 +118,9 @@ func (h *Handlers) setAgentccHeadersInternal(w http.ResponseWriter, rc *models.R
 
 	latency := rc.Elapsed()
 	w.Header().Set("x-agentcc-latency-ms", latencyString(latency))
+	if providerLatency, ok := rc.Timings["provider"]; ok {
+		w.Header().Set("x-agentcc-provider-latency-ms", latencyString(providerLatency))
+	}
 
 	if !rc.Flags.CacheHit {
 		if cost, ok := rc.Metadata["cost"]; ok {
