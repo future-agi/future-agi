@@ -6,6 +6,7 @@ import pytest
 
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
+from model_hub.models.ai_model import AIModel
 from model_hub.views.annotation_queues import _proven_org_span_notes
 from tfc.constants.levels import Level
 from tracer.models.project import Project
@@ -19,6 +20,8 @@ def _make_org_project(slug: str):
     project = Project.objects.create(
         name=f"SpanNotes Project {slug}",
         organization=org,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
     )
     return org, project
 
@@ -103,7 +106,10 @@ def test_legacy_unstamped_span_notes_preserve_author_membership_fallback():
 def test_legacy_span_notes_for_span_filters_stamped_notes_by_org_and_project():
     org_a, proj_a1 = _make_org_project("pin-a1")
     proj_a2 = Project.objects.create(
-        name="SpanNotes Project pin-a2", organization=org_a
+        name="SpanNotes Project pin-a2",
+        organization=org_a,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
     )
     org_b, proj_b = _make_org_project("pin-b")
     multi_user = User.objects.create_user(
