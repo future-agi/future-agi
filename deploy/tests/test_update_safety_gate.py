@@ -1227,6 +1227,17 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn("--static --base", job)
         self.assertNotIn("up -d", job)
 
+    def test_both_gate_jobs_have_room_for_a_release_comparison(self):
+        # A release compares every file and migration since the last release, so
+        # these limits are sized for that, not for a push to dev.
+        for workflow, start, end, minutes in (
+                ("update-ci.yml", "  safety:\n", "\n  unit:", 15),
+                ("backend-ci.yml", "  update-safety:\n", "\n  plan:", 30)):
+            with self.subTest(workflow=workflow):
+                text = (ROOT / ".github/workflows" / workflow).read_text()
+                job = text.split(start, 1)[1].split(end, 1)[0]
+                self.assertIn(f"\n    timeout-minutes: {minutes}\n", job)
+
 
 class GitComparisonTests(unittest.TestCase):
     def test_pr_base_includes_merge_base_diff_and_untracked_migrations(self):

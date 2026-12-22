@@ -346,7 +346,11 @@ jobs:
     if: ${{ !cancelled() && !((github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) || (github.event.action == 'labeled' && github.event.label.name != 'update-rehearsal')) && (needs.changes.result != 'success' || needs.changes.outputs.ordinary != 'false') }}
     name: Unattended update layout and environment
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    # Room for a comparison with the released line (a release branch, its pull
+    # request, the daily run on main), not only for a push to dev. With 19,750
+    # changed files (Dec 2026) the gate takes about 95 s and its fixtures 20 s,
+    # after a full-history checkout of 2 to 4 minutes.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
