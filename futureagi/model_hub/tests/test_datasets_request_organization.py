@@ -87,7 +87,7 @@ def test_dataset_queryset_helpers_return_empty_when_request_org_missing(module):
 
 def test_experiment_dataset_queryset_returns_empty_when_request_org_missing():
     with patch.object(
-        create_exp.ExperimentDataset.objects, "none", return_value="EMPTY_EXP"
+        create_exp.ExperimentDatasetTable.objects, "none", return_value="EMPTY_EXP"
     ):
         assert (
             create_exp._request_experiment_dataset_queryset(_unbound_request())
@@ -133,7 +133,7 @@ def test_dataset_from_experiment_view_refuses_unbound_request():
             "name": "ds-from-exp",
         }
     )
-    resp = fn(view, unbound)
+    resp = fn(view, unbound, "exp-1")
     assert resp.status_code == 403
 
 
@@ -147,8 +147,8 @@ def test_huggingface_create_views_refuse_unbound_and_accept_bound_org():
     fn_create = getattr(create_view.post, "__wrapped__", create_view.post)
     unbound = _unbound_request(
         validated_data={
-            "new_dataset_name": "hf-ds",
-            "dataset_path": "org/ds",
+            "name": "hf-ds",
+            "huggingface_dataset_name": "org/ds",
         }
     )
     assert fn_create(create_view, unbound).status_code == 403
@@ -157,8 +157,8 @@ def test_huggingface_create_views_refuse_unbound_and_accept_bound_org():
     bound = _bound_request(
         bound_org,
         validated_data={
-            "new_dataset_name": "hf-ds",
-            "dataset_path": "org/ds",
+            "name": "hf-ds",
+            "huggingface_dataset_name": "org/ds",
         },
     )
     with patch.object(

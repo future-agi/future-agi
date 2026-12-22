@@ -248,6 +248,9 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
     )
     def post(self, request, *args, **kwargs):
         try:
+            organization = request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             data = request.validated_data
             new_dataset_name = data.get("name")
             model_type = data.get("model_type")
@@ -276,9 +279,6 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
                 validate_dataset_name_unique,
             )
 
-            organization = request_organization(request)
-            if organization is None:
-                return self._gm.forbidden_response("Organization context is required.")
             try:
                 validate_dataset_name_unique(new_dataset_name, organization)
             except Exception as validation_err:

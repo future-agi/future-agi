@@ -73,7 +73,7 @@ def _request_workspace_filter(request, field_name="workspace"):
 def _request_experiment_dataset_queryset(request):
     organization = _request_organization(request)
     if organization is None:
-        return ExperimentDataset.objects.none()
+        return ExperimentDatasetTable.objects.none()
     fk_scope = Q(experiment__dataset__organization=organization) & (
         _request_workspace_filter(request, field_name="experiment__dataset__workspace")
     )
@@ -127,9 +127,7 @@ class CreateDatasetFromExpView(APIView):
 
             _org = _request_organization(request)
             if _org is None:
-                return self._gm.forbidden_response(
-                    "Organization context is required."
-                )
+                return self._gm.forbidden_response("Organization context is required.")
             experiment_dataset = (
                 _request_experiment_dataset_queryset(request)
                 .filter(id=exp_dataset_id)

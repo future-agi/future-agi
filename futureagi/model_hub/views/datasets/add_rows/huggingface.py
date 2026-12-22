@@ -119,9 +119,7 @@ class AddRowsFromHuggingFaceView(APIView):
                 return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
             organization = _request_organization(request)
             if organization is None:
-                return self._gm.forbidden_response(
-                    "Organization context is required."
-                )
+                return self._gm.forbidden_response("Organization context is required.")
 
             if revision and not huggingface_import_available():
                 return self._gm.bad_request(HUGGINGFACE_IMPORT_UNAVAILABLE)

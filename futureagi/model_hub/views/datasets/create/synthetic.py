@@ -316,9 +316,7 @@ class CreateSyntheticDataset(APIView):
             dataset_name = validated_data["dataset"]["name"]
             organization = _request_organization(request)
             if organization is None:
-                return self._gm.forbidden_response(
-                    "Organization context is required."
-                )
+                return self._gm.forbidden_response("Organization context is required.")
 
             # SyntheticDataAgent requires the ee module.
             try:
@@ -570,8 +568,11 @@ class UpdateSyntheticDatasetConfigView(APIView):
             if kb_refusal is not None:
                 return kb_refusal
 
+            organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             cred_refusal = _synthetic_credentials_refusal(
-                self._gm, request, _request_organization(request)
+                self._gm, request, organization
             )
             if cred_refusal is not None:
                 return cred_refusal
