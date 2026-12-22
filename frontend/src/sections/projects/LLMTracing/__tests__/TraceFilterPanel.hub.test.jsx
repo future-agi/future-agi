@@ -457,6 +457,31 @@ describe("each value's sessions", () => {
     ).toHaveTextContent("0");
   });
 
+  it("read as about that many where the read sampled", () => {
+    panel(
+      modelChoices([
+        {
+          value: "gpt-5.1",
+          label: "gpt-5.1",
+          count: 150000,
+          countApprox: true,
+        },
+        { value: "o3", label: "o3", count: 40 },
+      ]),
+    );
+    open();
+    const approx = document
+      .querySelector('[data-filter-value-option="gpt-5.1"]')
+      .querySelector("[data-filter-value-count]");
+    expect(approx).toHaveTextContent("~150,000");
+    expect(approx).toHaveAttribute("title", "About 150,000");
+    const exact = document
+      .querySelector('[data-filter-value-option="o3"]')
+      .querySelector("[data-filter-value-count]");
+    expect(exact).toHaveTextContent(/^40$/);
+    expect(exact).not.toHaveAttribute("title");
+  });
+
   it("are left out where the read gives none", () => {
     panel(modelChoices(["gpt-5.1", { value: "o3", label: "o3" }]));
     open();

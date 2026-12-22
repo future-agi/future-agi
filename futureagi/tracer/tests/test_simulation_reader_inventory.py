@@ -3572,6 +3572,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "Project.no_workspace_objects)"
             ),
         ),
+        "_ORG_ROWS_SQL": filed(
+            PROJECT_SET,
+            why=(
+                "span rows per project in the window, counted to size the All "
+                "projects filter panel's read of the same projects "
+                "(_ORG_VALUES_SQL); counts only, never a value"
+            ),
+        ),
     },
     "tracer.services.topics.session_source": {
         "_canonical_roots": filed(

@@ -577,6 +577,12 @@ def warm_filter_fields(organization_id, now: datetime) -> int:
                     continue
                 fields = scope.org_filter_fields(project_ids, (start, end))
                 cache.set(key, fields, scope.ORG_FIELDS_CACHE_S)
+                # What the panel answers should a later read fail.
+                cache.set(
+                    scope.org_filter_fields_last_key(organization_id, project_ids),
+                    fields,
+                    scope.ORG_FIELDS_LAST_S,
+                )
             except Exception:  # noqa: BLE001 - the panel reads on request
                 logger.warning(
                     "topics_org_filter_fields_warm_failed",

@@ -40,6 +40,9 @@ class TopicsOrgFilterFieldSerializer(serializers.Serializer):
     # Projects that sent the field in the window.
     projects = serializers.IntegerField()
     values = TopicsOrgFilterValueSerializer(many=True)
+    # Present (true) when the counts are estimates: a large project's spans
+    # were read over a sample of the window's hours, and the counts rounded.
+    approximate = serializers.BooleanField(required=False)
 
 
 class TopicsOrgFilterFieldsResultSerializer(serializers.Serializer):

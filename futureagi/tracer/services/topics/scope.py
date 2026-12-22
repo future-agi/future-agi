@@ -54,6 +54,10 @@ READ_WAIT_S = 30.0
 READ_POLL_S = 0.05
 READ_LOCK_S = 120
 READ_REFUSED_S = 30
+# A filter keeping more than MAX_MATCHED units keeps that many for as long as
+# an answer is kept: its refusal is kept CACHE_SECONDS too, so a page asking
+# again is refused at once, not after another full read.
+TOO_MANY_REFUSED_S = CACHE_SECONDS
 # Every matching unit is read, so a filtered count is exact. A filter
 # keeping more than this many is refused (TOO_MANY), never sampled.
 MAX_MATCHED = 1_000_000
@@ -98,6 +102,18 @@ ORG_FIELDS_MAX_PROJECTS = 100
 # serves the hour's reads and the next hour's, read ahead in the hour's last
 # minutes (``org_overview.warm_filter_fields``).
 ORG_FIELDS_CACHE_S = 4200
+# Up to this many span rows in the window, E22 reads every one (the counts
+# are those of every trace). Past it, the largest projects are read over an
+# even sample of the window's hours (``_org_sample_plan``) and their counts
+# are scaled up and marked "about": a week of 180,000 sessions (about 1.8M
+# rows) is read whole, and ten times that is read in about the same time.
+ORG_EXACT_ROWS = 4_000_000
+# Callers asking for fields another is reading wait up to this long for its
+# answer before reading them themselves.
+ORG_FIELDS_WAIT_S = 12.0
+# The last fields read for a set of projects, whatever the window: answered
+# when a read fails rather than no panel at all.
+ORG_FIELDS_LAST_S = 2 * 24 * 3600
 
 # One statement for every project: each field's values per project, counted
 # in traces (top 50 per field). It reads the span rows as stored, without
@@ -111,14 +127,27 @@ ORG_FIELDS_CACHE_S = 4200
 # many spans). The panel lists values to pick; the counts are a guide, so
 # traces are counted with uniq, not uniqExact: on the demo week (5.4M rows
 # read, 2 threads) the same 25 values, counts within 0.4%, in 0.85 s and
-# 44 MiB where uniqExact took 1.3 s and 194 MiB.
+# 44 MiB where uniqExact took 1.3 s and 194 MiB. The spans are read in a
+# subquery: in one statement, ``project_id`` in PREWHERE named the outer
+# ``toString(project_id)`` alias, the primary key could not narrow the read
+# to the projects' rows, and every project's spans in the window were read
+# (26.9M rows for three projects holding 3.2M).
 _ORG_VALUES_SQL = """
 SELECT
     toString(project_id) AS project_id,
     kv.1 AS field,
     kv.2 AS v,
     uniq(trace_id) AS n
-FROM spans
+FROM (
+    SELECT project_id, trace_id, parent_span_id, name, status, model,
+        observation_type, service_name, provider, prompt_version_id,
+        prompt_label_id
+    FROM spans
+    PREWHERE project_id IN %(project_ids)s
+      AND start_time >= %(window_start)s
+      AND start_time < %(window_end)s
+    WHERE is_deleted = 0
+)
 ARRAY JOIN [
     ('name', if(parent_span_id IS NULL OR parent_span_id = '',
         toString(name), '')),
@@ -134,14 +163,34 @@ ARRAY JOIN [
     ('prompt_label', toString(dictGetOrDefault('prompt_label_dict', 'name',
         ifNull(prompt_label_id, toUUID(%(nil)s)), '')))
 ] AS kv
-PREWHERE project_id IN %(project_ids)s
-  AND start_time >= %(window_start)s
-  AND start_time < %(window_end)s
-WHERE is_deleted = 0
-  AND kv.2 NOT IN ('', %(nil)s)
+WHERE kv.2 NOT IN ('', %(nil)s)
 GROUP BY project_id, field, v
 ORDER BY n DESC
 LIMIT 50 BY project_id, field
+"""
+_ORG_WINDOW_END = "      AND start_time < %(window_end)s\n"
+# The same statement over some of the window's hours only. The hour is in
+# the spans' primary key, so only those hours' rows are read.
+_ORG_SAMPLED_VALUES_SQL = _ORG_VALUES_SQL.replace(
+    _ORG_WINDOW_END,
+    _ORG_WINDOW_END + "      AND toStartOfHour(start_time) IN %(hours)s\n",
+)
+# How many span rows each project holds in the window: the columns the
+# statement above reads first, counted (0.25 s on 20M rows). Grouped in a
+# subquery, so ``project_id`` in PREWHERE is the column, not the outer
+# ``toString(project_id)``: through that alias the key could not narrow the
+# read, and every project's spans in the window were counted (26.9M rows
+# read for three projects holding 3.2M).
+_ORG_ROWS_SQL = """
+SELECT toString(project_id) AS project_id, n
+FROM (
+    SELECT project_id, count() AS n
+    FROM spans
+    PREWHERE project_id IN %(project_ids)s
+      AND start_time >= %(window_start)s
+      AND start_time < %(window_end)s
+    GROUP BY project_id
+)
 """
 
 
@@ -357,14 +406,65 @@ def _tiles(sql: str) -> bool:
     return dict(timed) == _WINDOW_KEYS
 
 
+def _bounded_ids_sql(sql: str) -> str:
+    """The session ids statement ``sql`` (``_session_ids_sql``) as one
+    bounded row: how many ids it keeps, counted only to one past
+    MAX_MATCHED (``scope_matched``), and the ids themselves only when there
+    are no more than MAX_MATCHED (``scope_ids``). A filter keeping too many
+    is then refused from that count, without the million ids crossing to
+    the server (receiving and reading them took 0.6-1 s more). Wrapped, as
+    the count ends in its SETTINGS clause."""
+    return (
+        "SELECT length(scope_all) AS scope_matched, "
+        "if(length(scope_all) > %(scope_max)s, [], scope_all) AS scope_ids "
+        "FROM (SELECT groupArray(rid) AS scope_all "
+        f"FROM (SELECT rid FROM ({sql}) LIMIT %(scope_cap)s))"
+    )
+
+
+# Threads the ids statement is read on again after ClickHouse refused it for
+# memory: at ten times the demo week it peaked near 390 MiB on the default 4
+# and 290 MiB on 2 (the trace filter's match set and the root scan, not the
+# ids). Its own cap is far above that, so a refusal is likely the server's
+# limit for every statement at once; a second, smaller read may then fit.
+LEAN_RETRY_THREADS = 2
+
+
+def _lean_read(rows_service, sql: str, params: dict) -> list[dict]:
+    """``sql`` read as the Topics reads are (``rows_service._ch``), and read
+    once more on LEAN_RETRY_THREADS threads when ClickHouse refuses it for
+    memory."""
+    from clickhouse_driver.errors import ErrorCodes
+
+    from tracer.services.clickhouse.read_budget import clickhouse_error_code
+    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+
+    try:
+        rows: list[dict] = rows_service._ch(sql, params)
+        return rows
+    except Exception as exc:
+        if clickhouse_error_code(exc) != ErrorCodes.MEMORY_LIMIT_EXCEEDED:
+            raise
+        logger.warning("topics_scope_lean_read_memory_retry")
+    return list(
+        V2AnalyticsQueryService()
+        .execute_ch_query(
+            sql, params, timeout_ms=None, settings={"max_threads": LEAN_RETRY_THREADS}
+        )
+        .data
+        or []
+    )
+
+
 def _every_match(rows_service, project_id: str, unit: str, pinned: list[dict]):
     """Every unit ``pinned`` keeps, as (row id, 0), up to MAX_MATCHED + 1,
     and whether they were read with the count statement (they tile:
     ``UnitIds.tiles``). Sessions are read with the grid's count statement
-    (``_session_ids_sql``) where it applies; anything else through
-    ``pick_rows``, as is a filter the count statement can't read (a Prompt
-    version filter names a column its roots don't carry: ClickHouse refuses
-    it)."""
+    (``_session_ids_sql``, bounded by ``_bounded_ids_sql``) where it
+    applies, and refused (TOO_MANY) there when they are too many; anything
+    else through ``pick_rows``, as is a filter the count statement can't
+    read (a Prompt version filter names a column its roots don't carry:
+    ClickHouse refuses it)."""
     from tracer.services.clickhouse.read_budget import is_read_budget_error
 
     row_type = rows_service.ROW_TYPE[unit]
@@ -374,11 +474,9 @@ def _every_match(rows_service, project_id: str, unit: str, pinned: list[dict]):
         if lean is not None:
             sql, params = lean
             params["scope_cap"] = MAX_MATCHED + 1
+            params["scope_max"] = MAX_MATCHED
             try:
-                # Wrapped, as the count ends in its SETTINGS clause.
-                rows = rows_service._ch(
-                    f"SELECT rid FROM ({sql}) LIMIT %(scope_cap)s", params
-                )
+                rows = _lean_read(rows_service, _bounded_ids_sql(sql), params)
             except TimeoutError:
                 raise
             except Exception as exc:  # noqa: BLE001 - pick_rows reads it then
@@ -386,7 +484,10 @@ def _every_match(rows_service, project_id: str, unit: str, pinned: list[dict]):
                     raise
                 logger.warning("topics_scope_lean_read_refused", exc_info=True)
             else:
-                found = [(str(row["rid"]), 0) for row in rows if row.get("rid")]
+                row = rows[0] if rows else {}
+                if int(row.get("scope_matched") or 0) > MAX_MATCHED:
+                    raise ScopeUnavailable(TOO_MANY)
+                found = [(str(rid), 0) for rid in row.get("scope_ids") or () if rid]
                 return found, _tiles(sql)
     picked = rows_service.pick_rows(
         str(project_id), unit, pinned, n=MAX_MATCHED + 1, after=None
@@ -466,11 +567,15 @@ def matching_unit_ids(
     cached = _kept(key)
     if cached is not None:
         return cached
+    # Keeping too many units is kept as an answer is (TOO_MANY_REFUSED_S):
+    # refused again at once, without reading.
+    if _cache_call("get", f"{key}:refused") == TOO_MANY:
+        raise ScopeUnavailable(TOO_MANY)
     # False: another request reads it now. None (the cache is down): nobody
     # can be waited for, so read at once.
     owner = _cache_call("add", f"{key}:running", 1, READ_LOCK_S) is not False
     if owner:
-        # An earlier read's refusal is not this read's.
+        # An earlier read's refusal (it took too long) is not this read's.
         _cache_call("delete", f"{key}:refused")
     else:
         waited = _wait_for(key)
@@ -480,7 +585,13 @@ def matching_unit_ids(
         return _read_unit_ids(project_id, unit, narrowing, (start, end), limit, key)
     except ScopeUnavailable as exc:
         if owner:
-            _cache_call("set", f"{key}:refused", str(exc), READ_REFUSED_S)
+            reason = str(exc)
+            _cache_call(
+                "set",
+                f"{key}:refused",
+                reason,
+                TOO_MANY_REFUSED_S if reason == TOO_MANY else READ_REFUSED_S,
+            )
         raise
     finally:
         if owner:
@@ -554,6 +665,10 @@ def _read_unit_ids(
         else:
             # One more than the most a read keeps tells "too many" from all.
             picked, tiles = _every_match(rows_service, project_id, unit, pinned)
+    except ScopeUnavailable:
+        # Refused already (TOO_MANY): a ValueError, but not one that can't
+        # be read.
+        raise
     except rows_service.PopulationUnavailable as exc:
         raise ScopeUnavailable(str(exc)) from exc
     except TimeoutError as exc:
@@ -849,23 +964,19 @@ def pinned_values(filters: list[dict]) -> dict[str, list[str]]:
 
 
 # ─── All projects: the System fields they share (E22) ───────────────────────
-def _read_org_system_values(project_ids: list[str], window: Window) -> list[dict]:
-    """Each value field's values per project in the window, counted in
-    traces: [{"project_id", "field", "v", "n"}]. One bounded statement;
-    raises ScopeUnavailable when it runs out of time or memory."""
+ORG_TOO_SLOW = "Filter fields took too long to read."
+
+
+def _org_statement(sql: str, params: dict) -> list[dict]:
+    """One E22 statement, on the filter value reads' settings and capped at
+    ORG_READ_CAP_MS; raises ScopeUnavailable when it runs out of time or
+    memory."""
     from tracer.services.clickhouse.filter_value_reads import (
         FILTER_VALUE_READ_SETTINGS,
     )
     from tracer.services.clickhouse.read_budget import is_read_budget_error
     from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
 
-    start, end = (_utc(value) for value in window)
-    params = {
-        "project_ids": tuple(str(pid) for pid in project_ids),
-        "window_start": start,
-        "window_end": end,
-        "nil": NIL_UUID,
-    }
     settings = {
         key: value
         for key, value in FILTER_VALUE_READ_SETTINGS.items()
@@ -873,19 +984,116 @@ def _read_org_system_values(project_ids: list[str], window: Window) -> list[dict
     }
     try:
         result = V2AnalyticsQueryService().execute_ch_query(
-            _ORG_VALUES_SQL,
+            sql,
             params,
             timeout_ms=None,
             settings=settings,
             server_execution_cap_ms=ORG_READ_CAP_MS,
         )
     except TimeoutError as exc:
-        raise ScopeUnavailable("Filter fields took too long to read.") from exc
+        raise ScopeUnavailable(ORG_TOO_SLOW) from exc
     except Exception as exc:
         if is_read_budget_error(exc):
-            raise ScopeUnavailable("Filter fields took too long to read.") from exc
+            raise ScopeUnavailable(ORG_TOO_SLOW) from exc
         raise
     return list(result.data or [])
+
+
+def _coprime_to_day(k: int) -> int:
+    """The least whole number from ``k`` up sharing no factor with 24: an
+    hour grid of that step walks through every hour of the day over the
+    days, rather than reading the same hours every day."""
+    k = max(int(k), 1)
+    while math.gcd(k, 24) != 1:
+        k += 1
+    return k
+
+
+def _org_sample_plan(
+    rows: dict[str, int], window: Window
+) -> tuple[list[str], list[str], tuple[datetime, ...], float]:
+    """How E22 reads the projects, given each one's span rows in the window
+    (``rows``): (projects read whole, projects read over a sample of hours,
+    those hours, what the sample's counts are multiplied by).
+
+    Up to ORG_EXACT_ROWS in all, every project is read whole. Past it, the
+    largest projects are sampled until those left hold at most half of it,
+    over every k-th hour (UTC, counted from the epoch, so a window moving by
+    the hour keeps its sample), k the least step sharing no factor with 24
+    that brings them under the other half. A value only some of the sampled
+    projects' hours carry can be missed; the panel then takes it typed."""
+    total = sum(rows.values())
+    ids = sorted(rows, key=lambda pid: (-rows[pid], pid))
+    if total <= ORG_EXACT_ROWS:
+        return ids, [], (), 1.0
+    half = ORG_EXACT_ROWS // 2
+    sampled: list[str] = []
+    left = total
+    for pid in ids:
+        if left <= half:
+            break
+        sampled.append(pid)
+        left -= rows[pid]
+    whole = [pid for pid in ids if pid not in sampled]
+    big = sum(rows[pid] for pid in sampled)
+    step = _coprime_to_day(math.ceil(big / half))
+    start, end = (_utc(value) for value in window)
+    first = start.replace(minute=0, second=0, microsecond=0)
+    hours = []
+    hour = first
+    while hour < end:
+        hours.append(hour)
+        hour += timedelta(hours=1)
+    picked = tuple(
+        hour for hour in hours if (int(hour.timestamp()) // 3600) % step == 0
+    ) or (hours[-1],)
+    return whole, sampled, picked, len(hours) / len(picked)
+
+
+def _about(n: float) -> int:
+    """A sampled count as the panel shows it: two significant figures."""
+    n = int(round(n))
+    if n < 100:
+        return max(n, 1)
+    scale = 10 ** (len(str(n)) - 2)
+    return int(round(n / scale) * scale)
+
+
+def _read_org_system_values(project_ids: list[str], window: Window) -> list[dict]:
+    """Each value field's values per project in the window, counted in
+    traces: [{"project_id", "field", "v", "n"}], a sampled project's rows
+    also with ``"about": True`` and its count scaled up
+    (``_org_sample_plan``). Bounded statements; raises ScopeUnavailable when
+    one runs out of time or memory."""
+    start, end = (_utc(value) for value in window)
+    params = {
+        "project_ids": tuple(str(pid) for pid in project_ids),
+        "window_start": start,
+        "window_end": end,
+        "nil": NIL_UUID,
+    }
+    counted = {
+        str(row["project_id"]): int(row.get("n") or 0)
+        for row in _org_statement(_ORG_ROWS_SQL, params)
+        if row.get("project_id")
+    }
+    whole, sampled, hours, scale = _org_sample_plan(counted, window)
+    if not sampled:
+        # Every project read whole, in one statement.
+        return _org_statement(_ORG_VALUES_SQL, params)
+    found: list[dict] = []
+    if whole:
+        found += _org_statement(
+            _ORG_VALUES_SQL, {**params, "project_ids": tuple(whole)}
+        )
+    for row in _org_statement(
+        _ORG_SAMPLED_VALUES_SQL,
+        {**params, "project_ids": tuple(sampled), "hours": hours},
+    ):
+        found.append(
+            {**row, "n": int(round(int(row.get("n") or 0) * scale)), "about": True}
+        )
+    return found
 
 
 def org_filter_fields_key(organization_id, project_ids, start, end) -> str:
@@ -910,7 +1118,9 @@ def org_filter_fields(project_ids: list[str], window: Window) -> list[dict]:
     field's values merged across them, most common first:
     [{"column_id", "label", "type", "projects", "values": [{"v", "count"}]}].
     Number fields and those whose values aren't listed (tags, users) count
-    every project that sent anything."""
+    every project that sent anything. A field whose counts include a
+    project read over a sample of its hours (``_read_org_system_values``)
+    also says ``"approximate": True``, its counts rounded to two figures."""
     ids = [str(pid) for pid in project_ids or [] if pid]
     if not ids:
         return []
@@ -921,31 +1131,110 @@ def org_filter_fields(project_ids: list[str], window: Window) -> list[dict]:
     needed = min(2, len(active))
     projects_by_field: dict[str, set[str]] = defaultdict(set)
     counts_by_field: dict[str, Counter] = defaultdict(Counter)
+    sampled_fields: set[str] = set()
     for row in rows:
         field, value = row.get("field"), row.get("v")
         if field not in ORG_VALUE_FIELDS or value in (None, ""):
             continue
         projects_by_field[field].add(str(row.get("project_id")))
         counts_by_field[field][str(value)] += int(row.get("n") or 0)
+        if row.get("about"):
+            sampled_fields.add(str(field))
     fields = []
     for column_id, label, kind, listed in ORG_FIELDS:
+        approximate = listed and column_id in sampled_fields
         if listed:
             projects = len(projects_by_field.get(column_id, ()))
+            counts = counts_by_field.get(column_id, Counter())
+            if approximate:
+                counts = Counter(
+                    {value: _about(count) for value, count in counts.items()}
+                )
             ranked = sorted(
-                counts_by_field.get(column_id, Counter()).items(),
+                counts.items(),
                 key=lambda pair: (-pair[1], pair[0]),
             )[:ORG_VALUES_PER_FIELD]
             values = [{"v": value, "count": count} for value, count in ranked]
         else:
             projects, values = len(active), []
         if projects >= needed:
-            fields.append(
-                {
-                    "column_id": column_id,
-                    "label": label,
-                    "type": kind,
-                    "projects": projects,
-                    "values": values,
-                }
-            )
+            field_row = {
+                "column_id": column_id,
+                "label": label,
+                "type": kind,
+                "projects": projects,
+                "values": values,
+            }
+            if approximate:
+                field_row["approximate"] = True
+            fields.append(field_row)
+    return fields
+
+
+def org_filter_fields_last_key(organization_id, project_ids) -> str:
+    """Where the last fields read for these projects are kept, whatever
+    their window (``org_filter_fields_read``)."""
+    raw = json.dumps(
+        [str(organization_id or ""), sorted(str(pid) for pid in project_ids)]
+    )
+    digest = hashlib.sha1(raw.encode("utf-8"), usedforsecurity=False).hexdigest()
+    return "topics:org-filter-fields-last:" + digest
+
+
+def org_filter_fields_read(organization_id, project_ids: list[str], window: Window):
+    """E22's fields for these projects over ``window``, as the view answers
+    them: the copy kept under ``org_filter_fields_key``, else read and kept.
+    One read at a time: a caller asking while another reads the same waits
+    up to ORG_FIELDS_WAIT_S for its answer (76 callers at once each ran the
+    same read). A read that fails answers the last fields read for these
+    projects, from an earlier window, when there are any; else it raises
+    ScopeUnavailable."""
+    import time
+
+    start, end = window
+    key = org_filter_fields_key(organization_id, project_ids, start, end)
+    last_key = org_filter_fields_last_key(organization_id, project_ids)
+
+    def failed() -> list[dict]:
+        last = _cache_call("get", last_key)
+        if last is not None:
+            logger.warning("topics_org_filter_fields_last_served")
+            return list(last)
+        raise ScopeUnavailable(ORG_TOO_SLOW)
+
+    hit = _cache_call("get", key)
+    if hit is not None:
+        return list(hit)
+    owner = _cache_call("add", f"{key}:running", 1, READ_LOCK_S) is not False
+    if not owner:
+        deadline = time.monotonic() + ORG_FIELDS_WAIT_S
+        while time.monotonic() < deadline:
+            time.sleep(READ_POLL_S * 4)
+            hit = _cache_call("get", key)
+            if hit is not None:
+                return list(hit)
+            if _cache_call("get", f"{key}:running") is None:
+                # Done: kept just now, failed, or neither.
+                hit = _cache_call("get", key)
+                if hit is not None:
+                    return list(hit)
+                if _cache_call("get", f"{key}:failed") is not None:
+                    # The read just failed: not read again by every caller.
+                    return failed()
+                break
+    else:
+        # An earlier read's failure is not this read's.
+        _cache_call("delete", f"{key}:failed")
+    try:
+        fields = org_filter_fields(project_ids, (start, end))
+        # Kept before the mark is lifted, so a caller waiting finds it.
+        _cache_call("set", key, fields, ORG_FIELDS_CACHE_S)
+        _cache_call("set", last_key, fields, ORG_FIELDS_LAST_S)
+    except ScopeUnavailable:
+        if owner:
+            _cache_call("set", f"{key}:failed", 1, READ_REFUSED_S)
+        return failed()
+    finally:
+        if owner:
+            _cache_call("delete", f"{key}:running")
     return fields

@@ -11,10 +11,10 @@ way. The past week by default; a longer range reads its last 30 days.
 The view needs the topics entitlement, answers 404 while Topics is off for
 the caller's organization, and reads only Observe projects in the caller's
 organization and workspace (at most 100). It writes nothing and spends
-nothing, so Viewers may read it. A read that runs out of time answers 503.
+nothing, so Viewers may read it. A read that runs out of time answers the
+last fields read for the same projects, or 503 when there are none.
 """
 
-from django.core.cache import cache
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -72,17 +72,13 @@ class TopicsOrgFilterFieldsView(TopicsLicenseRequired, APIView):
             .values_list("id", flat=True)[:MAX_ORG_PROJECTS]
         ]
         organization = request_organization(request)
-        key = scope.org_filter_fields_key(
-            getattr(organization, "id", None), project_ids, start, end
-        )
-        hit = cache.get(key)
-        if hit is not None:
-            return self._gm.success_response({"fields": hit})
         try:
-            fields = scope.org_filter_fields(project_ids, (start, end))
+            # Kept under ``scope.org_filter_fields_key`` for CACHE_SECONDS.
+            fields = scope.org_filter_fields_read(
+                getattr(organization, "id", None), project_ids, (start, end)
+            )
         except scope.ScopeUnavailable:
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE, UNAVAILABLE, code=UNAVAILABLE_CODE
             )
-        cache.set(key, fields, CACHE_SECONDS)
         return self._gm.success_response({"fields": fields})

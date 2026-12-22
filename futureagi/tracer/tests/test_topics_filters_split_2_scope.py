@@ -9,7 +9,7 @@ the System fields an organization's projects share.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from django.core.cache import cache
@@ -204,6 +204,10 @@ def test_more_matches_than_a_read_keeps_are_refused_not_sampled(reads, monkeypat
     with pytest.raises(scope.ScopeUnavailable) as raised:
         scope.matching_unit_ids("p1", "traces", [MODEL], WINDOW)
     assert str(raised.value) == scope.TOO_MANY
+    # Refused again from the copy kept, without reading.
+    with pytest.raises(scope.ScopeUnavailable):
+        scope.matching_unit_ids("p1", "traces", [MODEL], WINDOW)
+    assert len(reads["picks"]) == 1
 
 
 class CountBuilder:
@@ -242,6 +246,13 @@ def test_session_ids_are_read_with_the_grids_count_statement():
     assert scope._session_ids_sql(CountBuilder("SELECT count() AS n FROM x")) is None
 
 
+def bounded(ids, matched=None):
+    """The bounded ids statement's one row (``scope._bounded_ids_sql``)."""
+    return [
+        {"scope_matched": len(ids) if matched is None else matched, "scope_ids": ids}
+    ]
+
+
 def test_sessions_are_read_lean_and_every_one_kept(reads, monkeypatch):
     asked = []
 
@@ -249,7 +260,7 @@ def test_sessions_are_read_lean_and_every_one_kept(reads, monkeypatch):
         asked.append((sql, params))
         if sql.startswith("SELECT count() AS n"):
             return [{"n": 5}]
-        return [{"rid": f"r-{i}"} for i in range(3)]
+        return bounded([f"r-{i}" for i in range(3)])
 
     monkeypatch.setattr(
         rows_service, "_builder", lambda *a, **k: (CountBuilder(COUNT_SQL), "id")
@@ -259,9 +270,98 @@ def test_sessions_are_read_lean_and_every_one_kept(reads, monkeypatch):
     assert found == {"r-0", "r-1", "r-2"}
     assert not isinstance(found, scope.AllUnits)
     [(sql, params)] = asked
-    assert sql.startswith("SELECT rid FROM (SELECT DISTINCT toString(")
-    assert sql.endswith("LIMIT %(scope_cap)s")
+    # The grid's count statement as the ids, read to one past the most kept,
+    # inside one statement that counts them.
+    lean, _ = scope._session_ids_sql(CountBuilder(COUNT_SQL))
+    assert f"SELECT rid FROM ({lean}) LIMIT %(scope_cap)s" in sql
+    assert sql.startswith("SELECT length(scope_all) AS scope_matched")
     assert params["scope_cap"] == scope.MAX_MATCHED + 1
+    assert params["scope_max"] == scope.MAX_MATCHED
+    assert reads["picks"] == []
+
+
+# A filter keeping more than MAX_MATCHED sessions was refused only after its
+# million ids were received and read (4.5 s), and the refusal was kept 30 s,
+# so each page asking again read it all again.
+def test_too_many_sessions_are_refused_from_the_count_and_kept(reads, monkeypatch):
+    asked = []
+
+    def ch(sql, params):
+        asked.append(sql)
+        return bounded([], matched=scope.MAX_MATCHED + 1)
+
+    kept = []
+    real = scope._cache_call
+
+    def cache_call(method, *args):
+        if method == "set" and str(args[0]).endswith(":refused"):
+            kept.append(args[1:])
+        return real(method, *args)
+
+    monkeypatch.setattr(
+        rows_service, "_builder", lambda *a, **k: (CountBuilder(COUNT_SQL), "id")
+    )
+    monkeypatch.setattr(rows_service, "_ch", ch)
+    monkeypatch.setattr(scope, "_cache_call", cache_call)
+    for _ in range(3):
+        with pytest.raises(scope.ScopeUnavailable) as raised:
+            scope.matching_unit_ids("p1", "sessions", [MODEL], WINDOW)
+        assert str(raised.value) == scope.TOO_MANY
+    # One read; the refusal is kept as long as an answer is.
+    assert len(asked) == 1
+    assert kept == [(scope.TOO_MANY, scope.CACHE_SECONDS)]
+    assert reads["picks"] == []
+
+
+def test_a_refusal_for_time_is_kept_only_briefly(reads, monkeypatch):
+    calls = []
+
+    def ch(sql, params):
+        calls.append(sql)
+        raise TimeoutError("statement cap")
+
+    monkeypatch.setattr(
+        rows_service, "_builder", lambda *a, **k: (CountBuilder(COUNT_SQL), "id")
+    )
+    monkeypatch.setattr(rows_service, "_ch", ch)
+    for _ in range(2):
+        with pytest.raises(scope.ScopeUnavailable) as raised:
+            scope.matching_unit_ids("p1", "sessions", [MODEL], WINDOW)
+        assert str(raised.value) == scope.TOO_SLOW
+    # Read again: a slow read may be quicker the next time.
+    assert len(calls) == 2
+
+
+def test_a_read_refused_for_memory_is_read_again_on_fewer_threads(reads, monkeypatch):
+    from clickhouse_driver.errors import ErrorCodes, ServerException
+
+    from tracer.services.clickhouse.v2 import query_service
+
+    def ch(sql, params):
+        raise ServerException(
+            "Memory limit (total) exceeded", code=ErrorCodes.MEMORY_LIMIT_EXCEEDED
+        )
+
+    again = []
+
+    class Result:
+        data = bounded(["r-1", "r-2"])
+
+    class Service:
+        def execute_ch_query(self, sql, params, **kwargs):
+            again.append((sql, kwargs))
+            return Result()
+
+    monkeypatch.setattr(
+        rows_service, "_builder", lambda *a, **k: (CountBuilder(COUNT_SQL), "id")
+    )
+    monkeypatch.setattr(rows_service, "_ch", ch)
+    monkeypatch.setattr(query_service, "V2AnalyticsQueryService", Service)
+    found = scope.matching_unit_ids("p1", "sessions", [MODEL], WINDOW)
+    assert found == {"r-1", "r-2"}
+    [(sql, kwargs)] = again
+    assert sql.startswith("SELECT length(scope_all) AS scope_matched")
+    assert kwargs["settings"] == {"max_threads": scope.LEAN_RETRY_THREADS}
     assert reads["picks"] == []
 
 
@@ -307,7 +407,7 @@ def test_filters_keeping_every_session_are_marked_as_all(reads, monkeypatch):
     def ch(sql, params):
         if sql.startswith("SELECT count() AS n"):
             return [{"n": 3}]
-        return [{"rid": f"r-{i}"} for i in range(3)]
+        return bounded([f"r-{i}" for i in range(3)])
 
     monkeypatch.setattr(rows_service, "_ch", ch)
     found = scope.matching_unit_ids("p1", "sessions", [MODEL], WINDOW)
@@ -494,29 +594,171 @@ def test_no_rows_or_no_projects_give_no_fields(org_rows):
 # Folding every span of every project to its latest version first took ~8 s
 # on 180,000 sessions a week, past the cap, so the panel listed no fields
 # (503 every time). The statement now counts traces over the rows as stored.
-def test_the_org_values_read_is_one_capped_statement_without_a_fold(monkeypatch):
+@pytest.fixture
+def org_ch(monkeypatch):
+    """ClickHouse for E22, faked: each project's span rows in the window
+    (``rows``), and the value rows each statement answers (``values``,
+    by project)."""
     from tracer.services.clickhouse.v2 import query_service
 
-    asked = []
+    state = {"rows": {}, "values": {}, "asked": []}
 
     class Result:
-        data = [value_row("a", "model", "m", 2)]
+        def __init__(self, data):
+            self.data = data
 
     class Service:
         def execute_ch_query(self, sql, params, **kwargs):
-            asked.append((sql, params, kwargs))
-            return Result()
+            state["asked"].append((sql, params, kwargs))
+            if sql == scope._ORG_ROWS_SQL:
+                return Result(
+                    [
+                        {"project_id": pid, "n": n}
+                        for pid, n in state["rows"].items()
+                        if pid in params["project_ids"]
+                    ]
+                )
+            return Result(
+                [
+                    row
+                    for pid in params["project_ids"]
+                    for row in state["values"].get(pid, [])
+                ]
+            )
 
     monkeypatch.setattr(query_service, "V2AnalyticsQueryService", Service)
+    return state
+
+
+def test_the_org_values_read_is_one_capped_statement_without_a_fold(org_ch):
+    org_ch["rows"] = {"a": 1_200_000, "b": 600_000}
+    org_ch["values"] = {"a": [value_row("a", "model", "m", 2)]}
     rows = scope._read_org_system_values(["a", "b"], WINDOW)
     assert rows == [value_row("a", "model", "m", 2)]
-    [(sql, params, kwargs)] = asked
+    [(probe, _, _), (sql, params, kwargs)] = org_ch["asked"]
+    assert probe == scope._ORG_ROWS_SQL
+    # Under ORG_EXACT_ROWS: every span is read, in one statement.
+    assert sql == scope._ORG_VALUES_SQL
     assert "argMax" not in sql and "GROUP BY project_id, trace_id" not in sql
     # The counts are a guide: uniq, a quarter of uniqExact's memory.
     assert "uniq(trace_id)" in sql and "uniqExact" not in sql
     assert "LIMIT 50 BY project_id, field" in sql
-    assert params["project_ids"] == ("a", "b")
+    # The spans are read in a subquery, where ``project_id`` is the column
+    # the primary key narrows on, not the outer toString(project_id) alias
+    # (through it, every project's spans in the window were read).
+    for statement in (sql, probe):
+        outer, _, inner = statement.partition("FROM (")
+        assert "toString(project_id) AS project_id" in outer
+        assert "FROM spans" not in outer
+        assert "PREWHERE project_id IN %(project_ids)s" in inner
+        assert "AS project_id" not in inner
+    assert params == {
+        "project_ids": ("a", "b"),
+        "window_start": START,
+        "window_end": END,
+        "nil": scope.NIL_UUID,
+    }
     assert kwargs["server_execution_cap_ms"] == scope.ORG_READ_CAP_MS
+    for _, _, each in org_ch["asked"]:
+        assert each["server_execution_cap_ms"] == scope.ORG_READ_CAP_MS
+
+
+# Ten times the demo week (19-38M span rows) ran past the 8 s cap on every
+# call: the All projects Filter panel answered 503. The largest projects are
+# now read over a sample of the window's hours, their counts scaled up.
+def test_large_projects_are_read_over_a_sample_of_hours(org_ch):
+    org_ch["rows"] = {"big": 19_000_000, "b": 600_000, "c": 500_000}
+    org_ch["values"] = {
+        "big": [value_row("big", "model", "gpt-5.1-mini", 1000)],
+        "b": [value_row("b", "model", "gpt-5.1-mini", 7)],
+        "c": [value_row("c", "status", "OK", 3)],
+    }
+    rows = scope._read_org_system_values(["big", "b", "c"], WINDOW)
+    probe, whole, sampled = org_ch["asked"]
+    assert whole[0] == scope._ORG_VALUES_SQL
+    assert whole[1]["project_ids"] == ("b", "c")
+    assert sampled[0] == scope._ORG_SAMPLED_VALUES_SQL
+    # The read statement with one more condition, on the key's hour.
+    assert (
+        sampled[0].replace("      AND toStartOfHour(start_time) IN %(hours)s\n", "", 1)
+        == scope._ORG_VALUES_SQL
+    )
+    assert sampled[0] != scope._ORG_VALUES_SQL
+    assert sampled[1]["project_ids"] == ("big",)
+    hours = sampled[1]["hours"]
+    # 19M rows over a budget half of 2M: every 11th hour (10 shares a
+    # factor with 24), counted from the epoch.
+    assert {int(h.timestamp()) // 3600 % 11 for h in hours} == {0}
+    assert all(START.replace(minute=0, second=0) <= h < END for h in hours)
+    window_hours = 169  # 09:00 on the 1st to 09:00 on the 8th, and 09:30
+    scale = window_hours / len(hours)
+    assert rows[:2] == [
+        value_row("b", "model", "gpt-5.1-mini", 7),
+        value_row("c", "status", "OK", 3),
+    ]
+    assert rows[2] == {
+        **value_row("big", "model", "gpt-5.1-mini", round(1000 * scale)),
+        "about": True,
+    }
+
+
+def test_a_sampled_projects_fields_say_their_counts_are_about(org_rows):
+    org_rows["rows"] = [
+        {**value_row("a", "model", "gpt-5.1-mini", 152_345), "about": True},
+        value_row("b", "model", "gpt-5.1-mini", 12),
+        value_row("b", "model", "claude", 50),
+        value_row("a", "status", "OK", 9),
+        value_row("b", "status", "OK", 4),
+    ]
+    fields = by_column(scope.org_filter_fields(["a", "b"], WINDOW))
+    assert fields["model"]["approximate"] is True
+    # Merged, then rounded to two figures.
+    assert fields["model"]["values"] == [
+        {"v": "gpt-5.1-mini", "count": 150_000},
+        {"v": "claude", "count": 50},
+    ]
+    # Fields read whole say nothing more than before.
+    assert "approximate" not in fields["status"]
+    assert fields["status"]["values"] == [{"v": "OK", "count": 13}]
+    assert "approximate" not in fields["latency"]
+
+
+def test_the_sample_plan():
+    # Under the budget: everything whole, as before.
+    assert scope._org_sample_plan({"a": 3_000_000, "b": 900_000}, WINDOW) == (
+        ["a", "b"],
+        [],
+        (),
+        1.0,
+    )
+    whole, sampled, hours, scale = scope._org_sample_plan(
+        {"a": 30_000_000, "b": 3_000_000, "c": 400_000}, WINDOW
+    )
+    # The largest until those left hold at most half the budget.
+    assert sampled == ["a", "b"] and whole == ["c"]
+    step = 17  # 33M / 2M = 16.5, up to 17 (no factor shared with 24)
+    assert {int(h.timestamp()) // 3600 % step for h in hours} == {0}
+    assert scale == pytest.approx(169 / len(hours))
+    # A window an hour later samples the hours both cover as this one does.
+    later = (START + timedelta(hours=1), END + timedelta(hours=1))
+    _, _, moved, _ = scope._org_sample_plan(
+        {"a": 30_000_000, "b": 3_000_000, "c": 400_000}, later
+    )
+    low = datetime(2026, 12, 1, 10, tzinfo=UTC)
+    high = datetime(2026, 12, 8, 9, tzinfo=UTC)
+    assert {h for h in hours if h >= low} == {h for h in moved if h <= high}
+    # A step longer than the window still reads one hour.
+    short = (START, START + timedelta(hours=2))
+    _, sampled, hours, scale = scope._org_sample_plan({"a": 900_000_000}, short)
+    assert sampled == ["a"] and len(hours) == 1 and scale == 3
+
+
+@pytest.mark.parametrize(
+    "n, about",
+    [(0.4, 1), (7, 7), (99, 99), (152, 150), (1_234, 1_200), (987_654, 990_000)],
+)
+def test_about(n, about):
+    assert scope._about(n) == about
 
 
 def test_an_org_values_read_out_of_time_is_unavailable(monkeypatch):
@@ -529,3 +771,85 @@ def test_an_org_values_read_out_of_time_is_unavailable(monkeypatch):
     monkeypatch.setattr(query_service, "V2AnalyticsQueryService", Service)
     with pytest.raises(scope.ScopeUnavailable):
         scope._read_org_system_values(["a"], WINDOW)
+
+
+# ─── org_filter_fields_read ─────────────────────────────────────────────────
+FIELD = {
+    "column_id": "model",
+    "label": "Model",
+    "type": "string",
+    "projects": 2,
+    "values": [{"v": "gpt-5.1-mini", "count": 42}],
+}
+
+
+@pytest.fixture
+def org_reads(monkeypatch):
+    state = {"calls": [], "fail": False}
+
+    def fields(project_ids, window):
+        state["calls"].append(window)
+        if state["fail"]:
+            raise scope.ScopeUnavailable(scope.ORG_TOO_SLOW)
+        return [FIELD]
+
+    monkeypatch.setattr(scope, "org_filter_fields", fields)
+    return state
+
+
+def test_org_fields_are_read_once_and_kept(org_reads):
+    assert scope.org_filter_fields_read("org", ["a", "b"], WINDOW) == [FIELD]
+    assert scope.org_filter_fields_read("org", ["b", "a"], WINDOW) == [FIELD]
+    assert org_reads["calls"] == [WINDOW]
+    key = scope.org_filter_fields_key("org", ["a", "b"], *WINDOW)
+    assert cache.get(key) == [FIELD]
+    assert cache.get(f"{key}:running") is None
+
+
+# 76 of 76 callers at once each ran the same read of every span.
+def test_a_caller_waits_for_the_read_already_running(org_reads, monkeypatch):
+    import time
+
+    key = scope.org_filter_fields_key("org", ["a"], *WINDOW)
+    cache.set(f"{key}:running", 1, 60)
+
+    def sleep(seconds):
+        # The other read keeps its answer while this one waits.
+        cache.set(key, [FIELD], 60)
+
+    monkeypatch.setattr(time, "sleep", sleep)
+    assert scope.org_filter_fields_read("org", ["a"], WINDOW) == [FIELD]
+    assert org_reads["calls"] == []
+
+
+def test_callers_waiting_on_a_read_that_fails_do_not_each_read(org_reads, monkeypatch):
+    import time
+
+    key = scope.org_filter_fields_key("org", ["a"], *WINDOW)
+    cache.set(f"{key}:running", 1, 60)
+
+    def sleep(seconds):
+        # The other read fails while this one waits.
+        cache.set(f"{key}:failed", 1, 60)
+        cache.delete(f"{key}:running")
+
+    monkeypatch.setattr(time, "sleep", sleep)
+    with pytest.raises(scope.ScopeUnavailable):
+        scope.org_filter_fields_read("org", ["a"], WINDOW)
+    # With last fields kept, those are answered; still nothing is read.
+    cache.set(scope.org_filter_fields_last_key("org", ["a"]), [FIELD], 60)
+    cache.set(f"{key}:running", 1, 60)
+    assert scope.org_filter_fields_read("org", ["a"], WINDOW) == [FIELD]
+    assert org_reads["calls"] == []
+
+
+def test_a_failed_read_answers_the_last_fields_read(org_reads):
+    earlier = (START.replace(day=2), END.replace(day=9))
+    assert scope.org_filter_fields_read("org", ["a"], WINDOW) == [FIELD]
+    org_reads["fail"] = True
+    assert scope.org_filter_fields_read("org", ["a"], earlier) == [FIELD]
+    # Other projects have no last fields: the failure is answered.
+    with pytest.raises(scope.ScopeUnavailable):
+        scope.org_filter_fields_read("org", ["c"], earlier)
+    # The failure is not kept as the window's answer.
+    assert cache.get(scope.org_filter_fields_key("org", ["a"], *earlier)) is None

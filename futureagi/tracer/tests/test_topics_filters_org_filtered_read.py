@@ -549,7 +549,7 @@ def test_fewer_matches_than_topics_read_skip_the_count_of_every_session(
         asked.append(sql)
         if sql.startswith("SELECT count() AS n"):
             return [{"n": 3}]
-        return [{"rid": f"r-{i}"} for i in range(3)]
+        return scope_tests.bounded([f"r-{i}" for i in range(3)])
 
     monkeypatch.setattr(rows_service, "_ch", ch)
     monkeypatch.setattr(scope, "_read_more_than", lambda *a: True)

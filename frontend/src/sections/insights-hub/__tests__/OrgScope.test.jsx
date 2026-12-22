@@ -256,6 +256,19 @@ describe("orgFilterProperties", () => {
     expect(tag.choices).toBeUndefined();
   });
 
+  it("marks the counts of a sampled field as estimates", () => {
+    const [model] = orgFilterProperties([{ ...FIELDS[0], approximate: true }]);
+    expect(model.choices).toEqual([
+      { value: "gpt-5.1", label: "gpt-5.1", count: 1204, countApprox: true },
+      {
+        value: "claude-haiku",
+        label: "claude-haiku",
+        count: 80,
+        countApprox: true,
+      },
+    ]);
+  });
+
   it("reads nothing as no fields", () => {
     expect(orgFilterProperties(undefined)).toEqual([]);
     expect(orgFilterProperties([{ column_id: "", label: "x" }])).toEqual([]);

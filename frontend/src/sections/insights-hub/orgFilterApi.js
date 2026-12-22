@@ -59,7 +59,9 @@ export function orgFieldsError(query) {
 /**
  * The fields as the filter panel's System properties: a field with listed
  * values offers them as fixed choices, each with its count across the
- * projects; one without (a number, a tag) takes a typed value.
+ * projects; one without (a number, a tag) takes a typed value. A field whose
+ * counts are estimates (`approximate`: a large project was read over a
+ * sample of its hours) marks each count as about that many.
  */
 export function orgFilterProperties(fields) {
   return (fields ?? [])
@@ -77,7 +79,10 @@ export function orgFilterProperties(fields) {
           choices: values.map((item) => ({
             value: item.v,
             label: String(item.v),
-            ...(Number.isFinite(item.count) && { count: item.count }),
+            ...(Number.isFinite(item.count) && {
+              count: item.count,
+              ...(field.approximate === true && { countApprox: true }),
+            }),
           })),
         }),
       };

@@ -74,7 +74,8 @@ def lean_reads(monkeypatch, sql=TILE_SQL, rids=("r-0", "r-1")):
 
     def ch(statement, params):
         asked.append(statement)
-        return [{"rid": rid} for rid in rids]
+        # The bounded ids statement's one row (``scope._bounded_ids_sql``).
+        return [{"scope_matched": len(rids), "scope_ids": list(rids)}]
 
     monkeypatch.setattr(
         rows_service, "_builder", lambda *a, **k: (CountBuilder(sql), "id")
