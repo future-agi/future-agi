@@ -1266,16 +1266,31 @@ def add_selected_eval(
         return bind_eval_config(run_test, template, mapping)
 
 
+def _recordings_kept_for_run_test(run_test_id: Any) -> bool:
+    """Whether ``run_test_id`` keeps call recordings; lookup errors fail closed."""
+    from simulate.utils.recording_visibility import run_test_recordings_kept
+
+    try:
+        return run_test_recordings_kept(run_test_id)
+    except Exception as error:
+        logger.warning(
+            "run_test_recordings_kept_unresolved",
+            run_test_id=str(run_test_id),
+            error_type=type(error).__name__,
+        )
+        return False
+
+
 def filter_configs_for_recordings(
     configs: Iterable[SimulateEvalConfig], run_test_id: Any
 ) -> list[SimulateEvalConfig]:
     """Drop configs whose mapping reads a recording when the environment keeps none."""
     items = list(configs)
-    if not items:
+    if not items or not any(
+        reads_recording(getattr(cfg, "mapping", None)) for cfg in items
+    ):
         return items
-    from simulate.utils.recording_visibility import run_test_recordings_kept
-
-    if run_test_recordings_kept(run_test_id):
+    if _recordings_kept_for_run_test(run_test_id):
         return items
     return [cfg for cfg in items if not reads_recording(getattr(cfg, "mapping", None))]
 
@@ -1292,9 +1307,7 @@ def runnable_eval_configs(
     ).exclude(Q(mapping__isnull=True) | Q(mapping={}))
     if not exclude_no_recordings or hasattr(run_test_id, "resolve_expression"):
         return qs
-    from simulate.utils.recording_visibility import run_test_recordings_kept
-
-    if run_test_recordings_kept(run_test_id):
+    if _recordings_kept_for_run_test(run_test_id):
         return qs
     recording_ids = [
         cfg_id
@@ -1308,10 +1321,20 @@ def runnable_eval_configs(
 
 def runnable_eval_config_ids(run_test_id) -> list[str]:
     """Ids of ``runnable_eval_configs``."""
-    return [
-        str(config_id)
-        for config_id in runnable_eval_configs(run_test_id).values_list("id", flat=True)
-    ]
+    rows = list(
+        runnable_eval_configs(run_test_id, exclude_no_recordings=False).values_list(
+            "id", "mapping"
+        )
+    )
+    if any(
+        reads_recording(mapping) for _, mapping in rows
+    ) and not _recordings_kept_for_run_test(run_test_id):
+        return [
+            str(config_id)
+            for config_id, mapping in rows
+            if not reads_recording(mapping)
+        ]
+    return [str(config_id) for config_id, _ in rows]
 
 
 def live_eval_config_ids(run_test_id) -> list[str]:

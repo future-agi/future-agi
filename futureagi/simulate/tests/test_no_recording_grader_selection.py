@@ -15,6 +15,7 @@ from simulate.models import (
     AgentFixRun,
     CallExecution,
     RunTest,
+    Scenarios,
     SimulateEvalConfig,
     SimulatorAgent,
     TestExecution,
@@ -68,6 +69,15 @@ def _make_run_test(organization, workspace, *, name: str):
         organization=organization,
         workspace=workspace,
     )
+    scenario = Scenarios.objects.create(
+        name=f"{name} Scenario",
+        description=f"{name} Scenario",
+        source="test",
+        scenario_type=Scenarios.ScenarioTypes.GRAPH,
+        organization=organization,
+        workspace=workspace,
+        agent_definition=agent,
+    )
     run_test = RunTest.objects.create(
         name=name,
         description=name,
@@ -76,7 +86,7 @@ def _make_run_test(organization, workspace, *, name: str):
         organization=organization,
         workspace=workspace,
     )
-    return run_test, agent, version, simulator
+    return run_test, agent, version, simulator, scenario
 
 
 def _make_template(organization, *, name: str) -> EvalTemplate:
@@ -131,7 +141,9 @@ def test_filter_configs_for_recordings_keeps_all_when_recordings_kept() -> None:
 def test_runnable_eval_configs_excludes_recording_configs_when_no_recordings(
     organization, workspace
 ) -> None:
-    run_test, _, _, _ = _make_run_test(organization, workspace, name="No-recording env")
+    run_test, _, _, _, _ = _make_run_test(
+        organization, workspace, name="No-recording env"
+    )
     tpl_rec = _make_template(organization, name="audio-check")
     tpl_txt = _make_template(organization, name="text-check")
     cfg_rec = _make_eval_config(
@@ -160,7 +172,7 @@ def test_runnable_eval_configs_excludes_recording_configs_when_no_recordings(
 def test_standalone_grader_and_completion_skip_recording_configs_when_no_recordings(
     organization, workspace
 ) -> None:
-    run_test, agent, version, simulator = _make_run_test(
+    run_test, agent, version, simulator, scenario = _make_run_test(
         organization, workspace, name="No-recording rerun env"
     )
     te = TestExecution.objects.create(
@@ -174,6 +186,7 @@ def test_standalone_grader_and_completion_skip_recording_configs_when_no_recordi
     )
     call = CallExecution.objects.create(
         test_execution=te,
+        scenario=scenario,
         status=CallExecution.CallStatus.COMPLETED,
         agent_version=version,
         call_metadata={},
@@ -215,7 +228,7 @@ def test_standalone_grader_and_completion_skip_recording_configs_when_no_recordi
 def test_runnable_eval_configs_accepts_outer_ref_in_subquery(
     organization, workspace
 ) -> None:
-    run_test, _, _, _ = _make_run_test(
+    run_test, _, _, _, _ = _make_run_test(
         organization, workspace, name="OuterRef no-recording env"
     )
     tpl_rec = _make_template(organization, name="outerref-audio-check")
@@ -255,7 +268,7 @@ def test_runnable_eval_configs_accepts_outer_ref_in_subquery(
 def test_native_pending_eval_hold_matches_runnable_configs_when_no_recordings(
     organization, workspace
 ) -> None:
-    run_test, agent, version, simulator = _make_run_test(
+    run_test, agent, version, simulator, scenario = _make_run_test(
         organization, workspace, name="No-recording billing env"
     )
     te = TestExecution.objects.create(
@@ -269,6 +282,7 @@ def test_native_pending_eval_hold_matches_runnable_configs_when_no_recordings(
     )
     CallExecution.objects.create(
         test_execution=te,
+        scenario=scenario,
         status=CallExecution.CallStatus.COMPLETED,
         agent_version=version,
         duration_seconds=30,
