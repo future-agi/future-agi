@@ -1013,6 +1013,9 @@ def evidence_digest(evidence: SourceEvidence) -> str:
     # it was before dataset rows brought one, so its stored fingerprint still holds.
     if held["expected"] is None and not held["expected_truncated"]:
         del held["expected"], held["expected_truncated"]
+    # Provenance classification is metadata about how a call was generated, not
+    # part of the source content; excluding it keeps pre-#14598 stored digests valid.
+    held.pop("simulated", None)
     body = json.dumps(held, sort_keys=True, default=str)
     return hashlib.sha256(body.encode()).hexdigest()
 

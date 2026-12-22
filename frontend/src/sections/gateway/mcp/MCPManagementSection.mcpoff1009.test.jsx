@@ -53,7 +53,7 @@ const BASE_TABS = [
   "Prompts",
   "Guardrails",
   "Playground",
-  "Manage MCP clients",
+  "MCP clients",
 ];
 const NEW = [
   ["credentials", "Credentials"],

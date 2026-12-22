@@ -116,6 +116,7 @@ class FakeInstallation(Installation):
         self.extra_containers = []
         self.hidden = set()         # references `docker image inspect` cannot find
         self.failures = {}          # compose verb -> exception, or callable run first
+        self.results = {}           # compose verb -> CommandResult (check raises on rc)
         self.up_skip = set()        # services `up` does not recreate
         self.third_party = {"postgres": "postgres:16"}  # services whose image is not a Future AGI one
         self.up_pull_never = False  # what supports_up_pull_never() answers
@@ -202,6 +203,11 @@ class FakeInstallation(Installation):
             if isinstance(failure, BaseException):
                 raise failure
             failure(*args)
+        result = self.results.get(verb)
+        if result is not None:
+            if check and result.returncode != 0:
+                raise InstallError(self.explain_failure(result))
+            return result
         if verb == "pull":
             resolved = self.resolved_images()
             for service in args[1:]:
@@ -1211,6 +1217,70 @@ class ApplyModeTests(UpdaterCase):
         self.apply(finishing_plan(self))
         self.assertNotIn("exec", [c[0] for c in self.compose_calls()])
         self.assertIn("reconcile_oss_upgrade_data --phase post-rollout", self.out.getvalue())
+
+    def seal_check_answers(self, returncode, stderr):
+        self.inst.results["exec"] = CommandResult(
+            ["docker", "compose", "exec"], returncode, "", stderr)
+
+    def test_apply_skips_seal_check_when_the_target_has_no_command(self):
+        # Releases without the command: their startup guard refuses it before
+        # Django looks it up (v1.50.0 to v1.68.0), or Django finds no such command.
+        answers = (
+            "Traceback (most recent call last):\n"
+            '  File "/app/backend/manage.py", line 22, in <module>\n'
+            "RuntimeError: seal_org_api_keys is disabled during mutation-free "
+            "startup. Only ['migrate'] may run in a one-shot SERVICE_TYPE=bootstrap "
+            "process\n",
+            "Unknown command: 'seal_org_api_keys'\n"
+            "Type 'manage.py help' for usage.\n",
+        )
+        for mode in ("standalone", "distributed"):
+            for stderr in answers:
+                with self.subTest(mode=mode, stderr=stderr):
+                    self.build(mode)
+                    self.seal_check_answers(1, stderr)
+                    self.apply()
+                    receipt = self.last_receipt()
+                    self.assertEqual(receipt["status"], "succeeded")
+                    self.assertEqual(
+                        receipt["note"],
+                        f"Skipped the API key sealing check: {TARGET} "
+                        "has no `manage.py seal_org_api_keys --status --check`",
+                    )
+                    self.assertIn(receipt["note"], self.out.getvalue())
+                    execs = [c for c in self.compose_calls() if c[0] == "exec"]
+                    self.assertEqual(len(execs), 1)
+
+    def test_apply_with_a_passing_seal_check_records_no_skip(self):
+        for mode in ("standalone", "distributed"):
+            with self.subTest(mode=mode):
+                self.build(mode)
+                self.seal_check_answers(0, "")
+                self.apply()
+                receipt = self.last_receipt()
+                self.assertEqual(receipt["status"], "succeeded")
+                self.assertNotIn("note", receipt)
+                self.assertNotIn("Skipped the API key", self.out.getvalue())
+
+    def test_apply_fails_closed_when_the_seal_check_command_fails(self):
+        # The command exists and reports unsealed keys, or exec itself fails:
+        # the run stops after the restart, whatever the mode.
+        answers = (
+            "CommandError: OrgApiKey seal/hash check failed (legacy_plaintext=1).",
+            'service "app" is not running',
+        )
+        for mode in ("standalone", "distributed"):
+            for stderr in answers:
+                with self.subTest(mode=mode, stderr=stderr):
+                    self.build(mode)
+                    self.seal_check_answers(1, stderr)
+                    with self.assertRaises(UpdateError) as ctx:
+                        self.apply()
+                    self.assertIn("failed with exit code 1", str(ctx.exception))
+                    self.assertIn(stderr, str(ctx.exception))
+                    receipt = self.last_receipt()
+                    self.assertEqual(receipt["status"], "failed_during_rollout")
+                    self.assertNotIn("note", receipt)
 
     def test_distributed_changes_every_version_key_only(self):
         self.build("distributed")

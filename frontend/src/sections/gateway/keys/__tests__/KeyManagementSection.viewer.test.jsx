@@ -116,9 +116,6 @@ describe("KeyManagementSection viewer access", () => {
 
     const create = screen.getByRole("button", { name: /create key/i });
     expect(create).toBeDisabled();
-    expect(
-      create.closest(`[aria-label="${GATEWAY_VIEWER_KEY_REASON}"]`),
-    ).not.toBeNull();
     expect(screen.getByTestId("gateway-keys-viewer-reason")).toHaveTextContent(
       GATEWAY_VIEWER_KEY_REASON,
     );

@@ -28,8 +28,7 @@ async def test_final_fallback_async_strips_streaming_options():
     llm.is_judge = False
     llm._refuse_fallback_on_managed_route = lambda: None
     llm._validate_judge_choice = lambda _resp: None
-    llm._update_token_usage = lambda _resp: None
-    llm._update_cost = lambda _resp, **_kw: None
+    llm._record_call = lambda _resp, *_args, **_kw: None
 
     fake_resp = SimpleNamespace(
         choices=[
