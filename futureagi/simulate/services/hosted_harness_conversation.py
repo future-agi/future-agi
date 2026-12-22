@@ -729,10 +729,10 @@ def recover_stalled_conversations(
         if not candidate.outstanding and not building:
             counts["settled"] += _settle_idle(candidate.id)
             continue
-        if building and _fail_out_of_touch_build(candidate, lease, now):
+        oldest = _unacked_commands(candidate).order_by("sequence").first()
+        if building and _fail_out_of_touch_build(candidate, lease, now, oldest=oldest):
             counts["lost"] += 1
             continue
-        oldest = _unacked_commands(candidate).order_by("sequence").first()
         if (
             oldest is not None
             and _past_give_up(candidate, oldest, lease, now)
@@ -764,14 +764,11 @@ def recover_stalled_conversations(
 BUILD_LOST_SECONDS = 15 * 60
 
 
-def _fail_out_of_touch_build(conversation, lease, now) -> bool:
-    """Fail the attempt of a build whose harness has not reached the platform for the bound: its
-    last event, or its last poll on a lease it made active. A restart's new lease is not contact."""
-    from simulate.services.hosted_harness import build_lost, fail_lost_build
+def _build_out_of_touch_since(conversation, lease, now, *, oldest, bound: int):
+    """Return the timestamp from which a build has been out of touch or stuck on an
+    unacked command, or ``None`` if it is still within both bounds."""
+    from simulate.services.harness_versioning.rebuild import waiting_since
 
-    if lease is None or lease.attempt_id is None:
-        return False
-    bound = int(getattr(settings, "ALK_HOSTED_BUILD_LOST_SECONDS", BUILD_LOST_SECONDS))
     contact = conversation.last_activity_at
     if (
         lease.state == HostedHarnessConversationLease.State.ACTIVE
@@ -779,13 +776,72 @@ def _fail_out_of_touch_build(conversation, lease, now) -> bool:
         and (contact is None or lease.heartbeat_at > contact)
     ):
         contact = lease.heartbeat_at
-    if contact is None or now - contact < timedelta(seconds=bound):
+    if contact is not None and now - contact >= timedelta(seconds=bound):
+        return contact
+    if oldest is not None:
+        stuck_since = waiting_since(conversation, oldest)
+        if now - stuck_since >= timedelta(seconds=RUNTIME_GIVE_UP_CAP_SECONDS):
+            return stuck_since
+    return None
+
+
+def _fail_out_of_touch_build(conversation, lease, now, *, oldest=None) -> bool:
+    """Fail the attempt of a build whose harness has not reached the platform for the bound: its
+    last event, or its last poll on a lease it made active. A restart's new lease is not contact.
+    Even if restarted runtimes keep polling once and stopping before acknowledging a user command,
+    no unacked command on a build may wait past ``RUNTIME_GIVE_UP_CAP_SECONDS``."""
+    from simulate.services.hosted_harness import build_lost, fail_lost_build
+
+    if lease is None or lease.attempt_id is None:
+        return False
+    bound = int(getattr(settings, "ALK_HOSTED_BUILD_LOST_SECONDS", BUILD_LOST_SECONDS))
+    if (
+        _build_out_of_touch_since(conversation, lease, now, oldest=oldest, bound=bound)
+        is None
+    ):
         return False
     with transaction.atomic():
+        # Re-check conversation, job, lease, and unacked commands under the conversation lock
+        # used by event ingestion so a build that just recovered is never failed from a stale
+        # pre-lock snapshot.
+        locked_conversation = (
+            HostedHarnessConversation.no_workspace_objects.select_for_update()
+            .select_related("job")
+            .filter(id=conversation.id)
+            .first()
+        )
+        if (
+            locked_conversation is None
+            or locked_conversation.job.environment_id is not None
+            or locked_conversation.job.state in _TERMINAL_JOB_STATES
+        ):
+            return False
+        locked_lease = HostedHarnessConversationLease.no_workspace_objects.filter(
+            conversation=locked_conversation
+        ).first()
+        if (
+            locked_lease is None
+            or locked_lease.attempt_id is None
+            or runtime_is_live(locked_lease, now=now)
+            or runtime_start_pending(locked_lease, now=now)
+        ):
+            return False
+        locked_oldest = (
+            _unacked_commands(locked_conversation).order_by("sequence").first()
+        )
+        quiet_since = _build_out_of_touch_since(
+            locked_conversation,
+            locked_lease,
+            now,
+            oldest=locked_oldest,
+            bound=bound,
+        )
+        if quiet_since is None:
+            return False
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.select_for_update()
             .select_related("job")
-            .filter(id=lease.attempt_id)
+            .filter(id=locked_lease.attempt_id)
             .first()
         )
         if attempt is not None and build_lost(attempt):
@@ -794,8 +850,8 @@ def _fail_out_of_touch_build(conversation, lease, now) -> bool:
             return False
         fail_lost_build(
             attempt,
-            lease_expired=lease.expires_at <= now,
-            quiet_seconds=int((now - contact).total_seconds()),
+            lease_expired=locked_lease.expires_at <= now,
+            quiet_seconds=int((now - quiet_since).total_seconds()),
         )
     logger.warning(
         "build lost the platform conversation=%s attempt=%s",
@@ -2116,6 +2172,8 @@ _MAX_QUESTION_OPTIONS = 12
 _MAX_QUESTION_OPTION_CHARS = 200
 _MAX_QUESTION_TEXT_CHARS = 1000
 _MAX_QUESTION_HEADER_CHARS = 80
+_MAX_DESIGN_PROPOSAL_PAYLOAD_BYTES = 131072
+_MAX_DESIGN_PROPOSAL_TEXT_CHARS = 32768
 
 
 def _reject_question_payload(
@@ -2143,14 +2201,42 @@ def _validate_question_payload(
     except (TypeError, ValueError):
         _reject_question_payload(conversation, "payload_not_serializable", kind=kind)
         return None
-    if len(encoded) > _MAX_QUESTION_PAYLOAD_BYTES:
+    # Structured propose_design cards on scratch-design and Ready-Env-Customization
+    # jobs carry full tool/policy/scenario outlines in both ``design_proposal`` and
+    # the rendered ``prompt``; allow a higher bounded cap only on those trusted job
+    # kinds with a non-empty ``design_proposal`` dict, keeping normal questions at
+    # 16 KiB / 1k chars.
+    from simulate.services.harness_designs import design_of
+    from simulate.services.harness_releases import customization_of
+
+    job = getattr(conversation, "job", None)
+    is_design_job = job is not None and (
+        design_of(job) is not None or customization_of(job) is not None
+    )
+    is_design_proposal = (
+        is_design_job
+        and kind == "question_requested"
+        and isinstance(payload.get("design_proposal"), dict)
+        and bool(payload["design_proposal"])
+    )
+    max_payload_bytes = (
+        _MAX_DESIGN_PROPOSAL_PAYLOAD_BYTES
+        if is_design_proposal
+        else _MAX_QUESTION_PAYLOAD_BYTES
+    )
+    max_text_chars = (
+        _MAX_DESIGN_PROPOSAL_TEXT_CHARS
+        if is_design_proposal
+        else _MAX_QUESTION_TEXT_CHARS
+    )
+    if len(encoded) > max_payload_bytes:
         _reject_question_payload(conversation, "payload_too_large", kind=kind)
         return None
 
     for text_key in ("prompt", "question"):
         text_val = payload.get(text_key)
         if text_val is not None and (
-            not isinstance(text_val, str) or len(text_val) > _MAX_QUESTION_TEXT_CHARS
+            not isinstance(text_val, str) or len(text_val) > max_text_chars
         ):
             _reject_question_payload(conversation, f"{text_key}_too_long", kind=kind)
             return None
@@ -2308,8 +2394,9 @@ def _project_question(
 ) -> bool:
     """Project a ``question_requested`` or ``confirmation_requested`` event safely.
 
-    Enforces 16 KiB payload cap and option/text/header caps (rejecting and logging
-    oversized payloads without stalling event ingestion), and places platform keys
+    Enforces 16 KiB / 1k-char caps for normal questions (128 KiB / 32k-char caps for
+    structured ``design_proposal`` questions) and option/header caps (rejecting and
+    logging oversized payloads without stalling event ingestion), and places platform keys
     (``message_id``, ``kind``, ``source``) AFTER the payload spread so guest data can
     never override them or pose as a build question.
     """
@@ -2324,26 +2411,44 @@ def _project_question(
     validated = _validate_question_payload(conversation, payload, kind=kind)
     if validated is None:
         return False
-    HostedHarnessConversationMessage.no_workspace_objects.get_or_create(
-        id=message_id,
-        defaults={
-            "conversation": conversation,
-            "sequence": conversation.next_message_sequence,
-            "role": HostedHarnessConversationMessage.Role.ASSISTANT,
-            "kind": (
-                HostedHarnessConversationMessage.Kind.QUESTION
-                if kind == "question_requested"
-                else HostedHarnessConversationMessage.Kind.CONFIRMATION
-            ),
-            "state": HostedHarnessConversationMessage.State.COMPLETED,
-            "stage": event.get("stage") or conversation.current_stage,
-            "content": str(validated.get("prompt") or ""),
-            "payload": validated,
-            "invocation_id": event.get("invocation_id") or None,
-            "function_call_id": event.get("function_call_id") or None,
-        },
+    clean_payload = {k: v for k, v in validated.items() if k != "closed_reason"}
+    expected_kind = (
+        HostedHarnessConversationMessage.Kind.QUESTION
+        if kind == "question_requested"
+        else HostedHarnessConversationMessage.Kind.CONFIRMATION
     )
-    conversation.next_message_sequence += 1
+    stage = event.get("stage") or conversation.current_stage
+    content = str(clean_payload.get("prompt") or "")
+    invocation_id = event.get("invocation_id") or None
+    function_call_id = event.get("function_call_id") or None
+    question_msg, created = (
+        HostedHarnessConversationMessage.no_workspace_objects.get_or_create(
+            id=message_id,
+            defaults={
+                "conversation": conversation,
+                "sequence": conversation.next_message_sequence,
+                "role": HostedHarnessConversationMessage.Role.ASSISTANT,
+                "kind": expected_kind,
+                "state": HostedHarnessConversationMessage.State.COMPLETED,
+                "stage": stage,
+                "content": content,
+                "payload": clean_payload,
+                "invocation_id": invocation_id,
+                "function_call_id": function_call_id,
+            },
+        )
+    )
+    if created:
+        conversation.next_message_sequence += 1
+    elif (
+        question_msg.conversation_id != conversation.id
+        or question_msg.role != HostedHarnessConversationMessage.Role.ASSISTANT
+        or question_msg.kind != expected_kind
+        or (question_msg.payload or {}).get("source") == "build"
+        or (question_msg.payload or {}).get("kind") == "build_question"
+    ):
+        _reject_question_payload(conversation, "message_id_conflict", kind=kind)
+        return False
     if conversation.messages.filter(
         role=HostedHarnessConversationMessage.Role.USER, reply_to=message_id
     ).exists():
@@ -2353,7 +2458,7 @@ def _project_question(
             answer = conversation.messages.filter(
                 role=HostedHarnessConversationMessage.Role.USER, reply_to=message_id
             ).order_by("sequence")[0]
-            record_approval(conversation.job, validated, answer.content)
+            record_approval(conversation.job, clean_payload, answer.content)
         return True
     asked_this_turn = _questions_asked_this_turn(conversation, event["sequence"])
     for stale in conversation.messages.filter(
@@ -2371,9 +2476,27 @@ def _project_question(
     # Never let a stray chat question overwrite an open typed build question.
     if (conversation.blocking_input or {}).get("source") == "build":
         return True
+    if not created:
+        # Re-asked with the same message_id (e.g., after continuing a parked copy):
+        # clear any stale closed_reason from the previous ended turn and refresh the card.
+        question_msg.stage = stage
+        question_msg.content = content
+        question_msg.payload = clean_payload
+        question_msg.invocation_id = invocation_id
+        question_msg.function_call_id = function_call_id
+        question_msg.save(
+            update_fields=[
+                "stage",
+                "content",
+                "payload",
+                "invocation_id",
+                "function_call_id",
+                "updated_at",
+            ]
+        )
     conversation.state = HostedHarnessConversation.State.WAITING_FOR_USER
     conversation.blocking_input = {
-        **validated,
+        **clean_payload,
         "message_id": str(message_id),
         "kind": kind,
         "source": "chat",

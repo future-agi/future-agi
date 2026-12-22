@@ -914,6 +914,7 @@ def _refuse_while_workflow_exits(job: HostedHarnessJob) -> None:
             "customization_still_stopping",
             "This copy is still stopping. Try again in a moment.",
             status_code=409,
+            retryable=True,
         )
 
 
@@ -1935,9 +1936,9 @@ def serialize_job(
     )
     public_metadata = _metadata_for_read(job, source_review=resolved_review)
     if public_metadata.get("customization"):
-        from simulate.services.harness_releases import recoverable_customization
+        from simulate.services.harness_releases import continuable_customization
 
-        public_metadata["customization_can_continue"] = recoverable_customization(
+        public_metadata["customization_can_continue"] = continuable_customization(
             job, conversation
         )
     from simulate.services.sandbox_admission import get_capacity_queue_summary
@@ -5113,9 +5114,9 @@ class HostedHarnessProvider:
         """Start a parked copy again from its stored workspace; one already continuing is
         answered as it is."""
         from simulate.services.harness_releases import (
+            continuable_customization,
             continue_customization,
             customization_of,
-            recoverable_customization,
             resuming_customization,
         )
         from simulate.services.harness_usage import require_harness_authoring
@@ -5135,9 +5136,7 @@ class HostedHarnessProvider:
             _public_base_url(request)
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
-        resumable = (
-            job.state == HostedHarnessJob.State.PARKED or recoverable_customization(job)
-        )
+        resumable = continuable_customization(job)
         if resumable:
             try:
                 require_harness_authoring(str(job.organization_id))
@@ -7012,6 +7011,24 @@ class HostedHarnessProvider:
                     "This design stopped before it was finished; continue it to carry on."
                     if waiting
                     else "This design has finished; start a new design from it to change it.",
+                    status_code=status.HTTP_409_CONFLICT,
+                    code="conversation_closed",
+                ),
+                status=status.HTTP_409_CONFLICT,
+            )
+        if (
+            job.state in terminal_states or job.state == HostedHarnessJob.State.PARKED
+        ) and ((job.payload or {}).get("metadata") or {}).get("customization"):
+            # Only the customization process answers its conversation, and it is paused
+            # (waiting on Continue) or has exited.
+            from simulate.services.harness_releases import continuable_customization
+
+            continuable = continuable_customization(job)
+            return Response(
+                build_error_envelope(
+                    "This customization stopped before it was finished; continue it to carry on."
+                    if continuable
+                    else "This customization has finished; start a new one to change it.",
                     status_code=status.HTTP_409_CONFLICT,
                     code="conversation_closed",
                 ),

@@ -5236,3 +5236,517 @@ def test_recovery_brings_back_a_build_but_never_a_provided_bundle(
 
     assert scheduled == ([] if provided_bundle else [str(conversation.id)])
     assert counts["restarted"] == (0 if provided_bundle else 1)
+
+
+@pytest.mark.django_db
+def test_recovery_fails_crash_looping_build_after_activity_cap(organization, settings):
+    """A build whose chat runtime repeatedly restarts, polls /commands once (bumping
+    lease.heartbeat_at), and crashes before acknowledging a user command must still
+    fail once the oldest unacked command exceeds RUNTIME_GIVE_UP_CAP_SECONDS, even if
+    conversation.last_activity_at is fresh."""
+    from django.utils import timezone
+
+    from simulate.models import HostedHarnessConversationLease
+    from simulate.services.hosted_harness_conversation import (
+        RUNTIME_GIVE_UP_CAP_SECONDS,
+        ensure_conversation,
+        recover_stalled_conversations,
+    )
+
+    settings.ALK_HOSTED_BUILDER_SESSION = True
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="crash-loop-build-cap"
+    )
+    attempt = register_attempt(
+        job.id, endpoint_base_url="https://platform.example", provider_ref="sb-loop"
+    ).attempt
+    conversation = ensure_conversation(job)
+    capability = issue_conversation_capability(
+        conversation,
+        endpoint_base_url="https://platform.example",
+        provider_ref="sb-loop",
+        attempt=attempt,
+        ttl_seconds=3600,
+    )
+    now = timezone.now()
+    # Queue an unacked user command over an hour ago while the runtime keeps polling
+    # once per crash-loop restart (bumping lease.heartbeat_at to 2 min ago, past stale
+    # but under the 15-min quiet bound) without ever acknowledging the command.
+    stuck_at = now - timedelta(seconds=RUNTIME_GIVE_UP_CAP_SECONDS + 60)
+    stuck_msg = HostedHarnessConversationMessage.no_workspace_objects.create(
+        conversation=conversation,
+        sequence=1,
+        role=HostedHarnessConversationMessage.Role.USER,
+        state=HostedHarnessConversationMessage.State.QUEUED,
+        content="Design a customer support environment.",
+        client_request_id="crash-loop-msg-1",
+    )
+    HostedHarnessConversationMessage.no_workspace_objects.filter(
+        id=stuck_msg.id
+    ).update(created_at=stuck_at)
+    HostedHarnessConversationLease.no_workspace_objects.filter(
+        id=capability.lease.id
+    ).update(
+        state=HostedHarnessConversationLease.State.ACTIVE,
+        heartbeat_at=now - timedelta(minutes=2),
+        expires_at=now + timedelta(minutes=50),
+    )
+    HostedHarnessConversation.no_workspace_objects.filter(id=conversation.id).update(
+        last_activity_at=now - timedelta(minutes=2),
+        updated_at=now - timedelta(minutes=2),
+    )
+    scheduled = []
+
+    counts = recover_stalled_conversations(scheduled.append)
+
+    attempt.refresh_from_db()
+    assert counts["lost"] == 1
+    assert counts["abandoned"] == 0
+    assert scheduled == []
+    assert attempt.terminal_stage == "failed"
+    assert attempt.terminal_failure is not None
+    assert attempt.terminal_failure["code"] == "platform_unreachable"
+
+
+@pytest.mark.django_db
+def test_recovery_restarts_long_idle_build_without_stuck_command(
+    organization, settings
+):
+    """A long-running build with no unacked user command must still restart on a
+    transient chat disconnect even if last_activity_at is over an hour old."""
+    from django.utils import timezone
+
+    from simulate.models import HostedHarnessConversationLease
+    from simulate.services.hosted_harness_conversation import (
+        RUNTIME_GIVE_UP_CAP_SECONDS,
+        ensure_conversation,
+        recover_stalled_conversations,
+    )
+
+    settings.ALK_HOSTED_BUILDER_SESSION = True
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="long-idle-build-restart"
+    )
+    attempt = register_attempt(
+        job.id, endpoint_base_url="https://platform.example", provider_ref="sb-idle"
+    ).attempt
+    conversation = ensure_conversation(job)
+    capability = issue_conversation_capability(
+        conversation,
+        endpoint_base_url="https://platform.example",
+        provider_ref="sb-idle",
+        attempt=attempt,
+        ttl_seconds=3600,
+    )
+    now = timezone.now()
+    HostedHarnessConversationLease.no_workspace_objects.filter(
+        id=capability.lease.id
+    ).update(
+        state=HostedHarnessConversationLease.State.ACTIVE,
+        heartbeat_at=now - timedelta(minutes=2),
+        expires_at=now + timedelta(minutes=50),
+    )
+    HostedHarnessConversation.no_workspace_objects.filter(id=conversation.id).update(
+        last_activity_at=now - timedelta(seconds=RUNTIME_GIVE_UP_CAP_SECONDS + 60),
+        updated_at=now - timedelta(minutes=2),
+    )
+    scheduled = []
+
+    counts = recover_stalled_conversations(scheduled.append)
+
+    attempt.refresh_from_db()
+    assert counts["lost"] == 0
+    assert counts["restarted"] == 1
+    assert scheduled == [str(conversation.id)]
+    assert attempt.terminal_stage is None
+
+
+@pytest.mark.django_db
+def test_fail_out_of_touch_build_spares_build_that_recovered_before_lock(
+    organization, settings
+):
+    """If event ingestion acknowledges the stuck command and refreshes the lease
+    after the pre-lock snapshot is read, _fail_out_of_touch_build must re-check
+    under the conversation lock and spare the recovered build."""
+    from django.utils import timezone
+
+    from simulate.models import HostedHarnessConversationLease
+    from simulate.services.hosted_harness_conversation import (
+        RUNTIME_GIVE_UP_CAP_SECONDS,
+        _fail_out_of_touch_build,
+        ensure_conversation,
+    )
+
+    settings.ALK_HOSTED_BUILDER_SESSION = True
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="recovered-before-lock"
+    )
+    attempt = register_attempt(
+        job.id, endpoint_base_url="https://platform.example", provider_ref="sb-rec"
+    ).attempt
+    conversation = ensure_conversation(job)
+    capability = issue_conversation_capability(
+        conversation,
+        endpoint_base_url="https://platform.example",
+        provider_ref="sb-rec",
+        attempt=attempt,
+        ttl_seconds=3600,
+    )
+    now = timezone.now()
+    stuck_at = now - timedelta(seconds=RUNTIME_GIVE_UP_CAP_SECONDS + 60)
+    stuck_msg = HostedHarnessConversationMessage.no_workspace_objects.create(
+        conversation=conversation,
+        sequence=1,
+        role=HostedHarnessConversationMessage.Role.USER,
+        state=HostedHarnessConversationMessage.State.QUEUED,
+        content="Design an environment.",
+        client_request_id="recovered-before-lock-msg-1",
+    )
+    HostedHarnessConversationMessage.no_workspace_objects.filter(
+        id=stuck_msg.id
+    ).update(created_at=stuck_at)
+    HostedHarnessConversationLease.no_workspace_objects.filter(
+        id=capability.lease.id
+    ).update(
+        state=HostedHarnessConversationLease.State.ACTIVE,
+        heartbeat_at=now - timedelta(minutes=2),
+        expires_at=now + timedelta(minutes=50),
+    )
+    # Capture stale pre-lock snapshots before concurrent recovery updates DB.
+    stale_conversation = HostedHarnessConversation.no_workspace_objects.select_related(
+        "job"
+    ).get(id=conversation.id)
+    stale_lease = HostedHarnessConversationLease.no_workspace_objects.get(
+        id=capability.lease.id
+    )
+    stale_oldest = HostedHarnessConversationMessage.no_workspace_objects.get(
+        id=stuck_msg.id
+    )
+
+    # Simulate event ingestion acknowledging the command and heartbeating the lease.
+    HostedHarnessConversation.no_workspace_objects.filter(id=conversation.id).update(
+        command_acked_through=1,
+        last_activity_at=now,
+    )
+    HostedHarnessConversationLease.no_workspace_objects.filter(
+        id=capability.lease.id
+    ).update(heartbeat_at=now)
+
+    failed = _fail_out_of_touch_build(
+        stale_conversation, stale_lease, now, oldest=stale_oldest
+    )
+
+    attempt.refresh_from_db()
+    assert failed is False
+    assert attempt.terminal_stage is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "job_metadata",
+    [
+        {"design": {"kind": "scratch", "name": "Retail Banking Desk"}},
+        {
+            "customization": {"from_release_id": str(uuid.uuid4())},
+            "design": {"kind": "customize"},
+        },
+    ],
+)
+def test_project_question_accepts_design_proposal_with_longer_prompt_and_payload(
+    organization, job_metadata
+):
+    """Structured propose_design question_requested events on design/customization
+    jobs (with >1000-char prompt and >16 KiB payload) must be accepted and set
+    conversation.blocking_input."""
+    from simulate.services.hosted_harness_conversation import (
+        _project_question,
+        ensure_conversation,
+    )
+
+    payload_in = _payload()
+    payload_in["metadata"] = job_metadata
+    job, _ = create_hosted_job(
+        organization,
+        payload_in,
+        idempotency_key=f"design-proposal-large-ok-{uuid.uuid4().hex}",
+    )
+    conversation = ensure_conversation(job)
+    question_id = uuid.uuid4()
+    long_prompt = "Design outline: " + ("tool_spec " * 300)  # >3000 chars
+    proposal = {
+        "name": "Retail Banking Desk",
+        "tools": [
+            {"name": f"tool_{i}", "description": "d" * 600} for i in range(30)
+        ],  # >19 KiB total payload
+    }
+    payload = {
+        "prompt": long_prompt,
+        "header": "Design proposal",
+        "options": [
+            "Build this: proceed with the proposed environment",
+            "Change something: revise the tools or policies",
+        ],
+        "design_proposal": proposal,
+    }
+    assert len(long_prompt) > 3000
+    assert len(json.dumps(payload).encode("utf-8")) > 20000
+
+    projected = _project_question(
+        conversation,
+        event={"sequence": 1, "stage": "designing"},
+        message_id=question_id,
+        kind="question_requested",
+        payload=payload,
+    )
+
+    assert projected is True
+    assert conversation.state == HostedHarnessConversation.State.WAITING_FOR_USER
+    assert conversation.blocking_input is not None
+    assert conversation.blocking_input["message_id"] == str(question_id)
+    assert conversation.blocking_input["kind"] == "question_requested"
+    assert conversation.blocking_input["source"] == "chat"
+    assert (
+        conversation.blocking_input["design_proposal"]["name"] == "Retail Banking Desk"
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("job_metadata", "kind", "bad_payload"),
+    [
+        ({}, "question_requested", {"prompt": "x" * 1001}),
+        ({}, "question_requested", {"prompt": "ok", "blob": "z" * 16500}),
+        # Non-design job cannot claim elevated caps by attaching design_proposal.
+        (
+            {},
+            "question_requested",
+            {"prompt": "x" * 2000, "design_proposal": {"x": 1}},
+        ),
+        (
+            {"design": {"kind": "scratch"}},
+            "question_requested",
+            {"prompt": "x" * 1001, "design_proposal": {}},
+        ),
+        (
+            {"design": {"kind": "scratch"}},
+            "confirmation_requested",
+            {"prompt": "x" * 1001, "design_proposal": {"name": "not-a-question"}},
+        ),
+    ],
+)
+def test_project_question_still_rejects_oversized_non_design_questions(
+    organization, job_metadata, kind, bad_payload, caplog
+):
+    """Normal questions, non-design jobs stuffing design_proposal, empty
+    design_proposal dicts, and confirmations keep the strict 16 KiB / 1000-char caps."""
+    from simulate.services.hosted_harness_conversation import (
+        _project_question,
+        ensure_conversation,
+    )
+
+    payload_in = _payload()
+    payload_in["metadata"] = job_metadata
+    job, _ = create_hosted_job(
+        organization,
+        payload_in,
+        idempotency_key=f"non-design-reject-{uuid.uuid4().hex}",
+    )
+    conversation = ensure_conversation(job)
+    with caplog.at_level("WARNING"):
+        projected = _project_question(
+            conversation,
+            event={"sequence": 1, "stage": "designing"},
+            message_id=uuid.uuid4(),
+            kind=kind,
+            payload=bad_payload,
+        )
+
+    assert projected is False
+    assert conversation.blocking_input is None
+    assert "conversation_question_payload_rejected" in caplog.text
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "oversized_proposal_payload",
+    [
+        {"prompt": "p" * 32769, "design_proposal": {"name": "too-long-prompt"}},
+        {
+            "prompt": "Valid prompt",
+            "design_proposal": {"name": "too-big-payload", "spec": "s" * 132000},
+        },
+    ],
+)
+def test_project_question_rejects_design_proposal_over_elevated_caps(
+    organization, oversized_proposal_payload, caplog
+):
+    """Design proposals exceeding 128 KiB payload or 32,768-char text are still rejected."""
+    from simulate.services.hosted_harness_conversation import (
+        _project_question,
+        ensure_conversation,
+    )
+
+    payload_in = _payload()
+    payload_in["metadata"] = {"design": {"kind": "scratch"}}
+    job, _ = create_hosted_job(
+        organization,
+        payload_in,
+        idempotency_key=f"design-cap-reject-{uuid.uuid4().hex}",
+    )
+    conversation = ensure_conversation(job)
+    with caplog.at_level("WARNING"):
+        projected = _project_question(
+            conversation,
+            event={"sequence": 1, "stage": "designing"},
+            message_id=uuid.uuid4(),
+            kind="question_requested",
+            payload=oversized_proposal_payload,
+        )
+
+    assert projected is False
+    assert conversation.blocking_input is None
+    assert "conversation_question_payload_rejected" in caplog.text
+
+
+@pytest.mark.django_db
+def test_reemitted_question_clears_stale_closed_reason_and_accepts_reply(organization):
+    """When a resumed runtime (e.g., after continuing a parked customization) re-emits
+    question_requested with the same message_id that was closed on turn_completed,
+    _project_question must clear stale closed_reason so replying succeeds while a
+    genuinely closed question remains rejected."""
+    from simulate.services.hosted_harness_conversation import (
+        QUESTION_CLOSED,
+        _project_event,
+        _project_question,
+        ensure_conversation,
+    )
+
+    payload_in = _payload()
+    payload_in["metadata"] = {
+        "customization": {"from_release_id": str(uuid.uuid4())},
+        "design": {"kind": "customize"},
+    }
+    job, _ = create_hosted_job(
+        organization, payload_in, idempotency_key="reopen-question-after-continue"
+    )
+    conversation = ensure_conversation(job)
+    question_id = uuid.uuid4()
+    proposal_payload = {
+        "prompt": "Approve the customized banking environment?",
+        "options": ["Build this", "Change something"],
+        "design_proposal": {"name": "Retail Banking Desk"},
+    }
+
+    # Phase A: question asked, then turn ends without an answer -> closed_reason set.
+    _project_event(
+        conversation,
+        {
+            "sequence": 1,
+            "kind": "question_requested",
+            "message_id": str(question_id),
+            "stage": "designing",
+            "payload": proposal_payload,
+        },
+    )
+    conversation.save()
+    _project_event(
+        conversation,
+        {"sequence": 2, "kind": "turn_completed", "payload": {}},
+    )
+    conversation.save()
+
+    closed_msg = conversation.messages.get(id=question_id)
+    assert closed_msg.payload.get("closed_reason") == QUESTION_CLOSED
+    assert conversation.blocking_input is None
+
+    # Replying while genuinely closed still raises 409 conversation_question_closed.
+    with pytest.raises(HostedHarnessError) as closed_err:
+        enqueue_message(
+            job,
+            content="Build this",
+            client_request_id="reply-while-closed",
+            kind="user_response",
+            reply_to=question_id,
+        )
+    assert (closed_err.value.code, closed_err.value.status_code) == (
+        "conversation_question_closed",
+        409,
+    )
+
+    # Mismatched kind (confirmation_requested targeting a QUESTION row) and build-origin
+    # question rows must be rejected rather than overwritten.
+    assert (
+        _project_question(
+            conversation,
+            event={"sequence": 3, "stage": "designing"},
+            message_id=question_id,
+            kind="confirmation_requested",
+            payload={"prompt": "Attempt to overwrite question as confirmation"},
+        )
+        is False
+    )
+    build_question_id = uuid.uuid4()
+    HostedHarnessConversationMessage.no_workspace_objects.create(
+        id=build_question_id,
+        conversation=conversation,
+        sequence=conversation.next_message_sequence,
+        role=HostedHarnessConversationMessage.Role.ASSISTANT,
+        kind=HostedHarnessConversationMessage.Kind.QUESTION,
+        state=HostedHarnessConversationMessage.State.COMPLETED,
+        stage="validating_environment",
+        content="Pick entrypoint",
+        payload={
+            "question_id": "q-build-1",
+            "source": "build",
+            "kind": "build_question",
+            "title": "Pick entrypoint",
+        },
+    )
+    conversation.next_message_sequence += 1
+    conversation.save(update_fields=["next_message_sequence"])
+    assert (
+        _project_question(
+            conversation,
+            event={"sequence": 3, "stage": "designing"},
+            message_id=build_question_id,
+            kind="question_requested",
+            payload={"prompt": "Attempt to overwrite build question"},
+        )
+        is False
+    )
+    assert conversation.messages.get(id=build_question_id).payload["source"] == "build"
+
+    # Phase B: resumed runtime re-emits question_requested with the same message_id.
+    updated_payload = {
+        **proposal_payload,
+        "prompt": "Approve the resumed banking environment?",
+    }
+    _project_event(
+        conversation,
+        {
+            "sequence": 3,
+            "kind": "question_requested",
+            "message_id": str(question_id),
+            "stage": "designing",
+            "payload": updated_payload,
+        },
+    )
+    conversation.save()
+
+    reopened_msg = conversation.messages.get(id=question_id)
+    assert "closed_reason" not in (reopened_msg.payload or {})
+    assert reopened_msg.content == "Approve the resumed banking environment?"
+    assert conversation.state == HostedHarnessConversation.State.WAITING_FOR_USER
+    assert (conversation.blocking_input or {}).get("message_id") == str(question_id)
+
+    # Reply now succeeds without raising conversation_question_closed.
+    _conv, reply_msg, created = enqueue_message(
+        job,
+        content="Build this",
+        client_request_id="reply-after-reopen",
+        kind="user_response",
+        reply_to=question_id,
+    )
+    assert created is True
+    assert reply_msg.reply_to == question_id
+    assert reply_msg.content == "Build this"

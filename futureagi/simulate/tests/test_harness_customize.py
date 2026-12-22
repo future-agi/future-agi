@@ -767,6 +767,7 @@ class TestParkedCopy:
 
         assert early.status_code == 409, early.content
         assert early.json()["error"] == "customization_still_stopping"
+        assert early.json()["retryable"] is True
         job = HostedHarnessJob.no_workspace_objects.get(id=parked.id)
         assert job.state == HostedHarnessJob.State.PARKED
         assert harness_releases.parked_checkpoint(job) is not None
@@ -905,6 +906,92 @@ class TestParkedCopy:
         assert status_for(parked) == STATUS_AWAITING_APPROVAL
         assert parked.state in _TERMINAL_JOB_STATES
 
+    def test_parked_copy_reports_can_continue_and_refuses_conversation_messages(
+        self, parked, auth_client
+    ):
+        from simulate.models import HostedHarnessConversationMessage
+        from simulate.services.harness_provider import serialize_job
+
+        serialized = serialize_job(parked)
+        assert serialized["job"]["metadata"]["customization_can_continue"] is True
+        assert harness_releases.continuable_customization(parked) is True
+
+        before_msgs = HostedHarnessConversationMessage.no_workspace_objects.filter(
+            conversation__job=parked
+        ).count()
+        response = auth_client.post(
+            f"/simulate/api/harness-jobs/{parked.id}/conversation/messages/",
+            {
+                "content": "Approve the design proposal and proceed.",
+                "client_request_id": "parked-copy-msg-1",
+            },
+            format="json",
+        )
+        assert response.status_code == 409, response.content
+        body = response.json()
+        assert body["code"] == "conversation_closed"
+        assert "continue" in body["message"].lower()
+        assert (
+            HostedHarnessConversationMessage.no_workspace_objects.filter(
+                conversation__job=parked
+            ).count()
+            == before_msgs
+        )
+
+    def test_ended_copy_reports_cannot_continue_and_refuses_conversation_messages(
+        self, parked, auth_client
+    ):
+        from simulate.services.harness_provider import serialize_job
+
+        parked.state = HostedHarnessJob.State.COMPLETED
+        parked.save(update_fields=["state"])
+        serialized = serialize_job(parked)
+        assert serialized["job"]["metadata"]["customization_can_continue"] is False
+
+        response = auth_client.post(
+            f"/simulate/api/harness-jobs/{parked.id}/conversation/messages/",
+            {
+                "content": "Change one more rule.",
+                "client_request_id": "ended-copy-msg-1",
+            },
+            format="json",
+        )
+        assert response.status_code == 409, response.content
+        body = response.json()
+        assert body["code"] == "conversation_closed"
+        assert "start a new one" in body["message"].lower()
+
+        # Timed-out recoverable customization (FAILED + design_unfinished + saved workspace)
+        # is also refused with 409 conversation_closed pointing the caller to continue.
+        from simulate.models import HostedHarnessConversation
+
+        HostedHarnessConversation.no_workspace_objects.update_or_create(
+            job=parked,
+            defaults={
+                "organization": parked.organization,
+                "latest_workspace_object_key": "workspaces/recoverable.tar.gz",
+            },
+        )
+        parked.state = HostedHarnessJob.State.FAILED
+        parked.failure = {"code": "design_unfinished", "message": "timed out"}
+        parked.save(update_fields=["state", "failure"])
+        assert (
+            serialize_job(parked)["job"]["metadata"]["customization_can_continue"]
+            is True
+        )
+        recoverable_response = auth_client.post(
+            f"/simulate/api/harness-jobs/{parked.id}/conversation/messages/",
+            {
+                "content": "Resume timed-out copy.",
+                "client_request_id": "recoverable-copy-msg-1",
+            },
+            format="json",
+        )
+        assert recoverable_response.status_code == 409, recoverable_response.content
+        rec_body = recoverable_response.json()
+        assert rec_body["code"] == "conversation_closed"
+        assert "continue" in rec_body["message"].lower()
+
 
 @pytest.mark.django_db
 class TestPausedSandbox:
@@ -930,6 +1017,7 @@ class TestPausedSandbox:
 
         assert early.status_code == 409, early.content
         assert early.json()["error"] == "customization_still_stopping"
+        assert early.json()["retryable"] is True
         assert early.json()["message"] == (
             "This copy is still stopping. Try again in a moment."
         )

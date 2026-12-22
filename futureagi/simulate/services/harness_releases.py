@@ -158,8 +158,12 @@ BINDING_PROOF_PATH = "/work/binding-proof.json"
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 
-def _error(code: str, message: str, status_code: int = 400) -> HostedHarnessError:
-    return HostedHarnessError(code, message, status_code=status_code)
+def _error(
+    code: str, message: str, status_code: int = 400, *, retryable: bool = False
+) -> HostedHarnessError:
+    return HostedHarnessError(
+        code, message, status_code=status_code, retryable=retryable
+    )
 
 
 def _hex(digest: str) -> str:
@@ -3844,6 +3848,16 @@ def recoverable_customization(job: HostedHarnessJob, conversation: Any = None) -
     return bool(conversation and conversation.latest_workspace_object_key)
 
 
+def continuable_customization(job: HostedHarnessJob, conversation: Any = None) -> bool:
+    """Whether a customization copy can be continued: paused on an unanswered question
+    (PARKED with a stored checkpoint) or timed out after saving its approved workspace."""
+    if customization_of(job) is None or job.deleted or job.cancel_requested_at:
+        return False
+    if job.state == HostedHarnessJob.State.PARKED:
+        return parked_checkpoint(job) is not None
+    return recoverable_customization(job, conversation)
+
+
 def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, bool]:
     """Resume a paused or checkpointed timed-out copy; an already queued copy is idempotent."""
     stale_parked_key: str | None = None
@@ -3865,6 +3879,7 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
                 "customization_still_stopping",
                 "This copy is still stopping. Try again in a moment.",
                 409,
+                retryable=True,
             )
         payload = dict(locked.payload)
         metadata = dict(payload.get("metadata") or {})

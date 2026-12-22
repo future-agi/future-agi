@@ -674,10 +674,25 @@ _EXTRA_MODEL_PURPOSES: dict[str, tuple[str, str, str]] = {
         "Azure OpenAI key for the agent's LLM",
         f"Azure OpenAI key for the agent's LLM {_ADD_IT}",
     ),
+    "CEREBRAS_API_KEY": (
+        "Cerebras",
+        "Cerebras key for the agent's LLM",
+        f"Cerebras key for the agent's LLM {_ADD_IT}",
+    ),
     "CO_API_KEY": (
         "Cohere",
         "Cohere key for the agent's LLM",
         f"Cohere key for the agent's LLM {_ADD_IT}",
+    ),
+    "DEEPSEEK_API_KEY": (
+        "DeepSeek",
+        "DeepSeek key for the agent's LLM",
+        f"DeepSeek key for the agent's LLM {_ADD_IT}",
+    ),
+    "FIREWORKS_API_KEY": (
+        "Fireworks",
+        "Fireworks key for the agent's LLM",
+        f"Fireworks key for the agent's LLM {_ADD_IT}",
     ),
     "GOOGLE_API_KEY": (
         "Google",
@@ -693,6 +708,31 @@ _EXTRA_MODEL_PURPOSES: dict[str, tuple[str, str, str]] = {
         "Mistral",
         "Mistral key for the agent's LLM",
         f"Mistral key for the agent's LLM {_ADD_IT}",
+    ),
+    "MOONSHOT_API_KEY": (
+        "Moonshot",
+        "Moonshot key for the agent's LLM",
+        f"Moonshot key for the agent's LLM {_ADD_IT}",
+    ),
+    "OPENROUTER_API_KEY": (
+        "OpenRouter",
+        "OpenRouter key for the agent's LLM",
+        f"OpenRouter key for the agent's LLM {_ADD_IT}",
+    ),
+    "PERPLEXITY_API_KEY": (
+        "Perplexity",
+        "Perplexity key for the agent's LLM",
+        f"Perplexity key for the agent's LLM {_ADD_IT}",
+    ),
+    "TOGETHER_API_KEY": (
+        "Together",
+        "Together key for the agent's LLM",
+        f"Together key for the agent's LLM {_ADD_IT}",
+    ),
+    "XAI_API_KEY": (
+        "xAI",
+        "xAI key for the agent's LLM",
+        f"xAI key for the agent's LLM {_ADD_IT}",
     ),
 }
 

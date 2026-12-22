@@ -5219,7 +5219,21 @@ def test_all_hosted_intake_serializers_accept_fi_vars_and_reject_reserved_case_i
         assert "environment_values" in rerun_bad.errors
 
 
-@pytest.mark.parametrize("name", ["GOOGLE_API_KEY", "GROQ_API_KEY"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "GOOGLE_API_KEY",
+        "GROQ_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "MOONSHOT_API_KEY",
+        "OPENROUTER_API_KEY",
+        "TOGETHER_API_KEY",
+        "FIREWORKS_API_KEY",
+        "XAI_API_KEY",
+        "CEREBRAS_API_KEY",
+        "PERPLEXITY_API_KEY",
+    ],
+)
 def test_an_unprobed_model_key_groups_with_model_keys_and_waives_no_vertex_file(name):
     from simulate.services.harness_credential_probes import (
         LLM_API_KEYS,
@@ -6300,3 +6314,50 @@ def test_sandbox_preflight_resolves_github_ref_to_commit_sha_before_forwarding(u
     assert forwarded["github_repository"] == "acme/agent"
     assert forwarded["github_ref"] == "main"
     assert forwarded["github_commit_sha"] == resolved_sha
+
+
+def test_multi_provider_nullable_keys_satisfied_by_single_openai_key():
+    """Mindgenius-style repos with ANTHROPIC/DEEPSEEK/MOONSHOT/OPENAI nullable keys
+    join the model_provider OR-group and are satisfied when OPENAI_API_KEY is given."""
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    payload = {
+        "source": {"kind": "github", "repository": "acme/mindgenius"},
+        "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+    }
+    nullable = [
+        "ANTHROPIC_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "MOONSHOT_API_KEY",
+        "OPENAI_API_KEY",
+    ]
+    unsatisfied = _connector_credential_readiness(
+        payload,
+        nullable_source_api_keys=nullable,
+    )
+    assert unsatisfied["report"]["credential_choices"] == [
+        {
+            **_MODEL_PROVIDER_CHOICE,
+            "satisfied": False,
+            "options": [[key] for key in nullable],
+        }
+    ]
+    assert unsatisfied["missing"] == nullable
+
+    payload_with_openai = {
+        "source": {"kind": "github", "repository": "acme/mindgenius"},
+        "agent": {
+            "connector": "auto",
+            "config": {},
+            "secret_refs": {"OPENAI_API_KEY": "ref-openai"},
+        },
+    }
+    readiness = _connector_credential_readiness(
+        payload_with_openai,
+        nullable_source_api_keys=nullable,
+    )
+    assert readiness["missing"] == []
+    choices = readiness["report"]["credential_choices"]
+    assert len(choices) == 1
+    assert choices[0]["satisfied"] is True
+    assert choices[0]["options"] == [[key] for key in nullable]
