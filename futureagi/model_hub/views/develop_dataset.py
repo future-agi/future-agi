@@ -6560,9 +6560,7 @@ class EditDatasetBehaviorView(APIView):
         },
     )
     def get(self, request, dataset_id, *args, **kwargs):
-        dataset = get_object_or_404(
-            _request_dataset_queryset(request), id=dataset_id
-        )
+        dataset = get_object_or_404(_request_dataset_queryset(request), id=dataset_id)
         return self._gm.success_response(
             {
                 "id": str(dataset.id),
