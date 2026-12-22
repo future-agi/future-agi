@@ -5834,10 +5834,12 @@ class TraceListQueryBuilder(BaseQueryBuilder):
     def build_aggregate_query(self) -> tuple[str, dict[str, Any]]:
         """Build trace-level cost, token, latency, and count aggregates.
 
-        The root-span CTE applies the same project, version, time, and trace
-        filters as the paginated list. The outer query folds all spans of each
-        matching trace before computing averages so multi-span traces do not
-        skew request-level metrics.
+        Runs a single streaming pass over ``self.TABLE`` (without ``FINAL`` or
+        an unbounded ``IN (SELECT ...)`` set) scoped to the bounded time
+        window, project, version, and active filters. Folds span ``cost`` and
+        ``total_tokens`` per trace and takes root-span ``latency_ms`` so
+        multi-span traces neither skew averages nor double-count child span
+        durations.
         """
         if self.search:
             raise ValueError(
@@ -5894,37 +5896,31 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         )
         project_filter = self.project_where()
         query = f"""
-        WITH matching_traces AS (
-            SELECT DISTINCT {identity_columns}
-            FROM {self.TABLE}
-            {project_filter}
-              AND (parent_span_id IS NULL OR parent_span_id = '')
-              AND {TIME_FILTER_COLUMN} >= %(start_date)s
-              AND {TIME_FILTER_COLUMN} < %(end_date)s{datetime_fragment}
-              {pv_fragment}
-              {filter_fragment}
-        ), per_trace AS (
+        SELECT
+            count() AS total_traces,
+            if(count() = 0, 0.0, sum(trace_cost)) AS total_cost,
+            if(count() = 0, 0.0, avg(trace_cost)) AS avg_cost,
+            if(count() = 0, 0.0, avg(trace_tokens)) AS avg_tokens,
+            if(count() = 0, 0.0, avg(trace_latency)) AS avg_latency
+        FROM (
             SELECT
                 {identity_columns},
                 sum(cost) AS trace_cost,
                 sum(total_tokens) AS trace_tokens,
-                sum(latency_ms) AS trace_latency
-            FROM {self.TABLE} FINAL
+                maxIf(
+                    latency_ms,
+                    parent_span_id IS NULL OR parent_span_id = ''
+                ) AS trace_latency
+            FROM {self.TABLE}
             {project_filter}
+              AND is_deleted = 0
               AND {TIME_FILTER_COLUMN} >= %(start_date)s
-              AND {TIME_FILTER_COLUMN} < %(end_date)s
-              AND ({identity_columns}) IN (
-                  SELECT {identity_columns} FROM matching_traces
-              )
+              AND {TIME_FILTER_COLUMN} < %(end_date)s{datetime_fragment}
+              {pv_fragment}
+              {filter_fragment}
             GROUP BY {identity_columns}
+            HAVING countIf(parent_span_id IS NULL OR parent_span_id = '') > 0
         )
-        SELECT
-            count() AS total_traces,
-            sum(trace_cost) AS total_cost,
-            avg(trace_cost) AS avg_cost,
-            avg(trace_tokens) AS avg_tokens,
-            avg(trace_latency) AS avg_latency
-        FROM per_trace
         """
         return filtered_window_statement(query, params, self.filters)
 

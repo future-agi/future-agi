@@ -359,7 +359,9 @@ const TraceTab = React.forwardRef(
                 }),
             );
             const res = normalizeTraceListPayload(results.data);
-            setAggregates(res.aggregates ?? null);
+            if (pageNumber === 0 || res.aggregates != null) {
+              setAggregates(res.aggregates ?? null);
+            }
             const columns = res.columnConfig.map((o) => ({
               ...o,
               id: o.id,
@@ -377,6 +379,7 @@ const TraceTab = React.forwardRef(
             setReadError(null);
             params.success(successPayload);
           } catch {
+            setAggregates(null);
             setReadError(QUERY_FAILED_RETRY_MESSAGE);
             params.fail();
           }

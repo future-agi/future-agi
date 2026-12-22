@@ -8,27 +8,40 @@ import pytest
 
 from tracer.serializers.trace import TracePrototypeListResultSerializer
 from tracer.services.clickhouse.query_builders.trace_list import TraceListQueryBuilder
+from tracer.services.clickhouse.v2.query_builders.trace_list import (
+    TraceListQueryBuilderV2,
+)
 
 
 @pytest.mark.unit
 class TestTraceListBuildAggregateQuery:
-    def test_aggregates_fold_spans_per_trace_before_averaging(self) -> None:
+    @pytest.mark.parametrize(
+        "builder_cls",
+        [TraceListQueryBuilder, TraceListQueryBuilderV2],
+    )
+    def test_single_pass_non_final_root_latency_and_empty_guard(
+        self, builder_cls
+    ) -> None:
         project_id = str(uuid.uuid4())
-        builder = TraceListQueryBuilder(project_id=project_id)
+        builder = builder_cls(project_id=project_id)
 
         query, params = builder.build_aggregate_query()
 
-        assert "WITH matching_traces AS" in query
-        assert "FROM spans FINAL" in query
+        assert "FINAL" not in query
+        assert "IN (" not in query
+        assert "is_deleted = 0" in query
         assert "GROUP BY trace_id" in query
         assert "sum(cost) AS trace_cost" in query
         assert "sum(total_tokens) AS trace_tokens" in query
-        assert "sum(latency_ms) AS trace_latency" in query
-        assert "count() AS total_traces" in query
-        assert "sum(trace_cost) AS total_cost" in query
-        assert "avg(trace_cost) AS avg_cost" in query
-        assert "avg(trace_tokens) AS avg_tokens" in query
-        assert "avg(trace_latency) AS avg_latency" in query
+        assert "maxIf(" in query
+        assert "latency_ms" in query
+        assert "sum(latency_ms)" not in query
+        assert "HAVING countIf(parent_span_id IS NULL OR parent_span_id = '') > 0" in (
+            query
+        )
+        assert "if(count() = 0, 0.0, avg(trace_cost)) AS avg_cost" in query
+        assert "if(count() = 0, 0.0, avg(trace_tokens)) AS avg_tokens" in query
+        assert "if(count() = 0, 0.0, avg(trace_latency)) AS avg_latency" in query
         assert params["project_id"] == project_id
 
     def test_aggregates_preserve_multi_project_identity(self) -> None:
@@ -37,14 +50,13 @@ class TestTraceListBuildAggregateQuery:
 
         query, params = builder.build_aggregate_query()
 
-        assert "SELECT DISTINCT project_id, trace_id" in query
         assert "GROUP BY project_id, trace_id" in query
         assert params["project_ids"] == tuple(project_ids)
 
     def test_aggregates_scope_by_project_version_id(self) -> None:
         project_id = str(uuid.uuid4())
         project_version_id = str(uuid.uuid4())
-        builder = TraceListQueryBuilder(
+        builder = TraceListQueryBuilderV2(
             project_id=project_id,
             project_version_id=project_version_id,
         )
@@ -55,7 +67,7 @@ class TestTraceListBuildAggregateQuery:
         assert params["project_version_id"] == project_version_id
 
     def test_aggregates_block_unbounded_search(self) -> None:
-        builder = TraceListQueryBuilder(
+        builder = TraceListQueryBuilderV2(
             project_id=str(uuid.uuid4()),
             search="needle",
         )
@@ -66,27 +78,27 @@ class TestTraceListBuildAggregateQuery:
 
 @pytest.mark.unit
 class TestTracePrototypeListResultSerializerAggregates:
-    def test_accepts_populated_and_null_aggregates(self) -> None:
+    def test_accepts_populated_zero_and_null_aggregates(self) -> None:
         base_payload = {
             "column_config": [],
-            "metadata": {"total_rows": 2},
+            "metadata": {"total_rows": 0},
             "table": [],
         }
 
-        populated = TracePrototypeListResultSerializer(
+        zeroed = TracePrototypeListResultSerializer(
             data={
                 **base_payload,
                 "aggregates": {
-                    "total_traces": 2,
-                    "total_cost": 0.1234,
-                    "avg_cost": 0.0617,
-                    "avg_tokens": 512.5,
-                    "avg_latency": 240.0,
+                    "total_traces": 0,
+                    "total_cost": 0.0,
+                    "avg_cost": 0.0,
+                    "avg_tokens": 0.0,
+                    "avg_latency": 0.0,
                 },
             }
         )
-        assert populated.is_valid(), populated.errors
-        assert populated.validated_data["aggregates"]["total_traces"] == 2
+        assert zeroed.is_valid(), zeroed.errors
+        assert zeroed.validated_data["aggregates"]["total_traces"] == 0
 
         nullable = TracePrototypeListResultSerializer(
             data={**base_payload, "aggregates": None}

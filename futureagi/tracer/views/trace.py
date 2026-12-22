@@ -8995,8 +8995,15 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 count_result.data[0].get("total", 0) if count_result.data else 0
             )
 
+        def _finite_float(raw: Any) -> float:
+            try:
+                value = float(raw or 0)
+            except (TypeError, ValueError):
+                return 0.0
+            return value if math.isfinite(value) else 0.0
+
         aggregates = None
-        if not builder.search and not bounded_error_code:
+        if page_number == 0 and not builder.search and not bounded_error_code:
             try:
                 aggregate_query, aggregate_params = builder.build_aggregate_query()
                 aggregate_result = analytics.execute_ch_query(
@@ -9008,15 +9015,13 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 aggregate_row = (
                     aggregate_result.data[0] if aggregate_result.data else {}
                 )
-                aggregates = _sanitize_nonfinite_floats(
-                    {
-                        "total_traces": int(aggregate_row.get("total_traces") or 0),
-                        "total_cost": float(aggregate_row.get("total_cost") or 0),
-                        "avg_cost": float(aggregate_row.get("avg_cost") or 0),
-                        "avg_tokens": float(aggregate_row.get("avg_tokens") or 0),
-                        "avg_latency": float(aggregate_row.get("avg_latency") or 0),
-                    }
-                )
+                aggregates = {
+                    "total_traces": int(aggregate_row.get("total_traces") or 0),
+                    "total_cost": _finite_float(aggregate_row.get("total_cost")),
+                    "avg_cost": _finite_float(aggregate_row.get("avg_cost")),
+                    "avg_tokens": _finite_float(aggregate_row.get("avg_tokens")),
+                    "avg_latency": _finite_float(aggregate_row.get("avg_latency")),
+                }
             except (ValueError, ReadDeadlineExceeded):
                 aggregates = None
             except Exception:
