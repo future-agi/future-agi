@@ -104,6 +104,9 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 	// (async.Worker.jobTimeout). The job and its executor copy rc below, and
 	// this 202 carries no x-agentcc-timeout-ms.
 	rc.Metadata["timeout_ms"] = strconv.FormatInt(jobTimeout.Milliseconds(), 10)
+	if own := models.GatewayTimeout(r.Context()); own > 0 {
+		rc.Metadata[async.MetaGatewayTimeoutMS] = strconv.FormatInt(own.Milliseconds(), 10)
+	}
 	if rc.Provider != "" && rc.Metadata["billing_mode"] == billingBYOK {
 		rc.Metadata[metaQueuedOrgProvider] = rc.Provider
 	}
