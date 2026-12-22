@@ -454,14 +454,15 @@ type oaiFilePart struct {
 // convertContentParts converts a slice of non-tool_result ContentBlocks into
 // an OpenAI content field. Returns a JSON string if there's only plain text;
 // returns a JSON array of content parts when any multimodal part is present.
-// Inline base64 document blocks map onto OpenAI file parts; URL-sourced
-// documents and other unconvertible blocks are left out, as before.
+// Inline base64 document blocks map onto OpenAI file parts, and text documents
+// onto text parts of their own. Documents with another source are left out: the
+// Messages handler refuses them before translation.
 func convertContentParts(blocks []ContentBlock) (json.RawMessage, error) {
 
 	// Check if we have any multimodal blocks that this translator converts.
 	hasMultimodal := false
 	for _, b := range blocks {
-		if b.Type == "image" || (b.Type == "document" && b.Source != nil && b.Source.Type == "base64") {
+		if b.Type == "image" || (b.Type == "document" && b.Source != nil && (b.Source.Type == "base64" || b.Source.Type == "text")) {
 			hasMultimodal = true
 			break
 		}
@@ -500,9 +501,17 @@ func convertContentParts(blocks []ContentBlock) (json.RawMessage, error) {
 			})
 		case "document":
 			// Inline base64 documents become OpenAI file parts, with the bytes
-			// in file_data as a data: URI. URL-sourced documents are left out,
-			// like the other block types this translator does not convert.
-			if b.Source == nil || b.Source.Type != "base64" {
+			// in file_data as a data: URI.
+			if b.Source == nil {
+				continue
+			}
+			if b.Source.Type == "text" {
+				if b.Source.Data != "" {
+					parts = append(parts, oaiTextPart{Type: "text", Text: b.Source.Data})
+				}
+				continue
+			}
+			if b.Source.Type != "base64" {
 				continue
 			}
 			filePart, err := documentSourceToFilePart(b.Source)
