@@ -829,34 +829,51 @@ def alerting_settings_error(value, path="alerting", lookups=None):
             reason = url_error(url, lookups=lookups)
         if reason:
             return f"{child}.url {reason}"
-    return _alert_rules_error(value, path)
+    return _alert_rule_filters_error(value, path)
 
 
-def _alert_rules_error(value, path):
-    """Reason a rule's window or filters may not be saved, or None."""
-    from agentcc.services.notification_filters import FilterError, normalize_filters
-
+def _alert_rule_entries(value, path):
+    """(field path, rule) of each rule in an alerting section."""
     rules = value.get("rules") if isinstance(value, dict) else None
     if isinstance(rules, dict):
-        entries = [(f"{path}.rules.{key}", item) for key, item in rules.items()]
-    elif isinstance(rules, list):
-        entries = [(f"{path}.rules[{i}]", item) for i, item in enumerate(rules)]
-    else:
-        entries = []
-    for child, rule in entries:
-        if not isinstance(rule, dict):
-            continue
-        # The gateway does not run a rule whose window it cannot use
-        # (plugins/alerting ruleWindow); an empty one counts over a minute.
-        window = rule.get("window")
-        if window not in (None, ""):
-            seconds = go_duration_seconds(window)
-            if seconds is None or seconds < MIN_ALERT_WINDOW_SECONDS:
-                return f"{child}.window must be a duration of at least 1s, such as 5m"
-        if "filters" not in rule:
+        return [(f"{path}.rules.{key}", item) for key, item in rules.items()]
+    if isinstance(rules, list):
+        return [(f"{path}.rules[{i}]", item) for i, item in enumerate(rules)]
+    return []
+
+
+def _alert_rule_filters_error(value, path):
+    """Reason a rule's filters may not be saved, or None."""
+    from agentcc.services.notification_filters import FilterError, normalize_filters
+
+    for child, rule in _alert_rule_entries(value, path):
+        if not isinstance(rule, dict) or "filters" not in rule:
             continue
         try:
             normalize_filters(rule["filters"], f"{child}.filters")
         except FilterError as exc:
             return str(exc)
+    return None
+
+
+def alert_rule_windows_error(value, path="alerting"):
+    """Reason a rule's window may not be saved, or None.
+
+    For a save that writes the rules. The gateway does not run a rule whose
+    window it cannot use, so an older version that holds one may go live again,
+    and a channel may be edited beside one. A rule, or a section, turned off is
+    not checked: turning it on checks it.
+    """
+    if _is_turned_off(value):
+        return None
+    for child, rule in _alert_rule_entries(value, path):
+        if not isinstance(rule, dict) or _is_turned_off(rule):
+            continue
+        window = rule.get("window")
+        # The gateway counts a rule that sets no window over one minute.
+        if window in (None, ""):
+            continue
+        seconds = go_duration_seconds(window)
+        if seconds is None or seconds < MIN_ALERT_WINDOW_SECONDS:
+            return f"{child}.window must be a duration of at least 1s, such as 5m"
     return None
