@@ -6,7 +6,7 @@ import pytest
 
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
-from model_hub.views.annotation_queues import _legacy_span_notes_for_span
+from model_hub.views.annotation_queues import _proven_org_span_notes
 from tfc.constants.levels import Level
 from tracer.models.project import Project
 from tracer.models.span_notes import SpanNotes, span_notes_readable_in
@@ -145,7 +145,7 @@ def test_legacy_span_notes_for_span_filters_stamped_notes_by_org_and_project():
     )
 
     visible_ids = list(
-        _legacy_span_notes_for_span(
+        _proven_org_span_notes(
             span_id,
             org_a,
             pinned_project_ids={proj_a1.id},

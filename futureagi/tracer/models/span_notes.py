@@ -9,6 +9,11 @@ from tracer.models.observation_span import ObservationSpan
 
 
 class SpanNotes(BaseModel):
+    # Legacy callers and cross-org backfill/tests create unstamped SpanNotes rows
+    # with explicit ``organization`` when known; never silently attach a row to
+    # whatever organization happens to be in thread-local workspace context.
+    disable_auto_organization_assignment = True
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     span = models.ForeignKey(
         ObservationSpan,

@@ -5069,6 +5069,9 @@ ROW_TYPES = {
     # reorder view that will (#3285) takes the project from the caller's scoped
     # project queryset, like SavedView.
     "tracer.SavedViewTabOrder.project": USER_MADE,
+    # Span notes are created only by user annotation/queue/score views on spans
+    # resolved through the caller's scoped project queryset.
+    "tracer.SpanNotes.project": USER_MADE,
     # Topics settings are made only by the enable and settings views, which take
     # the project from project_queryset_for_request; edits only by the edit,
     # review and track views, from that same queryset. The seed command writes
