@@ -1505,13 +1505,13 @@ class MemberListAPIView(APIView):
 
         # Historical tombstones can coexist with a live membership. Prefer
         # that live row, otherwise the newest retained removal, once per user.
-        members_by_user = {}
+        members_by_user: dict[object, OrganizationMembership] = {}
         for membership in memberships:
             members_by_user.setdefault(membership.user_id, membership)
-        memberships = list(members_by_user.values())
+        deduped_memberships = list(members_by_user.values())
 
         # Prefetch workspace memberships to avoid N+1 queries
-        user_ids = [m.user_id for m in memberships]
+        user_ids = [m.user_id for m in deduped_memberships]
         ws_qs = WorkspaceMembership.no_workspace_objects.filter(
             user_id__in=user_ids,
             workspace__organization=organization,
@@ -1527,7 +1527,7 @@ class MemberListAPIView(APIView):
             ws_by_user.setdefault(ws_mem.user_id, []).append(ws_mem)
 
         results = []
-        for mem in memberships:
+        for mem in deduped_memberships:
             user = mem.user
 
             # A retained removal is never an active grant.
