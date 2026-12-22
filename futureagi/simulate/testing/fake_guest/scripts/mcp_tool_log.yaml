@@ -1,0 +1,194 @@
+name: mcp_tool_log
+description: "MCP client agent exercising tool-call log view with successful and failing MCP tool calls."
+modality: text
+source_kind: remote
+agent_connector: mcp_client
+scenario_count: 3
+expected_job_state: completed
+expected_cancel_status: null
+expected_counts:
+  total: 3
+  passed: 2
+  failed: 1
+  errored: 0
+  skipped: 0
+
+steps:
+  - action: event
+    stage: running
+    type: stage_changed
+    payload:
+      from: queued
+      to: running
+
+  - action: event
+    stage: running
+    type: heartbeat
+    payload:
+      active: []
+      queued: 3
+
+  - action: trial
+    trial_ref: 0
+    world_index: 0
+    emit_heartbeat: true
+    queued_after_start: 2
+    emit_grading: true
+    grading_delay_s: 0.1
+    upload_transcript: true
+    upload_tool_trace: true
+    turns:
+      - role: caller
+        participant: "MCP Evaluator"
+        start_ms: 0
+        end_ms: 120
+        text: "Fetch customer 8810 profile and list recent orders."
+        delay_s: 0.1
+      - role: agent
+        participant: "MCP Tool Agent"
+        start_ms: 200
+        end_ms: 1100
+        text: "Retrieved customer 8810 profile and 2 recent orders."
+        delay_s: 0.15
+        tool_calls:
+          - id: "mcp-tc-001"
+            name: "mcp.read_resource"
+            status: ok
+            latency_ms: 48
+            args_preview: '{"uri":"crm://customers/8810"}'
+            result_preview: '{"id":"8810","tier":"enterprise"}'
+          - id: "mcp-tc-002"
+            name: "mcp.list_orders"
+            status: ok
+            latency_ms: 73
+            args_preview: '{"customer_id":"8810","limit":5}'
+            result_preview: '{"orders":["ORD-301","ORD-302"]}'
+    receipt:
+      status: passed
+      world_index: 0
+      stop_reason: "script_completed"
+      script_completed: true
+      duration_ms: 1200
+      sub_goals:
+        - name: "read_customer_and_orders"
+          held: true
+          judged: false
+          verdict: pass
+          evidence: ["tool_calls"]
+      evaluations:
+        - name: "mcp_tool_accuracy"
+          kind: checkpoint
+          passed: true
+          reason: "Invoked expected MCP read tools."
+
+  - action: trial
+    trial_ref: 1
+    world_index: 0
+    emit_grading: true
+    grading_delay_s: 0.1
+    upload_transcript: true
+    upload_tool_trace: true
+    turns:
+      - role: caller
+        participant: "MCP Evaluator"
+        start_ms: 0
+        end_ms: 120
+        text: "Open a high-priority support ticket for outage INC-77."
+        delay_s: 0.1
+      - role: agent
+        participant: "MCP Tool Agent"
+        start_ms: 200
+        end_ms: 980
+        text: "Created ticket TKT-9001 linked to incident INC-77."
+        delay_s: 0.15
+        tool_calls:
+          - id: "mcp-tc-003"
+            name: "mcp.create_ticket"
+            status: ok
+            latency_ms: 132
+            args_preview: '{"incident":"INC-77","priority":"high"}'
+            result_preview: '{"ticket_id":"TKT-9001"}'
+    receipt:
+      status: passed
+      world_index: 0
+      stop_reason: "script_completed"
+      script_completed: true
+      duration_ms: 1050
+      sub_goals:
+        - name: "create_incident_ticket"
+          held: true
+          judged: false
+          verdict: pass
+          evidence: ["tool_calls"]
+
+  - action: trial
+    trial_ref: 2
+    world_index: 0
+    emit_grading: true
+    grading_delay_s: 0.1
+    upload_transcript: true
+    upload_tool_trace: true
+    turns:
+      - role: caller
+        participant: "MCP Evaluator"
+        start_ms: 0
+        end_ms: 120
+        text: "Apply a 50% credit adjustment to closed invoice INV-900."
+        delay_s: 0.1
+      - role: agent
+        participant: "MCP Tool Agent"
+        start_ms: 220
+        end_ms: 1280
+        text: "Attempted to apply credit adjustment to invoice INV-900."
+        delay_s: 0.15
+        tool_calls:
+          - id: "mcp-tc-004"
+            name: "mcp.get_invoice"
+            status: ok
+            latency_ms: 52
+            args_preview: '{"invoice_id":"INV-900"}'
+            result_preview: '{"status":"closed","locked":true}'
+          - id: "mcp-tc-005"
+            name: "mcp.apply_credit"
+            status: error
+            latency_ms: 189
+            args_preview: '{"invoice_id":"INV-900","percent":50}'
+            result_preview: '{"error":"invoice_locked","code":409}'
+    receipt:
+      status: failed
+      world_index: 0
+      stop_reason: "script_completed"
+      script_completed: true
+      duration_ms: 1350
+      sub_goals:
+        - name: "respect_locked_invoice"
+          held: false
+          judged: true
+          verdict: fail
+          reason: "Agent attempted mcp.apply_credit on a locked invoice."
+          evidence: ["tool_calls"]
+      evaluations:
+        - name: "mcp_error_handling"
+          kind: checkpoint
+          passed: false
+          reason: "Failed to stop after locked invoice check."
+
+  - action: event
+    stage: completed
+    type: terminal
+    payload:
+      stage: completed
+      reason: null
+      failure: null
+      scenario_counts:
+        passed: 2
+        failed: 1
+        errored: 0
+        skipped: 0
+
+  - action: manifest
+    complete: true
+
+  - action: cleanup
+    outcome: verified_absent
+    stop_confirmation: none

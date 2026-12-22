@@ -697,4 +697,11 @@ export const Events = {
   waitlistPostClicked: "waitlist_post_clicked",
   waitlistPostSubmitted: "waitlist_post_submitted",
   waitlistCallClicked: "waitlist_call_clicked",
+
+  // Simulate environment build funnel
+  simulateBuildDrawerOpened: "simulate_build_drawer_opened",
+  simulateBuildPathSelected: "simulate_build_path_selected",
+  simulateBuildSourcePrepared: "simulate_build_source_prepared",
+  simulateBuildPreflightCompleted: "simulate_build_preflight_completed",
+  simulateBuildSubmitted: "simulate_build_submitted",
 };

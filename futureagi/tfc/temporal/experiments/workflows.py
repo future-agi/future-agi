@@ -218,6 +218,7 @@ ROW_PROCESSING_RETRY_POLICY = RetryPolicy(
     # are ValueError subclasses; the names match exactly.
     non_retryable_error_types=[
         "ValueError",
+        "JudgeTemplateRenderError",
         "ModelNotInCatalog",
         "MissingProviderKeyError",
     ],

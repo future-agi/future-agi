@@ -10,6 +10,9 @@ import os
 # Task Queues
 # =============================================================================
 
+# Default queue: polled by every generic worker, including the standalone embedded worker
+QUEUE_DEFAULT = "default"
+
 # Small queue: Lightweight, quick operations
 # - Dispatch signals, slot management
 # - Phone number acquire/release
@@ -210,3 +213,6 @@ STALE_PHONE_NUMBER_REAP_INTERVAL_SECONDS = 60
 
 # How often the phone dispatcher syncs available phone count from DB (in seconds).
 PHONE_NUMBER_SYNC_INTERVAL_SECONDS = 300  # 5 minutes
+
+# How long the deferred hosted harness cancel workflow retries cleanup.
+HOSTED_HARNESS_CLEANUP_RETRY_WINDOW_MINUTES = 30
