@@ -178956,11 +178956,6 @@
                 "recaptcha_response": {
                     "title": "Recaptcha response",
                     "type": "string"
-                },
-                "localhost_bypass": {
-                    "title": "Localhost bypass",
-                    "type": "boolean",
-                    "default": false
                 }
             }
         },
