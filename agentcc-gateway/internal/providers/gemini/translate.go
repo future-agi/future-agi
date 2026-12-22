@@ -735,21 +735,43 @@ func appendOrMergeContent(req *geminiRequest, content geminiContent, isToolResul
 
 // appendToolResult adds a tool result to the turn answering the model's calls.
 // Parallel results share that turn, and text already placed between a call and
-// its result (a mid-conversation system message) stays behind the result. With
-// no call to answer (a history cut off above it) the result keeps its place.
+// its result (a mid-conversation system message) stays behind the result. A
+// result that no call is waiting for keeps its place.
 func appendToolResult(req *geminiRequest, content geminiContent) {
 	i := len(req.Contents)
 	for i > 0 && req.Contents[i-1].Role == "user" && !hasFunctionResponse(req.Contents[i-1]) {
 		i--
 	}
 	switch {
-	case i > 0 && hasFunctionResponse(req.Contents[i-1]):
+	case i > 0 && hasFunctionResponse(req.Contents[i-1]) &&
+		(i == len(req.Contents) || awaitsResults(req.Contents[:i])):
 		req.Contents[i-1].Parts = append(req.Contents[i-1].Parts, content.Parts...)
 	case i > 0 && hasFunctionCall(req.Contents[i-1]):
 		req.Contents = slices.Insert(req.Contents, i, content)
 	default:
 		req.Contents = append(req.Contents, content)
 	}
+}
+
+// awaitsResults reports whether the result turn ending contents holds fewer
+// results than the model turn before it made calls.
+func awaitsResults(contents []geminiContent) bool {
+	n := len(contents)
+	if n < 2 {
+		return false
+	}
+	open := 0
+	for _, part := range contents[n-2].Parts {
+		if part.FunctionCall != nil {
+			open++
+		}
+	}
+	for _, part := range contents[n-1].Parts {
+		if part.FunctionResponse != nil {
+			open--
+		}
+	}
+	return open > 0
 }
 
 func hasFunctionCall(content geminiContent) bool {

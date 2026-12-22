@@ -1425,6 +1425,9 @@ func TestTranslateRequest_FunctionResponseTurnTakesNoText(t *testing.T) {
 		name     string
 		messages []models.Message
 		want     []string
+		// badHistory marks a history with a result that answers no call, where
+		// two user turns can follow each other in any order.
+		badHistory bool
 	}{
 		{
 			name:     "user message after a tool result",
@@ -1461,21 +1464,52 @@ func TestTranslateRequest_FunctionResponseTurnTakesNoText(t *testing.T) {
 			messages: []models.Message{ask, call("a"), result("a"), text("system", "reminder"), text("user", "next")},
 			want:     []string{"user: ask", "model: Looking it up. fc:a", "user: fr:a", "user: reminder next"},
 		},
+		{
+			name: "two rounds with system reminders inside them",
+			messages: []models.Message{
+				ask,
+				call("a"), text("system", "one"), result("a"),
+				call("b", "c"), result("b"), text("system", "two"), result("c"),
+				text("user", "next"),
+			},
+			want: []string{
+				"user: ask",
+				"model: Looking it up. fc:a", "user: fr:a", "user: one",
+				"model: Looking it up. fc:b fc:c", "user: fr:b fr:c", "user: two next",
+			},
+		},
 		// A history cut off above the assistant's call: there is no call to
 		// put the result after, so it keeps the caller's order.
 		{
-			name:     "tool result with only user text before it",
-			messages: []models.Message{ask, result("a")},
-			want:     []string{"user: ask", "user: fr:a"},
+			name:       "tool result with only user text before it",
+			messages:   []models.Message{ask, result("a")},
+			want:       []string{"user: ask", "user: fr:a"},
+			badHistory: true,
 		},
 		{
-			name:     "tool result after a reply that made no call",
-			messages: []models.Message{ask, text("assistant", "hi"), text("user", "more"), result("a")},
-			want:     []string{"user: ask", "model: hi", "user: more", "user: fr:a"},
+			name:       "tool result after a reply that made no call",
+			messages:   []models.Message{ask, text("assistant", "hi"), text("user", "more"), result("a")},
+			want:       []string{"user: ask", "model: hi", "user: more", "user: fr:a"},
+			badHistory: true,
+		},
+		{
+			name:       "extra result after the call was answered and the user spoke",
+			messages:   []models.Message{ask, call("a"), result("a"), text("user", "next"), result("b")},
+			want:       []string{"user: ask", "model: Looking it up. fc:a", "user: fr:a", "user: next", "user: fr:b"},
+			badHistory: true,
+		},
+		{
+			name:       "the same with an empty assistant reply in between",
+			messages:   []models.Message{ask, call("a"), result("a"), text("user", "next"), text("assistant", ""), result("b")},
+			want:       []string{"user: ask", "model: Looking it up. fc:a", "user: fr:a", "user: next", "user: fr:b"},
+			badHistory: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gr, _ := translateRequest(&models.ChatCompletionRequest{Messages: tc.messages})
+			if !tc.badHistory {
+				assertNoEmptyMarshalledParts(t, gr)
+			}
 
 			got := make([]string, 0, len(gr.Contents))
 			for _, turn := range gr.Contents {
@@ -1496,6 +1530,31 @@ func TestTranslateRequest_FunctionResponseTurnTakesNoText(t *testing.T) {
 				t.Errorf("turns =\n%q\nwant\n%q", got, tc.want)
 			}
 		})
+	}
+}
+
+// The call keeps its thought signature, and its result its name, when the text
+// after the result takes a turn of its own.
+func TestTranslateRequest_SignedCallBeforeSeparateText(t *testing.T) {
+	const signature = "c2lnbmF0dXJl"
+	id := packToolCallID("call_a", signature)
+
+	gr, _ := translateRequest(&models.ChatCompletionRequest{Messages: []models.Message{
+		{Role: "user", Content: mustJSON("ask")},
+		{Role: "assistant", ToolCalls: []models.ToolCall{{ID: id, Type: "function", Function: models.FunctionCall{Name: "lookup", Arguments: `{}`}}}},
+		{Role: "tool", ToolCallID: id, Content: mustJSON("ok")},
+		{Role: "user", Content: mustJSON("next")},
+	}})
+
+	assertNoEmptyMarshalledParts(t, gr)
+	if len(gr.Contents) != 4 {
+		t.Fatalf("contents length = %d, want 4", len(gr.Contents))
+	}
+	if got := gr.Contents[1].Parts[0].ThoughtSignature; got != signature {
+		t.Errorf("thoughtSignature = %q, want %q", got, signature)
+	}
+	if got := gr.Contents[2].Parts[0].FunctionResponse; got == nil || got.Name != "lookup" {
+		t.Errorf("contents[2].parts[0] = %+v, want the functionResponse for lookup", gr.Contents[2].Parts[0])
 	}
 }
 
