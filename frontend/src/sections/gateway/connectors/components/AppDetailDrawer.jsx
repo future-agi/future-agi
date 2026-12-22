@@ -14,6 +14,8 @@ import FormLabel from "@mui/material/FormLabel";
 import Radio from "@mui/material/Radio";
 import RadioGroup from "@mui/material/RadioGroup";
 import TextField from "@mui/material/TextField";
+import ToggleButton from "@mui/material/ToggleButton";
+import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
 import { alpha } from "@mui/material/styles";
 
@@ -454,7 +456,7 @@ function CopyConnectorLink({ appId, label, variant = "text" }) {
 CopyConnectorLink.propTypes = {
   appId: PropTypes.string.isRequired,
   label: PropTypes.string.isRequired,
-  variant: PropTypes.oneOf(["text", "contained"]),
+  variant: PropTypes.oneOf(["text", "outlined", "contained"]),
 };
 
 // A member's one callout on an app they cannot connect: the app's state
@@ -1829,6 +1831,7 @@ export default function AppDetailDrawer({
           key={app.id}
           appId={app.id}
           label="Copy link to this connector"
+          variant="outlined"
         />
       )}
       {app && invalid && <Alert severity="info">{NO_REMOVAL_STATUS}</Alert>}
@@ -2297,21 +2300,23 @@ export default function AppDetailDrawer({
               />
             )}
             {app.servers?.length > 1 && (
-              <Box
-                role="group"
+              // The theme's segmented control: the picked method is filled,
+              // the others are bordered, so none reads as plain text.
+              <ToggleButtonGroup
+                exclusive
+                size="small"
                 aria-label="Compare saved connection methods"
-                sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}
+                value={overviewServer?.server_id ?? null}
+                onChange={(_event, serverId) => {
+                  if (serverId !== null) setViewingServer({ appId, serverId });
+                }}
+                sx={{ flexWrap: "wrap", alignSelf: "flex-start" }}
               >
                 {app.servers.map((entry) => (
-                  <Button
+                  <ToggleButton
                     key={entry.server_id}
-                    size="small"
-                    aria-pressed={entry === overviewServer}
-                    variant={entry === overviewServer ? "outlined" : "text"}
+                    value={entry.server_id}
                     sx={touchTarget}
-                    onClick={() =>
-                      setViewingServer({ appId, serverId: entry.server_id })
-                    }
                   >
                     {savedMethodName(
                       entry,
@@ -2320,9 +2325,9 @@ export default function AppDetailDrawer({
                     {entry.credential_mode === "per_user"
                       ? " · Personal account"
                       : ""}
-                  </Button>
+                  </ToggleButton>
                 ))}
-              </Box>
+              </ToggleButtonGroup>
             )}
             {comparingSavedMethod && overviewReadiness?.detail && (
               <Typography typography="s2" color="text.secondary">

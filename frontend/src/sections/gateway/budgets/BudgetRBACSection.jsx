@@ -412,11 +412,12 @@ function RowActions({ data, context }) {
     return (
       <Cell>
         <Link
+          color="text.link"
           component={RouterLink}
           href={context.budgetEditorHref}
           typography="s2"
           underline="hover"
-          sx={{ whiteSpace: "normal", lineHeight: 1.3 }}
+          sx={{ whiteSpace: "nowrap" }}
         >
           {context.canEdit ? "Edit in Org config" : "View in Org config"}
         </Link>
@@ -574,8 +575,9 @@ const COLUMNS = [
     headerName: "",
     // A fixed width: a pinned column with flex takes a share of the whole
     // grid, which pushed the other columns into a sideways scroll at 1280.
-    width: 56,
-    minWidth: 56,
+    // Wide enough for "Edit in Org config" on one line.
+    width: 136,
+    minWidth: 136,
     // The ⋯ menu stays in view when the columns scroll sideways.
     pinned: "right",
     sortable: false,
@@ -954,6 +956,7 @@ export default function BudgetRBACSection() {
             Every request in your organization, from the request logs.
             Per-request costs are in{" "}
             <Link
+              color="text.link"
               component={RouterLink}
               href={paths.dashboard.gateway.logs}
               underline="hover"

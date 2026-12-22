@@ -258,7 +258,12 @@ function IdentityLinks({ href, linkLabel, value, noun }) {
     >
       {/* Never broken mid-phrase. */}
       <Box component="span" sx={{ whiteSpace: "nowrap" }}>
-        <Link component={RouterLink} href={href} typography="s2">
+        <Link
+          color="text.link"
+          component={RouterLink}
+          href={href}
+          typography="s2"
+        >
           {linkLabel}
         </Link>
       </Box>
@@ -356,6 +361,7 @@ function RefusalSettingsLink({ link }) {
   return (
     <Box>
       <Link
+        color="text.link"
         component={RouterLink}
         href={link.href}
         typography="s2"
@@ -523,6 +529,7 @@ function OverviewTab({ log }) {
                 {/* On its own line, never broken mid-phrase. */}
                 <Box component="span" sx={{ display: "block" }}>
                   <Link
+                    color="text.link"
                     component={RouterLink}
                     href={logsLink({ api_key_id: log.api_key_id })}
                     typography="s2"

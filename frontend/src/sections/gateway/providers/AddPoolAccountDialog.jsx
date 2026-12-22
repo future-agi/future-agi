@@ -9,7 +9,6 @@ import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Link from "@mui/material/Link";
 import Chip from "@mui/material/Chip";
 import Collapse from "@mui/material/Collapse";
 import DialogActions from "@mui/material/DialogActions";
@@ -42,7 +41,7 @@ import {
   useStartPoolOAuth,
 } from "./hooks/useAccountPools";
 import { GATEWAY_MONO } from "../utils/fonts";
-import { LogoMark } from "../components/frame";
+import { LogoMark, PageLink } from "../components/frame";
 
 const BUILTIN_DEVICE_FLOW_PROVIDER_IDS = new Set([
   "github",
@@ -964,21 +963,12 @@ export default function AddPoolAccountDialog({
                   useFlexGap
                 >
                   <Stack direction="row" alignItems="center" spacing={1}>
-                    <Link
+                    <PageLink
                       href={oauthSession.authorization_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      underline="always"
                       typography="s2"
-                      sx={{
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: 0.5,
-                      }}
                     >
                       Open login again
-                      <Iconify icon="solar:arrow-right-up-linear" width={13} />
-                    </Link>
+                    </PageLink>
                     <Button
                       size="small"
                       variant="outlined"

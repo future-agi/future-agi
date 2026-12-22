@@ -26,7 +26,7 @@ const number = { ...FACT_NUMBER, flex: 0.7, minWidth: 80 };
 
 function LogsCell({ value }) {
   return (
-    <Link component={RouterLink} href={value} typography="s2">
+    <Link color="text.link" component={RouterLink} href={value} typography="s2">
       Open logs
     </Link>
   );
@@ -178,6 +178,7 @@ export default function ModelHealth({ routes, modelId }) {
           )}
           <FactText sx={{ flexShrink: 0 }}>
             <Link
+              color="text.link"
               component={RouterLink}
               href={logsLink(modelLogFilter(routes, modelId))}
             >

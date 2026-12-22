@@ -14,6 +14,7 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import IconButton from "@mui/material/IconButton";
 import ListItemIcon from "@mui/material/ListItemIcon";
+import { Icon } from "@iconify/react";
 import ListItemText from "@mui/material/ListItemText";
 import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
@@ -312,6 +313,7 @@ function ConnectorsUnavailableState({
       variant="contained"
       color="primary"
       size="small"
+      endIcon={<Icon icon="solar:arrow-right-up-linear" width={14} />}
     >
       Open setup guide
     </Button>

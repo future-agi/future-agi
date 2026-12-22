@@ -13,7 +13,6 @@ import {
   Chip,
   IconButton,
   Button,
-  Link,
 } from "@mui/material";
 import { Icon } from "@iconify/react";
 import { enqueueSnackbar } from "notistack";
@@ -25,6 +24,7 @@ import {
 } from "src/sections/settings/BillingV2/retentionConstants";
 import { GATEWAY_MONO } from "../utils/fonts";
 import { fieldRowSx } from "../components/frame/fieldRow";
+import { PageLink } from "../components/frame";
 import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { EnterpriseMark } from "src/components/capability-gate";
@@ -442,18 +442,9 @@ const SecurityConfigTab = ({
             severity="info"
             sx={{ mb: 2 }}
             action={
-              <Link
-                color="inherit"
-                href={CONTACT_URL}
-                target="_blank"
-                rel="noopener"
-                underline="always"
-                typography="s2"
-                sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
-              >
+              <PageLink href={CONTACT_URL} typography="s2">
                 {UPGRADE_CTA}
-                <Icon icon="solar:arrow-right-up-linear" width={14} />
-              </Link>
+              </PageLink>
             }
           >
             Privacy &amp; PII redaction requires an Enterprise license. Upgrade

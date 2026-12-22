@@ -220,8 +220,12 @@ describe("Budgets page layout", () => {
     const section = levels();
     const grid = within(section).getByTestId("ag-grid");
     const orgNote = within(section).getByText(
-      /checks each limit against its own count of this spend/i,
+      /organization spend for each budget's period, from the request logs/i,
     );
+    // The detail on the gateway's own count sits behind the note's info hint.
+    expect(
+      within(orgNote).getByRole("button", { name: "About budget spend" }),
+    ).toBeInTheDocument();
     const otherNote = within(section).getByText(
       /this page shows organization spend only/i,
     );

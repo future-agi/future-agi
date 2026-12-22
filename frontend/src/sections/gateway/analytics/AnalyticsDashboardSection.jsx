@@ -188,6 +188,7 @@ export default function AnalyticsDashboardSection({
               {" "}
               Every tool call is in{" "}
               <Link
+                color="text.link"
                 component={RouterLink}
                 href={MCP_TOOL_CALLS_HREF}
                 underline="hover"

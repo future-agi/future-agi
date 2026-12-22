@@ -37,6 +37,7 @@ const GatewayCacheSetupNotice = ({ gatewayCacheEnabled, sx }) => {
         </Box>{" "}
         points to, then restart the gateway.{" "}
         <Link
+          color="text.link"
           href={CACHE_SETUP_DOCS_URL}
           target="_blank"
           rel="noopener noreferrer"

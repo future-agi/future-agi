@@ -226,6 +226,7 @@ export default function ModelComparison({
       const label = link.scoped ? "View requests" : "View range";
       return (
         <Link
+          color="text.link"
           href={link.href}
           aria-label={`${label} for ${row?.model || "Unknown"}`}
           title={

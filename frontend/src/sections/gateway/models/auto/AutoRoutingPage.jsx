@@ -164,7 +164,12 @@ ChosenMostOften.propTypes = { decisions: PropTypes.array.isRequired };
 function CandidateModel({ model, href }) {
   if (!href) return <Mono>{model}</Mono>;
   return (
-    <Link component={RouterLink} href={href} underline="hover">
+    <Link
+      color="text.link"
+      component={RouterLink}
+      href={href}
+      underline="hover"
+    >
       <Mono>{model}</Mono>
     </Link>
   );

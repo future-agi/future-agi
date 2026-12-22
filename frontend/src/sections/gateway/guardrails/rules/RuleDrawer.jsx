@@ -245,6 +245,7 @@ export default function RuleDrawer({
               }}
             >
               <Link
+                color="text.link"
                 component={RouterLink}
                 href={`${paths.dashboard.gateway.guardrails.logs}?rule=${encodeURIComponent(row.id)}`}
                 typography="s2"
@@ -252,6 +253,7 @@ export default function RuleDrawer({
                 Requests it matched
               </Link>
               <Link
+                color="text.link"
                 component={RouterLink}
                 href={paths.dashboard.gateway.guardrails.playground}
                 typography="s2"

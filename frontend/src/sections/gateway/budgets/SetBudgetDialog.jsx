@@ -322,6 +322,7 @@ const SetBudgetDialog = ({
                     <>
                       {" "}
                       <Link
+                        color="text.link"
                         component={RouterLink}
                         href={budgetEditorHref}
                         target="_blank"

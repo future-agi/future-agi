@@ -504,6 +504,7 @@ export default function CustomPropertySection() {
             <Typography typography="s2" color="text.secondary">
               Show a property as a column in{" "}
               <Link
+                color="text.link"
                 component={RouterLink}
                 href={paths.dashboard.gateway.logs}
                 underline="hover"

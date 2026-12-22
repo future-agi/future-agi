@@ -179,6 +179,7 @@ export default function ModelCompareDrawer({ data }) {
                       <Stack spacing={0.75}>
                         {row && modelPath(id) ? (
                           <Link
+                            color="text.link"
                             component={RouterLink}
                             href={modelPath(id)}
                             state={browseState}

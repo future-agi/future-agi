@@ -306,6 +306,7 @@ const PresetNote = ({ preset }) => {
         <>
           {" "}
           <Link
+            color="text.link"
             href={preset.docsUrl}
             target="_blank"
             rel="noopener noreferrer"
@@ -2214,6 +2215,7 @@ const AddProviderDialog = ({
                   {" Paste multiple IDs separated by commas or new lines. "}
                   {preset.docsUrl && (
                     <Link
+                      color="text.link"
                       href={preset.docsUrl}
                       target="_blank"
                       rel="noopener noreferrer"

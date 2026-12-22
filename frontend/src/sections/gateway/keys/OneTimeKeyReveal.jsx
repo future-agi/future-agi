@@ -322,6 +322,7 @@ function FirstRequest({ reveal, gatewayId, baseUrl, onNavigate, keyVisible }) {
               : "Your organization has no own-provider models ready yet. Add and apply a provider, or discover models before sending a request."}
         </Typography>
         <Link
+          color="text.link"
           component={RouterLink}
           href={paths.dashboard.gateway.models}
           onClick={onNavigate}
@@ -586,6 +587,7 @@ export default function OneTimeKeyReveal({
             </Typography>
             <Stack direction="row" spacing={2} useFlexGap flexWrap="wrap">
               <Link
+                color="text.link"
                 component={RouterLink}
                 href={paths.dashboard.gateway.overview}
                 onClick={onNavigate}
@@ -595,6 +597,7 @@ export default function OneTimeKeyReveal({
                 Open request setup
               </Link>
               <Link
+                color="text.link"
                 component={RouterLink}
                 href={logsHref}
                 onClick={onNavigate}

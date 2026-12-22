@@ -274,6 +274,7 @@ export default function ProviderManagementSection() {
         <>
           Manage provider API keys for AI Gateway routing, or use OAuth in{" "}
           <Link
+            color="text.link"
             component={RouterLink}
             href={paths.dashboard.gateway.accounts}
             underline="hover"

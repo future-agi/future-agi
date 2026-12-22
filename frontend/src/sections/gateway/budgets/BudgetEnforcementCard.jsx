@@ -145,6 +145,7 @@ const BudgetEnforcementCard = ({ gatewayId, budgets, sectionsEnforced }) => {
       <>
         Deactivate daily admission caps before turning budget enforcement off.{" "}
         <Link
+          color="text.link"
           component={RouterLink}
           href={`${paths.dashboard.gateway.settings}?tab=org-config&section=budgets&focus=admission`}
         >

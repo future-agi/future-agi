@@ -125,10 +125,12 @@ function ProviderCell({ data }) {
             typography="s3"
             color="text.secondary"
             sx={{
-              fontFamily: GATEWAY_MONO,
-              px: 0.5,
+              px: 0.75,
               borderRadius: 0.5,
-              bgcolor: "action.hover",
+              bgcolor: "background.muted",
+              border: "1px solid",
+              borderColor: "divider",
+              lineHeight: "16px",
               flexShrink: 0,
             }}
           >
@@ -307,6 +309,21 @@ export default function ProviderList({
   const removeProvider = useRemoveProvider();
   const { mutateAsync: testCredential } = useTestProviderCredential();
   const isPhone = useResponsive("down", "sm");
+  // The actions sit at the end of each row, flush with its last column. Only
+  // when the columns are wider than the table (they scroll sideways) are the
+  // actions pinned right, so they stay in view.
+  const [overflowing, setOverflowing] = useState(false);
+  const measureOverflow = useCallback((event) => {
+    const columns = event.api?.getColumns?.() || [];
+    const needed = columns.reduce(
+      (sum, column) => sum + (column.getColDef().minWidth || 0),
+      0,
+    );
+    const available =
+      event.clientWidth ?? event.api?.getHorizontalPixelRange?.()?.right;
+    if (typeof available === "number" && available > 0)
+      setOverflowing(needed > available);
+  }, []);
   const stacked = useCardLayout();
 
   const shown = useMemo(
@@ -459,10 +476,10 @@ export default function ProviderList({
         maxWidth: 152,
         flex: 0,
         cellStyle: { paddingLeft: "12px" },
-        pinned: isPhone ? undefined : "right",
+        pinned: !isPhone && overflowing ? "right" : undefined,
       },
     ],
-    [isPhone],
+    [isPhone, overflowing],
   );
 
   const gridContext = useMemo(
@@ -559,6 +576,10 @@ export default function ProviderList({
                 setOpenId(event.data.id);
               }}
               rowHeight={ROW_HEIGHT.twoLine}
+              onGridSizeChanged={measureOverflow}
+              onFirstDataRendered={measureOverflow}
+              scrollCue
+              scrollCueAtPinned
               rowStyle={{ cursor: "pointer" }}
               emptyState={{
                 variant: "no-results",

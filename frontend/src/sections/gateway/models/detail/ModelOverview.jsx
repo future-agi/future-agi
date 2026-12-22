@@ -396,7 +396,11 @@ function Routes({ row, routes }) {
         <Typography typography="s2" color="text.secondary">
           {row.accessReason} To call it, add a provider that serves it with your
           own key under{" "}
-          <Link component={RouterLink} href={paths.dashboard.gateway.providers}>
+          <Link
+            color="text.link"
+            component={RouterLink}
+            href={paths.dashboard.gateway.providers}
+          >
             Providers
           </Link>
           .

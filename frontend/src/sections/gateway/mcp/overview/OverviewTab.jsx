@@ -394,6 +394,7 @@ export default function OverviewTab({ gatewayId }) {
                     </Box>
                     {". "}
                     <Link
+                      color="text.link"
                       component={RouterLink}
                       underline="hover"
                       href={`${paths.dashboard.gateway.keys}${canEdit ? "?create=1" : ""}`}

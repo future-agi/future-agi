@@ -60,7 +60,7 @@ describe("Budgets tab duplicate scope names", () => {
 
     const body = await openSection(user, "Team budgets");
     const limitInputsBefore = within(body).getAllByRole("spinbutton", {
-      name: "Limit (USD)",
+      name: /^Limit( for .+)? \(USD\)$/,
     });
     expect(limitInputsBefore[0]).toHaveValue(250);
     expect(limitInputsBefore[1]).toHaveValue(50);
@@ -71,7 +71,7 @@ describe("Budgets tab duplicate scope names", () => {
 
     expect(onBudgetsChange).not.toHaveBeenCalled();
     const limitInputsAfter = within(body).getAllByRole("spinbutton", {
-      name: "Limit (USD)",
+      name: /^Limit( for .+)? \(USD\)$/,
     });
     expect(limitInputsAfter[0]).toHaveValue(250);
     expect(limitInputsAfter[1]).toHaveValue(50);

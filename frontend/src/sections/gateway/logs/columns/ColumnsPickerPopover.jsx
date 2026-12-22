@@ -432,6 +432,7 @@ const ColumnsPickerPopover = ({
                   ? "No other custom properties declared (Application and Service are already built-in columns)."
                   : "No custom properties declared."}{" "}
                 <Link
+                  color="text.link"
                   component={RouterLink}
                   to={paths.dashboard.gateway.customProperties}
                 >

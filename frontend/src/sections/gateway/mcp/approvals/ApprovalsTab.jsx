@@ -343,7 +343,7 @@ function UsedCall({ used, toolCalls = false }) {
         : "the tool answered with an error"}
       ). {detail && `${detail} `}
       {toolCalls && used.call_id != null && (
-        <Link component={RouterLink} to={href}>
+        <Link color="text.link" component={RouterLink} to={href}>
           Open in Tool calls
         </Link>
       )}

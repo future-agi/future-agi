@@ -85,6 +85,7 @@ function ActionsCell({ data, context }) {
     // whose account.
     return (
       <Link
+        color="text.link"
         underline="always"
         typography="s1"
         aria-label={personal ? "Manage your account" : "Manage shared account"}

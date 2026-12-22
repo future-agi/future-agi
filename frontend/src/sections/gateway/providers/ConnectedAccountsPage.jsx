@@ -91,6 +91,7 @@ export default function ConnectedAccountsPage() {
           Connect your team&apos;s AI subscriptions via OAuth. Looking to add
           API keys? Go to{" "}
           <Link
+            color="text.link"
             component={RouterLink}
             href={paths.dashboard.gateway.providers}
             underline="hover"

@@ -2,6 +2,7 @@ import React, { useId, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
+  Button,
   ButtonBase,
   Chip,
   Collapse,
@@ -36,11 +37,16 @@ const PerModelLimits = ({ perModel, onUpdate }) => {
   const availableModels = useAvailableModels();
   const entries = perModel || {};
   const [newModelName, setNewModelName] = useState("");
+  // The model field stays hidden behind "Add model limit" until it is needed,
+  // so a long list of entries reads as names and limits, not as empty fields.
+  const [adding, setAdding] = useState(false);
+  const hasEntries = Object.keys(entries).length > 0;
 
   const handleAdd = () => {
     if (!newModelName.trim()) return;
     onUpdate({ ...entries, [newModelName.trim()]: 0 });
     setNewModelName("");
+    setAdding(false);
   };
 
   const handleChange = (model, value) => {
@@ -56,22 +62,26 @@ const PerModelLimits = ({ perModel, onUpdate }) => {
   };
 
   return (
-    <Box sx={{ mt: 1 }}>
+    <Box sx={{ mt: 0.5 }}>
       {confirmation}
-      <Typography
-        component="p"
-        typography="s1"
-        fontWeight={500}
-        color="text.secondary"
-        sx={{ pl: 2, mb: 0.5 }}
-      >
-        Per-model limits
-      </Typography>
+      {hasEntries && (
+        <Typography
+          component="p"
+          typography="s1"
+          fontWeight={500}
+          color="text.secondary"
+          sx={{ pl: 2, mb: 0.5 }}
+        >
+          Per-model limits
+        </Typography>
+      )}
       {Object.entries(entries).map(([model, limit]) => (
         <Box key={model} sx={{ ...gridSx(BUDGET_COLUMNS), py: 0.5 }}>
           <NameCell name={model} indent mono />
           <LimitField
             value={limit || ""}
+            placeholder="USD"
+            label={`Limit for ${model} (USD)`}
             onChange={(e) => handleChange(model, e.target.value)}
           />
           <Box />
@@ -82,13 +92,24 @@ const PerModelLimits = ({ perModel, onUpdate }) => {
           />
         </Box>
       ))}
-      <ModelAddRow
-        options={availableModels}
-        value={newModelName}
-        onChange={setNewModelName}
-        onAdd={handleAdd}
-        sx={{ pl: 2, mt: 0.5 }}
-      />
+      {adding ? (
+        <ModelAddRow
+          options={availableModels}
+          value={newModelName}
+          onChange={setNewModelName}
+          onAdd={handleAdd}
+          sx={{ pl: 2, mt: 0.5 }}
+        />
+      ) : (
+        <Button
+          size="small"
+          startIcon={<Icon icon="solar:add-linear" width={16} />}
+          onClick={() => setAdding(true)}
+          sx={{ ml: 1, color: "text.link" }}
+        >
+          Add model limit
+        </Button>
+      )}
     </Box>
   );
 };

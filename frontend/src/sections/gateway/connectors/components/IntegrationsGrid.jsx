@@ -997,7 +997,7 @@ function desktopColumns(actions, onOpen) {
       >
         <Button
           size="small"
-          variant={action.text === "Connect" ? "outlined" : "text"}
+          variant="outlined"
           color="primary"
           aria-label={action.label}
           data-app-action

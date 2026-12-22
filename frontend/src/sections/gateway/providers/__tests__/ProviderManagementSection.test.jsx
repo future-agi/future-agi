@@ -675,11 +675,13 @@ describe("Providers page", () => {
     );
   });
 
-  it("pins the row actions on a desktop and stacks cards at phone width", () => {
+  it("keeps the row actions in the row while the columns fit and stacks cards at phone width", () => {
     const { unmount } = renderPage();
+    // Pinned right only when the columns overflow the table; here they fit,
+    // so the actions sit at the end of the row with no frozen block.
     expect(
       document.querySelector('th[data-col="actions"]').dataset.pinned,
-    ).toBe("right");
+    ).not.toBe("right");
     unmount();
     const matchMedia = window.matchMedia;
     window.matchMedia = (query) => ({

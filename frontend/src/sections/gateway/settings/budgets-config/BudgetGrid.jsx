@@ -77,11 +77,17 @@ NameCell.propTypes = {
   children: PropTypes.node,
 };
 
-export const LimitField = ({ value, onChange, label = "Limit (USD)" }) => (
+export const LimitField = ({
+  value,
+  onChange,
+  label = "Limit (USD)",
+  placeholder,
+}) => (
   <TextField
     size="small"
     type="number"
     value={value}
+    placeholder={placeholder}
     onChange={onChange}
     fullWidth
     inputProps={{ step: 0.01, min: 0, "aria-label": label }}
@@ -91,6 +97,7 @@ LimitField.propTypes = {
   value: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
   onChange: PropTypes.func.isRequired,
   label: PropTypes.string,
+  placeholder: PropTypes.string,
 };
 
 export const RemoveButton = ({ label, onClick }) => (

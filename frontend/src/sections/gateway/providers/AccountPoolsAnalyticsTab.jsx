@@ -281,6 +281,7 @@ function AttributionTable({ rows, kind, selectedAccountId, allAccountIdsCsv }) {
                   <TableCell align="right">
                     {!unattributed && (
                       <Link
+                        color="text.link"
                         component={RouterLink}
                         href={logsHref}
                         data-testid={`account-analytics-view-logs-${kind}-${rowId}`}
@@ -419,6 +420,7 @@ function RecentLogsTable({ logs, selectedAccountId }) {
                   </TableCell>
                   <TableCell align="right">
                     <Link
+                      color="text.link"
                       component={RouterLink}
                       href={logsHref}
                       data-testid={`account-analytics-recent-view-${id}`}

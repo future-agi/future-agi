@@ -102,6 +102,7 @@ export default function GatewayPageFrame({
     >
       {skipLink && (
         <Link
+          color="text.link"
           href="#"
           underline="none"
           onClick={(event) => {
