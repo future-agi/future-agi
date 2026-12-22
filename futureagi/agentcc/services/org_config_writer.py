@@ -314,7 +314,9 @@ def write_config_version_with(
         config.mcp = _enforced_mcp(active, config)
         _revoke_server_clients_left_behind(org, config.mcp, active)
         _enforce_tools(active, config)
-        _refuse_routing_secrets(active, config)
+        config_push.refuse_new_routing_secrets(
+            config.routing, _stored_section(active, "routing")
+        )
         _encrypt_secrets(active, config)
 
         routing_warnings = check_routing_keys(active, config)
@@ -737,18 +739,6 @@ def _enforce_tools(active: AgentccOrgConfig | None, config: AgentccOrgConfig) ->
     except serializers.ValidationError as exc:
         details = exc.detail if isinstance(exc.detail, list) else [exc.detail]
         raise ToolsConfigRejected("; ".join(str(d) for d in details)) from exc
-
-
-def _refuse_routing_secrets(
-    active: AgentccOrgConfig | None, config: AgentccOrgConfig
-) -> None:
-    """Refuse a changed ``config.routing`` that holds an upstream key in its
-    rollout candidate, as validate_routing does for POST org-configs/. A
-    stored one does not block a save of another section: no push sends it."""
-    if config.routing == _stored_section(active, "routing"):
-        return
-    if paths := config_push.push_only_secret_paths(routing=config.routing):
-        raise config_push.SecretInConfig(paths)
 
 
 def _managed_models_enabled(config: AgentccOrgConfig | None) -> bool:

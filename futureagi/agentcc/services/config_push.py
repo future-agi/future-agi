@@ -3168,6 +3168,16 @@ class SecretInConfig(OrgConfigRejected):
         )
 
 
+def refuse_new_routing_secrets(routing, stored_routing):
+    """Refuse a save that changes routing to one holding an upstream key in
+    its rollout candidate. One already stored does not block a save that
+    leaves routing alone: no push sends it."""
+    if routing == stored_routing:
+        return
+    if paths := push_only_secret_paths(routing=routing):
+        raise SecretInConfig(paths)
+
+
 class MCPCredentialPlacementRefused(OrgConfigRejected):
     """A push would carry an MCP credential secret the gateway cannot place as
     it states (see mcp_credential_placement), so the write that

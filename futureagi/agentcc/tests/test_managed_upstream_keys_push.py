@@ -24,21 +24,31 @@ from rest_framework import status
 from rest_framework.test import APIClient
 from structlog.testing import capture_logs
 
+from accounts.models.workspace import Workspace
 from agentcc.models.managed_upstream_key import AgentccManagedUpstreamKey
 from agentcc.models.org_config import AgentccOrgConfig
+from agentcc.models.routing_policy import AgentccRoutingPolicy
 from agentcc.serializers.org_config import AgentccOrgConfigWriteSerializer
-from agentcc.services import config_push
+from agentcc.services import (
+    config_push,
+    connector_virtual_bundles,
+    managed_tool_usage,
+    mcp_revisions,
+)
 from agentcc.services import managed_upstream_keys as keys
 from agentcc.services import openrouter_provisioning as provisioning
 from agentcc.services.config_push import clear_last_bulk_sync
 from agentcc.services.credential_manager import decrypt_token
 from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.org_config_writer import write_config_version
+from agentcc.views import connector_catalog
+from agentcc.views.gateway import AgentccGatewayViewSet
 
 ASSEMBLE = "agentcc.services.managed_upstream_keys.assemble_for_push"
 # A random token: the admin-token check refuses a short or placeholder one.
 ADMIN_TOKEN = secrets.token_hex(32)
 BULK_URL = "/agentcc/org-configs/bulk/"
+UPDATE_CONFIG_URL = "/agentcc/gateways/default/update-config/"
 COMMAND = "agentcc_managed_upstream_keys"
 Status = AgentccManagedUpstreamKey.Status
 PROVISIONING_ENV = (
@@ -146,6 +156,12 @@ def _pushed_payloads(gateway):
 
 def _logged(logs):
     return [(log["event"], log.get("provider_id"), log.get("reason")) for log in logs]
+
+
+def _active_config(org):
+    return AgentccOrgConfig.no_workspace_objects.get(
+        organization=org, is_active=True, deleted=False
+    )
 
 
 def _active(org):
@@ -449,6 +465,106 @@ class TestManagedModelsSection:
         assert config.version == 2
         assert "stored-key-test-value" not in repr(_pushed_payloads(gateway))
 
+    @pytest.mark.parametrize("field", ["upstream_keys", "upstreamKeys"])
+    def test_update_config_refuses_a_new_rollout_key(
+        self, auth_client, organization, managed_config, gateway, caplog, field
+    ):
+        key = {"openrouter": {"api_key": "stored-key-test-value", "key_hash": "s"}}
+
+        with capture_logs() as logs:
+            response = auth_client.post(
+                UPDATE_CONFIG_URL,
+                {"routing": _rollout_routing({"enabled": True, field: key})},
+                format="json",
+            )
+
+        assert response.status_code == 400, response.content
+        text = response.content.decode()
+        assert f"routing.rollout.managed_models.{field}" in text
+        for shown in (text, repr(logs), caplog.text):
+            assert "stored-key-test-value" not in shown
+        active = _active_config(organization)
+        assert (active.pk, active.version) == (managed_config.pk, 1)
+        assert active.routing == {"strategy": "round_robin"}
+        gateway.set_org_config.assert_not_called()
+        # The same rollout without a key still saves.
+        response = auth_client.post(
+            UPDATE_CONFIG_URL,
+            {"routing": _rollout_routing({"enabled": True})},
+            format="json",
+        )
+        assert response.status_code == 200, response.content
+
+    def test_update_config_with_a_stored_rollout_key_saves_other_sections_only(
+        self, auth_client, organization, gateway
+    ):
+        key = {"openrouter": {"api_key": "stored-key-test-value", "key_hash": "s"}}
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            version=1,
+            is_active=True,
+            routing=_rollout_routing({"enabled": True, "upstream_keys": key}),
+        )
+
+        response = auth_client.post(
+            UPDATE_CONFIG_URL, {"cache": {"default_ttl": 60}}, format="json"
+        )
+        assert response.status_code == 200, response.content
+        assert "stored-key-test-value" not in repr(_pushed_payloads(gateway))
+
+        # A routing change has to take the stored key out (null deletes it).
+        response = auth_client.post(
+            UPDATE_CONFIG_URL, {"routing": {"strategy": "weighted"}}, format="json"
+        )
+        assert response.status_code == 400, response.content
+        response = auth_client.post(
+            UPDATE_CONFIG_URL,
+            {"routing": {"rollout": {"managed_models": {"upstream_keys": None}}}},
+            format="json",
+        )
+        assert response.status_code == 200, response.content
+        assert "stored-key-test-value" not in json.dumps(
+            _active_config(organization).routing
+        )
+
+    def test_an_update_that_edits_routing_in_place_is_refused_too(
+        self, organization, managed_config, gateway
+    ):
+        def updater(config):
+            config.routing.update(
+                _rollout_routing({"enabled": True, "upstream_keys": VALID})
+            )
+
+        with pytest.raises(config_push.SecretInConfig):
+            AgentccGatewayViewSet()._update_org_config(organization, updater)
+
+        assert _active_config(organization).version == 1
+        gateway.set_org_config.assert_not_called()
+
+    @pytest.mark.parametrize("field", ["upstream_keys", "upstreamKeys"])
+    def test_a_routing_policy_refuses_a_rollout_key(
+        self, auth_client, organization, managed_config, gateway, field
+    ):
+        key = {"openrouter": {"api_key": "stored-key-test-value", "key_hash": "s"}}
+
+        response = auth_client.post(
+            "/agentcc/routing-policies/",
+            {
+                "name": "canary",
+                "config": _rollout_routing({"enabled": True, field: key}),
+            },
+            format="json",
+        )
+
+        assert response.status_code == 400, response.content
+        text = response.content.decode()
+        assert f"routing.rollout.managed_models.{field}" in text
+        assert "stored-key-test-value" not in text
+        assert not AgentccRoutingPolicy.no_workspace_objects.filter(
+            organization=organization
+        ).exists()
+        gateway.set_org_config.assert_not_called()
+
     def test_estimate_below_the_floor_is_pushed_at_the_floor(self, organization):
         config = AgentccOrgConfig.no_workspace_objects.create(
             organization=organization,
@@ -502,6 +618,104 @@ class TestManagedModelsSection:
 
         assert "managed_models" not in payload
         assemble.assert_not_called()
+
+
+def _save_settings(org, user, client):
+    response = client.post(
+        UPDATE_CONFIG_URL, {"cache": {"default_ttl": 120}}, format="json"
+    )
+    assert response.status_code == 200, response.content
+
+
+def _sync_routing_policies(org, user, client):
+    response = client.post("/agentcc/routing-policies/sync/", {}, format="json")
+    assert response.status_code == 200, response.content
+
+
+def _connect_server(org, user, client):
+    connector_catalog._persist_org_mcp_server(
+        org,
+        server_id="linear",
+        server_entry={"url": "https://mcp.linear.app/mcp"},
+        actor=user,
+        change_description="Add connector linear",
+    )
+
+
+def _remove_server(org, user, client):
+    connector_catalog._remove_org_mcp_servers(
+        org, canonical_app_id="github", raw_app_id="github", actor=user
+    )
+
+
+def _save_bundle(org, user, client):
+    connector_virtual_bundles.save_virtual_bundle(
+        org, slug="ops-bundle", connectors=["github"], actor=user
+    )
+
+
+def _edit_mcp(org, user, client):
+    def updater(config):
+        config.mcp = {**config.mcp, "pinning": {"mode": "quarantine"}}
+
+    mcp_revisions.write_config_version_with(
+        org, updater, description="Pin tools", user=user
+    )
+
+
+def _switch_managed_tools(org, user, client):
+    workspace = Workspace.objects.get(organization=org, is_default=True)
+    config = managed_tool_usage.apply_settings_change(
+        org, workspace, {"enabled": True}, user
+    )
+    # This one leaves the push to the bulk sync.
+    assert config_push.push_org_config(str(org.id), config)
+
+
+@pytest.mark.integration
+class TestUnrelatedSavesKeepTheOptIn:
+    @pytest.mark.parametrize(
+        "save",
+        [
+            _save_settings,
+            _sync_routing_policies,
+            _connect_server,
+            _remove_server,
+            _save_bundle,
+            _edit_mcp,
+            _switch_managed_tools,
+        ],
+    )
+    def test_the_new_version_and_its_push_keep_the_opt_in_and_keys(
+        self, save, organization, user, workspace, auth_client, gateway
+    ):
+        kept = {
+            "managed_models": {"enabled": True, "deny_models": ["example-model"]},
+            "tools": {"policy": {"default": "allow"}},
+            "identity": {"require_human_sponsor": True},
+        }
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            version=1,
+            is_active=True,
+            mcp={
+                "enabled": True,
+                "servers": {"github": {"url": "https://api.github.com/mcp"}},
+            },
+            **copy.deepcopy(kept),
+        )
+        keys.set_key(organization, "openrouter", KEY, key_hash="kh_1")
+        gateway.reset_mock()
+
+        save(organization, user, auth_client)
+
+        active = _active_config(organization)
+        assert active.version == 2
+        assert {section: getattr(active, section) for section in kept} == kept
+        sent = _pushed_payloads(gateway)[-1]["managed_models"]
+        assert sent["enabled"] is True
+        assert sent["deny_models"] == ["example-model"]
+        assert sent["upstream_keys"]["openrouter"]["api_key"] == KEY
 
 
 def _call(*args):
