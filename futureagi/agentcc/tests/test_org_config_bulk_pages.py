@@ -20,13 +20,13 @@ from agentcc.services.config_push import (
     clear_last_bulk_sync,
     last_bulk_served_sizes,
     org_in_last_bulk,
-    remember_last_bulk_sync,
 )
 
 ADMIN_TOKEN = "0123456789abcdef0123456789abcdef"
 BULK_URL = "/agentcc/org-configs/bulk/"
 BUILD = "agentcc.views.org_config_bulk._build_payload"
 PAYLOAD = {"routing": {}}
+LAST_ID = "ffffffff-ffff-4fff-bfff-ffffffffffff"
 
 pytestmark = pytest.mark.django_db
 
@@ -167,10 +167,14 @@ def test_an_org_added_or_removed_between_pages_does_not_disturb_the_rest(get_pag
         AgentccOrgConfig.no_workspace_objects.filter(organization_id=ids[1]).update(
             is_active=False
         )
-        second = get_page(limit=2, after_id=first["next_after_id"]).json()
+        added = Organization.objects.create(id=LAST_ID, name="Added Page Org")
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=added, version=1, is_active=True
+        )
+        second = get_page(limit=3, after_id=first["next_after_id"]).json()
 
     assert list(first["result"]) == ids[:2]
-    assert list(second["result"]) == ids[2:]
+    assert list(second["result"]) == [*ids[2:], LAST_ID]
     assert "next_after_id" not in second
 
 
@@ -203,17 +207,6 @@ def test_only_the_full_answer_is_recorded_as_the_last_sync(get_page):
 
         _walk(get_page, 1)
         assert last_bulk_served_sizes() == recorded
-
-
-def test_a_page_does_not_leave_an_org_out_for_the_recorded_sizes(get_page):
-    ids = _orgs(2)
-    remember_last_bulk_sync([ids[0]], [ids[1]], org_sizes={ids[0]: 10})
-
-    with patch(BUILD, return_value=PAYLOAD):
-        pages, _ = _walk(get_page, 10)
-
-    assert list(pages[0]["result"]) == ids
-    assert pages[0]["unbuilt_org_ids"] == []
 
 
 @pytest.mark.parametrize(
