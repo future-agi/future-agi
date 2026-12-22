@@ -35,8 +35,8 @@ class SynthesisConfig(BaseModel):
     @classmethod
     def _normalize_language(cls, value: str) -> str:
         cleaned = value.strip()
-        if not cleaned:
-            raise ValueError("language must not be blank")
+        if len(cleaned) < 2:
+            raise ValueError("language must be at least 2 characters")
         return cleaned
 
     @field_validator("evolutions")

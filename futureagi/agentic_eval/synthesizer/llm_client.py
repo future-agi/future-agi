@@ -95,12 +95,18 @@ class PlatformLLMClient:
         self.default_temperature = temperature
         self._client_factory = client_factory
 
-    def _build_client(self) -> Any:
+    def _build_client(self, *, temperature: float) -> Any:
+        kwargs: dict[str, Any] = {
+            "model_name": self.model,
+            "temperature": temperature,
+        }
+        if self.provider is not None:
+            kwargs["provider"] = self.provider
         if self._client_factory is not None:
-            return self._client_factory(model=self.model, provider=self.provider)
+            return self._client_factory(**kwargs)
         from agentic_eval.core.llm.llm import LLM
 
-        return LLM(model=self.model)
+        return LLM(**kwargs)
 
     def generate(
         self,
@@ -115,8 +121,9 @@ class PlatformLLMClient:
         messages.append({"role": "user", "content": prompt})
         temp = self.default_temperature if temperature is None else temperature
         try:
-            client = self._build_client()
-            response = client.get_completion(messages=messages, temperature=temp)
+            client = self._build_client(temperature=temp)
+            provider = self.provider or getattr(client, "provider", "")
+            response = client.call_llm(prompt=messages, provider=provider)
             if isinstance(response, str):
                 return response
             if isinstance(response, dict):

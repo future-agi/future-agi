@@ -103,6 +103,9 @@ def test_synthesis_config_validation_and_normalization() -> None:
         SynthesisConfig(source_type="from_docs", evolutions=[" "])
 
     with pytest.raises(ValidationError):
+        SynthesisConfig(source_type="from_docs", language=" a ")
+
+    with pytest.raises(ValidationError):
         SynthesisConfig(source_type="from_docs", unknown_field="nope")
 
 
@@ -195,16 +198,38 @@ def test_llm_clients_handle_success_and_failures() -> None:
     with pytest.raises(SynthesisGenerationError, match="no remaining responses"):
         static.generate("second")
 
+    captured_init: dict[str, Any] = {}
+    captured_call: dict[str, Any] = {}
+
     class _FakeLLM:
-        def get_completion(self, *, messages, temperature):
-            return {"content": f"{len(messages)}:{temperature}"}
+        def __init__(self, *, model_name: str, temperature: float, provider: str = ""):
+            captured_init["model_name"] = model_name
+            captured_init["temperature"] = temperature
+            captured_init["provider"] = provider
+            self.provider = provider or "openai"
+
+        def call_llm(self, *, prompt: list[dict[str, str]], provider: str) -> str:
+            captured_call["prompt"] = prompt
+            captured_call["provider"] = provider
+            return f"{len(prompt)}:{captured_init['temperature']}:{provider}"
 
     platform_client = PlatformLLMClient(
         model="gpt-4o-mini",
+        provider="openai",
         temperature=0.2,
-        client_factory=lambda **_kw: _FakeLLM(),
+        client_factory=lambda **kw: _FakeLLM(**kw),
     )
-    assert platform_client.generate("hi", system_prompt="sys") == "2:0.2"
+    assert platform_client.generate("hi", system_prompt="sys") == "2:0.2:openai"
+    assert captured_init == {
+        "model_name": "gpt-4o-mini",
+        "temperature": 0.2,
+        "provider": "openai",
+    }
+    assert captured_call["provider"] == "openai"
+    assert captured_call["prompt"] == [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "hi"},
+    ]
 
 
 @pytest.mark.unit
