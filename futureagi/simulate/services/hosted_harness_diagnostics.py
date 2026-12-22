@@ -22,6 +22,7 @@ from minio.error import S3Error
 from simulate.models import HostedHarnessAttempt
 from simulate.services.hosted_sandbox.guest_files import read_file_head
 from simulate.services.private_key_redaction import redact_private_keys
+from tfc.logging import credential_scrub
 from tfc.utils.private_storage import get_private_object, put_private_object
 from tfc.utils.storage_client import get_storage_client
 
@@ -38,6 +39,7 @@ _AUTHORED_FILE_LIMIT_BYTES = 16 * 1024
 _AUTHORED_CONTRACT_LIMIT_BYTES = 64 * 1024
 _AUTHORED_FILES_LIMIT_BYTES = 1024 * 1024
 _MIN_SECRET_FRAGMENT_LENGTH = 8
+_HELD_VALUE_TOTAL_LIMIT = 4096
 _REDACTION_CACHE_LIMIT = 128
 _redaction_cache: dict[str, tuple[str, ...]] = {}
 _redaction_cache_lock = Lock()
@@ -277,10 +279,75 @@ def _redact_private_keys(text: str) -> str:
     return "".join(parts)
 
 
+def _known_value_groups(fragments: Iterable[str]) -> list[tuple[str, ...]]:
+    """Split held secret fragments into batches within credential_scrub limits."""
+    groups: list[tuple[str, ...]] = []
+    group: list[str] = []
+    characters = 0
+    for fragment in fragments:
+        if group and (
+            len(group) >= credential_scrub._KNOWN_VALUE_LIMIT
+            or characters + len(fragment) > credential_scrub._KNOWN_CHARACTER_LIMIT
+        ):
+            groups.append(tuple(group))
+            group, characters = [], 0
+        group.append(fragment)
+        characters += len(fragment)
+    groups.append(tuple(group))
+    return groups
+
+
+def _mask_held_values(text: str, held: tuple[str, ...]) -> str:
+    """Mask every held secret value across raw and encoded spellings."""
+    if not held:
+        return text
+    groups = _known_value_groups(held)
+    if len(groups) == 1:
+        masked = credential_scrub.redact_known_values(
+            text, groups[0], marker="[REDACTED]"
+        )
+        if not isinstance(masked, str):
+            raise TypeError("expected string from redact_known_values")
+        return masked
+    if len(text) > credential_scrub.DECODED_BODY_LIMIT:
+        raise ValueError("text budget")
+    spans: list[list[int]] = []
+    for group in groups:
+        spans.extend(credential_scrub._known_spans(text, group))
+    if not spans:
+        return text
+    merged: list[list[int]] = []
+    for start, end in sorted(spans):
+        if merged and start < merged[-1][1]:
+            merged[-1][1] = max(end, merged[-1][1])
+        else:
+            merged.append([start, end])
+    pieces: list[str] = []
+    cursor = 0
+    for start, end in merged:
+        pieces.append(text[cursor:start])
+        pieces.append("[REDACTED]")
+        cursor = end
+    pieces.append(text[cursor:])
+    return "".join(pieces)
+
+
 def _redact(text: str, secret_fragments: Iterable[str]) -> str:
     redacted = _normalize_log_text(text)
-    for secret in secret_fragments:
-        redacted = redacted.replace(secret, "[REDACTED]")
+    held = tuple(secret_fragments)
+    if held:
+        failed = credential_scrub.MARKER_FORMAT.format("scrub-failed")
+        if len(held) > _HELD_VALUE_TOTAL_LIMIT:
+            return failed
+        try:
+            masked = _mask_held_values(redacted, held)
+            if type(masked) is not str or masked == failed:
+                return failed
+            redacted = masked
+        except Exception:  # noqa: BLE001 - unsafe diagnostics must never escape
+            return failed
+        for secret in held:
+            redacted = redacted.replace(secret, "[REDACTED]")
     redacted = redact_private_keys(redacted)
     redacted = _URL_CREDENTIALS.sub(r"\1[REDACTED]\2", redacted)
     redacted = _BASIC_AUTH.sub(r"\1[REDACTED]", redacted)
