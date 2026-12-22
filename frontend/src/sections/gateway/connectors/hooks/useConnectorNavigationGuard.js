@@ -5,7 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { UNSAFE_NavigationContext, useLocation } from "react-router-dom";
+import { UNSAFE_LocationContext, UNSAFE_NavigationContext, useLocation } from "react-router-dom";
 
 // Report only a boolean; draft values never leave their form for navigation.
 export function useReportConnectorDraft(report, dirty) {
@@ -160,4 +160,109 @@ export function useConnectorNavigationGuard(onDiscard) {
     keepEditing,
     discard,
   };
+}
+
+
+// Generic dirty-form navigation guard for gateway configuration screens
+// (Fallbacks, Auto routing). Safe when rendered outside a Router in unit tests.
+export function useUnsavedNavigationGuard(dirty, onDiscard) {
+  const navCtx = useContext(UNSAFE_NavigationContext);
+  const locCtx = useContext(UNSAFE_LocationContext);
+  const navigator = navCtx?.navigator;
+  const location = locCtx?.location;
+  const anchor = useRef(null);
+  const returning = useRef(null);
+  const pending = useRef(null);
+  const dirtyRef = useRef(Boolean(dirty));
+  dirtyRef.current = Boolean(dirty);
+  const [open, setOpen] = useState(false);
+
+  const requestNavigation = useCallback((go) => {
+    if (!dirtyRef.current) {
+      go();
+      return;
+    }
+    if (pending.current) return;
+    pending.current = go;
+    setOpen(true);
+  }, []);
+
+  const keepEditing = useCallback(() => {
+    pending.current = null;
+    setOpen(false);
+  }, []);
+
+  const discard = useCallback(() => {
+    const go = pending.current;
+    keepEditing();
+    dirtyRef.current = false;
+    onDiscard?.();
+    if (!go) return;
+    if (returning.current) returning.current.resume = go;
+    else go();
+  }, [keepEditing, onDiscard]);
+
+  useLayoutEffect(() => {
+    anchor.current = currentEntry();
+  }, [location]);
+
+  useLayoutEffect(() => {
+    if (!dirty && pending.current) keepEditing();
+  }, [dirty, keepEditing]);
+
+  useLayoutEffect(() => {
+    if (!dirty) return undefined;
+    window.addEventListener("beforeunload", preventUnload);
+    return () => window.removeEventListener("beforeunload", preventUnload);
+  }, [dirty]);
+
+  useLayoutEffect(() => {
+    if (!navigator) return undefined;
+    const { push, replace } = navigator;
+    const guardedPush = (...args) =>
+      requestNavigation(() => push.apply(navigator, args));
+    const guardedReplace = (...args) =>
+      requestNavigation(() => replace.apply(navigator, args));
+    navigator.push = guardedPush;
+    navigator.replace = guardedReplace;
+
+    const handlePop = (event) => {
+      if (!dirtyRef.current && !returning.current) return;
+      const from = anchor.current;
+      const to = currentEntry();
+      let trip = returning.current;
+      if (matchEntry(from, to)) {
+        if (!trip) return;
+        event.stopImmediatePropagation();
+        window.clearTimeout(trip.timer);
+        returning.current = null;
+        trip.resume?.();
+        return;
+      }
+      event.stopImmediatePropagation();
+      const delta =
+        typeof from?.idx === "number" &&
+        typeof to?.idx === "number" &&
+        to.idx !== from.idx
+          ? to.idx - from.idx
+          : -1;
+      if (!trip) {
+        trip = { timer: null, resume: null };
+        returning.current = trip;
+        requestNavigation(() => window.history.go(delta));
+      }
+      window.clearTimeout(trip.timer);
+      trip.timer = window.setTimeout(() => window.history.go(-delta), 0);
+    };
+    window.addEventListener("popstate", handlePop, true);
+    return () => {
+      window.removeEventListener("popstate", handlePop, true);
+      window.clearTimeout(returning.current?.timer);
+      returning.current = null;
+      if (navigator.push === guardedPush) navigator.push = push;
+      if (navigator.replace === guardedReplace) navigator.replace = replace;
+    };
+  }, [navigator, requestNavigation]);
+
+  return { open, keepEditing, discard };
 }

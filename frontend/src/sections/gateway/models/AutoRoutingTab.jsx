@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Alert,
@@ -7,6 +7,11 @@ import {
   Box,
   Button,
   Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogContentText,
+  DialogTitle,
   Divider,
   InputAdornment,
   Radio,
@@ -21,6 +26,7 @@ import { LoadingButton } from "@mui/lab";
 import { useQuery } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import { GatewayEmptyState } from "../components/frame";
+import { useUnsavedNavigationGuard } from "../connectors/hooks/useConnectorNavigationGuard";
 import { gatewayAdminWhere } from "../constants/gatewayAdmin";
 import {
   useGatewayConfig,
@@ -297,6 +303,8 @@ const AutoRoutingTab = ({
   const inputError = capError(draft.maxInput);
   const outputError = capError(draft.maxOutput);
   const dirty = !draftsEqual(draft, saved);
+  const handleDiscard = useCallback(() => setDraft(saved), [saved]);
+  const navGuard = useUnsavedNavigationGuard(dirty, handleDiscard);
   const managedOffered = Boolean(managedStatus?.available);
   const managedOff = managedOffered && !managedStatus?.enabled;
 
@@ -678,6 +686,30 @@ const AutoRoutingTab = ({
           Save changes
         </LoadingButton>
       </Box>
+      <Dialog
+        open={navGuard.open}
+        onClose={navGuard.keepEditing}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle>Discard unsaved auto routing changes?</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            You have unsaved changes to auto routing. Leaving this page will
+            discard them.
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={navGuard.keepEditing}>Keep editing</Button>
+          <Button
+            color="error"
+            variant="contained"
+            onClick={navGuard.discard}
+          >
+            Discard changes
+          </Button>
+        </DialogActions>
+      </Dialog>
     </AutoSection>
   );
 };

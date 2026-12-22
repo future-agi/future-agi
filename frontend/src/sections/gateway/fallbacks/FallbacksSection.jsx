@@ -27,6 +27,11 @@ import {
   Skeleton,
   Tooltip,
   Alert,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogContentText,
+  DialogActions,
 } from "@mui/material";
 import Section from "src/components/section";
 import { LoadingButton } from "@mui/lab";
@@ -36,6 +41,7 @@ import { GatewayEmptyState, GatewayPageFrame } from "../components/frame";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useFallbackRemoval } from "./hooks/useFallbackRemoval";
+import { useUnsavedNavigationGuard } from "../connectors/hooks/useConnectorNavigationGuard";
 import {
   fallbackChainsOn,
   failoverOnTimeout,
@@ -827,13 +833,15 @@ const FallbacksSection = () => {
     }
   };
 
-  const handleReset = () => {
+  const handleReset = useCallback(() => {
     if (inFlight.current) return;
     draftRevision.current += 1;
     setDraft({ ...(savedDraft.current || routing) });
     setHasChanges(false);
     setSaveFailed(false);
-  };
+  }, [routing]);
+
+  const navGuard = useUnsavedNavigationGuard(hasChanges, handleReset);
 
   // Convenience getters
   const failover = draft?.failover || {};
@@ -1414,6 +1422,30 @@ const FallbacksSection = () => {
           </Stack>
         </Section>
       )}
+      <Dialog
+        open={navGuard.open}
+        onClose={navGuard.keepEditing}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle>Discard unsaved fallback changes?</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            You have unsaved changes to your fallback and routing settings.
+            Leaving this page will discard them.
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={navGuard.keepEditing}>Keep editing</Button>
+          <Button
+            color="error"
+            variant="contained"
+            onClick={navGuard.discard}
+          >
+            Discard changes
+          </Button>
+        </DialogActions>
+      </Dialog>
     </ReadOnly.Provider>,
   );
 };
