@@ -4,7 +4,9 @@ The Logs view (``agentcc/views/request_log.py``) and the gateway analytics
 (``agentcc/views/analytics.py``) both read through
 ``OrganizationRequestLogScopeMixin``, so the calls a user sees in Logs and the
 numbers on the Analytics page, a key's usage and the Budgets summary come from
-the same rows.
+the same rows. Guardrail feedback (``agentcc/views/guardrail_feedback.py``), given
+from a log's details, asks ``reads_organization_request_logs`` too, so a log a
+user can open is a log they can answer about.
 """
 
 from tfc.permissions.rbac import is_workspace_bound_org_key
@@ -66,8 +68,13 @@ class OrganizationRequestLogScopeMixin(BaseModelViewSetMixinWithUserOrg):
 
     def get_queryset(self):
         request = getattr(self, "request", None)
-        if self.queryset is not None and reads_organization_request_logs(request):
-            return self.queryset.all().filter(
+        queryset = getattr(self, "queryset", None)
+        if (
+            request is not None
+            and queryset is not None
+            and reads_organization_request_logs(request)
+        ):
+            return queryset.all().filter(
                 organization=request.organization, deleted=False
             )
         return super().get_queryset()

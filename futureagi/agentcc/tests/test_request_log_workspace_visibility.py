@@ -24,9 +24,10 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.tests.personal_keys import session_client_for
 from agentcc.models import AgentccRequestLog, AgentccRequestMetricBucket
+from agentcc.models.guardrail_feedback import AgentccGuardrailFeedback
+from agentcc.request_log_scope import reads_organization_request_logs
 from agentcc.views.analytics import AgentccAnalyticsViewSet
 from agentcc.views.request_log import AgentccRequestLogViewSet
-from agentcc.views.request_log_scope import reads_organization_request_logs
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
@@ -38,6 +39,7 @@ pytestmark = [pytest.mark.django_db, pytest.mark.integration, pytest.mark.api]
 
 LOGS = "/agentcc/request-logs/"
 ANALYTICS = "/agentcc/analytics/"
+FEEDBACK = "/agentcc/guardrail-feedback/"
 T0 = datetime(2026, 11, 9, 9, 0, tzinfo=UTC)
 WINDOW = {
     "start": (T0 - timedelta(hours=1)).isoformat(),
@@ -310,6 +312,67 @@ def test_workspace_member_keeps_the_selected_workspace_scope(scope, default_acce
         assert _listed(default) == ORG_ROWS
         assert _overview(default)["total_requests"]["value"] == 2
         assert _retrieve_status(default, scope.rows["scope-second"]) == 404
+
+
+def _answer(client, log):
+    return client.post(
+        FEEDBACK,
+        {"request_log": str(log.pk), "check_name": "pii", "feedback": "correct"},
+        format="json",
+    )
+
+
+def _answered(client, **params):
+    response = client.get(FEEDBACK, params)
+    assert response.status_code == 200, response.content
+    return sorted(row["request_log"] for row in response.json()["result"])
+
+
+@pytest.mark.parametrize("role,level", GLOBAL_ROLES)
+def test_global_role_answers_guardrail_feedback_on_the_logs_it_reads(
+    scope, role, level
+):
+    actor, _ = _actor(scope.organization, role, level)
+    client = session_client_for(actor, scope.organization, scope.empty)
+    log = scope.rows["scope-org-a"]
+    created = _answer(client, log)
+    assert created.status_code == 200, created.content
+    # The drawer reads the reviewer's own answer back, in any workspace.
+    for selected in (scope.empty, scope.second, scope.default):
+        reader = session_client_for(actor, scope.organization, selected)
+        assert _answered(reader, request_log_id=str(log.pk), mine="true") == [
+            str(log.pk)
+        ], selected.name
+    # A second answer replaces the first instead of adding a row.
+    assert _answer(client, log).status_code == 200
+    rows = AgentccGuardrailFeedback.no_workspace_objects.filter(request_log=log)
+    assert rows.count() == 1
+    # Logs the caller cannot read cannot be answered.
+    for hidden in ("scope-deleted", "scope-foreign"):
+        assert _answer(client, scope.rows[hidden]).status_code == 400, hidden
+    assert (
+        AgentccGuardrailFeedback.no_workspace_objects.exclude(request_log=log).count()
+        == 0
+    )
+
+
+def test_workspace_member_reads_only_the_selected_workspace_feedback(scope):
+    actor, membership = _actor(
+        scope.organization, OrganizationRoles.MEMBER, Level.MEMBER
+    )
+    _join(actor, membership, [scope.second])
+    for request_id in ("scope-org-a", "scope-second"):
+        AgentccGuardrailFeedback.no_workspace_objects.create(
+            organization=scope.organization,
+            request_log=scope.rows[request_id],
+            check_name="pii",
+            feedback=AgentccGuardrailFeedback.CORRECT,
+            created_by=actor,
+        )
+    client = session_client_for(actor, scope.organization, scope.second)
+    assert _answered(client) == [str(scope.rows["scope-second"].pk)]
+    refused = _answer(client, scope.rows["scope-org-a"])
+    assert refused.status_code in (400, 403), refused.content
 
 
 def _direct_request(scope, actor, **overrides):

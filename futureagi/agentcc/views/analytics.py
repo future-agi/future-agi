@@ -7,6 +7,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import GenericViewSet
 
 from agentcc.models import AgentccRequestLog, AgentccRequestMetricBucket
+from agentcc.request_log_scope import OrganizationRequestLogScopeMixin
 from agentcc.serializers.request_log import AgentccRequestLogSerializer
 from agentcc.serializers.request_queries import GatewayOverviewQuerySerializer
 from agentcc.services.analytics import (
@@ -21,7 +22,6 @@ from agentcc.services.analytics import (
     get_usage_timeseries,
     parse_time_range,
 )
-from agentcc.views.request_log_scope import OrganizationRequestLogScopeMixin
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 

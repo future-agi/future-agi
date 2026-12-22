@@ -30,6 +30,7 @@ from accounts.stream_access import (
 from accounts.utils import get_request_organization
 from agentcc.models import AgentccCustomPropertySchema, AgentccRequestLog
 from agentcc.models.request_log import RequestLogTag
+from agentcc.request_log_scope import OrganizationRequestLogScopeMixin
 from agentcc.serializers.contracts import AgentccErrorResponseSerializer
 from agentcc.serializers.request_log import (
     AgentccRequestLogDetailSerializer,
@@ -60,7 +61,6 @@ from agentcc.services.cost_pricing import (
 )
 from agentcc.services.export import MAX_EXPORT_ROWS, export_csv, export_json
 from agentcc.services.request_log_metadata import TAG_SEPARATOR, get_metadata_values
-from agentcc.views.request_log_scope import OrganizationRequestLogScopeMixin
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.general_methods import GeneralMethods
 
