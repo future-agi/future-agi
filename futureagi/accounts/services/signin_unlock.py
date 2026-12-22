@@ -7,6 +7,7 @@ import secrets
 import time
 from urllib.parse import urlencode
 
+import redis
 import structlog
 from django.conf import settings
 from django.core.cache import cache
@@ -106,7 +107,7 @@ def has_owner_signin_pass(email: str, client_ip: str) -> bool:
         return False
     try:
         pass_id = cache.get(_unlock_pass_key(email, client_ip))
-    except Exception:
+    except (redis.RedisError, OSError, RuntimeError):
         return False
     return isinstance(pass_id, str) and bool(pass_id)
 
@@ -124,7 +125,7 @@ def consume_owner_signin_pass(email: str, client_ip: str) -> bool:
         if not cache.add(used_key, 1, _pass_ttl_seconds()):
             return False
         cache.delete(pass_key)
-    except Exception:
+    except (redis.RedisError, OSError, RuntimeError):
         return False
     return True
 
