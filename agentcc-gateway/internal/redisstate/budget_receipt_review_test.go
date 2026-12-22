@@ -97,7 +97,7 @@ func TestReviewVideoReceiptsStayOutOfCounterHash(t *testing.T) {
 		}
 		var extra []string
 		for _, field := range fields {
-			if field != "total" && field != "largest_call" && !strings.HasPrefix(field, "model:") {
+			if field != "total" && !strings.HasPrefix(field, "model:") {
 				extra = append(extra, field)
 			}
 		}

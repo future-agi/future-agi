@@ -21,6 +21,10 @@ const (
 	defaultMaxCallTime = 5 * time.Minute
 )
 
+// SetDefaultHold gives the plugin budgets.default_hold_usd, what a call with a
+// price but no estimate holds; set it before the gateway serves.
+func (p *Plugin) SetDefaultHold(usd float64) { p.defaultHold = usd }
+
 // SetMaxCallTime gives the plugin server.max_request_timeout, the longest a
 // call may run; set it before the gateway serves.
 func (p *Plugin) SetMaxCallTime(d time.Duration) { p.maxCallTime = d }
@@ -114,11 +118,10 @@ func (bc *orgBudgetCounter) roll(period string, now time.Time) {
 	}
 	bc.totalSpend = 0
 	bc.modelSpend = make(map[string]float64)
-	bc.largestCall = 0
 	bc.periodStart = start
 }
 
-func (bc *orgBudgetCounter) currentHeld(period string, now time.Time) (float64, map[string]float64, float64) {
+func (bc *orgBudgetCounter) currentHeld(period string, now time.Time) (float64, map[string]float64) {
 	bc.mu.Lock()
 	defer bc.mu.Unlock()
 
@@ -127,7 +130,7 @@ func (bc *orgBudgetCounter) currentHeld(period string, now time.Time) (float64, 
 	for m, v := range bc.modelHeld {
 		mh[m] = v
 	}
-	return bc.heldSpend, mh, bc.largestCall
+	return bc.heldSpend, mh
 }
 
 func (p *PricingLookup) lookupModelPricing(model string) (modelPricing, bool) {
@@ -150,40 +153,18 @@ func (p *PricingLookup) lookupModelPricing(model string) (modelPricing, bool) {
 	return modelPricing{}, false
 }
 
-// holdAmount is what a call holds of a blocking limit while it is in flight.
-// A call with a price but no estimate is held at the largest call of the
-// period; before there is one, at the whole limit, so that such calls run one
-// at a time until the first has settled.
-func (p *Plugin) holdAmount(rc *models.RequestContext, e CallEstimate, largest, limit float64) float64 {
+// holdAmount is what a call holds of a blocking limit while it is in flight:
+// its estimate, or the default when the call has a price but nothing to
+// estimate its cost from. It is never the limit itself, which would let one
+// such call at a time through.
+func (p *Plugin) holdAmount(rc *models.RequestContext, e CallEstimate) float64 {
 	switch e.State {
 	case Estimated:
 		return e.USD
 	case Unpriced:
 		return unpricedCost(rc.Provider)
 	}
-	if amount := max(largest, p.tableEstimate(rc)); amount > 0 {
-		return amount
-	}
-	return limit
-}
-
-// tableEstimate is a rough cost of a chat call at the budget's own prices, 0
-// for any other call and for a model the table does not price.
-func (p *Plugin) tableEstimate(rc *models.RequestContext) float64 {
-	mp, ok := p.pricing.lookupModelPricing(rc.SpendModel())
-	if !ok || !Estimable(rc) {
-		return 0
-	}
-	promptTok, outputTok := 32, 32
-	var chars int
-	for _, m := range rc.Request.Messages {
-		chars += len(m.Content)
-	}
-	promptTok = max(promptTok, chars/4)
-	if rc.Request.MaxTokens != nil && *rc.Request.MaxTokens > 0 {
-		outputTok = min(*rc.Request.MaxTokens, 256)
-	}
-	return float64(promptTok)*mp.inputPerMTok/1_000_000 + float64(outputTok)*mp.outputPerMTok/1_000_000
+	return p.defaultHold
 }
 
 // holdVerdict is a blocking limit's answer to a call.

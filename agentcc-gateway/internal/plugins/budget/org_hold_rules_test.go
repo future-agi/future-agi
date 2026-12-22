@@ -71,7 +71,7 @@ func keySpend(p *Plugin) float64 {
 }
 
 // An unpriced call counts for nothing: it holds nothing, books nothing (not
-// the limit, not the largest call before it) and is marked.
+// the limit, not the default hold) and is marked.
 func TestUnpricedCallHoldsAndBooksNothing(t *testing.T) {
 	log := captureSlog(t)
 	cfg := keyBudget(&tenant.BudgetLevelConfig{Limit: 5})
@@ -218,23 +218,30 @@ func TestPerModelLimitsWithoutATotalLimit(t *testing.T) {
 	}
 }
 
-// Calls with a price and no estimate run one at a time until one has settled,
-// then as many as its cost allows.
-func TestUnestimatedCallsWaitForTheFirstCost(t *testing.T) {
+// A call with a price and no estimate holds budgets.default_hold_usd, with
+// nothing spent yet and after a call that cost more than that.
+func TestUnestimatedCallHoldsTheDefault(t *testing.T) {
 	p := New(nil, testPricing(), false, testTenantStore(holdRulesOrg, keyBudget(&tenant.BudgetLevelConfig{Limit: 1})))
 	p.SetAdmissionEstimator(stateEstimate(Unestimated))
-	first := admit(t, p, holdRulesRC("embed"))
-	wantRetry(t, refuse(t, p, holdRulesRC("embed")))
-	settle(p, first, "0.25")
-	for range 3 {
-		admit(t, p, holdRulesRC("embed"))
+	p.SetDefaultHold(0.125)
+	var running []*models.RequestContext
+	for range 8 {
+		running = append(running, admit(t, p, holdRulesRC("scan")))
 	}
-	wantRetry(t, refuse(t, p, holdRulesRC("embed")))
+	wantRetry(t, refuse(t, p, holdRulesRC("scan")))
+	settle(p, running[0], "0.5")
+	for _, rc := range running[1:] {
+		rc.RunFinalizers()
+	}
+	for range 4 {
+		admit(t, p, holdRulesRC("scan"))
+	}
+	wantRetry(t, refuse(t, p, holdRulesRC("scan")))
 }
 
-// A new period clears the spend and the largest call. A call still in flight
-// keeps its hold, and giving it back leaves the holds of the new period.
-func TestNewPeriodKeepsTheHoldsInFlight(t *testing.T) {
+// A new period clears the spend. A call still in flight keeps its hold in the
+// local counter, and giving it back leaves the holds of the new period.
+func TestNewPeriodKeepsTheLocalHoldsInFlight(t *testing.T) {
 	p := New(nil, testPricing(), false, testTenantStore(holdRulesOrg, keyBudget(&tenant.BudgetLevelConfig{Limit: 1})))
 	now := time.Date(2026, 11, 29, 23, 59, 0, 0, time.UTC)
 	p.now = func() time.Time { return now }
@@ -244,13 +251,13 @@ func TestNewPeriodKeepsTheHoldsInFlight(t *testing.T) {
 
 	now = now.Add(2 * time.Minute)
 	bc := p.getOrgHierarchy(holdRulesOrg).getOrCreateCounter("key", holdRulesKey)
-	if held, _, largest := bc.currentHeld("daily", now); held != 0.4 || largest != 0 {
-		t.Fatalf("after the roll-over held $%v, largest call $%v; want $0.4 and $0", held, largest)
+	if held, _ := bc.currentHeld("daily", now); held != 0.4 {
+		t.Fatalf("after the roll-over held $%v, want $0.4", held)
 	}
 	admit(t, p, holdRulesRC("m")) // 0.4 + 0.4
 	wantRetry(t, refuse(t, p, holdRulesRC("m")))
 	old.RunFinalizers()
-	if held, _, _ := bc.currentHeld("daily", now); held != 0.4 {
+	if held, _ := bc.currentHeld("daily", now); held != 0.4 {
 		t.Fatalf("held $%v after the old call ended, want the new call's $0.4", held)
 	}
 }

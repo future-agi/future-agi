@@ -34,12 +34,6 @@ type RedisBudgetBackend interface {
 	Available() bool
 }
 
-// largestCallReader is a RedisBudgetBackend that also keeps the largest
-// single call of the period, read with the spend.
-type largestCallReader interface {
-	GetSpendAndLargest(org, level, key, period string) (total float64, perModel map[string]float64, largest float64, ok bool)
-}
-
 // Plugin enforces hierarchical spend budgets as a pipeline plugin.
 // Priority 90: runs after auth (100) and RBAC (95).
 type Plugin struct {
@@ -60,6 +54,7 @@ type Plugin struct {
 	// estimate is the worst-case cost of a call (SetAdmissionEstimator).
 	estimate    func(rc *models.RequestContext) CallEstimate
 	maxCallTime time.Duration // SetMaxCallTime
+	defaultHold float64       // SetDefaultHold
 
 	unpricedWarned      sync.Map     // model -> struct{}: models already warned about
 	unpricedWarnedCount atomic.Int32 // size of unpricedWarned, for the cap
@@ -250,6 +245,7 @@ func New(tracker *budgetpkg.Tracker, pricing *PricingLookup, enabled bool, tenan
 		enabled:     enabled,
 		tenantStore: tenantStore,
 		now:         time.Now,
+		defaultHold: config.DefaultBudgetHoldUSD,
 	}
 }
 
@@ -278,7 +274,6 @@ type orgBudgetCounter struct {
 	modelSpend  map[string]float64
 	heldSpend   float64
 	modelHeld   map[string]float64
-	largestCall float64 // the largest cost recorded this period
 	periodStart time.Time
 
 	// The level's throttle (K9): the wall-clock minute and the requests
@@ -624,11 +619,11 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 		}
 	}
 	bc := hc.getOrCreateCounter(c.level, c.key)
-	spend, modelSpend, sharedLargest, ledgerOK := p.getCounterSpendLedger(bc, c.orgID, c.level, c.key, c.period, now)
+	spend, modelSpend, ledgerOK := p.getCounterSpendLedger(bc, c.orgID, c.level, c.key, c.period, now)
 	if c.admit && !ledgerOK && c.action == tenant.BudgetActionBlock {
 		return ledgerUnreadableRefusal(c.level, c.key)
 	}
-	held, modelHeld, largest := bc.currentHeld(c.period, now)
+	held, modelHeld := bc.currentHeld(c.period, now)
 
 	// The booked model's own limit is what a level with no total limit holds.
 	bookedModel, bookedLimit := "", 0.0
@@ -642,11 +637,7 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 	strict := c.admit && c.estimate.State == Estimated
 	holdAmt := 0.0
 	if blocks {
-		guard := c.limit
-		if guard <= 0 {
-			guard = bookedLimit
-		}
-		holdAmt = p.holdAmount(rc, c.estimate, max(largest, sharedLargest), guard)
+		holdAmt = p.holdAmount(rc, c.estimate)
 	}
 	refusalLevel := budgetpkg.RefusalLevel(c.level, c.key)
 	period := budgetpkg.RefusalPeriod(c.period)
@@ -1029,7 +1020,6 @@ func (p *Plugin) recordToCounter(bc *orgBudgetCounter, model string, cost float6
 	// Recorded as the shared ledger records it, so the ledgers agree.
 	cost = models.SpendUSD(cost)
 	bc.totalSpend += cost
-	bc.largestCall = max(bc.largestCall, cost)
 	if model != "" {
 		bc.modelSpend[model] += cost
 	}
@@ -1055,27 +1045,18 @@ func (p *Plugin) recordToCounterWithRedis(bc *orgBudgetCounter, orgID, level, ke
 // calls on a stale ledger. Other replicas' spend is only in Redis, so Redis
 // wins whenever it holds more.
 func (p *Plugin) getCounterSpendWithRedis(bc *orgBudgetCounter, orgID, level, key, period string, now time.Time) (float64, map[string]float64) {
-	total, perModel, _, _ := p.getCounterSpendLedger(bc, orgID, level, key, period, now)
+	total, perModel, _ := p.getCounterSpendLedger(bc, orgID, level, key, period, now)
 	return total, perModel
 }
 
-// getCounterSpendLedger is getCounterSpendWithRedis with the largest call the
-// shared ledger holds for the period and whether the ledger answered: false
-// when Redis is attached but down or unreadable, so the spend is the local
-// counter alone. True without Redis, which is local-only by design.
-func (p *Plugin) getCounterSpendLedger(bc *orgBudgetCounter, orgID, level, key, period string, now time.Time) (float64, map[string]float64, float64, bool) {
+// getCounterSpendLedger is getCounterSpendWithRedis with whether the shared
+// ledger answered: false when Redis is attached but down or unreadable, so
+// the spend is the local counter alone. True without Redis, which is
+// local-only by design.
+func (p *Plugin) getCounterSpendLedger(bc *orgBudgetCounter, orgID, level, key, period string, now time.Time) (float64, map[string]float64, bool) {
 	local, localModels := p.getCounterSpend(bc, period, now)
 	if p.redisBudget != nil && p.redisBudget.Available() {
-		var (
-			total, largest float64
-			modelSpend     map[string]float64
-			ok             bool
-		)
-		if r, keepsLargest := p.redisBudget.(largestCallReader); keepsLargest {
-			total, modelSpend, largest, ok = r.GetSpendAndLargest(orgID, level, redisKeyPart(key), period)
-		} else {
-			total, modelSpend, ok = p.redisBudget.GetSpend(orgID, level, redisKeyPart(key), period)
-		}
+		total, modelSpend, ok := p.redisBudget.GetSpend(orgID, level, redisKeyPart(key), period)
 		if ok {
 			if local > total {
 				total = local
@@ -1089,10 +1070,10 @@ func (p *Plugin) getCounterSpendLedger(bc *orgBudgetCounter, orgID, level, key, 
 					merged[m] = s
 				}
 			}
-			return total, merged, largest, true
+			return total, merged, true
 		}
 	}
-	return local, localModels, 0, p.redisBudget == nil
+	return local, localModels, p.redisBudget == nil
 }
 
 // InvalidateOrg is called on every change to an org's config (main.go's

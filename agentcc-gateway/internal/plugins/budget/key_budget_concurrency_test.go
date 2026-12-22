@@ -172,7 +172,7 @@ func TestOME1801_HardBudgetBoundedUnderConcurrentBurst(t *testing.T) {
 
 			hc := p.getOrgHierarchy("org-1")
 			bc := hc.getOrCreateCounter("key", keyID)
-			held, _, _ := bc.currentHeld("daily", p.clock())
+			held, _ := bc.currentHeld("daily", p.clock())
 			if held != 0 {
 				t.Fatalf("heldSpend after settlement = %g, want 0", held)
 			}

@@ -254,47 +254,31 @@ func TestThreeReplicasPerModelOnlyBurst(t *testing.T) {
 	}
 }
 
-// Before any call has settled, one call with no estimate runs at a time over
-// all replicas. A replica that has just started admits such calls once the
-// shared ledger has a cost, however little of the limit is spent, also while
-// another replica has calls in flight.
+// Calls with no estimate hold the default each, over all replicas and before
+// any of them has settled.
 func TestThreeReplicasUnestimatedCalls(t *testing.T) {
-	replicas := sharedReplicas(t, 3, &tenant.BudgetLevelConfig{Limit: 100}, stateEstimate(Unestimated))
-	admitted := sharedBurst(t, replicas, 30, "embed")
-	if len(admitted) != 1 {
-		t.Fatalf("admitted %d of 30 before any cost is known, want 1", len(admitted))
+	replicas := sharedReplicas(t, 3, &tenant.BudgetLevelConfig{Limit: 1}, stateEstimate(Unestimated))
+	for _, p := range replicas {
+		p.SetDefaultHold(0.125)
 	}
-	settle(replicas[0], admitted[0], "0.0001")
-
-	cold := sharedReplicas(t, 1, &tenant.BudgetLevelConfig{Limit: 100}, stateEstimate(Unestimated))[0]
-	cold.SetRedisBudget(replicas[0].redisBudget)
-	for range 3 {
-		admit(t, replicas[0], holdRulesRC("embed")) // stay in flight
-		settle(cold, admit(t, cold, holdRulesRC("embed")), "0.0001")
+	if admitted := sharedBurst(t, replicas, 30, "scan"); len(admitted) != 8 {
+		t.Fatalf("admitted %d of 30, want the 8 whose holds fit the limit", len(admitted))
 	}
 }
 
 // budgets.admission_estimate refuses a chat call it has no estimate for, and no
-// other endpoint's: such calls pass on a replica that has just started, once the
-// shared ledger has a cost, also while another replica has one in flight.
-func TestColdReplicaAdmitsUnestimatedCallsUnderAdmissionEstimate(t *testing.T) {
-	warm := sharedReplicas(t, 1, &tenant.BudgetLevelConfig{Limit: 100}, stateEstimate(Unestimated))[0]
-	settle(warm, admit(t, warm, holdRulesRC("embed")), "0.0001")
-	admit(t, warm, holdRulesRC("embed")) // stays in flight
-
+// other endpoint's.
+func TestUnestimatedCallsUnderAdmissionEstimate(t *testing.T) {
 	cfg := keyBudget(&tenant.BudgetLevelConfig{Limit: 100})
 	cfg.AdmissionEstimate = true
-	cold := New(nil, testPricing(), false, testTenantStore(holdRulesOrg, cfg))
-	cold.SetRedisBudget(warm.redisBudget)
-	cold.SetAdmissionEstimator(stateEstimate(Unestimated))
-	for range 3 {
-		rc := holdRulesRC("embed")
-		rc.EndpointType = "embedding"
-		settle(cold, admit(t, cold, rc), "0.0001")
+	p := New(nil, testPricing(), false, testTenantStore(holdRulesOrg, cfg))
+	p.SetAdmissionEstimator(stateEstimate(Unestimated))
+	for _, endpoint := range []string{"transcription", "translation", "ocr"} {
+		rc := holdRulesRC("scan")
+		rc.EndpointType = endpoint
+		admit(t, p, rc) // stays in flight
 	}
-	chat := holdRulesRC("m")
-	chat.EndpointType = "chat"
-	if err := refuse(t, cold, chat); err.Code != "budget_unenforceable" {
+	if err := refuse(t, p, holdRulesRC("m")); err.Code != "budget_unenforceable" {
 		t.Errorf("chat with no estimate: code = %s, want budget_unenforceable", err.Code)
 	}
 }

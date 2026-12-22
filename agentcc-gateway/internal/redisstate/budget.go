@@ -123,10 +123,6 @@ redis.call('HINCRBY', key, 'total', ARGV[1])
 if model_field ~= '' then
     redis.call('HINCRBY', key, model_field, ARGV[1])
 end
--- The largest call of the period: what a call with no estimate is held at.
-if tonumber(ARGV[1]) > tonumber(redis.call('HGET', key, 'largest_call') or '0') then
-    redis.call('HSET', key, 'largest_call', ARGV[1])
-end
 if ttl > 0 then
     local current_ttl = redis.call('TTL', key)
     if current_ttl < 0 then
@@ -249,15 +245,8 @@ func (s *BudgetStore) RecordSpend(org, level, key, period, model string, cost fl
 // GetSpend retrieves the current spend from Redis.
 // Returns (totalSpend, perModelSpend, ok).
 func (s *BudgetStore) GetSpend(org, level, key, period string) (float64, map[string]float64, bool) {
-	total, perModel, _, ok := s.GetSpendAndLargest(org, level, key, period)
-	return total, perModel, ok
-}
-
-// GetSpendAndLargest is GetSpend with the largest single call recorded in the
-// period, 0 when none is, all from one read.
-func (s *BudgetStore) GetSpendAndLargest(org, level, key, period string) (total float64, perModel map[string]float64, largest float64, ok bool) {
 	if s.client == nil || !s.client.Available() {
-		return 0, nil, 0, false
+		return 0, nil, false
 	}
 
 	redisKey := s.budgetKey(org, level, key, period)
@@ -273,27 +262,26 @@ func (s *BudgetStore) GetSpendAndLargest(org, level, key, period string) (total 
 	})
 
 	if err != nil {
-		return 0, nil, 0, false
+		return 0, nil, false
 	}
 
 	if len(fields) == 0 {
-		return 0, nil, 0, true // key doesn't exist yet
+		return 0, nil, true // key doesn't exist yet
 	}
 
-	perModel = make(map[string]float64)
+	var totalSpend float64
+	modelSpend := make(map[string]float64)
 
 	for field, value := range fields {
 		micros, _ := strconv.ParseInt(value, 10, 64)
 		if field == "total" {
-			total = microsToUSD(micros)
-		} else if field == "largest_call" {
-			largest = microsToUSD(micros)
+			totalSpend = microsToUSD(micros)
 		} else if strings.HasPrefix(field, "model:") {
-			perModel[field[6:]] = microsToUSD(micros)
+			modelSpend[field[6:]] = microsToUSD(micros)
 		}
 	}
 
-	return total, perModel, largest, true
+	return totalSpend, modelSpend, true
 }
 
 // SeedSpendAt pins the Redis key to the window checked by the caller, even

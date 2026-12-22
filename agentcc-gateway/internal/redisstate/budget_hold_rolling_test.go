@@ -248,9 +248,9 @@ func TestBudgetHoldsAcrossOldAndNewReplicas(t *testing.T) {
 			t.Fatal("record failed")
 		}
 		r.run(oldRecordSpend, r.keys()[:1], usdToMicros(0.3), "model:m", 60, 0)
-		total, perModel, largest, ok := r.store.GetSpendAndLargest("org", "key", "k", "daily")
-		if !ok || total != 0.5 || perModel["m"] != 0.5 || len(perModel) != 1 || largest != 0.2 {
-			t.Fatalf("spend %v, per model %v, largest %v, %v; want 0.5, m:0.5, 0.2", total, perModel, largest, ok)
+		total, perModel, ok := r.store.GetSpend("org", "key", "k", "daily")
+		if !ok || total != 0.5 || perModel["m"] != 0.5 || len(perModel) != 1 {
+			t.Fatalf("spend %v, per model %v, %v; want 0.5, m:0.5", total, perModel, ok)
 		}
 	})
 }

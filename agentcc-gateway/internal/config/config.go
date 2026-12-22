@@ -1586,7 +1586,14 @@ type BudgetsConfig struct {
 	Keys          map[string]BudgetLevelConfig `yaml:"keys" json:"keys,omitempty"`
 	Tags          map[string]BudgetLevelConfig `yaml:"tags" json:"tags,omitempty"`
 	Hold          BudgetHoldConfig             `yaml:"hold" json:"hold"`
+	// DefaultHoldUSD is what a call holds of an org's blocking budgets while
+	// it is in flight when it has a price but its cost cannot be estimated
+	// before it is sent (a transcription, a page count).
+	DefaultHoldUSD float64 `yaml:"default_hold_usd" json:"default_hold_usd"`
 }
+
+// DefaultBudgetHoldUSD is budgets.default_hold_usd when it is not set.
+const DefaultBudgetHoldUSD = 0.10
 
 // Budget hold policies for an unpriced call (BudgetHoldConfig.Unpriced).
 const (
@@ -2089,7 +2096,8 @@ func loadDefaults() *Config {
 			},
 		},
 		Budgets: BudgetsConfig{
-			Hold: BudgetHoldConfig{Enabled: true, Unpriced: BudgetUnpricedReserveDefault, UnpricedReserveUSD: 0.10},
+			Hold:           BudgetHoldConfig{Enabled: true, Unpriced: BudgetUnpricedReserveDefault, UnpricedReserveUSD: 0.10},
+			DefaultHoldUSD: DefaultBudgetHoldUSD,
 		},
 		Tools: ToolsConfig{ReserveDefaultUSD: 0.10},
 		Runs: RunsConfig{
@@ -3355,6 +3363,9 @@ func checkPrivateAllowEntry(entry string) error {
 // validateRunAndToolKeys checks the global run, identity, security, response,
 // telemetry and tool keys the splice added.
 func (c *Config) validateRunAndToolKeys() error {
+	if d := c.Budgets.DefaultHoldUSD; !(d >= 0) || math.IsInf(d, 1) {
+		return fmt.Errorf("budgets.default_hold_usd must be a number that is not negative; got %v", d)
+	}
 	h := c.Budgets.Hold
 	switch h.Unpriced {
 	case "", BudgetUnpricedReserveDefault, BudgetUnpricedRefuse:
