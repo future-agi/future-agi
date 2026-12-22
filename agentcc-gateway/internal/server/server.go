@@ -1266,6 +1266,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			models.WriteError(w, models.ErrServiceUnavailable("Internal service configuration invalid"))
 		})
 	}
+	// Outside every reader of the body: handlers, license auth, the trigger
+	// ingress and the guards above.
+	handler = hideBodyReadAddresses(handler)
 	handler = middleware.RequestID(handler)
 	if cfg.CORS.Enabled {
 		handler = middleware.CORS(cfg.CORS)(handler)
