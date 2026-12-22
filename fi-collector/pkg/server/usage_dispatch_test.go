@@ -1025,22 +1025,10 @@ func TestServerClaimsIsolatedByOrgSameTraceID(t *testing.T) {
 // confirmed row in the same drain keeps deduped_storage billing.
 func TestServerUnconfirmedRowBillsOnlyAffectedOrgRaw(t *testing.T) {
 	e := newBillingEnv(t)
-	// Use a small MaxBatchBytes so each span row is flushed as its own HTTP
-	// insert chunk, letting only orgA's row fail while orgB's row succeeds in
-	// the same drain.
-	chSrv := httptest.NewServer(e.ch.handler())
-	t.Cleanup(chSrv.Close)
-	chunkWriter, err := chwriter.New(chwriter.Config{
-		URL: chSrv.URL, Database: "default", Table: "spans",
-		MaxRetries: 1, InitialBackoff: time.Millisecond, MaxBackoff: 2 * time.Millisecond,
-		MaxBatchBytes:  512,
-		DeadLetterFile: filepath.Join(t.TempDir(), "dlq-per-org.jsonl"),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { chunkWriter.Close() })
-	e.writer = chunkWriter
+	// One insert per row, one at a time, so the failing row (last in the drain)
+	// is dead-lettered while the earlier org's row is confirmed stored.
+	e.writer.SetMaxInsertBytes(1)
+	e.writer.SetMaxConcurrentInserts(1)
 
 	const (
 		orgA = "00000000-0000-4000-8000-0000000000a1"
@@ -1050,8 +1038,8 @@ func TestServerUnconfirmedRowBillsOnlyAffectedOrgRaw(t *testing.T) {
 	)
 	// Seed history for both projects so both requests get dedup savings.
 	seed := e.pod(t, &recordingTrajUsage{}, storageCfg())
-	postTrajOTLP(t, seed, orgA, pidA, billingTrace(t, 0x11, 0x01, billingHistory(), "seed A", nil))
 	postTrajOTLP(t, seed, orgB, pidB, billingTrace(t, 0x12, 0x01, billingHistory(), "seed B", nil))
+	postTrajOTLP(t, seed, orgA, pidA, billingTrace(t, 0x11, 0x01, billingHistory(), "seed A", nil))
 	seed.drainNow(context.Background())
 
 	e.ch.mu.Lock()
@@ -1060,8 +1048,8 @@ func TestServerUnconfirmedRowBillsOnlyAffectedOrgRaw(t *testing.T) {
 
 	u := &attemptUsage{}
 	pod := e.pod(t, u, storageCfg())
-	postTrajOTLP(t, pod, orgA, pidA, billingTrace(t, 0xc1, 0x01, withQuestion("qA"), "reply fail-org-a-only", nil))
 	postTrajOTLP(t, pod, orgB, pidB, billingTrace(t, 0xc2, 0x01, withQuestion("qB"), "reply ok org B", nil))
+	postTrajOTLP(t, pod, orgA, pidA, billingTrace(t, 0xc1, 0x01, withQuestion("qA"), "reply fail-org-a-only", nil))
 	pod.drainNow(context.Background())
 
 	if len(u.attempted) != 2 {
