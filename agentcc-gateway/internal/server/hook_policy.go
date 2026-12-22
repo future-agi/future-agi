@@ -36,8 +36,9 @@ type Verdict struct {
 
 // apiError is the response to an explicit route the verdict refuses: 403
 // model_not_permitted with the rule's code in metadata.reason, except an
-// expired model (410 model_expired) and a provider filter nothing matches
-// (404 no_provider_matches), which keep their own codes.
+// expired model (410 model_expired), a provider filter nothing matches (404
+// no_provider_matches), and a routing preference or server tool the route
+// cannot honour (400), which keep their own codes.
 func (v *Verdict) apiError() *models.APIError {
 	status := v.Status
 	if status == 0 {
@@ -48,7 +49,7 @@ func (v *Verdict) apiError() *models.APIError {
 	case http.StatusNotFound, http.StatusGone:
 		errType, code = models.ErrTypeNotFound, v.Code
 	case http.StatusBadRequest:
-		// A routing preference the gateway cannot honour.
+		// A routing preference or a server tool the route cannot honour.
 		errType, code = models.ErrTypeInvalidRequest, v.Code
 	}
 	return &models.APIError{Status: status, Type: errType, Code: code, Message: v.Message,

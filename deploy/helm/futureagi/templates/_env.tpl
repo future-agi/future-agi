@@ -337,6 +337,7 @@ variables (_enterprise.tpl); every extraEnv wins over them. */ -}}
 - name: {{ $name }}
   value: {{ get $plain $name | toString | quote }}
 {{- end }}
+{{- include "futureagi.env.platformSecrets" (dict "root" $root "kind" "python") }}
 {{- end -}}
 
 {{/* LLM provider keys: dict "root" $ "overrides" <map> ["gateway" true].
@@ -520,6 +521,7 @@ backend serves their recordings. fiCollector.extraEnv still wins. */ -}}
 - name: {{ $name }}
   value: {{ get $plain $name | toString | quote }}
 {{- end }}
+{{- include "futureagi.env.platformSecrets" (dict "root" $root "kind" "collector") }}
 {{- end -}}
 
 {{/* =====================================================================
@@ -624,6 +626,10 @@ starting without it (ephemeral vault key, NOTES warns); cloud requires it. */ -}
 {{- $_ := set $plain "AGENTCC_PLATFORM_EVAL_ORIGINS" ((include "futureagi.url.api" $root) | default "http://localhost:8000") -}}
 {{- if $g.controlPlaneSync -}}
 {{- $_ := set $plain "AGENTCC_CONTROL_PLANE_URL" (printf "http://%s:%v" $backend $v.backend.service.port) -}}
+{{- if dig "logsWebhook" "enabled" false $v.backend -}}
+{{- $logsWebhook := include "futureagi.component" (dict "root" $root "component" "backend-logs-webhook") -}}
+{{- $_ := set $plain "AGENTCC_LOGS_WEBHOOK_URL" (printf "http://%s:%v/agentcc/webhook/logs/" $logsWebhook (dig "logsWebhook" "service" "port" 8000 $v.backend)) -}}
+{{- end -}}
 {{- $_ := set $plain "AGENTCC_SYNC_ON_STARTUP" "true" -}}
 {{- end -}}
 {{- if $redis -}}
@@ -657,4 +663,5 @@ starting without it (ephemeral vault key, NOTES warns); cloud requires it. */ -}
 - name: {{ $name }}
   value: {{ get $plain $name | toString | quote }}
 {{- end }}
+{{- include "futureagi.env.platformSecrets" (dict "root" $root "kind" "gateway") }}
 {{- end -}}

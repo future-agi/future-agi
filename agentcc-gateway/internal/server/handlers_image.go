@@ -25,7 +25,7 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 	rc.RequestHeaders = cloneRequestHeaders(r)
 	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
 	if err != nil {
-		models.WriteError(w, models.ErrBadRequest("read_error", "Failed to read request body"))
+		models.WriteError(w, bodyReadRefusal(err, "read_error", "Failed to read request body"))
 		return
 	}
 	if int64(len(body)) > h.maxBodySize {
@@ -107,7 +107,7 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 	} else {
 		req.Model = upstreamModel
 		if shouldApplyOrgProviderOverride(rc) {
-			provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
+			provider = h.overrideWithOrgKey(rc, orgID, orgCfg, provider)
 		}
 	}
 	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {

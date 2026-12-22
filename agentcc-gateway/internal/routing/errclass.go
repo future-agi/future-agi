@@ -232,8 +232,8 @@ func classifyStatus(status int) models.ErrorClass {
 }
 
 // contextLengthPhrases are how upstreams word an over-long prompt: OpenAI and
-// its compatibles, Anthropic, and Gemini.
-var contextLengthPhrases = []string{"context length", "context_length", "context window", "prompt is too long", "too many tokens", "input token count"}
+// its compatibles, Anthropic, Gemini, and Groq.
+var contextLengthPhrases = []string{"context length", "context_length", "context window", "prompt is too long", "too many tokens", "input token count", "reduce the length of the messages"}
 
 func isContextLength(e *models.APIError) bool {
 	if e.Code == "context_length_exceeded" || e.Code == "string_above_max_length" {

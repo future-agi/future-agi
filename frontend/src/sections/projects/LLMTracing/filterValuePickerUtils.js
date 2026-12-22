@@ -51,6 +51,13 @@ export function getPickerOptionValue(
     : value;
 }
 
+/** How many sessions carry an option this week, when its read says (a
+ * whole number); null otherwise. */
+export function getPickerOptionCount(option) {
+  const count = option && typeof option === "object" ? option.count : null;
+  return Number.isInteger(count) && count >= 0 ? count : null;
+}
+
 export function getPickerOptionType(option) {
   if (!option || typeof option !== "object") return undefined;
   return ["string", "number", "boolean", "array", "map", "json"].includes(

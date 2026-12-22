@@ -105,6 +105,17 @@ func (c *Catalogue) overlay(fetched map[string]*ModelInfo, zero priceDeclaration
 	for id, m := range fetched {
 		merged[id] = m
 	}
+	// A bundled copy keeps the price of the entry it copies.
+	for id, m := range merged {
+		if m.copyOf == "" {
+			continue
+		}
+		if plain := fetched[m.copyOf]; plain != nil && plain.Provider == m.Provider {
+			own := *m
+			own.Pricing = plain.Pricing
+			merged[id] = &own
+		}
+	}
 	c.models = merged
 	c.info = CatalogueInfo{Source: SourceFetched, URL: url, Fetched: len(fetched), LoadedAt: time.Now()}
 	c.rebuild()

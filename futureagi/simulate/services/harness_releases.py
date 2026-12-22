@@ -73,6 +73,7 @@ from simulate.services.hosted_harness import (
     canonical_json_bytes,
     create_hosted_job,
     next_run_cycle,
+    revoke_prior_attempt_credentials,
 )
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
 from simulate.services.hosted_runner import TARGET_API_KEY_ENV
@@ -4423,6 +4424,7 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
             metadata.pop("customization_parked", None)
             if previous_key and previous_key != resume_key:
                 stale_parked_key = str(previous_key)
+        revoke_prior_attempt_credentials(locked)
         metadata["design"] = {**metadata["design"], "resume_from": str(locked.id)}
         # The resumed design gets the infrastructure retry budget of a new copy.
         metadata.update(next_run_cycle(locked))

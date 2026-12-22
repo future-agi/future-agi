@@ -1,8 +1,18 @@
+import { highlightTitle } from "./insightsFindings";
+
 // The executive summary cites examples as "#n" ("... (#3, #11)."). The report
 // carries the map from n to the unit it means; these helpers turn the text
 // into segments so each citation renders as a clickable chip.
 
-import { highlightTitle } from "./insightsFindings";
+// What a cited unit is called in the hub: a session is a conversation, as
+// the design names it; other units keep their own word.
+const CITED_NOUNS = {
+  sessions: { one: "conversation", many: "conversations" },
+  traces: { one: "trace", many: "traces" },
+  spans: { one: "span", many: "spans" },
+  users: { one: "user", many: "users" },
+};
+export const citedNoun = (unit) => CITED_NOUNS[unit] || CITED_NOUNS.traces;
 
 // A parenthesised run of citations "(#3, #11)" or "(#1 and #2)", or a lone "#7".
 const CITATION = /\(\s*#\d+(?:\s*(?:,|;|and|&)\s*#\d+)*\s*\)|#\d+/g;

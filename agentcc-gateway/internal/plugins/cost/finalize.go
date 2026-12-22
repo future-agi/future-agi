@@ -294,13 +294,18 @@ func attemptUsage(rc *models.RequestContext, a *models.Attempt, serving bool) *m
 	case rc.EndpointType == "embedding":
 		if rc.EmbeddingResponse != nil && rc.EmbeddingResponse.Usage != nil {
 			u = embeddingUsage(rc.EmbeddingResponse.Usage)
+		} else if acc := rc.UsageForAccounting(); acc != nil {
+			cp := *acc
+			u = &cp
 		}
 	case rc.Response != nil && rc.Response.Usage != nil:
 		cp := *rc.Response.Usage
 		u = &cp
-	case rc.WithheldUsage != nil:
-		cp := *rc.WithheldUsage
-		u = &cp
+	default:
+		if acc := rc.UsageForAccounting(); acc != nil {
+			cp := *acc
+			u = &cp
+		}
 	}
 	if u != nil && rc.Metadata["cache_status"] == "hit" {
 		u.ParseDetails()
@@ -486,7 +491,7 @@ func servingIndex(rc *models.RequestContext, attempts []models.Attempt) int {
 func served(rc *models.RequestContext) bool {
 	switch rc.EndpointType {
 	case "embedding":
-		return rc.EmbeddingResponse != nil
+		return rc.EmbeddingResponse != nil || rc.ProviderUsage != nil
 	case "image":
 		return rc.ImageResponse != nil
 	case "speech", "speech_stream", "speech_relay", "genai_embed":
@@ -504,7 +509,7 @@ func served(rc *models.RequestContext) bool {
 	case "search":
 		return rc.SearchRequest != nil && rc.SearchResponse != nil
 	default:
-		return rc.Response != nil || rc.WithheldUsage != nil
+		return rc.Response != nil || rc.WithheldUsage != nil || rc.ProviderUsage != nil
 	}
 }
 

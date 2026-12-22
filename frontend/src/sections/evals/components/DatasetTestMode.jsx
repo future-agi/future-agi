@@ -44,6 +44,7 @@ import RequiredMark from "src/components/RequiredMark";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import ContentSkeleton from "src/components/content-skeleton";
 import { datasetMappingValueFits } from "../utils/evalTestMapping";
+import { unsavedDefinitionConfig } from "../utils/unsavedDefinition";
 
 const DATASET_PAGE_SIZE = 25;
 
@@ -773,6 +774,7 @@ const DatasetTestMode = React.forwardRef(
       sourceColumns,
       extraColumns,
       useWorkingCopy = false,
+      unsavedDefinition = null,
       customEvalConfigId,
       projectId,
       onPromoteToRankedRun,
@@ -1375,6 +1377,7 @@ const DatasetTestMode = React.forwardRef(
                 ...(Object.keys(codeParams || {}).length > 0
                   ? { params: codeParams }
                   : {}),
+                ...unsavedDefinitionConfig(unsavedDefinition),
                 image_urls: imageUrls.length > 0 ? imageUrls : undefined,
                 // Send data_injection flags from contextOptions — same pattern
                 // as EvalPickerConfigFull (tracing tab) so the BE knows which
@@ -1452,6 +1455,7 @@ const DatasetTestMode = React.forwardRef(
       model,
       executeCompositeAdhoc,
       useWorkingCopy,
+      unsavedDefinition,
     ]);
 
     // Readiness: dataset selected + (all variables mapped OR a non-template
@@ -2145,6 +2149,7 @@ DatasetTestMode.propTypes = {
   isComposite: PropTypes.bool,
   compositeAdhocConfig: PropTypes.object,
   useWorkingCopy: PropTypes.bool,
+  unsavedDefinition: PropTypes.object,
   customEvalConfigId: PropTypes.string,
   projectId: PropTypes.string,
   onPromoteToRankedRun: PropTypes.func,

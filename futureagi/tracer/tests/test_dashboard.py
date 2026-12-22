@@ -4887,12 +4887,13 @@ class TestMetricsEndpoint:
         assert payload["browse_status"] == "continuation"
         assert isinstance(payload["next_cursor"], str)
         assert payload["query_window_start"] == "2024-01-01T00:00:00+00:00"
-        call = mock_analytics_cls.return_value.execute_ch_query.call_args
+        calls = mock_analytics_cls.return_value.execute_ch_query.call_args_list
+        # The page's own read; the listed values' counts are read after it.
+        call = next(c for c in calls if "LIMIT %(result_limit)s" in c.args[0])
         assert (
             call.args[1]["window_end"] - call.args[1]["window_start"]
             == FILTER_VALUE_CURSOR_INITIAL_SEGMENT
         )
-        assert "LIMIT %(result_limit)s" in call.args[0]
 
     @pytest.mark.django_db
     @patch("tracer.views.dashboard.V2AnalyticsQueryService")
@@ -14295,7 +14296,7 @@ class TestDashboardQueryValidation:
 
         with (
             patch(
-                "tracer.views.dashboard.project_queryset_for_request",
+                "tracer.views.dashboard.project_queryset_for_stored_workspace",
                 side_effect=[
                     scoped_queryset([first_project_id, second_project_id]),
                     scoped_queryset([first_project_id]),

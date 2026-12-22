@@ -163,6 +163,7 @@ func TestStatedCostIsJudgedOnWhatServed(t *testing.T) {
 		rc.AddAttempt(models.Attempt{Model: unlisted, Provider: "acme", CredentialType: models.CredentialBYOK, Kind: models.AttemptRequestFallback, Outcome: models.OutcomeSuccess})
 	}
 	withheld := func(rc *models.RequestContext) { rc.WithheldUsage, rc.Response = rc.Response.Usage, nil }
+	removed := func(rc *models.RequestContext) { rc.CaptureProviderUsage(); rc.Response = nil } // by a post-stage policy
 	perThousand := func(model string, usd float64) map[string]config.CustomPricing {
 		return map[string]config.CustomPricing{model: {InputPerMTok: 1000 * usd}}
 	}
@@ -177,6 +178,8 @@ func TestStatedCostIsJudgedOnWhatServed(t *testing.T) {
 		{"a routing override sent another model", unlisted, perThousand("asked-for", 2), func(rc *models.RequestContext) { rc.Model, rc.RoutedModel = "asked-for", rc.Model }, 5, 0},
 		{"a withheld answer, with an operator price", unlisted, perThousand(unlisted, 1), withheld, 1, 1},
 		{"a withheld answer, with none", unlisted, nil, withheld, 5, 0},
+		{"a removed answer, with an operator price", unlisted, perThousand(unlisted, 1), removed, 1, 1},
+		{"a removed answer, with none", unlisted, nil, removed, 5, 0},
 		{"a built-in price is not the operator's", "claude-3-opus", nil, nil, 5, 0},
 		{"the operator's entry replaces a built-in price", "claude-3-opus", perThousand("claude-3-opus", 1), nil, 1, 1},
 		{"the response names another model the operator prices", unlisted,

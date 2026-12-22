@@ -1203,6 +1203,15 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.management.commands._insights_demo_scenarios": {
+        "_cdc_caught_up": filed(
+            NOT_A_USER_READ,
+            why=(
+                "the Insights demo seed: counts the eval results of an eval config "
+                "it created, to wait until change-data capture has copied them"
+            ),
+        ),
+    },
     "tracer.management.commands.backfill_eval_score": {
         "_AFFECTED_COUNT": filed(
             NO_SPAN_TABLE,
@@ -1998,6 +2007,39 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "pairs_query": _WHY_BEHAVIOUR,
         "path_query": _WHY_BEHAVIOUR,
         "transcript_query": _WHY_BEHAVIOUR,
+        "units_present_query": _WHY_BEHAVIOUR,
+    },
+    "tracer.services.clickhouse.v2.query_builders.insights_split": {
+        "ran_query": filed(
+            PROJECT_SET,
+            why=(
+                "a report's split by version reads the LLM spans of the one project "
+                "the insights view took from request_project_queryset, which uses "
+                "Project.no_workspace_objects, for the report's own unit ids"
+            ),
+        ),
+    },
+    "tracer.services.clickhouse.filter_value_counts": {
+        "_query": filed(
+            PROJECT_SET,
+            why=(
+                "a filter's value counts read the spans of the projects the "
+                "dashboard view scoped with project_queryset_for_request, which "
+                "uses Project.no_workspace_objects, or of the one project a Topics "
+                "view took from it"
+            ),
+        ),
+    },
+    "tracer.services.clickhouse.external_id_sets": {
+        "externalize_id_sets": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "rewrites a statement's large id lists to read a one-column table "
+                "sent with that statement (named from TABLE_PREFIX); it reads no "
+                "table of its own"
+            ),
+            table="_ext_ids_",
+        ),
     },
     "tracer.services.clickhouse.v2.query_builders.columns": {
         "json_path": filed(
@@ -2078,6 +2120,28 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "uses Project.no_workspace_objects; the saved-explanation workflow "
                 "reads for the project of a WhyExplanation row, which only the "
                 "create view makes, from that same queryset"
+            ),
+        ),
+        "speech_ramp_query": filed(
+            PROJECT_SET,
+            why=(
+                "speech-model ramp of a change explanation's model lane reads the "
+                "voice spans of the one project the view took from "
+                "project_queryset_for_request, which uses "
+                "Project.no_workspace_objects; the saved-explanation workflow reads "
+                "for the project of a WhyExplanation row, which only the create "
+                "view makes, from that same queryset"
+            ),
+        ),
+        "release_ramp_query": filed(
+            PROJECT_SET,
+            why=(
+                "release ramp of a change explanation's agent lane reads the LLM "
+                "spans of the one project the view took from "
+                "project_queryset_for_request, which uses "
+                "Project.no_workspace_objects; the saved-explanation workflow reads "
+                "for the project of a WhyExplanation row, which only the create "
+                "view makes, from that same queryset"
             ),
         ),
     },
@@ -4597,7 +4661,7 @@ CREATORS = {
         "a seeding command; the names come from VAPI_PROJECT_NAMES, a literal list "
         "of '[Seed] ' names",
     ),
-    "tracer/management/commands/seed_insights_demo.py:ensure_project": (
+    "tracer/management/commands/seed_insights_demo.py:_create_project": (
         OPERATOR_TOOLING,
         "a seeding command; the names come from PROJECTS, a literal list "
         "('support-agent', 'coding-agent', 'voice-concierge'). voice-concierge's "

@@ -30,8 +30,8 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/client.py",
-      "before_sha256": "b694323ba50d17a4da386a2406f2c7ab4385724c789909a039ba9e4c8a24a9f9",
-      "after_sha256": "09e9f24719913f921c1df5a0a4e3bfe1a36b374ac5e5a09bfaa3966655def40b",
+      "before_sha256": "09e9f24719913f921c1df5a0a4e3bfe1a36b374ac5e5a09bfaa3966655def40b",
+      "after_sha256": "882bc6308ac0b2a889bbce8c1dd4bb358846844e38b8a49653e24d1289bade09",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -43,8 +43,8 @@
           "clickhouse:tracer_eval_logger",
           "clickhouse:tracer_trace"
         ],
-        "mitigation": "Error logging only: in the native read path's CHError handler, a quiet (non-retained) read logs the error class, code and timing instead of the error text and query prefix, which can quote bound values; the exception is re-raised unchanged. No DDL, mutation, table, view, dictionary, query setting or read budget is added or changed, and the existing CREATE DATABASE IF NOT EXISTS is untouched. Every read sends the same SQL as the base, so the earlier large-volume rehearsal of these reads still covers them. Roll back the client code if needed; no stored state changes.",
-        "review": "https://github.com/future-agi/future-agi/pull/8386#discussion_r4963036629",
+        "mitigation": "Reads only: a bound list of more than 1,000 strings, used solely as IN %(name)s or arrayJoin(CAST(%(name)s AS Array(...))), is sent as a one-statement external table instead of SQL literals, so a large id list no longer exceeds max_query_size. Every other read sends the same SQL as the base; inserts and mutations keep their literals. Project predicates and all other bound values stay in the statement. No DDL, mutation, table, view, dictionary, query setting or read budget is added or changed, and CREATE DATABASE IF NOT EXISTS is untouched. Rehearsed on ClickHouse 25.3: literal and external forms returned the same rows on UUID, String and Nullable(UUID) columns, also for a user locked at readonly = 1 and when resent as on a retry, and the primary key was still used. Upper-case ids in such a list no longer match a UUID column. Rollback is code-only; no stored state changes.",
+        "review": "https://github.com/future-agi/future-agi/pull/13348#discussion_r5013560138",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }

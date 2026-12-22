@@ -125,7 +125,7 @@ func (h *Handlers) UploadFile(w http.ResponseWriter, r *http.Request) {
 			if errors.As(err, &tooLarge) {
 				return nil, errFileTooLarge(maxFileSize)
 			}
-			return nil, models.ErrBadRequest("invalid_form", "Failed to parse multipart form: "+err.Error())
+			return nil, bodyReadRefusal(err, "invalid_form", "Failed to parse multipart form: "+err.Error())
 		}
 
 		file, header, err := r.FormFile("file")
