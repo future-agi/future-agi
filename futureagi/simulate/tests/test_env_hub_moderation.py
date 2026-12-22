@@ -75,6 +75,10 @@ from simulate.services.env_hub.publishing import (
     PublishErrorCode,
     publish_version,
 )
+from simulate.services.harness_catalogue import (
+    CatalogueSourceKind,
+    _build_facets,
+)
 from simulate.tests.test_env_hub_packages import (
     SUBMISSIONS_URL,
     _create_org_api_key_client,
@@ -89,6 +93,7 @@ from tfc.constants.roles import OrganizationRoles
 pytestmark = pytest.mark.django_db
 
 CATALOGUE_URL = "/simulate/api/harness-releases/catalogue/"
+CATALOGUE_INTEREST_URL = "/simulate/api/harness-releases/catalogue/interest/"
 PUBLIC_BASE_URL = "/simulate/api/hub/public/environments/"
 SQL_WRITE_PATTERN = re.compile(
     r"\b(INSERT|UPDATE|DELETE|MERGE|TRUNCATE|CREATE|ALTER|DROP)\b",
@@ -1535,3 +1540,171 @@ def test_catalogue_source_community_filters_by_review_and_moderation_state() -> 
         maint_item = maint_resp.data["results"][0]
         assert maint_item["can_report"] is True
         assert maint_item["can_moderate"] is True
+
+
+def test_catalogue_hides_community_entries_facet_and_interest_when_public_publish_flag_off(
+    release_archive_store: dict[str, bytes],
+) -> None:
+    author_org, author_ws = _create_org_and_workspace("CatRollbackAuthor")
+    viewer_org, viewer_ws = _create_org_and_workspace("CatRollbackViewer")
+    author_pub = _create_publisher(author_org, handle="rollbackauthor")
+    viewer_pub = _create_publisher(viewer_org, handle="rollbackviewer")
+
+    comm_env, comm_suite, comm_pub_suite = _create_sealed_release_pair(
+        organization=author_org,
+        workspace=author_ws,
+        name="rollback_comm_world",
+        archive_store=release_archive_store,
+    )
+    _create_community_version(
+        author_pub,
+        name="rollback-comm-world",
+        environment_release=comm_env,
+        suite_release=comm_suite,
+        public_suite_release=comm_pub_suite,
+        review_status=EnvHubReviewStatus.APPROVED.value,
+        publish=True,
+        title="Approved Rollback Community Env",
+    )
+    _create_community_version(
+        viewer_pub,
+        name="viewer-private-world",
+        visibility=EnvHubVisibility.PRIVATE.value,
+        owner_org=viewer_org,
+        owner_workspace=viewer_ws,
+        review_status=EnvHubReviewStatus.NONE.value,
+        publish=True,
+        title="Viewer Private Env",
+    )
+
+    viewer_client = _member_client(viewer_org, viewer_ws)
+    author_client = _member_client(author_org, author_ws)
+    community_entry_key = "hub:rollbackauthor/rollback-comm-world"
+    private_entry_key = "hub:rollbackviewer/viewer-private-world"
+
+    with override_settings(
+        ENV_HUB_PRIVATE_PUBLISH=True,
+        ENV_HUB_PUBLIC_PUBLISH=False,
+    ):
+        viewer_all = viewer_client.get(CATALOGUE_URL)
+        assert viewer_all.status_code == status.HTTP_200_OK, viewer_all.data
+        assert HarnessCatalogueListResponseSerializer(data=viewer_all.data).is_valid()
+        assert viewer_all.data["features"] == {
+            "private_registry": True,
+            "community_hub": False,
+        }
+        assert [item["hub_ref"] for item in viewer_all.data["results"]] == [
+            "@rollbackviewer/viewer-private-world"
+        ]
+        assert all(
+            item["source_kind"] != CatalogueSourceKind.COMMUNITY.value
+            for item in viewer_all.data["results"]
+        )
+        viewer_source_facets = [
+            option["value"] for option in viewer_all.data["facets"]["source"]
+        ]
+        assert CatalogueSourceKind.COMMUNITY.value not in viewer_source_facets
+        assert CatalogueSourceKind.ORGANIZATION.value in viewer_source_facets
+
+        viewer_comm = viewer_client.get(
+            CATALOGUE_URL, {"source": CatalogueSourceKind.COMMUNITY.value}
+        )
+        assert viewer_comm.status_code == status.HTTP_200_OK, viewer_comm.data
+        assert viewer_comm.data["results"] == []
+        assert viewer_comm.data["filtered_total"] == 0
+        assert all(
+            option["value"] != CatalogueSourceKind.COMMUNITY.value
+            for option in viewer_comm.data["facets"]["source"]
+        )
+
+        # Author org still sees its own workspace release, never tagged as source=community
+        author_all = author_client.get(CATALOGUE_URL)
+        assert author_all.status_code == status.HTTP_200_OK, author_all.data
+        assert author_all.data["features"] == {
+            "private_registry": True,
+            "community_hub": False,
+        }
+        assert all(
+            item["source_kind"] != CatalogueSourceKind.COMMUNITY.value
+            for item in author_all.data["results"]
+        )
+        assert all(
+            not item["can_moderate"] and not item["can_report"]
+            for item in author_all.data["results"]
+        )
+        assert all(
+            option["value"] != CatalogueSourceKind.COMMUNITY.value
+            for option in author_all.data["facets"]["source"]
+        )
+        author_comm = author_client.get(
+            CATALOGUE_URL, {"source": CatalogueSourceKind.COMMUNITY.value}
+        )
+        assert author_comm.status_code == status.HTTP_200_OK
+        assert author_comm.data["results"] == []
+
+        # Community hub interest is rejected (404), while private org hub interest still succeeds
+        comm_interest_resp = viewer_client.post(
+            CATALOGUE_INTEREST_URL,
+            {"entry_key": community_entry_key},
+            format="json",
+        )
+        assert comm_interest_resp.status_code == status.HTTP_404_NOT_FOUND
+
+        author_comm_interest_resp = author_client.post(
+            CATALOGUE_INTEREST_URL,
+            {"entry_key": community_entry_key},
+            format="json",
+        )
+        assert author_comm_interest_resp.status_code == status.HTTP_404_NOT_FOUND
+
+        private_interest_resp = viewer_client.post(
+            CATALOGUE_INTEREST_URL,
+            {"entry_key": private_entry_key},
+            format="json",
+        )
+        assert private_interest_resp.status_code == status.HTTP_200_OK
+        assert private_interest_resp.data["entry_key"] == private_entry_key
+
+    # Defensive facet check: _build_facets excludes community even if an entry has source_kind=community
+    synthetic_entry = {
+        "agent_type": "chat",
+        "task_type": None,
+        "category": "logistics",
+        "support_status": "checks_pending",
+        "splits": ["train"],
+        "source_kind": CatalogueSourceKind.COMMUNITY.value,
+        "release_status": "locked",
+    }
+    hidden_facets = _build_facets([synthetic_entry], include_community_source=False)
+    assert hidden_facets["source"] == []
+    shown_facets = _build_facets([synthetic_entry], include_community_source=True)
+    assert [option["value"] for option in shown_facets["source"]] == [
+        CatalogueSourceKind.COMMUNITY.value
+    ]
+
+    # Enabling both R2 and R3 restores community listing, facet, and interest
+    with override_settings(
+        ENV_HUB_PRIVATE_PUBLISH=True,
+        ENV_HUB_PUBLIC_PUBLISH=True,
+    ):
+        enabled_comm = viewer_client.get(
+            CATALOGUE_URL, {"source": CatalogueSourceKind.COMMUNITY.value}
+        )
+        assert enabled_comm.status_code == status.HTTP_200_OK, enabled_comm.data
+        assert enabled_comm.data["features"] == {
+            "private_registry": True,
+            "community_hub": True,
+        }
+        assert [item["hub_ref"] for item in enabled_comm.data["results"]] == [
+            "@rollbackauthor/rollback-comm-world"
+        ]
+        assert CatalogueSourceKind.COMMUNITY.value in [
+            option["value"] for option in enabled_comm.data["facets"]["source"]
+        ]
+        enabled_interest = viewer_client.post(
+            CATALOGUE_INTEREST_URL,
+            {"entry_key": community_entry_key},
+            format="json",
+        )
+        assert enabled_interest.status_code == status.HTTP_200_OK
+        assert enabled_interest.data["entry_key"] == community_entry_key

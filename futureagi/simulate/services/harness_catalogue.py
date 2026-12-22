@@ -295,12 +295,18 @@ class _PrivateHubLookup:
     versions: tuple[EnvHubVersion, ...]
 
 
+def _community_hub_enabled(*, private_registry_enabled: bool) -> bool:
+    return bool(
+        private_registry_enabled
+        and getattr(settings, "ENV_HUB_PUBLIC_PUBLISH", False)
+    )
+
+
 def _catalogue_features(*, private_registry_enabled: bool) -> dict[str, bool]:
     return {
         "private_registry": bool(private_registry_enabled),
-        "community_hub": bool(
-            private_registry_enabled
-            and getattr(settings, "ENV_HUB_PUBLIC_PUBLISH", False)
+        "community_hub": _community_hub_enabled(
+            private_registry_enabled=private_registry_enabled
         ),
     }
 
@@ -1314,10 +1320,10 @@ def _visible_entries(
         if include_private_hub
         else _PrivateHubLookup({}, {}, ())
     )
-    community_versions = _community_hub_versions() if include_private_hub else ()
-    community_hub_enabled = bool(
-        include_private_hub and getattr(settings, "ENV_HUB_PUBLIC_PUBLISH", False)
+    community_hub_enabled = _community_hub_enabled(
+        private_registry_enabled=include_private_hub
     )
+    community_versions = _community_hub_versions() if community_hub_enabled else ()
     user_is_maintainer = is_maintainer(user) if community_hub_enabled else False
     usage_by_digest = _usage_counts_by_digest(organization)
     interest_by_key = _interest_summary_by_key(organization, user)
@@ -1351,7 +1357,7 @@ def _visible_entries(
         else:
             matched_hub = _resolve_hub_version(release, hub_lookup)
             if (
-                include_private_hub
+                community_hub_enabled
                 and matched_hub is not None
                 and not bool(release.get("system"))
                 and not is_official_hub_version(matched_hub)
@@ -1465,7 +1471,10 @@ def _entry_exists_for_org(organization, workspace, entry_key: str) -> bool:
             .exists()
         )
     if entry_key.startswith("hub:"):
-        if not bool(getattr(settings, "ENV_HUB_PRIVATE_PUBLISH", False)):
+        private_registry_enabled = bool(
+            getattr(settings, "ENV_HUB_PRIVATE_PUBLISH", False)
+        )
+        if not private_registry_enabled:
             return False
         handle, sep, name = entry_key.removeprefix("hub:").partition("/")
         if not sep or not handle or not name:
@@ -1476,6 +1485,10 @@ def _entry_exists_for_org(organization, workspace, entry_key: str) -> bool:
             .exists()
         ):
             return True
+        if not _community_hub_enabled(
+            private_registry_enabled=private_registry_enabled
+        ):
+            return False
         return (
             public_versions()
             .filter(
@@ -1571,7 +1584,11 @@ def _facet_options(
     ]
 
 
-def _build_facets(entries: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+def _build_facets(
+    entries: list[dict[str, Any]],
+    *,
+    include_community_source: bool = True,
+) -> dict[str, list[dict[str, Any]]]:
     agent_counts: dict[str, int] = {}
     task_counts: dict[str, int] = {}
     category_counts: dict[str, int] = {}
@@ -1603,13 +1620,23 @@ def _build_facets(entries: list[dict[str, Any]]) -> dict[str, list[dict[str, Any
             release_counts.get(entry["release_status"], 0) + 1
         )
 
+    source_labels = (
+        SOURCE_LABELS
+        if include_community_source
+        else {
+            key: label
+            for key, label in SOURCE_LABELS.items()
+            if key != CatalogueSourceKind.COMMUNITY.value
+        }
+    )
+
     return {
         "agent_type": _facet_options(AGENT_TYPE_LABELS, agent_counts),
         "task_type": _facet_options(TASK_TYPE_LABELS, task_counts),
         "category": _facet_options(CATEGORY_LABELS, category_counts),
         "support": _facet_options(SUPPORT_LABELS, support_counts),
         "split": _facet_options(SPLIT_LABELS, split_counts),
-        "source": _facet_options(SOURCE_LABELS, source_counts),
+        "source": _facet_options(source_labels, source_counts),
         "release": _facet_options(RELEASE_STATUS_LABELS, release_counts),
     }
 
@@ -1636,13 +1663,19 @@ def list_catalogue(
         if include_private_hub is None
         else bool(include_private_hub)
     )
+    community_hub_enabled = _community_hub_enabled(
+        private_registry_enabled=private_registry_enabled
+    )
     all_entries = _visible_entries(
         organization,
         workspace,
         user,
         include_private_hub=private_registry_enabled,
     )
-    facets = _build_facets(all_entries)
+    facets = _build_facets(
+        all_entries,
+        include_community_source=community_hub_enabled,
+    )
 
     filtered = [
         entry

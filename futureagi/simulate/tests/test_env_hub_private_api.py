@@ -1675,7 +1675,7 @@ def test_publisher_claim_delegates_to_omega_hub_create_publisher() -> None:
 # ---------------------------------------------------------------------------
 
 
-@override_settings(ENV_HUB_PRIVATE_PUBLISH=True, ENV_HUB_PUBLIC_PUBLISH=False)
+@override_settings(ENV_HUB_PRIVATE_PUBLISH=True, ENV_HUB_PUBLIC_PUBLISH=True)
 def test_catalogue_source_organization_community_and_digest_deduplication(
     release_archive_store: dict[str, bytes],
 ) -> None:
@@ -1775,7 +1775,7 @@ def test_catalogue_source_organization_community_and_digest_deduplication(
     assert serializer.is_valid(), serializer.errors
     assert full_resp.data["features"] == {
         "private_registry": True,
-        "community_hub": False,
+        "community_hub": True,
     }
     assert full_resp.data["total"] == 3
     source_facet_sum = sum(
@@ -2080,7 +2080,7 @@ def test_flag_off_catalogue_preserves_parent_behavior_with_community_and_duplica
     assert "'official'" not in hub_sql[0]
 
 
-@override_settings(ENV_HUB_PRIVATE_PUBLISH=True, ENV_HUB_PUBLIC_PUBLISH=False)
+@override_settings(ENV_HUB_PRIVATE_PUBLISH=True, ENV_HUB_PUBLIC_PUBLISH=True)
 def test_catalogue_community_query_is_bounded_in_sql(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
