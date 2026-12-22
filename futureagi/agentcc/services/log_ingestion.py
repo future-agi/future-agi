@@ -1732,12 +1732,12 @@ def _outcome_event_row(event, orgs):
     event_id = _text(event.get("event_id"))
     if not event_id:
         return None, "missing_event_id"
-    if len(event_id) > AgentccRequestOutcome._meta.get_field("event_id").max_length:
+    if not _fits(AgentccRequestOutcome._meta.get_field("event_id"), event_id):
         return None, "event_id_too_long"  # cutting it could merge two events
     request_id = _text(event.get("generation_id"))
     if not request_id:
         return None, "missing_generation_id"
-    if len(request_id) > AgentccRequestOutcome._meta.get_field("request_id").max_length:
+    if not _fits(AgentccRequestOutcome._meta.get_field("request_id"), request_id):
         return None, "generation_id_too_long"  # a cut id joins the wrong request
     outcome, source = _text(event.get("outcome")), _text(event.get("source"))
     if outcome not in _EVENT_OUTCOMES:
