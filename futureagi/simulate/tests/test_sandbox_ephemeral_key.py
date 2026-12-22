@@ -210,15 +210,18 @@ def test_strict_ephemeral_key_mode_refuses_on_gateway_failure(monkeypatch):
     assert exc_info.value.status_code == 503
 
 
-# Readings and the reviewed writer run beside customer source, so they reach models
-# through the platform's endpoint on a per-run token and never hold a gateway key, not
-# even a per-run one.
+# Readings receive a run token alongside a temporary gateway key in the secrets file;
+# the reviewed scenario writer stays on its run token with no gateway key.
 PLATFORM_ORG = "7d1f6c1e-0000-4000-8000-000000000001"
 READING_ORG = "7d1f6c1e-0000-4000-8000-000000000004"
 
 
 @pytest.mark.django_db
-def test_reading_sandbox_gets_a_run_token_and_no_gateway_key(monkeypatch, settings):
+def test_reading_sandbox_gets_run_token_and_temporary_key_in_secrets_file_only(
+    monkeypatch, settings
+):
+    import json
+
     from simulate.services import agent_reading_sandbox, reading_model_credentials
 
     settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
@@ -231,7 +234,7 @@ def test_reading_sandbox_gets_a_run_token_and_no_gateway_key(monkeypatch, settin
     fake_client = MagicMock()
     fake_client.create_key.return_value = {
         "id": "key-reading-ephemeral-1",
-        "key": "sk-reading-ephemeral-value",
+        "key": "reading-ephemeral-val",
     }
 
     fake_sandbox = MagicMock()
@@ -249,6 +252,10 @@ def test_reading_sandbox_gets_a_run_token_and_no_gateway_key(monkeypatch, settin
             return_value=fake_client,
         ),
         patch(
+            "simulate.services.sandbox_ephemeral_key._resolve_platform_org_id",
+            return_value=PLATFORM_ORG,
+        ),
+        patch(
             "simulate.services.agent_reading_sandbox._provider",
             return_value=fake_provider,
         ),
@@ -262,18 +269,43 @@ def test_reading_sandbox_gets_a_run_token_and_no_gateway_key(monkeypatch, settin
             {"run_id": "r1"},
             {"futureagi.reading": "test"},
             organization_id=READING_ORG,
-        ) as (_sbx, ready_env, _timeout):
+        ) as (_sbx, ready_env, _timeout, secrets_material):
             token = ready_env["AGENTCC_API_KEY"]
             assert token.startswith(reading_model_credentials.TOKEN_PREFIX)
             assert ready_env["ALK_CLAUDE_GATEWAY_API_KEY"] == token
             assert reading_model_credentials.authorize(token).organization_id == (
                 READING_ORG
             )
+            assert agent_reading_sandbox.ALK_READING_DIRECT_GATEWAY_URL not in ready_env
+            assert (
+                agent_reading_sandbox.ALK_READING_DIRECT_GATEWAY_API_KEY
+                not in ready_env
+            )
+            assert (
+                secrets_material[
+                    agent_reading_sandbox.ALK_READING_DIRECT_GATEWAY_API_KEY
+                ]
+                == "reading-ephemeral-val"
+            )
 
+    uploads = {
+        call.args[1]: call.args[0]
+        for call in fake_sandbox.fs.upload_file.call_args_list
+    }
+    uploaded_secrets = json.loads(uploads[agent_reading_sandbox.SIMULATOR_SECRETS_PATH])
+    assert (
+        uploaded_secrets[agent_reading_sandbox.ALK_READING_DIRECT_GATEWAY_URL]
+        == "https://gateway.example"
+    )
+    assert (
+        uploaded_secrets[agent_reading_sandbox.ALK_READING_DIRECT_GATEWAY_API_KEY]
+        == "reading-ephemeral-val"
+    )
+    assert "reading-ephemeral-val" not in repr(ready_env)
     handed = repr(fake_sandbox.fs.upload_file.call_args_list) + repr(ready_env)
     assert "sk-shared-harness-key-reading" not in handed
-    assert "sk-reading-ephemeral-value" not in handed
-    fake_client.create_key.assert_not_called()
+    fake_client.create_key.assert_called_once()
+    fake_client.revoke_key.assert_called_once_with("key-reading-ephemeral-1")
     with pytest.raises(HostedHarnessError):
         reading_model_credentials.authorize(token)
 
@@ -1447,3 +1479,44 @@ def test_build_gateway_admin_client_falls_back_to_internal_url_without_admin_url
     assert client is not None
     assert client.base_url == "http://agentcc-gateway:8080"
     assert client.admin_base_url == "http://agentcc-gateway:8080"
+
+
+def test_issue_platform_sandbox_key_speech_relay_flag_controls_metadata(monkeypatch):
+    from simulate.services.sandbox_ephemeral_key import issue_platform_sandbox_key
+
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    fake_client = MagicMock()
+    fake_client.create_key.side_effect = [
+        {"id": "key-speech-default", "key": "ephemeral-speech-default"},
+        {"id": "key-speech-off", "key": "ephemeral-speech-off"},
+    ]
+
+    with (
+        patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=fake_client,
+        ),
+        patch(
+            "simulate.services.sandbox_ephemeral_key._resolve_platform_org_id",
+            return_value=PLATFORM_ORG,
+        ),
+    ):
+        default_key = issue_platform_sandbox_key(
+            run_id="run-speech-default",
+            models=["vertex_ai/gemini-3.7-flash"],
+            customer_organization_id=READING_ORG,
+        )
+        no_speech_key = issue_platform_sandbox_key(
+            run_id="run-speech-off",
+            models=["vertex_ai/gemini-3.7-flash"],
+            customer_organization_id=READING_ORG,
+            speech_relay=False,
+        )
+
+    assert default_key is not None and default_key.key_id == "key-speech-default"
+    assert no_speech_key is not None and no_speech_key.key_id == "key-speech-off"
+    default_meta = fake_client.create_key.call_args_list[0].kwargs["metadata"]
+    no_speech_meta = fake_client.create_key.call_args_list[1].kwargs["metadata"]
+    assert default_meta["auth_platform_speech"] == "true"
+    assert "auth_platform_speech" not in no_speech_meta
+    assert no_speech_meta["billing"] == "platform_funded"

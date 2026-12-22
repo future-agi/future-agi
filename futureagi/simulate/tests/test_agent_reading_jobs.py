@@ -19,6 +19,8 @@ from simulate.models import (
 from simulate.models.agent_setup import AgentVersionSetup
 from simulate.services import agent_reading_sandbox
 from simulate.services.agent_reading_sandbox import (
+    ALK_READING_DIRECT_GATEWAY_API_KEY,
+    ALK_READING_DIRECT_GATEWAY_URL,
     SECRETS_PATH,
     SIMULATOR_SECRETS_PATH,
     _launch_spec,
@@ -650,6 +652,7 @@ class TestReadingSandbox:
             _box,
             env,
             _timeout,
+            _material,
         ):
             pass
 
@@ -657,10 +660,22 @@ class TestReadingSandbox:
         secret_names = set(withheld) - {"HARNESS_OBSERVABILITY"}
         assert secret_names.isdisjoint(env)
         assert secret_names.isdisjoint(uploaded)
-        # The gateway's URL and key are replaced by the run's endpoint and token.
+        # The gateway's URL and key are replaced by the run's endpoint and token;
+        # the temporary gateway key travels only in the secrets file, never in env.
         expected = {**gateway, **_model_route(uploaded["AGENTCC_API_KEY"])}
         assert "harness-virtual-key" not in json.dumps([env, uploaded])
-        assert uploaded == {**expected, "HARNESS_OBSERVABILITY": "off"}
+        direct_key = uploaded[ALK_READING_DIRECT_GATEWAY_API_KEY]
+        assert direct_key
+        assert direct_key != "harness-virtual-key"
+        assert ALK_READING_DIRECT_GATEWAY_URL not in env
+        assert ALK_READING_DIRECT_GATEWAY_API_KEY not in env
+        assert direct_key not in json.dumps(env)
+        assert uploaded == {
+            **expected,
+            "HARNESS_OBSERVABILITY": "off",
+            ALK_READING_DIRECT_GATEWAY_URL: "https://gateway.example.test",
+            ALK_READING_DIRECT_GATEWAY_API_KEY: direct_key,
+        }
         assert env["HARNESS_OBSERVABILITY"] == "off"
         assert {name: env[name] for name in gateway} == expected
 

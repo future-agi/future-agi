@@ -173,6 +173,68 @@ class TestToken:
         assert HARNESS_KEY not in str(refused)
 
 
+class TestDirectRouteMark:
+    def test_mark_sets_remaining_life_and_claim_logs_once_per_token(self, monkeypatch):
+        clock = [1_700_000_000.0]
+        monkeypatch.setattr(credentials, "time", SimpleNamespace(time=lambda: clock[0]))
+        token = _mint(run_seconds=600)
+        grant = credentials.authorize(token)
+
+        assert credentials.claim_direct_route_backend_log(grant) is False
+
+        clock[0] += 100.0
+        timeouts: list[tuple[str, int]] = []
+        real_set = credentials.cache.set
+        real_add = credentials.cache.add
+
+        def _spy_set(key, value, timeout=None, *args, **kwargs):
+            timeouts.append(("set", timeout))
+            return real_set(key, value, timeout, *args, **kwargs)
+
+        def _spy_add(key, value, timeout=None, *args, **kwargs):
+            timeouts.append(("add", timeout))
+            return real_add(key, value, timeout, *args, **kwargs)
+
+        monkeypatch.setattr(credentials.cache, "set", _spy_set)
+        monkeypatch.setattr(credentials.cache, "add", _spy_add)
+
+        assert credentials.mark_direct_route(token) is True
+        assert credentials.claim_direct_route_backend_log(grant) is True
+        assert credentials.claim_direct_route_backend_log(grant) is False
+        # Remaining life after 100 s elapsed from (600 + 900) s lifetime is 1400 s.
+        assert timeouts[0] == ("set", 1400)
+        assert timeouts[1] == ("add", 1400)
+
+    def test_revoke_removes_both_direct_route_mark_and_logged_key(self):
+        token = _mint(run_seconds=600)
+        grant = credentials.authorize(token)
+
+        assert credentials.mark_direct_route(token) is True
+        assert credentials.claim_direct_route_backend_log(grant) is True
+        assert cache.get(credentials._direct_route_key(grant.digest)) is not None
+        assert (
+            cache.get(credentials._direct_route_fallback_logged_key(grant.digest))
+            is not None
+        )
+
+        credentials.revoke(token)
+
+        assert cache.get(credentials._direct_route_key(grant.digest)) is None
+        assert (
+            cache.get(credentials._direct_route_fallback_logged_key(grant.digest))
+            is None
+        )
+
+    def test_mark_on_expired_or_unknown_token_is_ignored(self, monkeypatch):
+        clock = [1_700_000_000.0]
+        monkeypatch.setattr(credentials, "time", SimpleNamespace(time=lambda: clock[0]))
+        token = _mint(run_seconds=60)
+        clock[0] += 60 + 15 * 60 + 1
+
+        assert credentials.mark_direct_route(token) is False
+        assert credentials.mark_direct_route("fagi_ep_rd_unknown") is False
+
+
 class TestRequestCheck:
     def test_only_the_runs_model_may_be_called(self):
         grant = credentials.authorize(_mint())
@@ -449,7 +511,7 @@ class TestReadingSandbox:
             assert where["ALK_CLAUDE_GATEWAY_URL"] == ENDPOINT
             assert where["AGENTCC_BASE_URL"] == ENDPOINT
         assert PLATFORM_HOST in reading.spec.allowed_domains
-        assert GATEWAY_HOST not in reading.spec.allowed_domains
+        assert GATEWAY_HOST in reading.spec.allowed_domains
         assert token in run.secret_values
         assert reading.sandbox.live == [ORG]
         assert _refusal(credentials.authorize, token).status_code == 401
