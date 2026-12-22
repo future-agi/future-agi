@@ -6,7 +6,6 @@ from typing import Any
 import jsonschema
 from django.core.exceptions import ValidationError
 from django.db import models, router, transaction
-from tfc.utils.base_model import BaseModel
 
 from agent_playground.models.choices import (
     RESERVED_NAME_CHARS,
@@ -15,6 +14,7 @@ from agent_playground.models.choices import (
 )
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node_template import NodeTemplate
+from tfc.utils.base_model import BaseModel
 
 # Keywords whose dict value maps names to subschemas (keep the names).
 _SCHEMA_NAME_MAPS = frozenset(

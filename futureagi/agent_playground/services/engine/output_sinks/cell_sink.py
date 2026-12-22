@@ -102,6 +102,7 @@ class CellOutputSink(BaseOutputSink):
     def store(self, context: OutputSinkContext) -> None:
         # Import here to avoid circular imports at module load time
         from django.db import router, transaction
+
         from model_hub.models.develop_dataset import Cell
 
         using = router.db_for_write(Cell)
