@@ -112,7 +112,7 @@ export function useWorldAgents(
   { persistedOnly = false } = {},
 ) {
   const { data, isLoading } = useConnectedAgents(
-    { page: 0, pageSize: AGENTS_LIMIT },
+    { page: "all", pageSize: AGENTS_LIMIT },
     // A connection in the Agents tab doesn't invalidate this tab's cache.
     persistedOnly ? { refetchOnWindowFocus: "always" } : undefined,
   );

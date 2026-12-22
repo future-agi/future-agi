@@ -63,8 +63,20 @@ describe("request log filter adapter", () => {
     ["model", "application", "service", "tags"].forEach((id) =>
       expect(field(id).allowCustomValue).toBe(true),
     );
+    // Provider accepts arbitrary typed names as a text field.
+    expect(field("provider").type).toBe("text");
     // The flags are a fixed "Yes" choice.
     expect(field("is_error").allowCustomValue).toBeUndefined();
+  });
+
+  it("keeps typed model and provider values even when no suggestions exist", () => {
+    const fields = requestFilterFields([], {});
+    expect(fields.find((f) => f.id === "model")).toMatchObject({
+      options: [],
+      allowCustomValue: true,
+    });
+    const flat = { model: "unlisted-model", provider: "unlisted-provider" };
+    expect(fromPanelValue(toPanelValue(flat))).toEqual(flat);
   });
 
   it("round-trips application, service and tag filters", () => {

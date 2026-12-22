@@ -36,7 +36,7 @@ import json
 import math
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from typing import Any, Optional
 
 from tracer.utils.skill_files_read import (
@@ -56,7 +56,14 @@ _OVERFLOW_KEY_PREFIXES = (
     "output.value",
     "retrieval.documents",
     "embedding.embeddings",
+    "raw_log",
 )
+
+
+def _is_overflow_key(key: str) -> bool:
+    if key == "raw_log" or key.startswith("raw_log."):
+        return True
+    return any(key.startswith(p) for p in _OVERFLOW_KEY_PREFIXES if p != "raw_log")
 
 
 @dataclass
@@ -153,7 +160,7 @@ def split_attributes(
             # PG JSON object keys are always strings; defensive.
             extra[str(k)] = v
             continue
-        if any(k.startswith(p) for p in _OVERFLOW_KEY_PREFIXES):
+        if _is_overflow_key(k):
             extra[k] = v
             continue
 
@@ -725,3 +732,48 @@ def row_to_tuple(r: CHSpanRow) -> tuple:
         r.updated_at,
         r.is_deleted,
     )
+
+
+# ``spans`` is PARTITION BY toDate(start_time) (002_spans_v2.sql), and
+# ClickHouse refuses an insert block that touches more partitions than
+# max_partitions_per_insert_block (default 100; nothing here raises it).
+MAX_PARTITION_DAYS_PER_INSERT = 100
+_START_TIME_AT = CH_INSERT_COLUMNS.index("start_time")
+
+
+def _partition_day(value: Any) -> Any:
+    """The UTC day of a ``start_time`` value: its ``spans`` partition.
+
+    A naive datetime is taken as UTC, the zone of the column.
+    """
+    if isinstance(value, datetime):
+        if value.tzinfo is not None:
+            value = value.astimezone(UTC)
+        return value.date()
+    return value
+
+
+def split_by_partition_day(
+    rows: list[Any], *, max_days: int = MAX_PARTITION_DAYS_PER_INSERT
+) -> list[list[Any]]:
+    """``rows`` (``spans`` rows in ``CH_INSERT_COLUMNS`` order, extra trailing
+    columns allowed) cut into blocks that each touch at most ``max_days``
+    ``start_time`` days, so no block exceeds the partitions-per-insert limit.
+
+    Days go to blocks in the order they first appear, and rows keep their
+    order inside a block. A batch of ``max_days`` days or fewer comes back as
+    one block holding every row in its original order. Rows of one sort key
+    share an hour, hence a day, so they always stay in one block.
+    """
+    block_of_day: dict[Any, int] = {}
+    blocks: list[list[Any]] = []
+    for row in rows:
+        day = _partition_day(row[_START_TIME_AT])
+        block = block_of_day.get(day)
+        if block is None:
+            block = len(block_of_day) // max_days
+            block_of_day[day] = block
+            if block == len(blocks):
+                blocks.append([])
+        blocks[block].append(row)
+    return blocks

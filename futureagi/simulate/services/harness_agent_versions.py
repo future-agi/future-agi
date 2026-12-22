@@ -3413,28 +3413,92 @@ def requested_here(
 def _default_lineage(environment: HostedHarnessJob) -> set[Any]:
     """The environment's default agent version and the versions it descends from,
     up to one another environment made and this one never asked for: its ancestors
-    are that environment's."""
+    are that environment's.
+
+    Loads the agent definition's runtime ancestry links in one query when the
+    organization and definition are known, falling back to an iterative parent
+    walk only when the starting row is outside that scope.
+    """
+    start_version_id = environment.agent_version_id
+    if not start_version_id:
+        return set()
+
     lineage: set[Any] = set()
-    rows = HarnessAgentVersionRuntime.no_workspace_objects.filter(
-        agent_version_id=environment.agent_version_id
+    org_id = getattr(environment, "organization_id", None)
+    start_row = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=start_version_id
+        )
+        .values_list(
+            "id",
+            "parent_id",
+            "agent_version_id",
+            "agent_definition_id",
+            "agent_payload__created_for_environment",
+            "agent_payload__requested_by_environments",
+        )
+        .first()
     )
-    while environment.agent_version_id:
-        found = rows.values_list(
+    if start_row is None:
+        return {start_version_id}
+
+    _, parent_id, version_id, definition_id, created_for, requested_by = start_row
+    lineage.add(version_id)
+    if not parent_id or (
+        created_for and not requested_here(requested_by, created_for, environment.id)
+    ):
+        lineage.add(start_version_id)
+        return lineage
+
+    # Read all ancestry links for this agent definition in one query instead of
+    # walking parent_id one row at a time across environments.
+    qs = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_definition_id=definition_id
+    )
+    if org_id is not None:
+        qs = qs.filter(organization_id=org_id)
+    by_runtime_id = {
+        row_id: (row_parent_id, row_version_id, row_created_for, row_requested_by)
+        for (
+            row_id,
+            row_parent_id,
+            row_version_id,
+            row_created_for,
+            row_requested_by,
+        ) in qs.values_list(
+            "id",
             "parent_id",
             "agent_version_id",
             "agent_payload__created_for_environment",
             "agent_payload__requested_by_environments",
-        ).first()
-        if found is None or found[1] in lineage:
+        )
+    }
+
+    cursor: Any = parent_id
+    while cursor:
+        node = by_runtime_id.get(cursor)
+        if node is None:
+            # Cross-definition/org fallback: read the remaining link directly.
+            node = (
+                HarnessAgentVersionRuntime.no_workspace_objects.filter(id=cursor)
+                .values_list(
+                    "parent_id",
+                    "agent_version_id",
+                    "agent_payload__created_for_environment",
+                    "agent_payload__requested_by_environments",
+                )
+                .first()
+            )
+        if node is None or node[1] in lineage:
             break
-        lineage.add(found[1])
-        if not found[0] or (
-            found[2] and not requested_here(found[3], found[2], environment.id)
+        lineage.add(node[1])
+        if not node[0] or (
+            node[2] and not requested_here(node[3], node[2], environment.id)
         ):
             break
-        rows = HarnessAgentVersionRuntime.no_workspace_objects.filter(id=found[0])
-    if environment.agent_version_id:
-        lineage.add(environment.agent_version_id)
+        cursor = node[0]
+
+    lineage.add(start_version_id)
     return lineage
 
 
@@ -4343,9 +4407,67 @@ def _held_elsewhere(
             agent_version__agent_definition_id=version.agent_definition_id,
         )
         .exclude(id=by_environment)
-        .only("id", "agent_version_id")
+        .only("id", "agent_version_id", "organization_id")
     )
     return any(version.id in _default_lineage(other) for other in others)
+
+
+def _held_elsewhere_ids(
+    by_environment: Any,
+    versions: Iterable[AgentVersion],
+    runtimes: Mapping[Any, Any],
+) -> set[Any]:
+    """Subset of ``versions`` IDs that another environment made or whose default
+    descends from them, fetched once for a versions list read."""
+    candidate_list = list(versions)
+    if not candidate_list:
+        return set()
+
+    held: set[Any] = set()
+    created_for_by_version: dict[Any, str] = {}
+    for version in candidate_list:
+        runtime = runtimes.get(version.id)
+        created_for = getattr(runtime, "asked_for", None)
+        if created_for and str(created_for) != str(by_environment):
+            created_for_by_version[version.id] = str(created_for)
+
+    if created_for_by_version:
+        live_creators = {
+            str(env_id)
+            for env_id in HostedHarnessJob.no_workspace_objects.filter(
+                id__in=set(created_for_by_version.values()),
+                environment__isnull=True,
+            ).values_list("id", flat=True)
+        }
+        for version_id, creator_id in created_for_by_version.items():
+            if creator_id in live_creators:
+                held.add(version_id)
+
+    remaining = [version for version in candidate_list if version.id not in held]
+    if not remaining:
+        return held
+
+    scopes = {
+        (version.organization_id, version.agent_definition_id) for version in remaining
+    }
+    other_lineage: set[Any] = set()
+    for organization_id, definition_id in scopes:
+        others = (
+            HostedHarnessJob.no_workspace_objects.filter(
+                organization_id=organization_id,
+                environment__isnull=True,
+                agent_version__agent_definition_id=definition_id,
+            )
+            .exclude(id=by_environment)
+            .only("id", "agent_version_id", "organization_id")
+        )
+        for other in others:
+            other_lineage.update(_default_lineage(other))
+
+    for version in remaining:
+        if version.id in other_lineage:
+            held.add(version.id)
+    return held
 
 
 def _discarded_by(runtime: HarnessAgentVersionRuntime, by_environment: Any) -> bool:

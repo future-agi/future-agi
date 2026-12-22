@@ -1,7 +1,7 @@
 import { test } from '../../lib/mock-model-fixtures';
 import { runCatalogResultTypes } from './catalog-result-types.parts';
 
-test.use({ evalBackground: true });
+test.use({ evalBackground: true, viewport: { width: 1600, height: 1100 } });
 
 // Companion of EVAL-E2E-003 (catalog-result-types.spec.ts): no @flow tag or new id;
 // keeping the EVAL-E2E-003: prefix preserves quarantine matching (lib/quarantine.ts).

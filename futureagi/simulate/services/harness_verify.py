@@ -32,6 +32,7 @@ from simulate.services.harness_versioning.locked_versions import (
     LockedVersionSplits,
     locked_version_splits,
     pair_locked_version,
+    pair_locked_version_id,
 )
 from simulate.services.harness_versioning.pair_exclusions import pair_exclusions
 from simulate.services.harness_versioning.read import version_not_found
@@ -110,7 +111,7 @@ def ensure_held_back(environment: HostedHarnessJob) -> HeldBack | None:
     if not _behind(
         chosen,
         environment.suite_version_id,
-        _pair_lock(environment),
+        _pair_lock_id(environment),
         _permanent_test_keys(environment),
     ):
         return chosen
@@ -131,7 +132,7 @@ def _stored(
                 id=environment.id
             )
             before = held_back(locked)
-            chosen = _next(locked, before, _pair_lock(locked), shown, read=read)
+            chosen = _next(locked, before, shown, read=read)
             if chosen is not None and chosen != before:
                 raw_payload = locked.payload
                 base_payload = (
@@ -164,17 +165,18 @@ def _stored(
 def _next(
     environment: HostedHarnessJob,
     chosen: HeldBack | None,
-    lock: LockedVersionSplits | None,
     shown: frozenset[str],
     *,
     read: bool,
 ) -> HeldBack | None:
     """The set ``_stored`` stores in place of ``chosen``: carried to the environment's
-    default suite or its pair's ``lock`` when behind, with ``shown`` among its seen
+    default suite or its pair's lock when behind, with ``shown`` among its seen
     cases, and on a coding agent's call (``read``) every seen case marked read. Reads
     the database only; stores nothing."""
     permanent_test_keys = _permanent_test_keys(environment)
-    if _behind(chosen, environment.suite_version_id, lock, permanent_test_keys):
+    lock_id = _pair_lock_id(environment)
+    if _behind(chosen, environment.suite_version_id, lock_id, permanent_test_keys):
+        lock = _pair_lock(environment) if lock_id is not None else None
         chosen = (
             _carried(environment, chosen, shown, permanent_test_keys)
             if lock is None
@@ -186,6 +188,18 @@ def _next(
     if read and chosen is not None:
         chosen = replace(chosen, read_keys=chosen.seen_keys)
     return chosen
+
+
+def _pair_lock_id(environment: HostedHarnessJob) -> UUID | None:
+    """The live locked version ID of the environment's default pair, if any."""
+    if (
+        environment.environment_version_id is None
+        or environment.suite_version_id is None
+    ):
+        return None
+    return pair_locked_version_id(
+        environment.environment_version_id, environment.suite_version_id
+    )
 
 
 def _pair_lock(environment: HostedHarnessJob) -> LockedVersionSplits | None:
@@ -213,15 +227,16 @@ def _permanent_test_keys(environment: HostedHarnessJob) -> frozenset[str]:
 def _behind(
     chosen: HeldBack | None,
     suite_version_id: UUID | None,
-    lock: LockedVersionSplits | None,
+    lock: LockedVersionSplits | UUID | None,
     permanent_test_keys: frozenset[str] = frozenset(),
 ) -> bool:
     """Whether the set is still to be chosen from, or carried to, the default suite,
     or the default pair's lock or permanent TEST splits changed since it was chosen."""
+    lock_id = lock if isinstance(lock, UUID) or lock is None else lock.id
     return suite_version_id is not None and (
         chosen is None
         or chosen.suite_version_id != suite_version_id
-        or chosen.locked_version_id != (lock.id if lock is not None else None)
+        or chosen.locked_version_id != lock_id
         or bool(permanent_test_keys - set(chosen.scenario_keys) - set(chosen.read_keys))
     )
 
@@ -342,7 +357,9 @@ def read_held_back(
         return None
     if (
         chosen is not None
-        and not _behind(chosen, environment.suite_version_id, _pair_lock(environment))
+        and not _behind(
+            chosen, environment.suite_version_id, _pair_lock_id(environment)
+        )
         and chosen.read_keys == chosen.seen_keys
         and keys.issubset({*chosen.scenario_keys, *chosen.seen_keys})
     ):
@@ -359,7 +376,7 @@ def preview_held_back(environment: HostedHarnessJob) -> HeldBack | None:
     chosen = held_back(environment)
     if chosen is None and environment.suite_version_id is None:
         return None
-    return _next(environment, chosen, _pair_lock(environment), frozenset(), read=True)
+    return _next(environment, chosen, frozenset(), read=True)
 
 
 def preview_required_held_back(environment: HostedHarnessJob) -> HeldBack:

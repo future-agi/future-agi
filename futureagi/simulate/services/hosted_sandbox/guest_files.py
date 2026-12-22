@@ -9,15 +9,17 @@ Every provider offers ``process.exec``, so this works the same on each.
 from __future__ import annotations
 
 import base64
-import io
 import posixpath
 import re
 import shlex
+import tempfile
 import threading
 from collections import OrderedDict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import structlog
 
@@ -37,6 +39,8 @@ class SandboxFileTooLargeError(SandboxProviderError):
 
 
 PROBE_ABSENT = "futureagi-path-absent"
+# System directories only so guest-writable PATH entries cannot alter read helpers.
+_SYSTEM_PATH = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 
 def file_probe(path: str) -> str:
@@ -84,10 +88,12 @@ def capped_file_head(sandbox: Any, path: str, timeout: int, limit: int) -> bytes
     if limit < 0:
         raise ValueError("negative file size limit")
     read = sandbox.process.exec(
-        f"{file_probe(path)}; t=$(mktemp) || exit 2; "
+        f"{_SYSTEM_PATH}; {file_probe(path)}; t=$(mktemp) || exit 2; "
         f'head -c {limit + 1} {shlex.quote(path)} >"$t" 2>/dev/null; s=$?; '
-        'wc -c <"$t"; base64 <"$t"; b=$?; rm -f "$t"; '
-        'test "$s" -eq 0 && test "$b" -eq 0 || exit 2',
+        'n=$(wc -c <"$t") || { rm -f "$t"; exit 2; }; '
+        'printf "%s\n" "$n"; b=0; '
+        f'if [ "$n" -le {limit} ]; then base64 <"$t"; b=$?; fi; '
+        'rm -f "$t"; test "$s" -eq 0 && test "$b" -eq 0 || exit 2',
         timeout=timeout,
     )
     if probe_reports_absence(read):
@@ -115,24 +121,43 @@ def capped_file_head(sandbox: Any, path: str, timeout: int, limit: int) -> bytes
 
 # Authoring and bundle snapshots have a 512 MiB budget for their member bodies.
 AUTHORING_ARCHIVE_MAX_BYTES = 512 * 1024 * 1024
+# Keep small archives in memory and spill larger ones to disk.
+ARCHIVE_SPOOL_MEMORY_BYTES = 4 * 1024 * 1024
+
+
+@contextmanager
+def read_archive_to_spool(
+    sandbox: Any,
+    path: str,
+    limit: int = AUTHORING_ARCHIVE_MAX_BYTES,
+    *,
+    timeout: int,
+    max_memory: int = ARCHIVE_SPOOL_MEMORY_BYTES,
+) -> Iterator[IO[bytes]]:
+    """Stream a binary archive into a disk-backed spool, stopping past the budget."""
+    chunks = sandbox.fs.download_file_stream(path, timeout)
+    written = 0
+    with tempfile.SpooledTemporaryFile(max_size=max_memory, mode="w+b") as spool:
+        try:
+            for chunk in chunks:
+                if len(chunk) > limit - written:
+                    raise SandboxFileTooLargeError(f"{path} is over {limit} bytes")
+                spool.write(chunk)
+                written += len(chunk)
+        finally:
+            close = getattr(chunks, "close", None)
+            if close is not None:
+                close()
+        spool.seek(0)
+        yield spool
 
 
 def read_archive_bytes(
     sandbox: Any, path: str, limit: int = AUTHORING_ARCHIVE_MAX_BYTES, *, timeout: int
 ) -> bytes:
     """Stream binary archives, stopping before buffering a chunk past the budget."""
-    chunks = sandbox.fs.download_file_stream(path, timeout)
-    with io.BytesIO() as body:
-        try:
-            for chunk in chunks:
-                if len(chunk) > limit - body.tell():
-                    raise SandboxFileTooLargeError(f"{path} is over {limit} bytes")
-                body.write(chunk)
-            return body.getvalue()
-        finally:
-            close = getattr(chunks, "close", None)
-            if close is not None:
-                close()
+    with read_archive_to_spool(sandbox, path, limit=limit, timeout=timeout) as spool:
+        return spool.read()
 
 
 def read_file_head(sandbox: Any, path: str, max_bytes: int, *, timeout: int) -> bytes:
@@ -161,7 +186,7 @@ def read_event_window(
     if min(tail_limit, stage_limit) <= 0:
         raise ValueError("nonpositive event window limit")
     read = sandbox.process.exec(
-        f"{file_probe(path)}; python -I -S -c {_event_reader()} "
+        f"{_SYSTEM_PATH}; {file_probe(path)}; python -I -S -c {_event_reader()} "
         f"{shlex.quote(path)} {tail_limit} {stage_limit}",
         timeout=timeout,
     )

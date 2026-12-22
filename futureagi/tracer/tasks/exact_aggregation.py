@@ -31,6 +31,7 @@ from tracer.services.exact_aggregation_cache import (
     exact_payload_is_complete,
     finish_exact_refresh,
     publish_exact_snapshot_for_refresh,
+    record_exact_refresh_busy,
     refresh_claim_is_current,
     start_exact_refresh,
 )
@@ -422,9 +423,11 @@ def refresh_exact_aggregation_snapshot(
         succeeded = published is not None
     except ExactRefreshBusy:
         busy = True
+        delay = record_exact_refresh_busy(namespace, identity)
         logger.info(
             "exact_aggregation_background_refresh_busy",
             namespace=namespace,
+            retry_after_seconds=delay,
         )
     except Exception as exc:
         # Never log identity values, SQL, or database diagnostics at this

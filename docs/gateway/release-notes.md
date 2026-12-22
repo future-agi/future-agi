@@ -21,28 +21,35 @@ Limiting) replace parts of C66:
   not limited per user, and the key's owner is still not a user here.
 - `global_tpm` and `per_key_tpm` now admit a request only when its estimate
   fits in what is left of the minute. The estimate is the prompt plus
-  `max_completion_tokens` or `max_tokens`, or, when the request sets
-  neither, plus the model's maximum output capped at the new
-  `default_output_tokens` (4096 when unset; at most 1024 for a model the
-  gateway does not know). When the request finishes, the estimate is
-  replaced by the usage it reports, and a request that failed with no answer
-  counts none.
+  `max_completion_tokens` or `max_tokens`. When the request sets neither,
+  the prompt alone is held, as before, unless the organization sets the new
+  `default_output_tokens`: then the model's maximum output capped at that
+  number is added (at most 1024 for a model the gateway does not know). A
+  key's own `rate_limit_tpm` adds no output for such a request. When the
+  request finishes, the estimate is replaced by the usage it reports, and a
+  request that failed with no answer counts none.
 - A request whose estimate alone is larger than a token limit is refused at
   once with 429 `rate_limit_exceeded` (on Anthropic Messages and Gemini,
   that API's own error), metadata `retryable: false` and
   `estimated_tokens`, and no `Retry-After`: it can never fit.
 
 Proof: `internal/plugins/ratelimit` `TestStrictTPMRejectsSingleOversizedRequest`,
-`TestMultiScope_NativePassThroughTPMEstimationAndCap4096`,
+`TestMultiScope_NativePassThroughTPMEstimationAndCap4096` (with
+`default_output_tokens` 4096), `TestMultiScope_UnsetDefaultOutputTokensReservesPromptOnly`,
+`TestTokenLimit_KeyOwnLimitReservesNoOutputWithoutMaxTokens`,
 `TestR7RoutesOrgRPMCounted` and `TestR7RoutesOrgTPMCounted` (embeddings
 among the counted routes), `TestR7RoutesNotCounted`, `TestR7RoutesPerUserRPM`,
 `internal/tenant` `TestRateLimitConfig*`; console
 `settings/RateLimitingConfigTab.R7Limits.test.jsx`.
 
-**Who notices:** an organization whose token limit is below about 4,000
-tokens plus a typical prompt. Its requests without `max_tokens` are now
-refused every time. Set `max_tokens` on them, or lower "Output tokens
-assumed per request" (`default_output_tokens`) in the Rate Limiting tab.
+**Who notices:** an organization with a token limit whose requests set a
+`max_tokens` (or a prompt) larger than the limit: those are now refused every
+time. A config saved before `default_output_tokens` existed keeps its
+meaning: requests without `max_tokens` still hold their prompt only. An
+organization that sets "Output tokens assumed per request"
+(`default_output_tokens`) in the Rate Limiting tab opts into holding that
+output too, and its requests without `max_tokens` are refused every time
+when the prompt plus that number is above its token limit.
 Embeddings traffic now counts against the organization's limits.
 
 ### Model Hub provider and BYOK keys are encrypted at rest by default

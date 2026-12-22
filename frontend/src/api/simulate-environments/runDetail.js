@@ -21,6 +21,7 @@ import {
   runStateFor,
 } from "src/sections/simulate/environments/workspace/runs/runs.constants";
 import { TRIAL_UNDER_WAY } from "src/sections/simulate/environments/workspace/runs/detail/trialChanges.constants";
+import { RUN_STOP_STATUS } from "src/sections/simulate/environments/workspace/runs/detail/live/liveStop.constants";
 import {
   sanitizeToolPayload,
   sanitizeTranscriptDetailed,
@@ -37,6 +38,16 @@ import {
   MIN_FALLBACK_POLL_MS,
   useEnvironmentStatusSocket,
 } from "src/hooks/useEnvironmentStatusSocket";
+
+const SETTLED_STOP_STATUSES = new Set([
+  RUN_STOP_STATUS.CONFIRMED,
+  RUN_STOP_STATUS.UNCONFIRMED,
+  RUN_STOP_STATUS.CLEANUP_FAILED,
+]);
+
+const isExecutionStopSettled = (execution) =>
+  execution?.status === "cancelling" &&
+  SETTLED_STOP_STATUSES.has(execution?.stop?.status);
 
 /**
  * The run/execution DETAIL data source.
@@ -228,9 +239,11 @@ export function useRunDetail(
     refetchInterval: (queryState) =>
       fallbackRefetchInterval(queryState, {
         active:
-          ACTIVE_EXECUTION_STATUSES.has(
+          (ACTIVE_EXECUTION_STATUSES.has(
             queryState.state.data?.execution?.status,
-          ) || queryState.state.data?.summary?.scoring?.pending > 0,
+          ) &&
+            !isExecutionStopSettled(queryState.state.data?.execution)) ||
+          queryState.state.data?.summary?.scoring?.pending > 0,
         baseMs: MIN_FALLBACK_POLL_MS,
       }),
     staleTime: 1000 * 60 * 5,
@@ -290,7 +303,9 @@ export function useRunDetail(
       completedAt: execution.completed_at ?? null,
       status:
         execution.status === "cancelling"
-          ? "cancelling"
+          ? isExecutionStopSettled(execution)
+            ? "cancelled"
+            : "cancelling"
           : staleQueued
             ? summary?.outcomes?.passed > 0
               ? "passed"

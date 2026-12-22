@@ -186,7 +186,13 @@ def resolve_charge_event_id(
 
 
 def build_usage_events(
-    evaluator, *, org_id, cell_or_run_id, amount, charge_event_id=None
+    evaluator,
+    *,
+    org_id,
+    cell_or_run_id,
+    amount,
+    charge_event_id=None,
+    extra_properties=None,
 ):
     """One event per attempt the client made: a 429 then a success is two
     events. Only the successful attempt carries ``amount`` and token units (the
@@ -196,6 +202,7 @@ def build_usage_events(
     alone (usage_event_id), or to a previously recorded legacy charge id during
     a mixed-version rollout."""
     actual = evaluator.last_jev or {}
+    extra = dict(extra_properties) if extra_properties else {}
     resolved_charge_id = charge_event_id or usage_event_id(cell_or_run_id, None)
     events = []
     for record in evaluator.client.attempts:
@@ -213,6 +220,7 @@ def build_usage_events(
                 event_type=BillingEventType.JEV_EVALUATOR.value,
                 amount=amount if success else 0,
                 properties={
+                    **extra,
                     "provider": getattr(evaluator, "connection", JEV_PROVIDER),
                     "service": JEV_SERVICE,
                     "requested_model": evaluator._model,
@@ -239,7 +247,7 @@ def credits_per_answer():
     return billing_config.calculate_ai_credits(billing_config.get_eval_per_run_fee())
 
 
-def emit_usage_events(evaluator, *, org_id, cell_or_run_id):
+def emit_usage_events(evaluator, *, org_id, cell_or_run_id, extra_properties=None):
     """Emit a completed run's events at the flat per-run eval fee in credits, and return
     the credits they bill."""
     from ee.usage.services.emitter import emit
@@ -251,6 +259,7 @@ def emit_usage_events(evaluator, *, org_id, cell_or_run_id):
         org_id=org_id,
         cell_or_run_id=cell_or_run_id,
         amount=amount,
+        extra_properties=extra_properties,
         charge_event_id=charge_event_id,
     )
     for event in events:
