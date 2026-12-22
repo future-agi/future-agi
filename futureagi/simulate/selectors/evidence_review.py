@@ -39,6 +39,7 @@ from simulate.selectors.evidence_import import (
     _stored,
     _texts,
     current_evidence,
+    is_call_simulated,
     is_dataset,
     is_production,
     is_simulated,
@@ -401,6 +402,7 @@ def case_detail(
         duplicate_of=repeated.get(case.duplicate_of_id)
         if case.duplicate_of_id
         else None,
+        simulated=is_call_simulated(evidence_import, evidence),
     )
     if evidence is None:
         redaction_counts: list[dict[str, Any]] = []

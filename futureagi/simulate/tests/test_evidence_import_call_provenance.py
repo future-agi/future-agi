@@ -68,6 +68,10 @@ def _review_url(environment, import_id) -> str:
     return f"{ENVIRONMENTS}/{environment.id}/evidence-imports/{import_id}/review/"
 
 
+def _case_url(env, import_id, case_id) -> str:
+    return f"{ENVIRONMENTS}/{env.id}/evidence-imports/{import_id}/cases/{case_id}/"
+
+
 class TestSimulatedBySource:
     def test_marks_and_simulated_provider_ids_classify_each_call(
         self, organization, workspace, project
@@ -141,6 +145,19 @@ class TestCallImportProvenance:
 
         made = EvidenceImport.no_workspace_objects.get(id=response.data["id"])
         case_ids = dict(made.cases.values_list("source_id", "id"))
+        with _observe(found):
+            sim_detail = client.get(
+                _case_url(environment, response.data["id"], case_ids[sim])
+            )
+            prod_detail = client.get(
+                _case_url(environment, response.data["id"], case_ids[prod])
+            )
+
+        assert sim_detail.status_code == status.HTTP_200_OK, sim_detail.data
+        assert sim_detail.data["simulated"] is True
+        assert prod_detail.status_code == status.HTTP_200_OK, prod_detail.data
+        assert prod_detail.data["simulated"] is False
+
         doc = evidence_document(made, list(case_ids.values()), evidence=found)
 
         assert "Some of these calls are simulated and some are production" in doc
