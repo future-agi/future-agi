@@ -321,7 +321,7 @@ def test_check_stopped_at_its_time_limit_changes_no_alert(
     open_entry = UserAlertMonitorLog.objects.create(
         alert=user_alert_monitor, type="critical", message="an earlier alert"
     )
-    results: List[Any] = [_stopped_at_the_time_limit()]
+    results: list[Any] = [_stopped_at_the_time_limit()]
     if stopped_statement == "history":
         results.insert(0, _ch_result([{"value": 1_000_000.0}]))
     patcher = _patch_ch(results)
