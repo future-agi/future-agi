@@ -212,7 +212,11 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	// Unlike native pass-through, a routed canonical request must be fully
 	// readable; otherwise routing/translation could silently lose its input.
 	if unreadable != "" {
-		writeAnthropicErrorFromError(w, models.ErrBadRequest("invalid_request", unreadable))
+		refusal := models.ErrBadRequest("invalid_request", unreadable)
+		if ctx.Err() != nil { // the request ran out of time, not a bad body
+			refusal = models.ErrRequestTimeout("request timed out before provider call")
+		}
+		writeAnthropicErrorFromError(w, refusal)
 		return
 	}
 

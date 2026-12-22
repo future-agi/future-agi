@@ -81,7 +81,7 @@ func NewEngine(plugins ...Plugin) *Engine {
 	for _, p := range sorted {
 		if pc, ok := p.(PostCommit); ok && pc.IsPostCommit() {
 			pub = append(pub, p)
-		} else if pp, ok := p.(PostParallel); ok && pp.IsPostParallel() {
+		} else if isObserver(p) {
 			par = append(par, p)
 		} else {
 			seq = append(seq, p)
@@ -106,6 +106,12 @@ func NewEngine(plugins ...Plugin) *Engine {
 		postCommit:     pub,
 		postParallel:   par,
 	}
+}
+
+// isObserver reports whether p only reads the request (PostParallel).
+func isObserver(p Plugin) bool {
+	pp, ok := p.(PostParallel)
+	return ok && pp.IsPostParallel()
 }
 
 // Process executes the plugin pipeline: pre-plugins → provider call → post-plugins.
@@ -153,6 +159,12 @@ func (e *Engine) process(ctx context.Context, rc *models.RequestContext, provide
 				e.RunPostPlugins(ctx, rc)
 				return err
 			}
+		}
+		// A caller let in after its time ran out gets the timeout below. A
+		// plugin from here on would refuse it for a body it cannot read in time.
+		// The observers still see the request: the trace starts its span here.
+		if p.Priority() >= guardrailPolicyPriority && ctx.Err() != nil && !isObserver(p) {
+			continue
 		}
 		if p.Name() == "guardrails" {
 			guardrailPolicyChecked = true

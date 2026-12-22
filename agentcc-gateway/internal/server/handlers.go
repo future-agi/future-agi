@@ -1374,25 +1374,33 @@ func (h *Handlers) servingProvider(rc *models.RequestContext) (providers.Provide
 // resolveTimeout holds it at server.max_request_timeout; an async job runs to
 // it (AsyncMiddleware).
 func (h *Handlers) requestTimeout(rc *models.RequestContext, r *http.Request) time.Duration {
-	if d, ok := middleware.RequestTimeoutHeader(r); ok {
-		return d
+	own, ok := h.orgModelTimeout(rc, r)
+	if !ok {
+		own = h.nodeModelTimeout(rc.Model)
 	}
-	if d, ok := h.orgModelTimeout(rc, r); ok {
-		return d
-	}
-	return h.nodeModelTimeout(rc.Model)
+	return headerTimeoutOr(r, own)
 }
 
 // requestTimeoutFor is requestTimeout under orgCfg, the org config the
 // request is routed by: the effective one on chat.
 func (h *Handlers) requestTimeoutFor(rc *models.RequestContext, r *http.Request, orgCfg *tenant.OrgConfig) time.Duration {
-	if d, ok := middleware.RequestTimeoutHeader(r); ok {
+	own, ok := orgModelTimeoutFor(orgCfg, rc.Model)
+	if !ok {
+		own = h.nodeModelTimeout(rc.Model)
+	}
+	return headerTimeoutOr(r, own)
+}
+
+// headerTimeoutOr is the request's timeout header, else own, the gateway's
+// timeout for the request. It records own on the request either way, so a call
+// the header ends can be told from one the gateway would have ended by then
+// (models.EndedByCaller).
+func headerTimeoutOr(r *http.Request, own time.Duration) time.Duration {
+	models.SetGatewayTimeout(r.Context(), own)
+	if d, asked := middleware.RequestTimeoutHeader(r); asked {
 		return d
 	}
-	if d, ok := orgModelTimeoutFor(orgCfg, rc.Model); ok {
-		return d
-	}
-	return h.nodeModelTimeout(rc.Model)
+	return own
 }
 
 // resolveTimeout returns the effective timeout for a request under the
