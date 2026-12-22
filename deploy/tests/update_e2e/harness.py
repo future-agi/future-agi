@@ -667,6 +667,10 @@ def write_deployment_files(root: Path, *, registry: str, prefix: str, variant: s
 E2E_OPERATOR_PEPPER = "e2e-operator-pepper-0123456789abcdef0123456789abcdef"
 E2E_OPERATOR_MCP_STATE_KEYS = "e2e-operator-mcp-state-key-0123456789abcdef0123456789abcdef"
 E2E_OPERATOR_EXECUTOR_TOKEN = "e2e-operator-executor-token-0123456789abcdef0123456789abcdef"
+# A Distributed .env as ./bin/install writes it has both; without them bin/update
+# would give it new ones (deploy/update/gateway_tokens.py).
+E2E_OPERATOR_GATEWAY_ADMIN_TOKEN = "e2e-operator-gateway-admin-0123456789abcdef0123456789abcdef"
+E2E_OPERATOR_GATEWAY_INTERNAL_KEY = "e2e-operator-gateway-internal-0123456789abcdef0123456789abcdef"
 
 
 def env_lines(project: str, *, version: Optional[str], backend_port: int, frontend_port: int,

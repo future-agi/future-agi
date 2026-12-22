@@ -185,6 +185,81 @@ rotate_published_api_secret_pepper() {
   ok "Rotated FI_API_SECRET_PEPPER (the previous value moved to retired)"
 }
 
+# The defaults published in this repository that the LLM gateway refuses in
+# AGENTCC_ADMIN_TOKEN and AGENTCC_INTERNAL_API_KEY, one per line, next to this
+# file (a test keeps them equal to the gateway's list).
+_PUBLISHED_GATEWAY_TOKENS="${BASH_SOURCE[0]%/*}/published-gateway-tokens.txt"
+
+# Succeeds when the gateway would refuse VALUE as AGENTCC_ADMIN_TOKEN or
+# AGENTCC_INTERNAL_API_KEY and the installer replaces it: a CHANGEME-
+# placeholder, or a value that contains a published default in any case (the
+# gateway's own comparison). Empty only on Distributed, where Compose then
+# hands both services the published default; Standalone's start script makes
+# per-start values for empty keys. Returns 2 when the list cannot be read.
+gateway_token_replaceable() { # VALUE DISTRIBUTED (0|1)
+  local value="$1" distributed="$2" lower entry
+  if [[ -z "$value" ]]; then
+    [[ "$distributed" == 1 ]] && return 0
+    return 1
+  fi
+  [[ "$value" == CHANGEME-* ]] && return 0
+  [[ -f "$_PUBLISHED_GATEWAY_TOKENS" && -r "$_PUBLISHED_GATEWAY_TOKENS" ]] || return 2
+  lower=$(printf '%s' "$value" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+  while IFS= read -r entry || [[ -n "$entry" ]]; do
+    entry=${entry%$'\r'}
+    [[ -z "$entry" || "$entry" == '#'* ]] && continue
+    [[ "$lower" == *"$entry"* ]] && return 0
+  done < "$_PUBLISHED_GATEWAY_TOKENS"
+  return 1
+}
+
+# Any install: the gateway (v1.68.0 and later) refuses to start on an
+# AGENTCC_ADMIN_TOKEN or AGENTCC_INTERNAL_API_KEY anyone could know, and
+# installs made before the installer generated them run on the published
+# defaults. Nothing but .env keeps either value (the app and the gateway read
+# both at every start, and AGENTCC_CONTROL_PLANE_TOKEN follows
+# AGENTCC_ADMIN_TOKEN), so one gateway_token_replaceable accepts gets a new
+# 64-hex value. Any other value is the operator's and is kept. Values are
+# never printed.
+replace_published_gateway_tokens() { # distributed (0|1)
+  local distributed="$1" var current status new_token
+  for var in AGENTCC_ADMIN_TOKEN AGENTCC_INTERNAL_API_KEY; do
+    if _env_exported "$var"; then
+      status=0
+      gateway_token_replaceable "${!var}" "$distributed" || status=$?
+      if (( status == 2 )); then
+        warn "Cannot read bin/lib/published-gateway-tokens.txt; $var unchanged"
+        return 1
+      fi
+      if (( status == 0 )); then
+        warn "$var is set in your shell to a value the LLM gateway refuses (empty, a CHANGEME- placeholder or a default published in this repository), and Docker Compose prefers it to .env. Run \`unset $var\` and re-run the installer: it writes a new one to .env. $var unchanged"
+        return 1
+      fi
+      continue
+    fi
+    if ! _env_interpolated "$var"; then
+      warn "$var in .env holds a \$ the installer does not resolve, so it was not checked against the defaults the LLM gateway refuses."
+      continue
+    fi
+    current="$_ENV_RESOLVED"
+    status=0
+    gateway_token_replaceable "$current" "$distributed" || status=$?
+    if (( status == 2 )); then
+      warn "Cannot read bin/lib/published-gateway-tokens.txt; $var unchanged"
+      return 1
+    fi
+    (( status == 0 )) || continue
+    new_token=$(gen_secret) || return $?
+    if [[ ! "$new_token" =~ ^[0-9a-f]{64}$ ]]; then
+      warn "Could not generate $var; .env unchanged"
+      return 1
+    fi
+    env_can_set_var "$var" || return 1
+    set_env_var "$var" "$new_token"
+    ok "Generated a new $var: the previous one was empty, a CHANGEME- placeholder or a default published in this repository, which the LLM gateway refuses. The app and the gateway use it from their next start; anything outside this install that used the old value needs the new one from .env"
+  done
+}
+
 # FI_API_SECRET_PEPPER is handled separately below (generated fresh on new
 # installs; rotated with the previous value retired on upgrades).
 INSTALL_SECRETS=(
@@ -219,8 +294,10 @@ clickhouse_running_password() { # project
 # A fresh install (no volumes of this project) gets its own secrets instead
 # of the defaults published in the compose files. An existing install keeps
 # every value it has: Postgres stores its password in its volume, and a new
-# SECRET_KEY or gateway key would sign everyone out. Only empty or CHANGEME-*
-# keys are filled, and only on a fresh install. Four keys hold no state and
+# SECRET_KEY would sign everyone out. Only empty or CHANGEME-* keys are
+# filled, and only on a fresh install. The exceptions are the two gateway
+# credentials the gateway refuses (replace_published_gateway_tokens), which
+# nothing but .env keeps, and the API secret pepper. Four keys hold no state and
 # are filled on any install: without INTEGRATION_ENCRYPTION_KEY every process
 # starts with a random key of its own, so nothing encrypted before survives a
 # restart anyway, the standalone install's Redis keeps nothing across
@@ -253,13 +330,17 @@ write_secrets() { # fresh (0|1), distributed (0|1), project
         fi
       fi
     fi
+    # After the loop above: it already filled empty and CHANGEME- values.
+    replace_published_gateway_tokens "$distributed"
   else
+    # Before the warning below, which then names only what is left.
+    replace_published_gateway_tokens "$distributed"
     for var in "${INSTALL_SECRETS[@]}"; do
       if secret_is_unset "$var"; then published_defaults+=("$var"); fi
     done
     if (( ${#published_defaults[@]} > 0 )); then
       warn "Existing install: ${published_defaults[*]} still use the defaults published in this repository."
-      warn "  The installer never changes an existing install's secrets. See https://docs.futureagi.com/docs/self-hosting/configuration/reference#1-generated-by-the-installer"
+      warn "  The installer does not change these on an existing install. See https://docs.futureagi.com/docs/self-hosting/configuration/reference#1-generated-by-the-installer"
     fi
     # ClickHouse takes CH_PASSWORD at every start, while Distributed's PeerDB
     # peer keeps the password it was set up with, and the bootstrap re-creates

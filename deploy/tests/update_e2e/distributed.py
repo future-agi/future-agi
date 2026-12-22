@@ -621,6 +621,8 @@ def distributed_env(project: str, *, versions: Mapping[str, Optional[str]], prof
         f"FI_API_SECRET_PEPPER={e2e.E2E_OPERATOR_PEPPER}",
         f"AGENTCC_MCP_STATE_KEYS={e2e.E2E_OPERATOR_MCP_STATE_KEYS}",
         f"CODE_EXECUTOR_API_TOKEN={e2e.E2E_OPERATOR_EXECUTOR_TOKEN}",
+        f"AGENTCC_ADMIN_TOKEN={e2e.E2E_OPERATOR_GATEWAY_ADMIN_TOKEN}",
+        f"AGENTCC_INTERNAL_API_KEY={e2e.E2E_OPERATOR_GATEWAY_INTERNAL_KEY}",
         f'PG_PASSWORD="{pg_password}"',
         "EXTRA_SETTING=kept byte for byte # with a trailing comment",
         "",

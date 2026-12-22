@@ -167,13 +167,13 @@ what breaks.
     keys = ["AGENTCC_INTERNAL_API_KEY"]
     default = "`local-dev-only-shared-secret-replace-me`"
     setups = ["S", "D", "H"]
-    text = "Shared secret for app-to-gateway calls, and through the gateway your provider keys. Both sides read the same value, so it can change at any time."
+    text = "Shared secret for app-to-gateway calls, and through the gateway your provider keys. Both sides read the same value, so it can change at any time. The gateway refuses to start on a value that contains a default published in this repository or is a `CHANGEME-` placeholder; on Standalone and Distributed installs `bin/install` and a `bin/update apply` run by hand replace such a value (and an empty one on Distributed, where Compose falls back to the published default) with a generated one, while automatic updates refuse instead. Production installs (`deploy/setup.sh`) are not changed: set it there yourself."
 
     [[part.section.row]]
     keys = ["AGENTCC_ADMIN_TOKEN"]
     default = "`local-dev-only-admin-token-replace-me`"
     setups = ["S", "D", "H"]
-    text = "Bearer token for the LLM gateway's admin API. The gateway also sends it when it loads keys from the app."
+    text = "Bearer token for the LLM gateway's admin API. The gateway also sends it when it loads keys from the app. The gateway refuses to start on a weak token: shorter than 32 characters, a placeholder, or one that contains a default published in this repository. On Standalone and Distributed installs `bin/install` and a `bin/update apply` run by hand replace a `CHANGEME-` placeholder or a value that contains a published default (and an empty one on Distributed, where Compose falls back to the published default) with a generated one, while automatic updates refuse instead. Production installs (`deploy/setup.sh`) are not changed: set it there yourself. Any other weak token stays as it is and the gateway says why it refuses it."
 
     [[part.section.row]]
     keys = ["SQL_WORKBENCH_CH_PASSWORD"]
