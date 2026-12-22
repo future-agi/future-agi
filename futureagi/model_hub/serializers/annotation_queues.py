@@ -610,6 +610,40 @@ class QueueItemSerializer(serializers.ModelSerializer):
         read_only_fields = ["queue", "source_a", "source_b"]
         list_serializer_class = QueueItemListSerializer
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if getattr(self.context.get("view"), "swagger_fake_view", False):
+            return
+        scoped_users = self._scoped_user_queryset()
+        if scoped_users is None:
+            return
+        for field_name in ("assigned_to", "reserved_by", "reviewed_by"):
+            field = self.fields.get(field_name)
+            if isinstance(field, serializers.PrimaryKeyRelatedField):
+                field.queryset = scoped_users
+
+    def _scoped_user_queryset(self):
+        instance = self.instance
+        if isinstance(instance, QueueItem) and getattr(instance, "queue", None):
+            return annotation_queue_scope_users(instance.queue)
+        request = self.context.get("request")
+        if request is None:
+            return None
+        user = getattr(request, "user", None)
+        organization = getattr(request, "organization", None) or getattr(
+            user, "organization", None
+        )
+        if organization is None:
+            return User.objects.none()
+        workspace = getattr(request, "workspace", None)
+        scope = SimpleNamespace(
+            organization_id=(
+                workspace.organization_id if workspace else organization.id
+            ),
+            workspace_id=workspace.id if workspace else None,
+        )
+        return annotation_queue_scope_users(scope)
+
     @swagger_serializer_method(
         serializer_or_field=QueueItemAssignedUserSerializer(many=True)
     )
@@ -731,6 +765,17 @@ class QueueItemSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        fk_field = (
+            get_fk_field_name(instance.source_type) if instance.source_type else None
+        )
+        if fk_field:
+            fk_id = getattr(instance, f"{fk_field}_id", None)
+            if fk_id is None:
+                fk_val = getattr(instance, fk_field, None)
+                fk_id = getattr(fk_val, "pk", fk_val)
+            data["source_id"] = str(fk_id) if fk_id is not None else None
+        else:
+            data["source_id"] = None
         # ``get_source_preview`` has already decided ``instance`` on the shared
         # gate; apply the same URL rule to item review notes and metadata.
         gate = self.context.get("preview_recording_gate")
@@ -1352,9 +1397,55 @@ class QueueStatusResponseSerializer(serializers.Serializer):
     result = AnnotationQueueSerializer()
 
 
+class QueueExportAnnotationSerializer(serializers.Serializer):
+    """One annotation score entry in an exported annotation queue row."""
+
+    label_id = serializers.CharField()
+    label_name = serializers.CharField(allow_null=True)
+    value = JsonValueField(allow_null=True)
+    notes = serializers.CharField(allow_null=True, allow_blank=True)
+    annotator_id = serializers.CharField(allow_null=True)
+    annotator_name = serializers.CharField(allow_null=True, allow_blank=True)
+    annotator_email = serializers.CharField(allow_null=True, allow_blank=True)
+    score_source = serializers.CharField(allow_null=True, allow_blank=True)
+    created_at = serializers.CharField(allow_null=True)
+    updated_at = serializers.CharField(allow_null=True)
+
+
+class QueueExportReviewSerializer(serializers.Serializer):
+    """Review state for an exported annotation queue item."""
+
+    requires_review = serializers.BooleanField()
+    status = serializers.CharField(allow_null=True, allow_blank=True)
+    notes = serializers.CharField(allow_null=True, allow_blank=True)
+    reviewed_at = serializers.CharField(allow_null=True)
+    reviewed_by_id = serializers.CharField(allow_null=True)
+    reviewed_by_name = serializers.CharField(allow_null=True, allow_blank=True)
+    reviewed_by_email = serializers.CharField(allow_null=True, allow_blank=True)
+
+
+class QueueExportRowSerializer(serializers.Serializer):
+    """Typed row shape returned by ``GET /annotation-queues/{id}/export/``."""
+
+    item_id = serializers.CharField()
+    source_type = serializers.CharField()
+    source_id = serializers.CharField(allow_null=True, allow_blank=True)
+    status = serializers.CharField()
+    order = serializers.IntegerField(allow_null=True)
+    review = QueueExportReviewSerializer()
+    item_notes = serializers.CharField(allow_null=True, allow_blank=True)
+    annotations = QueueExportAnnotationSerializer(many=True)
+    # Keyed by label name -> single annotation entry or list when multiple exist.
+    annotation_metrics = serializers.DictField(child=JsonValueField())
+    # Keyed by eval metric name -> single eval entry or list when multiple exist.
+    evals = serializers.DictField(child=JsonValueField())
+    # Polymorphic across source types and content_unavailable markers.
+    source = JsonValueField(allow_null=True)  # type: ignore[assignment]
+
+
 class QueueExportAnnotationsResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField(default=True)
-    result = serializers.ListField(child=serializers.JSONField())
+    result = QueueExportRowSerializer(many=True)
 
 
 class QueueExportScheduledResponseSerializer(serializers.Serializer):

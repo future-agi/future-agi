@@ -6,6 +6,7 @@ import {
   AUTH_REJECTED_CLOSE_CODE,
   MAX_AUTH_FAILURES,
   getCurrentAccessToken,
+  notifyAccountSwitchedClose,
   refreshRejectedSocketToken,
 } from "src/components/websocket/socket-auth";
 import { WS_CLOSE_CODES } from "src/utils/constants";
@@ -318,6 +319,7 @@ function openEntrySocket(entry: ConnectionEntry): void {
 
     if (entry.subscribers.size === 0) return;
     if (NO_RECONNECT_CODES.has(event.code)) {
+      notifyAccountSwitchedClose(event);
       logger.warn("Epoch WebSocket auth/policy error:", event.code);
       return;
     }

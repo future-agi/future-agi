@@ -187,7 +187,7 @@ export function HeaderMenuButton({ label, open = false, onOpen, sx }) {
         ...sx,
       }}
     >
-      <Iconify icon="solar:menu-dots-vertical-linear" width={16} />
+      <Iconify icon="solar:menu-dots-vertical-linear" width={14} />
     </IconButton>
   );
 }

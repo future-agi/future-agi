@@ -572,7 +572,7 @@ export default function WorkspacePanels({
             bgcolor: settingsOpen ? "action.selected" : "transparent",
           }}
         >
-          <Iconify icon="solar:settings-linear" width={16} />
+          <Iconify icon="solar:settings-linear" width={14} />
         </IconButton>
       </Stack>
 
@@ -618,7 +618,17 @@ export default function WorkspacePanels({
           {unavailable}
         </Alert>
       )}
-      <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, overflow: "auto" }}>
+      <Box
+        data-testid="workspace-panel-scroll"
+        sx={{
+          flex: 1,
+          minWidth: 0,
+          minHeight: 0,
+          overflow: "auto",
+          // Clear the fixed bottom-right floating assistant and launcher at scroll end.
+          pb: 16,
+        }}
+      >
         {renderBody()}
       </Box>
 

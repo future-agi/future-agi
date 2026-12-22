@@ -1,6 +1,7 @@
 import hashlib
 import json
 import math
+import threading
 import time
 from typing import Any
 
@@ -15,6 +16,12 @@ from agentic_eval.core.llm.completion_result import (
     is_blank,
 )
 from agentic_eval.core.llm.llm import LLM
+from agentic_eval.core.utils.eval_judge import (
+    PASS_FAIL_JUDGE_INSTRUCTIONS,
+    SCORE_JUDGE_INSTRUCTIONS,
+    choices_judge_instructions,
+    response_format_schema,
+)
 from agentic_eval.core.utils.jinja_utils import (
     PLACEHOLDER_PATTERN,
     SpacedPlaceholderPositionError,
@@ -26,11 +33,7 @@ from agentic_eval.core.utils.jinja_utils import (
     replace_placeholders_literally,
 )
 from agentic_eval.core.utils.json_utils import extract_dict_from_string
-from agentic_eval.core.utils.llm_payloads import (
-    choices_judge_instructions,
-    detect_and_build_media_blocks,
-    response_format_schema,
-)
+from agentic_eval.core.utils.llm_payloads import detect_and_build_media_blocks
 from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core.utils.score import clamp_unit_score
 from agentic_eval.core_evals.fi_evals.base_evaluator import BaseEvaluator
@@ -58,17 +61,42 @@ SPACED_FIELD_POSITION_MESSAGE = (
 )
 
 
+_TEMPLATE_FALLBACK_LOG_INTERVAL_SECONDS = 300.0
+_TEMPLATE_FALLBACK_LOG_MAX_KEYS = 4096
+_TEMPLATE_FALLBACK_LOG_LOCK = threading.Lock()
+_TEMPLATE_FALLBACK_LOGGED_AT: dict[tuple[str, str, str], float] = {}
+
+
+def _reset_template_fallback_log_state() -> None:
+    """Clear the per-template fallback warning rate-limit state (for tests)."""
+    with _TEMPLATE_FALLBACK_LOG_LOCK:
+        _TEMPLATE_FALLBACK_LOGGED_AT.clear()
+
+
 def _log_template_fallback(template_str: str, part: str, reason: str) -> None:
-    """Log one ``judge_template_fallback`` warning for a template Jinja did not render.
+    """Log one ``judge_template_fallback`` warning per template per interval.
 
     Only a digest of the template, the part and a fixed reason are logged:
     template text and field values never belong in this event.
     """
+    digest = hashlib.sha256(template_str.encode("utf-8", "surrogatepass")).hexdigest()[
+        :16
+    ]
+    key = (digest, part, reason)
+    now = time.monotonic()
+    with _TEMPLATE_FALLBACK_LOG_LOCK:
+        last_logged = _TEMPLATE_FALLBACK_LOGGED_AT.get(key)
+        if (
+            last_logged is not None
+            and now - last_logged < _TEMPLATE_FALLBACK_LOG_INTERVAL_SECONDS
+        ):
+            return
+        if len(_TEMPLATE_FALLBACK_LOGGED_AT) >= _TEMPLATE_FALLBACK_LOG_MAX_KEYS:
+            _TEMPLATE_FALLBACK_LOGGED_AT.clear()
+        _TEMPLATE_FALLBACK_LOGGED_AT[key] = now
     logger.warning(
         "judge_template_fallback",
-        template_digest=hashlib.sha256(
-            template_str.encode("utf-8", "surrogatepass")
-        ).hexdigest()[:16],
+        template_digest=digest,
         template_part=part,
         reason=reason,
     )
@@ -282,12 +310,7 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
         )
         if self._output_type == "Pass/Fail":
             self.system_template_value = "Pass/Fail"
-            return (
-                judge_preamble
-                + "You MUST return a JSON object with the following fields:\n"
-                "- result: Result must be either 'Pass' or 'Fail'.\n"
-                "- explanation: An explanation of why the result is Pass or Fail.\n"
-            )
+            return judge_preamble + PASS_FAIL_JUDGE_INSTRUCTIONS
         elif self._output_type in ("score", "numeric"):
             if self._fractional_score_threshold is not None:
                 return (
@@ -298,12 +321,7 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
             self.system_template_value = (
                 "score in 0.0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1.0"
             )
-            return (
-                judge_preamble
-                + "You MUST return a JSON object with the following fields:\n"
-                "- result: A NUMERIC score between 0.0 and 1.0 in increments of 0.1. Do NOT return text labels.\n"
-                "- explanation: An explanation of the score.\n"
-            )
+            return judge_preamble + SCORE_JUDGE_INSTRUCTIONS
         elif self._output_type == "choices":
             self.system_template_value = "choices " + " ".join(self._choices)
             score_hint = ""

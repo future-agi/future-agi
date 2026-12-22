@@ -122,6 +122,7 @@ type Server struct {
 	triggerBudget          triggerIngressBudget
 	keyScopes              *keyScopeState // scoped keys (key_scope.go)
 	accountPoolMgr         *accountpool.Manager
+	copilotPoolCache       *copilotPoolCache
 	accountPoolHandler     *accountpool.HTTPHandler
 	accountPoolInitErr     error
 	accountPoolTestLimiter *poolTestRateLimiter
@@ -484,6 +485,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	s.initAccountPools(redisClient)
 	if s.accountPoolMgr != nil {
 		handlers.SetAccountPoolManager(s.accountPoolMgr, s.resolveAccountPoolCaller)
+		handlers.copilotPoolCache = s.copilotPoolCache
 	}
 	// Configured Redis is authoritative even when unavailable: never fall back
 	// to a per-process claim store and risk duplicate managed charges.
@@ -994,9 +996,16 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	}
 
 	// Per-concern routes, each in its own routes_<concern>.go file.
+	// When a dedicated admin listener is configured, /-/ admin routes from
+	// stubs register on adminRouter so they are served on admin.listen_addr
+	// and never exposed on the public data-plane listener.
+	if adminRouter != router {
+		router.adminTarget = adminRouter
+	}
 	for _, rs := range routeStubs {
 		rs.register(s, router)
 	}
+	router.adminTarget = nil
 	if s.mcp != nil {
 		s.mcp.SetSearchEmbeddingRoute(&mcpSearchEmbeddingRoute{handlers: handlers, admit: searchAdmission(redisClient)})
 	}
@@ -1297,6 +1306,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	s.configureInternalListener(handler)
 	if adminAddr != "" {
 		var adminHandler http.Handler = adminRouter
+		adminHandler = s.trustedAccountPoolAdminMiddleware(adminHandler)
 		adminHandler = middleware.Timeout(cfg.Server.MaxRequestTimeout)(adminHandler)
 		adminHandler = middleware.RequestID(adminHandler)
 		adminHandler = middleware.Recovery(adminHandler)
@@ -1434,6 +1444,9 @@ func (s *Server) shutdown(ctx context.Context) error {
 	}
 	if s.accountPoolMgr != nil {
 		s.accountPoolMgr.Stop()
+	}
+	if s.copilotPoolCache != nil {
+		s.copilotPoolCache.CloseAll()
 	}
 
 	// Drain active hijacked WebSocket realtime sessions: net/http's

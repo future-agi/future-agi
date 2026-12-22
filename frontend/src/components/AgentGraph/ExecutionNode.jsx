@@ -124,8 +124,8 @@ const ExecutionNode = ({ data }) => {
             <SvgColor
               src={config.iconSrc ?? "/assets/icons/ic_chat_single.svg"}
               sx={{
-                width: 16,
-                height: 16,
+                width: 14,
+                height: 14,
                 bgcolor: config.color ?? "status.warning.solid",
               }}
             />
@@ -148,7 +148,7 @@ const ExecutionNode = ({ data }) => {
                 borderRadius: 0.5,
                 bgcolor: "error.main",
                 color: "error.contrastText",
-                fontSize: 11,
+                fontSize: 10,
                 fontWeight: 600,
                 letterSpacing: "0.04em",
                 lineHeight: 1.4,

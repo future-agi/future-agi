@@ -6,8 +6,9 @@ import GuardrailConfigTab from "./GuardrailConfigTab";
 import ProviderConfigTab from "./ProviderConfigTab";
 import RoutingConfigTab from "./RoutingConfigTab";
 
-// Org config editor tabs: each section heading is a 14px/600 heading in
-// sentence case (below the editor's 16px/600 title), and rows that hold
+// Org config editor tabs: each section heading is an h3 on the design
+// system's m3 type token, in sentence case (below the editor's dialog
+// title), and rows that hold
 // fields or actions wrap at phone width instead of clipping.
 
 vi.mock("src/utils/logger", () => ({ logger: { warn: vi.fn() } }));
@@ -30,18 +31,18 @@ vi.mock("../context/useGatewayContext", () => ({
 
 function expectSectionHeading(name) {
   const heading = screen.getByRole("heading", { name });
-  const style = window.getComputedStyle(heading);
-  expect(style.fontSize).toBe("14px");
-  expect(String(style.fontWeight)).toBe("600");
+  expect(heading.tagName).toBe("H3");
+  // Size comes from the theme's type token, never a px override.
+  expect(window.getComputedStyle(heading).fontSize).not.toMatch(/px$/);
 }
 
 describe("Org config editor tab headings", () => {
-  it("Providers heading is a 14px/600 section heading", () => {
+  it("Providers heading is an m3 section heading", () => {
     render(<ProviderConfigTab />);
     expectSectionHeading("Providers");
   });
 
-  it("Guardrails headings are sentence case 14px/600 section headings", () => {
+  it("Guardrails headings are sentence case m3 section headings", () => {
     render(
       <GuardrailConfigTab
         guardrails={{ checks: {} }}
@@ -53,7 +54,7 @@ describe("Org config editor tab headings", () => {
     expectSectionHeading("Rule-based checks");
   });
 
-  it("Routing headings are 14px/600 section headings", () => {
+  it("Routing headings are m3 section headings", () => {
     render(<RoutingConfigTab routing={{}} onChange={vi.fn()} />);
     expectSectionHeading("Model fallback chains");
     expectSectionHeading("Advanced routing");

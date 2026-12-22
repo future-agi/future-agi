@@ -30,16 +30,18 @@ import type {
 } from "src/generated/api-contracts/api.schemas";
 
 // The deployment's setting, as the capabilities read carries it.
-const caps = vi.hoisted(() => ({ codingAgent: true }));
+const caps = vi.hoisted(() => ({ codingAgent: true, isError: false }));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("src/hooks/useCapabilities")>();
   return {
     ...actual,
     useCapabilities: () => ({
-      data: { coding_agent_attempts_enabled: caps.codingAgent },
+      data: caps.isError
+        ? undefined
+        : { coding_agent_attempts_enabled: caps.codingAgent },
       isLoading: false,
-      isError: false,
+      isError: caps.isError,
     }),
     useFeatureAllowed: () => ({ allowed: true, isLoading: false }),
   };
@@ -142,6 +144,7 @@ const briefCalls = () =>
 
 beforeEach(() => {
   caps.codingAgent = true;
+  caps.isError = false;
   api.brief = fixtureBrief();
   api.briefStatus = 200;
   api.verdict = fixtureVerdict();
@@ -1000,5 +1003,70 @@ describe("Which attempts the Epochs list marks as not counted", () => {
     ).toBe(false);
     // An Epoch the engine made is no attempt.
     expect(isUncountedAttempt({ ...fix, counted: null })).toBe(false);
+  });
+});
+
+describe("Coding-agent failure paths and disabled finished-view layout", () => {
+  it("renders no empty primary container in FixFinishedView when the flag is off or capabilities fail", () => {
+    const fix = { ...attemptFix(), state: "no_improvement" };
+
+    caps.codingAgent = false;
+    const { unmount } = renderUi(
+      <FixFinishedView fix={fix} tab="trials" onTab={() => {}} />,
+    );
+    expect(
+      screen.queryByTestId("attempt-copy-for-coding-agent"),
+    ).not.toBeInTheDocument();
+    const headerRow = screen.getByTestId("epoch-ending").firstElementChild;
+    expect(headerRow?.children).toHaveLength(2);
+    unmount();
+
+    caps.codingAgent = true;
+    caps.isError = true;
+    renderUi(<FixFinishedView fix={fix} tab="trials" onTab={() => {}} />);
+    expect(
+      screen.queryByTestId("attempt-copy-for-coding-agent"),
+    ).not.toBeInTheDocument();
+    const errorHeaderRow = screen.getByTestId("epoch-ending").firstElementChild;
+    expect(errorHeaderRow?.children).toHaveLength(2);
+  });
+
+  it("shows an error notice and does not flash Copied when clipboard copy fails", async () => {
+    clipboard.copy.mockResolvedValueOnce(false);
+    const user = userEvent.setup();
+    renderUi(<CopyForCodingAgentButton sourceRunId={SOURCE_RUN_ID} />);
+
+    await user.click(
+      screen.getByRole("button", { name: "Copy for coding agent" }),
+    );
+
+    await waitFor(() => {
+      expect(clipboard.copy).toHaveBeenCalledTimes(1);
+    });
+    expect(
+      await screen.findByText(/Your browser did not allow the copy/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Copy for coding agent" }),
+    ).toBeInTheDocument();
+  });
+
+  it("stops polling the attempt verdict once the verdict is in a terminal state", async () => {
+    const terminalVerdict = { ...fixtureVerdict(), state: "ready" };
+    api.verdict = terminalVerdict;
+    const fix = { ...attemptFix(), state: "ready" };
+
+    renderUi(<OutsideAttemptVerdict fix={fix} />);
+
+    await waitFor(() => {
+      expect(
+        api.get.mock.calls.filter(([url]) => url.includes("/verdict")),
+      ).toHaveLength(1);
+    });
+    // Terminal state disables refetchInterval; no additional verdict reads fire.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(
+      api.get.mock.calls.filter(([url]) => url.includes("/verdict")),
+    ).toHaveLength(1);
   });
 });

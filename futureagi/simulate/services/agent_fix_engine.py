@@ -83,6 +83,7 @@ from simulate.services.hosted_harness_gateway import (
 )
 from simulate.services.hosted_harness_ingress import public_base_url
 from simulate.temporal.client import start_hosted_harness_gateway_workflow
+from simulate.utils.verdicts import eval_config_revision
 from simulate.utils.websocket_notifications import (
     notify_epoch_update,
     schedule_epoch_update,
@@ -428,6 +429,14 @@ def add_candidate(
                     summary=summary[:4000],
                 )
                 created = True
+                if locked.diagnosis is None and (
+                    locked.stage or ""
+                ).strip().lower().startswith("diagnos"):
+                    from simulate.selectors.live_epoch import (
+                        invalidate_live_snapshots_for_fix_run,
+                    )
+
+                    invalidate_live_snapshots_for_fix_run(locked.id)
                 logger.info(
                     "agent_fix_candidate_added",
                     fix_run=str(fix_run.id),
@@ -1151,11 +1160,11 @@ def _grade_winner(fix_run: AgentFixRun, winner_id: Any) -> None:
     """Queue the platform's evals of the baseline and the winner's final check, the runs its
     warnings compare. A fix's check runs are graded only now, so a fix with no winner pays
     for none. Called inside the report's transaction: the jobs start once it commits."""
-    configs = list(
-        runnable_eval_configs(fix_run.environment.run_test_id).order_by(
-            "created_at", "id"
-        )
-    )
+    configs_qs = runnable_eval_configs(fix_run.environment.run_test_id)
+    if hasattr(configs_qs, "select_related"):
+        configs_qs = configs_qs.select_related("eval_template")
+    configs = list(configs_qs.order_by("created_at", "id"))
+    revisions = {str(one.id): eval_config_revision(one) for one in configs}
     if configs:
         winner = AgentFixCandidate.no_workspace_objects.get(
             fix_run=fix_run, id=winner_id
@@ -1163,13 +1172,16 @@ def _grade_winner(fix_run: AgentFixRun, winner_id: Any) -> None:
         base, final = graded_check_runs(fix_run, winner)
         # A baseline an earlier winner claimed stays that winner's, in its read and in the
         # bill of its own grading. It is queued and priced again only where a finished call
-        # lacks a verdict of a current eval: a grading that failed or never reached it, or
-        # an eval added since. The queue skips every sealed verdict, so that top-up grades
-        # only what is missing, and this fix pays for it (AgentFixEvalTopUp).
+        # lacks a verdict of a current eval: a grading that failed or never reached it,
+        # an eval added since, or an evaluator edited to a new revision. The queue skips
+        # every current verdict, so that top-up grades only what is missing or stale, and
+        # this fix pays for it (AgentFixEvalTopUp).
         claimed = [
             run for run in base if fix_run.id not in (run.fix_run_id, run.graded_for_id)
         ]
-        lacking = runs_lacking_verdicts(claimed, [str(one.id) for one in configs])
+        lacking = runs_lacking_verdicts(
+            claimed, [str(one.id) for one in configs], revisions=revisions
+        )
         runs = [
             run
             for run in (*base, *final)
@@ -1202,6 +1214,7 @@ def _grade_winner(fix_run: AgentFixRun, winner_id: Any) -> None:
                 configs,
                 keep_replaced=False,
                 bill_to=fix_run.id if run.id in lacking else None,
+                expected_revisions=revisions,
             )
         except ValueError:
             # A cancelled run is never graded; its evals read as not finished.
@@ -1340,6 +1353,8 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
             }
             if report.stopped_at_budget is None:
                 exclude.add("stopped_at_budget")
+            if report.pr_title is None:
+                exclude.add("pr_title")
             locked.report = report.model_dump(mode="json", exclude=exclude)
         locked.save(
             update_fields=[
@@ -1353,17 +1368,31 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
                 "updated_at",
             ]
         )
+        if (
+            locked.stage != prev_stage
+            or locked.step != prev_step
+            or (locked.diagnosis is not None) != (prev_diagnosis is not None)
+        ):
+            from simulate.selectors.live_epoch import (
+                invalidate_live_snapshots_for_fix_run,
+            )
+
+            invalidate_live_snapshots_for_fix_run(locked.id)
         for update in report.candidates:
             candidate_qs = AgentFixCandidate.no_workspace_objects.filter(
                 fix_run=locked, id=update.candidate_id
             )
             if update.outcome != CandidateOutcome.WINNER:
                 candidate_qs = candidate_qs.exclude(outcome=CandidateOutcome.WINNER)
+            verdict_payload = (
+                update.verdict.model_dump(mode="json") if update.verdict else None
+            )
+            clean_title = " ".join((update.pr_title or "").split())[:200]
+            if clean_title and verdict_payload is not None:
+                verdict_payload = {**verdict_payload, "pr_title": clean_title}
             candidate_qs.update(
                 outcome=update.outcome,
-                verdict=update.verdict.model_dump(mode="json")
-                if update.verdict
-                else None,
+                verdict=verdict_payload,
                 updated_at=timezone.now(),
             )
         if report.winner_candidate_id:

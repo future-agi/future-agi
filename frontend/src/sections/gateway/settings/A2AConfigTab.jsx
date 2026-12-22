@@ -7,20 +7,18 @@ import {
   TextField,
   Switch,
   FormControlLabel,
-  Paper,
-  Alert,
   MenuItem,
   Chip,
   IconButton,
   Button,
-  Divider,
 } from "@mui/material";
 import { Icon } from "@iconify/react";
+import { fieldRowSx } from "../components/frame/fieldRow";
 
 const AUTH_TYPES = [
   { value: "none", label: "None" },
-  { value: "bearer", label: "Bearer Token" },
-  { value: "api_key", label: "API Key" },
+  { value: "bearer", label: "Bearer token" },
+  { value: "api_key", label: "API key" },
 ];
 
 const A2AConfigTab = ({ a2a, onChange }) => {
@@ -96,16 +94,19 @@ const A2AConfigTab = ({ a2a, onChange }) => {
 
   return (
     <Box>
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <Icon icon="solar:bot-linear" width={24} />
-        <Typography variant="h6">A2A (Agent-to-Agent)</Typography>
-      </Stack>
+      <Typography variant="m3" component="h3" sx={{ mb: 1 }}>
+        A2A (agent-to-agent)
+      </Typography>
 
-      <Alert severity="info" sx={{ mb: 2 }}>
-        Configure per-organization A2A protocol settings. Customize your agent
-        card and register external A2A agents with their endpoints,
-        authentication, and skills.
-      </Alert>
+      <Typography
+        variant="s1"
+        color="text.secondary"
+        component="p"
+        sx={{ mb: 2 }}
+      >
+        Customize your agent card and register external A2A agents with their
+        endpoints, authentication and skills.
+      </Typography>
 
       <FormControlLabel
         control={
@@ -121,13 +122,18 @@ const A2AConfigTab = ({ a2a, onChange }) => {
       {config.enabled && (
         <Stack spacing={3}>
           {/* ===== AGENT CARD ===== */}
-          <Paper variant="outlined" sx={{ p: 2 }}>
-            <Typography variant="subtitle1" fontWeight="600" sx={{ mb: 2 }}>
-              Agent Card
+          <Box>
+            <Typography variant="m3" component="h4" sx={{ mb: 0.5 }}>
+              Agent card
             </Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              Customize how AI Gateway identifies itself as an A2A
-              agent for this organization.
+            <Typography
+              variant="s1"
+              color="text.secondary"
+              component="p"
+              sx={{ mb: 2 }}
+            >
+              Customize how AI Gateway identifies itself as an A2A agent for
+              this organization.
             </Typography>
             <Stack spacing={2}>
               <TextField
@@ -159,50 +165,46 @@ const A2AConfigTab = ({ a2a, onChange }) => {
                 placeholder="e.g. 1.0.0"
               />
             </Stack>
-          </Paper>
-
-          <Divider />
+          </Box>
 
           {/* ===== AGENT REGISTRY ===== */}
-          <Paper variant="outlined" sx={{ p: 2 }}>
+          <Box>
             <Stack
               direction="row"
               justifyContent="space-between"
               alignItems="center"
               sx={{ mb: 2 }}
             >
-              <Typography variant="subtitle1" fontWeight="600">
-                External Agent Registry
+              <Typography variant="m3" component="h4">
+                External agent registry
               </Typography>
             </Stack>
 
             {Object.keys(agents).length === 0 && (
-              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+              <Typography variant="s1" color="text.secondary" sx={{ mb: 2 }}>
                 No external agents registered. Add agents to connect to other
                 A2A-compatible services.
               </Typography>
             )}
 
             {Object.entries(agents).map(([name, agent]) => (
-              <Paper key={name} variant="outlined" sx={{ p: 2, mb: 2 }}>
+              <Box
+                key={name}
+                sx={{ py: 2, borderTop: "1px solid", borderColor: "divider" }}
+              >
                 <Stack spacing={2}>
                   <Stack
                     direction="row"
                     justifyContent="space-between"
                     alignItems="center"
                   >
-                    <Chip
-                      label={name}
-                      color="primary"
-                      variant="outlined"
-                      size="small"
-                    />
+                    <Chip label={name} variant="outlined" size="small" />
                     <IconButton
-                      sx={{ color: "status.danger.fg" }}
                       size="small"
+                      aria-label={`Remove agent ${name}`}
                       onClick={() => handleRemoveAgent(name)}
                     >
-                      <Icon icon="solar:trash-bin-trash-linear" width={18} />
+                      <Icon icon="solar:trash-bin-trash-linear" width={16} />
                     </IconButton>
                   </Stack>
 
@@ -233,7 +235,7 @@ const A2AConfigTab = ({ a2a, onChange }) => {
                     <TextField
                       select
                       size="small"
-                      label="Auth Type"
+                      label="Auth type"
                       value={agent.auth?.type || "none"}
                       onChange={(e) =>
                         handleAgentAuthChange(name, "type", e.target.value)
@@ -300,28 +302,33 @@ const A2AConfigTab = ({ a2a, onChange }) => {
                       alignItems="center"
                       sx={{ mb: 1 }}
                     >
-                      <Typography variant="body2" fontWeight="600">
+                      <Typography variant="m3" component="h5">
                         Skills
                       </Typography>
                       <Button
                         size="small"
                         variant="outlined"
                         onClick={() => handleAddSkill(name)}
-                        startIcon={<Icon icon="solar:add-linear" width={14} />}
+                        startIcon={<Icon icon="solar:add-linear" width={13} />}
                       >
-                        Add Skill
+                        Add skill
                       </Button>
                     </Stack>
 
                     {(agent.skills || []).length === 0 && (
-                      <Typography variant="caption" color="text.secondary">
+                      <Typography variant="s3" color="text.secondary">
                         No skills defined.
                       </Typography>
                     )}
 
                     {(agent.skills || []).map((skill, idx) => (
-                      <Paper key={idx} variant="outlined" sx={{ p: 1, mb: 1 }}>
-                        <Stack direction="row" spacing={1} alignItems="center">
+                      <Box key={idx} sx={{ py: 1 }}>
+                        <Stack
+                          direction="row"
+                          spacing={1}
+                          alignItems="center"
+                          sx={fieldRowSx}
+                        >
                           <TextField
                             size="small"
                             label="ID"
@@ -360,27 +367,32 @@ const A2AConfigTab = ({ a2a, onChange }) => {
                             sx={{ flex: 1 }}
                           />
                           <IconButton
-                            sx={{ color: "status.danger.fg" }}
                             size="small"
+                            aria-label={`Remove skill ${idx + 1}`}
                             onClick={() => handleRemoveSkill(name, idx)}
                           >
                             <Icon
                               icon="solar:trash-bin-trash-linear"
-                              width={16}
+                              width={14}
                             />
                           </IconButton>
                         </Stack>
-                      </Paper>
+                      </Box>
                     ))}
                   </Box>
                 </Stack>
-              </Paper>
+              </Box>
             ))}
 
-            <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
+            <Stack
+              direction="row"
+              spacing={1}
+              alignItems="center"
+              sx={{ ...fieldRowSx, mt: 1 }}
+            >
               <TextField
                 size="small"
-                placeholder="Agent name"
+                label="Agent name"
                 value={newAgentName}
                 onChange={(e) => setNewAgentName(e.target.value)}
                 onKeyDown={(e) => {
@@ -392,10 +404,10 @@ const A2AConfigTab = ({ a2a, onChange }) => {
                 sx={{ width: 200 }}
               />
               <Button size="small" variant="outlined" onClick={handleAddAgent}>
-                Add Agent
+                Add agent
               </Button>
             </Stack>
-          </Paper>
+          </Box>
         </Stack>
       )}
     </Box>

@@ -936,3 +936,18 @@ def test_batch_size_is_bounded():
         worker.deliver_due_webhooks(batch_size=0)
     with pytest.raises(ValueError):
         worker.purge_webhook_events(batch_size=True)
+
+
+def test_version_retry_keeps_signed_event_identity(hub_skill, publish_skill, pool):
+    make_endpoint(workspace=hub_skill.workspace, event_types=["skill.version.created"])
+    publish_skill(hub_skill)
+    pool.request.return_value.status = 500
+    assert worker.deliver_due_webhooks()["retrying"] == 1
+    make_due(only_delivery())
+    pool.request.return_value.status = 204
+    assert worker.deliver_due_webhooks()["succeeded"] == 1
+    worker.deliver_due_webhooks()
+    first, retry = pool.request.call_args_list
+    assert first.kwargs["body"] == retry.kwargs["body"]
+    for name in ("X-FutureAGI-Event-Id", "X-FutureAGI-Delivery-Id"):
+        assert first.kwargs["headers"][name] == retry.kwargs["headers"][name]

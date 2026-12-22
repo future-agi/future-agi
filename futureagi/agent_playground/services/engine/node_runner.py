@@ -70,6 +70,18 @@ class BaseNodeRunner(ABC):
         """
         ...
 
+    def is_repeat_safe(self, config: dict[str, Any]) -> bool:
+        """
+        Whether running this node again after an interrupted attempt is safe.
+
+        Called when the node's activity is retried and the node was left RUNNING:
+        the first attempt's call may or may not have been made.  A runner whose
+        repeat changes nothing outside, or only costs another call, answers
+        True.  The default is False: the node then fails as interrupted and its
+        call is not made again.
+        """
+        return False
+
 
 # Backward compatibility alias
 NodeRunner = BaseNodeRunner

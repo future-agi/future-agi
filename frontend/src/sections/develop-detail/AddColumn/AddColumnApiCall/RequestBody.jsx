@@ -311,7 +311,7 @@ const RequestBody = ({
 
   const sharedTextStyle = {
     fontFamily: "inherit",
-    fontSize: "12px",
+    fontSize: "11px",
     lineHeight: "1.5",
     letterSpacing: "normal",
     boxSizing: "border-box",

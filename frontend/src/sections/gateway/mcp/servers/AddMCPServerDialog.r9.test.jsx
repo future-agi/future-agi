@@ -43,14 +43,12 @@ afterEach(() => {
 });
 
 describe("Add MCP server dialog chrome", () => {
-  it("titles the dialog at 16px/600", () => {
+  it("titles the dialog with the theme dialog title, no size override", () => {
     open();
     const dialog = screen.getByRole("dialog", { name: "Add MCP server" });
-    const style = window.getComputedStyle(
-      within(dialog).getByText("Add MCP server"),
-    );
-    expect(style.fontSize).toBe("16px");
-    expect(String(style.fontWeight)).toBe("600");
+    const title = within(dialog).getByText("Add MCP server");
+    expect(title.className).toMatch(/MuiDialogTitle-root/);
+    expect(title.getAttribute("style") || "").not.toMatch(/font-size/);
   });
 
   it("has an X that closes the dialog", async () => {

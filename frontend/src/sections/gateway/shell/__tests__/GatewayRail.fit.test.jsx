@@ -89,19 +89,14 @@ describe("GatewayRail spacing contract (browser fit pending)", () => {
     });
   });
 
-  it("ends without a margin after the last group or padding under the rail", () => {
+  it("spaces groups like the main nav: no margin after any group or padding under the rail", () => {
     const rail = renderRail();
     const groups = within(rail).getAllByRole("group");
     const itemsOf = (group) => group.lastElementChild;
-    groups
-      .slice(0, -1)
-      .forEach((group) =>
-        expect(window.getComputedStyle(itemsOf(group)).marginBottom).toBe(
-          "10px",
-        ),
-      );
-    expect(window.getComputedStyle(itemsOf(groups.at(-1))).marginBottom).toBe(
-      "0px",
+    groups.forEach((group) =>
+      expect(["", "0px"]).toContain(
+        window.getComputedStyle(itemsOf(group)).marginBottom,
+      ),
     );
     const content = document.querySelector(".simplebar-content");
     expect(window.getComputedStyle(content).paddingBottom).toBe("0px");

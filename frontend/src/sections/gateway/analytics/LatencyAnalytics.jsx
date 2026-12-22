@@ -1,6 +1,7 @@
 import React, { useMemo } from "react";
 import PropTypes from "prop-types";
-import { Box, Skeleton, Typography } from "@mui/material";
+import MetricStrip from "src/components/metric-strip";
+import { Box, Skeleton } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import Chart from "react-apexcharts";
 import { useAnalyticsLatency } from "./hooks/useAnalyticsLatency";
@@ -63,12 +64,12 @@ function buildLatencyChartOptions(theme, time) {
     },
     xaxis: localTimeAxis({
       color: theme.palette.text.secondary,
-      fontSize: "12px",
+      fontSize: "11px",
       utc: time.utc,
     }),
     yaxis: {
       labels: {
-        style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+        style: { colors: theme.palette.text.secondary, fontSize: "11px" },
         // Whole milliseconds only (axisLabels.js); the tooltip shows each
         // point's own value.
         formatter: (val) =>
@@ -80,7 +81,7 @@ function buildLatencyChartOptions(theme, time) {
         text: "Latency (ms)",
         style: {
           color: theme.palette.text.secondary,
-          fontSize: "12px",
+          fontSize: "11px",
           fontWeight: 500,
         },
       },
@@ -170,50 +171,25 @@ const LatencyAnalytics = ({ start, end, granularity, gatewayId }) => {
       isFetching={isFetching}
       onRetry={() => refetch()}
     >
-      <Box
-        component="ul"
-        aria-label="Latency summary"
-        sx={{
-          m: 0,
-          p: 1.5,
-          listStyle: "none",
-          display: "grid",
-          gridTemplateColumns: {
-            xs: "repeat(2, minmax(0, 1fr))",
-            sm: "repeat(4, minmax(0, 1fr))",
-          },
-          gap: 1.5,
-          border: "1px solid",
-          borderColor: "divider",
-          borderRadius: 1,
-        }}
-      >
-        {SUMMARY_STATS.map((stat) => (
-          <Box component="li" key={stat.key} sx={{ minWidth: 0 }}>
-            <Typography
-              typography="s3"
-              color="text.secondary"
-              sx={{ display: "block" }}
-            >
-              {stat.label}
-            </Typography>
-            {isLoading || isPlaceholderData ? (
-              <Skeleton width="50%" height={22} />
-            ) : (
-              <Typography
-                typography="m3"
-                sx={{ fontVariantNumeric: "tabular-nums" }}
-              >
-                {/* No request, no latency: "—", never "0 ms". */}
-                {formatMs(
+      <Box role="group" aria-label="Latency summary">
+        <MetricStrip
+          wrap
+          items={SUMMARY_STATS.map((stat) => ({
+            key: stat.key,
+            label: stat.label,
+            value:
+              isLoading || isPlaceholderData ? (
+                <Skeleton width="50%" height={22} />
+              ) : (
+                // No request, no latency: "—", never "0 ms".
+                formatMs(
                   Number(summary?.total_requests) === 0
                     ? null
                     : summary?.[stat.key],
-                )}
-              </Typography>
-            )}
-          </Box>
-        ))}
+                )
+              ),
+          }))}
+        />
       </Box>
       <ChartPanel
         title="Latency percentiles over time"

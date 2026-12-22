@@ -91,6 +91,7 @@ from model_hub.constants import (
 from model_hub.db_routing import DATABASE_FOR_DATASET_LIST
 from model_hub.models.api_key import ApiKey
 from model_hub.models.choices import (
+    EXCLUDED_SCENARIO_SOURCES,
     BooleanChoices,
     CellStatus,
     DatasetSourceChoices,
@@ -274,6 +275,8 @@ from model_hub.services.derived_variable_service import (
     rename_derived_variables_in_run_prompter,
 )
 from model_hub.services.eval_template_audit import audit_eval_template_change
+from model_hub.services.eval_template_scope import scoped_eval_template
+from model_hub.services.row_activity_writes import row_activity_requests
 from model_hub.services.run_prompt_cost import run_prompt_cells_cost
 from model_hub.tasks.develop_dataset import ingest_files_to_s3, remove_kb_files
 from model_hub.throttles import CodeColumnThrottle, PlatformFeatureLimited
@@ -639,6 +642,20 @@ def _bounded_dataset_error(*, status_code, code, detail):
     )
 
 
+def _evaluation_scores_http_source(eval_metric, experiment=None):
+    """Whether ``eval_metric`` scores the output of an HTTP endpoint source."""
+    from model_hub.services.http_experiment_source import http_source_ids
+
+    if experiment is not None and http_source_ids(experiment):
+        return True
+    return ExperimentDatasetTable.no_workspace_objects.filter(
+        experiment__user_eval_template_ids=eval_metric,
+        experiment__deleted=False,
+        deleted=False,
+        legacy_prompt_config__target_type="http",
+    ).exists()
+
+
 def _request_experiment_queryset(request):
     organization = _request_organization(request)
     if organization is None:
@@ -751,12 +768,7 @@ def _scoped_eval_template(request: Any, template_id: object) -> EvalTemplate | N
     template_uuid = _uuid_or_none(template_id)
     if organization is None or template_uuid is None:
         return None
-    return EvalTemplate.no_workspace_objects.filter(
-        Q(organization=organization)
-        | Q(owner=OwnerChoices.SYSTEM.value, organization__isnull=True),
-        id=template_uuid,
-        deleted=False,
-    ).first()
+    return scoped_eval_template(organization, template_uuid)
 
 
 def _datasets_in_request_scope(request: Any, dataset_ids: list[Any]) -> bool:
@@ -1086,6 +1098,7 @@ def _prepare_compare_dataset_impl(
         close_old_connections()
 
 
+@row_activity_requests
 class AddRowsFromFile(CreateAPIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -1361,6 +1374,7 @@ class AddRowsFromFile(CreateAPIView):
             )
 
 
+@row_activity_requests
 class CloneDatasetView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -1535,6 +1549,7 @@ class CloneDatasetView(APIView):
             )
 
 
+@row_activity_requests
 class AddAsNewDataset(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -4727,48 +4742,65 @@ class GetColumnDetailView(APIView):
 
             include_prompt = request.GET.get("include_prompt", False)
             source = request.GET.get("source", None)
+            for_scenario = str(request.GET.get("for_scenario", "")).lower() == "true"
 
             # Get column configuration
             if dataset:
                 column_order = dataset.column_order or []
-                if source is not None and str(source).strip() != "":
-                    resolved_source = _resolve_source_choice(source)
-                    if resolved_source is None:
-                        return self._gm.bad_request(f"Invalid source: {source}")
-                    sources = [resolved_source]
-                else:
-                    if not include_prompt or str(include_prompt).lower() == "false":
-                        sources = [SourceChoices.OTHERS.value]
-                    else:
-                        sources = [
-                            SourceChoices.OTHERS.value,
-                            SourceChoices.RUN_PROMPT.value,
-                        ]
-                columns = Column.no_workspace_objects.filter(
-                    dataset=dataset,
-                    id__in=column_order,
-                    deleted=False,
-                    source__in=sources,
-                ).order_by(
-                    Case(
-                        *[
-                            When(id=uuid.UUID(col_id), then=Value(idx))
-                            for idx, col_id in enumerate(column_order)
-                        ],
-                        default=Value(len(column_order)),
-                        output_field=IntegerField(),
-                    )
+                order_case = Case(
+                    *[
+                        When(id=uuid.UUID(col_id), then=Value(idx))
+                        for idx, col_id in enumerate(column_order)
+                    ],
+                    default=Value(len(column_order)),
+                    output_field=IntegerField(),
                 )
-                column_config = []
-
-                for column in columns:
-                    column_config.append(
+                if for_scenario:
+                    columns = (
+                        Column.no_workspace_objects.filter(
+                            dataset=dataset,
+                            deleted=False,
+                        )
+                        .exclude(source__in=EXCLUDED_SCENARIO_SOURCES)
+                        .order_by(order_case)
+                    )
+                    column_config = [
+                        {
+                            "id": str(column.id),
+                            "name": column.name,
+                            "data_type": column.data_type,
+                            "source": column.source,
+                        }
+                        for column in columns
+                    ]
+                else:
+                    if source is not None and str(source).strip() != "":
+                        resolved_source = _resolve_source_choice(source)
+                        if resolved_source is None:
+                            return self._gm.bad_request(f"Invalid source: {source}")
+                        sources = [resolved_source]
+                    else:
+                        if not include_prompt or str(include_prompt).lower() == "false":
+                            sources = [SourceChoices.OTHERS.value]
+                        else:
+                            sources = [
+                                SourceChoices.OTHERS.value,
+                                SourceChoices.RUN_PROMPT.value,
+                            ]
+                    columns = Column.no_workspace_objects.filter(
+                        dataset=dataset,
+                        id__in=column_order,
+                        deleted=False,
+                        source__in=sources,
+                    ).order_by(order_case)
+                    column_config = [
                         {
                             "id": str(column.id),
                             "name": column.name,
                             "data_type": column.data_type,
                         }
-                    )
+                        for column in columns
+                    ]
             elif exp_dataset:
                 try:
                     experiment = _scoped_experiment_for_dataset(request, exp_dataset)
@@ -5266,6 +5298,7 @@ class GetCellDataView(APIView):
             )
 
 
+@row_activity_requests
 class AddStaticColumnView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -5361,6 +5394,7 @@ class AddStaticColumnView(APIView):
             )
 
 
+@row_activity_requests
 class AddMultipleStaticColumnsView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -5518,6 +5552,7 @@ class AddMultipleStaticColumnsView(APIView):
             )
 
 
+@row_activity_requests
 class DeleteColumnView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -5645,6 +5680,7 @@ class DeleteColumnView(APIView):
             )
 
 
+@row_activity_requests
 class DeleteRowView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -5714,6 +5750,7 @@ class DeleteRowView(APIView):
             )
 
 
+@row_activity_requests
 class AddEmptyRowsView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -5808,6 +5845,7 @@ class AddEmptyRowsView(APIView):
             )
 
 
+@row_activity_requests
 class AddSDKRowsView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -5911,6 +5949,7 @@ class AddSDKRowsView(APIView):
             )
 
 
+@row_activity_requests
 class ManuallyCreateDatasetView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -6067,6 +6106,7 @@ class ManuallyCreateDatasetView(APIView):
             )
 
 
+@row_activity_requests
 class AddDataRowsView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -6617,6 +6657,7 @@ class EditDatasetBehaviorView(APIView):
             )
 
 
+@row_activity_requests
 class UpdateCellValueView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -7082,6 +7123,7 @@ class UpdateCellValueView(APIView):
             )
 
 
+@row_activity_requests
 class UpdateRowView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -7151,6 +7193,7 @@ class UpdateRowView(APIView):
             )
 
 
+@row_activity_requests
 class UpdateColumnTypeView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -9218,6 +9261,14 @@ class StartEvalsProcess(APIView):
                     }
                     column_order_changed = True
                 else:
+                    # Retype the existing result for the selected jury version.
+                    from model_hub.services.composite_result_columns import (
+                        retype_existing_result_column,
+                    )
+
+                    column = retype_existing_result_column(
+                        user_eval_metric, column, data_type
+                    )
                     # Reconcile: ensure reason column is in column_order
                     # (may have been dropped by a concurrent column_order overwrite)
                     reason_col = Column.objects.filter(
@@ -9783,22 +9834,63 @@ class EditAndRunUserEvalView(APIView):
                 #    Column.objects.get(source_id=eval_metric.id) here crashes.
                 if new_config.get("reason_column"):
                     if experiment_id:
-                        per_edt_cols = Column.objects.filter(
-                            source__in=[
+                        experiment = ExperimentsTable.objects.filter(
+                            id=experiment_id
+                        ).first()
+                        per_edt_filter = {
+                            "source__in": [
                                 SourceChoices.EXPERIMENT_EVALUATION.value,
                                 SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
                             ],
-                            source_id__endswith=f"-sourceid-{eval_metric.id}",
-                            deleted=False,
+                            "source_id__endswith": f"-sourceid-{eval_metric.id}",
+                            "deleted": False,
+                        }
+                        if experiment is not None:
+                            per_edt_filter["dataset_id"] = (
+                                experiment.snapshot_dataset_id or experiment.dataset_id
+                            )
+                        per_edt_cols = Column.objects.filter(**per_edt_filter)
+                        http_reasons = _evaluation_scores_http_source(
+                            eval_metric, experiment
                         )
                         for col in per_edt_cols:
-                            Column.objects.get_or_create(
-                                name=f"{eval_metric.name}-{col.name}-reason",
-                                data_type=DataTypeChoices.TEXT.value,
-                                source=SourceChoices.EVALUATION_REASON.value,
-                                dataset=col.dataset,
-                                source_id=f"{col.id}-sourceid-{eval_metric.id}",
-                            )
+                            reason_config: dict[str, Any] = {
+                                "name": f"{eval_metric.name}-{col.name}-reason",
+                                "data_type": DataTypeChoices.TEXT.value,
+                                "source": SourceChoices.EVALUATION_REASON.value,
+                                "dataset": col.dataset,
+                                "source_id": f"{col.id}-sourceid-{eval_metric.id}",
+                            }
+                            if http_reasons:
+                                from model_hub.services.http_experiment_source import (
+                                    http_source_ids,
+                                )
+                                from model_hub.services.http_reason_columns import (
+                                    resolve_http_reason_twins,
+                                )
+
+                                if (
+                                    experiment is not None
+                                    and any(
+                                        (col.source_id or "").startswith(
+                                            f"{source_id}-"
+                                        )
+                                        for source_id in http_source_ids(experiment)
+                                    )
+                                    and resolve_http_reason_twins(
+                                        reason_config,
+                                        canonical_name=f"{col.name}-reason",
+                                        historical_name=reason_config["name"],
+                                    )
+                                    is not None
+                                ):
+                                    continue
+                                reason_config["defaults"] = {
+                                    key: reason_config.pop(key)
+                                    for key in ("name", "data_type")
+                                }
+                                reason_config["deleted"] = False
+                            Column.objects.get_or_create(**reason_config)
                         # Rebuild snapshot_dataset.column_order so new reason cols
                         # surface in the grid.
                         try:
@@ -9806,9 +9898,6 @@ class EditAndRunUserEvalView(APIView):
                                 _build_and_save_v2_column_order,
                             )
 
-                            experiment = ExperimentsTable.objects.filter(
-                                id=experiment_id
-                            ).first()
                             if experiment and experiment.snapshot_dataset_id:
                                 _build_and_save_v2_column_order(
                                     experiment, experiment.snapshot_dataset
@@ -11174,27 +11263,11 @@ class ExtractJsonColumnView(APIView):
 
     def _process_cell(self, cell, json_key):
         """Process a single cell and extract JSON value"""
+        from model_hub.services.extract_json_cell import extract_json_value
+
         try:
             close_old_connections()
-            if cell.value:
-                # Try standard JSON first (handles true/false/null correctly).
-                # Fall back to ast.literal_eval for Python-dict-style strings
-                # (single-quoted keys, True/False/None literals).
-                try:
-                    json_data = json.loads(cell.value)
-                except (ValueError, TypeError):
-                    python_obj = ast.literal_eval(cell.value)
-                    json_data = json.loads(json.dumps(python_obj))
-
-                # Parse back to Python object if needed
-                # print(cell.value,"cell.value*****")
-                # json_data = json.loads(cell.value.replace("None", "null").replace("'", '"'))
-                # Handle nested keys using dot notation (e.g., "key1.key2")
-                value = json_data
-                for key in json_key.split("."):
-                    value = value.get(key, None)
-                return str(value) if value is not None else None
-            return None
+            return extract_json_value(cell.value, json_key)
         except Exception as e:
             logger.error("Error in json extract _process_cell", str(e))
             return None
@@ -11644,7 +11717,7 @@ Remember, accuracy and adherence to the specified format are crucial. Your task 
         try:
             column_id = request.data.get("column_id")
             instruction = request.data.get("instruction")
-            model = request.data.get("language_model_id", "gpt-4")
+            model = request.data.get("language_model_id", "gpt-4o")
             concurrency = request.data.get("concurrency", 5)
             new_column_name = request.data.get("new_column_name")
 
@@ -12443,6 +12516,14 @@ class ConditionalColumnView(PlatformFeatureLimited, APIView):
                 )
 
             elif output_type == "run_prompt":
+                from model_hub.views.dynamic_columns import _resolve_branch_tools
+
+                try:
+                    resolved_tools = _resolve_branch_tools(
+                        config.get("tools"), row.dataset
+                    )
+                except ValueError as e:
+                    return None, {"reason": str(e)}
                 executor = RunPrompt(
                     model=config.get("model"),
                     organization_id=org_id,
@@ -12462,7 +12543,7 @@ class ConditionalColumnView(PlatformFeatureLimited, APIView):
                         "response_format"
                     ),  # Default response format
                     tool_choice=config.get("tool_choice"),  # Default tool choice
-                    tools=config.get("tools"),  # Default tools
+                    tools=resolved_tools,
                     output_format=config.get("output_format"),  # Default output format
                     workspace_id=(
                         row.dataset.workspace.id if row.dataset.workspace else None
@@ -14446,6 +14527,7 @@ def run_evaluation_task(evaluation_data):
         logger.error(f"Error in evaluation task: {str(e)}")
 
 
+@row_activity_requests
 class DuplicateRowsView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -14481,13 +14563,13 @@ class DuplicateRowsView(APIView):
                 return self._gm.not_found("Dataset not found")
 
             # Get max order to append new rows at the end
-            last_row = (
-                Row.all_objects.filter(dataset=dataset).order_by("-created_at").first()
+            last_order = (
+                Row.all_objects.filter(dataset=dataset)
+                .order_by("-order")
+                .values_list("order", flat=True)
+                .first()
             )
-            if last_row:
-                max_order = last_row.order
-            else:
-                max_order = -1
+            max_order = -1 if last_order is None else last_order
 
             new_rows = []
             new_cells = []
@@ -14582,6 +14664,7 @@ class DuplicateRowsView(APIView):
             )
 
 
+@row_activity_requests
 class DuplicateDatasetView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -14807,6 +14890,7 @@ class DuplicateDatasetView(APIView):
             )
 
 
+@row_activity_requests
 class MergeDatasetView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]

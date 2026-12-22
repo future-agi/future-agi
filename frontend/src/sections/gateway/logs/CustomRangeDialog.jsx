@@ -93,13 +93,7 @@ export default function CustomRangeDialog({ open, filters, onClose, onApply }) {
       maxWidth="xs"
       aria-labelledby="logs-custom-range-title"
     >
-      <DialogTitle
-        id="logs-custom-range-title"
-        sx={{
-          fontSize: 16,
-          fontWeight: 600,
-        }}
-      >
+      <DialogTitle id="logs-custom-range-title" sx={{ typography: "m1" }}>
         Custom range
       </DialogTitle>
       <DialogContent>

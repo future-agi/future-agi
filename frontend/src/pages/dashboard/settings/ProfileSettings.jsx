@@ -353,8 +353,8 @@ const ProfileSettings = () => {
               icon="solar:danger-circle-linear"
               color="status.danger.fg"
               sx={{
-                width: "18px",
-                height: "18px",
+                width: "16px",
+                height: "16px",
               }}
             />
             <Typography

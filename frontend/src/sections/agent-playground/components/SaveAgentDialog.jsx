@@ -1,44 +1,29 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect } from "react";
 import ModalWrapper from "../../../components/ModalWrapper/ModalWrapper";
 import { useAgentPlaygroundStoreShallow } from "../store";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
-import {
-  Box,
-  Button,
-  CircularProgress,
-  Stack,
-  Tab,
-  Tabs,
-  Typography,
-} from "@mui/material";
-import Iconify from "src/components/iconify";
+import { Stack } from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
-import {
-  useSaveDraftVersion,
-  useGetGraphVersions,
-  useGetVersionDetail,
-} from "src/api/agent-playground/agent-playground";
+import { useSaveDraftVersion } from "src/api/agent-playground/agent-playground";
 import { enqueueSnackbar } from "notistack";
 import { buildVersionPayload } from "../utils/versionPayloadUtils";
 import { VERSION_STATUS } from "../utils/constants";
 import { validateGraphForSave } from "../utils/workflowValidation";
 import useWorkflowExecution from "../hooks/useWorkflowExecution";
 import useCanEditAgent from "../hooks/useCanEditAgent";
-import SaveAgentChangelogTab from "./SaveAgentChangelogTab";
-import SaveAgentCodeTab from "./SaveAgentCodeTab";
-import {
-  buildAgentDefinitionFileName,
-  classifySaveChanges,
-  flattenGraphVersions,
-  pickBaselineVersion,
-  toComparableSnapshot,
-} from "../utils/saveAgentDiff";
+import useVersionDiff from "../hooks/useVersionDiff";
+import VersionDiffTabs from "./VersionDiffTabs";
+import { buildAgentDefinitionFileName } from "../utils/saveAgentDiff";
 
-// The diff is only shown inside the open dialog; skip the work while it is closed.
-const EMPTY_SAVE_DIFF = classifySaveChanges({});
+// A draft is compared with the version it was created from; any other
+// version with itself (saving it changes nothing).
+const saveBaseline = (detail) =>
+  detail.status === VERSION_STATUS.DRAFT
+    ? detail.base_version?.id ?? null
+    : detail.id;
 
 const formSchema = z.object({
   versionName: z.string().min(1, "Version name is required"),
@@ -73,7 +58,6 @@ export default function SaveAgentDialog() {
   }));
   const { runWorkflow } = useWorkflowExecution();
   const { canEditAgent } = useCanEditAgent();
-  const [activeTab, setActiveTab] = useState("changelog");
   const form = useForm({
     resolver: zodResolver(formSchema),
     defaultValues: {
@@ -97,90 +81,19 @@ export default function SaveAgentDialog() {
     });
   }, [currentAgent, reset]);
 
-  useEffect(() => {
-    if (openSaveAgentDialog) {
-      setActiveTab("changelog");
-    }
-  }, [openSaveAgentDialog]);
-
   const queryClient = useQueryClient();
 
   const {
-    data: versionsData,
-    isLoading: isVersionsLoading,
-    isError: isVersionsError,
-    refetch: refetchVersions,
-  } = useGetGraphVersions(currentAgent?.id, {
-    enabled: openSaveAgentDialog && !!currentAgent?.id,
+    state: diffState,
+    diff: saveDiff,
+    retry: retryDiff,
+  } = useVersionDiff({
+    graphId: currentAgent?.id,
+    headVersionId: currentAgent?.version_id,
+    baseVersion: saveBaseline,
+    enabled: openSaveAgentDialog,
   });
-
-  const versions = useMemo(
-    () => flattenGraphVersions(versionsData),
-    [versionsData],
-  );
-
-  const baseline = useMemo(
-    () => pickBaselineVersion(versions, currentAgent),
-    [versions, currentAgent],
-  );
-
-  const {
-    data: baselineDetail,
-    isLoading: isBaselineLoading,
-    isError: isBaselineError,
-    refetch: refetchBaseline,
-  } = useGetVersionDetail(currentAgent?.id, baseline?.id, {
-    enabled: openSaveAgentDialog && !!currentAgent?.id && !!baseline?.id,
-  });
-
-  const currentVersionMeta = useMemo(
-    () => versions.find((version) => version.id === currentAgent?.version_id),
-    [versions, currentAgent?.version_id],
-  );
-
-  const saveDiff = useMemo(() => {
-    if (!openSaveAgentDialog) return EMPTY_SAVE_DIFF;
-    const currentSnapshot = toComparableSnapshot({ nodes, edges });
-    const previousSnapshot = baselineDetail
-      ? toComparableSnapshot(baselineDetail)
-      : { nodes: [], connections: [] };
-    return classifySaveChanges({
-      previousSnapshot,
-      currentSnapshot,
-      occurredAt: {
-        previous: baseline?.updated_at || baseline?.created_at || null,
-        current:
-          currentVersionMeta?.updated_at ||
-          currentVersionMeta?.created_at ||
-          null,
-      },
-    });
-  }, [
-    openSaveAgentDialog,
-    nodes,
-    edges,
-    baselineDetail,
-    baseline,
-    currentVersionMeta,
-  ]);
-
   const fileName = buildAgentDefinitionFileName(currentAgent?.name);
-  const isDiffLoading =
-    openSaveAgentDialog &&
-    (isVersionsLoading || (!!baseline?.id && isBaselineLoading));
-  // A failed read of the last saved version must not look like a first save
-  // (every node "Created"), so the preview says it is unavailable instead.
-  const isDiffError =
-    openSaveAgentDialog &&
-    !isDiffLoading &&
-    (isVersionsError || (!!baseline?.id && isBaselineError));
-  const retryDiff = () => {
-    if (isVersionsError) {
-      refetchVersions?.();
-    } else {
-      refetchBaseline?.();
-    }
-  };
 
   const { mutate: saveAgent, isPending: isSavingAgent } = useSaveDraftVersion({
     onSuccess: (data) => {
@@ -306,7 +219,8 @@ export default function SaveAgentDialog() {
       }}
       isValid={isValid}
       isLoading={isSavingAgent}
-      modalWidth="920px"
+      modalWidth="100%"
+      paperSx={{ maxWidth: 920 }}
     >
       <form noValidate onSubmit={handleSubmit(handleSaveAgent)}>
         <Stack direction="column" gap={2}>
@@ -327,70 +241,15 @@ export default function SaveAgentDialog() {
             fullWidth
             disabled={isSavingAgent}
           />
-          <Tabs
-            value={activeTab}
-            onChange={(_event, value) => setActiveTab(value)}
-            textColor="primary"
-            data-testid="save-agent-diff-tabs"
-            sx={{ borderBottom: 1, borderColor: "divider" }}
-          >
-            <Tab
-              value="changelog"
-              label="Changelog"
-              icon={<Iconify icon="solar:document-text-bold" width={16} />}
-              iconPosition="start"
-              data-testid="save-agent-tab-changelog"
+          {openSaveAgentDialog ? (
+            <VersionDiffTabs
+              state={diffState}
+              diff={saveDiff}
+              fileName={fileName}
+              onRetry={retryDiff}
+              modifiedTitle="Modified (current draft)"
             />
-            <Tab
-              value="code"
-              label="Code"
-              icon={<Iconify icon="solar:code-bold" width={16} />}
-              iconPosition="start"
-              data-testid="save-agent-tab-code"
-            />
-          </Tabs>
-          <Box sx={{ minHeight: 220 }}>
-            {isDiffLoading ? (
-              <Stack
-                alignItems="center"
-                justifyContent="center"
-                sx={{ py: 6 }}
-                data-testid="save-agent-diff-loading"
-              >
-                <CircularProgress size={24} />
-              </Stack>
-            ) : isDiffError ? (
-              <Stack
-                alignItems="flex-start"
-                spacing={1}
-                data-testid="save-agent-diff-error"
-              >
-                <Typography variant="body2" color="text.secondary">
-                  Preview unavailable: the last saved version could not be
-                  loaded. You can still save.
-                </Typography>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={retryDiff}
-                  data-testid="save-agent-diff-retry"
-                >
-                  Retry
-                </Button>
-              </Stack>
-            ) : activeTab === "changelog" ? (
-              <SaveAgentChangelogTab entries={saveDiff.entries} />
-            ) : (
-              <SaveAgentCodeTab
-                fileName={fileName}
-                currentJson={saveDiff.currentJson}
-                aligned={saveDiff.aligned}
-                totals={saveDiff.totals}
-                perNode={saveDiff.perNode}
-                hasBaseline={saveDiff.hasBaseline}
-              />
-            )}
-          </Box>
+          ) : null}
         </Stack>
         {/* Hidden submit button to enable Enter key submission */}
         <button type="submit" style={{ display: "none" }} />

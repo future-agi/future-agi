@@ -21,7 +21,7 @@ const RankCellRenderer = (params) => {
       >
         <Typography
           sx={{
-            fontSize: "12px",
+            fontSize: "11px",
             fontWeight: 400,
             color: "14px",
             textAlign: "center",
@@ -39,8 +39,8 @@ const RankCellRenderer = (params) => {
         >
           <Iconify
             icon="solar:crown-bold"
-            width={16}
-            height={16}
+            width={14}
+            height={14}
             // eslint-disable-next-line no-restricted-syntax -- ds: encoding (first-rank crown)
             sx={{ color: "#FFD700" }}
           />
@@ -53,7 +53,7 @@ const RankCellRenderer = (params) => {
     <Typography
       sx={{
         width: "100%",
-        fontSize: "12px",
+        fontSize: "11px",
         fontWeight: 400,
         color: "14px",
         alignItems: "flex-start",
@@ -95,7 +95,7 @@ const CompareEvalTable = ({
             borderRadius: "6px",
             height: "24px",
             width: "24px",
-            fontSize: "12px",
+            fontSize: "11px",
             fontWeight: 500,
             // paddingX: '4px',
             display: "flex",
@@ -107,7 +107,7 @@ const CompareEvalTable = ({
           {String.fromCharCode(65 + index)}
         </Typography>
         <Typography
-          sx={{ fontSize: "12px", fontWeight: 400, color: "text.primary" }}
+          sx={{ fontSize: "11px", fontWeight: 400, color: "text.primary" }}
         >
           {params.value}
         </Typography>
@@ -276,7 +276,7 @@ const CompareEvalTable = ({
         <Typography
           sx={{
             marginLeft: "49.9%",
-            fontSize: "12px",
+            fontSize: "11px",
             color: "text.primary",
             fontWeight: 500,
             borderTop: "1px solid var(--border-light)",

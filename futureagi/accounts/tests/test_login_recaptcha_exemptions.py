@@ -1,14 +1,17 @@
-"""Configured reCAPTCHA policy applies to login, refresh and signup."""
+"""Configured reCAPTCHA policy applies to login and signup, not token refresh."""
 
 import os
 from unittest.mock import MagicMock, patch
 
 import pytest
 from django.core.cache import cache
+from django.utils import timezone
 from rest_framework import status
 from structlog.testing import capture_logs
 
+from accounts.authentication import generate_encrypted_message
 from accounts.models import User
+from accounts.models.auth_token import AuthToken, AuthTokenType
 
 PASSWORD = "testpassword123"
 
@@ -118,33 +121,38 @@ def test_install_without_recaptcha_keys_still_signs_in(
 @pytest.mark.integration
 @pytest.mark.api
 @pytest.mark.parametrize(
-    "deployment,host,local_hint",
+    "payload",
     [
-        ("US", "localhost:8000", False),
-        ("", "localhost:8000", False),
-        ("DEV", "app.example.com", True),
+        {},
+        {"recaptcha_response": "legacy-token"},
+        {"recaptcha_response": ""},
     ],
 )
-def test_refresh_always_checks_configured_policy(
-    api_client, settings, deployment, host, local_hint
+def test_refresh_skips_recaptcha_and_ignores_legacy_field(
+    api_client, organization, settings, payload
 ):
-    settings.CLOUD_DEPLOYMENT = deployment
-    settings.DEBUG = True
+    settings.CLOUD_DEPLOYMENT = "US"
+    user = _account(organization, "refresh-member@example.com")
+    refresh_obj = AuthToken.objects.create(
+        user=user,
+        auth_type=AuthTokenType.REFRESH.value,
+        is_active=True,
+        last_used_at=timezone.now(),
+    )
+    encrypted_refresh = generate_encrypted_message(
+        {"user_id": str(user.id), "id": str(refresh_obj.id)}
+    )
     with patch("accounts.views.user.verify_recaptcha", return_value=False) as verify:
         response = api_client.post(
             "/accounts/token/refresh/",
-            {
-                "refresh": "not-a-token",
-                "recaptcha_response": "token",
-                "localhost_bypass": local_hint,
-            },
+            {"refresh": encrypted_refresh, **payload},
             format="json",
-            HTTP_HOST=host,
+            HTTP_HOST="app.example.com",
         )
 
-    verify.assert_called_once_with("token", action="refresh")
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.json()["result"] == "Verification failed."
+    verify.assert_not_called()
+    assert response.status_code == status.HTTP_200_OK
+    assert "access" in response.json()
 
 
 # A refused token is the client's outcome, not a server fault: each view logs
@@ -177,15 +185,6 @@ def _refused_login(api_client):
     )
 
 
-def _refused_refresh(api_client):
-    return api_client.post(
-        "/accounts/token/refresh/",
-        {"refresh": "not-a-token", "recaptcha_response": CLIENT_TOKEN},
-        format="json",
-        HTTP_HOST="app.example.com",
-    )
-
-
 def _refused_signup(api_client):
     with (
         patch.dict(os.environ, {"ENV_TYPE": "test"}),
@@ -207,7 +206,6 @@ def _refused_signup(api_client):
 
 REFUSED_VIEWS = {
     "login": (_refused_login, "login_recaptcha_failed"),
-    "refresh": (_refused_refresh, "refresh_recaptcha_failed"),
     "signup": (_refused_signup, "signup_recaptcha_failed"),
 }
 

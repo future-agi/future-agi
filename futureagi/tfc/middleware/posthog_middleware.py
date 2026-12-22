@@ -11,10 +11,11 @@ refused with 401/403 produces a separate, anonymous api_request_rejected
 event (route template, canonical method, status, latency, auth-scheme hint,
 environment and a suppressed-event count only). Rejected events are
 rate-limited per process by a token bucket keyed on (route template, status
-code). Once the key table is full, all new keys share one overflow bucket
-(route "__overflow__") across both status codes. Each bucket reports its own
-dropped-event count as suppressed_since_last on its next emitted event.
-Other unauthenticated requests are not tracked.
+code) and by a per-process global cap across all routes. Once the key table
+is full, all new keys share one overflow bucket (route "__overflow__") across
+both status codes. Each bucket reports its own dropped-event count as
+suppressed_since_last on its next emitted event. Other unauthenticated
+requests are not tracked.
 
 Add AFTER authentication middleware so user context is available.
 
@@ -75,6 +76,10 @@ REJECTED_BUCKET_PERIOD_S = 60.0
 # Keep the first max_keys (route template, status) buckets for the lifetime of
 # the limiter. One additional bucket serves every other key, without eviction.
 REJECTED_BUCKET_MAX_KEYS = 512
+# Per process across all routes and statuses (including overflow), cap total
+# rejected events so a wide multi-route burst stays bounded.
+REJECTED_GLOBAL_CAPACITY = 600
+REJECTED_GLOBAL_PERIOD_S = 60.0
 OVERFLOW_ROUTE = "__overflow__"
 
 # Methods reported as-is on api_request_rejected; anything else is "OTHER".
@@ -120,24 +125,41 @@ class RejectedEventLimiter:
         period_s: float = REJECTED_BUCKET_PERIOD_S,
         max_keys: int = REJECTED_BUCKET_MAX_KEYS,
         clock=time.monotonic,
+        global_capacity: int = REJECTED_GLOBAL_CAPACITY,
+        global_period_s: float | None = None,
     ):
         self.capacity = float(capacity)
         self.period_s = float(period_s)
         self.max_keys = max(1, int(max_keys))
+        self.global_capacity = float(max(1, int(global_capacity)))
+        self.global_period_s = (
+            float(global_period_s) if global_period_s is not None else self.period_s
+        )
         self._clock = clock
         self._lock = threading.Lock()
         self._buckets: dict[object, _Bucket] = {}
-        self._overflow = _Bucket(self.capacity, self._clock())
+        now = self._clock()
+        self._overflow = _Bucket(self.capacity, now)
+        self._global = _Bucket(self.global_capacity, now)
 
     def __len__(self) -> int:
         """Number of per-key buckets (the shared overflow bucket is separate)."""
         with self._lock:
             return len(self._buckets)
 
-    def _refill(self, bucket: _Bucket, now: float) -> None:
+    def _refill(
+        self,
+        bucket: _Bucket,
+        now: float,
+        *,
+        capacity: float | None = None,
+        period_s: float | None = None,
+    ) -> None:
+        cap = self.capacity if capacity is None else capacity
+        period = self.period_s if period_s is None else period_s
         elapsed = max(0.0, now - bucket.updated)
-        refill = elapsed * self.capacity / self.period_s
-        bucket.tokens = min(self.capacity, bucket.tokens + refill)
+        refill = elapsed * cap / period
+        bucket.tokens = min(cap, bucket.tokens + refill)
         bucket.updated = now
 
     def acquire_key(self, key) -> tuple:
@@ -154,8 +176,15 @@ class RejectedEventLimiter:
                     charged_key = OVERFLOW_ROUTE
                     bucket = self._overflow
             self._refill(bucket, now)
-            if bucket.tokens >= 1.0:
+            self._refill(
+                self._global,
+                now,
+                capacity=self.global_capacity,
+                period_s=self.global_period_s,
+            )
+            if bucket.tokens >= 1.0 and self._global.tokens >= 1.0:
                 bucket.tokens -= 1.0
+                self._global.tokens -= 1.0
                 suppressed = bucket.suppressed
                 bucket.suppressed = 0
                 return True, suppressed, charged_key

@@ -65,6 +65,11 @@ class ToolContext:
     # The session is one support started for the user, not the user's own sign-in.
     # None means not known: the member and key tools refuse unless it is False.
     support_session: bool | None = field(default=None, kw_only=True)
+    # Explicit organization-wide scope granted by a transport (such as Falcon
+    # when an org Admin/Owner connects with no active workspace). Only applies
+    # when ``workspace`` is None; False keeps no-workspace contexts narrowed to
+    # the organization's default workspace.
+    organization_wide: bool = field(default=False, kw_only=True)
     # True only when dispatched from a live interactive Falcon AI WebSocket turn.
     interactive_falcon_socket: bool = field(default=False, kw_only=True)
     # Server-controlled per-run map {(project_id, trace_id): analysis_id} so
@@ -94,6 +99,16 @@ class ToolContext:
     @property
     def workspace_id(self):
         return self.workspace.id
+
+    @property
+    def is_authenticated(self) -> bool:
+        """True when both user and organization are bound on this context."""
+        return self.user is not None and self.organization is not None
+
+    @classmethod
+    def unauthenticated(cls) -> ToolContext:
+        """Sentinel context for callers without an authenticated user/org/workspace."""
+        return cls(user=None, organization=None, workspace=None)
 
 
 @dataclass

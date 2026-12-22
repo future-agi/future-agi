@@ -1,4 +1,4 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import timedelta
 from functools import wraps
 
@@ -9,9 +9,15 @@ from django.http import Http404
 from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.exceptions import (
+    NotFound,
+    ParseError,
+    PermissionDenied,
+    ValidationError,
+)
 from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from accounts.models.user import User
@@ -22,6 +28,7 @@ from tfc.middleware.query_timeout import monitor_query_performance
 from tfc.permissions.utils import is_workspace_admin
 from tfc.routers import uses_db
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
+from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixinWithUserOrg,
@@ -101,7 +108,10 @@ from tracer.services.filter_principal_context import (
     FilterPrincipalContextError,
     bind_request_my_annotations_principal,
 )
-from tracer.services.project_deletion import soft_delete_projects
+from tracer.services.project_deletion import (
+    ProjectManagedByEnvironmentError,
+    soft_delete_projects,
+)
 from tracer.services.project_kind import ProjectKind, project_kinds
 from tracer.services.simulation_project import (
     RESERVED_PROJECT_NAME_MESSAGE,
@@ -453,6 +463,14 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         sort_query = get_sort_query(sort_by, sort_direction)
         return queryset.order_by(sort_query)
 
+    def update(self, request, *args, **kwargs):
+        project = self.get_object()
+        if isinstance(request.data, Mapping) and "tags" in request.data:
+            return self._gm.bad_request(
+                f"Use PATCH /tracer/project/{project.id}/tags/ to update project tags."
+            )
+        return super().update(request, *args, **kwargs)
+
     def perform_update(self, serializer):
         """Refuse a reserved name; invalidate the PII cache on a metadata change
         and the collector's project cache on a trace_type change."""
@@ -610,6 +628,8 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 )
             return self._gm.bad_request(serializer.errors)
 
+        except ParseError:
+            raise
         except IntegrityError:
             return self._gm.bad_request(get_error_message("FAILED_TO_CREATE_PROJECT"))
         except Exception as e:
@@ -671,6 +691,15 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             else:
                 return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
 
+        except ProjectManagedByEnvironmentError as exc:
+            return Response(
+                build_error_envelope(
+                    str(exc),
+                    status_code=status.HTTP_409_CONFLICT,
+                    code=exc.code,
+                ),
+                status=status.HTTP_409_CONFLICT,
+            )
         except PermissionDenied:
             raise
         except Exception as e:
@@ -690,7 +719,17 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         project = self.get_object()
         projects = self._project_scope_queryset().filter(id=project.id)
         self._ensure_can_delete(projects)
-        self._soft_delete_projects(projects, project.trace_type)
+        try:
+            self._soft_delete_projects(projects, project.trace_type)
+        except ProjectManagedByEnvironmentError as exc:
+            return Response(
+                build_error_envelope(
+                    str(exc),
+                    status_code=status.HTTP_409_CONFLICT,
+                    code=exc.code,
+                ),
+                status=status.HTTP_409_CONFLICT,
+            )
         return self._gm.success_response("Successfully deleted the project")
 
     @action(detail=False, methods=["post"])
@@ -711,7 +750,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     config_entry["is_visible"] = value
 
             project.config = config
-            project.save()
+            project.save(update_fields=["config", "updated_at"])
 
             return self._gm.success_response({"project_id": project.id})
         except Exception as e:
@@ -1015,7 +1054,9 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                         # Publish all three activity fields atomically only
                         # after the single bounded rollup read parses cleanly.
                         pending_volume_map = dict.fromkeys(project_ids, 0)
-                        pending_daily_map_raw = {pid: {} for pid in project_ids}
+                        pending_daily_map_raw: dict[str, dict[str, int]] = {
+                            pid: {} for pid in project_ids
+                        }
                         pending_last_active_values = dict.fromkeys(project_ids)
                         activity_result = service.execute_ch_query(
                             activity_query,

@@ -57,8 +57,8 @@ const ConsistentCellRender = ({ value }) => {
           <SvgColor
             src={icon}
             sx={{
-              height: 14,
-              width: 14,
+              height: 13,
+              width: 13,
               ...(value === "Running" && {
                 animation: `${spin} 1s linear infinite`,
                 willChange: "transform",

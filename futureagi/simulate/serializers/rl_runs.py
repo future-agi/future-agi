@@ -6,6 +6,60 @@ from rest_framework import serializers
 
 from simulate.credential_validation import STORED_PREFIX_ERROR, has_encrypted_prefix
 from simulate.models.run_policy import MAX_RUN_CREDITS
+from simulate.services.rl_harness import (
+    DEFAULT_CONTEXT_TOKENS,
+    DEFAULT_MAX_CALLS,
+    DEFAULT_TIMEOUT_SECONDS,
+    KNOWN_HARNESSES,
+    MAX_CONTEXT_TOKENS,
+    MAX_MAX_CALLS,
+    MAX_TIMEOUT_SECONDS,
+    MIN_CONTEXT_TOKENS,
+    MIN_MAX_CALLS,
+    MIN_TIMEOUT_SECONDS,
+)
+
+
+class RlHarnessSerializer(serializers.Serializer):
+    """CLI harness configuration for multi-harness Path B runs and evaluations."""
+
+    names = serializers.ListField(
+        child=serializers.ChoiceField(choices=KNOWN_HARNESSES),
+        allow_empty=False,
+        error_messages={"empty": "harness.names must be non-empty."},
+    )
+    max_calls = serializers.IntegerField(
+        required=False,
+        default=DEFAULT_MAX_CALLS,
+        min_value=MIN_MAX_CALLS,
+        max_value=MAX_MAX_CALLS,
+    )
+    timeout_seconds = serializers.IntegerField(
+        required=False,
+        default=DEFAULT_TIMEOUT_SECONDS,
+        min_value=MIN_TIMEOUT_SECONDS,
+        max_value=MAX_TIMEOUT_SECONDS,
+    )
+    context_tokens = serializers.IntegerField(
+        required=False,
+        default=DEFAULT_CONTEXT_TOKENS,
+        min_value=MIN_CONTEXT_TOKENS,
+        max_value=MAX_CONTEXT_TOKENS,
+    )
+
+    def validate_names(self, value):
+        if len(value) != len(set(value)):
+            raise serializers.ValidationError(
+                "harness.names must not contain duplicates."
+            )
+        return value
+
+    def to_internal_value(self, data):
+        if isinstance(data, dict) and set(data) - set(self.fields):
+            raise serializers.ValidationError(
+                "harness is {names, max_calls, timeout_seconds, context_tokens} and nothing else."
+            )
+        return super().to_internal_value(data)
 
 
 class RlPolicySerializer(serializers.Serializer):
@@ -55,6 +109,7 @@ class RlRunRequestSerializer(serializers.Serializer):
         required=False, allow_null=True, min_value=1, max_value=8, default=None
     )
     policy = RlPolicySerializer()
+    harness = RlHarnessSerializer(required=False, allow_null=True)
     training_run = serializers.CharField(
         required=False, allow_null=True, allow_blank=True
     )
@@ -157,6 +212,9 @@ class RlEpisodeSerializer(serializers.Serializer):
     grading = RlEpisodeGradingSerializer(allow_null=True)
     transcript = RlTranscriptLineSerializer(many=True, allow_null=True)
     policy_calls = serializers.IntegerField(allow_null=True)
+    harness = serializers.CharField(required=False, allow_null=True)
+    tool_calls = serializers.IntegerField(required=False, allow_null=True)
+    stop_reason = serializers.CharField(required=False, allow_null=True)
 
 
 MAX_EPISODES_WITH_TOOL_CALLS = 50

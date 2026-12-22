@@ -593,7 +593,7 @@ export default function ReviewChangesDrawer({
                 onClick={(event) => setMoreAnchor(event.currentTarget)}
                 sx={{ flexShrink: 0 }}
               >
-                <Iconify icon="solar:menu-dots-bold" width={18} />
+                <Iconify icon="solar:menu-dots-bold" width={16} />
               </IconButton>
             )}
           </Stack>

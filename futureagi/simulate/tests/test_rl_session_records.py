@@ -1002,14 +1002,10 @@ class TestWeightedRewardRecords:
         assert view["grading"]["weighted_reward"] == block
 
     def test_record_call_logs_warning_when_opted_in_weighted_reward_unavailable(
-        self, lock, monkeypatch
+        self, lock
     ):
-        warnings = []
-        monkeypatch.setattr(
-            rl_sessions.logger,
-            "warning",
-            lambda event, **kw: warnings.append((event, kw)),
-        )
+        from structlog.testing import capture_logs
+
         session = self._session(lock, weighted_reward=rl_sessions.WEIGHTED_REWARD_V1)
         answer = self._finished_answer(
             {
@@ -1018,18 +1014,51 @@ class TestWeightedRewardRecords:
                 "reason": "computation_failed",
             }
         )
-        rl_sessions.record_call(
-            session.id,
-            b'{"name": "end_conversation"}',
-            _sse(("end", json.dumps(answer))),
-        )
-        assert (
-            "rl_weighted_reward_unavailable",
+        with capture_logs() as logs:
+            rl_sessions.record_call(
+                session.id,
+                b'{"name": "end_conversation"}',
+                _sse(("end", json.dumps(answer))),
+            )
+        matching = [
+            entry
+            for entry in logs
+            if entry.get("event") == "rl_weighted_reward_unavailable"
+            and entry.get("log_level") == "warning"
+        ]
+        assert matching == [
             {
+                "event": "rl_weighted_reward_unavailable",
+                "log_level": "warning",
                 "session_id": str(session.id),
                 "reason": "computation_failed",
-            },
-        ) in warnings
+            }
+        ]
+
+    def test_record_call_does_not_warn_when_weighted_reward_reason_is_ungraded(
+        self, lock
+    ):
+        from structlog.testing import capture_logs
+
+        session = self._session(lock, weighted_reward=rl_sessions.WEIGHTED_REWARD_V1)
+        answer = self._finished_answer(
+            {
+                "definition": rl_sessions.WEIGHTED_REWARD_V1,
+                "value": None,
+                "reason": "ungraded",
+            }
+        )
+        with capture_logs() as logs:
+            rl_sessions.record_call(
+                session.id,
+                b'{"name": "end_conversation"}',
+                _sse(("end", json.dumps(answer))),
+            )
+        assert not [
+            entry
+            for entry in logs
+            if entry.get("event") == "rl_weighted_reward_unavailable"
+        ]
 
     def test_record_call_strips_subgoal_role_weight_reason_for_ready_locks(
         self, lock, monkeypatch

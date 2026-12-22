@@ -203,12 +203,16 @@ function TranscriptMode({
   }
 
   // Dropped or browsed files join the ones already added, up to the limit.
+  // A file of the wrong type is refused on its own: the others in the same
+  // drop are still added.
   const addFiles = async (picked: File[], rejected: Rejected[] = []) => {
-    if (rejected.length) {
-      setFileProblem(EVIDENCE_COPY.wrongType(rejected[0].file.name));
+    const refused = rejected.length
+      ? EVIDENCE_COPY.wrongType(rejected[0].file.name)
+      : "";
+    if (!picked.length) {
+      if (refused) setFileProblem(refused);
       return;
     }
-    if (!picked.length) return;
     if (files.length + picked.length > MAX_TRANSCRIPTS) {
       setFileProblem(EVIDENCE_COPY.transcriptsTooMany);
       return;
@@ -224,7 +228,7 @@ function TranscriptMode({
       setFileProblem(EVIDENCE_COPY.transcriptTooLong(long.name));
       return;
     }
-    setFileProblem("");
+    setFileProblem(refused);
     setFiles((current) => [
       ...current,
       ...read.map((one) => ({
@@ -286,7 +290,7 @@ function TranscriptMode({
               >
                 <Iconify
                   icon="solar:document-text-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.secondary", flexShrink: 0 }}
                 />
                 <Typography
@@ -305,7 +309,7 @@ function TranscriptMode({
                   aria-label={EVIDENCE_COPY.removeFile(one.name)}
                   onClick={() => removeFile(index)}
                 >
-                  <Iconify icon="solar:close-circle-linear" width={16} />
+                  <Iconify icon="solar:close-circle-linear" width={14} />
                 </IconButton>
               </Stack>
             ))}
@@ -368,7 +372,7 @@ function TranscriptMode({
             uploadIcon={
               <Iconify
                 icon="solar:upload-minimalistic-linear"
-                width={24}
+                width={22}
                 sx={{ color: "primary.main" }}
               />
             }
@@ -497,7 +501,7 @@ function FileMode({ onDataset }: { onDataset: (datasetId: string) => void }) {
         uploadIcon={
           <Iconify
             icon="solar:upload-minimalistic-linear"
-            width={24}
+            width={22}
             sx={{ color: "primary.main" }}
           />
         }

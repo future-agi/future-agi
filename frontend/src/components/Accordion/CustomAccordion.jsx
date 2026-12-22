@@ -39,7 +39,7 @@ export default function CustomAccordion({
         >
           <Typography
             sx={{ color: theme.palette.text.disabled }}
-            fontSize={12}
+            fontSize={11}
             fontWeight={600}
           >
             {labelText}
@@ -105,7 +105,7 @@ export default function CustomAccordion({
               overflow: "hidden",
               textOverflow: "ellipsis",
             }}
-            fontSize={12}
+            fontSize={11}
             fontWeight={400}
           >
             {!isExpanded ? detailsText : labelText}
@@ -123,7 +123,7 @@ export default function CustomAccordion({
         >
           <Typography
             color={theme.palette.text.primary}
-            fontSize={12}
+            fontSize={11}
             fontWeight={theme.typography.fontWeightRegular}
             lineHeight={1.6}
           >

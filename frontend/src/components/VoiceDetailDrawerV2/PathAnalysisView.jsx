@@ -460,7 +460,14 @@ const PathAnalysisView = ({
       },
       // Compact sizes for path analysis — full-size 400×200 nodes make
       // the whole graph zoom out to 10% and the text unreadable.
-      { nodeWidth: 200, nodeHeight: 60, ranksep: 80, nodesep: 40 },
+      {
+        nodeWidth: 220,
+        nodeHeight: 68,
+        ranksep: 90,
+        nodesep: 60,
+        edgesep: 40,
+        edgeWidth: 60,
+      },
     );
     // Force every rendered node through our lightweight custom renderer
     // so the graph shows just the name + a hover tooltip, not a 400px
@@ -503,7 +510,7 @@ const PathAnalysisView = ({
         }}
       >
         <CircularProgress size={16} thickness={5} />
-        <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+        <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
           Analyzing your flow…
         </Typography>
       </Box>
@@ -524,11 +531,11 @@ const PathAnalysisView = ({
       >
         <Iconify
           icon="solar:graph-linear"
-          width={28}
+          width={25}
           sx={{ color: "text.disabled" }}
         />
         <Typography
-          sx={{ fontSize: 12, color: "text.secondary", textAlign: "center" }}
+          sx={{ fontSize: 11, color: "text.secondary", textAlign: "center" }}
         >
           This call does not have enough data to analyze its flow.
         </Typography>
@@ -550,11 +557,11 @@ const PathAnalysisView = ({
       >
         <Iconify
           icon="solar:graph-linear"
-          width={28}
+          width={25}
           sx={{ color: "text.disabled" }}
         />
         <Typography
-          sx={{ fontSize: 12, color: "text.secondary", textAlign: "center" }}
+          sx={{ fontSize: 11, color: "text.secondary", textAlign: "center" }}
         >
           {isFlowError
             ? "This call does not have enough data to analyze its flow."
@@ -634,7 +641,7 @@ const PathAnalysisView = ({
                 borderColor: "divider",
               }}
             >
-              <Iconify icon="solar:full-screen-linear" width={14} />
+              <Iconify icon="solar:full-screen-linear" width={13} />
             </IconButton>
           </Tooltip>
         )}
@@ -661,7 +668,7 @@ const PathAnalysisView = ({
                 textAlign: "center",
               }}
             >
-              <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+              <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
                 No steps match the current filter
               </Typography>
             </Box>
@@ -731,10 +738,10 @@ const PathAnalysisView = ({
             <Stack direction="row" alignItems="center" gap={1}>
               <Iconify
                 icon="solar:graph-linear"
-                width={14}
+                width={13}
                 sx={{ color: "primary.main" }}
               />
-              <Typography sx={{ fontSize: 12, fontWeight: 600 }}>
+              <Typography sx={{ fontSize: 11, fontWeight: 600 }}>
                 Path Analysis — Graph
               </Typography>
               {divergence && (
@@ -752,7 +759,7 @@ const PathAnalysisView = ({
               )}
             </Stack>
             <IconButton size="small" onClick={() => setFullscreen(false)}>
-              <Iconify icon="solar:close-linear" width={14} />
+              <Iconify icon="solar:close-linear" width={13} />
             </IconButton>
           </Stack>
           <Box sx={{ flex: 1, minHeight: 0, p: 1 }}>
@@ -780,12 +787,12 @@ const PathAnalysisView = ({
           >
             <Iconify
               icon="solar:stars-minimalistic-linear"
-              width={12}
+              width={11}
               sx={{ color: "primary.main" }}
             />
             <Typography
               sx={{
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
                 color: "text.secondary",
                 textTransform: "none",
@@ -797,7 +804,7 @@ const PathAnalysisView = ({
           </Stack>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.primary",
               lineHeight: 1.5,
               whiteSpace: "pre-wrap",
@@ -843,7 +850,7 @@ const CoverageStrip = ({ coverage, activeFilter, onFilter }) => {
         />
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             color: "text.secondary",
             fontFamily: "monospace",
           }}
@@ -920,7 +927,7 @@ const ViewToggleButton = ({ active, icon, label, onClick }) => (
     variant="outlined"
     color="inherit"
     onClick={onClick}
-    startIcon={<Iconify icon={icon} width={12} />}
+    startIcon={<Iconify icon={icon} width={11} />}
     sx={{
       color: active ? "text.primary" : "text.secondary",
       bgcolor: active ? "action.selected" : "transparent",
@@ -996,7 +1003,7 @@ const StepCard = ({
       >
         <Iconify
           icon={meta.icon}
-          width={16}
+          width={14}
           sx={{
             color: (t) => statusColors(t, meta.role).fg,
             flexShrink: 0,
@@ -1012,7 +1019,7 @@ const StepCard = ({
           >
             <Typography
               sx={{
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
                 color: "text.disabled",
                 fontFamily: "monospace",
@@ -1024,7 +1031,7 @@ const StepCard = ({
             </Typography>
             <Typography
               sx={{
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
                 color: "text.primary",
                 fontFamily: "monospace",
@@ -1047,7 +1054,7 @@ const StepCard = ({
           {step?.messagePlan?.firstMessage && (
             <Typography
               sx={{
-                fontSize: 12,
+                fontSize: 11,
                 color: "text.secondary",
                 lineHeight: 1.4,
                 whiteSpace: isExpanded ? "normal" : "nowrap",
@@ -1062,7 +1069,7 @@ const StepCard = ({
         </Box>
         <Iconify
           icon="solar:alt-arrow-down-linear"
-          width={14}
+          width={13}
           sx={{
             color: "text.disabled",
             flexShrink: 0,
@@ -1094,7 +1101,7 @@ const StepCard = ({
               e.stopPropagation();
               if (bestTurn.start != null) onSeek?.(bestTurn.start);
             }}
-            startIcon={<Iconify icon="solar:play-linear" width={12} />}
+            startIcon={<Iconify icon="solar:play-linear" width={11} />}
             sx={{
               flexShrink: 0,
               fontFamily: "monospace",
@@ -1105,7 +1112,7 @@ const StepCard = ({
           </Button>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color:
                 bestTurn.role === "assistant"
@@ -1124,7 +1131,7 @@ const StepCard = ({
             sx={{
               flex: 1,
               minWidth: 0,
-              fontSize: 12,
+              fontSize: 11,
               color: "text.primary",
               lineHeight: 1.4,
               whiteSpace: isExpanded ? "pre-wrap" : "nowrap",
@@ -1137,7 +1144,7 @@ const StepCard = ({
           </Typography>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.disabled",
               fontFamily: "monospace",
               flexShrink: 0,
@@ -1161,7 +1168,7 @@ const StepCard = ({
         >
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.disabled",
               fontStyle: "italic",
             }}
@@ -1191,7 +1198,7 @@ const StepCard = ({
             >
               <Typography
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: 600,
                   color: "text.disabled",
                   textTransform: "none",
@@ -1209,7 +1216,7 @@ const StepCard = ({
                     borderRadius: "4px",
                     bgcolor: (t) => alpha(t.palette.primary.main, 0.1),
                     color: "primary.main",
-                    fontSize: 12,
+                    fontSize: 11,
                     fontWeight: 600,
                     fontFamily: "monospace",
                   }}
@@ -1223,7 +1230,7 @@ const StepCard = ({
             <Box>
               <Typography
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: 600,
                   color: "text.disabled",
                   textTransform: "none",
@@ -1235,7 +1242,7 @@ const StepCard = ({
               </Typography>
               <Typography
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.secondary",
                   whiteSpace: "pre-wrap",
                   wordBreak: "break-word",
@@ -1359,12 +1366,12 @@ const DivergenceBreadcrumb = ({ divergence, newNodes, onJump, inline }) => {
     >
       <Iconify
         icon="solar:danger-circle-linear"
-        width={14}
+        width={13}
         sx={{ color: "error.main", flexShrink: 0, mt: "2px" }}
       />
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <Typography
-          sx={{ fontSize: 12, color: "text.primary", lineHeight: 1.4 }}
+          sx={{ fontSize: 11, color: "text.primary", lineHeight: 1.4 }}
         >
           <Box component="span" sx={{ fontWeight: 600 }}>
             Diverged at step {index + 1}
@@ -1403,7 +1410,7 @@ const DivergenceBreadcrumb = ({ divergence, newNodes, onJump, inline }) => {
         {gotLine && !inline && (
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.secondary",
               fontStyle: "italic",
               mt: 0.25,
@@ -1419,7 +1426,7 @@ const DivergenceBreadcrumb = ({ divergence, newNodes, onJump, inline }) => {
       {expected && !inline && (
         <Iconify
           icon="solar:arrow-right-linear"
-          width={12}
+          width={11}
           sx={{ color: "text.disabled", flexShrink: 0, mt: "2px" }}
         />
       )}
@@ -1523,7 +1530,7 @@ const PathStepNode = React.memo(({ data }) => {
         />
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             fontFamily: "monospace",
             color: "text.primary",

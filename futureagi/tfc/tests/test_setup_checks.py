@@ -570,18 +570,18 @@ class TestCodeExecutorProbe:
         assert _safe(_code_executor_up) is False
 
     def test_an_executor_without_node_is_limited(self, monkeypatch, health_server):
-        """The in-container executor answers ``"node": null``."""
+        """The in-container executor answers ``"node": false``."""
         monkeypatch.setenv("CODE_EXECUTOR_URL", health_server)
         with patch.object(
             setup_checks.requests.Response,
             "json",
-            return_value={"status": "ok", "nsjail": False, "node": None},
+            return_value={"status": "ok", "node": False, "token_configured": True},
         ):
             assert _safe(_code_executor_up) == LIMITED
         with patch.object(
             setup_checks.requests.Response,
             "json",
-            return_value={"status": "ok", "node": "/usr/bin/node"},
+            return_value={"status": "ok", "node": True, "token_configured": True},
         ):
             assert _safe(_code_executor_up) is True
 

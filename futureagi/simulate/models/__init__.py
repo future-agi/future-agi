@@ -49,6 +49,7 @@ from .harness_benchmark import (
     HarnessBenchmarkImport,
     HarnessPrivateBenchmarkListing,
 )
+from .harness_corpus import HarnessCorpusSource
 from .harness_environment_credentials import (
     HarnessCredentialFile,
     HarnessEnvironmentCredentials,
@@ -84,6 +85,10 @@ from .harness_versioning import (
     HarnessTaskSplitChoice,
     TaskSplit,
 )
+from .harness_versioning_backfill import (
+    HarnessVersioningBackfillOutcome,
+    HarnessVersioningBackfillProgress,
+)
 from .hosted_harness import (
     HostedHarnessArtifact,
     HostedHarnessAttempt,
@@ -102,15 +107,19 @@ from .hosted_harness import (
     HostedHarnessScenario,
     HostedHarnessSecret,
     HostedHarnessStageOutput,
+    RunStopRecord,
 )
 from .persona import Persona
 from .prompt_trial import PromptTrial
 from .readiness_fix import ReadinessFixRun
+from .rl_catalog import RlCatalogEntry
 from .rl_evaluation import RlEvaluation, RlEvaluationTrial
 from .rl_session import RlSession
 from .rl_training_run import RlTrainingRun
 from .run_calibration import RunVerdictOverride
+from .run_group import SimulationRunGroup, SimulationRunGroupMember
 from .run_policy import SimulationRunPolicy
+from .run_share_link import SimulationRunShareLink
 from .run_test import RunTest
 from .sandbox_slot import SandboxSlot
 from .scenario_graph import NodeType, ScenarioGraph
@@ -195,11 +204,15 @@ __all__ = [
     "TaskSplit",
     "PromptTrial",
     "SimulatorAgent",
+    "RlCatalogEntry",
     "RlEvaluation",
     "RlEvaluationTrial",
     "RlSession",
     "RlTrainingRun",
+    "SimulationRunGroup",
+    "SimulationRunGroupMember",
     "RunTest",
+    "SimulationRunShareLink",
     "SimulateEvalConfig",
     "SimulateEvalConfigRemovedKeys",
     "TestExecution",
@@ -235,6 +248,7 @@ __all__ = [
     "HostedHarnessSecret",
     "HostedHarnessScenario",
     "HostedHarnessStageOutput",
+    "RunStopRecord",
     "ReadinessFixRun",
     "SandboxSlot",
     "SimulationRunPolicy",
@@ -248,4 +262,9 @@ __all__ += ["SuiteSchedule", "SuiteScheduleRun"]
 from .harness_release import ReleaseVisibility  # noqa: E402
 from .harness_release_publishing import HarnessEnvironmentInstall  # noqa: E402
 
-__all__ += ["ReleaseVisibility", "HarnessEnvironmentInstall"]
+__all__ += [
+    "ReleaseVisibility",
+    "HarnessEnvironmentInstall",
+    "HarnessVersioningBackfillOutcome",
+    "HarnessVersioningBackfillProgress",
+]

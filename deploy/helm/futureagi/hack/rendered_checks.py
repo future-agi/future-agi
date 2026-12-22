@@ -893,7 +893,7 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
     job_hooks = [
         d["metadata"].get("annotations", {}).get("helm.sh/hook", "")
         for d in docs
-        if d["kind"] == "Job"
+        if d["kind"] == "Job" and component(d) == "bootstrap"
     ]
     post_install = any("post-install" in hook for hook in job_hooks)
 
@@ -1207,12 +1207,20 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
                     "(neither AGENTCC_REDIS_ADDRESS nor a PVC-mounted GATEWAY_POOL_STORE_PATH)"
                 )
             found_key = None
+            found_optional = False
             for entry in container.get("env", []):
                 if entry["name"] == "GATEWAY_POOL_MASTER_KEY":
                     ref = entry.get("valueFrom", {}).get("secretKeyRef", {})
                     found_key = (ref.get("name"), ref.get("key"))
+                    found_optional = bool(ref.get("optional"))
             if not found_key or not all(found_key):
                 failed.append(f"{name}: gateway is missing GATEWAY_POOL_MASTER_KEY")
+            elif found_optional and str(ev.get("CLOUD_DEPLOYMENT") or "").strip():
+                # Only self-hosted existingSecret installs may start without it.
+                failed.append(
+                    f"{name}: GATEWAY_POOL_MASTER_KEY must not be optional "
+                    "with CLOUD_DEPLOYMENT"
+                )
             else:
                 pool_keys.append(found_key)
     pool_holders = {ref for ref in secret_keys if ref[1] == "GATEWAY_POOL_MASTER_KEY"}

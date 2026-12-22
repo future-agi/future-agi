@@ -76,7 +76,7 @@ export default function AgentPlayGroundTabs() {
               tab.iconSrc ? (
                 <SvgColor src={tab.iconSrc} />
               ) : (
-                <Iconify icon={tab.icon} width={16} />
+                <Iconify icon={tab.icon} width={14} />
               )
             }
           />

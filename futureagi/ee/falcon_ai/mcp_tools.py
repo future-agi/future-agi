@@ -30,6 +30,7 @@ _MAX_TOOL_NAME_LENGTH = 64
 _MAX_TOOL_DESCRIPTION_LENGTH = 500
 _VALID_TOOL_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _INVALID_TOOL_NAME_CHARS = re.compile(r"[^A-Za-z0-9_-]")
+_UNSET: object = object()
 
 
 def _model_tool_name(
@@ -107,6 +108,62 @@ def _enabled_tool_schemas(connector):
             not enabled or schema.get("name", "") in enabled
         ):
             yield schema
+
+
+def _find_enabled_tool_schema(connector, tool_name: str) -> dict | None:
+    for schema in _enabled_tool_schemas(connector):
+        if isinstance(schema, dict) and schema.get("name") == tool_name:
+            return schema
+    return None
+
+
+def _is_read_only_tool(tool_schema: object) -> bool:
+    """Return True only when MCP annotations declare readOnlyHint=True."""
+    if not isinstance(tool_schema, dict):
+        return False
+    annotations = tool_schema.get("annotations")
+    if not isinstance(annotations, dict):
+        return False
+    return (
+        annotations.get("readOnlyHint") is True
+        and annotations.get("destructiveHint") is not True
+    )
+
+
+def _caller_connector_permissions(
+    connector, caller, turn_workspace=None
+) -> tuple[bool, bool]:
+    """Return ``(can_access, can_write)`` for ``caller`` on ``connector`` and
+    ``turn_workspace`` (when given), reading live DB memberships."""
+    from accounts.models import Workspace
+    from accounts.models.user import User
+
+    caller_pk = getattr(caller, "pk", None)
+    if caller_pk is None:
+        return False, False
+    user = User.objects.filter(pk=caller_pk, is_active=True).first()
+    if user is None or not user.can_access_organization(connector.organization):
+        return False, False
+
+    workspace_ids = {
+        connector.workspace_id,
+        getattr(turn_workspace, "id", None),
+    } - {None}
+    if not workspace_ids:
+        return True, bool(user.has_global_workspace_access(connector.organization))
+
+    can_write = True
+    for workspace_id in workspace_ids:
+        live = Workspace.no_workspace_objects.filter(
+            id=workspace_id,
+            organization_id=connector.organization_id,
+            is_active=True,
+        ).first()
+        if live is None or not user.can_access_workspace(live):
+            return False, False
+        if not user.can_write_to_workspace(live):
+            can_write = False
+    return True, can_write
 
 
 def _caller_has_connector_access(
@@ -273,6 +330,22 @@ class MCPToolWrapper(BaseTool):
             raise AttemptRefused(
                 f"Tool '{self._remote_tool_name}' is no longer available in this workspace."
             )
+        can_access, can_write = _caller_connector_permissions(
+            connector,
+            getattr(context, "user", None),
+            getattr(context, "workspace", None),
+        )
+        if not can_access or (
+            not can_write
+            and not _is_read_only_tool(
+                _find_enabled_tool_schema(connector, self._remote_tool_name)
+            )
+        ):
+            MCPConnectorProxy.evict_sessions(self._connector.pk)
+            raise AttemptRefused(
+                f"Tool '{self._remote_tool_name}' is no longer available"
+                " in this workspace."
+            )
         return connector
 
     def execute(self, params: PydanticBaseModel, context: ToolContext) -> ToolResult:
@@ -384,7 +457,7 @@ class MCPToolWrapper(BaseTool):
         return result
 
 
-def load_mcp_tools(organization, workspace=None, *, user=None) -> list[MCPToolWrapper]:
+def load_mcp_tools(organization, workspace=None, user=_UNSET) -> list[MCPToolWrapper]:
     """Load enabled MCP connector tools for the given org/workspace.
 
     Returns a list of MCPToolWrapper instances ready to be used by the agent.
@@ -395,7 +468,10 @@ def load_mcp_tools(organization, workspace=None, *, user=None) -> list[MCPToolWr
             get_current_user,
         )
 
-        effective_user = user if user is not None else get_current_user()
+        enforce_user = user is not _UNSET
+        effective_user = user if enforce_user else get_current_user()
+        if enforce_user and effective_user is None:
+            return []
         if effective_user is not None or get_current_organization() is not None:
             connectors = accessible_connectors(
                 ToolContext(effective_user, organization, workspace)
@@ -418,7 +494,17 @@ def load_mcp_tools(organization, workspace=None, *, user=None) -> list[MCPToolWr
 
         tools = []
         for connector in connectors:
+            if effective_user is not None:
+                can_access, can_write = _caller_connector_permissions(
+                    connector, effective_user, workspace
+                )
+                if not can_access:
+                    continue
+            else:
+                can_write = True
             for tool_schema in _enabled_tool_schemas(connector):
+                if not can_write and not _is_read_only_tool(tool_schema):
+                    continue
                 tool_name = tool_schema.get("name", "")
 
                 try:

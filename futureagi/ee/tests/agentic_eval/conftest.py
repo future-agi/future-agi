@@ -46,9 +46,6 @@ def pytest_collection_modifyitems(items):
             continue
         item.add_marker(pytest.mark.agentic_eval)
         # test_live_* tests call real providers when keys are set and skip at
-        # runtime otherwise. The fallback test constructs an OpenAI client even
-        # with completion mocked. Keep both out of default runs.
-        if item.name.startswith("test_live_") or (
-            "final_fallback_vertex_then_openai_by_modality" in item.nodeid
-        ):
+        # runtime otherwise. Keep them out of default runs.
+        if item.name.startswith("test_live_"):
             item.add_marker(pytest.mark.live_llm)
