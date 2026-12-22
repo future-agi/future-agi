@@ -16025,7 +16025,8 @@
         "/agentcc/guardrail-feedback/": {
             "get": {
                 "operationId": "agentcc_guardrail-feedback_list",
-                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [
                     {
                         "name": "page",
@@ -16087,7 +16088,8 @@
             },
             "post": {
                 "operationId": "agentcc_guardrail-feedback_create",
-                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [
                     {
                         "name": "data",
@@ -16186,7 +16188,8 @@
         "/agentcc/guardrail-feedback/{id}/": {
             "get": {
                 "operationId": "agentcc_guardrail-feedback_read",
-                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -16208,7 +16211,8 @@
             },
             "put": {
                 "operationId": "agentcc_guardrail-feedback_update",
-                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [
                     {
                         "name": "data",
@@ -16239,7 +16243,8 @@
             },
             "patch": {
                 "operationId": "agentcc_guardrail-feedback_partial_update",
-                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [
                     {
                         "name": "data",
@@ -16270,7 +16275,8 @@
             },
             "delete": {
                 "operationId": "agentcc_guardrail-feedback_delete",
-                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [],
                 "responses": {
                     "204": {
@@ -188477,6 +188483,16 @@
                         "description": "Any valid JSON value."
                     }
                 },
+                "managed_models": {
+                    "title": "Managed models",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
                 "change_description": {
                     "title": "Change description",
                     "type": "string",
@@ -211305,6 +211321,11 @@
                 "is_active": {
                     "title": "Is active",
                     "type": "boolean"
+                },
+                "reconnect_required": {
+                    "title": "Reconnect required",
+                    "type": "boolean",
+                    "readOnly": true
                 },
                 "client_name": {
                     "title": "Client name",
@@ -237719,8 +237740,10 @@
                     "items": {
                         "type": "object",
                         "additionalProperties": {
-                            "type": "string",
-                            "x-nullable": true
+                            "type": "object",
+                            "x-nullable": true,
+                            "x-json-value": true,
+                            "description": "Any valid JSON value."
                         }
                     },
                     "x-nullable": true
