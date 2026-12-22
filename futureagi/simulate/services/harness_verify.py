@@ -287,15 +287,16 @@ def _carried(
         permanent_test_keys - read
     )
     seen = (set(chosen.seen_keys) if chosen is not None else set()).union(shown)
-    excluded = _pair_excluded_keys(environment, environment.suite_version_id)
-    keys = [
-        key for key in _suite_keys(environment.suite_version_id) if key not in excluded
-    ]
+    suite_version_id = environment.suite_version_id
+    if suite_version_id is None:
+        raise ValueError("environment has no default suite_version_id")
+    excluded = _pair_excluded_keys(environment, suite_version_id)
+    keys = [key for key in _suite_keys(suite_version_id) if key not in excluded]
     new = [key for key in keys if key not in held and key not in seen]
     target = round(len(held.union(seen, new)) / HELD_BACK_SHARE)
     held.update(_pick(str(environment.id), new, max(0, target - len(held))))
     return HeldBack(
-        suite_version_id=environment.suite_version_id,
+        suite_version_id=suite_version_id,
         scenario_keys=tuple(sorted(held)),
         seen_keys=tuple(sorted(seen.union(keys) - held)),
         read_keys=chosen.read_keys if chosen is not None else (),
@@ -440,9 +441,7 @@ def _verify_daily_limit() -> int:
     return max(0, limit)
 
 
-def _verify_budget_used(
-    environment: HostedHarnessJob, *, now: datetime | None = None
-) -> int:
+def _verify_budget_used(environment: Any, *, now: datetime | None = None) -> int:
     """Count non-retryable held-back verifies started for ``environment`` in
     the rolling 24-hour window."""
     if not isinstance(environment, HostedHarnessJob):
