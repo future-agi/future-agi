@@ -1455,6 +1455,7 @@ def test_update_serializer_refuses_cohere_format_mismatch_but_allows_unrelated_p
     )
     assert unrelated.is_valid(), unrelated.errors
 
+
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     "base_url",
