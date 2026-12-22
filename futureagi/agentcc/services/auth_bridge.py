@@ -541,7 +541,11 @@ def provision_key(
 def update_key(api_key, **kwargs):
     """
     Update an API key on the Go gateway and update the local record.
-    Accepted kwargs: name, owner, models, providers, metadata.
+    Accepted kwargs: name, owner, allowed_models, allowed_providers, metadata,
+    metadata_enforcement, expires_at.
+
+    The gateway's update call takes no expiry: every replica reads a changed
+    ``expires_at`` from the key list on its next key sync (60 s at most).
     """
     if "metadata" in kwargs:
         # The gateway merges metadata into the key, so every update re-sends
@@ -602,6 +606,7 @@ def update_key(api_key, **kwargs):
         "allowed_providers",
         "metadata",
         "metadata_enforcement",
+        "expires_at",
     ):
         if field in kwargs:
             setattr(api_key, field, kwargs[field])
@@ -899,6 +904,7 @@ def expire_previous_secrets(now=None):
                 target_id=key.id,
                 changes={},
                 metadata={
+                    "key_name": key.name,
                     "key_prefix": key.key_prefix,
                     "gateway_key_id": key.gateway_key_id,
                     "previous_key_prefix": key.previous_key_prefix,
@@ -958,6 +964,7 @@ def _audit_unconfirmed_retirement(api_key, error, *, resend=False):
     from tfc.utils.audit import log_audit
 
     metadata = {
+        "key_name": api_key.name,
         "gateway_key_id": api_key.gateway_key_id,
         "gateway_unconfirmed": True,
         "gateway_error_class": type(error).__name__,
