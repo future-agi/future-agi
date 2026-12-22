@@ -37,6 +37,7 @@ from agentcc.services.webhook_delivery import (
 from tfc.temporal.schedules.agentcc_alerts import (
     deliver_agentcc_webhook_events_activity,
 )
+from tfc.utils import ssrf_guard
 from tfc.utils.ssrf_guard import IPClass
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
@@ -218,6 +219,26 @@ def test_a_dead_receiver_does_not_hold_back_another_webhook(
     assert waiting.filter(next_retry_at__isnull=True).count() == 4
 
 
+def test_a_name_that_does_not_resolve_is_looked_up_once_per_run(
+    make_event, monkeypatch
+):
+    looked_up = []
+
+    def no_such_name(host, *_args, **_kwargs):
+        looked_up.append(host)
+        raise socket.gaierror
+
+    monkeypatch.setattr(url_safety.socket, "getaddrinfo", no_such_name)
+    events = [make_event(f"e{n}", age=timedelta(minutes=5 - n)) for n in range(3)]
+
+    assert deliver_webhook_events() == {"delivered": 0, "failed": 1}
+
+    assert looked_up == ["hooks.example.com"]
+    for event in events:
+        event.refresh_from_db()
+    assert [event.attempts for event in events] == [1, 0, 0]
+
+
 # --- One attempt --------------------------------------------------------------
 
 
@@ -396,6 +417,34 @@ def test_a_slow_name_lookup_counts_against_the_limit(
     assert (event.attempts, event.last_error) == (1, "webhook_request_timeout")
 
 
+@pytest.mark.parametrize("stage", ["first check", "connection"])
+def test_slow_webhook_names_do_not_hold_up_other_guarded_fetches(
+    make_event, monkeypatch, stage
+):
+    monkeypatch.setattr(webhook_delivery, "TOTAL_POST_SECONDS", 0.5)
+    release = threading.Event()
+    if stage == "first check":
+        monkeypatch.setattr(
+            webhook_delivery, "ensure_public_http_url", lambda *_: release.wait(10)
+        )
+    else:
+        monkeypatch.setattr(webhook_delivery, "ensure_public_http_url", lambda *_: None)
+        monkeypatch.setattr(
+            url_safety, "_checked_addresses", lambda *_, **__: release.wait(10)
+        )
+    shared = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(ssrf_guard, "_RESOLVER_SLOTS", shared)
+    make_event()
+
+    try:
+        assert deliver_webhook_events() == {"delivered": 0, "failed": 1}
+        # The lookup still runs, and the shared slot is free.
+        assert shared.acquire(blocking=False)
+        shared.release()
+    finally:
+        release.set()
+
+
 @pytest.mark.parametrize("status", [301, 302, 303])
 def test_a_redirect_that_drops_the_event_is_not_a_delivery(
     local_receiver, make_event, organization, status
@@ -430,6 +479,37 @@ def test_a_redirect_that_keeps_the_post_is_followed(
     assert event.status == AgentccWebhookEvent.DELIVERED
     assert seen[0].startswith("POST ")
     assert seen[0].endswith('"moved"')
+
+
+@pytest.mark.parametrize("same_host", [True, False])
+def test_a_redirect_does_not_pass_on_the_credentials(
+    local_receiver, make_event, organization, same_host
+):
+    seen: list[str] = []
+
+    def moved(connection, request):
+        seen.append(request)
+        _answers(200 if len(seen) == 2 else 307, "/moved")(connection, request)
+
+    if same_host:
+        url = local_receiver(moved)
+    else:
+        target = local_receiver(_answers(200, seen=seen), "127.0.0.2")
+        url = local_receiver(_answers(307, target, seen=seen))
+    webhook = _webhook(organization, "moved", url)
+    webhook.headers = {"Cookie": "a=b", "Authorization": "Bearer t", "X-Team": "ops"}
+    webhook.save()
+    make_event(webhook=webhook)
+
+    assert deliver_webhook_events() == {"delivered": 1, "failed": 0}
+
+    first, second = [
+        {line.split(":")[0].lower() for line in request.splitlines()}
+        & {"cookie", "authorization", "x-team"}
+        for request in seen
+    ]
+    assert first == {"cookie", "authorization", "x-team"}
+    assert second == ({"authorization", "x-team"} if same_host else {"x-team"})
 
 
 def test_a_redirect_loop_ends(local_receiver, make_event, organization):

@@ -326,6 +326,51 @@ class TestAlertDispatcher:
             slow_request(minute)
         assert emails(range(20, 35)) == [20, 30]
 
+    def test_another_threshold_crossed_in_the_cooldown_is_in_the_next_email(
+        self, organization
+    ):
+        start = timezone.now()
+        AgentccEmailAlert.objects.create(
+            organization=organization,
+            name="Errors and cost",
+            recipients=["ops@example.com"],
+            events=["error.rate_spike", "cost.threshold"],
+            provider="sendgrid",
+            cooldown_minutes=60,
+            thresholds={"window_minutes": 2, "cost_usd": 10, "min_requests": 1},
+        )
+
+        def request(minute, **fields):
+            AgentccRequestLog.objects.create(
+                organization=organization,
+                request_id=f"request-{minute}",
+                model="gpt-4o",
+                provider="openai",
+                started_at=start + timedelta(minutes=minute),
+                **fields,
+            )
+
+        # Both have recovered long before the cooldown ends.
+        request(0, status_code=500, is_error=True)
+        request(1, status_code=500, is_error=True)
+        request(20, status_code=200, cost=Decimal("25"))
+
+        emails = {}
+        with patch.object(
+            email_sender,
+            "send_alert_digest",
+            side_effect=lambda alert, pending: {"success": True},
+        ) as send:
+            for minute in range(0, 180):
+                before = send.call_count
+                alert_dispatcher.evaluate_email_alerts(
+                    now=start + timedelta(minutes=minute)
+                )
+                if send.call_count > before:
+                    emails[minute] = sorted(send.call_args.args[1])
+
+        assert emails == {0: ["error.rate_spike"], 60: ["cost.threshold"]}
+
     @staticmethod
     def _failing_alert(organization):
         return AgentccEmailAlert.objects.create(
@@ -366,6 +411,18 @@ class TestAlertDispatcher:
         alert.dispatch_state["pending"] = {"budget.exceeded": {"count": 1}}
         alert.save()
         assert self._tries(start, range(300, 310)) == [300, 305]
+
+    def test_events_stay_pending_after_a_hundred_failed_emails(self, organization):
+        alert = self._failing_alert(organization)
+        start = timezone.now()
+        alert.dispatch_state["retry"] = {"failures": 99, "at": start.isoformat()}
+        alert.save()
+
+        assert self._tries(start, range(61)) == [0, 60]
+
+        alert.refresh_from_db()
+        assert alert.dispatch_state["pending"]["budget.exceeded"]["count"] == 1
+        assert alert.dispatch_state["retry"]["failures"] == 101
 
     def test_corrected_mail_settings_are_tried_at_once(self, organization):
         alert = self._failing_alert(organization)

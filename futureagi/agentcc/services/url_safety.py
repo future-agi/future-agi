@@ -1,6 +1,9 @@
 import ipaddress
 import os
 import socket
+import threading
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from typing import Any
 from urllib.parse import urlparse
@@ -19,6 +22,12 @@ from tfc.utils.ssrf_guard import (
 )
 
 logger = structlog.get_logger(__name__)
+
+# Lookups with a deadline have their own threads: names whose DNS never answers
+# must not hold up the process's other guarded fetches.
+_MAX_LOOKUPS = 16
+_RESOLVERS = ThreadPoolExecutor(_MAX_LOOKUPS, thread_name_prefix="outbound-resolver")
+_RESOLVER_SLOTS = threading.BoundedSemaphore(_MAX_LOOKUPS)
 
 BLOCKED_PORTS = {6379, 5432, 3306, 27017, 9200, 11211, 2379}
 WEBHOOK_PRIVATE_URL_ERROR = "Webhook URL cannot point to internal or private addresses"
@@ -306,6 +315,15 @@ def _proxy_keeps_checked_address(url: str, proxies: Any) -> bool:
     return urlparse(_normalised_proxy(proxy)).scheme.lower().startswith("socks")
 
 
+def look_up_before_deadline(
+    check: Callable[..., Any], args: tuple[Any, ...], deadline: float
+) -> Any:
+    """``check(*args)``, or TimeoutError at ``deadline`` (a time.monotonic value)."""
+    return run_before_deadline(
+        check, args, deadline, pool=_RESOLVERS, slots=_RESOLVER_SLOTS
+    )
+
+
 def build_ssrf_safe_session(
     connect_error_message: str,
     *,
@@ -354,7 +372,7 @@ def build_ssrf_safe_session(
             addresses = (
                 check()
                 if deadline is None
-                else run_before_deadline(check, (), deadline)
+                else look_up_before_deadline(check, (), deadline)
             )
             if not addresses:
                 raise ConnectionError(connect_error_message)

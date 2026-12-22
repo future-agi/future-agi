@@ -21,14 +21,16 @@ one of email_sender's fixed messages (every org Member reads it; the provider's
 text can quote a saved password or API key), and the events stay pending for a
 later try (_retry_wait); nothing here is ever raised into ingestion.
 
-A threshold that is crossed during the cooldown is not recorded: the next email
-is about a threshold that is still crossed when the cooldown ends.
+A threshold that was in the last email is not recorded again during the cooldown:
+the next email is about one that is still crossed when the cooldown ends. Another
+threshold that is crossed during the cooldown stays pending like any event.
 
 State lives on the alert row (migration 0048_r7_email_alert_state):
 ``dispatch_state = {"pending": {event: {count, first_at, last_at, context}},
-"budget_keys": {key: expires_at}, "retry": {failures, at}}``. retry is there after
-a failed send: how many failed in a row and when to try again. A send that works
-and an edit of the mail settings empty it. budget.exceeded is recorded once per
+"budget_keys": {key: expires_at}, "retry": {failures, at}, "last_sent": [event]}``.
+retry is there after a failed send: how many failed in a row and when to try
+again. A send that works and an edit of the mail settings empty it. last_sent
+names the events of the last email. budget.exceeded is recorded once per
 budget key per alert (contract K1: the refusal's level and period start, else
 its error code and UTC day; log_ingestion._budget_dedupe_key). A key is kept
 until its period is over (claim_budget_key), so a refusal storm never sends a
@@ -175,6 +177,7 @@ def _state(alert):
         "pending": dict(pending) if isinstance(pending, dict) else {},
         "budget_keys": dict(keys) if isinstance(keys, dict) else {},
         "retry": state.get("retry") or {},
+        "last_sent": state.get("last_sent") or [],
     }
 
 
@@ -313,7 +316,8 @@ def _cooling(alert, now):
 
 
 def _retry_wait(failures):
-    return min(FIRST_RETRY_WAIT * 2 ** (failures - 1), MAX_RETRY_WAIT)
+    # The exponent has a limit too: a timedelta overflows after 40 failures.
+    return min(FIRST_RETRY_WAIT * 2 ** min(failures - 1, 4), MAX_RETRY_WAIT)
 
 
 def _claim(alert_id, now):
@@ -344,6 +348,7 @@ def _claim(alert_id, now):
         previous = alert.last_triggered_at
         state["pending"] = {}
         state["retry"] = {}
+        state["last_sent"] = sorted(pending)
         alert.dispatch_state = state
         alert.last_triggered_at = now
         _write(alert.id, dispatch_state=state, last_triggered_at=now)
@@ -547,6 +552,13 @@ def _threshold_events(alert, thresholds, stats, at):
     return events
 
 
+def _open_thresholds(alert, now):
+    """The threshold events to record for the alert now: during the cooldown not
+    the ones that were in the last email."""
+    wanted = set(alert.events or []) & set(THRESHOLD_EVENTS)
+    return wanted - set(_state(alert)["last_sent"]) if _cooling(alert, now) else wanted
+
+
 def evaluate_thresholds(now=None):
     """Record the threshold events each active alert's thresholds cross now."""
     now = now or timezone.now()
@@ -560,8 +572,9 @@ def evaluate_thresholds(now=None):
             "thresholds",
             "cooldown_minutes",
             "last_triggered_at",
+            "dispatch_state",
         )
-        if set(alert.events or []) & set(THRESHOLD_EVENTS) and not _cooling(alert, now)
+        if _open_thresholds(alert, now)
     ]
     stats_cache = {}
     recorded = 0
@@ -571,7 +584,12 @@ def evaluate_thresholds(now=None):
             key = (alert.organization_id, thresholds["window_minutes"])
             if key not in stats_cache:
                 stats_cache[key] = _window_stats(*key, now)
-            events = _threshold_events(alert, thresholds, stats_cache[key], at)
+            open_events = _open_thresholds(alert, now)
+            events = [
+                event
+                for event in _threshold_events(alert, thresholds, stats_cache[key], at)
+                if event["event"] in open_events
+            ]
             if events:
                 recorded += len(_record([alert.id], events))
         except Exception:

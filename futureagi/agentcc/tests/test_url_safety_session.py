@@ -381,7 +381,8 @@ def test_the_connection_to_a_proxy_asks_for_the_checked_address(monkeypatch):
         build_ssrf_safe_session(REFUSED).get("https://models.example/v1", timeout=5)
 
     thread.join(5)
-    assert asked == [f"CONNECT {PUBLIC}:443 HTTP/1.1"]
+    # The HTTP version of the line depends on the Python version.
+    assert [line.rsplit(" ", 1)[0] for line in asked] == [f"CONNECT {PUBLIC}:443"]
 
 
 def test_proxy_credentials_go_to_the_tunnel_not_the_destination(monkeypatch):

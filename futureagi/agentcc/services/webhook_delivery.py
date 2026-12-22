@@ -18,6 +18,7 @@ from agentcc.services.url_safety import (
     WEBHOOK_PRIVATE_URL_ERROR,
     build_ssrf_safe_session,
     ensure_public_http_url,
+    look_up_before_deadline,
 )
 from agentcc.services.webhook_credential_access import (
     WEBHOOK_CREDENTIALS_UNAVAILABLE,
@@ -26,7 +27,6 @@ from agentcc.services.webhook_credential_access import (
 from agentcc.services.webhook_credential_storage import (
     WebhookCredentialStorageError,
 )
-from tfc.utils.ssrf_guard import run_before_deadline
 
 logger = structlog.get_logger(__name__)
 
@@ -222,7 +222,7 @@ def _post(url, body, headers):
     Only 307 and 308 redirects are followed: they repeat the POST. The others
     turn it into a GET without a body, which would look delivered."""
     deadline = time.monotonic() + TOTAL_POST_SECONDS
-    run_before_deadline(
+    look_up_before_deadline(
         ensure_public_http_url, (url, WEBHOOK_PRIVATE_URL_ERROR), deadline
     )
     http: Any = build_ssrf_safe_session(WEBHOOK_PRIVATE_URL_ERROR, deadline=deadline)
@@ -242,10 +242,12 @@ def _post(url, body, headers):
             if resp.status_code not in (307, 308) or not resp.headers.get("Location"):
                 break
             target = urljoin(url, resp.headers["Location"])
+            # As requests does: a cookie is for the first URL only, and the
+            # credentials stay on their host.
+            dropped = {"cookie"}
             if http.should_strip_auth(url, target):
-                headers = {
-                    k: v for k, v in headers.items() if k.lower() != "authorization"
-                }
+                dropped.add("authorization")
+            headers = {k: v for k, v in headers.items() if k.lower() not in dropped}
             url = target
         return resp.status_code
     finally:
@@ -284,7 +286,8 @@ def deliver_webhook_events(event_ids=None, org_id=None, limit=100, max_seconds=N
     all_events = _next_events(queryset, limit)
     delivered = 0
     failed = 0
-    # Webhooks that did not answer in this call: their other events wait.
+    # Webhooks whose URL did not answer, did not resolve or was refused in this
+    # call: their other events wait.
     unreachable = set()
 
     for event in all_events:
@@ -313,16 +316,15 @@ def deliver_webhook_events(event_ids=None, org_id=None, limit=100, max_seconds=N
                 WEBHOOK_CREDENTIALS_UNAVAILABLE,
                 timedelta(minutes=2 ** (event.attempts + 1)),
             )
-        except (http_requests.RequestException, OSError) as e:
+        except (http_requests.RequestException, OSError, ValueError) as e:
             unreachable.add(event.webhook_id)
             _failed_attempt(event, fixed_webhook_error(e), backoff)
         except Exception as e:  # noqa: BLE001 - one event never ends the run
-            if not isinstance(e, ValueError):
-                logger.exception(
-                    "webhook_event_delivery_error",
-                    event_id=str(event.id),
-                    error=str(e),
-                )
+            logger.exception(
+                "webhook_event_delivery_error",
+                event_id=str(event.id),
+                error=str(e),
+            )
             _failed_attempt(event, fixed_webhook_error(e), backoff)
         else:
             event.last_response_code = status_code
