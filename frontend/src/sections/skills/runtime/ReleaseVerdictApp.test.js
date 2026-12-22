@@ -162,6 +162,103 @@ it('keeps the same review key after an unknown outcome and disables a submitted 
   expect(calls.some((p) => p.name === 'set_skill_label')).toBe(false);
 });
 
+const original = { ...card.rollback, version_id: 'original', digest: target.digest };
+
+async function openRestoredRelease(candidate = target, write = () => result({ id: 'request' })) {
+  const data = { ...card, label: 'production', protected: true, candidate, rollback: original };
+  const writes = [];
+  const { click, get } = await open(
+    { ...data },
+    (params) => {
+      if (params.name !== 'preview_skill_release_request') {
+        writes.push(params);
+        return write(params);
+      }
+      const version =
+        params.arguments.candidate_version_id === original.version_id ? original : data.candidate;
+      return result({
+        fingerprint: version.version_id,
+        packet: {
+          subject_id: data.skill_id,
+          candidate_version_id: version.version_id,
+          candidate_digest: version.digest,
+          transition: {
+            label: data.label,
+            version: version.version,
+            expected_version: 2,
+            expected_release_revision: 7,
+          },
+        },
+      });
+    },
+    () => result({ ...data }),
+  );
+  async function submit(action, status = 'Submitted') {
+    expect(get(action).disabled).toBe(false);
+    click(action);
+    view.document.querySelector('input').value = reviewer;
+    click('confirm');
+    await vi.waitFor(() => expect(get('status').textContent).toContain(status));
+  }
+  async function refresh() {
+    click('refresh');
+    await vi.waitFor(() => expect(get('status').textContent).toBe(''));
+  }
+  return { data, get, writes, submit, refresh };
+}
+
+it.each([
+  ['promote', 'rollback'],
+  ['rollback', 'promote'],
+])('allows %s then %s when restored v3 has the same digest as v1', async (first, second) => {
+  const { get, submit, writes } = await openRestoredRelease();
+  await submit(first);
+  expect(get(first).disabled).toBe(true);
+  await submit(second);
+  expect(get(second).disabled).toBe(true);
+  expect(writes).toHaveLength(2);
+  expect(writes[0].arguments.idempotency_key).not.toBe(writes[1].arguments.idempotency_key);
+});
+
+it('tracks promotion and rollback independently even for the same version ID', async () => {
+  const { submit, writes } = await openRestoredRelease(original);
+  await submit('promote');
+  await submit('rollback');
+  expect(writes.map((p) => p.name)).toEqual(['submit_skill_release_request', 'rollback_skill_label']);
+});
+
+it('allows a new promotion target with the same digest after refresh', async () => {
+  const { data, submit, refresh, writes } = await openRestoredRelease();
+  await submit('promote');
+  data.candidate = { ...target, version: 4, version_id: 'another-restore' };
+  await refresh();
+  await submit('promote');
+  expect(writes[1].arguments.packet.candidate_version_id).toBe('another-restore');
+});
+
+it('preserves an uncertain rollback key while a rejected promotion can start over', async () => {
+  const { submit, refresh, writes } = await openRestoredRelease(
+    target,
+    vi
+      .fn()
+      .mockReturnValueOnce({ isError: true })
+      .mockReturnValueOnce({
+        isError: true,
+        structuredContent: { error: { code: 'HTTP_403' } },
+      })
+      .mockReturnValue(result({ id: 'request' })),
+  );
+  await submit('rollback', 'unknown');
+  await refresh();
+  await submit('promote', 'Permission denied');
+  await refresh();
+  await submit('promote');
+  await submit('rollback');
+  expect(writes).toHaveLength(4);
+  expect(writes[3]).toEqual(writes[0]);
+  expect(writes[2].arguments.idempotency_key).not.toBe(writes[1].arguments.idempotency_key);
+});
+
 it('disables both actions when the caller has no access and no rollback exists', async () => {
   const { get } = await open({ ...card, promotion_blocked: 'permission_denied', rollback: null });
   expect(get('promote').disabled).toBe(true);

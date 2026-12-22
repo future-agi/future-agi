@@ -195,8 +195,16 @@
       eval: 'Evaluation',
     };
     const reviews = new Map();
-    const operation = (target) =>
-      [card.skill_id, card.label, card.release_revision, target?.digest].join('/');
+    // Restoring a version can give two distinct release targets the same digest.
+    const operation = (undo, target) =>
+      [
+        card.skill_id,
+        card.label,
+        card.release_revision,
+        undo ? 'rollback' : 'promote',
+        target?.version_id,
+        target?.digest,
+      ].join('/');
     const version = (n) => (n ? 'v' + n : 'Unassigned');
     function render(data) {
       card = data;
@@ -255,17 +263,17 @@
       const review = card.protected,
         undo = card.rollback;
       const preview = !review || has('preview_skill_release_request');
-      const previous = (target) =>
-        reviews.get(operation(target))?.submitted && 'already submitted for review';
+      const previous = (isRollback, target) =>
+        reviews.get(operation(isRollback, target))?.submitted && 'already submitted for review';
       const promote =
-        previous(card.candidate) ||
+        previous(false, card.candidate) ||
         card.promotion_blocked ||
         (!preview || !has(review ? 'submit_skill_release_request' : 'set_skill_label')
           ? 'tool unavailable'
           : '');
       const rollback = !undo
         ? 'no previous version'
-        : previous(undo) ||
+        : previous(true, undo) ||
           undo.blocked ||
           (!preview || !has('rollback_skill_label') ? 'tool unavailable' : '');
       $('#note').textContent = [
@@ -336,7 +344,7 @@
       $('#status').textContent = write ? 'Checking release…' : 'Refreshing…';
       let sent = false,
         receipt = '',
-        newReview = false;
+        newReviewKey = null;
       try {
         if (write) {
           const { undo, target } = selected;
@@ -374,14 +382,14 @@
           }
           // A review request does not move the label. Keep the same key on
           // refresh and never retry an uncertain request with changed terms.
-          const key = operation(target);
+          const key = operation(undo, target);
           if (card.protected) {
             const terms = JSON.stringify([undo, review.expected_fingerprint, review.recipient_ids]);
             const prior = reviews.get(key);
             if (prior && prior.terms !== terms) throw new Error('pending');
             if (!prior) {
               reviews.set(key, { terms, id: crypto.randomUUID() });
-              newReview = true;
+              newReviewKey = key;
             }
             review.idempotency_key = reviews.get(key).id;
           } else if (undo) review.idempotency_key = crypto.randomUUID();
@@ -419,7 +427,7 @@
         if (receipt) {
           $('#status').textContent = receipt + ' Refresh failed. Refresh before continuing.';
         } else if (rejection) {
-          if (newReview) reviews.delete(operation(selected.target));
+          if (newReviewKey) reviews.delete(newReviewKey);
           $('#status').textContent = rejection;
         } else {
           $('#status').textContent = sent
