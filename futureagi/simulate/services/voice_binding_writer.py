@@ -605,7 +605,14 @@ def plan_write(
     vapi_public_changed = False
     if provider == "vapi":
         vapi_base = (
-            base if (base is not None and base.provider_type == "vapi") else None
+            base
+            if (
+                base is not None
+                and base.provider_type == "vapi"
+                and not moved_provider
+                and not target_moved
+            )
+            else None
         )
         if (
             vapi_base is None

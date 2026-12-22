@@ -2547,6 +2547,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
     },
     "tracer.services.clickhouse.v2.trace_run_reads": {
+        "build_root_span_content_query": filed(
+            PROJECT_SET,
+            why=(
+                "reads the content of chosen root spans of one visible Observe "
+                "project for the caller's authorized project_id"
+            ),
+        ),
         "build_root_spans_query": filed(
             PROJECT_SET,
             why=(
