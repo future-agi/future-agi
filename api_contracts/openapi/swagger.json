@@ -28055,6 +28055,61 @@
                 }
             ]
         },
+        "/integrations/destinations/": {
+            "get": {
+                "operationId": "integrations_destinations_list",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "kind",
+                        "in": "query",
+                        "description": "Only this kind, e.g. webhook or slack",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 50,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DestinationsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/IntegrationErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/IntegrationErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/IntegrationErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "integrations"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/integrations/github/install/": {
             "post": {
                 "operationId": "integrations_github_install_create",
@@ -71400,6 +71455,139 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/BulkCreateScoresResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/model-hub/scores/feedback-token/": {
+            "post": {
+                "operationId": "model-hub_scores_feedback_token",
+                "summary": "Mint a write-only, single-use capability for a trace/span feedback key.",
+                "description": "Keys reuse an unambiguous project label by name. New keys get a numeric\nlabel (ratings/thumbs can be numbers); structured values remain JSON.\nNeither the API key nor any trace content is included in the token.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/FeedbackToken"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/FeedbackTokenResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/model-hub/scores/feedback/": {
+            "post": {
+                "operationId": "model-hub_scores_feedback",
+                "description": "Accept only the signed capability; never return source or score data.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/SubmitFeedback"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/FeedbackAcceptedResponse"
                         }
                     },
                     "400": {
@@ -147258,7 +147446,8 @@
                             "human",
                             "api",
                             "auto",
-                            "imported"
+                            "imported",
+                            "end_user"
                         ]
                     },
                     {
@@ -149223,7 +149412,8 @@
                             "human",
                             "api",
                             "auto",
-                            "imported"
+                            "imported",
+                            "end_user"
                         ]
                     },
                     {
@@ -211042,6 +211232,223 @@
                 }
             }
         },
+        "DestinationHealthOut": {
+            "required": [
+                "state",
+                "reason",
+                "since"
+            ],
+            "type": "object",
+            "properties": {
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "healthy",
+                        "failing",
+                        "slow",
+                        "off",
+                        "blocked",
+                        "unknown"
+                    ]
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "since": {
+                    "title": "Since",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
+        "DestinationUseOut": {
+            "required": [
+                "kind",
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "DestinationStatsOut": {
+            "description": "Webhook endpoints: deliveries made in the last 24 hours",
+            "required": [
+                "total",
+                "succeeded",
+                "failed"
+            ],
+            "type": "object",
+            "properties": {
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "succeeded": {
+                    "title": "Succeeded",
+                    "type": "integer"
+                },
+                "failed": {
+                    "title": "Failed",
+                    "type": "integer"
+                }
+            }
+        },
+        "DestinationOut": {
+            "required": [
+                "kind",
+                "id",
+                "name",
+                "health",
+                "used_by",
+                "last_used_at"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "health": {
+                    "$ref": "#/definitions/DestinationHealthOut"
+                },
+                "used_by": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DestinationUseOut"
+                    }
+                },
+                "last_used_at": {
+                    "title": "Last used at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "org_wide": {
+                    "title": "Org wide",
+                    "type": "boolean"
+                },
+                "stats_24h": {
+                    "$ref": "#/definitions/DestinationStatsOut"
+                }
+            }
+        },
+        "WebhooksAccessOut": {
+            "required": [
+                "available",
+                "reasons",
+                "can_view",
+                "can_manage",
+                "can_admin",
+                "org_admin",
+                "workspace_id"
+            ],
+            "type": "object",
+            "properties": {
+                "available": {
+                    "title": "Available",
+                    "description": "False: the Webhooks section is absent on this install",
+                    "type": "boolean"
+                },
+                "reasons": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "can_view": {
+                    "title": "Can view",
+                    "type": "boolean"
+                },
+                "can_manage": {
+                    "title": "Can manage",
+                    "description": "Create, edit, test and redeliver in the current workspace",
+                    "type": "boolean"
+                },
+                "can_admin": {
+                    "title": "Can admin",
+                    "description": "Workspace admin: run targeting, bulk redeliver, resume, the workspace policy",
+                    "type": "boolean"
+                },
+                "org_admin": {
+                    "title": "Org admin",
+                    "description": "Org-wide endpoints and the org policy",
+                    "type": "boolean"
+                },
+                "workspace_id": {
+                    "title": "Workspace id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "DestinationsOut": {
+            "required": [
+                "destinations",
+                "webhooks"
+            ],
+            "type": "object",
+            "properties": {
+                "destinations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DestinationOut"
+                    }
+                },
+                "webhooks": {
+                    "$ref": "#/definitions/WebhooksAccessOut"
+                }
+            }
+        },
+        "DestinationsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/DestinationsOut"
+                }
+            }
+        },
         "GitHubInstallResult": {
             "required": [
                 "install_url"
@@ -216698,7 +217105,8 @@
                         "human",
                         "api",
                         "auto",
-                        "imported"
+                        "imported",
+                        "end_user"
                     ],
                     "default": "human"
                 },
@@ -234371,6 +234779,44 @@
                 }
             }
         },
+        "ManualDatasetColumn": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 2000,
+                    "minLength": 1
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "text",
+                        "integer",
+                        "float",
+                        "boolean",
+                        "json",
+                        "array",
+                        "datetime"
+                    ],
+                    "default": "text"
+                },
+                "role": {
+                    "title": "Role",
+                    "type": "string",
+                    "enum": [
+                        "input",
+                        "expected",
+                        "metadata"
+                    ],
+                    "default": "metadata"
+                }
+            }
+        },
         "ManualDatasetCreateRequest": {
             "required": [
                 "dataset_name"
@@ -234380,19 +234826,46 @@
                 "dataset_name": {
                     "title": "Dataset name",
                     "type": "string",
+                    "maxLength": 2000,
                     "minLength": 1
                 },
                 "number_of_rows": {
                     "title": "Number of rows",
                     "type": "integer",
                     "default": 1,
-                    "minimum": 1
+                    "maximum": 100,
+                    "minimum": 0
                 },
                 "number_of_columns": {
                     "title": "Number of columns",
                     "type": "integer",
-                    "default": 1,
+                    "maximum": 100,
                     "minimum": 1
+                },
+                "columns": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ManualDatasetColumn"
+                    }
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "rows",
+                        "task_suite"
+                    ]
+                },
+                "environment": {
+                    "title": "Environment",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
                 }
             }
         },
@@ -260265,7 +260738,8 @@
                         "human",
                         "api",
                         "auto",
-                        "imported"
+                        "imported",
+                        "end_user"
                     ],
                     "default": "human"
                 },
@@ -260321,7 +260795,8 @@
                         "human",
                         "api",
                         "auto",
-                        "imported"
+                        "imported",
+                        "end_user"
                     ],
                     "default": "human"
                 }
@@ -260426,6 +260901,139 @@
                 }
             }
         },
+        "FeedbackToken": {
+            "required": [
+                "source_type",
+                "source_id",
+                "key"
+            ],
+            "type": "object",
+            "properties": {
+                "source_type": {
+                    "title": "Source type",
+                    "type": "string",
+                    "enum": [
+                        "trace",
+                        "span"
+                    ]
+                },
+                "source_id": {
+                    "title": "Source id",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "expires_in": {
+                    "title": "Expires in",
+                    "type": "integer",
+                    "default": 86400,
+                    "maximum": 604800,
+                    "minimum": 1
+                }
+            }
+        },
+        "FeedbackTokenResult": {
+            "required": [
+                "token",
+                "url_path",
+                "expires_at"
+            ],
+            "type": "object",
+            "properties": {
+                "token": {
+                    "title": "Token",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "url_path": {
+                    "title": "Url path",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "FeedbackTokenResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/FeedbackTokenResult"
+                }
+            }
+        },
+        "SubmitFeedback": {
+            "required": [
+                "token"
+            ],
+            "type": "object",
+            "properties": {
+                "token": {
+                    "title": "Token",
+                    "type": "string",
+                    "maxLength": 8192,
+                    "minLength": 1
+                },
+                "score": {
+                    "title": "Score",
+                    "type": "number"
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "object"
+                },
+                "comment": {
+                    "title": "Comment",
+                    "type": "string",
+                    "maxLength": 10000
+                }
+            }
+        },
+        "FeedbackAcceptedResult": {
+            "required": [
+                "accepted"
+            ],
+            "type": "object",
+            "properties": {
+                "accepted": {
+                    "title": "Accepted",
+                    "type": "boolean"
+                }
+            }
+        },
+        "FeedbackAcceptedResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/FeedbackAcceptedResult"
+                }
+            }
+        },
         "ScoreForSourceResponse": {
             "required": [
                 "result"
@@ -260470,7 +261078,8 @@
                         "human",
                         "api",
                         "auto",
-                        "imported"
+                        "imported",
+                        "end_user"
                     ]
                 }
             }
@@ -382973,7 +383582,8 @@
                         "human",
                         "api",
                         "auto",
-                        "imported"
+                        "imported",
+                        "end_user"
                     ]
                 },
                 "trace_id": {

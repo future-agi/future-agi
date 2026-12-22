@@ -12208,6 +12208,82 @@ export interface IntegrationMessageResponseApi {
   result: IntegrationMessageResultApi;
 }
 
+export type DestinationHealthOutApiState =
+  (typeof DestinationHealthOutApiState)[keyof typeof DestinationHealthOutApiState];
+
+export const DestinationHealthOutApiState = {
+  healthy: "healthy",
+  failing: "failing",
+  slow: "slow",
+  off: "off",
+  blocked: "blocked",
+  unknown: "unknown",
+} as const;
+
+export interface DestinationHealthOutApi {
+  state: DestinationHealthOutApiState;
+  /** @minLength 1 */
+  reason: string;
+  since: string;
+}
+
+export interface DestinationUseOutApi {
+  /** @minLength 1 */
+  kind: string;
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+/**
+ * Webhook endpoints: deliveries made in the last 24 hours
+ */
+export interface DestinationStatsOutApi {
+  total: number;
+  succeeded: number;
+  failed: number;
+}
+
+export interface DestinationOutApi {
+  /** @minLength 1 */
+  kind: string;
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  health: DestinationHealthOutApi;
+  used_by: DestinationUseOutApi[];
+  last_used_at: string;
+  org_wide?: boolean;
+  stats_24h?: DestinationStatsOutApi;
+}
+
+export interface WebhooksAccessOutApi {
+  /** False: the Webhooks section is absent on this install */
+  available: boolean;
+  reasons: string[];
+  can_view: boolean;
+  /** Create, edit, test and redeliver in the current workspace */
+  can_manage: boolean;
+  /** Workspace admin: run targeting, bulk redeliver, resume, the workspace policy */
+  can_admin: boolean;
+  /** Org-wide endpoints and the org policy */
+  org_admin: boolean;
+  /** @minLength 1 */
+  workspace_id: string;
+}
+
+export interface DestinationsOutApi {
+  destinations: DestinationOutApi[];
+  webhooks: WebhooksAccessOutApi;
+}
+
+export interface DestinationsResponseApi {
+  status?: boolean;
+  result: DestinationsOutApi;
+}
+
 export interface GitHubInstallResultApi {
   /** @minLength 1 */
   install_url: string;
@@ -14306,6 +14382,7 @@ export const ScoreApiScoreSource = {
   api: "api",
   auto: "auto",
   imported: "imported",
+  end_user: "end_user",
 } as const;
 
 export type ScoreApiLabelSettings = { [key: string]: unknown };
@@ -20843,13 +20920,69 @@ export interface LocalFileDatasetCreateStartedResponseApi {
   result: LocalFileDatasetCreateStartedResultApi;
 }
 
+export type ManualDatasetCreateRequestApiKind =
+  (typeof ManualDatasetCreateRequestApiKind)[keyof typeof ManualDatasetCreateRequestApiKind];
+
+export const ManualDatasetCreateRequestApiKind = {
+  rows: "rows",
+  task_suite: "task_suite",
+} as const;
+
+export type ManualDatasetCreateRequestApiEnvironment = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type ManualDatasetColumnApiType =
+  (typeof ManualDatasetColumnApiType)[keyof typeof ManualDatasetColumnApiType];
+
+export const ManualDatasetColumnApiType = {
+  text: "text",
+  integer: "integer",
+  float: "float",
+  boolean: "boolean",
+  json: "json",
+  array: "array",
+  datetime: "datetime",
+} as const;
+
+export type ManualDatasetColumnApiRole =
+  (typeof ManualDatasetColumnApiRole)[keyof typeof ManualDatasetColumnApiRole];
+
+export const ManualDatasetColumnApiRole = {
+  input: "input",
+  expected: "expected",
+  metadata: "metadata",
+} as const;
+
+export interface ManualDatasetColumnApi {
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  name: string;
+  type?: ManualDatasetColumnApiType;
+  role?: ManualDatasetColumnApiRole;
+}
+
 export interface ManualDatasetCreateRequestApi {
-  /** @minLength 1 */
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
   dataset_name: string;
-  /** @minimum 1 */
+  /**
+   * @minimum 0
+   * @maximum 100
+   */
   number_of_rows?: number;
-  /** @minimum 1 */
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
   number_of_columns?: number;
+  columns?: ManualDatasetColumnApi[];
+  kind?: ManualDatasetCreateRequestApiKind;
+  environment?: ManualDatasetCreateRequestApiEnvironment;
 }
 
 export interface ManualDatasetCreateResultApi {
@@ -30951,6 +31084,7 @@ export const CreateScoreApiScoreSource = {
   api: "api",
   auto: "auto",
   imported: "imported",
+  end_user: "end_user",
 } as const;
 
 export interface CreateScoreApi {
@@ -30989,6 +31123,7 @@ export const BulkCreateScoreItemApiScoreSource = {
   api: "api",
   auto: "auto",
   imported: "imported",
+  end_user: "end_user",
 } as const;
 
 export type BulkCreateScoreItemApiValue = { [key: string]: unknown };
@@ -31023,6 +31158,69 @@ export interface BulkCreateScoresResponseApi {
   result: BulkCreateScoresResultApi;
 }
 
+export type FeedbackTokenApiSourceType =
+  (typeof FeedbackTokenApiSourceType)[keyof typeof FeedbackTokenApiSourceType];
+
+export const FeedbackTokenApiSourceType = {
+  trace: "trace",
+  span: "span",
+} as const;
+
+export interface FeedbackTokenApi {
+  source_type: FeedbackTokenApiSourceType;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  source_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  key: string;
+  /**
+   * @minimum 1
+   * @maximum 604800
+   */
+  expires_in?: number;
+}
+
+export interface FeedbackTokenResultApi {
+  /** @minLength 1 */
+  token: string;
+  /** @minLength 1 */
+  url_path: string;
+  expires_at: string;
+}
+
+export interface FeedbackTokenResponseApi {
+  status?: boolean;
+  result: FeedbackTokenResultApi;
+}
+
+export type SubmitFeedbackApiValue = { [key: string]: unknown };
+
+export interface SubmitFeedbackApi {
+  /**
+   * @minLength 1
+   * @maxLength 8192
+   */
+  token: string;
+  score?: number;
+  value?: SubmitFeedbackApiValue;
+  /** @maxLength 10000 */
+  comment?: string;
+}
+
+export interface FeedbackAcceptedResultApi {
+  accepted: boolean;
+}
+
+export interface FeedbackAcceptedResponseApi {
+  status?: boolean;
+  result: FeedbackAcceptedResultApi;
+}
+
 export type ScoreForSourceResponseApiSpanNotesItem = { [key: string]: unknown };
 
 export interface ScoreForSourceResponseApi {
@@ -31041,6 +31239,7 @@ export const UpdateScoreApiScoreSource = {
   api: "api",
   auto: "auto",
   imported: "imported",
+  end_user: "end_user",
 } as const;
 
 export interface UpdateScoreApi {
@@ -81773,6 +81972,7 @@ export const PublicScoreApiSource = {
   api: "api",
   auto: "auto",
   imported: "imported",
+  end_user: "end_user",
 } as const;
 
 /**
@@ -96239,6 +96439,15 @@ export type IntegrationsConnectionsSlackChannelsListParams = {
   cursor?: string;
 };
 
+export type IntegrationsDestinationsListParams = {
+  /**
+   * Only this kind, e.g. webhook or slack
+   * @minLength 1
+   * @maxLength 50
+   */
+  kind?: string;
+};
+
 export type IntegrationsSyncLogsListParams = {
   /**
    * A page number within the paginated result set.
@@ -105479,6 +105688,7 @@ export const TracerPublicV1ScoresListSource = {
   api: "api",
   auto: "auto",
   imported: "imported",
+  end_user: "end_user",
 } as const;
 
 export type TracerPublicV1ScoresListWindowOn =
@@ -105726,6 +105936,7 @@ export const ScoreAnalyticsRetrieveScoreSource = {
   api: "api",
   auto: "auto",
   imported: "imported",
+  end_user: "end_user",
 } as const;
 
 export type ScoreAnalyticsRetrieveSourceType =
