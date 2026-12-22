@@ -24,6 +24,7 @@ Nothing here touches ClickHouse, and trajectory items are never deleted (see
 
 from __future__ import annotations
 
+import os
 import uuid
 from collections.abc import Iterable
 from datetime import timedelta
@@ -129,6 +130,158 @@ def open_seen_redis():
     return client
 
 
+def seen_redis_target(client) -> str:
+    """``redis=<host>:<port> db=<N>`` (or unix socket) without credentials."""
+    pool = getattr(client, "connection_pool", None)
+    kwargs = getattr(pool, "connection_kwargs", None) or {}
+    if kwargs.get("path"):
+        where = f"unix:{kwargs['path']}"
+    else:
+        where = f"{kwargs.get('host', '?')}:{kwargs.get('port', '?')}"
+    return f"redis={where} db={kwargs.get('db', '?')}"
+
+
+def _normalize_redis_target(addr: str) -> tuple[str, str | int] | None:
+    """Normalize a Redis address into ``("unix", path)`` or ``(host, port)``."""
+    raw = (addr or "").strip()
+    if not raw:
+        return None
+    if raw.startswith("unix://"):
+        path = raw[len("unix://") :].strip()
+        return ("unix", path) if path else None
+    if raw.startswith("unix:"):
+        path = raw[len("unix:") :].strip()
+        return ("unix", path) if path else None
+    if raw.startswith("/"):
+        return ("unix", raw)
+    if "://" in raw:
+        from urllib.parse import urlparse
+
+        try:
+            parsed = urlparse(raw)
+            port = parsed.port
+        except ValueError:
+            return None
+        if parsed.scheme == "unix" and parsed.path:
+            return ("unix", parsed.path)
+        if not parsed.hostname:
+            return None
+        return parsed.hostname.lower(), int(port or 6379)
+    if raw.startswith("[") and "]" in raw:
+        host, rest = raw[1:].split("]", 1)
+        if not host:
+            return None
+        port_s = rest.lstrip(":")
+        try:
+            port = int(port_s) if port_s else 6379
+        except ValueError:
+            return None
+        return host.lower(), port
+    if raw.count(":") > 1:
+        # Bare IPv6 address without brackets or port.
+        return raw.lower(), 6379
+    if ":" in raw:
+        host, port_s = raw.rsplit(":", 1)
+        if not host:
+            return None
+        try:
+            return host.lower(), int(port_s)
+        except ValueError:
+            return None
+    return raw.lower(), 6379
+
+
+def _format_normalized_target(target: tuple[str, str | int] | None) -> str:
+    """Render a normalized target without any embedded credentials."""
+    if target is None:
+        return "<unparseable>"
+    kind_or_host, port_or_path = target
+    if kind_or_host == "unix":
+        return f"unix:{port_or_path}"
+    if ":" in kind_or_host:
+        return f"[{kind_or_host}]:{port_or_path}"
+    return f"{kind_or_host}:{port_or_path}"
+
+
+def check_seen_store_location(
+    client,
+    *,
+    collector_addr: str | None = None,
+    collector_db: int | str | None = None,
+) -> tuple[bool, dict[str, object]]:
+    """Verify ``client`` points at the collector's Redis when configured.
+
+    Compares the client's connection target against ``FI_AUTH_REDIS_ADDR`` and
+    ``FI_AUTH_REDIS_DB`` (or explicit overrides). When neither collector env
+    setting is present, or the client has no ``connection_pool`` (test double),
+    the check passes and reports no mismatch.
+    """
+    env_addr = (
+        os.environ.get("FI_AUTH_REDIS_ADDR", "")
+        if collector_addr is None
+        else str(collector_addr)
+    ).strip()
+    env_db_raw = (
+        os.environ.get("FI_AUTH_REDIS_DB", "")
+        if collector_db is None
+        else str(collector_db)
+    ).strip()
+    pool = getattr(client, "connection_pool", None)
+    kwargs = getattr(pool, "connection_kwargs", None) or {}
+    if not env_addr and not env_db_raw:
+        return True, {}
+    if not kwargs:
+        return True, {}
+
+    mismatches: dict[str, object] = {}
+    if env_addr:
+        expected = _normalize_redis_target(env_addr)
+        if kwargs.get("path"):
+            actual: tuple[str, str | int] | None = ("unix", str(kwargs["path"]))
+        else:
+            raw_host = str(kwargs.get("host") or "").strip().lower()
+            if raw_host.startswith("[") and raw_host.endswith("]"):
+                raw_host = raw_host[1:-1]
+            try:
+                actual_port: int | None = int(kwargs.get("port", 6379))
+            except (TypeError, ValueError):
+                actual_port = None
+            actual = (
+                (raw_host, actual_port)
+                if raw_host and actual_port is not None
+                else None
+            )
+        if expected is None or actual is None or actual != expected:
+            mismatches["collector_redis_addr"] = _format_normalized_target(expected)
+            mismatches["backend_redis_addr"] = (
+                f"unix:{kwargs['path']}"
+                if kwargs.get("path")
+                else f"{kwargs.get('host', '?')}:{kwargs.get('port', '?')}"
+            )
+    if env_db_raw:
+        try:
+            expected_db = int(env_db_raw)
+        except ValueError:
+            expected_db = None
+        try:
+            actual_db = int(kwargs.get("db", 0))
+        except (TypeError, ValueError):
+            actual_db = None
+        if expected_db is None or actual_db != expected_db:
+            mismatches["collector_redis_db"] = env_db_raw
+            mismatches["backend_redis_db"] = kwargs.get("db", "?")
+    return not mismatches, mismatches
+
+
+def count_seen_keys(client, patterns: Iterable[str] = (ALL_SEEN_KEYS_PATTERN,)) -> int:
+    """Count keys matching ``patterns`` with SCAN without modifying Redis."""
+    total = 0
+    for pattern in patterns:
+        for _ in client.scan_iter(match=pattern, count=SCAN_COUNT):
+            total += 1
+    return total
+
+
 __all__ = [
     "ALL_SEEN_KEYS_PATTERN",
     "BUDGET_LEDGER_KEY",
@@ -141,7 +294,10 @@ __all__ = [
     "MAX_REUSE_AGE_CAP",
     "SEEN_KEY_PREFIX",
     "SEEN_V2_KEY_PREFIX",
+    "check_seen_store_location",
+    "count_seen_keys",
     "open_seen_redis",
     "reset_seen_store",
     "scan_unlink",
+    "seen_redis_target",
 ]
