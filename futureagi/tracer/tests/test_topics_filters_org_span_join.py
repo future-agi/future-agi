@@ -11,6 +11,7 @@ is read as before.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -20,7 +21,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from tracer.services import instant_eval_rows as rows_service
-from tracer.services.topics import org_overview, scope
+from tracer.services.topics import analytics, org_overview, scope
 from tracer.tests import test_topics_filters_split_2_scope as scope_tests
 from tracer.tests import test_topics_org_admin_1_org_overview as org_tests
 from tracer.tests._topics import live
@@ -345,11 +346,15 @@ def test_weeks_that_keep_too_many_together_are_refused_as_the_14_days_are(
 def test_a_week_that_cannot_be_read_refuses_the_14_days(
     reads, frozen_windows, monkeypatch
 ):
-    week_reads(monkeypatch, by_week, fail=TimeoutError("statement cap"))
+    asked = week_reads(monkeypatch, by_week, fail=TimeoutError("statement cap"))
+    # No reader free: the weeks are read in turn.
+    monkeypatch.setattr(analytics, "_readers", lambda: analytics._Slots(0))
     with pytest.raises(scope.ScopeUnavailable) as raised:
         real_matching("p1", "sessions", [MODEL], SPAN)
     assert str(raised.value) == scope.TOO_SLOW
     assert reads["picks"] == []
+    # The week before is not started once the week is refused.
+    assert asked == [WEEK]
 
 
 def test_whether_the_ids_are_kept_is_told_without_reading(
@@ -383,17 +388,32 @@ def test_filters_refused_for_keeping_too_many_are_known_without_reading(
 
 
 # ─── The page's spans ────────────────────────────────────────────────────────
-def test_what_no_filter_narrows_is_read_beside_the_weeks(monkeypatch):
-    _asking(monkeypatch, lambda window: tiled({"a"} if window == WEEK else {"b"}))
-    monkeypatch.setattr(scope, "reads_tile", lambda *args: True)
-    ran, started = [], []
+def _beside_mods():
+    """The analytics' reads at once, faked: what was asked of them, in order
+    (``ran``)."""
+    ran: list = []
 
     def prefetch(calls, *, workers=None):
-        started.append(len(calls))
+        ran.append(("at once", len(calls)))
         for call in calls:
             call()
 
-    mods = SimpleNamespace(analytics=SimpleNamespace(prefetch=prefetch))
+    @contextmanager
+    def beside():
+        yield SimpleNamespace(
+            start=lambda *calls: ran.append(("beside", len(calls))),
+            wait=lambda: ran.append("waited"),
+        )
+        ran.append("kept")
+
+    faked = SimpleNamespace(prefetch=prefetch, beside=beside)
+    return SimpleNamespace(analytics=faked), ran
+
+
+def test_what_no_filter_narrows_is_read_beside_the_weeks(monkeypatch):
+    _asking(monkeypatch, lambda window: tiled({"a"} if window == WEEK else {"b"}))
+    monkeypatch.setattr(scope, "reads_tile", lambda *args: True)
+    mods, ran = _beside_mods()
     into: dict = {}
     now, before = org_overview._scopes(
         mods,
@@ -406,9 +426,32 @@ def test_what_no_filter_narrows_is_read_beside_the_weeks(monkeypatch):
         into=into,
     )
     assert (now, before) == ({"a"}, {"b"})
-    # The week, the one before and the 14 days, and the two beside them.
-    assert started == [5] and ran == ["units", "releases"]
+    # The week, the one before and the 14 days take their readers first. The
+    # two beside them end before the row's own reads start.
+    assert ran == [("at once", 3), ("beside", 2), "waited", "kept"]
     assert into == {"span": {"a", "b"}}
+
+
+# Every project's row waited for its unfiltered count and release lookup
+# before it said the filters keep too many units.
+def test_a_refused_row_does_not_wait_for_what_is_read_beside_it(monkeypatch):
+    def refuse(window):
+        raise scope.ScopeUnavailable(scope.TOO_MANY)
+
+    _asking(monkeypatch, refuse)
+    monkeypatch.setattr(scope, "reads_tile", lambda *args: True)
+    mods, ran = _beside_mods()
+    with pytest.raises(scope.ScopeUnavailable):
+        org_overview._scopes(
+            mods,
+            PROJECT,
+            "sessions",
+            [MODEL],
+            WEEK,
+            BEFORE,
+            beside=[lambda: ran.append("units")],
+        )
+    assert ran == [("at once", 3), ("beside", 1)]
 
 
 def _asking(monkeypatch, answer):

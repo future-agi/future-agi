@@ -1,3 +1,4 @@
+import { useCallback, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { fDateTime } from "src/utils/format-time";
@@ -26,24 +27,36 @@ const FIELDS_MS = 600_000;
 /**
  * GET /tracer/topics/org-filter-fields/: `{fields}` over `range`. When the
  * server's read failed, the last fields it read, as `{fields, stale: true,
- * as_of}` (`as_of`: the end of the window they were read over).
+ * as_of}` (`as_of`: when they were read). For a minute after a failure the
+ * server answers without reading; `readAgain`, the panel's Retry, asks it to
+ * read all the same. Returns `[query, readAgain]`.
  */
 export function useOrgFilterFields(range, enabled = true) {
-  return useQuery({
+  const asked = useRef(false);
+  const query = useQuery({
     queryKey: topicsKeys.org({ view: "filter-fields", ...range }),
     queryFn: async ({ signal }) => {
+      // For the one read Retry starts, not the ones that follow it.
+      const params = asked.current ? { ...range, retry: true } : range;
+      asked.current = false;
       const response = await axios.get(
         apiPath("/tracer/topics/org-filter-fields/"),
-        { params: range, signal },
+        { params, signal },
       );
       return response?.data?.result ?? null;
     },
     enabled: Boolean(enabled),
-    staleTime: (query) =>
-      query.state.data?.stale === true ? STALE_FIELDS_MS : FIELDS_MS,
+    staleTime: ({ state }) =>
+      state.data?.stale === true ? STALE_FIELDS_MS : FIELDS_MS,
     retry,
     meta: { errorHandled: true },
   });
+  const { refetch } = query;
+  const readAgain = useCallback(() => {
+    asked.current = true;
+    return refetch();
+  }, [refetch]);
+  return [query, readAgain];
 }
 
 // What the panel says when the field list could not be read and the server
@@ -74,9 +87,9 @@ export function orgFieldsError(query) {
  */
 export function orgFieldsStale(result) {
   if (result?.stale !== true) return null;
-  const upTo = fDateTime(result.as_of, "MMM d, h:mm a");
-  return upTo
-    ? `The latest values could not load. These were read up to ${upTo}.`
+  const readAt = fDateTime(result.as_of, "MMM d, h:mm a");
+  return readAt
+    ? `The latest values could not load. These were read on ${readAt}.`
     : "The latest values could not load. These are from an earlier read.";
 }
 

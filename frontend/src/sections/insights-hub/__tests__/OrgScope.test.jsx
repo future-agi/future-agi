@@ -176,6 +176,13 @@ describe("the All projects Filter", () => {
     );
     state.panels.at(-1).onCatalogRetry();
     await waitFor(() => expect(state.get.mock.calls.length).toBe(calls + 1));
+    // The server keeps a failure for a minute: Retry asks it to read again,
+    // where the panel's own reads take what it kept.
+    expect(state.get.mock.calls[0][1].params).toEqual(RANGE);
+    expect(state.get.mock.calls.at(-1)[1].params).toEqual({
+      ...RANGE,
+      retry: true,
+    });
     // While Retry reads, the panel is told it is loading.
     await waitFor(() => expect(state.panels.at(-1).catalogLoading).toBe(true));
     expect(state.panels.at(-1).catalogErrorText).toBeNull();
@@ -239,7 +246,7 @@ describe("orgFieldsError", () => {
 // like current ones: nothing said the counts were an earlier window's.
 describe("fields from an earlier read", () => {
   const as_of = "2026-12-21T19:00:00+00:00";
-  const upTo = fDateTime(as_of, "MMM d, h:mm a");
+  const readAt = fDateTime(as_of, "MMM d, h:mm a");
 
   it("are listed, with a line that says so and Retry", async () => {
     state.get.mockReset().mockResolvedValue({
@@ -250,7 +257,7 @@ describe("fields from an earlier read", () => {
     await screen.findByRole("dialog", { name: "Filter all projects" });
     await waitFor(() => expect(state.panels.at(-1).catalogError).toBe(true));
     expect(state.panels.at(-1).catalogErrorText).toBe(
-      `The latest values could not load. These were read up to ${upTo}.`,
+      `The latest values could not load. These were read on ${readAt}.`,
     );
     expect(state.panels.at(-1).properties.map((p) => p.id)).toEqual([
       "model",

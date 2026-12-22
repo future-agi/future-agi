@@ -20,6 +20,7 @@ import inspect
 import json
 import math
 from collections.abc import Callable
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -759,7 +760,9 @@ def _scopes(
     out as before.
 
     ``beside``: reads of the row that no filter narrows, started with these
-    into their own copies (the database waits on ClickHouse otherwise).
+    into their own copies where readers are left over (the database waits on
+    ClickHouse otherwise; ``analytics.beside``). They are waited for only once
+    the filters keep their units: refused filters answer at once.
     ``into`` gets the 14 days' ids as ``"span"``, when they were read."""
     project_id = str(project.id)
     if not filters:
@@ -798,20 +801,35 @@ def _scopes(
         calls["before"] = keep("before", previous)
     if span_too:
         calls["span"] = read_span
-    prefetch = getattr(getattr(mods, "analytics", None), "prefetch", None)
-    if prefetch is not None:
-        prefetch([*calls.values(), *(beside or [])])
-    for name, call in calls.items():
-        if name not in out:
-            call()
+    analytics = getattr(mods, "analytics", None)
     found: dict[str, Any] = {}
-    for name in ("now", "before"):
-        if name not in out:
-            continue
-        done, value = out[name]
-        if not done:
-            raise value
-        found[name] = value
+    with getattr(analytics, "beside", nullcontext)() as ahead:
+        reads = list(calls.values())
+        if beside and ahead is not None:
+
+            def now_and_beside() -> None:
+                # The filters' own reads have their readers by now.
+                ahead.start(*beside)
+                calls["now"]()
+
+            reads[0] = now_and_beside
+        prefetch = getattr(analytics, "prefetch", None)
+        if prefetch is not None:
+            prefetch(reads)
+        for name, call in calls.items():
+            if name not in out:
+                call()
+        for name in ("now", "before"):
+            if name not in out:
+                continue
+            done, value = out[name]
+            if not done:
+                raise value
+            found[name] = value
+        if ahead is not None:
+            # The row's own reads want the database's parallel workers these
+            # hold: started beside them, the row took 2 s longer.
+            ahead.wait()
     if not span_too:
         return found["now"], found.get("before")
     if out["span"][1] is _JOIN:

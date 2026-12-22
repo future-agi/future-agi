@@ -60,7 +60,7 @@ export default function OrgScope({
   useEffect(() => {
     if (anchor) setOpened(true);
   }, [anchor]);
-  const fields = useOrgFilterFields(range);
+  const [fields, readAgain] = useOrgFilterFields(range);
   const properties = useMemo(
     () => orgFilterProperties(fields.data?.fields),
     [fields.data],
@@ -117,7 +117,7 @@ export default function OrgScope({
             // says so and Retry.
             catalogError={fields.isError || staleText !== null}
             catalogErrorText={orgFieldsError(fields) ?? staleText}
-            onCatalogRetry={() => fields.refetch()}
+            onCatalogRetry={readAgain}
             skillFields={false}
             aiGrounding="schema"
             aiPlaceholder="Ask AI — e.g. 'show sessions with errors'"

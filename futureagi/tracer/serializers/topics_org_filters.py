@@ -16,6 +16,9 @@ class TopicsOrgFilterFieldsQuerySerializer(serializers.Serializer):
     # The past week by default; a longer range reads its last 30 days.
     start = serializers.DateTimeField(required=False)
     end = serializers.DateTimeField(required=False)
+    # The panel's Retry: reads again even when a read of these fields failed
+    # within the last minute, which answers any other request at once.
+    retry = serializers.BooleanField(required=False, default=False)
 
     def validate(self, attrs):
         end = attrs.get("end") or timezone.now()
@@ -48,7 +51,7 @@ class TopicsOrgFilterFieldSerializer(serializers.Serializer):
 class TopicsOrgFilterFieldsResultSerializer(serializers.Serializer):
     fields = TopicsOrgFilterFieldSerializer(many=True)  # type: ignore[assignment]  # the API field is named fields, as Serializer's own
     # Present (true) when the read failed and these are the last fields read
-    # over nearly the same window; ``as_of`` is that window's end.
+    # over nearly the same window; ``as_of`` is when they were read.
     stale = serializers.BooleanField(required=False)
     as_of = serializers.DateTimeField(required=False)
 

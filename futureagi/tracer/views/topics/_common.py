@@ -98,26 +98,14 @@ def ids_unread(project, config, filters, window) -> bool:
 
 
 def read_beside(read, beside):
-    """``read()``, with ``beside()`` run at once (``analytics.prefetch``):
-    its answer, or its error as it was raised. An error of ``beside`` is only
-    logged: what it reads ahead is read again where it is needed."""
+    """``read()``, run once and here, with ``beside()`` in a reader of its own
+    while it runs, where one is free (``analytics.beside``): its answer, or
+    its error as it was raised, at once. What ``beside`` reads ahead is a copy
+    ``read`` finds, waits for while it is being read, or reads itself."""
     from tracer.services.topics import analytics
 
-    out: dict = {}
-
-    def run() -> None:
-        try:
-            out["found"] = read()
-        except Exception as exc:  # noqa: BLE001 - raised below
-            out["error"] = exc
-
-    analytics.prefetch([run, beside])
-    if not out:
-        # Its reader is late: read here.
-        run()
-    if "error" in out:
-        raise out["error"]
-    return out["found"]
+    with analytics.beside(beside):
+        return read()
 
 
 def lens_ids(config: TopicConfig | None) -> list[str]:

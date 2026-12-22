@@ -1941,11 +1941,33 @@ def test_a_filtered_page_reads_its_own_units_and_says_the_same(
 
     monkeypatch.setattr(store, "assignments", assignments)
     assert page(pick=True) == whole
-    # Picked once from the filter's units, then every read is of them (or of
-    # none: the row sets no week before against a filtered topic).
+    # Picked once from the filter's units, then every read is of them.
     assert asked[0] == ids
-    assert len(asked) > 5 and all(kept in (own, set()) for kept in asked[1:])
-    assert asked.count(own) > 5
+    assert len(asked) > 5 and all(kept == own for kept in asked[1:])
+
+
+# The row of a filtered page set no week before against its units: its
+# measure had no change, and Got worse, Grew and Fewer never showed.
+@pytest.mark.parametrize("pick", [True, False])
+def test_a_filtered_pages_row_is_set_against_the_week_before(
+    observe_project, config, monkeypatch, pick
+):
+    page, _, _, _ = _filtered_page(observe_project, monkeypatch)
+    found = page(pick=pick)
+    row = found["topic"]
+    # The filter keeps 33 completed of the week's 67, and all 40 of the week
+    # before's, every one completed.
+    assert row["measure"]["value"] == pytest.approx(33 / 67, abs=1e-3)
+    assert row["measure"]["previous"] == pytest.approx(1.0)
+    assert row["measure"]["delta"] == pytest.approx(33 / 67 - 1, abs=1e-3)
+    assert row["measure"]["significant"] is True
+    assert "got_worse" in row["chips"]
+    # The number strip, read from the same units, says the same change.
+    strip = {cell["id"]: cell for cell in found["metrics"]}
+    assert strip["measure"]["previous"] == pytest.approx(
+        row["measure"]["previous"], abs=1e-3
+    )
+    assert strip["sessions"]["previous"] == 40
 
 
 def test_the_lens_own_other_topic_keeps_the_filters_units(

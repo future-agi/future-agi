@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from contextlib import contextmanager
 from datetime import timedelta
 
 import pytest
@@ -317,12 +318,21 @@ def test_a_cold_filter_reads_the_next_windows_beside_the_first(
         together.append(len(calls))
         return real(calls, **kwargs)
 
+    @contextmanager
+    def beside(*calls):
+        # In a reader of its own; the test's transaction has none.
+        started.append(len(calls))
+        for call in calls:
+            call()
+        yield
+
     monkeypatch.setattr(analytics, "prefetch_scopes", prefetch_scopes)
     monkeypatch.setattr(analytics, "prefetch", prefetch)
+    monkeypatch.setattr(analytics, "beside", beside)
     for unread in (True, False):
         cache.clear()
         ahead.clear()
-        together = []
+        together, started = [], []
         response = read(
             auth_client, OVERVIEW, observe_project, filters=json.dumps([ERRORED])
         )
@@ -330,10 +340,51 @@ def test_a_cold_filter_reads_the_next_windows_beside_the_first(
         # The view starts them with the first when it has to be read; the
         # list looks for them again (kept by then) either way.
         assert len(ahead) == (2 if unread else 1)
-        assert together[0] == (2 if unread else 7)
+        assert started == ([1] if unread else [])
         # The list's own reads at once: its totals, topics, users, days, the
         # week before's topics and counts, and every unit of the window.
         assert 7 in together
+
+
+MINE = {
+    "column_id": "my_annotations",
+    "filter_config": {
+        "col_type": "ANNOTATION",
+        "filter_type": "boolean",
+        "filter_op": "equals",
+        "filter_value": True,
+    },
+}
+
+
+# "My annotations" left unbound compiles to ``0 = 1``: the window was read
+# bound, and the week before, the 14 days and the cards were not, so they
+# came back empty.
+@pytest.mark.parametrize("route", [OVERVIEW, CHANGES])
+def test_every_read_of_a_page_takes_the_filters_bound_to_the_requester(
+    auth_client, observe_project, user, monkeypatch, route
+):
+    live(observe_project)
+    kept = fact(observe_project, topic(observe_project, "Refunds"))
+    fact(
+        observe_project,
+        topic(observe_project, "Delivery"),
+        started_at=NOW - timedelta(days=9),
+    )
+    asked = []
+
+    def matching(project_id, unit, filters, window, limit=None):
+        asked.append((window, filters))
+        return scope.UnitIds({kept.unit_id})
+
+    monkeypatch.setattr(scope, "matching_unit_ids", matching)
+    response = read(auth_client, route, observe_project, filters=json.dumps([MINE]))
+    assert response.status_code == status.HTTP_200_OK, response.content
+    # The window, and the windows it is set against.
+    assert len({window for window, _ in asked}) > 1
+    for _, filters in asked:
+        assert [item["column_id"] for item in filters] == ["my_annotations"]
+        assert filters[0]["filter_config"]["user_id"] == str(user.pk)
 
 
 def test_filters_the_server_cant_read_are_refused(

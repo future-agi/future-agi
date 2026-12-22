@@ -110,21 +110,29 @@ ORG_FIELDS_CACHE_S = 4200
 # are those of every trace). Past it, the largest projects are read over a
 # sample of their traces (``_org_sample_plan``) and their counts are scaled
 # up and marked "about": a week of 180,000 sessions (about 1.8M rows) is
-# read whole. A sample costs less to group, not to read: its time still grows
-# with the project's rows (``_ORG_SAMPLED_VALUES_SQL``).
+# read whole. A sample of traces costs less to group, not to read
+# (``_ORG_SAMPLED_VALUES_SQL``): past ORG_SCAN_ROWS rows, the largest
+# projects are also read over some of the window's hours only, as many as
+# hold that many rows (``_org_hours``), so a larger project does not take
+# longer: 18.1M rows take 2.5 s of ORG_READ_CAP_MS.
 ORG_EXACT_ROWS = 4_000_000
+ORG_SCAN_ROWS = 20_000_000
 # Callers asking for fields another is reading wait up to this long for its
 # answer: longer than that read may take (ORG_READ_CAP_MS), so a caller that
 # gives up never reads beside it. The mark that a read is under way lapses
 # just after, so a reader that died holds the others no longer than that.
 ORG_FIELDS_WAIT_S = 12.0
 ORG_FIELDS_LOCK_S = 15
+# A read that failed is not tried again for this long: a panel opened in the
+# meantime is answered as the failed one was, at once, not after another read
+# of ORG_READ_CAP_MS. The panel's Retry reads again whenever it is pressed.
+ORG_FIELDS_FAILED_S = 60
 # The last fields read for a set of projects over nearly the same window,
 # answered (marked stale) when a read fails rather than no panel at all: a
 # window as long, that ended at most ORG_FIELDS_DRIFT, and a quarter of its
-# length, before or after this one.
+# length, before or after this one. They are kept no longer than such a
+# window can be asked for (``_org_last_life``).
 ORG_FIELDS_DRIFT = timedelta(hours=24)
-ORG_FIELDS_LAST_S = 2 * 24 * 3600
 
 # One statement for every project: each field's values per project, counted
 # in traces (top 50 per field). It reads the span rows as stored, without
@@ -191,22 +199,30 @@ _ORG_SAMPLED_VALUES_SQL = _ORG_VALUES_SQL.replace(
     _ORG_WINDOW_END,
     _ORG_WINDOW_END + "      AND modulo(cityHash64(trace_id), %(one_in)s) = 0\n",
 )
-# How many span rows each project holds in the window: the columns the
-# statement above reads first, counted (0.25 s on 20M rows). Grouped in a
-# subquery, so ``project_id`` in PREWHERE is the column, not the outer
-# ``toString(project_id)``: through that alias the key could not narrow the
-# read, and every project's spans in the window were counted (26.9M rows
-# read for three projects holding 3.2M).
-_ORG_ROWS_SQL = """
-SELECT toString(project_id) AS project_id, n
-FROM (
-    SELECT project_id, count() AS n
-    FROM spans
-    PREWHERE project_id IN %(project_ids)s
-      AND start_time >= %(window_start)s
-      AND start_time < %(window_end)s
-    GROUP BY project_id
+# That over some of the window's hours only (``_org_hours``): the hour is in
+# the primary key, so the others' rows are not read.
+_ORG_HOURS_VALUES_SQL = _ORG_SAMPLED_VALUES_SQL.replace(
+    _ORG_WINDOW_END,
+    _ORG_WINDOW_END + "      AND toStartOfHour(start_time) IN %(hours)s\n",
 )
+# How many span rows each project holds in each hour of the window. Asked for
+# as the spans' hourly projection keeps it (``countState()`` by project and
+# ``toStartOfHour(start_time)``, bounds on that expression: see
+# ``query_builders/hourly_aggregate_states.py``), so it reads some rows an
+# hour, however many spans there are: 8,000 rows in 25 ms for a week of 18.1M
+# spans, where counting the spans took 0.6 s and grew with them. A window
+# that starts or ends inside an hour counts all of it.
+_ORG_ROWS_SQL = """
+SELECT toString(project_id) AS project_id, hour, countMerge(n) AS n
+FROM (
+    SELECT project_id, toStartOfHour(start_time) AS hour, countState() AS n
+    FROM spans
+    WHERE project_id IN %(project_ids)s
+      AND toStartOfHour(start_time) >= %(first_hour)s
+      AND toStartOfHour(start_time) < %(window_end)s
+    GROUP BY project_id, toStartOfHour(start_time)
+)
+GROUP BY project_id, hour
 """
 
 
@@ -768,6 +784,9 @@ def _read_in_weeks(
     failed: dict[Window, Exception] = {}
 
     def read(part: Window) -> None:
+        if failed:
+            # The other week was refused, so the window is: not read for it.
+            return
         try:
             found[part] = matching_unit_ids(
                 project_id, unit, narrowing, part, _counted_only=True
@@ -1193,6 +1212,45 @@ def _org_sample_plan(rows: dict[str, int]) -> tuple[list[str], list[str], int]:
     return whole, sampled, math.ceil(big / half)
 
 
+# The step between one hour and the next in ``_org_hours``' order, in turns
+# of a circle: the golden ratio's, whose first points, however many are taken,
+# are the most evenly spread.
+_HOUR_STEP = (math.sqrt(5) - 1) / 2
+
+
+def _org_hours(held: dict[str, dict[datetime, int]]) -> list[datetime] | None:
+    """The hours of the window the sampled projects are read over, given each
+    one's span rows in each hour (``held``); None for all of them, while they
+    hold at most ORG_SCAN_ROWS rows.
+
+    Past that, as many as hold ORG_SCAN_ROWS, spread evenly over the window
+    and, not falling on the same hours every day, over the day. An hour's
+    place in the order they are taken in follows from the hour alone, so a
+    window moving by the hour keeps most of them. Always one hour, however
+    full, and one of each project's (its fullest): a project none of the
+    others fall on would drop out of the panel."""
+    rows: Counter = Counter()
+    for by_hour in held.values():
+        rows.update(by_hour)
+    if sum(rows.values()) <= ORG_SCAN_ROWS:
+        return None
+
+    def place(hour: datetime) -> float:
+        return (int(hour.timestamp()) // 3600 * _HOUR_STEP) % 1
+
+    picked: list[datetime] = []
+    total = 0
+    for hour in sorted(rows, key=place):
+        if picked and total + rows[hour] > ORG_SCAN_ROWS:
+            break
+        picked.append(hour)
+        total += rows[hour]
+    for by_hour in held.values():
+        if not any(hour in by_hour for hour in picked):
+            picked.append(max(by_hour, key=lambda hour: (by_hour[hour], hour)))
+    return sorted(picked)
+
+
 def _about(n: int) -> int:
     """A count with a sample in it as the panel shows it: two significant
     figures."""
@@ -1206,9 +1264,10 @@ def _read_org_system_values(project_ids: list[str], window: Window) -> list[dict
     """Each value field's values per project in the window, counted in
     traces: [{"project_id", "field", "v", "n"}], a sampled project's rows
     also with ``"about": True`` and its count scaled up
-    (``_org_sample_plan``). At most three statements, ORG_READ_CAP_MS for
-    all of them; raises ScopeUnavailable when they run out of time or
-    memory."""
+    (``_org_sample_plan``; past ORG_SCAN_ROWS, by the project's rows in the
+    window over its rows in the hours read, ``_org_hours``). At most three
+    statements, ORG_READ_CAP_MS for all of them; raises ScopeUnavailable when
+    they run out of time or memory."""
     from tracer.services.clickhouse.read_budget import ReadDeadline
 
     deadline = ReadDeadline.start(ORG_READ_CAP_MS)
@@ -1219,11 +1278,14 @@ def _read_org_system_values(project_ids: list[str], window: Window) -> list[dict
         "window_end": end,
         "nil": NIL_UUID,
     }
-    counted = {
-        str(row["project_id"]): int(row.get("n") or 0)
-        for row in _org_statement(_ORG_ROWS_SQL, params, deadline)
-        if row.get("project_id")
-    }
+    by_hour: dict[str, dict[datetime, int]] = defaultdict(dict)
+    first_hour = start.replace(minute=0, second=0, microsecond=0)
+    for row in _org_statement(
+        _ORG_ROWS_SQL, {**params, "first_hour": first_hour}, deadline
+    ):
+        if row.get("project_id") and row.get("n"):
+            by_hour[str(row["project_id"])][_utc(row["hour"])] = int(row["n"])
+    counted = {pid: sum(hours.values()) for pid, hours in by_hour.items()}
     whole, sampled, one_in = _org_sample_plan(counted)
     if not sampled:
         # Every project read whole, in one statement.
@@ -1233,12 +1295,19 @@ def _read_org_system_values(project_ids: list[str], window: Window) -> list[dict
         found += _org_statement(
             _ORG_VALUES_SQL, {**params, "project_ids": tuple(whole)}, deadline
         )
-    for row in _org_statement(
-        _ORG_SAMPLED_VALUES_SQL,
-        {**params, "project_ids": tuple(sampled), "one_in": one_in},
-        deadline,
-    ):
-        found.append({**row, "n": int(row.get("n") or 0) * one_in, "about": True})
+    sql, narrowed = _ORG_SAMPLED_VALUES_SQL, {**params, "project_ids": tuple(sampled)}
+    read = dict(counted)
+    hours = _org_hours({pid: by_hour[pid] for pid in sampled})
+    if hours is not None:
+        sql, narrowed["hours"] = _ORG_HOURS_VALUES_SQL, tuple(hours)
+        read = {
+            pid: sum(by_hour[pid].get(hour, 0) for hour in hours) for pid in sampled
+        }
+        one_in = math.ceil(sum(read.values()) / (ORG_EXACT_ROWS // 2))
+    for row in _org_statement(sql, {**narrowed, "one_in": one_in}, deadline):
+        pid = str(row["project_id"])
+        n = int(row.get("n") or 0) * one_in * counted[pid] / read[pid]
+        found.append({**row, "n": round(n), "about": True})
     return found
 
 
@@ -1341,11 +1410,10 @@ def _org_filter_fields_last(
     organization_id, project_ids: list[str], window: Window
 ) -> dict | None:
     """The last fields read for these projects over nearly ``window``: one as
-    long, that ended at most ORG_FIELDS_DRIFT and a quarter of its length
-    away (a window moving by the hour finds the hour before's; another range
-    finds nothing). As ``org_filter_fields_read`` answers them, or None."""
+    long, that ended at most ``_org_drift`` away (a window moving by the hour
+    finds the hour before's; another range finds nothing). As
+    ``org_filter_fields_read`` answers them, or None."""
     start, end = (_utc(value) for value in window)
-    drift = min(ORG_FIELDS_DRIFT, (end - start) / 4)
     for back in (timedelta(0), timedelta(days=1)):
         kept = _cache_call(
             "get",
@@ -1353,19 +1421,35 @@ def _org_filter_fields_last(
                 organization_id, project_ids, (start - back, end - back)
             ),
         )
-        if not isinstance(kept, dict) or "fields" not in kept:
+        if not isinstance(kept, dict) or "read_at" not in kept:
             continue
-        if abs(datetime.fromisoformat(kept["end"]) - end) <= drift:
+        if abs(datetime.fromisoformat(kept["end"]) - end) <= _org_drift(window):
             return {
                 "fields": list(kept["fields"]),
                 "stale": True,
-                "as_of": kept["end"],
+                "as_of": kept["read_at"],
             }
     return None
 
 
+def _org_drift(window: Window) -> timedelta:
+    """How far from ``window``'s end another's may be for its last fields to
+    be answered: ORG_FIELDS_DRIFT, and a quarter of its length."""
+    return min(ORG_FIELDS_DRIFT, (window[1] - window[0]) / 4)
+
+
+def _org_last_life(window: Window, read_at: datetime) -> int:
+    """How many seconds the fields read over ``window`` at ``read_at`` are
+    kept as the last ones: until the page's window, which ends now, has moved
+    past the last one they answer. The page asks for a window up to its next
+    whole hour, and the sweep for the hour after's, so theirs may end after
+    ``read_at``."""
+    ahead = max(_utc(window[1]) - read_at, timedelta(0))
+    return math.ceil((_org_drift(window) + ahead).total_seconds())
+
+
 def org_filter_fields_read(
-    organization_id, project_ids: list[str], window: Window
+    organization_id, project_ids: list[str], window: Window, *, again: bool = False
 ) -> dict:
     """E22's answer for these projects over ``window``, as the view gives it:
     ``{"fields"}``, the copy kept under ``org_filter_fields_key``, else read
@@ -1380,8 +1464,10 @@ def org_filter_fields_read(
 
     A read that fails, or is not in by then, is answered with the last
     fields read over nearly the same window when there are any
-    (``_org_filter_fields_last``): ``"stale": True`` and ``"as_of"``, the end
-    of the window they were read over. Else it raises ScopeUnavailable."""
+    (``_org_filter_fields_last``): ``"stale": True`` and ``"as_of"``, when
+    they were read. Else it raises ScopeUnavailable. So is a caller within
+    ORG_FIELDS_FAILED_S of the failure, without reading: ``again`` (the
+    panel's Retry) reads whatever failed before it."""
     import time
 
     start, end = window
@@ -1411,11 +1497,11 @@ def org_filter_fields_read(
         # False: another caller reads it now. None (the cache is down):
         # nobody can be waited for, so read at once.
         marked = _cache_call("add", f"{key}:running", mark, ORG_FIELDS_LOCK_S)
-        # What another's read left since the last look: its answer, or, for a
-        # caller that waited, its failure (not read again by each of them).
+        # What another's read left: its answer, or its failure (not read
+        # again by each caller; by a Retry, unless it waited for that read).
         hit = _cache_call("get", key)
         if hit is not None or (
-            waited and _cache_call("get", f"{key}:failed") is not None
+            (waited or not again) and _cache_call("get", f"{key}:failed") is not None
         ):
             if marked:
                 lift()
@@ -1428,6 +1514,7 @@ def org_filter_fields_read(
         waited = True
     # An earlier read's failure is not this read's.
     _cache_call("delete", f"{key}:failed")
+    read_at = datetime.now(UTC)
     try:
         fields = org_filter_fields(project_ids, (start, end))
         # Kept before the mark is lifted, so a caller waiting finds it.
@@ -1435,11 +1522,15 @@ def org_filter_fields_read(
         _cache_call(
             "set",
             org_filter_fields_last_key(organization_id, project_ids, window),
-            {"fields": fields, "end": _utc(end).isoformat()},
-            ORG_FIELDS_LAST_S,
+            {
+                "fields": fields,
+                "end": _utc(end).isoformat(),
+                "read_at": read_at.isoformat(),
+            },
+            _org_last_life(window, read_at),
         )
     except ScopeUnavailable:
-        _cache_call("set", f"{key}:failed", 1, READ_REFUSED_S)
+        _cache_call("set", f"{key}:failed", 1, ORG_FIELDS_FAILED_S)
         return failed()
     finally:
         if marked:

@@ -13,8 +13,10 @@ the caller's organization, and reads only Observe projects in the caller's
 organization and workspace (at most 100). It writes nothing and spends
 nothing, so Viewers may read it. A read that runs out of time answers the
 last fields read for the same projects over nearly the same window (as long,
-ended within a day of it), marked ``stale`` with ``as_of``, the end of the
-window they were read over; or 503 when there are none.
+ended within a day of it), marked ``stale`` with ``as_of``, when they were
+read; or 503 when there are none. For a minute after that the same request
+is answered the same at once, without reading, unless it asks to
+(``retry=true``, the panel's Retry).
 """
 
 from rest_framework import status
@@ -77,7 +79,10 @@ class TopicsOrgFilterFieldsView(TopicsLicenseRequired, APIView):
         try:
             # Kept under ``scope.org_filter_fields_key`` for CACHE_SECONDS.
             answer = scope.org_filter_fields_read(
-                getattr(organization, "id", None), project_ids, (start, end)
+                getattr(organization, "id", None),
+                project_ids,
+                (start, end),
+                again=data["retry"],
             )
         except scope.ScopeUnavailable:
             return self._gm.custom_error_response(

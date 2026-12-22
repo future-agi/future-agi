@@ -9,7 +9,10 @@ the System fields an organization's projects share.
 
 from __future__ import annotations
 
+import math
+from collections import Counter
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 
 import pytest
 from django.core.cache import cache
@@ -21,6 +24,8 @@ from tracer.services.topics import scope
 START = datetime(2026, 12, 1, 9, 30, 15, tzinfo=UTC)
 END = datetime(2026, 12, 8, 9, 30, 45, tzinfo=UTC)
 WINDOW = (START, END)
+# The hours the window's spans started in.
+HOURS = [datetime(2026, 12, 1, 9, tzinfo=UTC) + timedelta(hours=i) for i in range(169)]
 
 MODEL = {
     "column_id": "model",
@@ -631,9 +636,9 @@ def test_no_rows_or_no_projects_give_no_fields(org_rows):
 @pytest.fixture
 def org_ch(monkeypatch):
     """ClickHouse for E22, faked: each project's span rows in the window
-    (``rows``), and the value rows each statement answers (``values``,
-    by project). With a ``clock``, each statement moves it by ``takes``
-    seconds."""
+    (``rows``, all in its first hour, or by hour), and the value rows each
+    statement answers (``values``, by project). With a ``clock``, each
+    statement moves it by ``takes`` seconds."""
     from tracer.services.clickhouse.v2 import query_service
 
     state = {"rows": {}, "values": {}, "asked": [], "clock": None, "takes": 0.0}
@@ -648,11 +653,15 @@ def org_ch(monkeypatch):
             if state["clock"]:
                 state["clock"]["now"] += state["takes"]
             if sql == scope._ORG_ROWS_SQL:
+                first = params["first_hour"]
                 return Result(
                     [
-                        {"project_id": pid, "n": n}
-                        for pid, n in state["rows"].items()
+                        {"project_id": pid, "hour": hour, "n": n}
+                        for pid, held in state["rows"].items()
                         if pid in params["project_ids"]
+                        for hour, n in (
+                            held if isinstance(held, dict) else {first: held}
+                        ).items()
                     ]
                 )
             return Result(
@@ -687,8 +696,12 @@ def test_the_org_values_read_is_one_capped_statement_without_a_fold(org_ch):
         outer, _, inner = statement.partition("FROM (")
         assert "toString(project_id) AS project_id" in outer
         assert "FROM spans" not in outer
-        assert "PREWHERE project_id IN %(project_ids)s" in inner
+        assert "WHERE project_id IN %(project_ids)s" in inner
         assert "AS project_id" not in inner
+    # The count is what the hourly projection keeps: any other state or a
+    # bound on the bare start_time reads every span of the window instead.
+    assert "countState() AS n" in probe and "countMerge(n)" in probe
+    assert probe.count("toStartOfHour(start_time)") == probe.count("start_time") == 4
     assert params == {
         "project_ids": ("a", "b"),
         "window_start": START,
@@ -757,6 +770,74 @@ def test_large_projects_are_read_over_a_sample_of_their_traces(org_ch):
         value_row("c", "status", "OK", 3),
         {**value_row("big", "model", "gpt-5.1-mini", 10_000), "about": True},
     ]
+
+
+# Every row of the window was read whatever the project's size, so past about
+# three times the bench's no read ever fit its time, and the panel answered
+# 503 for good.
+def test_a_larger_project_is_read_over_some_of_the_hours(org_ch):
+    # The weekend is quiet: the counts are scaled by rows, not by hours.
+    big = {hour: 100_000 if hour.weekday() >= 5 else 600_000 for hour in HOURS}
+    org_ch["rows"] = {"big": big, "b": 600_000}
+    org_ch["values"] = {
+        "big": [value_row("big", "model", "gpt-5.1-mini", 1000)],
+        "b": [value_row("b", "model", "gpt-5.1-mini", 7)],
+    }
+    rows = scope._read_org_system_values(["big", "b"], WINDOW)
+    _, whole, sampled = org_ch["asked"]
+    assert whole[1]["project_ids"] == ("b",)
+    sql, params, _ = sampled
+    assert sql == scope._ORG_HOURS_VALUES_SQL
+    condition = "      AND toStartOfHour(start_time) IN %(hours)s\n"
+    assert sql.replace(condition, "", 1) == scope._ORG_SAMPLED_VALUES_SQL
+    assert sql != scope._ORG_SAMPLED_VALUES_SQL
+    read = sum(big[hour] for hour in params["hours"])
+    # Within the rows one read takes, and close to them.
+    assert 0.9 * scope.ORG_SCAN_ROWS < read <= scope.ORG_SCAN_ROWS
+    assert params["one_in"] == math.ceil(read / (scope.ORG_EXACT_ROWS / 2))
+    total = sum(big.values())
+    [about] = [row for row in rows if row.get("about")]
+    assert about["n"] == round(1000 * params["one_in"] * total / read)
+    assert rows[0] == value_row("b", "model", "gpt-5.1-mini", 7)
+
+
+def test_the_hours_a_larger_project_is_read_over(monkeypatch):
+    even = dict.fromkeys(HOURS, 100_000)
+    # Under the budget: every hour, and no condition on them.
+    assert scope._org_hours({"a": even}) is None
+    # Two projects count together.
+    assert scope._org_hours({"a": even, "b": even}) is not None
+    for budget in (8_000_000, 4_000_000, 1_700_000, 800_000):
+        monkeypatch.setattr(scope, "ORG_SCAN_ROWS", budget)
+        picked = scope._org_hours({"a": even})
+        assert picked == sorted(picked) and set(picked) <= set(HOURS)
+        assert len(picked) == budget // 100_000
+        # Spread over the window: no gap past three times the mean one.
+        edges = [HOURS[0], *picked, HOURS[-1]]
+        gaps = [(b - a).total_seconds() / 3600 for a, b in pairwise(edges)]
+        assert max(gaps) <= 3 * len(HOURS) / len(picked)
+        # And over the day: about as many in each six hours of it.
+        by_quarter = Counter(hour.hour // 6 for hour in picked)
+        assert max(by_quarter.values()) - min(by_quarter.values()) <= 3
+        assert len(by_quarter) == 4
+        # An hour later, the hours both windows hold are nearly all kept.
+        later = dict.fromkeys([*HOURS[1:], HOURS[-1] + timedelta(hours=1)], 100_000)
+        assert len(set(picked) - set(scope._org_hours({"a": later}))) <= 2
+
+
+def test_one_hour_fuller_than_the_budget_is_still_read(monkeypatch):
+    monkeypatch.setattr(scope, "ORG_SCAN_ROWS", 1_000_000)
+    assert len(scope._org_hours({"a": dict.fromkeys(HOURS, 5_000_000)})) == 1
+    # Projects that sent in an hour or two each: every one is read in one of
+    # its own, though the first hour taken fills the budget.
+    held = {
+        "a": {HOURS[0]: 990_000},
+        "b": {HOURS[2]: 900_000, HOURS[3]: 950_000},
+        "c": {HOURS[9]: 980_000},
+    }
+    picked = scope._org_hours(held)
+    assert HOURS[0] in picked and HOURS[9] in picked
+    assert {HOURS[2], HOURS[3]} & set(picked)
 
 
 def test_values_counted_in_a_sample_say_their_counts_are_about(org_rows):
@@ -947,14 +1028,61 @@ def test_callers_waiting_on_a_read_that_fails_do_not_each_read(org_reads, monkey
     # With last fields kept, those are answered; still nothing is read.
     cache.set(
         scope.org_filter_fields_last_key("org", ["a"], WINDOW),
-        {"fields": [FIELD], "end": END.isoformat()},
+        {
+            "fields": [FIELD],
+            "end": END.isoformat(),
+            "read_at": START.isoformat(),
+        },
         60,
     )
     cache.delete(f"{key}:failed")
     cache.set(f"{key}:running", 1, 60)
-    answer = scope.org_filter_fields_read("org", ["a"], WINDOW)
+    # A Retry that waited for that read takes its failure too.
+    answer = scope.org_filter_fields_read("org", ["a"], WINDOW, again=True)
     assert answer["fields"] == [FIELD] and answer["stale"] is True
     assert org_reads["calls"] == []
+
+
+@pytest.fixture
+def kept_for(monkeypatch):
+    """How many seconds each cache key was last kept for."""
+    lives: dict = {}
+    real = scope._cache_call
+
+    def call(method, *args):
+        if method == "set":
+            lives[args[0]] = args[2]
+        return real(method, *args)
+
+    monkeypatch.setattr(scope, "_cache_call", call)
+    return lives
+
+
+# A failure was told only to the callers already waiting: each panel opened
+# after it, and each sweep, ran another read of up to 8 s.
+def test_a_failure_is_not_read_again_until_it_lapses_or_a_retry(org_reads, kept_for):
+    org_reads["fail"] = True
+    for _ in range(3):
+        with pytest.raises(scope.ScopeUnavailable):
+            scope.org_filter_fields_read("org", ["a"], WINDOW)
+    assert len(org_reads["calls"]) == 1
+    # Other projects', or another window's, are not taken for failed.
+    with pytest.raises(scope.ScopeUnavailable):
+        scope.org_filter_fields_read("org", ["b"], WINDOW)
+    assert len(org_reads["calls"]) == 2
+    # A Retry reads, and one that works clears the failure for everyone.
+    org_reads["fail"] = False
+    current = {"fields": [FIELD]}
+    assert scope.org_filter_fields_read("org", ["a"], WINDOW, again=True) == current
+    assert scope.org_filter_fields_read("org", ["a"], WINDOW) == current
+    assert len(org_reads["calls"]) == 3
+    key = scope.org_filter_fields_key("org", ["a"], *WINDOW)
+    assert cache.get(f"{key}:failed") is None and cache.get(f"{key}:running") is None
+    # The failure is kept a minute: past it, any caller reads.
+    other = scope.org_filter_fields_key("org", ["b"], *WINDOW)
+    assert kept_for[f"{other}:failed"] == scope.ORG_FIELDS_FAILED_S == 60
+    cache.delete(f"{other}:failed")
+    assert scope.org_filter_fields_read("org", ["b"], WINDOW) == current
 
 
 # A failed read answered whatever fields were read last for the projects, a
@@ -963,11 +1091,17 @@ def test_a_failed_read_answers_the_last_fields_of_nearly_the_same_window(org_rea
     def moved(by, window=WINDOW):
         return tuple(value + by for value in window)
 
+    before = datetime.now(UTC)
     assert scope.org_filter_fields_read("org", ["a"], WINDOW) == {"fields": [FIELD]}
+    after = datetime.now(UTC)
     org_reads["fail"] = True
-    stale = {"fields": [FIELD], "stale": True, "as_of": END.isoformat()}
+    kept = cache.get(scope.org_filter_fields_last_key("org", ["a"], WINDOW))
+    stale = {"fields": [FIELD], "stale": True, "as_of": kept["read_at"]}
+    # When they were read, not the end of the window: the page's window ends
+    # at its next whole hour, a time still to come.
+    assert before <= datetime.fromisoformat(stale["as_of"]) <= after
     # As long, and ended within a day of it, before or after midnight: the
-    # last fields, marked, with the end of the window they were read over.
+    # last fields, marked, with when they were read.
     for by in (timedelta(hours=1), timedelta(hours=20), timedelta(hours=-3)):
         window = moved(by)
         assert scope.org_filter_fields_read("org", ["a"], window) == stale
@@ -983,6 +1117,30 @@ def test_a_failed_read_answers_the_last_fields_of_nearly_the_same_window(org_rea
     ):
         with pytest.raises(scope.ScopeUnavailable):
             scope.org_filter_fields_read("org", projects, window)
+
+
+# They were kept two days, though no window asked for after one could be
+# answered with them.
+def test_the_last_fields_are_kept_as_long_as_they_can_be_answered(org_reads, kept_for):
+    hour = timedelta(hours=1)
+    now = datetime(2026, 12, 8, 9, 30, tzinfo=UTC)
+    # The page's week, to its next whole hour: until a week ending a day
+    # after it is asked for. A sweep's, an hour further on, an hour longer.
+    for ahead in (hour / 2, 3 * hour / 2):
+        week = (now + ahead - timedelta(days=7), now + ahead)
+        life = timedelta(seconds=scope._org_last_life(week, now))
+        assert life == timedelta(hours=24) + ahead
+    # A day's: a quarter of it. A range that ended long ago: from the read.
+    day = (now - timedelta(days=1), now)
+    assert scope._org_last_life(day, now) == 6 * 3600
+    ended = (now - timedelta(days=60), now - timedelta(days=53))
+    assert scope._org_last_life(ended, now) == 24 * 3600
+    # That is how long the read keeps them.
+    end = datetime.now(UTC) + hour
+    week = (end - timedelta(days=7), end)
+    scope.org_filter_fields_read("org", ["a"], week)
+    key = scope.org_filter_fields_last_key("org", ["a"], week)
+    assert 24.9 * 3600 < kept_for[key] <= 25 * 3600
 
 
 def test_a_short_window_takes_only_a_near_ones_last_fields(org_reads):

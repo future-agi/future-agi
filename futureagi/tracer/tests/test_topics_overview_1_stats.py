@@ -244,6 +244,139 @@ def test_a_read_at_once_waits_for_a_late_reader_only_so_long(monkeypatch):
     assert readers.free == 2
 
 
+@pytest.fixture
+def beside_readers(monkeypatch):
+    """``analytics.beside`` with two of the process's readers free, and an
+    event its calls may wait on (set at the end)."""
+    import threading
+
+    from tracer.services.topics import analytics
+
+    state = types.SimpleNamespace(
+        readers=analytics._Slots(2), release=threading.Event(), analytics=analytics
+    )
+    monkeypatch.setattr(analytics, "_readers", lambda: state.readers)
+    yield state
+    state.release.set()
+
+
+def _until(held, seconds=5):
+    import time
+
+    deadline = time.monotonic() + seconds
+    while not held() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return held()
+
+
+def test_a_page_is_read_once_whatever_the_read_beside_it_does(beside_readers):
+    """A page read beside its release marks ran in either thread, and once
+    more when the marks' reader was late. It runs once, in the request's own
+    thread, and does not wait for the marks to end."""
+    import threading
+    import time
+
+    from tracer.views.topics._common import read_beside
+
+    started = threading.Event()
+    ran = []
+
+    def marks():
+        ran.append(("marks", threading.current_thread().name))
+        started.set()
+        beside_readers.release.wait(10)
+
+    def page():
+        assert started.wait(5)
+        ran.append(("page", threading.get_ident()))
+        return "page"
+
+    begun = time.monotonic()
+    assert read_beside(page, marks) == "page"
+    assert time.monotonic() - begun < 5
+    assert ran == [("marks", "topics-reader"), ("page", threading.get_ident())]
+    # The late reader keeps its place in the limit until it is done.
+    assert beside_readers.readers.free == 1
+    beside_readers.release.set()
+    assert _until(lambda: beside_readers.readers.free == 2)
+    assert beside_readers.analytics._prefetch_slots.get() is None
+
+
+def test_a_refused_filter_answers_without_the_read_beside_it(beside_readers):
+    """A refused filter waited for the read started beside it, and ran it
+    after the refusal when no reader was free."""
+    import threading
+
+    from tracer.services.topics import scope
+    from tracer.views.topics._common import read_beside
+
+    analytics = beside_readers.analytics
+    started = threading.Event()
+    ran = []
+
+    def first():
+        ran.append("first")
+        started.set()
+        beside_readers.release.wait(10)
+
+    def ahead():
+        # The reader has none left to share these with: one after another.
+        analytics.prefetch([first, lambda: ran.append("second")])
+        ran.append("ended")
+
+    def refused():
+        assert started.wait(5)
+        raise scope.ScopeUnavailable(scope.TOO_MANY)
+
+    beside_readers.readers.take(1)
+    with pytest.raises(scope.ScopeUnavailable):
+        read_beside(refused, ahead)
+    assert ran == ["first"]
+    # What was under way ends; what had not begun is not started for it.
+    beside_readers.release.set()
+    assert _until(lambda: "ended" in ran)
+    assert ran == ["first", "ended"]
+
+    # No reader free: the read beside does not run at all.
+    assert _until(lambda: beside_readers.readers.free == 1)
+    beside_readers.readers.take(1)
+    ran.clear()
+    started.set()
+    with pytest.raises(scope.ScopeUnavailable):
+        read_beside(refused, ahead)
+    assert ran == []
+
+
+def test_a_body_may_start_reads_later_and_wait_for_them(beside_readers):
+    analytics = beside_readers.analytics
+    ran = []
+
+    def slow():
+        beside_readers.release.wait(0.05)
+        ran.append("slow")
+
+    def broken():
+        raise ValueError("bad")
+
+    with analytics.beside() as ahead:
+        assert beside_readers.readers.free == 2
+        # A third finds no reader left: it is not run.
+        ahead.start(slow, broken, lambda: ran.append("third"))
+        ahead.wait()
+        assert ran == ["slow"]
+    assert _until(lambda: beside_readers.readers.free == 2)
+
+
+@pytest.mark.django_db
+def test_nothing_is_read_beside_a_page_inside_a_transaction(beside_readers):
+    # Another connection could not see the transaction's rows.
+    from tracer.views.topics._common import read_beside
+
+    ran = []
+    assert read_beside(lambda: "page", lambda: ran.append("marks")) == "page"
+    assert ran == [] and beside_readers.readers.free == 2
+
+
 @pytest.mark.django_db
 def test_many_requests_reading_at_once_stay_within_the_process_limit(monkeypatch):
     """Twelve requests read at once, each reading its parts at once two deep
@@ -412,10 +545,15 @@ def test_the_process_reader_limit_comes_from_settings(settings, monkeypatch):
     [
         ({}, 32),
         ({"GRANIAN_WORKERS": "2"}, 16),
-        ({"GRANIAN_WORKERS": "4"}, 8),
+        # Four or eight web processes had 8 or 4 each: too few for a filtered
+        # topic page or All projects to read within its 10 s.
+        ({"GRANIAN_WORKERS": "4"}, 12),
+        ({"GRANIAN_WORKERS": "8"}, 12),
+        ({"GRANIAN_WORKERS": "16"}, 6),
         ({"GRANIAN_WORKERS": "64"}, 2),
         ({"GRANIAN_WORKERS": "two"}, 32),
         ({"GRANIAN_WORKERS": "2", "TOPICS_READER_CONNECTIONS": "5"}, 5),
+        ({"GRANIAN_WORKERS": "16", "TOPICS_READER_CONNECTIONS": "24"}, 24),
         ({"TOPICS_READER_CONNECTIONS": "0"}, 0),
     ],
 )
@@ -423,3 +561,12 @@ def test_the_web_workers_share_the_default_reader_limit(environ, expected):
     from tfc.settings.settings import _topics_reader_connections
 
     assert _topics_reader_connections(environ) == expected
+
+
+def test_the_default_readers_of_one_container_stay_a_share_of_postgres():
+    from tfc.settings.settings import _topics_reader_connections
+
+    for workers in range(1, 49):
+        each = _topics_reader_connections({"GRANIAN_WORKERS": str(workers)})
+        # A third of the 300 connections the shipped Postgres allows.
+        assert workers * each <= 96

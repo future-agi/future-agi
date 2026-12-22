@@ -1123,6 +1123,10 @@ def _analytics_row(ctx):
         compare=ctx.compare,
         measure_id=ctx.measure_id,
         unit_ids=ctx.own_ids,
+        # The filters' units are read over the compare window too
+        # (``read_window``): the row's change and its Got worse, Grew and
+        # Fewer chips are set against those of them that started in it.
+        prev_unit_ids=ctx.own_ids,
         topic_ids=[ctx.tid],
         # The why link is looked up on every request (``_attach_why``).
         with_why=False,

@@ -340,23 +340,129 @@ def prefetch(calls, *, workers: int | None = None) -> None:
         for call in calls:
             _guarded(call)
         return
-    budget = _prefetch_slots.get()
-    token = None
-    if budget is None:
-        budget = _Slots(PREFETCH_BUDGET)
-        token = _prefetch_slots.set(budget)
-    try:
+    with _request_budget() as budget:
         _read_at_once(calls, budget, workers or PREFETCH_WORKERS)
+
+
+@contextmanager
+def beside(*calls):
+    """Runs each of ``calls`` in a reader of its own while the body runs, for
+    the body's reads to find or wait for its copies (``shared_read``, the
+    ids a filter keeps). The body runs once, here, whatever the readers do:
+    it never runs one of ``calls`` itself nor waits for one to end, so a
+    filter refused in it is refused at once.
+
+    A call runs only where both limits (``prefetch``) leave a reader free
+    now; without one, or inside a transaction, it does not run and the body
+    reads what it needs in its turn. Once the body is over, what a call has
+    still to start (``prefetch`` inside it) is left out. A call that fails is
+    only logged.
+
+    Yields the ``_Beside`` holding them, for a body that starts some later,
+    or that waits for them once it knows it will go on."""
+    from django.db import connection
+
+    if connection.in_atomic_block:
+        yield _Beside(_Slots(0))
+        return
+    with _request_budget() as budget:
+        ahead = _Beside(budget)
+        ahead.start(*calls)
+        try:
+            yield ahead
+        finally:
+            ahead.over.set()
+
+
+class _Beside:
+    """The reads running beside a body (``beside``)."""
+
+    def __init__(self, budget: _Slots):
+        self.budget = budget
+        self.over = threading.Event()
+        self.threads: list[threading.Thread] = []
+
+    def start(self, *calls) -> None:
+        """Each of ``calls`` in a reader of its own, where one is free."""
+        mark = _body_over.set(self.over)
+        try:
+            for call in calls:
+                thread = _start_reader(
+                    self.budget, lambda run, call=call: run(_guarded, call)
+                )
+                if thread is not None:
+                    self.threads.append(thread)
+        finally:
+            _body_over.reset(mark)
+
+    def wait(self) -> None:
+        """Until the calls started have ended (``_wait_for_readers``)."""
+        _wait_for_readers(self.threads)
+
+
+@contextmanager
+def _request_budget():
+    """The request's reader threads still free to start (PREFETCH_BUDGET),
+    the same ones for every read at once inside."""
+    budget = _prefetch_slots.get()
+    if budget is not None:
+        yield budget
+        return
+    budget = _Slots(PREFETCH_BUDGET)
+    token = _prefetch_slots.set(budget)
+    try:
+        yield budget
     finally:
-        if token is not None:
-            _prefetch_slots.reset(token)
+        _prefetch_slots.reset(token)
 
 
 def _guarded(call) -> None:
+    over = _body_over.get()
+    if over is not None and over.is_set():
+        # Read ahead for a page that has answered (``beside``).
+        return
     try:
         call()
     except Exception:  # noqa: BLE001 - the caller reads it again
         logger.warning("topics_prefetch_failed", exc_info=True)
+
+
+def _start_reader(budget: _Slots, work) -> threading.Thread | None:
+    """A reader doing ``work(run)``, ``run(fn, *args)`` calling ``fn`` with
+    the request's context: a thread with a database connection of its own,
+    closed when it is done. None when either limit has no reader left, or
+    there is no thread to be had."""
+    readers_left = _readers()
+    if not budget.take(1):
+        return None
+    if not readers_left.take(1):
+        budget.give(1)
+        return None
+    context = contextvars.copy_context()
+
+    def reader() -> None:
+        from django.db import connections
+
+        try:
+            # A reader's own connection retries as the caller's does.
+            with pg_memory.parallel_fallback():
+                work(context.run)
+        finally:
+            try:
+                connections.close_all()
+            finally:
+                readers_left.give(1)
+                budget.give(1)
+
+    thread = threading.Thread(target=reader, name="topics-reader", daemon=True)
+    try:
+        thread.start()
+    except RuntimeError:
+        logger.warning("topics_prefetch_thread_unstarted", exc_info=True)
+        readers_left.give(1)
+        budget.give(1)
+        return None
+    return thread
 
 
 def _read_at_once(calls: list, budget: _Slots, workers: int) -> None:
@@ -365,7 +471,6 @@ def _read_at_once(calls: list, budget: _Slots, workers: int) -> None:
     its calls the caller starts any reader that has come free since (up to
     ``workers`` - 1 in all), so a read that started short of readers does
     not stay in turn once others are done."""
-    readers_left = _readers()
     pending = deque(calls)
     threads: list[threading.Thread] = []
 
@@ -377,39 +482,12 @@ def _read_at_once(calls: list, budget: _Slots, workers: int) -> None:
                 return
             run(_guarded, call)
 
-    def reader(context) -> None:
-        from django.db import connections
-
-        try:
-            # A reader's own connection retries as the caller's does.
-            with pg_memory.parallel_fallback():
-                drain(context.run)
-        finally:
-            try:
-                connections.close_all()
-            finally:
-                readers_left.give(1)
-                budget.give(1)
-
     def start_readers() -> None:
         # The caller takes one of the calls left itself.
-        wanted = budget.take(min(workers - 1 - len(threads), len(pending) - 1))
-        taken = readers_left.take(wanted)
-        budget.give(wanted - taken)
-        for _ in range(taken):
-            thread = threading.Thread(
-                target=reader,
-                args=(contextvars.copy_context(),),
-                name="topics-reader",
-                daemon=True,
-            )
-            try:
-                thread.start()
-            except RuntimeError:  # no thread to be had: read here instead
-                logger.warning("topics_prefetch_thread_unstarted", exc_info=True)
-                readers_left.give(1)
-                budget.give(1)
-                continue
+        for _ in range(min(workers - 1 - len(threads), len(pending) - 1)):
+            thread = _start_reader(budget, drain)
+            if thread is None:
+                return
             threads.append(thread)
 
     start_readers()
@@ -421,6 +499,11 @@ def _read_at_once(calls: list, budget: _Slots, workers: int) -> None:
         _guarded(call)
         if pending and len(threads) < workers - 1:
             start_readers()
+    _wait_for_readers(threads)
+
+
+def _wait_for_readers(threads: list[threading.Thread]) -> None:
+    """Until every reader is done, PREFETCH_WAIT_S at most."""
     deadline = time.monotonic() + PREFETCH_WAIT_S
     for thread in threads:
         thread.join(max(0.0, deadline - time.monotonic()))
@@ -449,6 +532,11 @@ class _Slots:
 
 _prefetch_slots: contextvars.ContextVar[_Slots | None] = contextvars.ContextVar(
     "topics_prefetch_slots", default=None
+)
+# In the readers ``beside`` starts: set once the body they read ahead for is
+# over.
+_body_over: contextvars.ContextVar[threading.Event | None] = contextvars.ContextVar(
+    "topics_body_over", default=None
 )
 
 

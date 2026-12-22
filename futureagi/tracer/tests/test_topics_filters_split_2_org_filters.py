@@ -156,25 +156,32 @@ def test_a_read_that_fails_answers_the_last_fields_read(
 ):
     end = datetime(2026, 12, 8, 10, tzinfo=UTC)
     week = {"start": iso(end - timedelta(days=7)), "end": iso(end)}
+    before = datetime.now(UTC)
     assert auth_client.get(URL, week).status_code == status.HTTP_200_OK
+    after = datetime.now(UTC)
+    asked = []
 
     def slow(project_ids, window):
+        asked.append(window)
         raise scope.ScopeUnavailable("Filter fields took too long to read.")
 
     monkeypatch.setattr(scope, "org_filter_fields", slow)
     later = end + timedelta(hours=3)
-    response = auth_client.get(
-        URL, {"start": iso(later - timedelta(days=7)), "end": iso(later)}
-    )
+    moved = {"start": iso(later - timedelta(days=7)), "end": iso(later)}
+    response = auth_client.get(URL, moved)
     assert response.status_code == status.HTTP_200_OK, response.content
-    # Marked as another window's, with that window's end.
+    # Marked as an earlier read's, with when it was.
     body = response.json()
-    assert body["result"] == {
-        "fields": FIELDS,
-        "stale": True,
-        "as_of": "2026-12-08T10:00:00+00:00",
-    }
+    as_of = body["result"].pop("as_of")
+    assert body["result"] == {"fields": FIELDS, "stale": True}
+    assert before <= datetime.fromisoformat(as_of) <= after
+    body["result"]["as_of"] = as_of
     assert TopicsOrgFilterFieldsResponseSerializer(data=body).is_valid()
+    # Asked again, it answers the same without reading; Retry reads.
+    assert auth_client.get(URL, moved).json() == body
+    assert len(asked) == 1
+    assert auth_client.get(URL, {**moved, "retry": "true"}).json() == body
+    assert len(asked) == 2
     # Another range over the same projects has no last fields.
     response = auth_client.get(
         URL, {"start": iso(later - timedelta(days=1)), "end": iso(later)}
