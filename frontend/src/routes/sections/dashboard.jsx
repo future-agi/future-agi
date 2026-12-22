@@ -123,6 +123,10 @@ const MCPServerPage = lazyWithRetry(
 const IntegrationDetailPage = lazyWithRetry(
   () => import("src/sections/settings/integrations/IntegrationDetail"),
 );
+const WebhookEndpointPage = lazyWithRetry(
+  () =>
+    import("src/sections/settings/integrations/webhooks/WebhookEndpointPage"),
+);
 const ApiKeys = lazyWithRetry(
   () => import("src/pages/dashboard/settings/ApiKeys"),
 );
@@ -1062,6 +1066,22 @@ export const dashboardRoutes = (
       ),
     },
     {
+      path: "integrations/webhooks/:endpointId",
+      element: (
+        <RoleProtection
+          allowedRoles={[
+            "Owner",
+            "Admin",
+            "Member",
+            "workspace_admin",
+            "workspace_member",
+          ]}
+        >
+          <WebhookEndpointPage />
+        </RoleProtection>
+      ),
+    },
+    {
       path: "developer",
       element: (
         <RoleProtection
@@ -1269,6 +1289,16 @@ export const dashboardRoutes = (
                   allowedRoles={["workspace_admin", "workspace_member"]}
                 >
                   <IntegrationDetailPage />
+                </WorkspaceRoleProtection>
+              ),
+            },
+            {
+              path: "integrations/webhooks/:endpointId",
+              element: (
+                <WorkspaceRoleProtection
+                  allowedRoles={["workspace_admin", "workspace_member"]}
+                >
+                  <WebhookEndpointPage />
                 </WorkspaceRoleProtection>
               ),
             },
