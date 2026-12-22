@@ -9741,5 +9741,150 @@ class RestoreExecutionContractTests(unittest.TestCase):
                 execution_files(plain(prepared.manifest), authority, raw)
 
 
+class ExecutorAppArmorProfileTests(PlanTestCase):
+    """Only ./bin/install loads the code-executor's AppArmor profile.
+
+    Docker refuses to start a container under a profile the host has not
+    loaded, so an update would restart into a release whose code-executor
+    cannot start and code evals would stop working. The plan refuses before
+    anything changes and names the command that loads the profile. The host's
+    profile list is a temporary directory shaped like the kernel's.
+    """
+
+    DEFAULT_REASON = (
+        "code-executor runs under the AppArmor profile fa-code-executor, which this host has not loaded, so "
+        "Docker would not start it after the restart and code evals would stop working. Load it first with "
+        "`sudo bash bin/lib/sandbox-profile.sh --no-recreate`, or opt out in .env with "
+        "CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed (after loading "
+        "deploy/apparmor/fa-code-executor-relaxed on the host) or CODE_EXECUTOR_APPARMOR_PROFILE=unconfined "
+        "(INSTALLATION.md › Code evals and the sandbox), then check again"
+    )
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.policy = self.root / "apparmor-policy"
+        self.policy.mkdir()
+        self.host(linux=True, policy=self.policy)
+
+    def host(self, *, linux: bool, policy: Path) -> None:
+        for name, value in (("APPARMOR_HOST", linux), ("APPARMOR_POLICY", policy)):
+            patcher = mock.patch.object(plan_module, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def load(self, *names: str) -> None:
+        for index, name in enumerate(names):
+            entry = self.policy / f"{name}.{index}"
+            entry.mkdir()
+            (entry / "name").write_text(name + "\n", encoding="utf-8")
+
+    def confined(self, installation, *options: str):
+        installation._config["services"]["code-executor"]["security_opt"] = [
+            "no-new-privileges:true",
+            *options,
+        ]
+        return installation
+
+    def test_an_unloaded_default_profile_blocks_with_the_command_that_loads_it(self):
+        self.load("docker-default")
+        plan = self.plan(
+            self.confined(
+                self.distributed(PREVIOUS),
+                "seccomp:./deploy/seccomp/fa-code-executor.json",
+                "apparmor:fa-code-executor",
+            )
+        )
+        self.assertBlocked(plan)
+        self.assertReason(plan, self.DEFAULT_REASON)
+
+    def test_a_loaded_profile_updates(self):
+        self.load("docker-default", "fa-code-executor")
+        for option in ("apparmor:fa-code-executor", "apparmor=fa-code-executor"):
+            with self.subTest(option=option):
+                plan = self.plan(self.confined(self.distributed(PREVIOUS), option))
+                self.assertEqual(
+                    (plan["decision"], plan["reasons"]), (UPDATE_AVAILABLE, [])
+                )
+
+    def test_the_equals_form_is_read_too(self):
+        plan = self.plan(
+            self.confined(self.distributed(PREVIOUS), "apparmor=fa-code-executor")
+        )
+        self.assertReason(plan, self.DEFAULT_REASON)
+
+    def test_unconfined_or_no_profile_needs_nothing_loaded(self):
+        for options in (("apparmor:unconfined",), ("apparmor=unconfined",), ()):
+            with self.subTest(options=options):
+                plan = self.plan(
+                    self.confined(self.distributed(PREVIOUS), *options)
+                )
+                self.assertEqual(
+                    (plan["decision"], plan["reasons"]), (UPDATE_AVAILABLE, [])
+                )
+
+    def test_a_host_that_cannot_tell_does_not_block(self):
+        for linux, policy in (
+            (False, self.policy),
+            (True, self.root / "no-apparmor"),
+        ):
+            with self.subTest(linux=linux, policy=policy):
+                self.host(linux=linux, policy=policy)
+                plan = self.plan(
+                    self.confined(
+                        self.distributed(PREVIOUS), "apparmor:fa-code-executor"
+                    )
+                )
+                self.assertEqual(
+                    (plan["decision"], plan["reasons"]), (UPDATE_AVAILABLE, [])
+                )
+
+    def test_an_install_already_on_the_release_is_not_blocked(self):
+        plan = self.plan(
+            self.confined(self.distributed(TARGET), "apparmor:fa-code-executor")
+        )
+        self.assertEqual((plan["decision"], plan["reasons"]), (UP_TO_DATE, []))
+
+    def test_production_names_its_env_file(self):
+        installation = self.confined(
+            self.distributed(PREVIOUS, mode="production", production=True),
+            "apparmor:fa-code-executor",
+        )
+        reason = self.assertReasonContaining(
+            self.plan(installation), "AppArmor profile fa-code-executor"
+        )
+        self.assertIn("`sudo bash bin/lib/sandbox-profile.sh --no-recreate`", reason)
+        self.assertIn("opt out in deploy/.env.production with", reason)
+
+    def test_a_command_run_elsewhere_changes_to_the_checkout_first(self):
+        installation = self.confined(
+            self.distributed(PREVIOUS), "apparmor:fa-code-executor"
+        )
+        installation.caller_cwd = self.root.parent  # type: ignore[attr-defined]
+        reason = self.assertReasonContaining(
+            self.plan(installation), "AppArmor profile fa-code-executor"
+        )
+        self.assertIn(
+            f"`cd {shlex.quote(str(self.root))} && "
+            "sudo bash bin/lib/sandbox-profile.sh --no-recreate`",
+            reason,
+        )
+
+    def test_another_unloaded_profile_is_named_without_the_default_loader(self):
+        self.load("fa-code-executor")
+        plan = self.plan(
+            self.confined(
+                self.distributed(PREVIOUS), "apparmor:fa-code-executor-relaxed"
+            )
+        )
+        self.assertBlocked(plan)
+        self.assertReason(
+            plan,
+            "code-executor runs under the AppArmor profile fa-code-executor-relaxed, which this host has not "
+            "loaded, so Docker would not start it after the restart and code evals would stop working. Load it "
+            "on the Docker host first, or set CODE_EXECUTOR_APPARMOR_PROFILE in .env to a profile the host has "
+            "loaded or to unconfined (INSTALLATION.md › Code evals and the sandbox), then check again",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
