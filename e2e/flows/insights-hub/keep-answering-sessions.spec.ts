@@ -224,7 +224,7 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
   }, { timeout: UI_READY });
 
   await test.step('UI: the tab bar\'s Sessions opens the project\'s sessions', async () => {
-    await page.locator(FIXED_TABS).getByRole('button', { name: SESSIONS_TAB, exact: true }).click();
+    await page.locator(FIXED_TABS).getByRole('tab', { name: SESSIONS_TAB, exact: true }).click();
     // sections/projects/ObservePage.jsx handleTabChange: sessions?tab=sessions.
     await ui(page).toHaveURL(new RegExp(`/dashboard/observe/${projectId}/sessions\\?(.*&)?tab=sessions(&|$)`));
   }, { timeout: UI_READY });
