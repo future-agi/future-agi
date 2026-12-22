@@ -104,8 +104,14 @@ def budget_limits_error(budgets: Any) -> str | None:
     """
     if not isinstance(budgets, dict):
         return None
-    limits = [("the organization", budgets.get(k)) for k in ("org_limit", "orgLimit")]
+    limits: list[tuple[str, Any]] = []
     levels = [("the organization", budgets.get(k)) for k in ("organization", "org")]
+    for key in ("org_limit", "orgLimit"):
+        # The console stores a number here, set-budget the whole level.
+        value = budgets.get(key)
+        (levels if isinstance(value, dict) else limits).append(
+            ("the organization", value)
+        )
     for group, label in _BUDGET_GROUPS.items():
         entries = budgets.get(group)
         if isinstance(entries, dict):

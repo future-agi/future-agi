@@ -124,14 +124,22 @@ def test_negative_budget_is_refused(auth_client, user, key, url, budgets):
     assert _active(user).version == 1
 
 
-def test_set_budget_refuses_a_negative_limit(auth_client, user):
+@pytest.mark.parametrize(
+    "level,config,owner",
+    [
+        ("teams", lambda n: {"core": {"limit": n}}, "team 'core'"),
+        ("org_limit", lambda n: {"limit": n}, "the organization"),
+    ],
+    ids=["team", "organization"],
+)
+def test_set_budget_refuses_a_negative_limit(auth_client, user, level, config, owner):
     _store(user)
-    body = {"level": "teams", "config": {"core": {"limit": -5}}}
+    body = {"level": level, "config": config(-5)}
     _refused(
         auth_client.post(SET_BUDGET, body, format="json"),
-        "team 'core' must be a number of 0 or more",
+        f"{owner} must be a number of 0 or more",
     )
-    body["config"]["core"]["limit"] = 0
+    body["config"] = config(0)
     assert auth_client.post(SET_BUDGET, body, format="json").status_code == 200
 
 
