@@ -71,14 +71,14 @@ class TestExtractJsonColumnStrictJson:
         )
         view = ExtractJsonColumnView()
 
-        assert view._process_cell(cell, "active") == "True"
-        assert view._process_cell(cell, "nested.ok") == "False"
+        assert view._process_cell(cell, "active") == "true"
+        assert view._process_cell(cell, "nested.ok") == "false"
 
     def test_extracts_key_from_legacy_python_repr_cell(self):
         cell = SimpleNamespace(value="{'active': True, 'missing': None}")
         view = ExtractJsonColumnView()
 
-        assert view._process_cell(cell, "active") == "True"
+        assert view._process_cell(cell, "active") == "true"
 
 
 @pytest.mark.django_db

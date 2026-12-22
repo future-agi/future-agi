@@ -146,8 +146,8 @@ const BaseNode = ({
             <SvgColor
               src={typeConfig.iconSrc ?? "/assets/icons/ic_chat_single.svg"}
               sx={{
-                width: 16,
-                height: 16,
+                width: 14,
+                height: 14,
                 bgcolor: iconColor,
               }}
             />
@@ -196,8 +196,8 @@ const BaseNode = ({
                   <SvgColor
                     src="/assets/icons/ic_delete.svg"
                     sx={{
-                      width: 16,
-                      height: 16,
+                      width: 14,
+                      height: 14,
                     }}
                   />
                 </IconButton>
@@ -225,20 +225,22 @@ const BaseNode = ({
         />
       </Box>
 
-      {/* Editable output label — outside clickable box (hidden for agent nodes) */}
-      {outputPortLabel && type !== NODE_TYPES.AGENT && (
-        <EditableLabel
-          nodeId={id}
-          portId={outputPort?.id}
-          label={outputPortLabel}
-          preview={preview || isWorkflowRunning || isReadOnly}
-          sx={{
-            left: "100%",
-            ml: 2,
-            top: "50%",
-          }}
-        />
-      )}
+      {/* Editable output label — outside clickable box (hidden for agent & conditional nodes) */}
+      {outputPortLabel &&
+        type !== NODE_TYPES.AGENT &&
+        type !== NODE_TYPES.CONDITIONAL && (
+          <EditableLabel
+            nodeId={id}
+            portId={outputPort?.id}
+            label={outputPortLabel}
+            preview={preview || isWorkflowRunning || isReadOnly}
+            sx={{
+              left: "100%",
+              ml: 2,
+              top: "50%",
+            }}
+          />
+        )}
 
       {/* Add button — only shown when node has no outgoing edges */}
       {!preview && !isWorkflowRunning && !isReadOnly && !hasOutgoingEdge && (
@@ -248,7 +250,12 @@ const BaseNode = ({
           onClick={handleAddClick}
           sx={{
             position: "absolute",
-            right: outputPortLabel && type !== NODE_TYPES.AGENT ? -140 : -50,
+            right:
+              outputPortLabel &&
+              type !== NODE_TYPES.AGENT &&
+              type !== NODE_TYPES.CONDITIONAL
+                ? -140
+                : -50,
             top: "50%",
             transform: "translateY(-50%)",
             width: 24,
@@ -274,8 +281,8 @@ const BaseNode = ({
           <SvgColor
             src="/assets/icons/ic_add.svg"
             sx={{
-              width: 20,
-              height: 20,
+              width: 18,
+              height: 18,
               bgcolor: "status.info.solid",
             }}
           />

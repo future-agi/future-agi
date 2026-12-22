@@ -66,7 +66,7 @@ export default function ToolBindingFlag({ flag }) {
           flexShrink: 0,
         }}
       >
-        <Iconify icon="solar:danger-triangle-linear" width={14} />
+        <Iconify icon="solar:danger-triangle-linear" width={13} />
       </Box>
     </CustomTooltip>
   );

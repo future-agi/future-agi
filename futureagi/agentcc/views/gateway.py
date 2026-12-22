@@ -107,10 +107,12 @@ from agentcc.serializers.contracts import (
 from agentcc.serializers.org_config import (
     InvalidKeyPolicy,
     MissingEvalId,
+    MissingGuardrailCredentials,
     futureagi_checks,
     mcp_server_id_error,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
+    validate_guardrail_credentials,
     validate_inline_key_policies,
 )
 from agentcc.serializers.provider_credential import (
@@ -124,6 +126,7 @@ from agentcc.serializers.provider_credential import (
     aws_key_id_error,
     aws_key_pair_error,
     changes_destination,
+    cohere_compatibility_format_error,
     credential_name_error,
     credential_type_error,
     extra_config_type_error,
@@ -208,6 +211,14 @@ from agentcc.services.outbound_settings import (
     guardrail_settings_error,
 )
 from agentcc.services.playground_stream import relay_chat_stream, sse
+from agentcc.services.provider_key_hint import (
+    added_by_role,
+    carry_key_hint,
+    make_key_hint,
+    public_key_hint,
+    strip_key_hint,
+    with_key_hint,
+)
 from agentcc.services.settings_errors import (
     GATEWAY_FAILED,
     READ_FAILED,
@@ -417,6 +428,11 @@ def _validate_guardrail_edit(
             futureagi_checks(previous), futureagi_checks(cfg.guardrails)
         )
         prepare_inline_policy_eval_ids(previous, cfg.guardrails)
+        validate_guardrail_credentials(
+            previous,
+            cfg.guardrails,
+            organization_id=cfg.organization_id,
+        )
         if on_validated is not None:
             on_validated(previous, cfg)
 
@@ -1096,6 +1112,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 org_data = AgentccOrgConfigSerializer(org_config).data
 
             # The providers update-provider and remove-provider find by name.
+            is_admin_or_owner = added_by_role(request.user, org) is not None
             providers = list(
                 _providers_in_scope(
                     request,
@@ -1104,7 +1121,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         deleted=False,
                         is_active=True,
                     ),
-                ).values(
+                ).only(
                     "id",
                     "provider_name",
                     "display_name",
@@ -1112,31 +1129,38 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     "api_format",
                     "models_list",
                     "extra_config",
+                    "encrypted_credentials",
                     "is_active",
                     "default_timeout_seconds",
                     "max_concurrent",
                     "conn_pool_size",
+                    "last_rotated_at",
                     "created_at",
                 )
             )
             providers_map = {}
-            for p in providers:
+            for cred in providers:
                 # Read under every spelling the gateway and the move check
                 # read, so the dialog sends back the prefix that is saved.
-                prefix = stated_api_path_prefix(p.get("extra_config"))
-                providers_map[p["provider_name"]] = {
-                    "id": str(p["id"]),
-                    "name": p["provider_name"],
-                    "display_name": p["display_name"] or p["provider_name"],
-                    "base_url": p["base_url"],
-                    "api_format": p["api_format"],
+                prefix = stated_api_path_prefix(cred.extra_config)
+                has_api_key = holds_saved_credentials(cred)
+                entry = {
+                    "id": str(cred.id),
+                    "name": cred.provider_name,
+                    "display_name": cred.display_name or cred.provider_name,
+                    "base_url": cred.base_url,
+                    "api_format": cred.api_format,
                     "api_path_prefix": "/v1" if prefix is None else prefix,
-                    "models": p["models_list"] or [],
-                    "is_active": p["is_active"],
-                    "default_timeout": p["default_timeout_seconds"],
-                    "max_concurrent": p["max_concurrent"],
-                    "conn_pool_size": p["conn_pool_size"],
+                    "models": cred.models_list or [],
+                    "is_active": cred.is_active,
+                    "default_timeout": cred.default_timeout_seconds,
+                    "max_concurrent": cred.max_concurrent,
+                    "conn_pool_size": cred.conn_pool_size,
+                    "has_api_key": has_api_key,
                 }
+                if is_admin_or_owner and has_api_key:
+                    entry["key_hint"] = public_key_hint(cred)
+                providers_map[cred.provider_name] = entry
 
             gateway_status = "unreachable"
             gateway_cache_enabled = None
@@ -1144,6 +1168,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             gateway_org_sections_not_enforced = None
             gateway_operator_guardrails: list[dict[str, Any]] = []
             gateway_node_logging: dict[str, Any] | None = None
+            gateway_node_batch: dict[str, Any] | None = None
             gateway_surface_caps: dict[str, Any] = (
                 {"deployment_profile": "hosted"} if hosted_profile_from_env() else {}
             )
@@ -1161,6 +1186,20 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         )
                         if isinstance(gw_cfg.get("logging"), dict):
                             gateway_node_logging = dict(gw_cfg["logging"])
+                        raw_batch = gw_cfg.get("batch")
+                        if isinstance(raw_batch, dict):
+                            sanitized_batch: dict[str, Any] = {}
+                            if isinstance(raw_batch.get("storage"), str):
+                                sanitized_batch["storage"] = raw_batch["storage"]
+                            for int_key in (
+                                "default_max_concurrency",
+                                "max_body_bytes",
+                            ):
+                                val = raw_batch.get(int_key)
+                                if isinstance(val, int) and not isinstance(val, bool):
+                                    sanitized_batch[int_key] = val
+                            if sanitized_batch:
+                                gateway_node_batch = sanitized_batch
                 except GatewayClientError:
                     pass
                 if isinstance(health, dict):
@@ -1224,6 +1263,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             result["providers"] = providers_map
             result["gateway_log_storage_mode"] = storage_mode
             result["logging"] = logging_info
+            if gateway_node_batch is not None:
+                result["batch"] = gateway_node_batch
             gateway_info: dict[str, Any] = {"status": gateway_status}
             if gateway_cache_enabled is not None:
                 gateway_info["cache_enabled"] = gateway_cache_enabled
@@ -1505,7 +1546,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except (MissingEvalId, InvalidKeyPolicy) as e:
+        except (MissingEvalId, MissingGuardrailCredentials, InvalidKeyPolicy) as e:
             return self._gm.bad_request(e.detail)
         except (MCPCredentialNotKept, MCPTextRefused) as e:
             # Worded from field paths only, never a value.
@@ -1611,6 +1652,11 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 )
             except ValueError as e:
                 return self._gm.bad_request(str(e))
+            if format_reason := cohere_compatibility_format_error(
+                provider_config.get("api_format"),
+                provider_config.get("base_url", ""),
+            ):
+                return self._gm.bad_request(format_reason)
 
             from integrations.services.credentials import CredentialManager
 
@@ -1734,8 +1780,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 or provider_name,
             }
             # What is left is stored, and read back, in plain text.
-            # The model-discovery keys are written by the server only.
-            defaults["extra_config"] = clear_discovery_result(defaults["extra_config"])
+            # The model-discovery and key-hint keys are written by the server only.
+            defaults["extra_config"] = strip_key_hint(
+                clear_discovery_result(defaults["extra_config"])
+            )
             if secret_keys := secret_keys_in(defaults["extra_config"]):
                 return self._gm.bad_request(
                     "config cannot hold a key or other secret outside the "
@@ -1897,6 +1945,23 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             if k in DISCOVERY_EXTRA_CONFIG_KEYS
                         },
                     }
+                if "api_key" in new_cred_values:
+                    hint = (
+                        make_key_hint(new_cred_values["api_key"], request.user, org)
+                        if new_cred_values["api_key"]
+                        else None
+                    )
+                    defaults["extra_config"] = with_key_hint(
+                        defaults["extra_config"], hint
+                    )
+                elif cred is not None and not moves and merges:
+                    defaults["extra_config"] = carry_key_hint(
+                        defaults["extra_config"], cred.extra_config
+                    )
+                else:
+                    defaults["extra_config"] = with_key_hint(
+                        defaults["extra_config"], None
+                    )
                 has_credentials = isinstance(credentials.get("api_key"), str) and bool(
                     credentials["api_key"].strip()
                 )
@@ -2122,7 +2187,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except MissingEvalId as e:
+        except (MissingEvalId, MissingGuardrailCredentials) as e:
             return self._gm.bad_request(e.detail)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("toggle_guardrail_error", e)
@@ -2325,7 +2390,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except MissingEvalId as e:
+        except (MissingEvalId, MissingGuardrailCredentials) as e:
             return self._gm.bad_request(e.detail)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("update_guardrail_error", e)

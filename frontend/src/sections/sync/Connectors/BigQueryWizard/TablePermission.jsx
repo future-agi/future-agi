@@ -285,7 +285,7 @@ const TablePermission = ({ setActiveStep, onClose }) => {
                         <label htmlFor="upload-input">
                           <IconButton color="primary" component="span">
                             <Iconify
-                              width={24}
+                              width={22}
                               icon="solar:upload-minimalistic-linear"
                               sx={{ color: "primary.main" }}
                             />

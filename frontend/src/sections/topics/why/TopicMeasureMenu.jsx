@@ -154,7 +154,7 @@ export default function TopicMeasureMenu({
             disabled={!canRun || busy}
             aria-haspopup="menu"
             aria-expanded={Boolean(anchorEl)}
-            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
             data-testid="why-scope-measure"
             sx={{ maxWidth: "100%" }}
             onClick={(event) => setAnchorEl(event.currentTarget)}

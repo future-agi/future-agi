@@ -159,6 +159,9 @@ class World:
 
 
 def kind_of(query: str) -> str:
+    if "seed_probe_id" in query:
+        # The seeded page's survivor map, resolved before that page.
+        return "pairs"
     if "native_span_flags" in query:
         return "native"
     if "AS raw_end_user_id" in query:
@@ -238,6 +241,9 @@ class Engine:
         self.caps.append(server_execution_cap_ms)
         params = params or {}
         kind = kind_of(query)
+        if kind == "pairs":
+            # No consolidated users: every id survives as itself.
+            return SimpleNamespace(data=[])
         if kind == "slice":
             return self._slice(params)
         if kind == "instant":

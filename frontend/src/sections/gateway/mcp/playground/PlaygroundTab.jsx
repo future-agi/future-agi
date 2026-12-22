@@ -1,4 +1,11 @@
-import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Autocomplete from "@mui/material/Autocomplete";
@@ -49,6 +56,7 @@ import {
   valuesFromArguments,
 } from "../../connectors/tool-form";
 import JsonBlock from "../components/JsonBlock";
+import KeyValueList from "../components/KeyValueList";
 import { ASSISTANT_BOTTOM_CLEARANCE } from "../components/layoutClearance";
 import McpIcon from "../components/McpIcon";
 import SectionTitle from "../components/SectionTitle";
@@ -62,6 +70,7 @@ import {
   readConnectorFilters,
   readConnectorReturn,
 } from "../../connectors/links";
+import { PageLink } from "../../components/frame";
 
 const TraceDetailDrawer = lazy(
   () => import("src/components/traceDetail/TraceDetailDrawerV2"),
@@ -104,10 +113,6 @@ function Panel({ children }) {
 }
 
 Panel.propTypes = { children: PropTypes.node };
-
-function guardTone(value) {
-  return value === "pass" ? "healthy" : "error";
-}
 
 // The text a run's error shows: a string as it is, an error object's message
 // (else its code), never "[object Object]".
@@ -298,6 +303,7 @@ const PlaygroundRunner = ({
         to={connectorHref(knownReturn?.id, readConnectorFilters(searchParams))}
         typography="s2"
         color="text.link"
+        underline="hover"
         sx={{
           display: "inline-flex",
           alignItems: "center",
@@ -612,18 +618,20 @@ const PlaygroundRunner = ({
         <Alert
           severity={mcpTools ? "warning" : "error"}
           action={
-            <Button variant="outlined"
-              aria-label="Retry tools"
+            <Button
+              variant="outlined"
+              size="small"
+              color="inherit"
               disabled={isFetching}
               onClick={() => refetch()}
             >
-              Retry
+              Try again
             </Button>
           }
         >
           {mcpTools
             ? "Tool inventory is stale. The refresh failed; showing the last loaded tools."
-            : "Tool inventory is unavailable. Retry to load tools; this does not run a tool."}
+            : "Tool inventory is unavailable. Try again to load tools; this does not run a tool."}
         </Alert>
       )}
       <Panel>
@@ -670,28 +678,29 @@ const PlaygroundRunner = ({
         {selected && facts.description && (
           <Typography typography="s2">{facts.description}</Typography>
         )}
-        {selected && (facts.version || facts.deprecated || postureBadges.length > 0) && (
-          <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
-            {postureBadges.map((badge) => (
-              <GatewayStatusChip
-                key={badge.label}
-                tone={badge.tone}
-                label={badge.label}
-                showIcon={badge.showIcon}
-              />
-            ))}
-            {facts.version && (
-              <GatewayStatusChip
-                tone="neutral"
-                label={facts.version}
-                showIcon={false}
-              />
-            )}
-            {facts.deprecated && (
-              <GatewayStatusChip tone="warning" label="Deprecated" />
-            )}
-          </Box>
-        )}
+        {selected &&
+          (facts.version || facts.deprecated || postureBadges.length > 0) && (
+            <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+              {postureBadges.map((badge) => (
+                <GatewayStatusChip
+                  key={badge.label}
+                  tone={badge.tone}
+                  label={badge.label}
+                  showIcon={badge.showIcon}
+                />
+              ))}
+              {facts.version && (
+                <GatewayStatusChip
+                  tone="neutral"
+                  label={facts.version}
+                  showIcon={false}
+                />
+              )}
+              {facts.deprecated && (
+                <GatewayStatusChip tone="warning" label="Deprecated" />
+              )}
+            </Box>
+          )}
         {selected && facts.deprecated && facts.deprecationNote && (
           <Typography typography="s2" color="text.secondary">
             {facts.deprecationNote}
@@ -734,7 +743,7 @@ const PlaygroundRunner = ({
             helperText={
               jsonError || 'An object, for example {"query": "refund"}.'
             }
-            InputProps={{ sx: { fontFamily: GATEWAY_MONO, fontSize: 12 } }}
+            InputProps={{ sx: { fontFamily: GATEWAY_MONO } }}
           />
         ) : (
           fields.map((field) => (
@@ -752,7 +761,7 @@ const PlaygroundRunner = ({
         )}
         {fields && (
           <Box>
-            <Button size="small" onClick={toggleJson}>
+            <Button size="small" variant="outlined" onClick={toggleJson}>
               {jsonMode ? "Edit as a form" : "Edit as JSON"}
             </Button>
           </Box>
@@ -829,39 +838,43 @@ const PlaygroundRunner = ({
           )}
           {result && (
             <>
-              <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+              <Box>
                 <GatewayStatusChip
                   tone={result.is_error || result.error ? "error" : "healthy"}
                   label={result.is_error || result.error ? "Error" : "Success"}
                 />
-                {result.duration_ms != null && (
-                  <GatewayStatusChip
-                    tone="neutral"
-                    label={formatLatency(result.duration_ms)}
-                    showIcon={false}
-                  />
-                )}
-                {(result.server_id || result.server) && (
-                  <GatewayStatusChip
-                    tone="neutral"
-                    label={`Ran on server ${result.server_id || result.server}`}
-                    showIcon={false}
-                  />
-                )}
-                {result.guardrail_pre && result.guardrail_pre !== "skipped" && (
-                  <GatewayStatusChip
-                    tone={guardTone(result.guardrail_pre)}
-                    label={`Operator guard, pre: ${result.guardrail_pre}`}
-                  />
-                )}
-                {result.guardrail_post &&
-                  result.guardrail_post !== "skipped" && (
-                    <GatewayStatusChip
-                      tone={guardTone(result.guardrail_post)}
-                      label={`Operator guard, post: ${result.guardrail_post}`}
-                    />
-                  )}
               </Box>
+              <KeyValueList
+                rows={[
+                  {
+                    label: "Latency",
+                    value:
+                      result.duration_ms != null
+                        ? formatLatency(result.duration_ms)
+                        : null,
+                  },
+                  {
+                    label: "Server",
+                    value: result.server_id || result.server || null,
+                    mono: true,
+                  },
+                  {
+                    label: "Operator guard, pre",
+                    value:
+                      result.guardrail_pre && result.guardrail_pre !== "skipped"
+                        ? result.guardrail_pre
+                        : null,
+                  },
+                  {
+                    label: "Operator guard, post",
+                    value:
+                      result.guardrail_post &&
+                      result.guardrail_post !== "skipped"
+                        ? result.guardrail_post
+                        : null,
+                  },
+                ]}
+              />
               <Typography typography="s2" color="text.secondary">
                 {
                   "The guard checks are the gateway operator's. The organization's MCP guardrails are not applied on this gateway."
@@ -902,23 +915,15 @@ const PlaygroundRunner = ({
                   size="small"
                   variant="outlined"
                   startIcon={
-                    <McpIcon
-                      name={resultCopied ? "check" : "copy"}
-                      size={14}
-                    />
+                    <McpIcon name={resultCopied ? "check" : "copy"} size={14} />
                   }
                   onClick={copyResultJson}
                 >
                   {resultCopied ? "Copied JSON" : "Copy result JSON"}
                 </Button>
-                <Link
-                  component={RouterLink}
-                  to={`${paths.dashboard.gateway.mcp}?tab=calls`}
-                  underline="always"
-                  typography="s2"
-                >
+                <PageLink to={`${paths.dashboard.gateway.mcp}?tab=calls`}>
                   View in Tool calls
-                </Link>
+                </PageLink>
               </Box>
             </>
           )}

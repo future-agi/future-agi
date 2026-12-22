@@ -1,4 +1,5 @@
 import {
+  Alert,
   Box,
   Skeleton,
   Stack,
@@ -50,6 +51,9 @@ import { SortIcon } from "src/components/custom-components/FilterChip";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import logger from "src/utils/logger";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
+import { huggingFaceImportDisabled } from "src/sections/develop/importOptions";
+import { CAPABILITY, useCapabilities } from "src/hooks/useCapabilities";
+import HuggingFaceUnavailable from "./HuggingFaceUnavailable";
 
 const getDefaultValue = () => {
   return {
@@ -477,7 +481,7 @@ const HuggingFaceView = () => {
 
           {/* Computer Vision */}
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight="500"
             color="text.primary"
             mb={2}
@@ -509,7 +513,7 @@ const HuggingFaceView = () => {
 
           {/* Natural Language Processing */}
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight="500"
             color="text.primary"
             mb={2}
@@ -542,7 +546,7 @@ const HuggingFaceView = () => {
 
           {/* Audio */}
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight="500"
             color="text.primary"
             mb={2}
@@ -575,7 +579,7 @@ const HuggingFaceView = () => {
 
           {/* Tabular */}
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight="500"
             color="text.primary"
             mb={2}
@@ -608,7 +612,7 @@ const HuggingFaceView = () => {
 
           {/* Reinforcement Learning */}
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight="500"
             color="text.primary"
             mb={2}
@@ -641,7 +645,7 @@ const HuggingFaceView = () => {
 
           {/* Others */}
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight="500"
             color="text.primary"
             mb={2}
@@ -677,7 +681,7 @@ const HuggingFaceView = () => {
       return (
         <>
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight="500"
             color="text.primary"
             mb={2}
@@ -707,7 +711,7 @@ const HuggingFaceView = () => {
 
           <Box sx={{}}>
             <Typography
-              fontSize="12px"
+              fontSize="11px"
               fontWeight="500"
               color="text.primary"
               mb={1}
@@ -732,7 +736,7 @@ const HuggingFaceView = () => {
           </Box>
 
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight="500"
             color="text.primary"
             mb={2}
@@ -825,7 +829,7 @@ const HuggingFaceView = () => {
             startIcon={
               <Iconify
                 icon="solar:alt-arrow-left-linear"
-                width="20px"
+                width="18px"
                 sx={{ color: "text.primary" }}
               />
             }
@@ -849,7 +853,7 @@ const HuggingFaceView = () => {
             style={{ width: "51px", marginBottom: "27px" }}
           />
           <Typography
-            fontSize="20px"
+            fontSize="18px"
             fontWeight="600"
             color="text.primary"
             mb={2}
@@ -857,7 +861,7 @@ const HuggingFaceView = () => {
             Experiment with Hugging Face Dataset 🤗
           </Typography>
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight="400"
             color="text.secondary"
             mb={3}
@@ -964,8 +968,8 @@ const HuggingFaceView = () => {
                 alignItems: "center",
               }}
             >
-              <Typography fontSize="12px" color="text.secondary">
-                <b style={{ fontSize: "12px" }}>Total Datasets : </b>
+              <Typography fontSize="11px" color="text.secondary">
+                <b style={{ fontSize: "11px" }}>Total Datasets : </b>
                 {huggingFaceList?.data?.result?.total_datasets || 0}
               </Typography>
 
@@ -985,7 +989,7 @@ const HuggingFaceView = () => {
                 }}
               >
                 <SortIcon />
-                <Typography fontSize="12px" color="text.primary" ml={1}>
+                <Typography fontSize="11px" color="text.primary" ml={1}>
                   Sort: {sortOption}
                 </Typography>
               </ButtonBase>
@@ -1031,7 +1035,7 @@ const HuggingFaceView = () => {
                   label={filter.label}
                   onDelete={() => handleFilterChipDelete(filter)}
                   deleteIcon={
-                    <Iconify icon="solar:close-linear" width={16} height={16} />
+                    <Iconify icon="solar:close-linear" width={14} height={14} />
                   }
                   sx={{
                     backgroundColor: "primary.main",
@@ -1106,7 +1110,7 @@ const HuggingFaceView = () => {
                       <FaceItem onClick={() => onDataSetClick(item?.id)}>
                         <Typography
                           flex={1}
-                          fontSize="12px"
+                          fontSize="11px"
                           color="text.primary"
                           fontWeight="500"
                           mb={1}
@@ -1186,4 +1190,32 @@ const HuggingFaceView = () => {
   );
 };
 
-export default HuggingFaceView;
+const HuggingFaceEntry = () => {
+  const { data, isLoading, isError, refetch } = useCapabilities();
+  const capability = data?.features?.[CAPABILITY.HUGGING_FACE_IMPORT];
+
+  if (isLoading) {
+    return (
+      <Stack sx={{ p: 2 }} role="status">
+        <Typography>Checking Hugging Face import availability.</Typography>
+      </Stack>
+    );
+  }
+  if (isError || typeof capability?.allowed !== "boolean") {
+    return (
+      <Stack spacing={2} sx={{ p: 2 }}>
+        <Alert severity="info">
+          Could not check Hugging Face import availability.
+        </Alert>
+        <Button onClick={() => refetch()}>Try again</Button>
+      </Stack>
+    );
+  }
+  return huggingFaceImportDisabled(capability) ? (
+    <HuggingFaceUnavailable />
+  ) : (
+    <HuggingFaceView />
+  );
+};
+
+export default HuggingFaceEntry;

@@ -127,8 +127,8 @@ const BottomEvaluationSection = ({
               <Iconify
                 // @ts-ignore
                 icon={item.icon}
-                width="16px"
-                height="16px"
+                width="14px"
+                height="14px"
                 sx={{
                   cursor: "pointer",
                   color: active ? "primary.main" : "text.primary",
@@ -163,8 +163,8 @@ const BottomEvaluationSection = ({
               src="/assets/icons/ic_copy.svg"
               alt="Copy"
               sx={{
-                width: "16px",
-                height: "16px",
+                width: "14px",
+                height: "14px",
                 position: "absolute",
                 top: "10px",
                 right: "10px",

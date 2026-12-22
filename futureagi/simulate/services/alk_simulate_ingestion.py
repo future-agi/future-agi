@@ -2166,10 +2166,7 @@ def _build_expected_call_executions(
     run_test = test_execution.run_test
     agent_definition = run_test.agent_definition
     selected_version = test_execution.agent_version or agent_definition.latest_version
-    call_type = (
-        getattr(agent_definition, "agent_type", None)
-        or CallExecution.SimulationCallType.VOICE
-    )
+    call_type = _call_type_for_execution(test_execution, agent_definition)
     test_executor = TestExecutor(initialize_voice_service=False)
     expected_calls: list[CallExecution] = []
 
@@ -2225,6 +2222,45 @@ def _build_expected_call_executions(
             )
 
     return expected_calls
+
+
+_CONNECTOR_CALL_TYPES = {
+    "vapi": CallExecution.SimulationCallType.VOICE,
+    "retell": CallExecution.SimulationCallType.VOICE,
+    "retell_chat": CallExecution.SimulationCallType.TEXT,
+    "http": CallExecution.SimulationCallType.TEXT,
+    "chat_endpoint": CallExecution.SimulationCallType.TEXT,
+    "hosted_agent": CallExecution.SimulationCallType.TEXT,
+    "mcp_client": CallExecution.SimulationCallType.TEXT,
+}
+
+
+def _call_type_for_execution(
+    test_execution: TestExecution, agent_definition: Any
+) -> str:
+    """Derive a call's modality from the run's stored connector when available."""
+    job_id = (test_execution.execution_metadata or {}).get("harness_job_id")
+    if job_id:
+        from simulate.models import HostedHarnessJob
+
+        payload = (
+            HostedHarnessJob._base_manager.filter(
+                id=job_id, organization_id=test_execution.run_test.organization_id
+            )
+            .values_list("payload", flat=True)
+            .first()
+        )
+        connector = (
+            str(((payload or {}).get("agent") or {}).get("connector") or "")
+            .strip()
+            .lower()
+        )
+        if connector in _CONNECTOR_CALL_TYPES:
+            return _CONNECTOR_CALL_TYPES[connector]
+    return (
+        getattr(agent_definition, "agent_type", None)
+        or CallExecution.SimulationCallType.VOICE
+    )
 
 
 def _pinned_agent_prompt(test_execution: TestExecution) -> str:
@@ -2283,10 +2319,7 @@ def _build_manifest_call_executions(
     agent_description = (
         _pinned_agent_prompt(test_execution) or agent_definition.description
     )
-    call_type = (
-        getattr(agent_definition, "agent_type", None)
-        or CallExecution.SimulationCallType.VOICE
-    )
+    call_type = _call_type_for_execution(test_execution, agent_definition)
     scenario_ids = {
         str(entry["scenario_id"])
         for entry in execution_manifest
@@ -2417,7 +2450,7 @@ def _simulator_llm_model() -> str:
     """The model the simulated caller runs on, so the stored value matches the one that spoke."""
     import os
 
-    return str(os.environ.get("SIMULATOR_LLM_MODEL") or "gpt-4").strip()
+    return str(os.environ.get("SIMULATOR_LLM_MODEL") or "gpt-4.1").strip()
 
 
 def _resolve_simulator_agent(scenario, run_test, selected_version) -> SimulatorAgent:

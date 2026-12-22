@@ -678,6 +678,87 @@ class TestCreatorsPolicyAndIdempotency:
         child = HostedHarnessJob.no_workspace_objects.get(id=explicit.json()["job_id"])
         assert child.max_credits == 150
 
+    def test_legacy_cent_echo_of_policy_resolves_to_policy(
+        self, user, workspace, cloud_billing
+    ):
+        """A "Run from code" snippet copied before Billing V2 inlined the workspace
+        maximum in $0.01 credits: exactly 100x the $1.00 ceiling means the ceiling."""
+        policy = SimulationRunPolicy.no_workspace_objects.create(
+            organization=user.organization,
+            workspace=workspace,
+            max_run_credits=15,
+            updated_by=user,
+        )
+        for requested in (1500, Decimal("1500.00")):
+            for voice in (False, True):
+                resolved = harness_usage.resolve_run_limit(
+                    workspace.id, requested, apply_policy=True, voice=voice
+                )
+                assert resolved == Decimal("15")
+
+        # Any other over-ceiling limit is still refused.
+        for requested in (16, 1499, 1501, 1600, 150):
+            with pytest.raises(HostedHarnessError) as exc_info:
+                harness_usage.resolve_run_limit(
+                    workspace.id, requested, apply_policy=True, voice=False
+                )
+            assert exc_info.value.code == "run_limit_over_policy"
+
+        # Limits at or below the ceiling and runs without a policy are unchanged.
+        within = harness_usage.resolve_run_limit(
+            workspace.id, 10, apply_policy=True, voice=False
+        )
+        assert within == 10
+        unpoliced = harness_usage.resolve_run_limit(
+            workspace.id, 1500, apply_policy=False, voice=False
+        )
+        assert unpoliced == 1500
+
+        # A policy row the cap migrator has not reached reads as the same ceiling.
+        SimulationRunPolicy.no_workspace_objects.filter(id=policy.id).update(
+            max_run_credits=1500, credit_unit_migrated=False
+        )
+        unmigrated = harness_usage.resolve_run_limit(
+            workspace.id, 1500, apply_policy=True, voice=False
+        )
+        assert unmigrated == Decimal("15")
+        with pytest.raises(HostedHarnessError) as exc_info:
+            harness_usage.resolve_run_limit(
+                workspace.id, 1600, apply_policy=True, voice=False
+            )
+        assert exc_info.value.code == "run_limit_over_policy"
+
+    def test_copied_legacy_snippet_runs_at_the_workspace_maximum(
+        self, auth_client, user, workspace, settings, cloud_billing, workflow
+    ):
+        env = _env_with_scenarios(user, workspace, settings)
+        SimulationRunPolicy.no_workspace_objects.create(
+            organization=user.organization,
+            workspace=workspace,
+            max_run_credits=500,
+            updated_by=user,
+        )
+
+        legacy = auth_client.post(
+            f"/simulate/api/harness-environments/{env.id}/run/",
+            {"scenario_ids": ["scenario-a"], "max_credits": 50000},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="k-legacy-snippet",
+        )
+        assert legacy.status_code == 202, legacy.content
+        assert legacy.json()["max_credits"] == 500
+        job = HostedHarnessJob.no_workspace_objects.get(id=legacy.json()["job_id"])
+        assert job.max_credits == 500
+
+        over = auth_client.post(
+            f"/simulate/api/harness-environments/{env.id}/run/",
+            {"scenario_ids": ["scenario-a"], "max_credits": 49999},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="k-legacy-over",
+        )
+        assert over.status_code == 422, over.content
+        assert over.json()["error"] == "run_limit_over_policy"
+
     def test_unpriced_dimension_refuses_limited_run_but_allows_unlimited(
         self, user, workspace, settings, cloud_billing
     ):
@@ -775,6 +856,7 @@ class TestCreatorsPolicyAndIdempotency:
             "harness_provider.py": "apply_policy=True",
             "hosted_harness_conversation.py": "apply_policy=True",
             "agent_fix_issue.py": "apply_policy=True",
+            "run_groups.py": "apply_policy=True",
             "harness_releases.py": "apply_policy=False",
             "agent_fix_engine.py": "apply_policy=False",
             "agent_fix_verify.py": "apply_policy=False",
@@ -1262,11 +1344,6 @@ class TestNativeVoiceRunBudgets:
             workspace=workspace,
             max_run_credits=100,
             updated_by=user,
-        )
-        monkeypatch.setattr(
-            "simulate.views.run_test.app_settings.TEMPORAL_TEST_EXECUTION_ENABLED",
-            True,
-            raising=False,
         )
         monkeypatch.setattr(
             "simulate.views.run_test.app_settings.HOSTED_RUNNER_VOICE_ENABLED",
@@ -2364,11 +2441,6 @@ class TestAuditRegressionsB1ToB10:
         monkeypatch.setattr(
             "simulate.views.run_test.app_settings.HOSTED_RUNNER_ENABLED",
             False,
-            raising=False,
-        )
-        monkeypatch.setattr(
-            "simulate.views.run_test.app_settings.TEMPORAL_TEST_EXECUTION_ENABLED",
-            True,
             raising=False,
         )
         monkeypatch.setattr(

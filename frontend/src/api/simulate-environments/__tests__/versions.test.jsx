@@ -319,6 +319,7 @@ describe("useLockPreview", () => {
       environmentVersionId: "e2",
       suiteVersionId: "s3",
       proved: false,
+      referenceStatus: null,
       canLock: true,
       refusal: null,
       train: 14,
@@ -625,6 +626,22 @@ describe("useRunPlan", () => {
     );
   });
 
+  it("sends trials param and keys by trials when provided", async () => {
+    axios.get.mockResolvedValue({ data: { ...PLAN, conversations: 12 } });
+    const { result } = renderHook(
+      () => useRunPlan("env-1", {}, { trials: 3 }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(axios.get).toHaveBeenCalledWith(
+      "/simulate/api/harness-environments/env-1/run-plan/",
+      { params: { trials: 3 } },
+    );
+    expect(runPlanKey("env-1", {}, null, null, null, 3)).not.toEqual(
+      runPlanKey("env-1", {}, null, null, null, 1),
+    );
+  });
+
   it("asks with no params for the defaults", async () => {
     axios.get.mockResolvedValue({ data: PLAN });
     const { result } = renderHook(() => useRunPlan("env-1", {}), { wrapper });
@@ -904,12 +921,13 @@ describe("a ready release's lock line", () => {
       }),
     ).toMatchObject({ readyRelease: ready, comparableWithReady: false });
     expect(
-      lockFromApi({ ready_release: ready, comparable_with_ready: true }),
+      lockFromApi({
+        can_lock: false,
+        ready_release: ready,
+        comparable_with_ready: true,
+      }),
     ).toMatchObject({ readyRelease: ready, comparableWithReady: true });
-    expect(lockFromApi({})).toMatchObject({
-      readyRelease: null,
-      comparableWithReady: null,
-    });
+    expect(lockFromApi({})).toBeNull();
   });
 
   it("reads readiness_not_applicable as nothing to check", () => {

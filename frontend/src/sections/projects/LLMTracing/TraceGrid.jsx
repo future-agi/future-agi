@@ -61,6 +61,8 @@ import {
   shareInFlightListPage,
 } from "./listCursorPagination";
 import ListCursorContinuationNotice from "./ListCursorContinuationNotice";
+import { createFirstPageTelemetryReporter } from "./firstPageTelemetry";
+import { trackEvent } from "src/utils/Mixpanel";
 import { getListReadMessage, getListTotalState } from "./listTotalMetadata";
 import { getTraceAttributeRequestKey } from "./traceAttributeRequest";
 import {
@@ -248,7 +250,7 @@ const TracePhoneCard = React.memo(function TracePhoneCard({
           <Box
             component="span"
             sx={{
-              fontSize: 13,
+              fontSize: 12,
               fontWeight: 500,
               lineHeight: 1.35,
               color: "text.primary",
@@ -271,7 +273,7 @@ const TracePhoneCard = React.memo(function TracePhoneCard({
             gap: 0.5,
             flexShrink: 0,
             whiteSpace: "nowrap",
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 500,
             color: statusColor,
           }}
@@ -321,7 +323,7 @@ const TracePhoneCard = React.memo(function TracePhoneCard({
             minWidth: 0,
             overflow: "hidden",
             color: "text.secondary",
-            fontSize: 12,
+            fontSize: 11,
             fontVariantNumeric: "tabular-nums",
           }}
         >
@@ -580,6 +582,11 @@ const TraceGrid = React.forwardRef(
     const [continuationNotice, setContinuationNotice] = useState(null);
     const [gridLoading, setGridLoading] = useState(enabled);
     const firstPageRequestRef = useRef(0);
+    const datasourceBuildCountRef = useRef(0);
+    const firstPageTelemetryRef = useRef(null);
+    if (!firstPageTelemetryRef.current) {
+      firstPageTelemetryRef.current = createFirstPageTelemetryReporter(trackEvent);
+    }
     const loadingRequestRef = useRef(0);
     const preserveRowsDuringNextRefreshRef = useRef(false);
     const gridElementRef = useRef(null);
@@ -876,6 +883,10 @@ const TraceGrid = React.forwardRef(
     const liveDataSourceRef = useRef(null);
     const dataSource = useMemo(
       () => {
+        const datasourceRestarts = Math.max(
+          0,
+          datasourceBuildCountRef.current++,
+        );
         inFlightPageLoads.current.clear();
         cursorPagination.current.reset();
         // Reads held for the previous datasource are stale: drop them.
@@ -931,6 +942,9 @@ const TraceGrid = React.forwardRef(
             let pageLoadSucceeded = false;
             let pageLoadRowCount = 0;
             let requestGeneration = null;
+            let requestPageSize = pageSize;
+            let firstPageStartedAt = null;
+            let waitedForProjectDetail = false;
             let continuationPending = false;
             try {
               if (!isGridApiLive(params.api)) return;
@@ -939,10 +953,11 @@ const TraceGrid = React.forwardRef(
               const { request } = params;
               requestGeneration = cursorPagination.current.generation();
 
-              const requestPageSize = request.endRow - request.startRow;
+              requestPageSize = request.endRow - request.startRow;
               pageNumber = Math.floor(request.startRow / requestPageSize);
               pageLoadRequestId = beginPageLoad(pageNumber);
               if (pageNumber === 0) {
+                firstPageStartedAt = Date.now();
                 handoffToFirstPageRequest(filterRequestKey);
                 firstPageRequestId = ++firstPageRequestRef.current;
                 const preserveExistingRows =
@@ -993,14 +1008,18 @@ const TraceGrid = React.forwardRef(
                     rowIdentity: traceRowIdentity,
                     isCurrent: () =>
                       cursorPagination.current.isCurrent(requestGeneration),
-                    nextResponse: (_cursor, signal) =>
-                      loadTraceObservePage(buildParams(pageNumber), signal),
+                    nextResponse: (_cursor, signal) => {
+                      const nextParams = buildParams(pageNumber);
+                      delete nextParams.include_skill_links;
+                      return loadTraceObservePage(nextParams, signal);
+                    },
                   }),
               });
               // A read started from a remembered source changes nothing
               // (rows, columns, stores, Skills offer) until project detail
               // confirms that source. A released hold drops the response.
               const sourceHold = waitForSourceConfirmation();
+              waitedForProjectDetail = Boolean(sourceHold);
               if (sourceHold && !(await sourceHold)) return;
               if (!isGridApiLive(params.api)) return;
               if (!cursorPagination.current.isCurrent(requestGeneration)) {
@@ -1124,6 +1143,20 @@ const TraceGrid = React.forwardRef(
               }
               pageLoadSucceeded = true;
               pageLoadRowCount = rows.length;
+              if (pageNumber === 0 && firstPageStartedAt !== null) {
+                const elapsedMs = Date.now() - firstPageStartedAt;
+                firstPageTelemetryRef.current(requestGeneration, {
+                  elapsedMs,
+                  firstRowsMs: rows.length > 0 ? elapsedMs : null,
+                  transportCalls: exactPage.transportCalls ?? 1,
+                  datasourceRestarts,
+                  waitedForProjectDetail,
+                  outcome: rows.length > 0 ? "rows" : "empty",
+                  rowCount: rows.length,
+                  pageSize: requestPageSize,
+                  grid: "trace",
+                });
+              }
               setLoadedRowCount(rows.length);
               setContinuationNotice(null);
 
@@ -1160,6 +1193,19 @@ const TraceGrid = React.forwardRef(
                 // Keep the signed checkpoint and any existing rows. This is a
                 // bounded exact read awaiting an explicit retry, not an empty
                 // result or a user-visible query failure.
+                if (pageNumber === 0 && firstPageStartedAt !== null) {
+                  firstPageTelemetryRef.current(requestGeneration, {
+                    elapsedMs: Date.now() - firstPageStartedAt,
+                    firstRowsMs: null,
+                    transportCalls: error?.transportCalls ?? 1,
+                    datasourceRestarts,
+                    waitedForProjectDetail: Boolean(sourceHold),
+                    outcome: "continuation_limit",
+                    rowCount: 0,
+                    pageSize: requestPageSize,
+                    grid: "trace",
+                  });
+                }
                 setContinuationNotice(true);
                 finishRequest();
                 return;
@@ -1175,6 +1221,19 @@ const TraceGrid = React.forwardRef(
                 finishRequest();
                 params.api?.refreshServerSide?.({ purge: true });
                 return;
+              }
+              if (pageNumber === 0 && firstPageStartedAt !== null) {
+                firstPageTelemetryRef.current(requestGeneration, {
+                  elapsedMs: Date.now() - firstPageStartedAt,
+                  firstRowsMs: null,
+                  transportCalls: error?.transportCalls ?? 1,
+                  datasourceRestarts,
+                  waitedForProjectDetail: Boolean(sourceHold),
+                  outcome: "error",
+                  rowCount: 0,
+                  pageSize: requestPageSize,
+                  grid: "trace",
+                });
               }
               readMessageRef.current = QUERY_FAILED_RETRY_MESSAGE;
               setReadMessage(QUERY_FAILED_RETRY_MESSAGE);
@@ -1665,7 +1724,7 @@ const TraceGrid = React.forwardRef(
             sx={{
               px: 1.5,
               py: 0.75,
-              fontSize: 12,
+              fontSize: 11,
               color: "warning.main",
               bgcolor: "warning.lighter",
               borderBottom: "1px solid",

@@ -2,6 +2,7 @@ import ast
 import base64
 import json
 import re
+import time
 import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -149,6 +150,7 @@ from model_hub.utils.utils import (
     get_model_mode,
     remove_empty_text_from_messages,
 )
+from model_hub.utils.workspace_scope import request_organization
 from model_hub.views.prompt_template import handle_media
 from model_hub.views.utils.utils import (
     sanitize_uuid_for_jinja,
@@ -185,7 +187,7 @@ except ImportError:
 
 
 def _request_organization(request):
-    return getattr(request, "organization", None) or request.user.organization
+    return request_organization(request)
 
 
 EMPTY_RUN_PROMPT_RESPONSE_ERROR = "Model returned an empty response"
@@ -228,26 +230,35 @@ def _request_workspace_filter(request, field_name="workspace"):
 
 
 def _request_dataset_queryset(request):
+    organization = _request_organization(request)
+    if organization is None:
+        return Dataset.objects.none()
     return Dataset.objects.filter(
         _request_workspace_filter(request),
-        organization=_request_organization(request),
+        organization=organization,
         deleted=False,
     )
 
 
 def _request_column_queryset(request):
+    organization = _request_organization(request)
+    if organization is None:
+        return Column.objects.none()
     return Column.objects.filter(
         _request_workspace_filter(request, field_name="dataset__workspace"),
-        dataset__organization=_request_organization(request),
+        dataset__organization=organization,
         deleted=False,
         dataset__deleted=False,
     )
 
 
 def _request_run_prompter_queryset(request):
+    organization = _request_organization(request)
+    if organization is None:
+        return RunPrompter.objects.none()
     return RunPrompter.objects.filter(
         _request_workspace_filter(request),
-        organization=_request_organization(request),
+        organization=organization,
         deleted=False,
     )
 
@@ -1746,11 +1757,12 @@ class LitellmAPIView(CreateAPIView):
             )
             messages = remove_empty_text_from_messages(messages)
 
+            organization = _request_organization(request)
+            if organization is None:
+                raise PermissionError("Organization context is required.")
             run_prompt = RunPrompt(
                 model=validated_data.get("model"),
-                organization_id=(
-                    getattr(request, "organization", None) or request.user.organization
-                ).id,
+                organization_id=organization.id,
                 messages=messages,
                 temperature=validated_data.get("temperature"),
                 frequency_penalty=validated_data.get("frequency_penalty"),
@@ -2629,9 +2641,9 @@ class AddRunPromptColumnView(APIView):
             run_prompt_config = config.get("run_prompt_config", {})
 
             # Get dataset and enforce organization isolation
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             try:
                 dataset = Dataset.objects.get(id=dataset_id)
             except Dataset.DoesNotExist:
@@ -2672,8 +2684,7 @@ class AddRunPromptColumnView(APIView):
                     model=config.get(
                         "model", ""
                     ),  # Add default values for potentially None fields
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=organization,
                     messages=messages,  # Default empty message
                     temperature=run_prompt_config.get("temperature"),
                     frequency_penalty=run_prompt_config.get("frequency_penalty"),
@@ -2760,6 +2771,19 @@ class AddRunPromptColumnView(APIView):
             return self._gm.internal_server_error_response(error_message)
 
 
+PREVIEW_RUN_PROMPT_TOTAL_TIMEOUT_SECONDS = 50.0
+PREVIEW_RUN_PROMPT_ROW_TIMEOUT_SECONDS = 25.0
+PREVIEW_RUN_PROMPT_MIN_ROW_TIMEOUT_SECONDS = 1.0
+PREVIEW_RUN_PROMPT_TIMEOUT_MESSAGE = (
+    "Error: Preview timed out before this row could complete. "
+    "Try testing fewer rows or a faster model."
+)
+
+
+def _preview_monotonic() -> float:
+    return time.monotonic()
+
+
 class PreviewRunPromptColumnView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -2799,16 +2823,14 @@ class PreviewRunPromptColumnView(APIView):
             # Enforce organization isolation
             if not dataset:
                 return self._gm.not_found("Dataset not found")
-            if (
-                dataset.organization_id
-                != (
-                    getattr(request, "organization", None) or request.user.organization
-                ).id
-            ):
+            organization = _request_organization(request)
+            if organization is None or dataset.organization_id != organization.id:
                 return self._gm.not_found("Dataset not found")
 
-            rows = Row.objects.filter(
-                dataset_id=dataset_id, order__in=row_indices, deleted=False
+            rows = list(
+                Row.objects.filter(
+                    dataset_id=dataset_id, order__in=row_indices, deleted=False
+                ).order_by("order")
             )
 
             if not rows:
@@ -2846,9 +2868,27 @@ class PreviewRunPromptColumnView(APIView):
                 provider=provider,
             )
 
-            responses = []
+            responses: list[Any] = []
             value_infos: dict[str, Any] = {"metadata": {"usage": {}, "cost": {}}}
+            preview_deadline = (
+                _preview_monotonic() + PREVIEW_RUN_PROMPT_TOTAL_TIMEOUT_SECONDS
+            )
             for row in rows:
+                remaining_seconds = preview_deadline - _preview_monotonic()
+                if remaining_seconds < PREVIEW_RUN_PROMPT_MIN_ROW_TIMEOUT_SECONDS:
+                    remaining_rows = len(rows) - len(responses)
+                    logger.warning(
+                        "prompt_preview_timeout_budget_exhausted",
+                        processed_rows=len(responses),
+                        remaining_rows=remaining_rows,
+                    )
+                    responses.extend(
+                        [PREVIEW_RUN_PROMPT_TIMEOUT_MESSAGE] * remaining_rows
+                    )
+                    break
+                row_timeout = min(
+                    PREVIEW_RUN_PROMPT_ROW_TIMEOUT_SECONDS, remaining_seconds
+                )
                 try:
                     output_format = config.get("output_format", "string")
                     messages = populate_placeholders(
@@ -2879,6 +2919,8 @@ class PreviewRunPromptColumnView(APIView):
                         output_format=config.get("output_format", "string"),
                         run_prompt_config=config.get("run_prompt_config"),
                         workspace_id=workspace_id,
+                        timeout=row_timeout,
+                        num_retries=0,
                     )
                     response, value_infos = run_prompt.litellm_response()
 
@@ -3230,9 +3272,9 @@ class RetrieveRunPromptOptionsView(APIView):
     )
     def get(self, request, *args, **kwargs):
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             organization_id = getattr(organization, "id", organization)
             workspace = getattr(request, "workspace", None)
             workspace_id = getattr(workspace, "id", None)
@@ -3279,10 +3321,9 @@ class RetrieveRunPromptOptionsView(APIView):
                 model["is_available"] = provider_has_key.get(provider, False)
 
             # Get available tools for the organization
-            given_tools = Tools.objects.filter(
-                organization=getattr(request, "organization", None)
-                or request.user.organization
-            ).values("id", "name", "config", "config_type", "description")
+            given_tools = Tools.objects.filter(organization=organization).values(
+                "id", "name", "config", "config_type", "description"
+            )
             tools = []
             for tool in given_tools:
                 yaml_config = None
@@ -3351,12 +3392,11 @@ class DatasetRunPromptStatsView(APIView):
         try:
             # Enforce organization isolation - verify dataset belongs to user's org
             dataset = Dataset.objects.filter(id=dataset_id, deleted=False).first()
+            organization = _request_organization(request)
             if (
                 not dataset
-                or dataset.organization_id
-                != (
-                    getattr(request, "organization", None) or request.user.organization
-                ).id
+                or organization is None
+                or dataset.organization_id != organization.id
             ):
                 return self._gm.not_found("Dataset not found")
 
@@ -3398,6 +3438,7 @@ class DatasetRunPromptStatsView(APIView):
 
 
 class LiteLLMModelListView(APIView):
+    _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
     @validated_request(
@@ -3432,9 +3473,7 @@ class LiteLLMModelListView(APIView):
     )
     def get(self, request, *args, **kwargs):
         # Get the organization from the request
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
-        )
+        organization = _request_organization(request)
         query = request.validated_query_data
         if query.get("model_type") == "decision":
             from model_hub.selectors.decision_models import get_decision_catalog
@@ -3453,6 +3492,8 @@ class LiteLLMModelListView(APIView):
             return paginator.get_paginated_response(
                 DecisionModelGroupSerializer(page, many=True).data
             )
+        if organization is None:
+            return self._gm.forbidden_response("Organization context is required.")
         one_time_model_providers_update()
         exclude_providers = query.get("exclude_providers", [])
 
@@ -3651,9 +3692,9 @@ class LiteLLMModelVoicesView(APIView):
                 )
 
             # Get the organization from the request
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
 
             # Initialize model manager to get model details
             model_manager = LiteLLMModelManager(
@@ -3780,9 +3821,9 @@ class RunPromptForRowsView(APIView):
                 return self._gm.bad_request(get_error_message("MISSING_ROW_IDS"))
 
             # Enforce organization isolation - verify all run_prompts belong to user's org
-            user_org = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_org = _request_organization(request)
+            if user_org is None:
+                return self._gm.forbidden_response("Organization context is required.")
             user_org_id = user_org.id if hasattr(user_org, "id") else user_org
             run_prompters = list(
                 RunPrompter.objects.filter(id__in=run_prompt_ids, deleted=False)

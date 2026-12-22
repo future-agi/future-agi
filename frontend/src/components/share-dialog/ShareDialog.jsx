@@ -5,6 +5,7 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
+  DialogActions,
   DialogContent,
   IconButton,
   Stack,
@@ -29,6 +30,7 @@ import useShareExpiry, {
   formatExpiryLabel,
 } from "./useShareExpiry";
 import useCopyLink from "./useCopyLink";
+import { ShareDialogFrame } from "./ShareDialogFrame";
 
 /* ── AccessOption ─────────────────────────────── */
 
@@ -87,33 +89,33 @@ const AccessOption = ({
     >
       <Iconify
         icon={icon}
-        width={16}
+        width={14}
         sx={{ color: selected ? "primary.main" : iconColor }}
       />
     </Box>
     <Box sx={{ flex: 1 }}>
-      <Typography sx={{ fontSize: 12, fontWeight: 500, color: "text.primary" }}>
+      <Typography sx={{ fontSize: 11, fontWeight: 500, color: "text.primary" }}>
         {label}
       </Typography>
       <Typography
-        sx={{ fontSize: 12, color: "text.disabled", lineHeight: "14px" }}
+        sx={{ fontSize: 11, color: "text.disabled", lineHeight: "13px" }}
       >
         {description}
       </Typography>
     </Box>
     {pending ? (
-      <Typography sx={{ fontSize: 12, color: "text.disabled", flexShrink: 0 }}>
+      <Typography sx={{ fontSize: 11, color: "text.disabled", flexShrink: 0 }}>
         Updating…
       </Typography>
     ) : selected && unconfirmed ? (
-      <Typography sx={{ fontSize: 12, color: "text.disabled", flexShrink: 0 }}>
+      <Typography sx={{ fontSize: 11, color: "text.disabled", flexShrink: 0 }}>
         Last confirmed
       </Typography>
     ) : (
       selected && (
         <Iconify
           icon="solar:check-circle-bold"
-          width={20}
+          width={18}
           sx={{ color: "primary.main", flexShrink: 0 }}
         />
       )
@@ -129,7 +131,7 @@ const normalizedEmail = (email) => email.trim().toLowerCase();
 
 /* ── ShareDialog ──────────────────────────────── */
 
-const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
+const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
   const [emailInput, setEmailInput] = useState("");
   const [pendingInvite, setPendingInvite] = useState(null);
   const [removingId, setRemovingId] = useState(null);
@@ -416,12 +418,12 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
             >
               <Iconify
                 icon="solar:share-linear"
-                width={16}
+                width={14}
                 sx={{ color: "primary.main" }}
               />
             </Box>
             <Typography
-              sx={{ fontSize: 12, fontWeight: 600, color: "text.primary" }}
+              sx={{ fontSize: 11, fontWeight: 600, color: "text.primary" }}
             >
               Share
             </Typography>
@@ -445,12 +447,12 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
           >
             <Iconify
               icon="solar:link-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.disabled", flexShrink: 0 }}
             />
             {loading || !shareUrl ? (
               <Typography
-                sx={{ flex: 1, fontSize: 12, color: "text.disabled" }}
+                sx={{ flex: 1, fontSize: 11, color: "text.disabled" }}
               >
                 {link.generating
                   ? "Generating share link..."
@@ -486,7 +488,7 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
               startIcon={
                 <Iconify
                   icon={copied ? "solar:check-linear" : "solar:copy-linear"}
-                  width={14}
+                  width={13}
                 />
               }
               sx={{
@@ -512,7 +514,7 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
               aria-live="polite"
               sx={{ mt: -1, mb: 2 }}
             >
-              <Typography sx={{ flex: 1, fontSize: 12, color: "warning.dark" }}>
+              <Typography sx={{ flex: 1, fontSize: 11, color: "warning.dark" }}>
                 {notice.message}
               </Typography>
               {notice.action && (
@@ -618,7 +620,7 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
           {/* ── Access Mode ───────────────────── */}
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: "text.disabled",
               mb: 1,
@@ -714,7 +716,7 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
           {/* ── Invite People ─────────────────── */}
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: "text.disabled",
               mb: 1,
@@ -734,14 +736,14 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
               onKeyDown={handleKeyDown}
               InputProps={{
                 sx: {
-                  fontSize: 12,
+                  fontSize: 11,
                   borderRadius: "8px",
                   bgcolor: "background.paper",
                 },
                 startAdornment: (
                   <Iconify
                     icon="solar:letter-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "text.disabled", mr: 0.75 }}
                   />
                 ),
@@ -772,10 +774,10 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
               sx={{ my: 1 }}
             >
               <Box sx={{ flex: 1 }}>
-                <Typography sx={{ fontSize: 12 }}>
+                <Typography sx={{ fontSize: 11 }}>
                   {pendingInvite.email}
                 </Typography>
-                <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+                <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
                   {pendingInvite.unknown
                     ? "Invitation not confirmed"
                     : "Pending invitation"}
@@ -798,7 +800,7 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
               spacing={1}
               role="status"
             >
-              <Typography sx={{ fontSize: 12, color: "warning.dark" }}>
+              <Typography sx={{ fontSize: 11, color: "warning.dark" }}>
                 {"Couldn't load people with access."}
               </Typography>
               <Button
@@ -824,7 +826,7 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
             >
               <Typography
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: 600,
                   color: "text.disabled",
                   textTransform: "none",
@@ -865,7 +867,7 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
                         alignItems: "center",
                         justifyContent: "center",
                         color: "white",
-                        fontSize: 12,
+                        fontSize: 11,
                         fontWeight: 600,
                       }}
                     >
@@ -874,14 +876,14 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
                     <Box>
                       <Typography
                         sx={{
-                          fontSize: 12,
+                          fontSize: 11,
                           color: "text.primary",
-                          lineHeight: "16px",
+                          lineHeight: "14px",
                         }}
                       >
                         {entry.email}
                       </Typography>
-                      <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+                      <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
                         {removingId === entry.id
                           ? "Removing access…"
                           : "Can view"}
@@ -897,7 +899,7 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
                         disabled={!shareLinkReady || aclBusy}
                         sx={{ opacity: 0.4, "&:hover": { opacity: 1 } }}
                       >
-                        <Iconify icon="solar:close-linear" width={14} />
+                        <Iconify icon="solar:close-linear" width={13} />
                       </IconButton>
                     </span>
                   </Tooltip>
@@ -907,15 +909,97 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
           )}
         </Box>
       </DialogContent>
+      <DialogActions
+        sx={{
+          px: 2.5,
+          py: 1.5,
+          borderTop: "1px solid",
+          borderColor: "divider",
+        }}
+      >
+        <Button
+          size="small"
+          variant="contained"
+          onClick={onClose}
+          disabled={aclBusy || access.settling}
+        >
+          Done
+        </Button>
+      </DialogActions>
     </ClosableDialog>
+  );
+};
+
+TracerShareDialog.propTypes = {
+  open: PropTypes.bool.isRequired,
+  onClose: PropTypes.func.isRequired,
+  resourceType: PropTypes.string.isRequired,
+  resourceId: PropTypes.string.isRequired,
+};
+
+// A caller that manages its own link (linkState) gets the plain frame; resources
+// with a shared-link record get the full dialog.
+const ShareDialog = ({
+  open,
+  onClose,
+  resourceType,
+  resourceId,
+  linkState,
+  title,
+  subtitle,
+  children,
+}) => {
+  if (linkState) {
+    return (
+      <ShareDialogFrame
+        open={open}
+        onClose={onClose}
+        title={title}
+        subtitle={subtitle}
+        shareUrl={linkState.url}
+        loading={linkState.loading}
+        statusText={linkState.statusText}
+        copyReady={linkState.copyReady}
+        generation={linkState.generation}
+        notice={linkState.notice}
+        onNoticeAction={linkState.onNoticeAction}
+        noticeActionDisabled={linkState.noticeActionDisabled}
+      >
+        {children}
+      </ShareDialogFrame>
+    );
+  }
+  return (
+    <TracerShareDialog
+      open={open}
+      onClose={onClose}
+      resourceType={resourceType}
+      resourceId={resourceId}
+    />
   );
 };
 
 ShareDialog.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
-  resourceType: PropTypes.string.isRequired,
-  resourceId: PropTypes.string.isRequired,
+  resourceType: PropTypes.string,
+  resourceId: PropTypes.string,
+  linkState: PropTypes.shape({
+    url: PropTypes.string,
+    loading: PropTypes.bool,
+    statusText: PropTypes.string,
+    copyReady: PropTypes.bool,
+    generation: PropTypes.object,
+    notice: PropTypes.shape({
+      message: PropTypes.string.isRequired,
+      action: PropTypes.string,
+    }),
+    onNoticeAction: PropTypes.func,
+    noticeActionDisabled: PropTypes.bool,
+  }),
+  title: PropTypes.string,
+  subtitle: PropTypes.node,
+  children: PropTypes.node,
 };
 
 export default ShareDialog;

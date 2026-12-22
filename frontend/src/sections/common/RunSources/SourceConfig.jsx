@@ -817,7 +817,7 @@ export default function SourceConfig({
                 setPendingSim(true);
                 if (standIn === "terminal") revealStep("run");
               }}
-              startIcon={<Iconify icon="solar:play-linear" width={16} />}
+              startIcon={<Iconify icon="solar:play-linear" width={14} />}
               data-testid="footer-simulate"
               title={
                 standIn === "terminal"
@@ -854,7 +854,7 @@ export default function SourceConfig({
               data-testid="try-one-row"
               startIcon={
                 scriptTry ? (
-                  <Iconify icon="solar:copy-linear" width={14} />
+                  <Iconify icon="solar:copy-linear" width={13} />
                 ) : undefined
               }
               sx={{
@@ -1021,7 +1021,7 @@ export default function SourceConfig({
                 aria-label="Run it options"
                 onClick={(e) => setMenu(e.currentTarget)}
               >
-                <Iconify icon="solar:menu-dots-bold" width={18} />
+                <Iconify icon="solar:menu-dots-bold" width={16} />
               </IconButton>
               <Menu
                 open={Boolean(menu)}

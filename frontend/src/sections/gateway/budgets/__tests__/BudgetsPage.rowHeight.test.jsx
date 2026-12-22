@@ -48,7 +48,7 @@ vi.mock("../../analytics/hooks/useAnalyticsOverview", () => ({
   }),
 }));
 
-const BASE_HEIGHT = 56;
+const BASE_HEIGHT = 44;
 const PAST_LIMIT_LINE = 48;
 
 // A new element each time, so a re-render reaches the hooks' new state.

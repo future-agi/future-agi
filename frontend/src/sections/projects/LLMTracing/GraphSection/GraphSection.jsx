@@ -27,7 +27,8 @@ import LeftControl from "./LeftControl";
 import Legend from "./Legend";
 import GraphSkeleton from "./GraphSkeleton";
 import { formatYAxisValue, getYAxisUnit, getLineSeriesName } from "./common";
-import { hasSkillFilter } from "../skillFilters";
+import { hasSkillFilter, OBSERVE_SKILL_COPY } from "../skillFilters";
+import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
 
 import SkillVersionGraph, { skillVersionSeries } from "./SkillVersionGraph";
 
@@ -119,8 +120,9 @@ const GraphSection = ({
   const [_height, setHeight] = useState(320);
   const [isDragging, setIsDragging] = useState(false);
   const [selectedGraphConfig, setSelectedGraphConfig] = useState(null);
+  const skillTracesEnabled = useSkillTracesEnabled();
   const [splitRequested, setSplitRequested] = useState(false);
-  const splitAvailable = selectedTab === "trace" && hasSkillFilter(filters) &&
+  const splitAvailable = skillTracesEnabled && selectedTab === "trace" && hasSkillFilter(filters) &&
     selectedGraphConfig?.type === "SYSTEM_METRIC" &&
     ["latency", "cost", "tokens", "total_tokens", "traffic", "error_rate"].includes(String(selectedGraphConfig?.id).toLowerCase());
   const splitEnabled = splitAvailable && splitRequested;
@@ -191,6 +193,10 @@ const GraphSection = ({
     ],
     [filters, dateFilter, hasEvalFilter],
   );
+  // Mirror useObserveListScope: when skill traces are off and a SKILL filter
+  // is present, pause the graph instead of widening to unfiltered traces.
+  const skillFilterBlocked =
+    !skillTracesEnabled && hasSkillFilter(combinedFilters);
 
   const handleGraphConfigChange = (config) => {
     setSelectedGraphConfig(withGraphPropertyIdentity(config, selectedTab));
@@ -343,7 +349,7 @@ const GraphSection = ({
       recordAggregationResponse(result);
       return result;
     },
-    enabled: selectedTab === "trace" && Boolean(selectedGraphConfig?.id),
+    enabled: selectedTab === "trace" && Boolean(selectedGraphConfig?.id) && !skillFilterBlocked,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
@@ -441,7 +447,7 @@ const GraphSection = ({
       recordAggregationResponse(result);
       return result;
     },
-    enabled: selectedTab === "spans" && Boolean(selectedGraphConfig?.id),
+    enabled: selectedTab === "spans" && Boolean(selectedGraphConfig?.id) && !skillFilterBlocked,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
@@ -654,8 +660,11 @@ const GraphSection = ({
     (Boolean(apiGraphData) &&
       apiGraphReadState !== "complete" &&
       apiGraphReadState !== "pending");
-  const graphRequestEnabled = Boolean(selectedGraphConfig?.id);
-  const apiGraphReadMessage = !graphRequestEnabled
+  const graphRequestEnabled =
+    Boolean(selectedGraphConfig?.id) && !skillFilterBlocked;
+  const apiGraphReadMessage = skillFilterBlocked
+    ? OBSERVE_SKILL_COPY.skillsUnavailable
+    : !graphRequestEnabled
     ? null
     : apiGraphReadFailed
       ? QUERY_FAILED_RETRY_MESSAGE
@@ -721,13 +730,13 @@ const GraphSection = ({
             getYAxisUnit("default"),
           style: isCollapsed
             ? { fontSize: "6px", fontWeight: 400 }
-            : { fontSize: "12px", fontWeight: 400 },
+            : { fontSize: "11px", fontWeight: 400 },
         },
         labels: {
           formatter: (val) => formatYAxisValue(val, selectedGraphProperty),
           style: isCollapsed
             ? { fontSize: "6px", fontWeight: 400 }
-            : { fontSize: "12px", fontWeight: 400 },
+            : { fontSize: "11px", fontWeight: 400 },
         },
         opposite: false,
         forceNiceScale: true,
@@ -748,13 +757,13 @@ const GraphSection = ({
           text: "Traffic",
           style: isCollapsed
             ? { fontSize: "6px", fontWeight: 400 }
-            : { fontSize: "12px", fontWeight: 400 },
+            : { fontSize: "11px", fontWeight: 400 },
         },
         labels: {
           formatter: (val) => formatYAxisValue(val),
           style: isCollapsed
             ? { fontSize: "6px", fontWeight: 400 }
-            : { fontSize: "12px", fontWeight: 400 },
+            : { fontSize: "11px", fontWeight: 400 },
         },
         opposite: true,
       });
@@ -765,7 +774,7 @@ const GraphSection = ({
       convertedCatToNumeric: false, // include this explicitly
       labels: {
         datetimeUTC: false,
-        style: isCollapsed ? { fontSize: "6px" } : { fontSize: "12px" },
+        style: isCollapsed ? { fontSize: "6px" } : { fontSize: "11px" },
         offsetY: -4,
       },
     };
@@ -981,7 +990,7 @@ const GraphSection = ({
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
-                      fontSize: 12,
+                      fontSize: 11,
                       fontWeight: 600,
                       color: text,
                     };
@@ -1082,13 +1091,13 @@ const GraphSection = ({
               >
                 <EmptyGraph />
                 <Typography
-                  fontSize="12px"
+                  fontSize="11px"
                   fontWeight={600}
                   color="text.secondary"
                 >
                   View Graph
                 </Typography>
-                <Typography fontSize="12px" fontWeight={400} color="text.muted">
+                <Typography fontSize="11px" fontWeight={400} color="text.muted">
                   Choose from the filter above to view your graph
                 </Typography>
               </Box>
@@ -1096,6 +1105,7 @@ const GraphSection = ({
 
             <ShowComponent
               condition={
+                !skillFilterBlocked &&
                 selectedGraphProperty &&
                 (selectedGraphConfig ||
                   selectedGraphEvals?.length > 0 ||
@@ -1108,7 +1118,7 @@ const GraphSection = ({
               <ShowComponent condition={Boolean(apiGraphReadMessage)}>
                 <Typography
                   role="status"
-                  fontSize="12px"
+                  fontSize="11px"
                   color="text.secondary"
                   sx={{ px: 1 }}
                 >
@@ -1126,8 +1136,26 @@ const GraphSection = ({
               )}
             </ShowComponent>
 
+            <ShowComponent condition={skillFilterBlocked}>
+              <Box
+                role="status"
+                sx={{
+                  minHeight: isCollapsed ? 124 : 248,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  color: "text.secondary",
+                }}
+              >
+                <Typography variant="caption">
+                  {OBSERVE_SKILL_COPY.skillsUnavailable}
+                </Typography>
+              </Box>
+            </ShowComponent>
+
             <ShowComponent
               condition={
+                !skillFilterBlocked &&
                 !apiGraphLoading &&
                 Boolean(exactSnapshot) &&
                 !hasExactGraphPoints
@@ -1143,7 +1171,7 @@ const GraphSection = ({
                   color: "text.secondary",
                 }}
               >
-                <Typography fontSize="12px">
+                <Typography fontSize="11px">
                   {apiGraphReadMessage ||
                     "No data available for this time range"}
                 </Typography>
@@ -1162,7 +1190,10 @@ const GraphSection = ({
 
             <ShowComponent
               condition={
-                !isColdGraphLoading && apiGraphReadMessage && !exactSnapshot
+                !skillFilterBlocked &&
+                !isColdGraphLoading &&
+                apiGraphReadMessage &&
+                !exactSnapshot
               }
             >
               <Box
@@ -1175,7 +1206,7 @@ const GraphSection = ({
                   color: "text.secondary",
                 }}
               >
-                <Typography fontSize="12px">{apiGraphReadMessage}</Typography>
+                <Typography fontSize="11px">{apiGraphReadMessage}</Typography>
               </Box>
             </ShowComponent>
           </Box>
@@ -1200,7 +1231,7 @@ const GraphSection = ({
         >
           <Iconify
             icon="solar:chevrons-down-up-linear"
-            width={16}
+            width={14}
             sx={{ color: "text.disabled" }}
           />
         </Box>
@@ -1224,7 +1255,7 @@ const GraphSection = ({
         >
           <Iconify
             icon="solar:grip-horizontal-linear"
-            width={16}
+            width={14}
             sx={{ color: "text.disabled", padding: theme.spacing(0.25) }}
           />
         </Box> */}

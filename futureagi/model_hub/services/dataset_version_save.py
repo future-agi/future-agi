@@ -80,19 +80,11 @@ from model_hub.services.dataset_version_service import (  # noqa: E402
     DatasetVersionItemInput,
     create_dataset_version,
 )
-
-try:
-    from model_hub.services.row_activity_writes import (  # noqa: E402
-        row_activity_actor,
-    )
-except ImportError:
-    from contextlib import nullcontext as _nullcontext
-
-    def row_activity_actor(_user, *, origin="write"):
-        return _nullcontext()
-
-
-from model_hub.utils.workspace_scope import request_workspace, scoped_dataset_queryset  # noqa: E402
+from model_hub.services.row_activity_writes import row_activity_actor  # noqa: E402
+from model_hub.utils.workspace_scope import (  # noqa: E402
+    request_workspace,
+    scoped_dataset_queryset,
+)
 from tfc.utils import ssrf_guard as _ssrf_guard  # noqa: E402
 
 

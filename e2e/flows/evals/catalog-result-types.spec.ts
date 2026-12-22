@@ -7,7 +7,7 @@ import { runCatalogResultTypes } from './catalog-result-types.parts';
 // secondary-workflow outcome/drain evidence; no skip or softened result matrix.
 // Split across two spec files so SCORE graph sweeps and pass/fail + choices +
 // invalid proofs run on separate shards.
-test.use({ evalBackground: true });
+test.use({ evalBackground: true, viewport: { width: 1600, height: 1100 } });
 
 test('EVAL-E2E-003: typed executed evaluations retain exact native results and reject invalid output', {
   tag: ['@flow'],

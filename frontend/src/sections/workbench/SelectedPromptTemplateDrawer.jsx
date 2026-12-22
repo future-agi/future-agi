@@ -236,8 +236,8 @@ export const SelectedPromptTemplateDrawer = ({
             startIcon={
               <Iconify
                 icon="solar:arrow-left-linear"
-                width={24}
-                height={24}
+                width={22}
+                height={22}
                 color={"text.primary"}
               />
             }

@@ -180,6 +180,7 @@ const ObserveTabBar = ({
   projectSource,
   projectName,
   canSaveView = true,
+  canManageViews = true,
 }) => {
   const navigate = useNavigate();
   // Hide Sessions/Users tabs for voice (simulator) projects
@@ -400,12 +401,16 @@ const ObserveTabBar = ({
   // Tab action handlers
   // -----------------------------------------------------------------------
   const handleContextMenu = useCallback(
-    (x, y, viewId) => openContextMenu(x, y, viewId),
-    [openContextMenu],
+    (x, y, viewId) => {
+      if (!canManageViews) return;
+      openContextMenu(x, y, viewId);
+    },
+    [canManageViews, openContextMenu],
   );
 
   const handleClose = useCallback(
     (viewId) => {
+      if (!canManageViews) return;
       deleteView(viewId, {
         onSuccess: () => {
           if (activeTab === `view-${viewId}`) {
@@ -414,11 +419,15 @@ const ObserveTabBar = ({
         },
       });
     },
-    [deleteView, activeTab, onTabChange],
+    [canManageViews, deleteView, activeTab, onTabChange],
   );
 
   const handleRenameSubmit = useCallback(
     (viewId, newName) => {
+      if (!canManageViews) {
+        stopRenaming();
+        return;
+      }
       updateView(
         { id: viewId, name: newName },
         {
@@ -434,7 +443,7 @@ const ObserveTabBar = ({
       // Always exit edit mode — a lingering rename state would re-submit on blur.
       stopRenaming();
     },
-    [updateView, stopRenaming],
+    [canManageViews, updateView, stopRenaming],
   );
 
   const handleRenameCancel = useCallback(() => {
@@ -538,7 +547,7 @@ const ObserveTabBar = ({
                 }}
               >
                 {/* The Insights hub's icon in the sidebar. */}
-                <Iconify icon="solar:chart-2-linear" width={16} />
+                <Iconify icon="solar:chart-2-linear" width={14} />
                 <Typography
                   component="span"
                   variant="s1"
@@ -554,7 +563,7 @@ const ObserveTabBar = ({
                 </Typography>
                 <Iconify
                   icon="solar:arrow-right-up-linear"
-                  width={14}
+                  width={13}
                   sx={{ color: "text.secondary" }}
                 />
                 {hubLinkLocked && <EnterpriseMark compact />}
@@ -610,7 +619,8 @@ const ObserveTabBar = ({
                   idx={idx}
                   isActive={activeTab === tab.key}
                   isDirty={isDirty}
-                  isRenaming={editingTabId === tab.view.id}
+                  isRenaming={canManageViews && editingTabId === tab.view.id}
+                  canManage={canManageViews}
                   onClick={onTabChange}
                   onClose={handleClose}
                   onContextMenu={handleContextMenu}
@@ -653,7 +663,7 @@ const ObserveTabBar = ({
             >
               <Iconify
                 icon="solar:add-linear"
-                width={16}
+                width={14}
                 sx={{ color: "text.primary" }}
               />
             </ButtonBase>
@@ -709,6 +719,7 @@ ObserveTabBar.propTypes = {
   projectSource: PropTypes.string,
   projectName: PropTypes.string,
   canSaveView: PropTypes.bool,
+  canManageViews: PropTypes.bool,
 };
 
 export default React.memo(ObserveTabBar);

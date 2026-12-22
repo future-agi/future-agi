@@ -224,8 +224,8 @@ describe("Gateway settings page", () => {
       expect(
         screen.getByText(
           role === "Owner"
-            ? "No batch jobs submitted in this view."
-            : "No batch jobs submitted in this view. An Owner or Admin can submit one.",
+            ? "Submit a batch job to follow it here."
+            : "An Owner or Admin can submit one.",
         ),
       ).toBeInTheDocument();
       expect(screen.queryByText(/No batch jobs submitted yet/)).toBeNull();

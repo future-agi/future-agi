@@ -41,7 +41,7 @@ const WRAP = {
   wrapText: true,
   autoHeight: true,
   cellStyle: {
-    lineHeight: "20px",
+    lineHeight: "18px",
     paddingTop: 10,
     paddingBottom: 10,
     overflowWrap: "anywhere",
@@ -74,7 +74,7 @@ StatusCell.propTypes = {
 // set of the org's servers and tools to chosen keys (org config
 // mcp.virtual_servers, composed by the gateway). Rows open the editor.
 export default function VirtualServersTab({ gatewayId }) {
-  const { canEdit, disabledReason } = useGatewayAdmin();
+  const { canEdit } = useGatewayAdmin();
   const { gateway, hosted, deploymentModeConfirmed } = useGatewayContext();
   // The address this browser calls the gateway at, not an internal default
   // (utils/gatewayEndpoint.js); the drawer builds its endpoint on it too.
@@ -274,6 +274,7 @@ export default function VirtualServersTab({ gatewayId }) {
   if (isError) {
     body = (
       <GatewayEmptyState
+        variant="error"
         icon="monitoring"
         title="Virtual servers could not be loaded"
         description="The organization's gateway config did not load. Try again."
@@ -347,9 +348,6 @@ export default function VirtualServersTab({ gatewayId }) {
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-      {!canEdit && (
-        <Typography color="text.secondary">{disabledReason}</Typography>
-      )}
       {!empty && (
         <GatewayFilterBar
           search={search}

@@ -39,7 +39,7 @@ const StatusCellRenderer = (data) => {
         sx={{
           marginLeft: "10px",
           color: statusColors(theme, "danger").fg,
-          fontSize: "12px",
+          fontSize: "11px",
         }}
       >
         Error
@@ -157,7 +157,7 @@ const RunEvaluations = ({ traceData, selectedEvals, index }) => {
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             color: text,
           }}

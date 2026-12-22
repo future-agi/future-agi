@@ -146,8 +146,10 @@ type ProviderConfig struct {
 	AWSSessionToken    string `json:"aws_session_token,omitempty"`
 	ServiceAccountJSON string `json:"service_account_json,omitempty"`
 
-	ZDRAttested bool   `json:"zdr_attested,omitempty"`
-	DataRegion  string `json:"data_region,omitempty"`
+	ZDRAttested bool              `json:"zdr_attested,omitempty"`
+	DataRegion  string            `json:"data_region,omitempty"`
+	OAuthBearer bool              `json:"-"`
+	Headers     map[string]string `json:"-"`
 }
 
 // HasCredentials returns true if the provider has any form of authentication configured.
@@ -651,11 +653,9 @@ const (
 	RateLimitScopeModel    = "model"
 	RateLimitScopeProvider = "provider"
 
-	// DefaultTPMOutputCap caps the output-token estimate reserved before a
-	// provider answers when the caller omits max_tokens/max_completion_tokens.
-	DefaultTPMOutputCap = 4096
-	// FallbackTPMOutputTokens is the output-token estimate used when both the
-	// caller and the model database omit an output ceiling.
+	// FallbackTPMOutputTokens is the output-token estimate used, when an org
+	// sets default_output_tokens, for a request and model that both omit an
+	// output ceiling (never more than default_output_tokens itself).
 	FallbackTPMOutputTokens = 1024
 )
 
@@ -829,12 +829,14 @@ func (c *RateLimitConfig) ResolveBucket(scope string, lookupKeys ...string) Rate
 }
 
 // EffectiveDefaultOutputTokens returns the org's configured default output-token
-// reservation cap, or DefaultTPMOutputCap (4096) when unset.
+// reservation cap, or 0 when unset: a request that sets no max_tokens then
+// reserves its prompt only, as token limits did before default_output_tokens
+// existed, so configs saved before it keep their meaning.
 func (c *RateLimitConfig) EffectiveDefaultOutputTokens() int {
 	if c != nil && c.DefaultOutputTokens > 0 {
 		return c.DefaultOutputTokens
 	}
-	return DefaultTPMOutputCap
+	return 0
 }
 
 // HasAnyLimits reports whether the org has rate limiting enabled with at least

@@ -987,10 +987,20 @@ def _resolve_ch_session_fields(request, trace_session_id):
             .exists()
         ):
             return None
-    # Workspace-scoped lookup — the project is discovered from the resolved
-    # fields below, so there's no single project_id to scope the read by here.
+    # The session's project is not known before the read, but the projects the
+    # gate below admits are. Scope the read to them on the ``trace_sessions``
+    # sort-key prefix: a session outside them was denied by that gate anyway.
+    # An empty scope would mean an unscoped read, and the gate admits nothing.
+    request_project_ids = [
+        str(value)
+        for value in _project_queryset_for_request(request).values_list("id", flat=True)
+    ]
+    if not request_project_ids:
+        return None
     session_fields = resolve_session_fields(
-        [trace_session_id], include_canonical_id=True
+        [trace_session_id],
+        project_ids=request_project_ids,
+        include_canonical_id=True,
     ).get(str(trace_session_id))
     if not session_fields:
         return None
@@ -4486,7 +4496,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         )
 
         # Build: {session_id: {label_id: aggregated_value}}
-        result = defaultdict(dict)
+        result: defaultdict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
         for score in scores:
             sid = str(score.trace_session_id)
             lid = str(score.label_id)
@@ -4596,7 +4606,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             )
             .distinct()
         )
-        label_annotators_map = {}
+        label_annotators_map: dict[str, dict[str, dict[str, Any]]] = {}
         for row in annotator_rows:
             lid = str(row["label_id"])
             uid = str(row["annotator_id"])

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Helmet } from 'react-helmet-async';
 import { Link as RouterLink } from 'react-router-dom';
 import {
-  Alert, Box, Button, Chip, DialogActions, DialogContent, DialogTitle, FormControlLabel, Pagination, Stack, Switch,
+  Alert, Box, Button, Checkbox, Chip, DialogActions, DialogContent, DialogTitle, FormControlLabel, FormGroup, Pagination, Stack, Switch,
   Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography,
 } from '@mui/material';
 import { visuallyHidden } from '@mui/utils';
@@ -20,6 +20,20 @@ import ObjectHeader from 'src/sections/skills/components/ObjectHeader';
 import CapabilityNotice from 'src/sections/skills/components/CapabilityNotice';
 import { skillsRouteSx } from 'src/sections/skills/components/routeGutter';
 import { AUTH_REPLAY_MASK_CLASS } from 'src/utils/sessionReplayPolicy';
+
+const LABEL_MOVED = 'skill.label.moved';
+const WEBHOOK_EVENTS = [
+  [LABEL_MOVED, 'Label moved'],
+  ['skill.version.created', 'Version created'],
+  ['skill.version.restored', 'Version restored'],
+  ['skill.release_request.submitted', 'Release request submitted'],
+  ['skill.release_request.decided', 'Release request reviewed'],
+  ['skill.release_request.executed', 'Release request executed'],
+  ['skill.release_request.renewed', 'Release request renewed'],
+  ['skill.release_request.superseded', 'Release request superseded'],
+  ['skill.archived', 'Skill archived'],
+  ['skill.restored', 'Skill unarchived'],
+];
 
 const ERRORS = {
   invalid_webhook_url: 'Use a public HTTPS URL without a user name, password or #fragment.',
@@ -52,6 +66,7 @@ const MASKED_INPUT = AUTH_REPLAY_MASK_CLASS;
 function CreateWebhookDialog({ open, onClose }) {
   const create = useCreateSkillWebhook();
   const [url, setUrl] = useState('');
+  const [eventTypes, setEventTypes] = useState([LABEL_MOVED]);
   const [description, setDescription] = useState('');
   // One key per submission, kept across retries of that same submission.
   const [key, setKey] = useState(() => crypto.randomUUID());
@@ -68,6 +83,7 @@ function CreateWebhookDialog({ open, onClose }) {
     if (submitting) return;
     session.current += 1;
     // The secret is never kept after the dialog closes.
+    setEventTypes([LABEL_MOVED]);
     setCreated(null); setUrl(''); setDescription(''); setError(null); setCopied(false); setKey(crypto.randomUUID());
     create.reset();
     onClose();
@@ -77,7 +93,7 @@ function CreateWebhookDialog({ open, onClose }) {
     setError(null);
     setSubmitting(true);
     try {
-      const result = await create.mutateAsync({ url: url.trim(), description: description.trim(), idempotencyKey: key });
+      const result = await create.mutateAsync({ url: url.trim(), description: description.trim(), eventTypes, idempotencyKey: key });
       if (session.current === mine) setCreated(result);
     } catch (failure) {
       if (session.current === mine) setError(webhookErrorMessage(failure));
@@ -101,15 +117,28 @@ function CreateWebhookDialog({ open, onClose }) {
           Each request carries X-FutureAGI-Signature: v1=HMAC-SHA256(secret, timestamp + &quot;.&quot; + raw body). Verify it first, then deduplicate on the id inside the signed body. The X-FutureAGI-Event-Id and X-FutureAGI-Event-Type headers are not signed: reject a request whose headers differ from the body&apos;s id and type.
         </Typography>
       </Stack> : <Stack spacing={1.5} sx={{ pt: 1 }}>
-        <TextField label="Endpoint URL" value={url} onChange={(event) => setUrl(event.target.value)} size="small" fullWidth required disabled={submitting} inputProps={{ maxLength: 2048, className: MASKED_INPUT }} helperText="A public HTTPS URL that receives label-move events. Stored encrypted; only its origin is shown afterwards." />
+        <TextField label="Endpoint URL" value={url} onChange={(event) => setUrl(event.target.value)} size="small" fullWidth required disabled={submitting} inputProps={{ maxLength: 2048, className: MASKED_INPUT }} helperText="A public HTTPS URL that receives selected events. Stored encrypted; only its origin is shown afterwards." />
         <TextField label="Description" value={description} onChange={(event) => setDescription(event.target.value)} size="small" fullWidth disabled={submitting} inputProps={{ maxLength: 200 }} />
+        <Box component="fieldset" sx={{ border: 0, m: 0, p: 0 }}>
+          <Typography component="legend" variant="subtitle2">Events</Typography>
+          <FormGroup sx={{ display: 'grid', gridTemplateColumns: { sm: '1fr 1fr' } }}>
+            {WEBHOOK_EVENTS.map(([type, label]) => (
+              <FormControlLabel key={type} label={label} control={
+                <Checkbox size="small" checked={eventTypes.includes(type)} disabled={submitting}
+                  onChange={(_, checked) => setEventTypes((current) => checked
+                    ? [...current, type] : current.filter((item) => item !== type))} />
+              } />
+            ))}
+          </FormGroup>
+          <Typography variant="caption" color="text.secondary">Restoring a version also creates a new version. Selecting both sends two events.</Typography>
+        </Box>
         {error && <Alert severity="error">{error}</Alert>}
       </Stack>}
     </DialogContent>
     <DialogActions>
       {created ? <Button variant="contained" onClick={close}>Done</Button> : <>
         <Button onClick={close} disabled={submitting}>Cancel</Button>
-        <Button variant="contained" onClick={submit} disabled={!url.trim() || submitting || create.isPending}>Add webhook</Button>
+        <Button variant="contained" onClick={submit} disabled={!url.trim() || !eventTypes.length || submitting || create.isPending}>Add webhook</Button>
       </>}
     </DialogActions>
   </ClosableDialog>;
@@ -195,7 +224,7 @@ function ScopedWebhooks() {
   if (query.isLoading) body = <Typography variant="body2" color="text.secondary">Loading webhooks…</Typography>;
   else if (query.isError) {
     body = <Alert severity="error" action={<Button size="small" onClick={() => query.refetch()}>Retry</Button>}>Couldn&apos;t load webhooks. Nothing was changed.</Alert>;
-  } else if (!rows.length) body = <Typography variant="body2" color="text.secondary">No webhooks yet. Add one to be notified when a label moves.</Typography>;
+  } else if (!rows.length) body = <Typography variant="body2" color="text.secondary">No webhooks yet. Add one to receive skill events.</Typography>;
   else body = <Stack spacing={1}>{rows.map((endpoint) => <EndpointRow key={endpoint.id} endpoint={endpoint} />)}</Stack>;
   return <Stack spacing={1.5}>
     <Button variant="contained" size="small" onClick={() => setAdding(true)} sx={{ alignSelf: 'flex-start' }}>Add webhook</Button>
@@ -224,7 +253,7 @@ export default function SkillsWebhooksPage() {
   // portalled create dialog.
   return <Stack sx={skillsRouteSx} spacing={1.5} {...SENTRY_BLOCK}>
     <Helmet><title>Webhooks · Skills</title></Helmet>
-    <ObjectHeader crumbs={[{ label: 'Skills', to: paths.dashboard.skills.root }, { label: 'Webhooks' }]} title="Webhooks" purpose="Signed notifications to your systems when a skill label moves." />
+    <ObjectHeader crumbs={[{ label: 'Skills', to: paths.dashboard.skills.root }, { label: 'Webhooks' }]} title="Webhooks" purpose="Send signed notifications about skill versions, labels, release requests and archiving." />
     {content}
   </Stack>;
 }

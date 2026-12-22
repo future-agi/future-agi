@@ -167,7 +167,7 @@ export default function RemoteScorerDetail({ templateId }) {
         }}
       />
       <ClosableDialog open={rotateAsk} onClose={() => setRotateAsk(false)}>
-        <DialogTitle sx={{ fontSize: 16 }}>
+        <DialogTitle sx={{ fontSize: 14 }}>
           Rotate the signing secret?
         </DialogTitle>
         <DialogContent>

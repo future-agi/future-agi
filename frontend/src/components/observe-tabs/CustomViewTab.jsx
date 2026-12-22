@@ -17,6 +17,7 @@ const CustomViewTab = ({
   isActive,
   isDirty,
   isRenaming,
+  canManage = true,
   onClick,
   onClose,
   onContextMenu,
@@ -70,6 +71,7 @@ const CustomViewTab = ({
       <ButtonBase
         onClick={() => onClick(tabKey)}
         onContextMenu={(e) => {
+          if (!canManage) return;
           e.preventDefault();
           onContextMenu(e.clientX, e.clientY, view.id);
         }}
@@ -96,7 +98,7 @@ const CustomViewTab = ({
       >
         <Iconify
           icon="solar:eye-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.primary", flexShrink: 0 }}
         />
         {isRenaming ? (
@@ -111,14 +113,14 @@ const CustomViewTab = ({
             size="small"
             sx={{
               width: 100,
-              "& .MuiInput-input": { fontSize: 12, py: 0 },
+              "& .MuiInput-input": { fontSize: 11, py: 0 },
             }}
             InputProps={{ disableUnderline: false }}
           />
         ) : (
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 500,
               fontFamily: "'IBM Plex Sans', sans-serif",
               color: "text.primary",
@@ -126,17 +128,17 @@ const CustomViewTab = ({
               overflow: "hidden",
               textOverflow: "ellipsis",
               maxWidth: 200,
-              lineHeight: "20px",
+              lineHeight: "18px",
             }}
           >
             {view.name}
           </Typography>
         )}
-        {!isRenaming && (
+        {canManage && !isRenaming && (
           <Iconify
             className="close-btn"
             icon="solar:close-linear"
-            width={12}
+            width={11}
             // Reachable without a mouse: in the tab order, named, and Enter
             // or Space close the view without also opening it.
             role="button"
@@ -195,6 +197,7 @@ CustomViewTab.propTypes = {
   isActive: PropTypes.bool.isRequired,
   isDirty: PropTypes.bool,
   isRenaming: PropTypes.bool,
+  canManage: PropTypes.bool,
   onClick: PropTypes.func.isRequired,
   onClose: PropTypes.func.isRequired,
   onContextMenu: PropTypes.func.isRequired,
