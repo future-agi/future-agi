@@ -152,10 +152,7 @@ type TraceRecord struct {
 // that of an answer a post-stage check withheld, which the provider still
 // gave and counted (models.RequestContext.WithheldUsage). Nil when neither.
 func answerUsage(rc *models.RequestContext) *models.Usage {
-	if rc.Response != nil {
-		return rc.Response.Usage
-	}
-	return rc.WithheldUsage
+	return rc.UsageForAccounting()
 }
 
 // buildRecord constructs a TraceRecord from a RequestContext.
@@ -198,7 +195,7 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		rec.CompletionTokens = u.CompletionTokens
 		rec.TotalTokens = u.TotalTokens
 	}
-	if models.AnswerStatus(rc) > 0 && rec.ResolvedModel == "" {
+	if rec.ResolvedModel == "" && (models.AnswerStatus(rc) > 0 || rc.Flags.ResponsePayloadObserved) {
 		rec.ResolvedModel = rc.Model
 	}
 

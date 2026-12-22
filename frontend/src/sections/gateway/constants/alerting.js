@@ -55,9 +55,40 @@ export const GATEWAY_EMPTY_ALERT_WINDOW = "1m";
 // A duration as the gateway reads it (Go time.ParseDuration): one or more
 // number+unit pairs, e.g. 30s, 15m, 1h30m; "0" alone is zero.
 const GO_DURATION = /^(?:0|(?:\d+(?:\.\d+)?(?:ns|us|µs|ms|s|m|h))+)$/;
+const GO_DURATION_PART = /(\d+(?:\.\d+)?)(ns|us|µs|ms|s|m|h)/g;
+const GO_DURATION_UNIT_MS = Object.freeze({
+  ns: 1e-6,
+  us: 1e-3,
+  µs: 1e-3,
+  ms: 1,
+  s: 1000,
+  m: 60_000,
+  h: 3_600_000,
+});
+
+export const MIN_ALERT_WINDOW_MS = 1000;
 
 export function isAlertDuration(value) {
   return typeof value === "string" && GO_DURATION.test(value.trim());
+}
+
+export function parseAlertDurationMs(value) {
+  if (!isAlertDuration(value)) return null;
+  const trimmed = value.trim();
+  if (trimmed === "0") return 0;
+  let totalMs = 0;
+  for (const match of trimmed.matchAll(GO_DURATION_PART)) {
+    const amount = Number(match[1]);
+    const multiplier = GO_DURATION_UNIT_MS[match[2]];
+    if (!Number.isFinite(amount) || !multiplier) return null;
+    totalMs += amount * multiplier;
+  }
+  return Number.isFinite(totalMs) ? totalMs : null;
+}
+
+export function isAlertWindowDuration(value) {
+  const ms = parseAlertDurationMs(value);
+  return ms !== null && ms >= MIN_ALERT_WINDOW_MS;
 }
 
 // Whether a rule runs on this gateway, from what the gateway reports

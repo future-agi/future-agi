@@ -32,6 +32,7 @@ import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import DraggableColResizer from "src/components/draggable-col-resizer";
 import { JsonValueTree } from "./DatasetTestMode";
 import { buildCompositeRuntimeConfig } from "../Helpers/compositeRuntimeConfig";
+import { unsavedDefinitionConfig } from "../utils/unsavedDefinition";
 import EvalResultDisplay from "./EvalResultDisplay";
 import useErrorLocalizerPoll from "../hooks/useErrorLocalizerPoll";
 import {
@@ -291,6 +292,7 @@ const SimulationTestMode = React.forwardRef(
       compositeAdhocConfig = null,
       initialExecutionId = null,
       useWorkingCopy = false,
+      unsavedDefinition = null,
     },
     ref,
   ) => {
@@ -1461,6 +1463,7 @@ const SimulationTestMode = React.forwardRef(
                 ...(Object.keys(codeParams || {}).length > 0
                   ? { params: codeParams }
                   : {}),
+                ...unsavedDefinitionConfig(unsavedDefinition),
               },
               ...(_callId
                 ? { call_id: _callId, run_test_id: selectedRunTestId }
@@ -1524,6 +1527,7 @@ const SimulationTestMode = React.forwardRef(
       loadingDetail,
       selectedRunTestId,
       useWorkingCopy,
+      unsavedDefinition,
     ]);
 
     useImperativeHandle(
@@ -2557,6 +2561,7 @@ SimulationTestMode.propTypes = {
   compositeAdhocConfig: PropTypes.object,
   initialExecutionId: PropTypes.string,
   useWorkingCopy: PropTypes.bool,
+  unsavedDefinition: PropTypes.object,
 };
 
 export default SimulationTestMode;

@@ -71,7 +71,7 @@ export default function ProviderManagementSection() {
   const location = useLocation();
   const navigate = useNavigate();
   const [addOpen, setAddOpen] = useState(false);
-  const [addPreset, setAddPreset] = useState("openai");
+  const [addPreset, setAddPreset] = useState(undefined);
   const [quickEditProvider, setQuickEditProvider] = useState(null);
   const [moreAnchorEl, setMoreAnchorEl] = useState(null);
 
@@ -211,7 +211,7 @@ export default function ProviderManagementSection() {
     });
   };
 
-  const openAddProvider = useCallback((presetId = "openai") => {
+  const openAddProvider = useCallback((presetId) => {
     setQuickEditProvider(null);
     setAddPreset(presetId);
     setAddOpen(true);
@@ -295,7 +295,7 @@ export default function ProviderManagementSection() {
                 variant="contained"
                 color="primary"
                 startIcon={<FaIcon name="add" />}
-                onClick={() => openAddProvider("openai")}
+                onClick={() => openAddProvider()}
                 disabled={!canEdit || loading || failed}
                 data-testid="add-provider-key-btn"
               >
@@ -404,7 +404,7 @@ export default function ProviderManagementSection() {
               loading={loading}
               gatewayId={gatewayId}
               canWrite={canEdit}
-              onAdd={() => openAddProvider("openai")}
+              onAdd={() => openAddProvider()}
               managedOffered={managedOffered}
               orgProviders={currentHealth?.providers}
             />
