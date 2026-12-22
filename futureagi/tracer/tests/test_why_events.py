@@ -541,106 +541,19 @@ def test_a_speech_read_over_budget_is_reported_partial_not_dropped():
     assert whole["unchecked"] == []
 
 
-class Catalog:
-    """Stands in for the observed catalog read: answers ``rows`` or raises
-    ``error``, and keeps what it was asked."""
-
-    asked: list = []
-    rows: list = []
-    error: Exception | None = None
-
-    def __init__(self, executor=None, *, catalog_database, deadline=None):
-        self.database = catalog_database
-
-    def execute(self, sql, params, limit):
-        from tracer.services.clickhouse.v2.attribute_catalog_connection import (
-            _validate_catalog_query,
-        )
-        from tracer.services.clickhouse.v2.property_catalog.connection import (
-            PROPERTY_CATALOG_TABLES,
-        )
-
-        # The statement passes the catalog connection's own checks.
-        _validate_catalog_query(
-            sql, database=self.database, allowed_tables=PROPERTY_CATALOG_TABLES
-        )
-        Catalog.asked.append((sql, params, limit))
-        if Catalog.error is not None:
-            raise Catalog.error
-        return Catalog.rows
-
-
-@pytest.fixture
-def catalog(monkeypatch):
-    monkeypatch.setattr(model, "ObservedRead", Catalog)
-    Catalog.asked, Catalog.rows, Catalog.error = [], [], None
-    return Catalog
-
-
-def scoped_project():
-    return Project(id=uuid4(), organization_id=uuid4(), workspace_id=uuid4())
-
-
-def test_the_speech_read_is_skipped_when_the_catalog_lists_no_speech_model(
-    catalog,
-):
-    project = scoped_project()
-    catalog.rows = [{"key_count": 40, "speech_count": 0}]
+def test_the_speech_read_runs_for_every_project():
+    """Nothing says a project has no voice span but the read itself: it runs
+    for a project whose LLM spans alone answer, too."""
     reads = []
 
     def run(query, params):
-        reads.append(params)
-        return [mrow(H0, "gpt-4o", "openai", 10)]
+        reads.append("stt_model" in params)
+        return [] if "stt_model" in params else [mrow(H0, "gpt-4o", "openai", 10)]
 
+    project = Project(id=uuid4(), organization_id=uuid4(), workspace_id=uuid4())
     partial: set[str] = set()
     origin, _ = model.collect(project, *window(), run, partial=partial)
-    assert origin == model.FROM_SPANS
-    # Only the LLM models' read ran, and nothing is partial: the project
-    # never sent a speech model.
-    assert ["stt_model" in params for params in reads] == [False]
-    assert partial == set()
-    (sql_text, params, limit) = catalog.asked[0]
-    assert params == {
-        "organization_id": str(project.organization_id),
-        "workspace_id": str(project.workspace_id),
-        "project_id": str(project.pk),
-        "speech_keys": (sql.STT_MODEL, sql.TTS_MODEL),
-    }
-    assert "observed_attribute_keys" in sql_text and limit == 1
-
-
-@pytest.mark.parametrize(
-    "rows, expected",
-    [
-        ([{"key_count": 40, "speech_count": 1}], True),
-        ([{"key_count": 40, "speech_count": 0}], False),
-        # The catalog holds no key of the project yet: it says nothing.
-        ([{"key_count": 0, "speech_count": 0}], None),
-        ([], None),
-    ],
-)
-def test_the_catalog_says_whether_a_project_sent_a_speech_model(
-    catalog, rows, expected
-):
-    catalog.rows = rows
-    assert model.speech_observed(scoped_project()) is expected
-
-
-def test_the_speech_read_runs_when_the_catalog_cannot_say(catalog):
-    from tracer.services.clickhouse.v2.property_catalog.reader import (
-        PropertyCatalogUnavailable,
-    )
-
-    catalog.error = PropertyCatalogUnavailable("query_failed")
-    project = scoped_project()
-    assert model.speech_observed(project) is None
-    speech = [srow(EARLIER, 5, tts="aura-2"), srow(H1, 5, tts="aura-2")]
-    origin, _ = model.collect(project, *window(), speech_reads([], speech))
-    assert origin == model.FROM_TTS
-    # A project with no workspace is not looked up at all.
-    catalog.asked.clear()
-    assert model.speech_observed(Project(id=uuid4(), organization_id=uuid4())) is None
-    assert catalog.asked == []
+    assert (origin, reads, partial) == (model.FROM_SPANS, [False, True], set())
 
 
 def test_the_speech_read_is_bounded_and_binds_its_attribute_names():
@@ -1058,7 +971,6 @@ def test_events_api_says_the_speech_models_were_not_checked(
         return []
 
     monkeypatch.setattr(events, "clickhouse_rows", run)
-    monkeypatch.setattr(model, "speech_observed", lambda _project: None)
     start, end = window()
     query = {
         "project_id": str(observe_project.id),

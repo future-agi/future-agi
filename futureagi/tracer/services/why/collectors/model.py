@@ -8,27 +8,17 @@ each trace's LLM models, which a speech model is not among. A speech read
 that cannot answer leaves the LLM models as the lane's answer, and the caller
 is told the speech part was not checked (``SPEECH_PART``).
 
-The speech read is skipped when the project's observed attribute catalog
-lists the project's keys and neither speech model key among them: no span of
-the project ever named one. A catalog that cannot answer, or holds no key of
-the project yet, says nothing, and the speech read runs.
+The speech read always runs. A project with no voice span costs it the spans'
+key index and no row, and nothing else says a project has none: the observed
+attribute catalog can list a project's other keys before its speech keys.
 """
 
 import structlog
-from django.conf import settings
 
 from tracer.services.clickhouse.read_budget import (
-    ReadDeadline,
     is_clickhouse_api_read_unavailable_error,
 )
-from tracer.services.clickhouse.v2.property_catalog.reader import (
-    ObservedRead,
-    PropertyCatalogUnavailable,
-    observed_table,
-)
 from tracer.services.clickhouse.v2.query_builders.why_events import (
-    STT_MODEL,
-    TTS_MODEL,
     model_ramp_query,
     speech_ramp_query,
 )
@@ -38,9 +28,6 @@ logger = structlog.get_logger(__name__)
 
 # The part of the lane a ``partial`` set names when its read could not answer.
 SPEECH_PART = "speech"
-# Wall-time cap for the catalog lookup that decides whether to read speech:
-# one project's key rows, so a slow catalog costs the events read little.
-CATALOG_CAP_MS = 500
 
 FROM_SPANS = "from span attribute model"
 FROM_STT = "from span attribute gen_ai.voice.stt.model"
@@ -82,54 +69,10 @@ def is_speech(event: dict) -> bool:
     return isinstance(diff, dict) and diff.get("part") in SPEECH
 
 
-def speech_observed(project) -> bool | None:
-    """Whether the project's observed attribute catalog lists a speech model
-    key: False only when it lists keys of the project and neither of them.
-    None when it cannot say: the project has no workspace, the catalog
-    cannot answer, or it holds no key of the project (not filled yet)."""
-    organization_id = getattr(project, "organization_id", None)
-    workspace_id = getattr(project, "workspace_id", None)
-    if not (organization_id and workspace_id and project.pk):
-        return None
-    try:
-        reader = ObservedRead(
-            catalog_database=settings.PROPERTY_CATALOG_DATABASE,
-            deadline=ReadDeadline.start(CATALOG_CAP_MS),
-        )
-        table = observed_table(reader.database, "observed_attribute_keys")
-        sql = f"""
-SELECT count() AS key_count,
-       countIf(k.attribute_key IN %(speech_keys)s) AS speech_count
-FROM {table} AS k
-PREWHERE k.organization_id = %(organization_id)s
-  AND k.workspace_id = %(workspace_id)s AND k.project_id = %(project_id)s
-"""  # noqa: S608 - the table name is validated; values are bound
-        rows = reader.execute(
-            sql,
-            {
-                "organization_id": str(organization_id),
-                "workspace_id": str(workspace_id),
-                "project_id": str(project.pk),
-                "speech_keys": (STT_MODEL, TTS_MODEL),
-            },
-            1,
-        )
-    except (PropertyCatalogUnavailable, ValueError):
-        logger.info("why_speech_catalog_unavailable", project_id=str(project.pk))
-        return None
-    if not rows or not rows[0].get("key_count"):
-        return None
-    return bool(rows[0].get("speech_count"))
-
-
 def _speech_rows(project, start, end, run, partial=None) -> list[dict]:
-    """The voice spans' hourly speech-model rows. None are read when the
-    catalog shows the project never sent a speech model. When the read
-    cannot answer there are none either, so the LLM models still do, and
-    ``partial`` (a set) gets ``SPEECH_PART``: the speech models were not
-    checked."""
-    if speech_observed(project) is False:
-        return []
+    """The voice spans' hourly speech-model rows. When the read cannot answer
+    there are none, so the LLM models still do, and ``partial`` (a set) gets
+    ``SPEECH_PART``: the speech models were not checked."""
     try:
         rows: list[dict] = run(*speech_ramp_query(project.id, start, end))
     except Exception as exc:
