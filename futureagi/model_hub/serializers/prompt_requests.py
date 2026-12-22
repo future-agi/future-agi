@@ -143,6 +143,10 @@ class PromptCreateDraftResultSerializer(PromptHistoryExecutionSerializer):
             "description",
             "root_template",
         ]
+        # This only describes a response, so skip the model's
+        # (original_template, template_version) uniqueness check: the row it
+        # describes already exists.
+        validators = []
 
 
 class PromptCreateDraftResponseSerializer(serializers.Serializer):

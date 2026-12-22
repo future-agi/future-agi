@@ -1884,6 +1884,7 @@ import type {
   ProjectVersionApi,
   PromptBaseTemplateApi,
   PromptCreateDraftRequestApi,
+  PromptCreateDraftResponseApi,
   PromptDerivedVariablesResponseApi,
   PromptExecutionApi,
   PromptFolderApi,
@@ -77659,24 +77660,55 @@ export const modelHubPromptTemplatesBulkDelete = async (
   );
 };
 
-export type modelHubPromptTemplatesCreateDraftResponse201 = {
-  data: PromptCreateDraftRequestApi;
-  status: 201;
+export type modelHubPromptTemplatesCreateDraftResponse200 = {
+  data: PromptCreateDraftResponseApi;
+  status: 200;
+};
+
+export type modelHubPromptTemplatesCreateDraftResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubPromptTemplatesCreateDraftResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubPromptTemplatesCreateDraftResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubPromptTemplatesCreateDraftResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubPromptTemplatesCreateDraftResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
 };
 
 export type modelHubPromptTemplatesCreateDraftResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 201>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
 };
 
 export type modelHubPromptTemplatesCreateDraftResponseSuccess =
-  modelHubPromptTemplatesCreateDraftResponse201 & {
+  modelHubPromptTemplatesCreateDraftResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type modelHubPromptTemplatesCreateDraftResponseError =
-  modelHubPromptTemplatesCreateDraftResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type modelHubPromptTemplatesCreateDraftResponseError = (
+  | modelHubPromptTemplatesCreateDraftResponse400
+  | modelHubPromptTemplatesCreateDraftResponse403
+  | modelHubPromptTemplatesCreateDraftResponse404
+  | modelHubPromptTemplatesCreateDraftResponse409
+  | modelHubPromptTemplatesCreateDraftResponse500
+  | modelHubPromptTemplatesCreateDraftResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type modelHubPromptTemplatesCreateDraftResponse =
   | modelHubPromptTemplatesCreateDraftResponseSuccess

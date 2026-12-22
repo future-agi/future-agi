@@ -2,7 +2,13 @@
 
 from uuid import uuid4
 
-from model_hub.serializers.prompt_requests import PromptCreateDraftRequestSerializer
+import pytest
+from rest_framework import status as http_status
+
+from model_hub.serializers.prompt_requests import (
+    PromptCreateDraftRequestSerializer,
+    PromptCreateDraftResponseSerializer,
+)
 
 
 def test_create_draft_serializer_accepts_minimal_prompt_config():
@@ -75,3 +81,34 @@ def test_create_draft_serializer_keeps_open_json_values():
     assert serializer.is_valid(), serializer.errors
     assert serializer.validated_data["variable_names"] == {"topic": ["billing"]}
     assert serializer.validated_data["metadata"] == {"tags": ["a", "b"]}
+
+
+@pytest.mark.django_db
+def test_create_draft_success_response_matches_declared_contract(auth_client):
+    response = auth_client.post(
+        "/model-hub/prompt-templates/create-draft/",
+        {
+            "name": "create-draft-contract",
+            "prompt_config": [
+                {
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": [{"type": "text", "text": "Hi {{name}}"}],
+                        }
+                    ],
+                    "configuration": {"model": "gpt-4o-mini"},
+                }
+            ],
+            "variable_names": {"name": ["Ada"]},
+            "metadata": {"source": "contract-test"},
+        },
+        format="json",
+    )
+
+    assert response.status_code == http_status.HTTP_200_OK
+    body = response.json()
+    validator = PromptCreateDraftResponseSerializer(data=body)
+    assert validator.is_valid(), validator.errors
+    assert body["result"]["id"] == body["result"]["root_template"]
+    assert body["result"]["created_version"] == "v1"

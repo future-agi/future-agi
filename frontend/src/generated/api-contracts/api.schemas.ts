@@ -29399,12 +29399,10 @@ export type PromptCreateDraftRequestApiPromptConfigItem = {
 };
 
 export type PromptCreateDraftRequestApiVariableNames = {
-  [key: string]: { [key: string]: unknown };
+  [key: string]: unknown;
 };
 
-export type PromptCreateDraftRequestApiMetadata = {
-  [key: string]: { [key: string]: unknown };
-};
+export type PromptCreateDraftRequestApiMetadata = { [key: string]: unknown };
 
 export interface PromptCreateDraftRequestApi {
   prompt_config: PromptCreateDraftRequestApiPromptConfigItem[];
@@ -29415,6 +29413,77 @@ export interface PromptCreateDraftRequestApi {
   metadata?: PromptCreateDraftRequestApiMetadata;
   prompt_base_template?: string;
   prompt_folder?: string;
+}
+
+export type PromptCreateDraftResultApiOutput = { [key: string]: unknown };
+
+/**
+ *
+Get prompt_config_snapshot with backward compatibility for modelDetail.
+If modelDetail is missing from configuration, generate it from the model name.
+
+ */
+export type PromptCreateDraftResultApiPromptConfigSnapshot = {
+  [key: string]: unknown;
+};
+
+export type PromptCreateDraftResultApiMetadata = { [key: string]: unknown };
+
+export type PromptCreateDraftResultApiVariableNames = {
+  [key: string]: unknown;
+};
+
+export type PromptCreateDraftResultApiEvaluationResults = {
+  [key: string]: unknown;
+};
+
+export type PromptCreateDraftResultApiEvaluationConfigs = {
+  [key: string]: unknown;
+};
+
+export type PromptCreateDraftResultApiLabels = { [key: string]: unknown };
+
+export type PromptCreateDraftResultApiPlaceholders = { [key: string]: unknown };
+
+export interface PromptCreateDraftResultApi {
+  readonly id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 50
+   */
+  template_version: string;
+  readonly output?: PromptCreateDraftResultApiOutput;
+  /**
+  Get prompt_config_snapshot with backward compatibility for modelDetail.
+  If modelDetail is missing from configuration, generate it from the model name.
+   */
+  readonly prompt_config_snapshot?: PromptCreateDraftResultApiPromptConfigSnapshot;
+  /** @minLength 1 */
+  readonly template_name?: string;
+  original_template?: string;
+  readonly metadata?: PromptCreateDraftResultApiMetadata;
+  readonly variable_names?: PromptCreateDraftResultApiVariableNames;
+  evaluation_results?: PromptCreateDraftResultApiEvaluationResults;
+  readonly evaluation_configs?: PromptCreateDraftResultApiEvaluationConfigs;
+  readonly created_at?: string;
+  is_default?: boolean;
+  commit_message?: string;
+  readonly updated_at?: string;
+  is_draft?: boolean;
+  readonly labels?: PromptCreateDraftResultApiLabels;
+  placeholders?: PromptCreateDraftResultApiPlaceholders;
+  prompt_base_template?: string;
+  /** @minLength 1 */
+  created_version: string;
+  /** @minLength 1 */
+  name: string;
+  description: string;
+  root_template: string;
+}
+
+export interface PromptCreateDraftResponseApi {
+  status: boolean;
+  result: PromptCreateDraftResultApi;
 }
 
 export type DerivedVariablePreviewRequestApiContent = {
