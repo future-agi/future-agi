@@ -240,10 +240,8 @@ def test_speaker_similarity_embeddings_kwonly_and_nan_overflow(monkeypatch) -> N
     via_model = evaluate("", "/tmp/cand.wav", "/tmp/ref.wav", "")
     assert via_model["score"] == pytest.approx(0.75, abs=1e-4)
 
-    fake_mod.compute_speaker_similarity = (
-        lambda *, reference_audio, candidate_audio: SimpleNamespace(
-            cosine_similarity=float("nan"), normalized_score=float("nan")
-        )
+    fake_mod.compute_speaker_similarity = lambda *, reference_audio, candidate_audio: (
+        SimpleNamespace(cosine_similarity=float("nan"), normalized_score=float("nan"))
     )
     nan_res = evaluate("", "/tmp/cand.wav", "/tmp/ref.wav", "")
     assert nan_res["status"] == "skipped"
