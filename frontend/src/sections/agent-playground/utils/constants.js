@@ -6,6 +6,7 @@ export const NODE_TYPES = {
   AGENT: "agent",
   HTTP_REQUEST: "http_request",
   CODE_EXECUTION: "code_execution",
+  CONDITIONAL: "conditional",
 };
 
 export const CODE_EXECUTION_LANGUAGES = [
@@ -48,8 +49,73 @@ export const NODE_TYPE_CONFIG = {
     iconSrc: "/assets/icons/ic_actions.svg",
     color: "status.info.fg",
   },
+  [NODE_TYPES.CONDITIONAL]: {
+    id: NODE_TYPES.CONDITIONAL,
+    title: "If/Else",
+    description:
+      "Route the workflow based on conditions, values, or previous outputs",
+    iconSrc: "/assets/icons/ic_branch.svg",
+    color: "status.info.fg",
+  },
   [NODE_TYPES.AGENT]: AGENT_NODE,
 };
+
+// Conditional (If/Else) Node Constants (mirrors backend conditions.py)
+export const CONDITIONAL_ELSE_BRANCH_ID = "else";
+export const CONDITIONAL_MAX_BRANCHES = 10;
+export const CONDITIONAL_MAX_CONDITIONS_PER_BRANCH = 20;
+export const CONDITIONAL_MAX_LABEL_CHARS = 100;
+export const CONDITIONAL_MAX_TEMPLATE_CHARS = 2000;
+export const CONDITIONAL_BRANCH_ID_RE = /^[a-z][a-z0-9_]{0,39}$/;
+
+export const CONDITIONAL_TEMPLATE_FORMATS = [
+  { value: "", label: "Plain variable" },
+  { value: "mustache", label: "Mustache" },
+  { value: "jinja2", label: "Jinja2" },
+];
+
+export const CONDITIONAL_TEMPLATE_FORMAT_VALUES = ["mustache", "jinja2"];
+
+export const CONDITIONAL_OPERATORS = [
+  { value: "==", label: "Equals (==)" },
+  { value: "!=", label: "Not equals (!=)" },
+  { value: ">", label: "Greater than (>)" },
+  { value: "<", label: "Less than (<)" },
+  { value: ">=", label: "Greater or equal (>=)" },
+  { value: "<=", label: "Less or equal (<=)" },
+  { value: "contains", label: "Contains" },
+  { value: "not_contains", label: "Does not contain" },
+  { value: "is_empty", label: "Is empty" },
+  { value: "is_not_empty", label: "Is not empty" },
+  { value: "is_null", label: "Is null" },
+  { value: "is_not_null", label: "Is not null" },
+  { value: "is_blank", label: "Is blank" },
+  { value: "is_not_blank", label: "Is not blank" },
+  { value: "matches", label: "Matches regex" },
+];
+
+export const CONDITIONAL_UNARY_OPERATORS = [
+  "is_empty",
+  "is_not_empty",
+  "is_null",
+  "is_not_null",
+  "is_blank",
+  "is_not_blank",
+];
+
+export const CONDITIONAL_LOGICAL_OPERATORS = [
+  { value: "and", label: "AND" },
+  { value: "or", label: "OR" },
+];
+
+export const DEFAULT_CONDITIONAL_BRANCHES = [
+  {
+    id: "if",
+    label: "If",
+    logical_operator: "and",
+    conditions: [],
+  },
+];
 
 export const AGENT_PLAYGROUND_TABS = [
   {

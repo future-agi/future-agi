@@ -953,7 +953,7 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["HARNESS_VERSIONING_ENABLED"]
     default = "`false`"
     setups = ["S", "D", "H"]
-    text = "`true` records agent, environment and scenario versions for new and edited environments and pins each run to them. `false` is a kill switch: new environments are created unversioned, and environments that already have versions keep them. Turn it on only after `harness_versions_backfill` has run (see INSTALLATION.md, Upgrading, for how to run it)."
+    text = "`true` records agent, environment and scenario versions for new and edited environments and pins each run to them. `false` disables versioning for new environments; existing versions are retained. `bin/install`, `bin/install.ps1` and manual `bin/update apply` start `harness_versions_backfill --auto` after readiness, and Helm install/upgrade starts it after schema bootstrap (scheduled automatic apply does not invoke it). Invocation is not completion: `off` and `already_running` are not `complete`. A failed backfill warns and can be retried with the operator command documented in INSTALLATION.md, Upgrading."
 
     [[part.section.row]]
     keys = ["HARNESS_VERSIONING_NUDGES_ENABLED"]
@@ -1014,6 +1014,36 @@ keeps its default below, so parallelism stays off until you turn it on.
     default = "`false`"
     setups = ["S", "D", "H"]
     text = "`true` starts a build from the reading stored on its agent version instead of reading the agent again. Turn it on after `HARNESS_AGENT_READING_ENABLED`, once the sandbox template carries an agent-learning-kit release that takes `--seed-contract`; a version with no stored reading is still read in the build."
+
+    [[part.section.row]]
+    keys = ["SIMULATE_LIVE_VIEW_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` enables the Simulation Live View experience (`simulate.liveView` capability), live read/events/trial/cost/resume-plan/share/run-group endpoints, and WebSocket push updates for all organizations. `false` keeps the existing polling run page unchanged."
+
+    [[part.section.row]]
+    keys = ["SIMULATE_LIVE_VIEW_ORG_IDS"]
+    default = "Empty"
+    setups = ["S", "D", "H"]
+    text = "Optional comma-separated list of organization UUIDs enabled for Simulation Live View (`simulate.liveView`) while `SIMULATE_LIVE_VIEW_ENABLED` is `false`."
+
+    [[part.section.row]]
+    keys = ["LIVE_VIEW_WS_BATCH_PUBLISH_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` publishes multi-event Simulation Live View commits as a single internal `live_run.event_batch` Channels group message (unpacked to identical per-event WebSocket wire frames). `false` publishes individual `live_run.event` messages so older ASGI workers without `live_run_event_batch` stay compatible during rolling deploys and rollbacks. Turn it on only after every ASGI pod carries `LiveRunConsumer.live_run_event_batch`."
+
+    [[part.section.row]]
+    keys = ["LIVE_VIEW_VAPI_LISTEN_HOST_SUFFIXES"]
+    default = "`.vapi.ai`"
+    setups = ["S", "D", "H"]
+    text = "Comma-separated host suffixes accepted for Vapi `call_monitor` `listen_url` WebSocket endpoints. Production allows only `wss://` URLs whose hostname matches a configured suffix."
+
+    [[part.section.row]]
+    keys = ["LIVE_VIEW_EVENT_RETENTION_DAYS"]
+    default = "`14`"
+    setups = ["S", "D", "H"]
+    text = "Number of days to retain `heartbeat` and `scenario_turn` rows in `simulate_hosted_harness_event` for terminal hosted harness jobs before scheduled pruning."
 
     [[part.section.row]]
     keys = ["HARNESS_DESIGN_REVIEW_ENABLED"]
@@ -3420,6 +3450,12 @@ collected them can be indexed later with `fi-observed-catalog-backfill`
     default = "`3600` (300 to 7200)"
     setups = ["S", "D"]
     text = "Hard limit on the wait, extensions included. It matches the `app` healthcheck's `start_period`: on a slow or busy host a first boot's migrations can take over half an hour."
+
+    [[part.section.row]]
+    keys = ["INSTALL_MIGRATION_TIMEOUT_SECONDS"]
+    default = "`14400` (600 to 86400)"
+    setups = ["D"]
+    text = "How long `./bin/install` waits for the schema migrations (`postgres-schema-bootstrap`) before the rest of the stack starts. If it passes, the installer stops waiting and the migrations keep running; raise it for a very large database."
 
   [[part.section]]
   heading = "Fine-grained limits"

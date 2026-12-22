@@ -1,5 +1,7 @@
 import React from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
+import AlertTitle from "@mui/material/AlertTitle";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 
@@ -52,37 +54,19 @@ export default function ToolDetailsDrawer({ tool, onClose }) {
             </Box>
           )}
           {facts.deprecated && (
-            <Box
-              sx={{
-                p: 1.5,
-                borderRadius: 1,
-                border: "1px solid",
-                borderColor: "warning.light",
-                bgcolor: "warning.lighter",
-                display: "flex",
-                flexDirection: "column",
-                gap: 0.5,
-              }}
-            >
-              <Typography
-                component="h3"
-                typography="s1"
-                fontWeight="fontWeightMedium"
-                color="warning.dark"
-              >
-                Deprecated
-              </Typography>
+            <Alert severity="warning">
+              <AlertTitle component="h3">Deprecated</AlertTitle>
               {facts.deprecationMessage && (
-                <Typography typography="s2" color="warning.dark">
+                <Typography typography="s2">
                   {facts.deprecationMessage}
                 </Typography>
               )}
               {facts.replacedBy && (
-                <Typography typography="s2" color="warning.dark">
+                <Typography typography="s2">
                   {`Replacement: ${facts.replacedBy}`}
                 </Typography>
               )}
-            </Box>
+            </Alert>
           )}
           {marks.length > 0 && (
             <DetailSection title="Annotations">

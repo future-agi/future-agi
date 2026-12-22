@@ -1,5 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
+import Skeleton from "@mui/material/Skeleton";
 
 import StackedRowCards from "../../components/StackedRowCards";
 import { KIND_LABELS, STAGE_LABELS } from "../catalog";
@@ -27,28 +28,31 @@ export default function RuleCards({ rows, onOpen, StatusControl }) {
       getId={(r) => r.id}
       onOpen={onOpen}
       renderTitle={(r) => r.label}
-      renderMeta={(r) => [
-        [KIND_LABELS[r.kind] || r.kind, STAGE_LABELS[r.stage] || r.stage]
-          .filter(Boolean)
-          .join(" · "),
+      renderMeta={(r) =>
         [
-          `Action ${actionName(r.action)}`,
-          // A 0 threshold acts on a match at any score: nothing to say on
-          // the card (the drawer shows the setting).
-          r.threshold === null ||
-          r.threshold === undefined ||
-          Number(r.threshold) === 0
-            ? null
-            : `Threshold ${Number(r.threshold).toFixed(2)}`,
-        ]
-          .filter(Boolean)
-          .join(" · "),
-        r.statsState === "error"
-          ? "Activity not available (7 days)"
-          : r.statsState === "loading"
-            ? "Loading activity…"
-            : `${count(r.triggers)} matches · ${count(r.blocked)} blocked (7 days)`,
-      ]}
+          [KIND_LABELS[r.kind] || r.kind, STAGE_LABELS[r.stage] || r.stage]
+            .filter(Boolean)
+            .join(" · "),
+          [
+            `Action ${actionName(r.action)}`,
+            // A 0 threshold acts on a match at any score: nothing to say on
+            // the card (the drawer shows the setting).
+            r.threshold === null ||
+            r.threshold === undefined ||
+            Number(r.threshold) === 0
+              ? null
+              : `Threshold ${Number(r.threshold).toFixed(2)}`,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+          // A failure is reported once above the list.
+          r.statsState === "error" ? null : r.statsState === "loading" ? (
+            <Skeleton width={160} aria-label="Loading activity" />
+          ) : (
+            `${count(r.triggers)} matches · ${count(r.blocked)} blocked (7 days)`
+          ),
+        ].filter(Boolean)
+      }
       renderStatus={(r) => (StatusControl ? <StatusControl data={r} /> : null)}
     />
   );

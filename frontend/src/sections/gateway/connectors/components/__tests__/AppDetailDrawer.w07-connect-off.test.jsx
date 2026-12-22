@@ -312,7 +312,9 @@ describe("connect ON preserves role behavior", () => {
     await user.click(screen.getByRole("button", { name: "Disconnect app" }));
     const confirm = screen.getByRole("dialog", { name: "Disconnect Docs?" });
     expect(
-      within(confirm).getByText(/Future AGI removes the stored key\./),
+      within(confirm).getByText(
+        /Future AGI removes the stored key but doesn.t revoke it\./,
+      ),
     ).toBeVisible();
     await user.click(
       within(confirm).getByRole("button", { name: "Disconnect app" }),
