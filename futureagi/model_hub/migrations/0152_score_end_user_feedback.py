@@ -20,8 +20,8 @@ UPDATE_SAFETY = {
         "end_user rows share (trace, label) or (observation_span, label) before "
         "rebuilding the original indexes concurrently."
     ),
-    "reviewer": "",
-    "review": "",
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/14714#discussion_r5012996994",
     "large_volume_rehearsal": True,
 }
 
