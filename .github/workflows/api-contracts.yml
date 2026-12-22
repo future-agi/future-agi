@@ -594,6 +594,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          # The PR merge commit has dev as its first parent. Queue groups can span several merges.
+          fetch-depth: ${{ github.event_name == 'merge_group' && '0' || '2' }}
           persist-credentials: false
 
       - name: Require private EE checkout token
@@ -767,6 +769,22 @@ jobs:
           path: api_contracts/openapi/openapi.json
           if-no-files-found: error
           retention-days: 30
+
+      - name: Check public API changes against dev
+        if: github.base_ref == 'dev' || needs.changes.outputs.queue_target == 'dev'
+        working-directory: .
+        env:
+          DEV_SHA: ${{ github.event.pull_request.base.sha || 'origin/dev' }}
+        # The checkout is the PR merge commit with depth 2. When dev moves
+        # between the event and the merge ref, the event's base sha is not
+        # in that history; HEAD^1 is the dev commit this run merges into.
+        run: |
+          base="$DEV_SHA"
+          if ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            echo "::notice::$base is not in this checkout; comparing against HEAD^1 (the dev side of the merge commit)."
+            base="$(git rev-parse HEAD^1)"
+          fi
+          bash scripts/openapi-v3/check-changes.sh "$base"
 
       # The Swagger check leaves the regenerated schema in the working tree;
       # refresh the MCP manifest from it and publish only those two files.
@@ -969,9 +987,23 @@ jobs:
           persist-credentials: false
       - id: scope
         run: |
-          if ! git diff --quiet HEAD^ HEAD -- api_contracts scripts/openapi-v3 .github/workflows/api-contracts.yml; then
+          if ! git diff --quiet HEAD^ HEAD -- api_contracts futureagi/mcp_server/catalog scripts/openapi-v3 .github/workflows/api-contracts.yml; then
             echo 'check=true' >> "$GITHUB_OUTPUT"
           fi
+      # Only fetch history for relevant dev PRs. Compare the contributor's
+      # own Swagger with its branch point even if dev advanced meanwhile.
+      - uses: actions/checkout@v4
+        if: steps.scope.outputs.check == 'true' && github.base_ref == 'dev'
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            api_contracts/openapi
+            scripts/openapi-v3
+            futureagi/mcp_server/catalog
+            frontend/.nvmrc
+          sparse-checkout-cone-mode: false
       - uses: actions/setup-node@v4
         if: steps.scope.outputs.check == 'true'
         with:
@@ -989,6 +1021,12 @@ jobs:
           node --test generate.test.mjs
           node generate.mjs
           bash check-go.sh
+
+      - name: Check public API changes on forks
+        if: steps.scope.outputs.check == 'true' && github.base_ref == 'dev'
+        env:
+          DEV_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash scripts/openapi-v3/check-changes.sh "$DEV_SHA"
 
   contracts-pass:
     name: API Contracts Pass

@@ -240,3 +240,13 @@ def require_gateway_admin(request) -> None:
     """Raise 403 GATEWAY_ADMIN_ONLY unless ``is_gateway_admin(request)``."""
     if not is_gateway_admin(request):
         raise GatewayAdminRefused()
+
+
+class IsOrgGatewayAdminRole(BasePermission):
+    """The role check alone: True for an org Owner or Admin, False otherwise,
+    never raising. For use inside a composed permission (``A | (B & this)``),
+    where a raise would skip the other operands and DRF's own denial; such a
+    route keeps DRF's default 403 body."""
+
+    def has_permission(self, request, view):
+        return is_gateway_admin(request)

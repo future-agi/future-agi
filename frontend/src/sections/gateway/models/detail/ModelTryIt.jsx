@@ -1,4 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
 import { CustomTabs } from "src/components/tabs/tabs";
 import {
@@ -18,7 +24,6 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import { alpha } from "@mui/material/styles";
 
 import { ClosableDialog } from "src/components/custom-dialog";
 import {
@@ -28,9 +33,16 @@ import {
   testsUnavailable,
 } from "../../components/gateway-test-request";
 import { GATEWAY_MONO } from "../../utils/fonts";
-import { buildModelQuickstartSnippets, ProviderLogoBadge } from "./providerBrand";
+import { FIELD_ROW_KEEP, fieldRowSx } from "../../components/frame/fieldRow";
+import {
+  buildModelQuickstartSnippets,
+  ProviderLogoBadge,
+} from "./providerBrand";
 import GatewayEndpointAlert from "./GatewayEndpointAlert";
-import { isPlaceholderEndpoint, resolveModelEndpoint } from "./endpointResolver";
+import {
+  isPlaceholderEndpoint,
+  resolveModelEndpoint,
+} from "./endpointResolver";
 import { ACCESS } from "../catalogRows";
 import { extractGatewayModelPricing } from "../orgServed";
 
@@ -83,9 +95,7 @@ function sanitizeTryErrorMessage(raw, fallback = "Gateway request failed.") {
   if (/<\s*(?:!doctype|html|head|body)\b/i.test(text)) {
     const titleMatch = /<title[^>]*>([^<]+)<\/title>/i.exec(text);
     const title = titleMatch?.[1]?.trim();
-    return title
-      ? `Gateway playground request failed (${title}).`
-      : fallback;
+    return title ? `Gateway playground request failed (${title}).` : fallback;
   }
   return text;
 }
@@ -99,7 +109,11 @@ function resolveModelRatePerMillion(row, side) {
     return Number(direct);
   }
   const perToken = side === "input" ? m.prices?.prompt : m.prices?.completion;
-  if (perToken != null && perToken !== "" && Number.isFinite(Number(perToken))) {
+  if (
+    perToken != null &&
+    perToken !== "" &&
+    Number.isFinite(Number(perToken))
+  ) {
     return Number(perToken) * 1e6;
   }
   return null;
@@ -182,7 +196,10 @@ async function streamModelResponse({
 
   const emit = (streaming, extra = {}) => {
     const now = performance.now();
-    const elapsedSec = Math.max(0.05, (now - (firstTokenAt ?? startedAt)) / 1000);
+    const elapsedSec = Math.max(
+      0.05,
+      (now - (firstTokenAt ?? startedAt)) / 1000,
+    );
     const inTok = Number.isFinite(usage?.prompt_tokens)
       ? usage.prompt_tokens
       : null;
@@ -200,7 +217,9 @@ async function streamModelResponse({
       toolCalls: [...toolCallsMap.entries()]
         .sort(([a], [b]) => a - b)
         .map(([, tc]) => tc),
-      ttftMs: firstTokenAt ? Math.round(firstTokenAt - startedAt) : extra.ttftMs ?? null,
+      ttftMs: firstTokenAt
+        ? Math.round(firstTokenAt - startedAt)
+        : extra.ttftMs ?? null,
       totalMs: Math.round(now - startedAt),
       tokPerSec,
       inputTokens: inTok,
@@ -213,7 +232,10 @@ async function streamModelResponse({
   const applyResult = (result) => {
     const statusCode = Number(result?.status_code);
     const resultBody = result?.body || {};
-    if ((Number.isFinite(statusCode) && statusCode >= 400) || resultBody.error) {
+    if (
+      (Number.isFinite(statusCode) && statusCode >= 400) ||
+      resultBody.error
+    ) {
       const msg =
         resultBody?.error?.message ||
         result?.message ||
@@ -298,7 +320,8 @@ async function streamModelResponse({
               type: tc?.type || prev.type,
               function: {
                 name: prev.function.name + (tc?.function?.name || ""),
-                arguments: prev.function.arguments + (tc?.function?.arguments || ""),
+                arguments:
+                  prev.function.arguments + (tc?.function?.arguments || ""),
               },
             });
           });
@@ -332,7 +355,8 @@ async function streamModelResponse({
             type: tc?.type || prev.type,
             function: {
               name: prev.function.name + (tc?.function?.name || ""),
-              arguments: prev.function.arguments + (tc?.function?.arguments || ""),
+              arguments:
+                prev.function.arguments + (tc?.function?.arguments || ""),
             },
           });
         });
@@ -352,7 +376,12 @@ async function streamModelResponse({
 
 function TelemetryBar({ run, inputPerM, outputPerM }) {
   if (!run || run.error) return null;
-  const cost = estimateCost(run.inputTokens, run.outputTokens, inputPerM, outputPerM);
+  const cost = estimateCost(
+    run.inputTokens,
+    run.outputTokens,
+    inputPerM,
+    outputPerM,
+  );
   const tokensText =
     run.inputTokens != null || run.outputTokens != null
       ? `${run.inputTokens ?? 0} in / ${run.outputTokens ?? 0} out`
@@ -379,7 +408,10 @@ function TelemetryBar({ run, inputPerM, outputPerM }) {
       }}
     >
       {items.map((item) => (
-        <Box key={item.label} sx={{ display: "inline-flex", alignItems: "baseline", gap: 0.6 }}>
+        <Box
+          key={item.label}
+          sx={{ display: "inline-flex", alignItems: "baseline", gap: 0.6 }}
+        >
           <Typography typography="s3" color="text.secondary">
             {item.label}
           </Typography>
@@ -387,7 +419,10 @@ function TelemetryBar({ run, inputPerM, outputPerM }) {
             typography="s3"
             fontWeight={600}
             color="text.primary"
-            sx={{ fontFamily: GATEWAY_MONO, fontVariantNumeric: "tabular-nums" }}
+            sx={{
+              fontFamily: GATEWAY_MONO,
+              fontVariantNumeric: "tabular-nums",
+            }}
           >
             {item.value}
           </Typography>
@@ -417,7 +452,7 @@ function ResponsePane({
       data-testid={testId}
       sx={{
         border: "1px solid",
-        borderColor: run?.streaming ? "primary.main" : "divider",
+        borderColor: "divider",
         borderRadius: 1.5,
         overflow: "hidden",
         bgcolor: "background.paper",
@@ -439,7 +474,9 @@ function ResponsePane({
           gap: 1,
         }}
       >
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
+        <Box
+          sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}
+        >
           <ProviderLogoBadge vendor={vendor} modelId={modelId} size={26} />
           <Box sx={{ minWidth: 0 }}>
             <Typography typography="s2" fontWeight={600} noWrap>
@@ -448,26 +485,29 @@ function ResponsePane({
             <Typography
               typography="s3"
               color="text.secondary"
-              sx={{ fontFamily: GATEWAY_MONO, fontSize: 10 }}
+              sx={{ fontFamily: GATEWAY_MONO }}
               noWrap
             >
-              {run?.model && run.model !== modelId ? `${modelId} → ${run.model}` : modelId}
+              {run?.model && run.model !== modelId
+                ? `${modelId} → ${run.model}`
+                : modelId}
             </Typography>
           </Box>
         </Box>
-        <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, flexShrink: 0 }}>
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 0.75,
+            flexShrink: 0,
+          }}
+        >
           {run?.streaming && (
-            <Chip
-              size="small"
-              color="primary"
-              variant="outlined"
-              label="Streaming…"
-            />
+            <Chip size="small" variant="outlined" label="Streaming…" />
           )}
           {run && !run.streaming && !run.error && (
             <Chip
               size="small"
-              color="success"
               variant="outlined"
               label={`${run.totalMs} ms`}
               sx={{ fontFamily: GATEWAY_MONO }}
@@ -490,7 +530,8 @@ function ResponsePane({
             }}
           >
             <Typography typography="s2" color="text.secondary">
-              Click any starter prompt above or type a message below to stream a live response.
+              Click any starter prompt above or type a message below to stream a
+              live response.
             </Typography>
           </Box>
         ) : run.error ? (
@@ -500,7 +541,11 @@ function ResponsePane({
             {run.content ? (
               <Typography
                 typography="s1"
-                sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", lineHeight: 1.65 }}
+                sx={{
+                  whiteSpace: "pre-wrap",
+                  overflowWrap: "anywhere",
+                  lineHeight: 1.65,
+                }}
               >
                 {run.content}
                 {run.streaming && (
@@ -537,12 +582,12 @@ function ResponsePane({
                   sx={{
                     px: 1.5,
                     py: 0.75,
-                    bgcolor: (theme) => alpha(theme.palette.primary.main, 0.1),
+                    bgcolor: "background.neutral",
                     borderBottom: "1px solid",
                     borderColor: "divider",
                   }}
                 >
-                  <Typography typography="s3" fontWeight={600} color="primary.main">
+                  <Typography typography="s3" fontWeight="fontWeightMedium">
                     Parsed tool calls ({run.toolCalls.length})
                   </Typography>
                 </Box>
@@ -553,8 +598,8 @@ function ResponsePane({
                     p: 1.5,
                     bgcolor: "background.neutral",
                     color: "text.primary",
+                    typography: "s3",
                     fontFamily: GATEWAY_MONO,
-                    fontSize: 11,
                     overflowX: "auto",
                   }}
                 >
@@ -642,11 +687,10 @@ function ViewApiModal({
   return (
     <ClosableDialog open={open} onClose={onClose} maxWidth="md" fullWidth>
       <DialogTitle>
-        <Typography typography="m1" fontWeight={600}>
-          View API Request
-        </Typography>
+        <Typography typography="m1">View API request</Typography>
         <Typography typography="s3" color="text.secondary">
-          Exact runnable request matching your current Playground prompt and controls.
+          Exact runnable request matching your current Playground prompt and
+          controls.
         </Typography>
       </DialogTitle>
       <DialogContent sx={{ pt: 0 }}>
@@ -660,7 +704,13 @@ function ViewApiModal({
             mb: 1.5,
           }}
         >
-          <CustomTabs value={lang} onChange={(_, v) => setLang(v)}>
+          {/* The row's own line runs under the Copy button too, so the
+              tabs drop the theme's rail instead of doubling it. */}
+          <CustomTabs
+            value={lang}
+            onChange={(_, v) => setLang(v)}
+            sx={{ boxShadow: "none" }}
+          >
             <Tab value="curl" label="cURL" />
             <Tab value="python" label="Python" />
             <Tab value="typescript" label="TypeScript" />
@@ -677,8 +727,8 @@ function ViewApiModal({
             borderRadius: 1.25,
             bgcolor: "background.neutral",
             color: "text.primary",
+            typography: "s3",
             fontFamily: GATEWAY_MONO,
-            fontSize: 11,
             lineHeight: 1.6,
             overflowX: "auto",
             maxHeight: 400,
@@ -723,22 +773,23 @@ function ViewApiModal({
                   ...(system?.trim()
                     ? [{ role: "system", content: system.trim() }]
                     : []),
-                  { role: "user", content: prompt || STARTER_PROMPTS[0].prompt },
+                  {
+                    role: "user",
+                    content: prompt || STARTER_PROMPTS[0].prompt,
+                  },
                 ],
                 stream: true,
                 params: { temperature, max_tokens: maxTokens },
               });
               onClose();
             }}
-            variant="outlined"
+            variant="contained"
+            color="primary"
             size="small"
           >
             Open in API tab
           </Button>
         )}
-        <Button onClick={onClose} variant="contained" color="primary" size="small">
-          Close
-        </Button>
       </DialogActions>
     </ClosableDialog>
   );
@@ -805,10 +856,14 @@ export default function ModelTryIt({
   }, [catalogRows, row.id]);
 
   const compareModel =
-    compareOptions.find((m) => m.id === current.compareModelId) || compareOptions[0];
+    compareOptions.find((m) => m.id === current.compareModelId) ||
+    compareOptions[0];
+  const showCompareSelect = Boolean(current.compareEnabled && compareModel);
 
   const primaryRun = current.runs?.[row.id] || null;
-  const compareRun = compareModel ? current.runs?.[compareModel.id] || null : null;
+  const compareRun = compareModel
+    ? current.runs?.[compareModel.id] || null
+    : null;
   const isRunning = Boolean(primaryRun?.streaming || compareRun?.streaming);
 
   const stopAll = useCallback(() => {
@@ -845,7 +900,10 @@ export default function ModelTryIt({
           ? overrideOpts.toolsEnabled
           : current.toolsEnabled;
 
-      const targets = [row.id, ...(useCompare && compareModel ? [compareModel.id] : [])];
+      const targets = [
+        row.id,
+        ...(useCompare && compareModel ? [compareModel.id] : []),
+      ];
 
       const controllers = targets.map(() => new AbortController());
       controllersRef.current = controllers;
@@ -868,7 +926,8 @@ export default function ModelTryIt({
               }));
             },
           }).catch((err) => {
-            if (err?.name === "AbortError" || err?.code === "ERR_CANCELED") return;
+            if (err?.name === "AbortError" || err?.code === "ERR_CANCELED")
+              return;
             setState((prev) => ({
               ...prev,
               runs: {
@@ -922,7 +981,12 @@ export default function ModelTryIt({
           severity="info"
           action={
             onOpenApi ? (
-              <Button size="small" color="inherit" onClick={onOpenApi}>
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                onClick={onOpenApi}
+              >
                 View API
               </Button>
             ) : null
@@ -945,32 +1009,43 @@ export default function ModelTryIt({
           justifyContent: "space-between",
           flexWrap: "wrap",
           gap: 1.5,
+          // With the labelled Compare with select shown, the switches and
+          // buttons line up with its box.
+          ...(showCompareSelect && fieldRowSx),
         }}
       >
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
+        <Box
+          className={FIELD_ROW_KEEP}
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 1.5,
+            flexWrap: "wrap",
+            ...(showCompareSelect && fieldRowSx),
+          }}
+        >
           <FormControlLabel
             sx={{ m: 0 }}
             control={
               <Switch
                 size="small"
                 disabled={compareOptions.length === 0}
-                checked={Boolean(current.compareEnabled) && compareOptions.length > 0}
+                checked={
+                  Boolean(current.compareEnabled) && compareOptions.length > 0
+                }
                 onChange={(e) => patch({ compareEnabled: e.target.checked })}
                 inputProps={{ "data-testid": "compare-mode-toggle" }}
               />
             }
-            label={
-              <Typography typography="s2" fontWeight={600}>
-                Compare Model
-              </Typography>
-            }
+            label={<Typography typography="s2">Compare model</Typography>}
           />
-          {current.compareEnabled && compareModel && (
+          {showCompareSelect && (
             <TextField
               select
               size="small"
               value={compareModel.id}
               onChange={(e) => patch({ compareModelId: e.target.value })}
+              label="Compare with"
               sx={{ minWidth: 230 }}
               inputProps={{ "data-testid": "compare-model-select" }}
             >
@@ -991,11 +1066,7 @@ export default function ModelTryIt({
                 inputProps={{ "data-testid": "tools-mode-toggle" }}
               />
             }
-            label={
-              <Typography typography="s2" fontWeight={500}>
-                Tool Calling
-              </Typography>
-            }
+            label={<Typography typography="s2">Tool calling</Typography>}
           />
         </Box>
 
@@ -1003,12 +1074,10 @@ export default function ModelTryIt({
           <Button
             size="small"
             variant="outlined"
-            sx={{ bgcolor: current.showControls ? "action.selected" : undefined }}
-            color={current.showControls ? "primary" : "inherit"}
             onClick={() => patch({ showControls: !current.showControls })}
             data-testid="toggle-controls-btn"
           >
-            {current.showControls ? "Hide Controls" : "Controls"}
+            {current.showControls ? "Hide controls" : "Controls"}
           </Button>
           <Button
             size="small"
@@ -1017,7 +1086,7 @@ export default function ModelTryIt({
             onClick={() => setApiModalOpen(true)}
             data-testid="view-api-request-btn"
           >
-            View API Request
+            View API request
           </Button>
         </Box>
       </Box>
@@ -1038,7 +1107,7 @@ export default function ModelTryIt({
           }}
         >
           <TextField
-            label="System Prompt"
+            label="System prompt"
             size="small"
             multiline
             minRows={3}
@@ -1049,7 +1118,11 @@ export default function ModelTryIt({
           <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
             <Box>
               <Box sx={{ display: "flex", justifyContent: "space-between" }}>
-                <Typography typography="s3" color="text.secondary" fontWeight={600}>
+                <Typography
+                  typography="s3"
+                  color="text.secondary"
+                  fontWeight={600}
+                >
                   Temperature
                 </Typography>
                 <Typography typography="s3" sx={{ fontFamily: GATEWAY_MONO }}>
@@ -1067,8 +1140,8 @@ export default function ModelTryIt({
             </Box>
             <Box>
               <Box sx={{ display: "flex", justifyContent: "space-between" }}>
-                <Typography typography="s3" color="text.secondary" fontWeight={600}>
-                  Max Tokens
+                <Typography typography="s3" color="text.secondary">
+                  Max tokens
                 </Typography>
                 <Typography typography="s3" sx={{ fontFamily: GATEWAY_MONO }}>
                   {current.maxTokens ?? 1024}
@@ -1092,7 +1165,12 @@ export default function ModelTryIt({
         data-testid="starter-prompt-pills"
         sx={{ display: "flex", flexWrap: "wrap", gap: 1, alignItems: "center" }}
       >
-        <Typography typography="s3" color="text.secondary" fontWeight={600} sx={{ mr: 0.5 }}>
+        <Typography
+          typography="s3"
+          color="text.secondary"
+          fontWeight={600}
+          sx={{ mr: 0.5 }}
+        >
           Quick try:
         </Typography>
         {STARTER_PROMPTS.map((starter) => (
@@ -1104,16 +1182,7 @@ export default function ModelTryIt({
             disabled={isRunning}
             onClick={() => handleStarterClick(starter)}
             data-testid={`starter-pill-${starter.id}`}
-            sx={(theme) => ({
-              cursor: "pointer",
-              fontWeight: 600,
-              px: 0.5,
-              borderColor: alpha(theme.palette.primary.main, 0.35),
-              "&:hover": {
-                bgcolor: alpha(theme.palette.primary.main, 0.1),
-                borderColor: theme.palette.primary.main,
-              },
-            })}
+            sx={{ cursor: "pointer" }}
           />
         ))}
       </Box>
@@ -1141,6 +1210,7 @@ export default function ModelTryIt({
           minRows={3}
           maxRows={8}
           size="small"
+          label="Prompt"
           placeholder={`Ask ${row.name} anything… (⌘/Ctrl + Enter to stream live)`}
           value={current.prompt}
           onChange={(e) => patch({ prompt: e.target.value })}
@@ -1172,7 +1242,7 @@ export default function ModelTryIt({
               <>
                 <Button
                   size="small"
-                  variant="text"
+                  variant="outlined"
                   color="inherit"
                   onClick={() => patch({ runs: {} })}
                   data-testid="try-clear-btn"
@@ -1207,7 +1277,9 @@ export default function ModelTryIt({
                 size="small"
                 variant="contained"
                 color="primary"
-                disabled={!current.prompt.trim() || playgroundDisabled || !gatewayId}
+                disabled={
+                  !current.prompt.trim() || playgroundDisabled || !gatewayId
+                }
                 data-testid="try-run-btn"
                 sx={{ px: 2.5 }}
               >

@@ -97,29 +97,35 @@ logger = structlog.get_logger(__name__)
 # (and is billed) sequentially inside the request.
 MAX_STANDALONE_EVALS_PER_REQUEST = 20
 
-# Upper bound on synchronous batch size for POST /sdk/api/v1/new-eval/.
-# Larger batches should pass is_async=true.
-MAX_SYNC_NEW_EVAL_BATCH_SIZE = 20
+# Optional upper bound on synchronous batch size for POST /sdk/api/v1/new-eval/.
+# Off by default: released SDKs send a whole batch in one synchronous request and
+# do not split it, so a default cap would refuse batches that ran before. Set
+# settings.SDK_NEW_EVAL_MAX_SYNC_BATCH_SIZE to a positive int to enable it.
+MAX_SYNC_NEW_EVAL_BATCH_SIZE: int | None = None
 
-# Default wall-clock budget (seconds) for a synchronous batched new-eval call.
-# Checked only between items: once it is spent the next item is not started
-# and the response carries the completed items. A started item always finishes,
-# so a charged result is never turned into a timeout.
-DEFAULT_SYNC_NEW_EVAL_TIMEOUT_SECONDS = 55.0
+# Optional wall-clock budget (seconds) for a synchronous batched new-eval call.
+# Off by default, for the same reason as the batch cap. When set through
+# settings.SDK_NEW_EVAL_SYNC_TIMEOUT_SECONDS, it is checked only between items:
+# once it is spent the next item is not started and the response carries the
+# completed items. A started item always finishes, so a charged result is never
+# turned into a timeout.
+DEFAULT_SYNC_NEW_EVAL_TIMEOUT_SECONDS: float | None = None
 
 # Threshold (ms) above which structured timing logs flag slow_tail=True.
 DEFAULT_SLOW_SYNC_NEW_EVAL_LOG_MS = 10_000.0
 
 
-def _sync_new_eval_max_batch_size() -> int:
+def _sync_new_eval_max_batch_size() -> int | None:
     raw = getattr(
         settings, "SDK_NEW_EVAL_MAX_SYNC_BATCH_SIZE", MAX_SYNC_NEW_EVAL_BATCH_SIZE
     )
+    if raw is None:
+        return None
     try:
         value = int(raw)
     except (TypeError, ValueError):
         return MAX_SYNC_NEW_EVAL_BATCH_SIZE
-    return value if value > 0 else MAX_SYNC_NEW_EVAL_BATCH_SIZE
+    return value if value > 0 else None
 
 
 def _sync_new_eval_timeout_seconds() -> float | None:
@@ -939,7 +945,7 @@ class StandaloneEvalView_v2(APIView):
                 timing_batch_size = batch_size
                 if not is_async:
                     max_sync_batch = _sync_new_eval_max_batch_size()
-                    if batch_size > max_sync_batch:
+                    if max_sync_batch is not None and batch_size > max_sync_batch:
                         return self._gm.custom_error_response(
                             400,
                             f"Synchronous batch size {batch_size} exceeds maximum "
@@ -1217,8 +1223,9 @@ class ConfigureEvaluationsView(APIView):
 
             ExternalEvalConfig.objects.create(
                 organization=user_organization,
+                workspace=getattr(request, "workspace", None),
                 eval_template=eval_template,
-                name=custom_eval_name,
+                name=custom_eval_name or eval_template.name,
                 config=serializer.validated_data.get("config", {}),
                 mapping=serializer.validated_data.get("inputs", {}),
                 model=serializer.validated_data.get("model_name"),

@@ -866,7 +866,9 @@ class TestValidateCredentials:
                 self.URL, self._payload(agent_name="support-agent"), format="json"
             )
 
-        assert self._result(response) == {"valid": True}
+        result = self._result(response)
+        assert result["valid"] is False
+        assert result["error"].startswith("dispatch_timeout:")
         methods = ["CreateRoom", "CreateDispatch"]
         deadlines = [work_end, work_end]
         if not past_deadline:
@@ -940,6 +942,65 @@ class TestValidateCredentials:
         result = self._result(response)
         assert result["valid"] is False
         assert result["error"].startswith("agent_not_found:")
+        assert "support-agent" in result["error"]
+        assert _sent_methods(livekit_server) == [
+            "CreateRoom",
+            "CreateDispatch",
+            "DeleteRoom",
+        ]
+
+    @pytest.mark.parametrize("status_code", [401, 403])
+    def test_validate_credentials_fails_when_dispatch_permission_is_denied(
+        self, auth_client, fake_dns, livekit_server, status_code
+    ):
+        livekit_server.answers["CreateDispatch"] = (status_code, {})
+
+        response = auth_client.post(
+            self.URL, self._payload(agent_name="support-agent"), format="json"
+        )
+
+        result = self._result(response)
+        assert result["valid"] is False
+        assert result["error"].startswith("dispatch_permission_denied:")
+        assert "support-agent" in result["error"]
+        assert _sent_methods(livekit_server) == [
+            "CreateRoom",
+            "CreateDispatch",
+            "DeleteRoom",
+        ]
+
+    @pytest.mark.parametrize("status_code", [408, 504])
+    def test_validate_credentials_fails_when_dispatch_times_out_http(
+        self, auth_client, fake_dns, livekit_server, status_code
+    ):
+        livekit_server.answers["CreateDispatch"] = (status_code, {})
+
+        response = auth_client.post(
+            self.URL, self._payload(agent_name="support-agent"), format="json"
+        )
+
+        result = self._result(response)
+        assert result["valid"] is False
+        assert result["error"].startswith("dispatch_timeout:")
+        assert "support-agent" in result["error"]
+        assert _sent_methods(livekit_server) == [
+            "CreateRoom",
+            "CreateDispatch",
+            "DeleteRoom",
+        ]
+
+    def test_validate_credentials_fails_when_dispatch_returns_server_error(
+        self, auth_client, fake_dns, livekit_server
+    ):
+        livekit_server.answers["CreateDispatch"] = (500, {})
+
+        response = auth_client.post(
+            self.URL, self._payload(agent_name="support-agent"), format="json"
+        )
+
+        result = self._result(response)
+        assert result["valid"] is False
+        assert result["error"].startswith("dispatch_failed:")
         assert "support-agent" in result["error"]
         assert _sent_methods(livekit_server) == [
             "CreateRoom",

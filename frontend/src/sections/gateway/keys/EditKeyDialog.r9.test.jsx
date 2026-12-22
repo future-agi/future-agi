@@ -74,7 +74,7 @@ describe.each([
     expect(screen.getByRole("button", { name: "Clear expiry" })).toBeVisible();
   });
 
-  it("gives every field the same 32 px height", () => {
+  it("gives every field the theme's small size, with no forced height", () => {
     show(keyData);
     const roots = [
       screen.getByRole("textbox", { name: /^Name/ }),
@@ -84,8 +84,7 @@ describe.each([
       screen.getByLabelText("Expiry"),
     ].map((input) => input.closest(".MuiInputBase-root"));
     for (const root of roots) {
-      const style = window.getComputedStyle(root);
-      expect(style.height === "32px" || style.minHeight === "32px").toBe(true);
+      expect(root).toHaveClass("MuiInputBase-sizeSmall");
     }
   });
 

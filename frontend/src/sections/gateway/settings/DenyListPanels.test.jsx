@@ -120,8 +120,11 @@ describe("Deny list panels", () => {
     h.error = new Error("boom");
     renderPanels();
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "Couldn't read the deny lists. Try again in a moment.",
+      "Couldn't read the deny lists.",
     );
+    expect(
+      screen.getByRole("button", { name: "Try again" }),
+    ).toBeInTheDocument();
   });
 
   it("adds a tool with a merge patch of the tool_policy deny list only", async () => {

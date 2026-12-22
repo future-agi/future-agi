@@ -7,9 +7,9 @@ import { isMCPTurnedOff } from "../utils";
 export const CLIENTS_OFF_MEMBER_LINE =
   "Client authorization is off. Ask an Owner or Admin of this organization to turn it on.";
 export const CLIENTS_OFF_ADMIN_LINE =
-  "Client authorization is off for this deployment. It lets MCP clients sign in to the gateway with OAuth instead of a personal gateway API key.";
+  "Client authorization is off for this deployment. It lets MCP clients sign in with OAuth instead of a gateway API key.";
 export const CLIENTS_OFF_ADMIN_REMEDY =
-  "It is a deployment setting, so it can't be turned on from this page. For a self-hosted gateway, ask your operator to set AGENTCC_MCP_CLIENT_OAUTH_ENABLED to true for both the platform and the gateway, turn on mcp.oauth, and restart both.";
+  "It's a deployment setting, so it can't be turned on here. On a self-hosted gateway, ask your operator to set AGENTCC_MCP_CLIENT_OAUTH_ENABLED=true on the platform and gateway, turn on mcp.oauth, and restart both.";
 export const CLIENTS_SETUP_DOCS =
   'Setup steps: docs/gateway/mcp.md, section "Independent deployment sub-features", in your Future AGI checkout.';
 

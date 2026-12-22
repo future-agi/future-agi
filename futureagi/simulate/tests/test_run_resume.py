@@ -151,6 +151,7 @@ def test_resume_is_recorded_on_the_run_and_shown_on_its_read(
         "finished": 1,
         "unfinished": 1,
         "history": [],
+        "retried_count": 0,
     }
     [entry] = _read(auth_client, interrupted_run)["history"]
     assert (entry["by"], entry["calls"]) == (str(user.id), 1)
@@ -302,6 +303,7 @@ def test_a_completed_run_with_unfinished_calls_can_be_resumed(
         "finished": 1,
         "unfinished": 1,
         "history": [],
+        "retried_count": 0,
     }
 
     response = _resume(auth_client, finished_run)
