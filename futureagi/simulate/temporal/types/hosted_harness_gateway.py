@@ -110,6 +110,7 @@ class HostedHarnessLaunchFailureInput:
     domain: str = ""
     # False for a refusal no retry changes, whose own words a person then reads.
     retryable: bool = True
+    source_ref_kind: str = ""
     slot_id: str | None = None
     cycle_start: int | None = None
 
