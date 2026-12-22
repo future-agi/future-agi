@@ -3,7 +3,6 @@ package server
 import (
 	"fmt"
 	"net/http"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,8 +34,8 @@ const maxModelSuggestions = 3
 //     which are off: 403 future_agi_credits_off naming who turns them on
 //     (the Future AGI account team; the console has no control for it);
 //  3. nothing the org can use or the gateway knows serves it, or the org
-//     lists it in another letter case: 404 model_not_found with up to three
-//     close ids the key could call;
+//     lists it in another letter case and the key may call that model: 404
+//     model_not_found with up to three close ids the key may call;
 //  4. otherwise (a model only the gateway's own providers serve, or one
 //     Future AGI credits cannot bill): 403 permission_denied, as before.
 func (h *Handlers) modelNotServed(rc *models.RequestContext, orgCfg *tenant.OrgConfig, model string) *models.APIError {
@@ -46,7 +45,7 @@ func (h *Handlers) modelNotServed(rc *models.RequestContext, orgCfg *tenant.OrgC
 	if h.futureAGIModelWithCreditsOff(rc, orgCfg, model) {
 		return errFutureAGICreditsOff(model)
 	}
-	if h.unknownModel(orgCfg, model) || orgListsOtherCase(orgCfg, model) {
+	if h.unknownModel(orgCfg, model) || h.orgListsOtherCase(rc, orgCfg, model) {
 		return errModelNotFound(model, h.modelSuggestions(rc, orgCfg, model))
 	}
 	return errModelNotAvailable(model)
@@ -111,8 +110,8 @@ func (h *Handlers) unknownModel(orgCfg *tenant.OrgConfig, model string) bool {
 			return false
 		}
 	}
-	for _, id := range orgProviderModels(orgCfg) {
-		if strings.EqualFold(id, model) {
+	for _, m := range orgProviderModels(orgCfg) {
+		if strings.EqualFold(m.as(model), model) {
 			return false
 		}
 	}
@@ -152,35 +151,78 @@ func (h *Handlers) catalogueLists(model string) bool {
 	return false
 }
 
+// listedModel is a model id and the provider that lists it.
+type listedModel struct {
+	provider, id string
+	offer        *catalog.Listing // a managed catalogue's listing; nil for an org's own model
+}
+
+// as is the id a caller who asked for model would name m by: with the
+// provider's prefix when model has it, as listed otherwise.
+func (m listedModel) as(model string) string {
+	prefix := m.provider + "/"
+	if hasPrefixFold(model, prefix) && !hasPrefixFold(m.id, prefix) {
+		return prefix + m.id
+	}
+	return m.id
+}
+
+func hasPrefixFold(s, prefix string) bool {
+	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
+}
+
 // orgProviderModels lists the models the org's enabled providers with
 // credentials list.
-func orgProviderModels(orgCfg *tenant.OrgConfig) []string {
+func orgProviderModels(orgCfg *tenant.OrgConfig) []listedModel {
 	if orgCfg == nil {
 		return nil
 	}
-	var out []string
-	for _, pc := range orgCfg.Providers {
+	var out []listedModel
+	for providerID, pc := range orgCfg.Providers {
 		if pc != nil && pc.Enabled && pc.HasCredentials() {
-			out = append(out, pc.Models...)
+			for _, id := range pc.Models {
+				out = append(out, listedModel{provider: providerID, id: id})
+			}
 		}
 	}
 	return out
 }
 
+// keyMayCall reports whether rc's key may call model on providerID: its
+// allowed models, allowed providers and access groups (eligibility rule 1).
+func (h *Handlers) keyMayCall(rc *models.RequestContext, providerID, model string) bool {
+	in := eligibility.Input{Model: model, ProviderID: providerID, Key: eligibility.KeyACL{
+		AllowedModels:    rc.Metadata[metaKeyAllowedModels],
+		AllowedProviders: rc.Metadata[metaKeyAllowedProviders],
+	}}
+	if groups := rc.Metadata["key_access_groups"]; groups != "" && h.accessGroupChecker.IsEnabled() {
+		in.Key.Groups, in.Key.GroupCheck = splitCSV(groups), h.accessGroupChecker
+	}
+	code, _ := eligibility.CheckKeyACL(&in)
+	return code == ""
+}
+
 // orgListsOtherCase reports whether the org's providers list model only in
-// another letter case. A listed id routes as written (orgModelMatches).
-func orgListsOtherCase(orgCfg *tenant.OrgConfig, model string) bool {
-	ids := orgProviderModels(orgCfg)
-	return !slices.Contains(ids, model) &&
-		slices.ContainsFunc(ids, func(id string) bool { return strings.EqualFold(id, model) })
+// another letter case, on a provider and under an id that rc's key may call.
+// Ids are matched by letter case (orgModelMatches).
+func (h *Handlers) orgListsOtherCase(rc *models.RequestContext, orgCfg *tenant.OrgConfig, model string) bool {
+	found := false
+	for _, m := range orgProviderModels(orgCfg) {
+		if orgModelMatches(m.id, model, m.provider) {
+			return false
+		}
+		name := m.as(model)
+		found = found || strings.EqualFold(name, model) && h.keyMayCall(rc, m.provider, name)
+	}
+	return found
 }
 
 // modelSuggestions is up to maxModelSuggestions ids close to model that the
-// key could name: the org's providers' models and, when the org can call
-// them on this endpoint, the managed catalogues' ids, nearest first, limited
-// to the key's allowed_models when it has them. A bare name is matched
-// against the ids' model part. An org's id is offered as listed, the only
-// form that routes; a catalogue id as its model part when only one
+// key may call (keyMayCall), nearest first: the org's providers' models and,
+// when the org can call them on this endpoint, the managed catalogues' ids
+// that its policy allows (managedOffer). A bare name is matched against the
+// ids' model part. An org's id is offered as listed, or with the provider's
+// prefix when model has it; a catalogue id as its model part when only one
 // catalogue id ends in it.
 func (h *Handlers) modelSuggestions(rc *models.RequestContext, orgCfg *tenant.OrgConfig, model string) []string {
 	want := strings.ToLower(strings.TrimSpace(model))
@@ -188,55 +230,54 @@ func (h *Handlers) modelSuggestions(rc *models.RequestContext, orgCfg *tenant.Or
 		return nil
 	}
 	bare := !strings.Contains(want, "/")
-	ids := orgProviderModels(orgCfg)
-	listed := len(ids)
+	listed := orgProviderModels(orgCfg)
+	// How many catalogue ids end in each bare name, to offer a bare name only when it
+	// stands for one id.
+	endings := make(map[string]int)
 	if cat := h.catalog.Load(); cat != nil && h.registry != nil && orgCfg.ManagedModelsEnabled() && managedEndpoint(rc) {
 		for _, snap := range cat.Snapshots() {
 			if !h.registry.IsManaged(snap.ProviderID) {
 				continue
 			}
-			for id := range snap.Models {
+			for id, m := range snap.Models {
 				if cat.Has(snap.ProviderID, id) {
-					ids = append(ids, id)
+					listed = append(listed, listedModel{provider: snap.ProviderID, id: id,
+						offer: &catalog.Listing{ProviderID: snap.ProviderID, Source: snap.CatalogSource, Model: m}})
+					endings[strings.ToLower(modelPart(id))]++
 				}
 			}
 		}
 	}
-	// How many catalogue ids end in each bare name, to offer a bare name only when it
-	// stands for one id.
-	endings := make(map[string]int)
-	for _, id := range ids[listed:] {
-		endings[strings.ToLower(modelPart(id))]++
-	}
-	allowed := rc.Metadata[metaKeyAllowedModels]
 	limit := max(2, len(want)/3)
 	best := make(map[string]int)
-	for i, id := range ids {
-		offer, against := id, strings.ToLower(id)
+	for _, m := range listed {
+		name := m.as(model)
+		against := strings.ToLower(name)
 		if bare {
-			part := modelPart(id)
-			against = strings.ToLower(part)
-			if i >= listed && part != id && endings[against] == 1 {
-				offer = part
-			}
-		}
-		if offer == model {
-			continue
-		}
-		if allowed != "" && !eligibility.CSVContains(allowed, offer) && !eligibility.CSVContains(allowed, id) {
-			continue
+			against = strings.ToLower(modelPart(m.id))
 		}
 		d := editDistance(want, against, limit)
 		if d > limit {
 			continue
 		}
-		if prev, seen := best[offer]; !seen || d < prev {
-			best[offer] = d
+		if m.offer != nil {
+			if _, ok := managedOffer(*m.offer, orgCfg, h.catalog.Now(), false, h); !ok {
+				continue
+			}
+			if part := modelPart(m.id); bare && endings[against] == 1 && h.keyMayCall(rc, m.provider, part) {
+				name = part
+			}
+		}
+		if name == model || !h.keyMayCall(rc, m.provider, name) {
+			continue
+		}
+		if prev, seen := best[name]; !seen || d < prev {
+			best[name] = d
 		}
 	}
 	out := make([]string, 0, len(best))
-	for offer := range best {
-		out = append(out, offer)
+	for name := range best {
+		out = append(out, name)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if best[out[i]] != best[out[j]] {
