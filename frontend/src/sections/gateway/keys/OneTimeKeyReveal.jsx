@@ -21,6 +21,8 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
+import { replayBlockProps } from "src/utils/replay-block";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 import { useProviderHealth } from "../providers/hooks/useGatewayConfig";
 import { useManagedModelsStatus } from "../models/hooks/useManagedModels";
 import { setupReadiness } from "../onboarding/setupReadiness";
@@ -129,6 +131,7 @@ export function Secret({
         <Typography
           component="code"
           typography="s2_1"
+          {...replayBlockProps(AUTH_REPLAY_MASK_CLASS)}
           sx={{
             flex: 1,
             minWidth: 0,
