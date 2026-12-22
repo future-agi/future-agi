@@ -73,7 +73,7 @@ def test_oss_and_ee_requirements_meet_advisory_fix_floors():
         "fsspec": "2026.6.0",
         "langchain": "1.0.0",
         "pygments": "2.20.0",
-        "transformers": "5.10.0",
+        "transformers": "5.25.0",
         "wcmatch": "11.2",
     }
     for pkg, min_ver in ee_only_floors.items():
