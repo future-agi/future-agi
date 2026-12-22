@@ -89,8 +89,8 @@ def test_backfill_hook_runs_after_bootstrap_as_the_operator_one_shot_and_never_f
         "python manage.py harness_versions_backfill --auto --max-seconds" in command[2]
     )
     assert backfill["spec"]["activeDeadlineSeconds"] == 1080
-    assert "BUDGET=1020\n" in command[2]
-    assert "SOFT_BUDGET=990\n" in command[2]
+    assert "BUDGET=600\n" in command[2]
+    assert "SOFT_BUDGET=540\n" in command[2]
 
     # The rendered script under a stand-in python: whatever the backfill
     # prints or returns, the Job exits 0, so it never fails the release.
@@ -132,7 +132,7 @@ def test_backfill_hook_runs_after_bootstrap_as_the_operator_one_shot_and_never_f
         assert result.returncode == 0, where
         assert (
             argv.read_text(encoding="utf-8")
-            == "manage.py harness_versions_backfill --auto --max-seconds 990\n"
+            == "manage.py harness_versions_backfill --auto --max-seconds 540\n"
         ), where
         if line:
             assert line in result.stdout, where
@@ -142,6 +142,20 @@ def test_backfill_hook_runs_after_bootstrap_as_the_operator_one_shot_and_never_f
                 assert "time limit" in result.stdout, where
         else:
             assert "WARNING" not in result.stdout + result.stderr, where
+
+
+def test_backfill_hook_leaves_scheduling_headroom_for_intermediate_deadlines():
+    jobs = {
+        doc["metadata"]["labels"]["app.kubernetes.io/component"]: doc
+        for doc in render("--set", "bootstrap.activeDeadlineSeconds=150")
+        if doc["kind"] == "Job"
+    }
+    backfill = jobs["harness-backfill"]
+    assert backfill["spec"]["activeDeadlineSeconds"] == 150
+    (container,) = backfill["spec"]["template"]["spec"]["containers"]
+    command = container["command"] + container.get("args", [])
+    assert "BUDGET=75\n" in command[2]
+    assert "SOFT_BUDGET=45\n" in command[2]
 
 
 def test_backfill_hook_stops_slow_command_before_deadline_and_exits_zero(tmp_path):

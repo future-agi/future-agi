@@ -290,3 +290,48 @@ def test_manual_operator_run_keeps_diagnostics_and_records_outcome(
     assert f"{job.id}: error (RuntimeError: manual diagnostic)" in stderr.getvalue()
     assert any(record.exc_info for record in caplog.records)
     assert Outcome.objects.get(environment=job).outcome_code == "error"
+
+
+def test_max_seconds_stops_cleanly_and_next_run_finishes_remaining(
+    environments, monkeypatch
+):
+    service = runner()
+    now = [100.0]
+    real_backfill = backfill.backfill_environment
+
+    def slow_first(job_id, **kwargs):
+        result = real_backfill(job_id, **kwargs)
+        now[0] += 10.0
+        return result
+
+    monkeypatch.setattr(service.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(backfill, "backfill_environment", slow_first)
+
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with pytest.raises(CommandError, match="reached its time limit"):
+        call_command(
+            "harness_versions_backfill",
+            "--auto",
+            "--max-seconds",
+            "5",
+            stdout=stdout,
+            stderr=stderr,
+        )
+
+    assert "state=failed" in stdout.getvalue()
+    assert "processed=1" in stdout.getvalue()
+    progress = Progress.objects.get(organization_id=environments[0].organization_id)
+    assert progress.state == "failed"
+    assert progress.processed == 1
+    assert progress.succeeded == 1
+
+    # A subsequent run picks up the remaining environment and completes cleanly.
+    monkeypatch.setattr(backfill, "backfill_environment", real_backfill)
+    report = service.run_managed(automatic=True)
+    assert report.state == "complete"
+    assert report.timed_out is False
+    assert report.total == 1
+    for job in environments:
+        job.refresh_from_db()
+        assert job.environment_version_id is not None
+        assert job.suite_version_id is not None

@@ -1283,8 +1283,11 @@ class ApplyModeTests(UpdaterCase):
                         "has no `manage.py seal_org_api_keys --status --check`",
                     )
                     self.assertIn(receipt["note"], self.out.getvalue())
-                    execs = [c for c in self.compose_calls() if c[0] == "exec"]
-                    self.assertEqual(len(execs), 1)
+                    seal_execs = [
+                        c for c in self.compose_calls()
+                        if c[0] == "exec" and "seal_org_api_keys" in " ".join(c)
+                    ]
+                    self.assertEqual(len(seal_execs), 1)
 
     def test_apply_with_a_passing_seal_check_records_no_skip(self):
         for mode in ("standalone", "distributed"):

@@ -17,16 +17,22 @@ upgrade runs it again. Argo CD runs it once per sync, in PostSync.
 {{- $ctx := dict "root" . "component" "harness-backfill" -}}
 {{- $extraVolumes := $bs.extraVolumes | default $b.extraVolumes -}}
 {{- $extraVolumeMounts := $bs.extraVolumeMounts | default $b.extraVolumeMounts -}}
-{{- /* Keep the command's wall-clock budget strictly below activeDeadlineSeconds
-so a slow backfill stops cleanly, warns and exits 0 instead of letting
-Kubernetes fail the hook Job and roll back a Helm --atomic upgrade. */ -}}
+{{- /* Keep the command's wall-clock budget well below activeDeadlineSeconds
+(leaving several minutes for pod scheduling, image pull, and kill grace) so a
+slow or stuck backfill stops cleanly, warns and exits 0 instead of letting
+Kubernetes fail the hook Job with DeadlineExceeded and roll back a Helm
+--atomic upgrade. */ -}}
 {{- $deadline := int $bs.activeDeadlineSeconds -}}
 {{- $hardBudget := 1 -}}
 {{- $softBudget := 1 -}}
 {{- $killGrace := 1 -}}
-{{- if gt $deadline 120 -}}
-  {{- $hardBudget = sub $deadline 60 -}}
-  {{- $softBudget = sub $deadline 90 -}}
+{{- if gt $deadline 600 -}}
+  {{- $hardBudget = sub $deadline 480 -}}
+  {{- $softBudget = sub $hardBudget 60 -}}
+  {{- $killGrace = 15 -}}
+{{- else if gt $deadline 120 -}}
+  {{- $hardBudget = div $deadline 2 -}}
+  {{- $softBudget = sub $hardBudget 30 -}}
   {{- $killGrace = 15 -}}
 {{- else if gt $deadline 10 -}}
   {{- $hardBudget = sub $deadline 5 -}}
