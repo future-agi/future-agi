@@ -1200,7 +1200,8 @@ func (p *Plugin) operatorCost(rc *models.RequestContext) (float64, bool) {
 	if p.pricing == nil || usage == nil {
 		return 0, false
 	}
-	for _, model := range []string{rc.ResolvedModel, sentModel(rc), rc.FallbackModel} {
+	// The response's own name for the model comes last: the provider chooses it.
+	for _, model := range []string{sentModel(rc), rc.FallbackModel, rc.ResolvedModel} {
 		if _, ok := p.pricing.custom[model]; ok {
 			return p.pricing.calculateCost(model, usage.PromptTokens, usage.CompletionTokens)
 		}

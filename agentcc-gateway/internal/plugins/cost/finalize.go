@@ -81,6 +81,9 @@ func (p *Plugin) FinalizeRequest(rc *models.RequestContext) {
 		attempts = []models.Attempt{implicitAttempt(rc)}
 	}
 	serving := servingIndex(rc, attempts)
+	if recorded {
+		markFallbackHops(rc, attempts, serving)
+	}
 	if serving < 0 && served(rc) {
 		// Every recorded attempt was skipped, so the one that served is not
 		// among them: price the request as the one attempt it made, as when

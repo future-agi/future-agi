@@ -179,6 +179,9 @@ func TestStatedCostIsJudgedOnWhatServed(t *testing.T) {
 		{"a withheld answer, with none", unlisted, nil, withheld, 5, 0},
 		{"a built-in price is not the operator's", "claude-3-opus", nil, nil, 5, 0},
 		{"the operator's entry replaces a built-in price", "claude-3-opus", perThousand("claude-3-opus", 1), nil, 1, 1},
+		{"the response names another model the operator prices", unlisted,
+			map[string]config.CustomPricing{unlisted: {InputPerMTok: 1000}, "cheap": {InputPerMTok: 1}},
+			func(rc *models.RequestContext) { rc.ResolvedModel = "cheap" }, 1, 1},
 		{"an operator price of 0", unlisted, perThousand(unlisted, 0), nil, 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -317,16 +317,61 @@ func TestManagedTotalIsNotMarkedAsAFallbacks(t *testing.T) {
 // A free model that failed does not make the model that served free: each is
 // priced on its own. A retry of the free model itself stays free.
 func TestAFailedFreeModelDoesNotMakeItsFallbackFree(t *testing.T) {
-	for _, kind := range []models.AttemptKind{models.AttemptModelFallback, models.AttemptRequestFallback, models.AttemptAutoFallback, models.AttemptRetry} {
+	const free = "ollama/llama3"
+	for _, tc := range []struct {
+		kind models.AttemptKind
+		sent string
+	}{
+		{models.AttemptModelFallback, "nobody-lists-this"},
+		{models.AttemptRequestFallback, "nobody-lists-this"},
+		{models.AttemptAutoFallback, "nobody-lists-this"},
+		{models.AttemptRetry, free},
+	} {
 		rc := answeredRC(t, "ollama", "nobody-lists-this", `{"prompt_tokens":1000,"completion_tokens":100,"cost":5}`)
-		rc.Model, rc.ResolvedModel = "ollama/llama3", "nobody-lists-this"
-		addAttempt(rc, models.Attempt{Provider: "ollama", Model: "ollama/llama3", CredentialType: models.CredentialBYOK, Kind: models.AttemptPrimary, Outcome: models.OutcomeError})
-		addAttempt(rc, models.Attempt{Provider: "ollama", Model: "nobody-lists-this", CredentialType: models.CredentialBYOK, Kind: kind, Outcome: models.OutcomeSuccess})
+		rc.Model, rc.ResolvedModel = free, "nobody-lists-this"
+		addAttempt(rc, models.Attempt{Provider: "ollama", Model: free, CredentialType: models.CredentialBYOK, Kind: models.AttemptPrimary, Outcome: models.OutcomeError})
+		addAttempt(rc, models.Attempt{Provider: "ollama", Model: tc.sent, CredentialType: models.CredentialBYOK, Kind: tc.kind, Outcome: models.OutcomeSuccess})
 		fallbackPlugin(nil, nil).ProcessResponse(context.Background(), rc)
-		if kind == models.AttemptRetry {
+		if tc.sent == free {
 			checkPriced(t, rc, "", "catalogue", "")
 		} else {
 			checkPriced(t, rc, "5.000000", "provider_reported", FallbackResponse)
+		}
+	}
+}
+
+// After a model fallback answered on its retry, every attempt is priced on
+// its own model: the retries of the fallback never at the price of the model
+// asked for, and an earlier attempt at that model still at it. The answer
+// states $0.50.
+func TestEachAttemptKeepsItsOwnPriceAfterAFallbacksRetry(t *testing.T) {
+	const unlisted = "nobody-lists-this"
+	for _, tc := range []struct {
+		name, asked, sent         string // the model asked for, and the name its provider was sent
+		askedTokens, failedTokens int    // what the upstream counted for its attempt and for the fallback's first retry
+		cost                      string
+	}{
+		{"no failed attempt counted tokens", "gpt-4o", "gpt-4o", 0, 0, "0.500000"},
+		{"the model asked for did, at $2.50 a million", "gpt-4o", "gpt-4o", 1000, 0, "0.502500"},
+		{"the free model asked for did, sent under a name the second list prices", "ollama/llama3", "new-model", 1000, 0, "0.500000"},
+		{"a retry of the fallback did, with no price", "gpt-4o", "gpt-4o", 0, 1000, "0.500000"},
+	} {
+		rc := answeredRC(t, "acme", unlisted, `{"prompt_tokens":1000,"completion_tokens":100,"cost":0.5}`)
+		rc.Model, rc.ResolvedModel = tc.asked, unlisted
+		rc.Metadata["fallback_model"] = unlisted
+		add := func(model string, kind models.AttemptKind, outcome models.AttemptOutcome, tokens int) {
+			addAttempt(rc, models.Attempt{Provider: "acme", Model: model, CredentialType: models.CredentialBYOK, Kind: kind, Outcome: outcome, PromptTokens: tokens})
+		}
+		add(tc.sent, models.AttemptPrimary, models.OutcomeError, tc.askedTokens)
+		add(unlisted, models.AttemptModelFallback, models.OutcomeError, 0)
+		add(unlisted, models.AttemptRetry, models.OutcomeError, tc.failedTokens)
+		add(unlisted, models.AttemptRetry, models.OutcomeSuccess, 0)
+		fallbackPlugin(nil, nil).ProcessResponse(context.Background(), rc)
+		if rc.Metadata["cost"] != tc.cost || rc.Metadata[MetadataFallback] != FallbackResponse {
+			t.Errorf("%s: metadata = %v, want %s with the stated cost in it", tc.name, rc.Metadata, tc.cost)
+		}
+		if kind := rc.AttemptsSnapshot()[3].Kind; kind != models.AttemptRetry {
+			t.Errorf("%s: the attempt is recorded as %q, want it left a retry", tc.name, kind)
 		}
 	}
 }
