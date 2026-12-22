@@ -2217,6 +2217,173 @@ def _sanitize_aesthetic_verdict(raw: Any) -> dict[str, Any] | None:
     return out
 
 
+_CORPUS_ARTIFACT_ID_RE = re.compile(r"^sha256:([0-9a-f]{64})$", re.IGNORECASE)
+_CORPUS_MEDIA_ARTIFACT_KINDS: frozenset[str] = frozenset(
+    {
+        "screenshot",
+        "recording_combined",
+        "recording_stereo",
+        "recording_customer",
+        "recording_assistant",
+        "recording_video",
+        "video",
+    }
+)
+_CORPUS_AUDIO_ARTIFACT_KINDS: frozenset[str] = frozenset(
+    {
+        "recording_combined",
+        "recording_stereo",
+        "recording_customer",
+        "recording_assistant",
+    }
+)
+
+
+def _parse_corpus_media_artifact_id(value: Any) -> tuple[str | None, str | None]:
+    """Return ``("sha256:<64hex>", "<64hex>")`` for a valid content-addressed artifact id."""
+    if not isinstance(value, str):
+        return None, None
+    match = _CORPUS_ARTIFACT_ID_RE.match(value.strip())
+    if not match:
+        return None, None
+    hex_digest = match.group(1).lower()
+    return f"sha256:{hex_digest}", hex_digest
+
+
+def _resolve_hosted_job_id_for_call(call_execution: Any) -> Any | None:
+    """Resolve the owning ``HostedHarnessJob`` id for a call execution, if any."""
+    direct_job_id = getattr(call_execution, "hosted_harness_job_id", None)
+    if direct_job_id is not None:
+        return direct_job_id
+    for relation in (
+        "hosted_harness_execution",
+        "hosted_registration",
+        "source_scenario",
+    ):
+        try:
+            target = getattr(call_execution, relation, None)
+        except (ObjectDoesNotExist, AttributeError):
+            target = None
+        if target is None:
+            continue
+        job_id = getattr(target, "job_id", None)
+        if job_id is not None:
+            return job_id
+        job_obj = getattr(target, "job", None)
+        if job_obj is not None and getattr(job_obj, "id", None) is not None:
+            return job_obj.id
+    if (
+        getattr(call_execution, "_state", None) is not None
+        and getattr(call_execution, "id", None) is not None
+    ):
+        from simulate.models.hosted_harness import (
+            HostedHarnessExecution,
+            HostedHarnessScenario,
+        )
+
+        call_id = call_execution.id
+        job_id = (
+            HostedHarnessExecution._base_manager.filter(call_execution_id=call_id)
+            .values_list("job_id", flat=True)
+            .first()
+        )
+        if job_id is not None:
+            return job_id
+        return (
+            HostedHarnessScenario._base_manager.filter(call_execution_id=call_id)
+            .values_list("job_id", flat=True)
+            .first()
+        )
+    return None
+
+
+def _enrich_corpus_episode_media(
+    call_execution: Any,
+    episode_payload: Any,
+) -> Any:
+    """Resolve ``media_artifact_id`` against ``HostedHarnessArtifact`` for browser replay."""
+    if not isinstance(episode_payload, Mapping):
+        return episode_payload
+
+    raw_media = episode_payload.get("media")
+    media_map = raw_media if isinstance(raw_media, Mapping) else {}
+    has_existing_url = bool(
+        _non_empty_text(episode_payload.get("media_url"))
+        or _non_empty_text(media_map.get("url"))
+        or _non_empty_text(episode_payload.get("image_url"))
+        or _non_empty_text(episode_payload.get("audio_url"))
+    )
+    has_existing_key = bool(
+        _non_empty_text(episode_payload.get("media_object_key"))
+        or _non_empty_text(media_map.get("object_key"))
+        or _non_empty_text(episode_payload.get("object_key"))
+    )
+    if has_existing_url or has_existing_key:
+        return episode_payload
+
+    _canonical_id, hex_digest = _parse_corpus_media_artifact_id(
+        episode_payload.get("media_artifact_id") or media_map.get("artifact_id")
+    )
+    if hex_digest is None:
+        return episode_payload
+
+    job_id = _resolve_hosted_job_id_for_call(call_execution)
+    if job_id is None:
+        return episode_payload
+
+    from simulate.models.hosted_harness import HostedHarnessArtifact
+    from simulate.services.hosted_harness_ingestion import artifact_read_url
+    from tfc.utils.storage_client import PRIVATE_PREFIXES
+
+    qs = HostedHarnessArtifact.no_workspace_objects.filter(
+        job_id=job_id,
+        sha256=hex_digest,
+        kind__in=_CORPUS_MEDIA_ARTIFACT_KINDS,
+        job__deleted=False,
+    )
+    try:
+        test_exec = getattr(call_execution, "test_execution", None)
+        run_test = (
+            getattr(test_exec, "run_test", None) if test_exec is not None else None
+        )
+    except (ObjectDoesNotExist, AttributeError):
+        run_test = None
+    if run_test is not None:
+        org_id = getattr(run_test, "organization_id", None)
+        if org_id is not None:
+            qs = qs.filter(job__organization_id=org_id)
+        ws_id = getattr(run_test, "workspace_id", None)
+        qs = (
+            qs.filter(job__workspace_id=ws_id)
+            if ws_id is not None
+            else qs.filter(job__workspace_id__isnull=True)
+        )
+
+    artifact = qs.only("object_key", "kind", "content_type").first()
+    if artifact is None or not isinstance(artifact.object_key, str):
+        return episode_payload
+    object_key = artifact.object_key.strip()
+    if not object_key:
+        return episode_payload
+
+    enriched = dict(episode_payload)
+    enriched["media_object_key"] = object_key
+    if not object_key.startswith(PRIVATE_PREFIXES):
+        enriched["media_url"] = artifact_read_url(object_key)
+    if not _non_empty_text(enriched.get("media_kind")):
+        art_kind = str(artifact.kind or "").strip().lower()
+        art_ct = str(artifact.content_type or "").strip().lower()
+        if art_kind in _CORPUS_AUDIO_ARTIFACT_KINDS or art_ct.startswith("audio/"):
+            enriched["media_kind"] = "audio"
+        elif art_kind == "screenshot" or art_ct.startswith("image/"):
+            enriched["media_kind"] = "image"
+    if not _non_empty_text(enriched.get("media_mime")) and _non_empty_text(
+        artifact.content_type
+    ):
+        enriched["media_mime"] = str(artifact.content_type).strip().lower()
+    return enriched
+
+
 def sanitize_corpus_episode_evidence(
     episode_payload: Any,
 ) -> dict[str, Any] | None:
@@ -2273,6 +2440,12 @@ def sanitize_corpus_episode_evidence(
     media_url = _resolve_media_url(
         str(raw_url or ""),
         raw_object_key if isinstance(raw_object_key, str) else None,
+    )
+    media_artifact_id, _ = _parse_corpus_media_artifact_id(
+        episode_payload.get("media_artifact_id") or media_map.get("artifact_id")
+    )
+    media_mime = _non_empty_text(
+        episode_payload.get("media_mime") or media_map.get("mime_type")
     )
 
     raw_prediction = episode_payload.get("prediction")
@@ -2351,6 +2524,7 @@ def sanitize_corpus_episode_evidence(
         for value in (
             media_kind,
             media_url or None,
+            media_artifact_id,
             prediction,
             split,
             verifier_id,
@@ -2381,6 +2555,10 @@ def sanitize_corpus_episode_evidence(
         "license_spdx": license_spdx,
         "evaluation_only": evaluation_only,
     }
+    if media_artifact_id is not None:
+        out["media_artifact_id"] = media_artifact_id
+    if media_mime is not None:
+        out["media_mime"] = media_mime
     if caption is not None:
         out["caption"] = caption
     if allow_reference and episode_payload.get("reference") is not None:
@@ -2454,6 +2632,13 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
     raw_corpus_episode = _pick_panel("corpus_episode")
     if raw_corpus_episode is None:
         raw_corpus_episode = _pick_panel("corpus_evidence")
+    if raw_corpus_episode is None and isinstance(world_state, Mapping):
+        raw_corpus_episode = world_state.get("corpus_episode") or world_state.get(
+            "corpus_evidence"
+        )
+    raw_corpus_episode = _enrich_corpus_episode_media(
+        call_execution, raw_corpus_episode
+    )
     corpus_episode = sanitize_corpus_episode_evidence(raw_corpus_episode)
     surface = visual_map.get("surface")
 

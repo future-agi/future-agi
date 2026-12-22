@@ -22,6 +22,8 @@ COPY ${ALK_WHEEL} /tmp/alk/${ALK_WHEEL}
 RUN python -m venv /opt/alk-venv \
     && /opt/alk-venv/bin/pip install --no-cache-dir \
         "/tmp/alk/${ALK_WHEEL}[livekit]" \
+        "ortools==9.15.6755" \
+        "highspy>=1.9,<2" \
         "livekit-agents==${LIVEKIT_AGENTS_VERSION}" \
         "livekit-plugins-cartesia==${LIVEKIT_AGENTS_VERSION}" \
         "livekit-plugins-deepgram==${LIVEKIT_AGENTS_VERSION}" \
@@ -30,6 +32,7 @@ RUN python -m venv /opt/alk-venv \
         "livekit-plugins-openai==${LIVEKIT_AGENTS_VERSION}" \
         "livekit-plugins-silero==${LIVEKIT_AGENTS_VERSION}" \
     && /opt/alk-venv/bin/python -c "import fi.simulate.hosted.child_entrypoint" \
+    && /opt/alk-venv/bin/python -c "import ortools, highspy, fi.alk.synth.hosted" \
     && rm -rf /tmp/alk
 
 RUN --mount=type=bind,source=futureagi/simulate/alk_redirect_check.py,target=/opt/alk_redirect_check.py \
