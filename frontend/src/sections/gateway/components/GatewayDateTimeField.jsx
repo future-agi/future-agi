@@ -14,7 +14,7 @@ import {
 } from "./gatewayDateTime";
 
 // The gateway's date and time field (A4): a styled picker, not the browser's
-// datetime input. 32 px high, 1 px #e4e4e7 border, radius 6, the label above
+// datetime input. 28 px high, like the gateway's other small fields, 1 px #e4e4e7 border, radius 6, the label above
 // and the error under the field. It reads the way event times read in the
 // tables ("Nov 24, 2026 03:50 PM").
 //
@@ -25,12 +25,12 @@ import {
 
 const FIELD_SX = {
   "& .MuiInputBase-root": {
-    height: 32,
+    height: 28,
     borderRadius: "6px",
     fontSize: 12,
     pr: 0.5,
   },
-  "& .MuiInputBase-input": { py: 0, px: 1.25, height: 32 },
+  "& .MuiInputBase-input": { py: 0, px: 1.25, height: 28 },
   "& .MuiOutlinedInput-notchedOutline": {
     borderColor: "border.default",
     borderWidth: "1px",

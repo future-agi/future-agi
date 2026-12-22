@@ -7,6 +7,7 @@ import IconButton from "@mui/material/IconButton";
 import Typography from "@mui/material/Typography";
 
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import { drawerFieldSx } from "./fieldRow";
 
 import { GatewayIcon } from "../../shell/gateway-icons";
 
@@ -34,7 +35,11 @@ export default function GatewayDetailDrawer({
       anchor="right"
       open={open}
       onClose={onClose}
-      ModalProps={returnLabel ? { disableRestoreFocus: true } : undefined}
+      // Transparent backdrop, as on the environment screens: the page behind stays readable.
+      ModalProps={{
+        BackdropProps: { style: { backgroundColor: "transparent" } },
+        ...(returnLabel && { disableRestoreFocus: true }),
+      }}
       PaperProps={{
         ref: paperRef,
         role: "dialog",
@@ -45,6 +50,7 @@ export default function GatewayDetailDrawer({
           display: "flex",
           flexDirection: "column",
           backgroundColor: "background.paper",
+          ...drawerFieldSx,
         },
       }}
     >

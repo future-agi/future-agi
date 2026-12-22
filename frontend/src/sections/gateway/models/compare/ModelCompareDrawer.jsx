@@ -65,6 +65,10 @@ export default function ModelCompareDrawer({ data }) {
     <SideDrawer
       anchor="right"
       size="lg"
+      // Transparent backdrop, as on the environment screens: the page behind stays readable.
+      ModalProps={{
+        BackdropProps: { style: { backgroundColor: "transparent" } },
+      }}
       open={open}
       onClose={close}
       PaperProps={{
