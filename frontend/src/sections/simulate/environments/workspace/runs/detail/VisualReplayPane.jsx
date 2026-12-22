@@ -565,7 +565,9 @@ export default function VisualReplayPane({
       }
       return prior;
     })() ||
-    null;
+    (!videoUrl && orderedShots.length > 0
+      ? orderedShots[orderedShots.length - 1]
+      : null);
   const activeShot = activeShotEntry?.shot || null;
 
   const tFirst = steps.length ? stepTimeSec(steps[0]) : null;
