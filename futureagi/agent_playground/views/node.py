@@ -1,3 +1,5 @@
+import uuid
+
 import structlog
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, OperationalError, transaction
@@ -68,8 +70,6 @@ class NodeCrudViewSet(ModelViewSet):
             Prefetch(
                 "ports",
                 queryset=Port.no_workspace_objects.select_related(
-                    "node__graph_version__graph",
-                    "node__ref_graph_version__graph",
                     "ref_port__node__graph_version__graph",
                 ).prefetch_related(
                     Prefetch(
@@ -308,7 +308,7 @@ class NodeCrudViewSet(ModelViewSet):
                 ).select_related("source_node")
             )
             source_node_ids = [nc.source_node_id for nc in incoming_connections]
-            ports_by_node = {}
+            ports_by_node: dict[uuid.UUID, list[Port]] = {}
             if source_node_ids:
                 output_ports = (
                     Port.no_workspace_objects.filter(

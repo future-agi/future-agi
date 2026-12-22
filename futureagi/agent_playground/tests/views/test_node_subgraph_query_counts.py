@@ -19,7 +19,9 @@ from agent_playground.models.node_connection import NodeConnection
 from agent_playground.models.port import Port
 
 
-def _make_linked_subgraph_version(organization, workspace, user, name: str):
+def _make_linked_subgraph_version(
+    organization, workspace, user, node_template, name: str
+):
     child_graph = Graph.no_workspace_objects.create(
         name=name,
         organization=organization,
@@ -30,12 +32,12 @@ def _make_linked_subgraph_version(organization, workspace, user, name: str):
         graph=child_graph,
         version_number=1,
         status=GraphVersionStatus.ACTIVE,
-        created_by=user,
     )
     child_node = Node.no_workspace_objects.create(
         graph_version=child_version,
         type=NodeType.ATOMIC,
         name=f"{name}-inner",
+        node_template=node_template,
     )
     return child_version, child_node
 
@@ -51,6 +53,7 @@ class TestNodeSubgraphQueryCounts:
         graph,
         graph_version,
         node_template,
+        dynamic_node_template,
     ):
         target = Node.no_workspace_objects.create(
             graph_version=graph_version,
@@ -59,7 +62,7 @@ class TestNodeSubgraphQueryCounts:
             node_template=node_template,
         )
         child_version, child_inner = _make_linked_subgraph_version(
-            organization, workspace, user, "LinkedChild"
+            organization, workspace, user, dynamic_node_template, "LinkedChild"
         )
 
         def add_linked_source(idx: int, port_count: int) -> None:
@@ -121,9 +124,10 @@ class TestNodeSubgraphQueryCounts:
         user,
         graph,
         graph_version,
+        dynamic_node_template,
     ):
         child_version, child_inner = _make_linked_subgraph_version(
-            organization, workspace, user, "LinkedInputChild"
+            organization, workspace, user, dynamic_node_template, "LinkedInputChild"
         )
         src = Node.no_workspace_objects.create(
             graph_version=graph_version,
