@@ -206,14 +206,17 @@ def _retire_ch_only_dependents(
     label of this project. A row with no project of its own is kept: it could
     belong to another project's trace that reuses the id.
 
-    ``cutoff`` (the deletion time) limits the cascade to rows created at or
-    before it, so a retry never retires what a re-sent trace wrote after the
-    deletion. ``span_ids`` are the spans of these traces: a score kept on a
-    span (its trace left empty) is retired with them.
+    ``cutoff`` (the deletion time, once the spans are gone) limits the cascade
+    to rows created at or before it, so a retry never retires what a re-sent
+    trace wrote after the deletion. ``span_ids`` are the spans of these
+    traces: a score kept on a span (its trace left empty) is retired with
+    them.
 
     The analysis copies include what was read from the traces' sessions, as
     in the Postgres soft delete: a session's reading can quote any of its
     traces, so it goes whole even while other traces keep the session live.
+    A retry keeps the Ask runs and reports made of the session since the
+    ``cutoff``, but not Topics' reading of it (``retire_analysis_sources``).
     """
     from model_hub.models.score import Score
     from tracer.models.eval_task import EvalTask
@@ -256,7 +259,10 @@ def _retire_ch_only_dependents(
             **until,
         ).update(deleted=True, deleted_at=now)
         retire_analysis_sources(
-            project_id=project.id, trace_ids=ch_ids, session_ids=session_ids
+            project_id=project.id,
+            trace_ids=ch_ids,
+            session_ids=session_ids,
+            cutoff=cutoff,
         )
         # In the cascade, so a failure here is retried with the rest.
         _retire_comments(project, ch_ids, span_ids=span_ids, cutoff=cutoff)
@@ -466,7 +472,6 @@ def _delete_traces(
     ch_ids = [t for t in missing if t in ch_counts]
     failed: list[str] = []
     gone: list[str] = []
-    cutoff = timezone.now()
     spans_of: dict[str, set[str]] = {}
     if ch_ids:
         expected = sum(ch_counts[t] for t in ch_ids)
@@ -477,6 +482,8 @@ def _delete_traces(
             gone = [t for t in ch_ids if t not in live]
             failed = [t for t in ch_ids if t in live]
         deleted.extend(gone)
+    # After the tombstones: nothing begun from here on reads the deleted spans.
+    cutoff = timezone.now()
     if deleted:
         audit_deletion(project, deleted, actor=actor, source=source, api_key=api_key)
     if failed:

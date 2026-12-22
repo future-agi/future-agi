@@ -438,9 +438,15 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
         unit_id = transcript.canonical_unit_id(unit, data["unit_id"])
         lens = data["lens"]
         fact = store.facts(project, unit=unit, unit_ids={unit_id}).first()
+        # The fact is found by any spelling of its id; its spans have only one.
+        stored_id = fact.unit_id if fact else unit_id
         try:
-            text = transcript.load_turns(project.id, unit, [unit_id]).get(unit_id)
-            if not text and fact and transcript.was_deleted(project.id, unit, unit_id):
+            text = transcript.load_turns(project.id, unit, [stored_id]).get(stored_id)
+            if (
+                not text
+                and fact
+                and transcript.was_deleted(project.id, unit, stored_id)
+            ):
                 # Its reading is on its way out too: nothing of it is shown.
                 fact = None
         except Exception:  # noqa: BLE001 - any read failure is a retryable 503

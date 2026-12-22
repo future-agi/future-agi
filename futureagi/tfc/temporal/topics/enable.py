@@ -332,6 +332,16 @@ def _read_unit_ids(project, unit: str, window) -> list[str] | None:
     return ids or None
 
 
+def _held_facts(store, project, unit: str, unit_ids, window) -> dict:
+    """{unit id: its live fact's id} of the units discovery may read (the
+    window's when it draws its own sample), taken before it reads them: a
+    unit that has lost that fact by the time the reading is stored was
+    removed meanwhile."""
+    scope = {"unit_ids": set(unit_ids)} if unit_ids else {"window": window}
+    facts = store.facts(project, unit=unit, **scope)
+    return dict(facts.values_list("unit_id", "pk"))
+
+
 def _window(days_from: int = 0, days_to: int = WINDOW_DAYS, end=None):
     end = end or _now()
     return end - timedelta(days=days_to), end - timedelta(days=days_from)
@@ -615,6 +625,7 @@ def run_enable_discover(input: dict) -> dict:
 
         billing.pause_for_credits(config)
         return {"topics": 0, "sampled": 0, "paused": True}
+    held = _held_facts(store, project, unit, unit_ids, window)
     discover = _discover()
     spend = Spend()
     try:
@@ -690,6 +701,7 @@ def run_enable_discover(input: dict) -> dict:
                 embed_model,
                 merge_only=bool(requested),
                 source_data=source_data,
+                held=held,
             )
             if not local:
                 _charge(organization, project, readings, spend, lens_ids)
@@ -727,10 +739,12 @@ def _write_facts(
     *,
     merge_only: bool,
     source_data: tuple,
+    held: dict,
 ) -> int:
     """A fact per read unit and its assignment per lens. On a new lens of a
     live project (``merge_only``) only that lens's reading and vector are
-    merged into the stored fact."""
+    merged into the stored fact. A unit that has lost the fact ``held`` names
+    (``_held_facts``) is left out, so what was removed does not come back."""
     try:
         from tracer.services.topics import store
     except ImportError:
@@ -796,7 +810,9 @@ def _write_facts(
             }
         if embed_model:
             fields["embed_model"] = embed_model
-        fact = store.upsert_fact(project, unit, unit_id, replaces=before, **fields)
+        fact = store.upsert_fact(
+            project, unit, unit_id, replaces=held.get(unit_id), **fields
+        )
         if fact is None:
             continue
         written += 1

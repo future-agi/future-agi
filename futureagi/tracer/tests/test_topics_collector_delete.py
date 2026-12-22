@@ -16,6 +16,7 @@ from django.utils import timezone
 from rest_framework import status
 
 from tracer.models.eval_task import EvalTask, EvalTaskStatus
+from tracer.models.insights import InsightRun
 from tracer.models.topics import (
     Topic,
     TopicAssignment,
@@ -32,7 +33,7 @@ from tracer.services.topics import store, sweep, transcript
 from tracer.tasks import trace_delete_cascade
 from tracer.tests._ch_seed import seed_ch_spans
 from tracer.tests._topics import live, switch_on
-from tracer.tests.test_analysis_retention import instant
+from tracer.tests.test_analysis_retention import instant, report
 from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
 )
@@ -78,6 +79,15 @@ def _trace(project, session_id, *, minutes_ago=30) -> str:
     return trace_id
 
 
+def _asked(project, unit, row_id, session_id) -> EvalTask:
+    """An Ask run that has finished, and that knows which session it read."""
+    task, _, row = instant(project, timezone.now(), unit=unit, row_id=row_id)
+    EvalTask.objects.filter(pk=task.pk).update(status=EvalTaskStatus.COMPLETED)
+    row.source_session_ids = [session_id]
+    row.save(update_fields=["source_session_ids"])
+    return task
+
+
 def _read(project, session_id, words="Where is my money?") -> SimpleNamespace:
     """Everything Topics and Ask keep of one session they have read."""
     fact = store.upsert_fact(
@@ -109,14 +119,10 @@ def _read(project, session_id, words="Where is my money?") -> SimpleNamespace:
             "evidence": [{"quote": words, "unit_id": session_id}],
         },
     )
-    asked = []
-    for unit, row_id in (("sessions", session_id), ("users", str(uuid.uuid4()))):
-        task, _, row = instant(project, timezone.now(), unit=unit, row_id=row_id)
-        # A run that has finished, and that knows which sessions it read.
-        EvalTask.objects.filter(pk=task.pk).update(status=EvalTaskStatus.COMPLETED)
-        row.source_session_ids = [session_id]
-        row.save(update_fields=["source_session_ids"])
-        asked.append(task)
+    asked = [
+        _asked(project, unit, row_id, session_id)
+        for unit, row_id in (("sessions", session_id), ("users", str(uuid.uuid4())))
+    ]
     return SimpleNamespace(fact=fact, item=item, cause=cause, asked=asked)
 
 
@@ -244,54 +250,148 @@ def test_where_each_trace_is_read_a_delete_takes_its_sessions_readings(
     assert kept == [True, True, False]
 
 
+@pytest.fixture
+def delete_failing(
+    observe_project, user, monkeypatch, django_capture_on_commit_callbacks
+):
+    """Delete one trace while a step of the cascade after it is down: the
+    delete still answers. Returns the retry it queued, to run."""
+
+    def run(trace_id, module, step):
+        def unavailable(*args, **kwargs):
+            raise ConnectionError("down")
+
+        task = trace_delete_cascade.retire_ch_only_dependents_task
+        queued = []
+        with monkeypatch.context() as failing:
+            failing.setattr(module, step, unavailable)
+            failing.setattr(
+                task, "delay", lambda *args, **kwargs: queued.append((args, kwargs))
+            )
+            with django_capture_on_commit_callbacks(execute=True):
+                answer = trace_delete.delete_traces(
+                    observe_project,
+                    [trace_id],
+                    actor=user,
+                    source=trace_delete.SOURCE_OBSERVE_UI,
+                )
+        assert answer == ([trace_id], [])
+        ((args, kwargs),) = queued
+        return lambda: task._original_func(*args, **kwargs)
+
+    return run
+
+
+def _transcript(client, project, unit_id):
+    return client.get(
+        "/tracer/topics/transcript/",
+        {"project_id": str(project.id), "unit_id": unit_id, "lens": "want"},
+    )
+
+
+@pytest.mark.parametrize(
+    ("module", "step"),
+    [
+        (analysis_retention, "retire_analysis_sources"),
+        (collector_tombstones, "session_ids_of_traces"),
+    ],
+    ids=["removal", "session-ids"],
+)
 def test_a_cascade_that_failed_serves_nothing_and_its_retry_finishes(
-    observe_project,
-    auth_client,
-    user,
-    monkeypatch,
-    django_capture_on_commit_callbacks,
+    observe_project, auth_client, delete_failing, module, step
 ):
     """The spans are gone and the reading is still stored until the queued
-    retry runs. The retry is given the traces only and finds the session."""
+    retry runs. The retry is given the traces only and finds the session,
+    also when the first try could not ask ClickHouse for it."""
     live(observe_project)
     session_id = str(uuid.uuid4())
     trace_id = _trace(observe_project, session_id)
     read = _read(observe_project, session_id, words="Private words")
-    retry = trace_delete_cascade.retire_ch_only_dependents_task
-    queued = []
-    monkeypatch.setattr(
-        retry, "delay", lambda *args, **kwargs: queued.append((args, kwargs))
-    )
 
-    def unavailable(**kwargs):
-        raise ConnectionError("database down")
+    retry = delete_failing(trace_id, module, step)
 
-    with monkeypatch.context() as failing:
-        failing.setattr(analysis_retention, "retire_analysis_sources", unavailable)
-        with django_capture_on_commit_callbacks(execute=True):
-            deleted, failed = trace_delete.delete_traces(
-                observe_project,
-                [trace_id],
-                actor=user,
-                source=trace_delete.SOURCE_OBSERVE_UI,
-            )
-    assert (deleted, failed) == ([trace_id], [])
     _assert_kept(read)
-
-    response = auth_client.get(
-        "/tracer/topics/transcript/",
-        {
-            "project_id": str(observe_project.id),
-            "unit_id": session_id,
-            "lens": "want",
-        },
-    )
+    response = _transcript(auth_client, observe_project, session_id)
     assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
     assert "Private words" not in response.content.decode()
 
-    ((args, kwargs),) = queued
-    retry._original_func(*args, **kwargs)
+    retry()
     _assert_gone(read)
+
+
+def _reported(project, session_id) -> InsightRun:
+    """A finished report that read the session."""
+    _, run, unit = report(project, timezone.now())
+    unit.unit_id = session_id
+    unit.metrics = {"source_session_ids": [session_id]}
+    unit.save(update_fields=["unit_id", "metrics"])
+    return run
+
+
+def test_a_retry_keeps_what_was_asked_of_the_session_since_the_delete(
+    observe_project, delete_failing, monkeypatch
+):
+    """An Ask run or a report begun once the spans were gone read only what
+    is left of the session; one begun while they were being deleted may have
+    read them. Topics' reading says when it was stored, not when it was
+    begun, so it goes even when it was stored later."""
+    session_id = str(uuid.uuid4())
+    trace_id, _ = (_trace(observe_project, session_id) for _ in range(2))
+    made = {}
+
+    def make(when):
+        ask = _asked(observe_project, "sessions", session_id, session_id)
+        made[when] = [ask, _reported(observe_project, session_id)]
+
+    write = collector_tombstones.tombstone_spans
+
+    def writing(*args, **kwargs):
+        make("during")
+        return write(*args, **kwargs)
+
+    make("before")
+    monkeypatch.setattr(collector_tombstones, "tombstone_spans", writing)
+    retry = delete_failing(trace_id, analysis_retention, "retire_analysis_sources")
+    make("after")
+    reading = store.upsert_fact(observe_project, "sessions", session_id)
+
+    retry()
+
+    kept = {
+        when: [not type(row)._base_manager.get(pk=row.pk).deleted for row in rows]
+        for when, rows in made.items()
+    }
+    assert kept == {
+        "before": [False, False],
+        "during": [False, False],
+        "after": [True, True],
+    }
+    assert TopicSessionFact._base_manager.get(pk=reading.pk).deleted
+
+
+@pytest.mark.parametrize(
+    "spelled",
+    [str, lambda trace_id: uuid.UUID(trace_id).hex, str.upper],
+    ids=["stored", "hex", "upper-case"],
+)
+def test_a_deleted_trace_is_not_shown_by_any_spelling_of_its_id(
+    observe_project, auth_client, spelled
+):
+    """Its reading is found by any spelling, and so are its spans: read while
+    it is there, and known to be deleted once it is not."""
+    live(observe_project, unit="traces")
+    trace_id = _trace(observe_project, None)
+    store.upsert_fact(observe_project, "traces", trace_id, summary="Private words")
+
+    shown = _transcript(auth_client, observe_project, spelled(trace_id))
+    assert shown.status_code == status.HTTP_200_OK, shown.content
+    assert shown.json()["result"]["text_missing"] is False
+
+    collector_tombstones.tombstone_spans(observe_project.id, [trace_id], limit=10)
+
+    gone = _transcript(auth_client, observe_project, spelled(trace_id))
+    assert gone.status_code == status.HTTP_404_NOT_FOUND, gone.content
+    assert "Private words" not in gone.content.decode()
 
 
 def test_a_unit_was_deleted_only_when_all_its_spans_are_tombstones(observe_project):

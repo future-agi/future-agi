@@ -304,7 +304,8 @@ def test_a_merged_suggestion_brings_every_unit_it_was_found_in(project):
     not_marked = unit(project, E2)
     members = [far, no_vector, in_catch_all, person, sorted_already]
 
-    assert store.mark_suggestion(LENS, [f.id for f in members], item.id) == 5
+    member_ids = [f.id for f in members]
+    assert store.mark_suggestion(project, LENS, member_ids, item.id) == 5
     far.refresh_from_db()
     assert far.lens_readings[LENS]["suggestion"] == str(item.id)
     assert far.lens_readings[LENS]["answer"] == "first thing"
@@ -346,7 +347,7 @@ def test_an_added_suggestion_takes_every_unit_it_was_found_in(project):
     )
     marked = [unit(project, E2), unit(project, [], model=""), unit(project, E3)]
     left = unit(project, E2)
-    store.mark_suggestion(LENS, [f.id for f in marked], item.id)
+    store.mark_suggestion(project, LENS, [f.id for f in marked], item.id)
     now = timezone.now()
     window = (now - timedelta(days=30), now)
 

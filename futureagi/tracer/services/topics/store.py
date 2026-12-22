@@ -266,7 +266,7 @@ def upsert_fact(
     unit: str,
     unit_id: str,
     *,
-    replaces: TopicSessionFact | None = None,
+    replaces: TopicSessionFact | uuid.UUID | None = None,
     **fields,
 ) -> TopicSessionFact | None:
     """Writes the unit's reading: updates the live fact (one more read, read
@@ -274,9 +274,10 @@ def upsert_fact(
     and ``embed_model`` merges a new lens into the reading and is not a
     read. A concurrent first write is retried once as an update.
 
-    ``replaces`` is the fact the caller loaded before it read the unit. When
-    that fact is no longer the unit's live one, the unit was removed
-    meanwhile: nothing is written, and None is returned."""
+    ``replaces`` is the fact (or its id) the caller loaded before it read the
+    unit. When that fact is no longer the unit's live one, the unit was
+    removed meanwhile: nothing is written, and None is returned."""
+    replaced = getattr(replaces, "pk", replaces)
     pid = _pid(project)
     canonical = canonical_unit_id(unit_id)
     values = _fact_values(fields)
@@ -288,7 +289,7 @@ def upsert_fact(
                     .filter(project_id=pid, unit=unit, unit_id=canonical, deleted=False)
                     .first()
                 )
-                if replaces is not None and (fact is None or fact.pk != replaces.pk):
+                if replaced is not None and (fact is None or fact.pk != replaced):
                     return None
                 now = timezone.now()
                 if fact is not None:
@@ -686,12 +687,16 @@ def catch_all_ids(project, lens: str) -> list[str]:
     return [str(pk) for pk, name in rows if name.strip().casefold() == "other"]
 
 
-def mark_suggestion(lens: str, fact_ids, review_id) -> int:
+def mark_suggestion(project, lens: str, fact_ids, review_id) -> int:
     """Notes on each fact's reading in ``lens`` that its unit is one of a
     suggestion's (``review_id``, the units the nightly run grouped into it),
     so a person adding or merging the suggestion takes exactly those units,
     with or without a vector. A fact with no reading in the lens is left as
-    it is. Returns how many were noted."""
+    it is. Returns how many were noted.
+
+    One update of many facts, in no order of ours: it takes the project
+    first, as every writer that locks more than one fact does, so it and a
+    batch placing the same units never wait on each other."""
     from django.db.models import JSONField
     from django.db.models.expressions import RawSQL
 
@@ -699,14 +704,16 @@ def mark_suggestion(lens: str, fact_ids, review_id) -> int:
     if not ids:
         return 0
     facts = TopicSessionFact.no_workspace_objects.filter(
-        id__in=ids, lens_readings__has_key=lens
+        project_id=_pid(project), id__in=ids, lens_readings__has_key=lens
     )
     marked = RawSQL(
         'jsonb_set("lens_readings", %s::text[], %s::jsonb, true)',
         (f"{{{lens},{SUGGESTION_KEY}}}", json.dumps(str(review_id))),
         output_field=JSONField(),
     )
-    return facts.update(lens_readings=marked)
+    with transaction.atomic():
+        lock_project(project)
+        return facts.update(lens_readings=marked)
 
 
 def suggestion_units(project, lens: str, review_id, *, window: Window | None = None):

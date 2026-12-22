@@ -74,8 +74,9 @@ def example_text(quote) -> str:
 
 def _scrub_examples(project_id, review_id, gone: set[str]) -> int:
     """Drops from the topics made by accepting a suggestion the examples
-    copied from these quotes of it. The copies name no session, but such a
-    topic names its suggestion, and nobody types examples into it."""
+    with these words, copied from quotes it no longer has. The copies name no
+    session, but such a topic names its suggestion, and nobody types examples
+    into it."""
     from tracer.models.topics import Topic, TopicOrigin
 
     changed = 0
@@ -107,7 +108,10 @@ def _scrub_review_quotes(project_id, ids: set[str]) -> int:
         kept = [quote for quote in quotes if not _cites(quote, ids, _REVIEW_KEYS)]
         if len(kept) != len(quotes):
             cited = [quote for quote in quotes if _cites(quote, ids, _REVIEW_KEYS)]
-            pending.append((pk, kept, {example_text(quote) for quote in cited}))
+            # Words another session's quote still says stay an example.
+            gone = {example_text(quote) for quote in cited}
+            gone -= {example_text(quote) for quote in kept}
+            pending.append((pk, kept, gone))
     changed = 0
     for start in range(0, len(pending), CHUNK):
         try:

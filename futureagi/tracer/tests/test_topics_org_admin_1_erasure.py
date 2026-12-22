@@ -226,6 +226,46 @@ def test_a_removed_sessions_words_leave_an_accepted_topics_examples(observe_proj
     assert other.examples == typed.examples == copied
 
 
+def test_words_two_sessions_said_stay_an_example_until_both_are_removed(
+    observe_project,
+):
+    """A suggestion groups messages that are nearly the same, so its quotes
+    can be too."""
+    from tracer.views.topics.review import _examples
+
+    first, second = uuid.uuid4(), uuid.uuid4()
+    item = TopicReviewItem.objects.create(
+        project=observe_project,
+        lens="want",
+        proposed_name="Late refunds",
+        state="accepted",
+        quotes=[
+            {"quote": "Where is my refund?", "session_id": str(first)},
+            {"quote": "Where is  my refund?", "session_id": str(second)},
+        ],
+    )
+    accepted = Topic.objects.create(
+        project=observe_project,
+        lens="want",
+        name="Late refunds",
+        origin="review",
+        origin_ref={"review_id": str(item.id)},
+        examples=_examples(item),
+    )
+
+    erasure.scrub_quotes(observe_project.id, [str(first)])
+
+    item.refresh_from_db()
+    accepted.refresh_from_db()
+    assert [quote["session_id"] for quote in item.quotes] == [str(second)]
+    assert set(accepted.examples) == {"Where is my refund?"}
+
+    erasure.scrub_quotes(observe_project.id, [str(second)])
+
+    accepted.refresh_from_db()
+    assert accepted.examples == []
+
+
 def test_scrubbing_a_deleted_project_is_a_no_op(observe_project):
     TopicReviewItem.objects.create(
         project=observe_project,

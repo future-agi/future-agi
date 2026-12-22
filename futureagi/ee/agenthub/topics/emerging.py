@@ -450,7 +450,7 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
             ):
                 existing.first_seen = first_seen
             existing.save()
-            store.mark_suggestion(lens, member_ids, existing.id)
+            store.mark_suggestion(project, lens, member_ids, existing.id)
             written.append(existing)
             continue
         context = context_for(lens, config, ordered)
@@ -467,7 +467,7 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
             state=TopicReviewState.OPEN,
             **fields,
         )
-        store.mark_suggestion(lens, member_ids, item.id)
+        store.mark_suggestion(project, lens, member_ids, item.id)
         decided.append(item)
         written.append(item)
     logger.info(

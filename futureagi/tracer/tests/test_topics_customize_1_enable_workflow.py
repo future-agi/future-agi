@@ -73,6 +73,7 @@ class FakeStore:
 
     def upsert_fact(self, project, unit, unit_id, **fields):
         fact = self.rows.get(unit_id) or SimpleNamespace(
+            pk=unit_id,
             unit_id=unit_id,
             unit=unit,
             lens_readings={},
@@ -266,42 +267,46 @@ def test_a_lens_with_topics_already_is_skipped(
 
 
 @needs_buildout
-def test_a_grouping_leaves_out_a_unit_removed_since_its_fact_was_loaded(
-    observe_project, monkeypatch
+@pytest.mark.parametrize("removal", ["tombstone_units", "erase_units"])
+@pytest.mark.parametrize("lenses", [None, ["want"]], ids=["turned-on", "grouping"])
+@pytest.mark.parametrize("read_again", [False, True], ids=["gone", "read-again"])
+def test_a_unit_removed_while_discovery_reads_it_is_not_written_back(
+    observe_project, config, monkeypatch, removal, lenses, read_again
 ):
-    """The new grouping's answers merge into the stored readings; a unit
-    removed meanwhile gets neither a reading nor a place."""
+    """Topics is turned on again with a grouping it had not sorted yet, or
+    gains one: two units already have a fact, and one is removed (retention,
+    an erasure) after discovery loaded its text. Neither a new fact nor one
+    read since from what is left of it takes the words discovery read."""
     from tracer.services.topics import store as facts_store
 
-    loaded = [
+    for unit_id in ("u1", "u2"):
         facts_store.upsert_fact(
-            observe_project,
-            "sessions",
-            unit_id,
-            lens_readings={"short": {"answer": "Private words", "label": ""}},
+            observe_project, "sessions", unit_id, summary=f"Before {unit_id}"
         )
-        for unit_id in ("u1", "u2")
-    ]
-    facts_store.tombstone_units(str(observe_project.id), ["u1"])
-    # As a read that has not caught up with the removal gives them.
-    monkeypatch.setattr(facts_store, "facts", lambda *args, **kwargs: loaded)
 
-    written = enable._write_facts(
-        observe_project,
-        "sessions",
-        FOUND["readings"],
-        FOUND["vectors"],
-        ["want"],
-        {"want": {}},
-        None,
-        "hash-v1",
-        merge_only=True,
-        source_data=({}, {}, {}),
+    class Removing(FakeDiscover):
+        def discover(self, project_id, **kwargs):
+            found = super().discover(project_id, **kwargs)
+            assert getattr(facts_store, removal)(project_id, ["u1"]) == 1
+            if read_again:
+                facts_store.upsert_fact(
+                    observe_project, "sessions", "u1", summary="What is left"
+                )
+            return found
+
+    monkeypatch.setattr(enable, "_discover", Removing)
+
+    enable.run_enable_discover(
+        {"project_id": str(observe_project.id), "preview_id": None, "lenses": lenses}
     )
 
-    assert written == 1
-    live = topic_models.TopicSessionFact.objects.filter(project=observe_project)
-    assert list(live.values_list("unit_id", flat=True)) == ["u2"]
+    live = facts_store.facts(observe_project).order_by("unit_id")
+    left = {fact.unit_id: fact for fact in live}
+    assert list(left) == (["u1", "u2"] if read_again else ["u2"])
+    assert left["u2"].lens_readings["want"]["answer"] == "cancel"
+    if read_again:
+        assert left["u1"].summary == "What is left"
+        assert left["u1"].lens_readings == {}
     placed = facts_store.assignments(observe_project, "want")
     assert list(placed.values_list("unit_id", flat=True)) == ["u2"]
 

@@ -11,9 +11,12 @@ def retire_ch_only_dependents_task(
     """Finish the cascade of a public trace delete that failed after the
     tombstones and the audit entry were written. The cascade is idempotent; a
     failure raises so the activity is retried. ``cutoff`` is the deletion time
-    (ISO 8601): rows created after it belong to a trace that was sent again
-    and are never retired. ``span_ids`` are the deleted traces' spans, for the
-    scores kept on a span."""
+    (ISO 8601): eval results, scores, annotations and comments created after
+    it belong to a trace that was sent again, and a finished Ask run or report
+    made after it never read the deleted spans, so none of these are retired.
+    Topics' reading of a session the traces were in is, whenever it was
+    stored; the session is read again with its next activity. ``span_ids``
+    are the deleted traces' spans, for the scores kept on a span."""
     from datetime import datetime
 
     from tracer.models.project import Project

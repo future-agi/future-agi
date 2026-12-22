@@ -737,7 +737,7 @@ def fence_analysis_sources(project: Project) -> int:
 
 @primary_required
 def retire_analysis_sources(
-    *, project_id, trace_ids=(), session_ids=()
+    *, project_id, trace_ids=(), session_ids=(), cutoff: datetime | None = None
 ) -> dict[str, int]:
     """Forget copies after an explicitly deleted trace/session, including CH-only sessions.
 
@@ -757,6 +757,12 @@ def retire_analysis_sources(
     A retired explanation is soft-deleted and its pair's quoted turns are
     emptied; the pair's trace ids and labels and the explanation's status
     stay.
+
+    ``cutoff`` is for a caller that may run long after the delete: when the
+    source was already gone for every new read. A finished Ask run or report
+    made after it read what is left of the session, and is kept. Topics'
+    reading goes whenever it was stored: it does not say when it was begun,
+    so it may have been read before the delete.
     """
     from tracer.models.project import Project
 
@@ -826,6 +832,8 @@ def retire_analysis_sources(
         )
         .filter(copied_sources)
     )
+    if cutoff is not None:
+        rows = rows.filter(task__created_at__lte=cutoff)
     while True:
         task_ids = list(
             rows.order_by("task_id")
@@ -858,6 +866,8 @@ def retire_analysis_sources(
         )
         .filter(predicate)
     )
+    if cutoff is not None:
+        units = units.filter(run__created_at__lte=cutoff)
     retired = 0
     while True:
         run_ids = list(
