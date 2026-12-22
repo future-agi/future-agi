@@ -80,13 +80,13 @@ class TestNodeSubgraphQueryCounts:
             for p_idx in range(port_count):
                 ref_p = Port.no_workspace_objects.create(
                     node=child_inner,
-                    key=f"out_{idx}_{p_idx}",
+                    key="custom",
                     display_name=f"out_{idx}_{p_idx}",
                     direction=PortDirection.OUTPUT,
                 )
                 Port.no_workspace_objects.create(
                     node=src,
-                    key=f"out_{idx}_{p_idx}",
+                    key="custom",
                     display_name=f"out_{idx}_{p_idx}",
                     direction=PortDirection.OUTPUT,
                     ref_port=ref_p,
@@ -150,26 +150,26 @@ class TestNodeSubgraphQueryCounts:
         def add_linked_edge(idx: int) -> None:
             ref_out = Port.no_workspace_objects.create(
                 node=child_inner,
-                key=f"src_{idx}",
+                key="custom",
                 display_name=f"src_{idx}",
                 direction=PortDirection.OUTPUT,
             )
             src_port = Port.no_workspace_objects.create(
                 node=src,
-                key=f"src_{idx}",
+                key="custom",
                 display_name=f"src_{idx}",
                 direction=PortDirection.OUTPUT,
                 ref_port=ref_out,
             )
             ref_in = Port.no_workspace_objects.create(
                 node=child_inner,
-                key=f"in_{idx}",
+                key="custom",
                 display_name=f"in_{idx}",
                 direction=PortDirection.INPUT,
             )
             dst_port = Port.no_workspace_objects.create(
                 node=sub_node,
-                key=f"in_{idx}",
+                key="custom",
                 display_name=f"in_{idx}",
                 direction=PortDirection.INPUT,
                 ref_port=ref_in,
