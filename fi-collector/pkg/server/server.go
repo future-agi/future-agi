@@ -200,6 +200,7 @@ type Server struct {
 	refusals        Refusals
 	pendMu          sync.Mutex
 	pend            []map[string]any
+	pendRowOrgs     []string
 	pendCurated     *curatedwriter.Batch
 	pendTraj        *trajectory.Batch
 	pendUsage       []*pendingUsage
@@ -757,7 +758,7 @@ func (h *otlpHandler) exportDecoded(ctx context.Context, decode exportDecoder, h
 	if check, ok := h.s.checkIngestBytes(ctx, req.Traces()); !ok {
 		return ptraceotlp.NewExportResponse(), false, h.s.rejectGRPC(usageRejection(check))
 	}
-	billingKey := h.s.billingKey(req.Traces())
+	billingKey := h.s.billingKey(ctx, req.Traces())
 	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), h.s.pricer, h.s.convertOptions(billingKey))
 	if err != nil {
 		return ptraceotlp.NewExportResponse(), false, status.Error(status.Code(err), "could not convert OTLP request")
@@ -893,7 +894,7 @@ func (s *Server) handleHTTPTraces(w http.ResponseWriter, r *http.Request) {
 		s.rejectHTTP(w, ct, usageRejection(check))
 		return
 	}
-	billingKey := s.billingKey(req.Traces())
+	billingKey := s.billingKey(ctx, req.Traces())
 	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), s.pricer, s.convertOptions(billingKey))
 	if err != nil {
 		// 4xx — the SDK shouldn't retry a malformed conversion.
@@ -1212,6 +1213,9 @@ func (s *Server) appendLocked(p parcel) {
 	}
 	base := len(s.pend)
 	s.pend = append(s.pend, rows...)
+	for range rows {
+		s.pendRowOrgs = append(s.pendRowOrgs, p.organizationID)
+	}
 	if s.traceNotifier != nil {
 		simTraces := traceavailable.SimulatedTraceIDs(rows)
 		skippedSimulated := 0
@@ -1314,6 +1318,7 @@ func (s *Server) flusher(tick <-chan time.Time) {
 func (s *Server) drainNow(ctx context.Context) {
 	s.pendMu.Lock()
 	batch := s.pend
+	rowOrgs := s.pendRowOrgs
 	curated := s.pendCurated
 	traj := s.pendTraj
 	usages := s.pendUsage
@@ -1322,6 +1327,7 @@ func (s *Server) drainNow(ctx context.Context) {
 	rootRows, propertyRows := s.pendRootRows, s.pendPropertyRows
 	leases := s.pendLeases
 	s.pend = nil
+	s.pendRowOrgs = nil
 	s.pendCurated = nil
 	s.pendTraj = nil
 	s.pendUsage = nil
@@ -1391,7 +1397,6 @@ func (s *Server) drainNow(ctx context.Context) {
 	}
 	confirmed, held, err := s.writer.InsertConfirmedWith(ctx, batch, insertOpts)
 	if n := deadLetteredPointerRows.Load(); n > 0 {
-		trajFallback = true
 		s.trajStats.inlineDeadLettered.Add(n)
 	}
 	if pointerRows && (anyHeld(held) || chwriter.IsSchemaMismatch(err)) {
@@ -1418,19 +1423,18 @@ func (s *Server) drainNow(ctx context.Context) {
 	// as its inline copy), or lost when the dead-letter write failed too; a
 	// dead-letter file that cannot be opened is never handed the rows, so
 	// DeadLetterRow above does not count them. Either way the row is not
-	// stored as a deduplicated pointer row, so the drain bills raw
-	// (raw_fallback): an over-bill at worst, never a credit for bytes that
-	// were not stored deduplicated. This covers the shutdown deadline too,
-	// where the writer dead-letters what the ended drain did not store.
-	// The rule is per drain, not per request or org: one org's unconfirmed
-	// row removes the dedup discount of every request in the drain, another
-	// org's stored rows included. It fails toward charging the raw amount.
-	if unconfirmedRows(confirmed) > 0 {
+	// stored as a deduplicated pointer row, so its organisation bills raw
+	// (raw_fallback) without changing another organisation's billing in the
+	// same drain. If an unconfirmed row has no organisation id, or a pointer
+	// row was dead-lettered without an unconfirmed org attribution, fall back
+	// across the drain to stay fail-safe.
+	unconfirmedOrgs, unattributedUnconfirmed := unconfirmedRowOrgs(rowOrgs, confirmed)
+	if unattributedUnconfirmed || (deadLetteredPointerRows.Load() > 0 && len(unconfirmedOrgs) == 0) {
 		trajFallback = true
 	}
 	// Billing knows the final storage outcome here: after the items insert,
 	// the spans insert, any inline resend and any dead-lettering.
-	s.settleUsage(ctx, usages, trajFallback, itemsStored, stamp)
+	s.settleUsage(ctx, usages, trajFallback, unconfirmedOrgs, itemsStored, stamp)
 	roots = confirmedSidecars(roots, rootRows, confirmed)
 	property = confirmedSidecars(property, propertyRows, confirmed)
 	if s.traceNotifier != nil && len(roots) > 0 {
@@ -1511,6 +1515,28 @@ func unconfirmedRows(confirmed []bool) int {
 	return n
 }
 
+// unconfirmedRowOrgs returns the set of organisation ids that had at least one
+// unconfirmed row in the drain, and reports whether any unconfirmed row lacked
+// an organisation id (which triggers drain-wide fallback).
+func unconfirmedRowOrgs(rowOrgs []string, confirmed []bool) (map[string]struct{}, bool) {
+	var orgs map[string]struct{}
+	unattributed := false
+	for i, ok := range confirmed {
+		if ok {
+			continue
+		}
+		if i >= len(rowOrgs) || rowOrgs[i] == "" {
+			unattributed = true
+			continue
+		}
+		if orgs == nil {
+			orgs = make(map[string]struct{})
+		}
+		orgs[rowOrgs[i]] = struct{}{}
+	}
+	return orgs, unattributed
+}
+
 // convertOptions is the converter's view of the trajectory configuration.
 // The gate is passed only when one is installed, so a nil gate stays a nil
 // interface (closed).
@@ -1522,13 +1548,17 @@ func (s *Server) convertOptions(billingKey string) chexp.ConvertOptions {
 	return opts
 }
 
-// billingKey is billingKeyFor(traces) while the trajectory store is active,
-// else "" (the dormant path computes nothing extra).
-func (s *Server) billingKey(traces ptrace.Traces) string {
+// billingKey is the org-scoped single-trace billing key while the trajectory
+// store is active, else "" (the dormant path computes nothing extra).
+func (s *Server) billingKey(ctx context.Context, traces ptrace.Traces) string {
 	if !s.trajCfg.Active() {
 		return ""
 	}
-	return billingKeyFor(traces)
+	key := billingKeyFor(traces)
+	if resolved := auth.FromContext(ctx); resolved != nil {
+		return orgScopedBillingKey(resolved.OrgID, key)
+	}
+	return key
 }
 
 // commitTrajectory writes the drain's new trajectory_items before the spans

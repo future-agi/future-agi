@@ -72,6 +72,19 @@ func billingKeyOf(ids [][16]byte) string {
 	return ""
 }
 
+// orgScopedBillingKey scopes a single-trace billing key to its organisation so
+// two organisations sending the same client-chosen trace id never share a usage
+// event_id or billed claim.
+func orgScopedBillingKey(orgID, traceKey string) string {
+	if traceKey == "" {
+		return ""
+	}
+	if orgID == "" {
+		return traceKey
+	}
+	return orgID + ":" + traceKey
+}
+
 // buildPendingUsage measures the request as dev does: raw bytes are the OTLP
 // protobuf size of the converted (normalized) traces and ids its distinct
 // trace ids. dedupKey is the usage event key (for a deduplicated request,
@@ -200,7 +213,13 @@ func (s *Server) emitRequestUsage(ctx context.Context, traces ptrace.Traces, rep
 // trace, which carries the same event_id, is known to be a duplicate.
 func (s *Server) emitUsageWithReport(ctx context.Context, traces ptrace.Traces, report trajectory.UsageReport) {
 	ids := distinctTraceIDs(traces)
-	u := s.buildPendingUsage(ctx, traces, report, ids, billingKeyOf(ids))
+	dedupKey := billingKeyOf(ids)
+	if s.trajCfg.Active() {
+		if resolved := auth.FromContext(ctx); resolved != nil {
+			dedupKey = orgScopedBillingKey(resolved.OrgID, dedupKey)
+		}
+	}
+	u := s.buildPendingUsage(ctx, traces, report, ids, dedupKey)
 	if u == nil {
 		return
 	}
