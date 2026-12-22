@@ -171,7 +171,33 @@ jobs:
               // A carrier PR may credit the PRs it replaces with "Supersedes #N" lines (or
               // "Supersedes #a, #b"). Only those named PRs are left out of the duplicate list.
               // Lines inside HTML comments or fenced code blocks do not count.
-              const visibleBody = body.replace(/<!--[\s\S]*?-->/g, '').replace(/^[ \t]*(```|~~~)[\s\S]*?(?:^[ \t]*\1|(?![\s\S]))/gm, '');
+              const fenceHelperPath = path.resolve('.github/scripts/admission-fences.cjs');
+              const visibleBody = fs.existsSync(fenceHelperPath)
+                ? require(fenceHelperPath).visibleAdmissionBody(body)
+                : (() => {
+                    const lines = body.replace(/<!--[\s\S]*?-->/g, '').split(/\r?\n/);
+                    const kept = [];
+                    let fenceChar = null;
+                    let fenceLen = 0;
+                    for (const line of lines) {
+                      if (fenceChar === null) {
+                        const open = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+                        if (open && (open[1][0] === '~' || !open[2].includes('`'))) {
+                          fenceChar = open[1][0];
+                          fenceLen = open[1].length;
+                          continue;
+                        }
+                        kept.push(line);
+                      } else {
+                        const close = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
+                        if (close && close[1][0] === fenceChar && close[1].length >= fenceLen) {
+                          fenceChar = null;
+                          fenceLen = 0;
+                        }
+                      }
+                    }
+                    return kept.join('\n');
+                  })();
               const superseded = new Set([...visibleBody.matchAll(/^[ \t]*Supersedes[ \t]+(#\d+(?:[ \t]*,[ \t]*#\d+)*)/gim)]
                 .flatMap(m => [...m[1].matchAll(/\d+/g)].map(d => +d[0])));
               for (const n of refs) {
