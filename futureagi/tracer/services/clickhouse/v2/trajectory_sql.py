@@ -316,7 +316,171 @@ def logical_lengths_readable(state: TrajectoryReadState | None = None) -> bool:
     return state.projects_pointers
 
 
+# --------------------------------------------------------------------------- #
+# Fragment allowlist
+# --------------------------------------------------------------------------- #
+# The relation helpers splice their callers' SQL into the statement: the
+# project bound, the scope filters, table names and aliases. Each is checked
+# against the shapes below before any SQL is built, and anything else raises
+# ValueError: a value reaches the statement only as a bound query parameter,
+# never as text. The errors never quote the rejected fragment.
+_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_PARAMETER = r"%\([A-Za-z_][A-Za-z0-9_]*\)s"
+_PROJECT_SQL = re.compile(
+    r"(?:[A-Za-z_][A-Za-z0-9_]*\.)?project_id"
+    rf" (?:= (?:{_PARAMETER}|toUUID\({_PARAMETER}\))|IN {_PARAMETER})"
+)
+# Text no registered scope may hold: a quote, a statement, comment or heredoc
+# marker, a line break, or a '%' outside a bound parameter.
+_UNSAFE_SCOPE = re.compile(r"['\"`;#$\x00\r\n%]|--|/\*")
+_SCOPE_FRAGMENTS: set[str] = set()
+_SCOPE_FRAGMENTS_LOCK = threading.Lock()
+
+
+_TOP_LEVEL_OR = re.compile(r"\bOR\b", re.IGNORECASE)
+
+# The exact JSON-string-unwrap expressions ClickHouseFilterBuilder compiles
+# around ``input`` and ``output`` for system-metric and toolbar content filters.
+# Only these two constant sub-expressions may carry single/double quotes inside
+# a compiled guard predicate.
+_CONTENT_VALUE_EXPRS = tuple(
+    (
+        f"if(startsWith({col}, '\"') AND endsWith({col}, '\"') "
+        f"AND JSONType({col}) = 'String', "
+        f"JSONExtractString({col}), {col})",
+        col,
+    )
+    for col in ("input", "output")
+)
+
+
+def _top_level_text(sql: str) -> str | None:
+    """``sql`` with every parenthesised part blanked out, or None when its
+    parentheses do not balance."""
+    depth = 0
+    kept: list[str] = []
+    for char in sql:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth < 0:
+                return None
+        kept.append(char if depth == 0 and char != ")" else " ")
+    return "".join(kept) if depth == 0 else None
+
+
+def _scope_shape_ok(sql: str) -> bool:
+    """A scope can only narrow the helper's filter: balanced parentheses (it
+    cannot close the helper's own) and no top-level OR (it cannot widen it),
+    with no quote, statement, comment or heredoc marker, no line break and
+    no ``%`` outside a bound parameter."""
+    if type(sql) is not str or not sql.strip():
+        return False
+    if _UNSAFE_SCOPE.search(re.sub(_PARAMETER, "", sql)):
+        return False
+    top = _top_level_text(sql)
+    return top is not None and not _TOP_LEVEL_OR.search(top)
+
+
+def _predicate_shape_ok(sql: str) -> bool:
+    """A guard predicate stays inside the parentheses the guard puts around
+    it: balanced parentheses, with no quote, statement, comment or heredoc
+    marker, no line break and no ``%`` outside a bound parameter. A
+    top-level OR is allowed (a filter predicate may hold one)."""
+    if type(sql) is not str or not sql.strip():
+        return False
+    normalized = sql
+    for expr, col in _CONTENT_VALUE_EXPRS:
+        normalized = normalized.replace(expr, col)
+    if _UNSAFE_SCOPE.search(re.sub(_PARAMETER, "", normalized)):
+        return False
+    return _top_level_text(normalized) is not None
+
+
+_PREDICATE_FRAGMENTS: set[str] = set()
+
+
+def predicate_fragment(sql: str) -> str:
+    """Register a constant ``inline_scope_guard_sql`` predicate, and return
+    it. Call it at import on a module constant; a predicate compiled per
+    request is passed with ``compiled=True`` instead."""
+    if not _predicate_shape_ok(sql):
+        raise ValueError(
+            "a predicate fragment is a non-empty SQL constant with balanced "
+            "parentheses, no quote, ';', '#', '$', line break, '--' or '/*', "
+            "and no '%' outside a %(name)s parameter"
+        )
+    with _SCOPE_FRAGMENTS_LOCK:
+        _PREDICATE_FRAGMENTS.add(sql)
+    return sql
+
+
+def scope_fragment(sql: str) -> str:
+    """Register ``sql`` as a scope the relation helpers accept as their
+    ``span_scope_sql`` or ``row_scope_sql``, and return it.
+
+    Call it at import, on a module constant whose values are all bound
+    query parameters: a scope is never built per request. The shape is
+    checked here and again at every use (``_scope_shape_ok``)."""
+    if not _scope_shape_ok(sql):
+        raise ValueError(
+            "a scope fragment is a non-empty SQL constant with balanced "
+            "parentheses, no top-level OR, no quote, ';', '#', '$', line "
+            "break, '--' or '/*', and no '%' outside a %(name)s parameter"
+        )
+    with _SCOPE_FRAGMENTS_LOCK:
+        _SCOPE_FRAGMENTS.add(sql)
+    return sql
+
+
+def _check_identifier(name: str, value: str, *, empty: bool = False) -> None:
+    if empty and value == "":
+        return
+    if type(value) is not str or not _IDENTIFIER.fullmatch(value):
+        raise ValueError(f"{name} must be a plain SQL identifier")
+
+
+def _check_project_sql(project_sql: str) -> None:
+    if type(project_sql) is not str or not _PROJECT_SQL.fullmatch(project_sql):
+        raise ValueError(
+            "project_sql must be project_id = %(name)s, "
+            "project_id = toUUID(%(name)s) or project_id IN %(name)s"
+        )
+
+
+def _check_scope(name: str, value: str) -> None:
+    if value == "":
+        return
+    if not _scope_shape_ok(value) or value not in _SCOPE_FRAGMENTS:
+        raise ValueError(f"{name} must be a scope registered with scope_fragment")
+
+
+def _check_side(side: LogicalSide) -> None:
+    if side is not INPUT_SIDE and side is not OUTPUT_SIDE:
+        raise ValueError("side must be INPUT_SIDE or OUTPUT_SIDE")
+
+
+def _check_relation_fragments(
+    side: LogicalSide,
+    *,
+    project_sql: str,
+    table: str,
+    span_scope_sql: str,
+    items_table: str | None = None,
+) -> None:
+    """Every fragment a relation read splices in, checked before any SQL.
+    ``items_table`` is None for the span reads, which have no items table."""
+    _check_side(side)
+    _check_project_sql(project_sql)
+    _check_identifier("table", table)
+    if items_table is not None:
+        _check_identifier("items_table", items_table)
+    _check_scope("span_scope_sql", span_scope_sql)
+
+
 def _q(alias: str) -> str:
+    _check_identifier("alias", alias, empty=True)
     return f"{alias}." if alias else ""
 
 
@@ -329,6 +493,7 @@ def side_is_inline_sql(side: LogicalSide, alias: str = "") -> str:
     other version, a template of any shape) is compacted, and its content
     comes from the relation (where an unusable template fails closed).
     """
+    _check_side(side)
     a = _q(alias)
     s = side.envelope_key
     return (
@@ -342,6 +507,7 @@ def side_is_inline_sql(side: LogicalSide, alias: str = "") -> str:
 
 def side_key_sql(side: LogicalSide, alias: str = "") -> str:
     """The compacted side's relation key: its project and checksum."""
+    _check_side(side)
     a = _q(alias)
     return (
         f"({a}project_id, "
@@ -352,6 +518,7 @@ def side_key_sql(side: LogicalSide, alias: str = "") -> str:
 def logical_length_sql(side: LogicalSide, alias: str = "") -> str:
     """The side's logical length in code points (``lengthUTF8`` of the
     original). A compacted side without ``il`` fails the statement."""
+    _check_side(side)
     a = _q(alias)
     s = side.envelope_key
     inline = side_is_inline_sql(side, alias)
@@ -365,7 +532,10 @@ def logical_length_sql(side: LogicalSide, alias: str = "") -> str:
 
 
 def _span_scope_suffix(span_scope_sql: str) -> str:
-    """An extra row filter on the relation's span reads ('' keeps the SQL)."""
+    """An extra row filter in the PREWHERE of the relation's span reads ('' keeps
+    the SQL): a span outside the scope is rejected before its envelope and hash
+    arrays are parsed or array-joined, and they are read only in a granule
+    that also holds an in-scope span."""
     return f"\n              AND ({span_scope_sql})" if span_scope_sql else ""
 
 
@@ -373,6 +543,9 @@ def _compacted_envelopes_sql(
     side: LogicalSide, *, project_sql: str, table: str, span_scope_sql: str = ""
 ) -> str:
     """Every distinct compacted template of ``side`` in scope, once."""
+    _check_relation_fragments(
+        side, project_sql=project_sql, table=table, span_scope_sql=span_scope_sql
+    )
     s = side.envelope_key
     tools = side.tools_column or "emptyArrayString()"
     return f"""
@@ -394,9 +567,9 @@ def _compacted_envelopes_sql(
                 max(toUInt8(created_at >= now64(6, 'UTC')
                     - INTERVAL {_FRESH_SECONDS} SECOND)) AS lc_fresh
             FROM {table}
-            PREWHERE ({project_sql}) AND payload_encoding = '{ENCODING_ITEMS_V1}'
+            PREWHERE ({project_sql}) AND payload_encoding = '{ENCODING_ITEMS_V1}'{_span_scope_suffix(span_scope_sql)}
             WHERE is_deleted = 0
-              AND NOT {side_is_inline_sql(side)}{_span_scope_suffix(span_scope_sql)}
+              AND NOT {side_is_inline_sql(side)}
             GROUP BY lc_project_id, lc_scope, lc_hashes, lc_tools, lc_gaps,
                      lc_slots, lc_sh, lc_key, lc_il, lc_v2"""
 
@@ -440,6 +613,18 @@ def _slot_rows_sql(
         LEFT ARRAY JOIN arrayEnumerate(lc_refs) AS lc_pos, lc_refs AS lc_ref"""
 
 
+# The scoped items read's key filter around ``_referenced_items_sql``: the
+# referenced (project, scope, hash) as the items key types it (item_hash is
+# FixedString(32)). A hash of any other length can match no item, through
+# toString(item_hash) as here, so leaving it out of the set changes nothing.
+_TYPED_ITEM_KEYS_OPEN = (
+    "(project_id, scope_id, item_hash) IN (SELECT lc_r.1, lc_r.2, "
+    "toFixedString(substring(lc_r.3, 1, 32), 32) "
+    "FROM (SELECT tuple(*) AS lc_r FROM ("
+)
+_TYPED_ITEM_KEYS_CLOSE = ")) WHERE length(lc_r.3) = 32)"
+
+
 def _referenced_items_sql(
     side: LogicalSide, *, project_sql: str, table: str, span_scope_sql: str = ""
 ) -> str:
@@ -447,6 +632,9 @@ def _referenced_items_sql(
     reference: its hash arrays and its ``sh``, ``p:`` refs in the
     ``__project__`` scope. A superset of the slots' refs (it reads no
     template), used only to bound the items read."""
+    _check_relation_fragments(
+        side, project_sql=project_sql, table=table, span_scope_sql=span_scope_sql
+    )
     s = side.envelope_key
     tools = side.tools_column or "emptyArrayString()"
     prefix = len(PROJECT_HASH_PREFIX)
@@ -459,10 +647,10 @@ def _referenced_items_sql(
                     FROM {table}
                     ARRAY JOIN arrayConcat({side.hashes_column}, {tools},
                         [JSONExtractString(payload_envelope, '{s}', 'sh')]) AS lc_ref_hash
-                    PREWHERE ({project_sql}) AND payload_encoding = '{ENCODING_ITEMS_V1}'
+                    PREWHERE ({project_sql}) AND payload_encoding = '{ENCODING_ITEMS_V1}'{_span_scope_suffix(span_scope_sql)}
                     WHERE is_deleted = 0
                       AND lc_ref_hash != ''
-                      AND NOT {side_is_inline_sql(side)}{_span_scope_suffix(span_scope_sql)}"""
+                      AND NOT {side_is_inline_sql(side)}"""
 
 
 def logical_content_relation_sql(
@@ -490,10 +678,44 @@ def logical_content_relation_sql(
     the span rows read to the enclosing statement's own rows (a trace set),
     so the rebuild is bounded by them; the enclosing predicate must then
     pass the same rows as its ``row_scope_sql`` (``logical_text_predicate``).
+    The scope and the referenced-items set are both PREWHERE filters, so
+    the rest of the project's spans and items are rejected on their filter
+    columns and read in full only in a granule shared with a row in scope.
+
+    Every fragment must pass the allowlist (``project_sql`` one of the
+    bound ``project_id`` shapes, ``span_scope_sql`` a registered
+    ``scope_fragment``, plain table names), or ``ValueError`` is raised
+    before any SQL is built.
     """
+    _check_relation_fragments(
+        side,
+        project_sql=project_sql,
+        table=table,
+        span_scope_sql=span_scope_sql,
+        items_table=items_table,
+    )
     slots = _slot_rows_sql(
         side, project_sql=project_sql, table=table, span_scope_sql=span_scope_sql
     )
+    referenced = _referenced_items_sql(
+        side, project_sql=project_sql, table=table, span_scope_sql=span_scope_sql
+    )
+    # Unscoped, the items SQL stays as it was. Scoped, the referenced set is
+    # matched on the items key as typed, so the primary key selects only the
+    # granules that hold a referenced item: through toString(item_hash) every
+    # granule of the project's items is selected, and the content of one that
+    # shares rows with nothing referenced can still be read.
+    if span_scope_sql:
+        items_filter = (
+            f"PREWHERE ({project_sql})\n                AND {_TYPED_ITEM_KEYS_OPEN}"
+        )
+        items_close = _TYPED_ITEM_KEYS_CLOSE
+    else:
+        items_filter = (
+            f"PREWHERE {project_sql}\n                WHERE "
+            "(project_id, scope_id, toString(item_hash)) IN ("
+        )
+        items_close = ")"
     return f"""
     SELECT
         lc_project_id,
@@ -531,10 +753,9 @@ def logical_content_relation_sql(
                     argMax(content, persisted_at) AS lc_content,
                     toUInt8(1) AS lc_present
                 FROM {items_table}
-                PREWHERE {project_sql}
-                WHERE (project_id, scope_id, toString(item_hash)) IN (
-                    {_referenced_items_sql(side, project_sql=project_sql, table=table, span_scope_sql=span_scope_sql)}
-                )
+                {items_filter}
+                    {referenced}
+                {items_close}
                 GROUP BY project_id, scope_id, item_hash
             ) AS lc_items
               ON lc_rows.lc_project_id = lc_items.lc_item_project_id
@@ -585,6 +806,12 @@ def logical_text_predicate(
     if not project_sql or project_sql.strip() in {"1 = 1", "1=1", "1"}:
         # Without a project bound the relation would rebuild every tenant.
         raise TrajectoryHydrationUnavailable("logical_content_unscoped")
+    _check_relation_fragments(
+        side, project_sql=project_sql, table=table, span_scope_sql=span_scope_sql
+    )
+    _check_scope("row_scope_sql", row_scope_sql)
+    if bool(span_scope_sql) != bool(row_scope_sql):
+        raise ValueError("span_scope_sql and row_scope_sql go together")
     inline_predicate = compile_predicate(f"{_q(alias)}{side.column}")
     if inline_predicate is None:
         return None
@@ -593,8 +820,6 @@ def logical_text_predicate(
         return None
     # The relation is this module's own SQL (no string literal holds a run
     # of whitespace), so collapsing whitespace does not change it.
-    if bool(span_scope_sql) != bool(row_scope_sql):
-        raise ValueError("span_scope_sql and row_scope_sql go together")
     relation = " ".join(
         logical_content_relation_sql(
             side, project_sql=project_sql, table=table, span_scope_sql=span_scope_sql
@@ -633,6 +858,8 @@ def logical_text_join_sql(
     alias: str,
     join_alias: str = "lc_join",
     table: str = "spans",
+    span_scope_sql: str = "",
+    row_scope_sql: str = "",
 ) -> tuple[str, str]:
     """``(join_clause, text_expression)``: the side's logical text as a value.
 
@@ -645,11 +872,27 @@ def logical_text_join_sql(
     compacted row whose key did not rebuild fails the statement with the
     same markers as ``logical_text_predicate`` (row-local: only a row the
     statement evaluates can fail it), never an empty text.
+
+    Joined, the relation is one table expression of the statement and is
+    built once, however many rows or predicates read it.
+    ``span_scope_sql`` and ``row_scope_sql`` bound the relation and guard
+    the markers as in ``logical_text_predicate``; without them the SQL is
+    unchanged apart from the null-safe ``lc_found`` test.
     """
     if not project_sql or project_sql.strip() in {"1 = 1", "1=1", "1"}:
         raise TrajectoryHydrationUnavailable("logical_content_unscoped")
+    _check_relation_fragments(
+        side, project_sql=project_sql, table=table, span_scope_sql=span_scope_sql
+    )
+    _check_scope("row_scope_sql", row_scope_sql)
+    if bool(span_scope_sql) != bool(row_scope_sql):
+        raise ValueError("span_scope_sql and row_scope_sql go together")
+    _check_identifier("alias", alias, empty=True)
+    _check_identifier("join_alias", join_alias)
     relation = " ".join(
-        logical_content_relation_sql(side, project_sql=project_sql, table=table).split()
+        logical_content_relation_sql(
+            side, project_sql=project_sql, table=table, span_scope_sql=span_scope_sql
+        ).split()
     )
     a = _q(alias)
     j = join_alias
@@ -662,10 +905,14 @@ def logical_text_join_sql(
     )
     inline = side_is_inline_sql(side, alias)
     compacted = f"(NOT {inline})"
+    if row_scope_sql:
+        compacted = f"({compacted} AND ({row_scope_sql}))"
+    # An unmatched row reads 0 here whether or not join_use_nulls is set.
+    found = f"ifNull({j}.lc_found, 0)"
     failures = (
-        f"throwIf({compacted} AND {j}.lc_found = 1 AND {j}.lc_status = 1, "
+        f"throwIf({compacted} AND {found} = 1 AND {j}.lc_status = 1, "
         f"'{LOGICAL_CONTENT_NOT_YET_VISIBLE}') + "
-        f"throwIf({compacted} AND ({j}.lc_found = 0 OR {j}.lc_status = 2), "
+        f"throwIf({compacted} AND ({found} = 0 OR {j}.lc_status = 2), "
         f"'{LOGICAL_CONTENT_UNAVAILABLE}')"
     )
     text = f"if(({failures}) = 0, if({inline}, {a}{side.column}, {j}.lc_text), '')"
@@ -680,6 +927,7 @@ def _compacted_row_may_be_lagging_sql(side: LogicalSide, alias: str = "") -> str
     a marker on this value and one on its negation cover every compacted
     row."""
     a = _q(alias)
+    _check_side(side)
     s = side.envelope_key
     return (
         f"ifNull(toUInt8(isValidJSON({a}payload_envelope) "
@@ -693,7 +941,12 @@ def _compacted_row_may_be_lagging_sql(side: LogicalSide, alias: str = "") -> str
 
 
 def inline_scope_guard_sql(
-    side: LogicalSide, predicate: str, alias: str = "", *, project_sql: str
+    side: LogicalSide,
+    predicate: str,
+    alias: str = "",
+    *,
+    project_sql: str,
+    compiled: bool = False,
 ) -> str:
     """``predicate`` (the dev SQL) for a scope the gate found without items,
     failing a row that is compacted all the same instead of matching its
@@ -711,9 +964,27 @@ def inline_scope_guard_sql(
     way to this replica) fails with ``LOGICAL_CONTENT_NOT_YET_VISIBLE``,
     which is retried; any other compacted row (items gone, an unreadable or
     non-v2 envelope) with ``LOGICAL_CONTENT_UNAVAILABLE``, which is not. The
-    rows ``alias`` names must carry the span's ``created_at``."""
+    rows ``alias`` names must carry the span's ``created_at``.
+
+    ``predicate`` is a constant registered with ``predicate_fragment``, or,
+    with ``compiled=True``, one a filter builder compiled per request, which
+    must keep the fragment shape (``_predicate_shape_ok``). Either way it is
+    spliced inside its own parentheses, so an OR in it stays in it."""
     if not project_sql or project_sql.strip() in {"1 = 1", "1=1", "1"}:
         raise TrajectoryHydrationUnavailable("logical_content_unscoped")
+    _check_side(side)
+    _check_project_sql(project_sql)
+    if compiled:
+        if not _predicate_shape_ok(predicate):
+            raise ValueError(
+                "a compiled guard predicate keeps balanced parentheses, no "
+                "quote, ';', '#', '$', line break, '--' or '/*', and no '%' "
+                "outside a %(name)s parameter"
+            )
+    elif type(predicate) is not str or predicate not in _PREDICATE_FRAGMENTS:
+        raise ValueError(
+            "a constant guard predicate must be registered with predicate_fragment"
+        )
     compacted = f"(({project_sql}) AND NOT {side_is_inline_sql(side, alias)})"
     lagging = _compacted_row_may_be_lagging_sql(side, alias)
     return (
@@ -896,11 +1167,13 @@ __all__ = [
     "inline_scope_guard_text_sql",
     "logical_text_predicate",
     "pinned_compacted_scope",
+    "predicate_fragment",
     "refuse_promoted_attribute_sql",
     "report_logical_content_failure",
     "require_logical_reads",
     "require_logical_reads_for",
     "reset_compacted_scope_cache",
+    "scope_fragment",
     "scope_has_compacted_content",
     "scope_project_ids",
     "side_is_inline_sql",
