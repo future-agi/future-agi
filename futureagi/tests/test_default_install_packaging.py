@@ -1459,16 +1459,19 @@ def test_fallback_reaches_every_port_where_the_kernel_cannot_restrict_it(
 
 
 @pytest.mark.parametrize("nsjail", [False, True])
-def test_health_says_which_ports_code_evals_can_reach(
+def test_health_reports_no_paths_or_egress_policy(
     executor, monkeypatch, nsjail
 ) -> None:
     monkeypatch.setattr(executor, "NSJAIL_AVAILABLE", nsjail)
+    monkeypatch.setattr(executor, "NODE_PATH", "/usr/bin/node")
 
     class Response:
         media = None
 
     executor.HealthResource().on_get(None, Response)
-    assert Response.media == {"status": "ok", "token_configured": True}
+    assert Response.media == {"status": "ok", "node": True, "token_configured": True}
+    # The egress policy is no longer in /health; code evals still get it.
+    assert executor.FALLBACK_EGRESS_PORTS == (80, 443)
 
 
 @pytest.mark.parametrize(

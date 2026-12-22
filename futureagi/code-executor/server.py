@@ -480,10 +480,6 @@ FALLBACK_EGRESS_PORTS = _egress_ports_setting()
 LANDLOCK_TCP_RULES = _landlock_abi() >= 4
 
 
-def _egress_ports() -> list:
-    return list(FALLBACK_EGRESS_PORTS)
-
-
 def _prepare_network() -> dict | None:
     try:
         prepare_egress(FALLBACK_EGRESS_PORTS)
@@ -1513,6 +1509,9 @@ class HealthResource:
             return
         resp.media = {
             "status": "ok",
+            # A capability flag, never the binary path: the Setup screen shows
+            # LIMITED when JavaScript evals cannot run.
+            "node": NODE_PATH is not None,
             "token_configured": bool(API_TOKEN),
         }
 
