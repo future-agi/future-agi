@@ -39,6 +39,7 @@ from simulate.selectors.evidence_import import (
     _stored,
     _texts,
     current_evidence,
+    is_call_simulated,
     is_dataset,
     is_production,
     is_simulated,
@@ -144,6 +145,8 @@ def import_review(
     epoch_blocker: HostedHarnessError | None,
     readable: frozenset[str] | None = None,
     traces: SessionTraces | None = None,
+    cases_offset: int = 0,
+    cases_limit: int | None = None,
 ) -> dict[str, Any]:
     """The import as the review and the drafting progress show it.
     ``epoch_blocker`` is why Run Epoch cannot start now, the caller's to judge.
@@ -161,8 +164,15 @@ def import_review(
     )
     cases = readable_import_cases(evidence_import, every, readable, traces=traces)
     left_out = {case.id for case in every} - {case.id for case in cases}
+    if cases_limit is None:
+        page_cases = cases[cases_offset:] if cases_offset else cases
+    elif cases_limit == 0:
+        page_cases = []
+    else:
+        page_cases = cases[cases_offset : cases_offset + cases_limit]
+    page_case_ids = {case.id for case in page_cases}
     source_issues = _source_issue_map(
-        {c.source_issue_id for c in cases if c.source_issue_id}
+        {c.source_issue_id for c in page_cases if c.source_issue_id}
     )
     flying = in_flight_case_ids(evidence_import)
     counts = Counter(case.status for case in cases)
@@ -173,10 +183,11 @@ def import_review(
     queued = counts[EvidenceImportCase.Status.QUEUED] - drafting
     done = evidence_import.drafting_batches_done
     merged: dict[UUID, list[EvidenceImportCase]] = defaultdict(list)
-    for case in cases:
-        if case.merged_into_id is not None:
-            merged[case.merged_into_id].append(case)
-    names = _names(evidence_import, cases)
+    if page_case_ids:
+        for case in cases:
+            if case.merged_into_id in page_case_ids:
+                merged[case.merged_into_id].append(case)
+    names = _names(evidence_import, page_cases)
     job = (
         AgentFixIssueJob.no_workspace_objects.filter(evidence_import=evidence_import)
         .select_related("baseline_run", "evidence_import")
@@ -202,6 +213,7 @@ def import_review(
         + repro_counts["failed"]
     )
     repro_total = repro_pending + repro_done
+    base_simulated = is_simulated(evidence_import)
     return {
         "id": evidence_import.id,
         "source_kind": evidence_import.source_kind,
@@ -210,7 +222,7 @@ def import_review(
         "dataset_id": evidence_import.dataset_id,
         "created_at": evidence_import.created_at,
         "production": is_production(evidence_import),
-        "simulated": is_simulated(evidence_import),
+        "simulated": base_simulated,
         "drafting": evidence_import.drafting_job_id is not None or queued > 0,
         "reproducing": repro_pending > 0,
         "reproduce_trials": evidence_import.reproduce_trials,
@@ -286,7 +298,7 @@ def import_review(
                     for one in [case, *merged.get(case.id, [])]
                 ],
             }
-            for case in cases
+            for case in page_cases
         ],
     }
 
@@ -300,6 +312,8 @@ def _names(
 ) -> dict[UUID, str]:
     """What each case is called: a transcript's name, a dataset row's dataset,
     an Error Feed issue tag + short source id, or a failing case's parent key."""
+    if not cases:
+        return {}
     if is_dataset(evidence_import):
         name = _row_name(evidence_import, cases[0]) if cases else ""
         return {case.id: name for case in cases}
@@ -324,7 +338,10 @@ def _names(
     if not is_transcript(evidence_import):
         return {case.id: case.source_id[:8] for case in cases}
     return dict(
-        EvidenceImportCase.no_workspace_objects.filter(evidence_import=evidence_import)
+        EvidenceImportCase.no_workspace_objects.filter(
+            evidence_import=evidence_import,
+            id__in=[case.id for case in cases],
+        )
         .annotate(given=KeyTextTransform("name", "transcript"))
         .values_list("id", "given")
     )
@@ -385,6 +402,7 @@ def case_detail(
         duplicate_of=repeated.get(case.duplicate_of_id)
         if case.duplicate_of_id
         else None,
+        simulated=is_call_simulated(evidence_import, evidence),
     )
     if evidence is None:
         redaction_counts: list[dict[str, Any]] = []

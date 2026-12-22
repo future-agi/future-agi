@@ -42,6 +42,17 @@ from agent_playground.services.engine.utils.conditions import (
         ([], "is_empty", None, True),
         (0, "is_empty", None, False),
         (False, "is_not_empty", None, True),
+        (None, "is_null", None, True),
+        ("", "is_null", None, False),
+        ([], "is_null", None, False),
+        (0, "is_not_null", None, True),
+        (None, "is_not_null", None, False),
+        (None, "is_blank", None, True),
+        ("  ", "is_blank", None, True),
+        ([], "is_blank", None, False),
+        (0, "is_blank", None, False),
+        ("x", "is_not_blank", None, True),
+        ({}, "is_not_blank", None, True),
         ('{"a":1}', "==", {"a": 1}, True),
         ("abc", "matches", "^a.c$", True),
         (123, "matches", r"^\d+$", True),
@@ -135,6 +146,40 @@ def test_missing_path_is_null() -> None:
         ]
     }
     assert select_branch(config, {"A.response.missing": {"x": 1}}) == "if"
+
+
+@pytest.mark.unit
+def test_null_and_blank_operators_route_branches() -> None:
+    config = {
+        "branches": [
+            {"id": "if", "conditions": [{"left": "{{A.v}}", "operator": "is_null"}]},
+            {
+                "id": "blank",
+                "conditions": [{"left": "{{A.v}}", "operator": "is_blank"}],
+            },
+        ]
+    }
+    assert config_errors(config, strict=True) == []
+    assert select_branch(config, {"A.v": None}) == "if"
+    assert select_branch(config, {"A.v": "  "}) == "blank"
+    assert select_branch(config, {"A.v": []}) == "else"
+    assert select_branch(config, {"A.missing": 1}) == "if"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "operator", ["is_null", "is_not_null", "is_blank", "is_not_blank"]
+)
+@pytest.mark.parametrize("on", ["branch", "condition"])
+def test_null_checks_refuse_a_template(operator: str, on: str) -> None:
+    cond: dict[str, Any] = {"left": "{{A.v}}", "operator": operator}
+    branch: dict[str, Any] = {"id": "if", "conditions": [cond]}
+    (branch if on == "branch" else cond)["template_format"] = "jinja2"
+    errors = config_errors({"branches": [branch]}, strict=False)
+    assert (
+        f"branches[0].conditions[0].operator: '{operator}' needs a plain "
+        "variable reference, not a template"
+    ) in errors
 
 
 @pytest.mark.unit
@@ -369,3 +414,139 @@ def test_single_reference_is_linear_on_long_whitespace() -> None:
     started = time.monotonic()
     assert conditions.single_reference(hostile) is None
     assert time.monotonic() - started < 1.0
+
+
+@pytest.mark.unit
+def test_mustache_templating_renders_left_and_right_and_extracts_ports() -> None:
+    config = {
+        "branches": [
+            {
+                "id": "match",
+                "template_format": "mustache",
+                "conditions": [
+                    {
+                        "left": "{{A.first}} {{A.last}}",
+                        "operator": "==",
+                        "right": "{{B.full_name}}",
+                    }
+                ],
+            }
+        ]
+    }
+    assert config_errors(config, strict=True) == []
+    assert conditions.config_references(config) == [
+        "A.first",
+        "A.last",
+        "B.full_name",
+    ]
+    assert (
+        select_branch(
+            config,
+            {"A.first": "Ada", "A.last": "Lovelace", "B.full_name": "Ada Lovelace"},
+        )
+        == "match"
+    )
+    assert (
+        select_branch(
+            config,
+            {"A.first": "Ada", "A.last": "Byron", "B.full_name": "Ada Lovelace"},
+        )
+        == "else"
+    )
+
+
+@pytest.mark.unit
+def test_mustache_single_reference_preserves_numeric_comparison() -> None:
+    config = {
+        "branches": [
+            {
+                "id": "high",
+                "conditions": [
+                    {
+                        "template_format": "mustache",
+                        "left": "{{Score.value}}",
+                        "operator": ">=",
+                        "right": 0.8,
+                    }
+                ],
+            }
+        ]
+    }
+    assert config_errors(config, strict=True) == []
+    assert select_branch(config, {"Score.value": 0.9}) == "high"
+    assert select_branch(config, {"Score.value": 0.4}) == "else"
+
+
+@pytest.mark.unit
+def test_jinja2_templating_supports_filters_and_control_expressions() -> None:
+    config = {
+        "branches": [
+            {
+                "id": "long_list",
+                "template_format": "jinja2",
+                "conditions": [
+                    {
+                        "left": "{{ A.tags | length }}",
+                        "operator": ">=",
+                        "right": 3,
+                    },
+                    {
+                        "left": "{% if A.role == 'admin' %}yes{% else %}no{% endif %}",
+                        "operator": "==",
+                        "right": "yes",
+                    },
+                ],
+            }
+        ]
+    }
+    assert config_errors(config, strict=True) == []
+    assert conditions.config_references(config) == ["A.tags", "A.role"]
+    assert (
+        select_branch(config, {"A.tags": [1, 2, 3], "A.role": "admin"}) == "long_list"
+    )
+    assert select_branch(config, {"A.tags": [1, 2], "A.role": "admin"}) == "else"
+
+
+@pytest.mark.unit
+def test_jinja2_templating_is_sandboxed_and_validates_syntax() -> None:
+    bad_syntax = {
+        "branches": [
+            {
+                "id": "if",
+                "template_format": "jinja2",
+                "conditions": [{"left": "{{ A.x | ", "operator": "==", "right": "1"}],
+            }
+        ]
+    }
+    errs = config_errors(bad_syntax, strict=True)
+    assert any("invalid jinja2 template" in e for e in errs), errs
+
+    bad_format = {
+        "branches": [
+            {
+                "id": "if",
+                "template_format": "liquid",
+                "conditions": [_ROW],
+            }
+        ]
+    }
+    errs_fmt = config_errors(bad_format, strict=True)
+    assert any("template_format: must be one of" in e for e in errs_fmt), errs_fmt
+
+    # Sandboxed environment blocks dunder attribute traversal.
+    unsafe = {
+        "branches": [
+            {
+                "id": "if",
+                "template_format": "jinja2",
+                "conditions": [
+                    {
+                        "left": "{{ A.x.__class__.__mro__ }}",
+                        "operator": "is_not_empty",
+                    }
+                ],
+            }
+        ]
+    }
+    with pytest.raises(ValueError, match="Invalid Jinja2 template"):
+        select_branch(unsafe, {"A.x": "hello"})

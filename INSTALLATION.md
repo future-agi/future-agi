@@ -101,6 +101,15 @@ current phase, and the API answers `503` with
 with a summary of the configuration (setup, version, URLs, which integrations
 are on, telemetry) and ends with `Future AGI is ready in ...`.
 
+In Distributed, the schema migrations run in the one-shot
+`postgres-schema-bootstrap` job before the app services start. The installer
+prints a progress line at least once a minute while they run and waits up to
+`INSTALL_MIGRATION_TIMEOUT_SECONDS` (default 14400, 4 hours; 600 to 86400) set
+in `.env`; once they finish, the rest of the stack has 20 minutes to report
+healthy. If the limit passes, the installer stops waiting but the migrations
+keep running: follow them with `docker compose logs -f postgres-schema-bootstrap`
+and run the installer again once that job has exited with code 0.
+
 For production, do not rely on local-only defaults. See [Production hardening](#production-hardening).
 
 Useful flags:
@@ -1593,12 +1602,38 @@ When you upgrade from an earlier release, note these changes:
 
 - **UI and LLM gateway default to `127.0.0.1`.** Standalone, Distributed and
   `docker-compose.frontend.yml` now default `FI_UI_BIND` and `FI_GATEWAY_BIND`
-  to `127.0.0.1` instead of `0.0.0.0`. Existing remote installs reached from
-  another host directly on `:3000` or `:8090` will get connection refused after
-  upgrading (`./bin/update` or `git pull && ./bin/install`) unless `.env` sets
-  `FI_UI_BIND=0.0.0.0` (and `FI_GATEWAY_BIND=0.0.0.0` if remote callers use
-  the gateway on `:8090`) followed by `docker compose up -d`, or a reverse
-  proxy on the host forwards to `127.0.0.1`.
+  to `127.0.0.1` instead of `0.0.0.0`. An upgraded install keeps what it had:
+  when the UI or gateway container publishes its port on every interface and
+  `.env` (or `deploy/.env.production`) does not set the variable, a manual
+  `./bin/update apply` and `./bin/install` write `FI_UI_BIND=0.0.0.0` and/or
+  `FI_GATEWAY_BIND=0.0.0.0` and say so. Set them to `127.0.0.1` afterwards to
+  keep the UI and gateway to the host. Fresh installs, and upgrades that run
+  without those tools (a plain `git pull && docker compose up -d`, an
+  automatic update, or after `docker compose down` removed the containers),
+  get `127.0.0.1`: remote
+  browsers and clients on `:3000` or `:8090` then get connection refused until
+  `.env` sets `FI_UI_BIND=0.0.0.0` (and `FI_GATEWAY_BIND=0.0.0.0` if remote
+  callers use the gateway on `:8090`) followed by `docker compose up -d`, or a
+  reverse proxy on the host forwards to `127.0.0.1`.
+  - **Production Compose (`deploy/.env.production`).** `./bin/update
+    --production apply --stage` keeps the old binds, but `deploy/setup.sh` and
+    the manual upgrade in
+    [`deploy/README.md`](deploy/README.md#upgrading-a-production-install)
+    publish both ports on `127.0.0.1` only. On an existing file
+    `deploy/setup.sh` prints a notice naming each variable the file leaves
+    unset and writes neither; a new file it writes sets both to `127.0.0.1`.
+    The manual upgrade says nothing. Affected: a TLS proxy or
+    load balancer on another machine, a proxy container that reaches the host
+    port through the Docker bridge, and remote SDK or gateway callers on
+    `:8090`. A proxy on the host that forwards to `localhost:3000` keeps
+    working. To keep the old behaviour, add `FI_UI_BIND=0.0.0.0` (and
+    `FI_GATEWAY_BIND=0.0.0.0` for remote gateway callers) to
+    `deploy/.env.production` before the `up`.
+  - **Security.** `0.0.0.0` publishes plain HTTP on every interface, and
+    Docker's published ports bypass host firewalls such as `ufw`. Restrict
+    the ports to your proxy (cloud firewall, security group or the
+    `DOCKER-USER` chain) and keep them off the internet, or leave the
+    variables unset and put the proxy on the host.
 - An install with telemetry turned off sends nothing, no registration
   included. Earlier releases still sent one registration, without email
   addresses.
@@ -1624,9 +1659,12 @@ When you upgrade from an earlier release, note these changes:
   `fa-code-executor` AppArmor profile. `./bin/install` loads it automatically,
   but existing Standalone installs that update via `./bin/update` do not run
   the installer's profile step, so Docker cannot start `code-executor` until
-  the profile is loaded on the host. Run `sudo bash bin/lib/sandbox-profile.sh`
-  to load it, or set `CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed`
-  (or `unconfined`) in `.env`; see
+  the profile is loaded on the host. `./bin/update check` and `apply` refuse
+  the update while the host has not loaded it, so the running release keeps
+  serving code evals. Run `sudo bash bin/lib/sandbox-profile.sh --no-recreate`
+  to load it (`--no-recreate` leaves the running code-executor to the update),
+  or set `CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed`
+  (or `unconfined`) in `.env`, then check again; see
   [Code evals and the sandbox](#code-evals-and-the-sandbox).
 
 On Helm: `helm upgrade futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z --namespace futureagi -f my-values.yaml --timeout 20m`,
@@ -1674,15 +1712,19 @@ S3 storage (`STORAGE_BACKEND=s3` or `gcs`) need nothing.
 Until it runs, object storage stays off and the rest of the app keeps running:
 uploads fail, and the app container's health check, which also probes object
 storage on `:9005`, fails, so Docker reports the container unhealthy once the
-check's start period ends. `./bin/update` never runs the migration. A manual
-`./bin/update apply` does not react to that health state: it leaves the
-release running with object storage off, and you run the script yourself, as
-below. An automatic update (enrolled with `./bin/update setup --mode apply`)
-waits for every container to report healthy, which the app container does not
-while object storage is off, so the update fails its readiness check and the
-updater restores the backup it took and starts the release you came from
-again ([When the new version fails: automatic
-restore](deploy/update/README.md#when-the-new-version-fails-automatic-restore)).
+check's start period ends. `./bin/update` never runs the migration, but a
+manual `./bin/update apply` checks for it before it restarts anything: while
+the `app-data` volume still holds MinIO's files (or a migration that stopped
+part way), it stops, puts the version keys in `.env` back, keeps the release
+you came from running with your files, and prints the command below. Run the
+script, then `./bin/update apply` again. `./bin/install` and a plain
+`docker compose up -d` do not check: they start this release with object
+storage off until you run the script. An automatic update (enrolled with
+`./bin/update setup --mode apply`) waits for every container to report
+healthy, which the app container does not while object storage is off, so
+the update fails its readiness check and the updater restores the backup it
+took and starts the release you came from again ([When the new version
+fails: automatic restore](deploy/update/README.md#when-the-new-version-fails-automatic-restore)).
 With automatic updates on, run the script for this release and then
 `./bin/update apply` by hand. The container's log shows
 
@@ -1925,8 +1967,13 @@ it off. If you change no setting, the upgrade does the following:
   The production Compose overlay only inspects: its
   `clickhouse-native-bootstrap` job reports `native:040_trajectory_store` as
   pending and boot waits until you apply it once by hand with
-  `--phase native --apply`. See "Upgrading an existing install: the trajectory
-  store columns" in
+  `--phase native --apply`. Its `clickhouse-cdc-bootstrap` job also only
+  inspects, and this release adds two CDC upgrades (new `model_hub_dataset`
+  and `model_hub_score` columns, `cdc_006` and `cdc_007`), so after the native
+  apply also run `clickhouse-cdc-bootstrap --phase cdc --apply
+  --wait-for-mirrors --timeout 900` once; until then that job reports
+  `"derived_upgrade_required": true` and boot waits. See "Upgrading an
+  existing install: the trajectory store columns" in
   [`deploy/README.md`](deploy/README.md#upgrading-an-existing-install-the-trajectory-store-columns).
 - **Your own ClickHouse.** With an external ClickHouse, the bootstrap
   connects as the application's ClickHouse user (`CH_USERNAME`). That user

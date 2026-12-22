@@ -99,6 +99,11 @@ class CallSnapshotReferenceTests(unittest.TestCase):
         for program in (reference.ROWS, reference.CHUNK, reference.VERIFY):
             self.assertNotIn('customer_cost_cents', program)
             self.assertNotIn('customer_cost_breakdown', program)
+        # The unreleased customer_call_id column (simulate 0204) is only in dev's
+        # reviewed shape: the fixture never seeds or reads it.
+        self.assertNotIn('customer_call_id', reference.SNAPSHOT_FIELDS)
+        for program in (reference.ROWS, reference.CHUNK, reference.VERIFY):
+            self.assertNotIn('customer_call_id', program)
         self.assertIn('mapped==columns', reference.PREPARE)
         self.assertIn('SET TRANSACTION READ ONLY', reference.VERIFY)
 
@@ -154,5 +159,7 @@ class CallSnapshotInventoryTests(unittest.TestCase):
     def test_every_seedable_release_and_dev_is_a_reviewed_shape(self):
         from deploy.tests.reference_inventory_sources import inventory_mismatches
         models = {name: ('simulate', name) for name in reference.SNAPSHOT_INVENTORY}
-        problems = inventory_mismatches(reference.SNAPSHOT_INVENTORY, models)
+        problems = inventory_mismatches(
+            reference.SNAPSHOT_INVENTORY, models, name="SNAPSHOT_INVENTORY"
+        )
         self.assertFalse(problems, '\n'.join(problems))

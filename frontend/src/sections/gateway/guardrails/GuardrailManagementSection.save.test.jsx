@@ -1,7 +1,13 @@
 import React, { forwardRef, useEffect } from "react";
 import PropTypes from "prop-types";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { act, renderHook, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes, useLocation } from "react-router-dom";
 import {
@@ -60,7 +66,7 @@ function wrapper({ children }) {
 }
 wrapper.propTypes = { children: PropTypes.node };
 
-describe("GuardrailManagementSection Save & Activate", () => {
+describe("GuardrailManagementSection Save and activate", () => {
   beforeEach(() => {
     post.mockReset();
     post.mockResolvedValue({
@@ -70,8 +76,7 @@ describe("GuardrailManagementSection Save & Activate", () => {
 
   it("keeps every other org-config section when saving guardrails", async () => {
     const { result } = renderHook(
-      () =>
-        useRuleActions({ gatewayId: "gateway-1", saved: SAVED_GUARDRAILS }),
+      () => useRuleActions({ gatewayId: "gateway-1", saved: SAVED_GUARDRAILS }),
       { wrapper },
     );
     const row = {
@@ -141,13 +146,21 @@ let pipelineOff;
 
 function Journey() {
   const location = useLocation();
-  useEffect(() => { visits.push(location); }, [location]);
+  useEffect(() => {
+    visits.push(location);
+  }, [location]);
   return (
     <>
       <output aria-label="Current page">{location.pathname}</output>
       <Routes>
-        <Route path={RULES_PATH} element={<RulesView gatewayId="gateway-1" />} />
-        <Route path={TEST_PATH} element={<GuardrailTestTab gatewayId="gateway-1" />} />
+        <Route
+          path={RULES_PATH}
+          element={<RulesView gatewayId="gateway-1" />}
+        />
+        <Route
+          path={TEST_PATH}
+          element={<GuardrailTestTab gatewayId="gateway-1" />}
+        />
       </Routes>
     </>
   );
@@ -176,7 +189,8 @@ async function chooseWarn(user, drawer) {
   await user.click(await screen.findByRole("option", { name: /^Warn/ }));
 }
 
-const testPosts = () => post.mock.calls.filter(([url]) => url.endsWith("/test-playground/"));
+const testPosts = () =>
+  post.mock.calls.filter(([url]) => url.endsWith("/test-playground/"));
 
 describe("Save & try a represented guardrail", () => {
   beforeEach(() => {
@@ -187,70 +201,138 @@ describe("Save & try a represented guardrail", () => {
     pipelineOff = false;
     guardrails = structuredClone(SAVED_GUARDRAILS);
     get.mockImplementation((url) => {
-      if (url.includes("org-configs/active")) return Promise.resolve({ data: { result: { guardrails } } });
-      if (url.endsWith("/config/")) return Promise.resolve({ data: { result: { guardrail_pipeline: { enabled: !pipelineOff } } } });
-      if (url.endsWith("/providers/")) return Promise.resolve({ data: { result: { providers: [{ id: "own", models: ["gpt-4o-mini"], pushed: true }] } } });
-      if (url.includes("guardrail-feedback/summary")) return Promise.resolve({ data: { result: [] } });
-      if (url.includes("guardrail-rules")) return Promise.resolve({ data: { result: { rules: [] } } });
-      if (url.includes("guardrail-overview")) return Promise.resolve({ data: { result: {} } });
+      if (url.includes("org-configs/active"))
+        return Promise.resolve({ data: { result: { guardrails } } });
+      if (url.endsWith("/config/"))
+        return Promise.resolve({
+          data: { result: { guardrail_pipeline: { enabled: !pipelineOff } } },
+        });
+      if (url.endsWith("/providers/"))
+        return Promise.resolve({
+          data: {
+            result: {
+              providers: [{ id: "own", models: ["gpt-4o-mini"], pushed: true }],
+            },
+          },
+        });
+      if (url.includes("guardrail-feedback/summary"))
+        return Promise.resolve({ data: { result: [] } });
+      if (url.includes("guardrail-rules"))
+        return Promise.resolve({ data: { result: { rules: [] } } });
+      if (url.includes("guardrail-overview"))
+        return Promise.resolve({ data: { result: {} } });
       throw new Error(`Unexpected read: ${url}`);
     });
-    post.mockResolvedValue({ data: { result: { version: 8, gateway_synced: true } } });
+    post.mockResolvedValue({
+      data: { result: { version: 8, gateway_synced: true } },
+    });
   });
 
-  it.each(["create", "edit"])("%s saves once and carries the check to its existing sample without running", async (mode) => {
-    const creating = mode === "create";
-    if (creating) guardrails = {};
-    const user = userEvent.setup();
-    renderPage(<Journey />, { route: RULES_PATH });
-    const drawer = await openPii(user, creating);
-    await chooseWarn(user, drawer);
-    await user.click(within(drawer).getByRole("button", { name: "Save & try" }));
-    expect(await screen.findByText("Try PII detection")).toBeInTheDocument();
-    expect(screen.getByLabelText("Current page")).toHaveTextContent(TEST_PATH);
-    expect(visits.some((location) => location.pathname === TEST_PATH && location.state?.guardrailTest?.checkName === "pii-detection" && location.state.guardrailTest.gatewayId === "gateway-1")).toBe(true);
-    expect(screen.getByLabelText(/^Prompt/)).toHaveValue("My name is John Smith, SSN 123-45-6789, email john@example.com");
-    expect(post).toHaveBeenCalledTimes(1);
-    expect(post).toHaveBeenCalledWith(
-      "/agentcc/gateways/gateway-1/update-guardrail/",
-      expect.objectContaining({ name: "pii-detection", config: expect.objectContaining({ action: "warn" }) }),
-      expect.anything(),
-    );
-    expect(testPosts()).toHaveLength(0);
-  });
+  it.each(["create", "edit"])(
+    "%s saves once and carries the check to its existing sample without running",
+    async (mode) => {
+      const creating = mode === "create";
+      if (creating) guardrails = {};
+      const user = userEvent.setup();
+      renderPage(<Journey />, { route: RULES_PATH });
+      const drawer = await openPii(user, creating);
+      await chooseWarn(user, drawer);
+      await user.click(
+        within(drawer).getByRole("button", { name: "Save & try" }),
+      );
+      expect(await screen.findByText("Try PII detection")).toBeInTheDocument();
+      expect(screen.getByLabelText("Current page")).toHaveTextContent(
+        TEST_PATH,
+      );
+      expect(
+        visits.some(
+          (location) =>
+            location.pathname === TEST_PATH &&
+            location.state?.guardrailTest?.checkName === "pii-detection" &&
+            location.state.guardrailTest.gatewayId === "gateway-1",
+        ),
+      ).toBe(true);
+      expect(screen.getByLabelText(/^Prompt/)).toHaveValue(
+        "My name is John Smith, SSN 123-45-6789, email john@example.com",
+      );
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(post).toHaveBeenCalledWith(
+        "/agentcc/gateways/gateway-1/update-guardrail/",
+        expect.objectContaining({
+          name: "pii-detection",
+          config: expect.objectContaining({ action: "warn" }),
+        }),
+        expect.anything(),
+      );
+      expect(testPosts()).toHaveLength(0);
+    },
+  );
 
   it.each([
-    ["not applied", { version: 8, gateway_synced: false, gateway_warning: "Gateway is unreachable" }, /Saved, but the gateway did not apply it: Gateway is unreachable/],
+    [
+      "not applied",
+      {
+        version: 8,
+        gateway_synced: false,
+        gateway_warning: "Gateway is unreachable",
+      },
+      /Saved, but the gateway did not apply it: Gateway is unreachable/,
+    ],
     ["unknown apply", { version: 8 }, /Gateway apply was not confirmed/],
     ["missing receipt", undefined, /Gateway apply was not confirmed/],
-  ])("keeps the form and does not navigate when save is %s", async (_, receipt, message) => {
-    post.mockResolvedValue({ data: { result: receipt } });
-    const user = userEvent.setup();
-    renderPage(<Journey />, { route: RULES_PATH });
-    const drawer = await openPii(user);
-    await chooseWarn(user, drawer);
-    await user.click(within(drawer).getByRole("button", { name: "Save & try" }));
-    expect(await within(drawer).findByText(message)).toBeInTheDocument();
-    expect(within(drawer).getByRole("combobox", { name: /^Action/ })).toHaveTextContent("Warn");
-    expect(screen.getByLabelText("Current page").textContent).toBe(RULES_PATH);
-    expect(visits.some((location) => location.pathname === TEST_PATH)).toBe(false);
-    expect(post).toHaveBeenCalledTimes(1);
-    expect(testPosts()).toHaveLength(0);
-  });
+  ])(
+    "keeps the form and does not navigate when save is %s",
+    async (_, receipt, message) => {
+      post.mockResolvedValue({ data: { result: receipt } });
+      const user = userEvent.setup();
+      renderPage(<Journey />, { route: RULES_PATH });
+      const drawer = await openPii(user);
+      await chooseWarn(user, drawer);
+      await user.click(
+        within(drawer).getByRole("button", { name: "Save & try" }),
+      );
+      expect(await within(drawer).findByText(message)).toBeInTheDocument();
+      expect(
+        within(drawer).getByRole("combobox", { name: /^Action/ }),
+      ).toHaveTextContent("Warn");
+      expect(screen.getByLabelText("Current page").textContent).toBe(
+        RULES_PATH,
+      );
+      expect(visits.some((location) => location.pathname === TEST_PATH)).toBe(
+        false,
+      );
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(testPosts()).toHaveLength(0);
+    },
+  );
 
   it.each([
-    ["validation", { statusCode: 400, result: "The action is invalid." }, /The action is invalid/],
-    ["network", { code: "ERR_NETWORK", message: "Connection interrupted" }, /Connection interrupted|Could not save/],
+    [
+      "validation",
+      { statusCode: 400, result: "The action is invalid." },
+      /The action is invalid/,
+    ],
+    [
+      "network",
+      { code: "ERR_NETWORK", message: "Connection interrupted" },
+      /Connection interrupted|Could not save/,
+    ],
   ])("retains form values after a %s failure", async (_, error, message) => {
     post.mockRejectedValue(error);
     const user = userEvent.setup();
     renderPage(<Journey />, { route: RULES_PATH });
     const drawer = await openPii(user);
     await chooseWarn(user, drawer);
-    await user.click(within(drawer).getByRole("button", { name: "Save & try" }));
+    await user.click(
+      within(drawer).getByRole("button", { name: "Save & try" }),
+    );
     expect(await within(drawer).findByText(message)).toBeInTheDocument();
-    expect(within(drawer).getByRole("combobox", { name: /^Action/ })).toHaveTextContent("Warn");
-    expect(within(drawer).getByRole("button", { name: "Save & try" })).toBeEnabled();
+    expect(
+      within(drawer).getByRole("combobox", { name: /^Action/ }),
+    ).toHaveTextContent("Warn");
+    expect(
+      within(drawer).getByRole("button", { name: "Save & try" }),
+    ).toBeEnabled();
     expect(screen.getByLabelText("Current page").textContent).toBe(RULES_PATH);
     expect(post).toHaveBeenCalledTimes(1);
     expect(testPosts()).toHaveLength(0);
@@ -260,8 +342,12 @@ describe("Save & try a represented guardrail", () => {
     const user = userEvent.setup();
     renderPage(<Journey />, { route: RULES_PATH });
     const drawer = await openPii(user);
-    await user.click(within(drawer).getByRole("button", { name: "Save & try" }));
-    expect(await within(drawer).findByText(/Gateway apply was not confirmed/)).toBeInTheDocument();
+    await user.click(
+      within(drawer).getByRole("button", { name: "Save & try" }),
+    );
+    expect(
+      await within(drawer).findByText(/Gateway apply was not confirmed/),
+    ).toBeInTheDocument();
     expect(screen.getByLabelText("Current page").textContent).toBe(RULES_PATH);
     expect(post).not.toHaveBeenCalled();
   });
@@ -271,8 +357,14 @@ describe("Save & try a represented guardrail", () => {
     renderPage(<Journey />, { route: RULES_PATH });
     const drawer = await openPii(user);
     await chooseWarn(user, drawer);
-    await user.click(within(drawer).getByRole("button", { name: "Save", exact: true }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "PII detection" })).toBeNull());
+    await user.click(
+      within(drawer).getByRole("button", { name: "Save", exact: true }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "PII detection" }),
+      ).toBeNull(),
+    );
     expect(screen.getByLabelText("Current page").textContent).toBe(RULES_PATH);
     expect(post).toHaveBeenCalledTimes(1);
     expect(testPosts()).toHaveLength(0);
@@ -287,19 +379,42 @@ describe("Save & try a represented guardrail", () => {
     const user = userEvent.setup();
     renderPage(<Journey />, { route: RULES_PATH });
     const drawer = await openPii(user);
-    expect(within(drawer).getByRole("button", { name: "Save & try" })).toBeDisabled();
-    if (off) expect(within(drawer).getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+    expect(
+      within(drawer).getByRole("button", { name: "Save & try" }),
+    ).toBeDisabled();
+    if (off)
+      expect(
+        within(drawer).getByRole("button", { name: "Save", exact: true }),
+      ).toBeEnabled();
     expect(post).not.toHaveBeenCalled();
   });
 
   it("does not offer a fabricated sample for an unrepresented check", async () => {
-    guardrails = { checks: { "keyword-blocklist": { enabled: true, action: "block", config: { words: ["internal only"] } } } };
+    guardrails = {
+      checks: {
+        "keyword-blocklist": {
+          enabled: true,
+          action: "block",
+          config: { words: ["internal only"] },
+        },
+      },
+    };
     const user = userEvent.setup();
     renderPage(<Journey />, { route: RULES_PATH });
-    await user.click(within(await screen.findByTestId("row-keyword-blocklist")).getByText("Keyword blocklist"));
-    const drawer = await screen.findByRole("dialog", { name: "Keyword blocklist" });
-    expect(within(drawer).queryByRole("button", { name: "Save & try" })).toBeNull();
-    expect(within(drawer).getByRole("button", { name: "Save", exact: true })).toBeInTheDocument();
+    await user.click(
+      within(await screen.findByTestId("row-keyword-blocklist")).getByText(
+        "Keyword blocklist",
+      ),
+    );
+    const drawer = await screen.findByRole("dialog", {
+      name: "Keyword blocklist",
+    });
+    expect(
+      within(drawer).queryByRole("button", { name: "Save & try" }),
+    ).toBeNull();
+    expect(
+      within(drawer).getByRole("button", { name: "Save", exact: true }),
+    ).toBeInTheDocument();
     expect(post).not.toHaveBeenCalled();
   });
 });

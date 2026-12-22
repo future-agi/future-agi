@@ -97,9 +97,7 @@ describe("OverviewTab recovery and setup", () => {
     });
     expect(screen.queryByText("Connect your first MCP server")).toBeNull();
     expect(
-      within(screen.getByRole("group", { name: "Servers" })).queryByText(
-        "0 of 0",
-      ),
+      within(screen.getByTestId("mcp-kpi-Servers")).queryByText("0 of 0"),
     ).toBeNull();
     expect(await screen.findByText("delete_customer_data")).toBeInTheDocument();
     api.state.errors = [];
@@ -121,9 +119,9 @@ describe("OverviewTab recovery and setup", () => {
     expect(screen.getByText("crm-tools")).toBeInTheDocument();
     expect(screen.queryByText("No tool call in the last 24 hours.")).toBeNull();
     expect(
-      within(
-        screen.getByRole("group", { name: "Tool calls, last 24 h" }),
-      ).getByText("Unavailable"),
+      within(screen.getByTestId("mcp-kpi-Tool calls, last 24 h")).getByText(
+        "Unavailable",
+      ),
     ).toBeInTheDocument();
     api.state.errors = [];
     fireEvent.click(retry);
@@ -247,19 +245,15 @@ describe("OverviewTab recovery and setup", () => {
 describe("OverviewTab", () => {
   it("sums up servers, tools, virtual servers and the last day's calls", async () => {
     renderMcp(<OverviewTab gatewayId="gw-1" />);
-    const servers = await screen.findByRole("group", { name: "Servers" });
+    const servers = await screen.findByTestId("mcp-kpi-Servers");
     expect(await within(servers).findByText("1 of 2")).toBeInTheDocument();
     expect(
-      within(screen.getByRole("group", { name: "Tools" })).getByText("6"),
+      within(screen.getByTestId("mcp-kpi-Tools")).getByText("6"),
     ).toBeInTheDocument();
     expect(
-      within(screen.getByRole("group", { name: "Virtual servers" })).getByText(
-        "1",
-      ),
+      within(screen.getByTestId("mcp-kpi-Virtual servers")).getByText("1"),
     ).toBeInTheDocument();
-    const calls = await screen.findByRole("group", {
-      name: "Tool calls, last 24 h",
-    });
+    const calls = await screen.findByTestId("mcp-kpi-Tool calls, last 24 h");
     expect(await within(calls).findByText("2")).toBeInTheDocument();
     expect(within(calls).getByText("1 not successful")).toBeInTheDocument();
   });
@@ -267,9 +261,7 @@ describe("OverviewTab", () => {
   it("reports no virtual servers without promising future availability", async () => {
     api.state.mcp = { ...DEMO_MCP, virtual_servers: {} };
     renderMcp(<OverviewTab gatewayId="gw-1" />);
-    const servers = await screen.findByRole("group", {
-      name: "Virtual servers",
-    });
+    const servers = await screen.findByTestId("mcp-kpi-Virtual servers");
     expect(await within(servers).findByText("0")).toBeInTheDocument();
     expect(within(servers).getByText("none").textContent).toBe("none");
   });
@@ -296,9 +288,7 @@ describe("OverviewTab", () => {
       results: [demoToolCall()],
     };
     renderMcp(<OverviewTab gatewayId="gw-1" />);
-    const calls = await screen.findByRole("group", {
-      name: "Tool calls, last 24 h",
-    });
+    const calls = await screen.findByTestId("mcp-kpi-Tool calls, last 24 h");
     expect(await within(calls).findByText("1+")).toBeInTheDocument();
   });
 
@@ -345,7 +335,7 @@ describe("OverviewTab while the MCP status cannot be read", () => {
   const oneServer = {
     servers: { "crm-tools": DEMO_MCP.servers["crm-tools"] },
   };
-  const tile = (name) => within(screen.getByRole("group", { name }));
+  const tile = (name) => within(screen.getByTestId(`mcp-kpi-${name}`));
 
   it("says the server and tool counts and the server health are unknown", async () => {
     api.state.mcp = oneServer;

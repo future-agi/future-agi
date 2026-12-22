@@ -3,6 +3,7 @@ import FormControlLabel from "@mui/material/FormControlLabel";
 import Switch from "@mui/material/Switch";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
+import AlertTitle from "@mui/material/AlertTitle";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import CircularProgress from "@mui/material/CircularProgress";
@@ -18,7 +19,6 @@ import { ClosableDialog } from "src/components/custom-dialog";
 
 import { isSavedButNotApplied } from "../../providers/hooks/useGatewayConfig";
 
-import { GatewayStatusChip } from "../../components/frame";
 import { apiErrorMessage } from "../api";
 import { useUpdateMCPServer } from "../hooks/useMCPConfig";
 import { useMCPProbe } from "../hooks/useMCPProbe";
@@ -118,7 +118,8 @@ const AddMCPServerDialog = ({
   // focus went to Cancel or Close: the dialog is being dismissed.
   const [touched, setTouched] = useState({});
   const touch = (field) => (e) => {
-    if (e?.relatedTarget?.closest?.("[data-dismiss], [aria-label='Close']")) return;
+    if (e?.relatedTarget?.closest?.("[data-dismiss], [aria-label='Close']"))
+      return;
     setTouched((prev) => (prev[field] ? prev : { ...prev, [field]: true }));
   };
   // A refused submit is explained inside the dialog: a toast would sit on
@@ -306,7 +307,7 @@ const AddMCPServerDialog = ({
       PaperProps={{ sx: { maxWidth: 720 } }}
       fullWidth
     >
-      <DialogTitle sx={{ fontSize: 14, fontWeight: 600 }}>
+      <DialogTitle>
         {isEditing
           ? `Edit ${form.server_id || "MCP server"}`
           : "Add MCP server"}
@@ -449,7 +450,7 @@ const AddMCPServerDialog = ({
             helperText={
               ttlError
                 ? TTL_RULE
-                : "How often the gateway re-reads this server's tools, resources and prompts, besides when the server reports a change. Empty or 0 is 300 seconds."
+                : "How often the gateway re-reads this server's tools, resources and prompts. Empty or 0 is 300 seconds."
             }
           />
 
@@ -480,30 +481,16 @@ const AddMCPServerDialog = ({
             </Typography>
           )}
           {!runtimeOff && probeResult && (
-            <Box
+            <Alert
               role="status"
-              sx={{
-                display: "flex",
-                gap: 1,
-                alignItems: "flex-start",
-                p: 1.25,
-                borderRadius: 1,
-                border: "1px solid",
-                borderColor: "divider",
-                bgcolor: "background.neutral",
-              }}
+              severity={probeResult.ok ? "success" : "error"}
+              sx={{ overflowWrap: "anywhere" }}
             >
-              <GatewayStatusChip
-                tone={probeResult.ok ? "healthy" : "error"}
-                label={probeResult.ok ? "Test passed" : "Test failed"}
-              />
-              <Typography
-                typography="s2"
-                sx={{ pt: "2px", overflowWrap: "anywhere" }}
-              >
-                {probeResult.text}
-              </Typography>
-            </Box>
+              <AlertTitle>
+                {probeResult.ok ? "Test passed" : "Test failed"}
+              </AlertTitle>
+              {probeResult.text}
+            </Alert>
           )}
 
           {notice && <Alert severity="warning">{notice}</Alert>}
@@ -537,7 +524,7 @@ const AddMCPServerDialog = ({
           Test connection
         </Button>
         <Box sx={{ display: "flex", flexWrap: "nowrap", gap: 1, ml: "auto" }}>
-          <Button onClick={onClose} data-dismiss>
+          <Button variant="text" color="inherit" onClick={onClose} data-dismiss>
             Cancel
           </Button>
           <Button
@@ -548,7 +535,7 @@ const AddMCPServerDialog = ({
             sx={{ whiteSpace: "nowrap" }}
           >
             {updateMutation.isPending
-              ? "Saving..."
+              ? "Saving…"
               : isEditing
                 ? "Save"
                 : probeResult?.ok && !runtimeOff

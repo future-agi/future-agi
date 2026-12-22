@@ -261,4 +261,109 @@ describe("DataTabStatusBar live running status", () => {
       }),
     ).toBe(false);
   });
+
+  it("appends newly started eval and reason columns to page-0 cache while rows are still running", async () => {
+    const queryClient = new QueryClient();
+    const key = getDatasetQueryKey("ds-1", 0, [], [], "");
+    queryClient.setQueryData(key, {
+      data: {
+        result: {
+          metadata: { total_rows: 10, version: { number: 1 } },
+          column_config: [
+            { id: "c1", name: "input", origin_type: "user", status: "Completed" },
+          ],
+          table: [],
+        },
+      },
+    });
+
+    renderBar(queryClient);
+    expect(
+      screen.queryByTestId("dataset-running-columns-status"),
+    ).toBeNull();
+
+    let stillRefreshing;
+    act(() => {
+      const before = queryClient.getQueryState(key);
+      stillRefreshing = syncAndCheckRefresh(queryClient, key, before, [
+        { id: "c1", name: "input", origin_type: "user", status: "Completed" },
+        {
+          id: "e-new",
+          name: "Faithfulness",
+          origin_type: "evaluation",
+          source_id: "eval-1",
+          status: "Running",
+        },
+        {
+          id: "e-new-reason",
+          name: "Faithfulness-reason",
+          origin_type: "evaluation_reason",
+          source_id: "eval-1",
+          status: "Running",
+        },
+      ]);
+    });
+
+    expect(stillRefreshing).toBe(true);
+    const cachedCols =
+      queryClient.getQueryData(key)?.data?.result?.column_config ?? [];
+    expect(cachedCols.map((c) => c.id)).toEqual([
+      "c1",
+      "e-new",
+      "e-new-reason",
+    ]);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("dataset-running-columns-status").textContent,
+      ).toContain("Running 1 eval");
+    });
+  });
+
+  it("appends a second newly started eval column alongside an existing completed eval", () => {
+    const queryClient = new QueryClient();
+    const key = getDatasetQueryKey("ds-1", 0, [], [], "");
+    queryClient.setQueryData(key, {
+      data: {
+        result: {
+          metadata: { total_rows: 10, version: { number: 1 } },
+          column_config: [
+            { id: "c1", name: "input", origin_type: "user", status: "Completed" },
+            { id: "e1", name: "Tone", origin_type: "evaluation", status: "Completed" },
+          ],
+          table: [],
+        },
+      },
+    });
+
+    const before = queryClient.getQueryState(key);
+    const stillRefreshing = syncAndCheckRefresh(queryClient, key, before, [
+      { id: "c1", name: "input", origin_type: "user", status: "Completed" },
+      { id: "e1", name: "Tone", origin_type: "evaluation", status: "Completed" },
+      { id: "e2", name: "Toxicity", origin_type: "evaluation", status: "Queued" },
+    ]);
+
+    expect(stillRefreshing).toBe(true);
+    const cachedCols =
+      queryClient.getQueryData(key)?.data?.result?.column_config ?? [];
+    expect(cachedCols.map((c) => c.id)).toEqual(["c1", "e1", "e2"]);
+    expect(cachedCols[2].status).toBe("Queued");
+  });
+
+  it("does not throw and still reports refresh needed when page-0 cache is empty", () => {
+    const queryClient = new QueryClient();
+    const key = getDatasetQueryKey("ds-empty", 0, [], [], "");
+    expect(queryClient.getQueryState(key)).toBeUndefined();
+
+    const stillRefreshing = syncAndCheckRefresh(queryClient, key, undefined, [
+      {
+        id: "e1",
+        name: "Faithfulness",
+        origin_type: "evaluation",
+        status: "Running",
+      },
+    ]);
+
+    expect(stillRefreshing).toBe(true);
+    expect(queryClient.getQueryState(key)).toBeUndefined();
+  });
 });

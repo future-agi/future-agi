@@ -16,7 +16,6 @@ import {
   AGENT_TYPES,
   AUTH_METHODS_BY_PROVIDER,
   defaultAuthMethodForProvider,
-  INBOUND_OUTBOUND_COPY,
   TARGET_SPEAKS_FIRST_COPY,
   VOICE_CHAT_PROVIDERS,
   VOICE_TRANSPORT,
@@ -32,6 +31,7 @@ import SvgColor from "src/components/svg-color";
 import CustomTooltip from "src/components/tooltip";
 import SwitchField from "src/components/Switch/SwitchField";
 import AddHeadersSection from "../AddHeadersSection";
+import CallDirectionField from "../../CallDirectionField";
 import CreateNewAgentCards from "../../CreateNewAgentCards";
 import Image from "src/components/image";
 import { useFormContext, useWatch } from "react-hook-form";
@@ -876,62 +876,14 @@ export default function AgentVoiceForm() {
               </Grid>
             </ShowComponent>
 
-            <Box
-              display="flex"
-              justifyContent="space-between"
-              alignItems="center"
-              border={"1px solid"}
-              borderColor={"background.neutral"}
-              borderRadius={"8px !important"}
-              p={1.5}
-              zIndex={999}
-            >
-              <Box display={"flex"} flexDirection={"column"}>
-                <Typography
-                  typography="s1"
-                  fontWeight={"fontWeightMedium"}
-                  color={"text.primary"}
-                >
-                  {inbound
-                    ? INBOUND_OUTBOUND_COPY.inbound.title
-                    : INBOUND_OUTBOUND_COPY.outbound.title}
-                </Typography>
-                <Typography
-                  typography="s2_1"
-                  fontWeight={"fontWeightRegular"}
-                  color={"text.secondary"}
-                >
-                  {inbound
-                    ? INBOUND_OUTBOUND_COPY.inbound.description
-                    : INBOUND_OUTBOUND_COPY.outbound.description}
-                </Typography>
-              </Box>
-              <CustomTooltip
-                show={true}
-                title={
-                  outboundLocked
-                    ? "Outbound calls aren't supported for the Others provider. The agent uses your own endpoint, so only inbound is available."
-                    : inbound
-                      ? INBOUND_OUTBOUND_COPY.inbound.tooltip
-                      : INBOUND_OUTBOUND_COPY.outbound.tooltip
-                }
-                placement="bottom"
-                arrow
-                size="small"
-                type="black"
-              >
-                <Box>
-                  <SwitchField
-                    control={control}
-                    fieldName="inbound"
-                    label=""
-                    onChange={() => trigger(["apiKey", "assistantId"])}
-                    labelPlacement="end"
-                    disabled={outboundLocked}
-                  />
-                </Box>
-              </CustomTooltip>
-            </Box>
+            <CallDirectionField
+              inbound={Boolean(inbound)}
+              outboundLocked={outboundLocked}
+              onChange={(nextInbound) => {
+                setValue("inbound", nextInbound, { shouldDirty: true });
+                trigger(["apiKey", "assistantId"]);
+              }}
+            />
             {outboundLocked && (
               <Typography
                 typography="s2_1"

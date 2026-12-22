@@ -653,6 +653,21 @@ def locked_version_splits(locked_version_id: UUID) -> LockedVersionSplits:
     return _splits(HarnessLockedVersion.no_workspace_objects.get(id=locked_version_id))
 
 
+def pair_locked_version_id(
+    environment_version_id: UUID, suite_version_id: UUID
+) -> UUID | None:
+    """The pair's live locked version ID, or None when the pair isn't locked."""
+    return (
+        HarnessLockedVersion.no_workspace_objects.filter(
+            environment_version_id=environment_version_id,
+            suite_version_id=suite_version_id,
+            unlocked_at__isnull=True,
+        )
+        .values_list("id", flat=True)
+        .first()
+    )
+
+
 def pair_locked_version(
     environment_version_id: UUID, suite_version_id: UUID
 ) -> LockedVersionSplits | None:

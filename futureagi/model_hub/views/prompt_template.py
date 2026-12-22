@@ -241,6 +241,30 @@ def _contains_truncation_marker(value: Any) -> bool:
     return False
 
 
+# Explicit run modes a request may name in ``is_run``.
+_IS_RUN_MODES = frozenset({"prompt", "eval", "evaluation"})
+
+
+def _requested_run(value):
+    """Return the run a request asked for through ``is_run``, or False.
+
+    Only boolean true (or the string "true") and an explicit run mode start a
+    run. Any other value saves without running: false, null, empty strings,
+    and "draft", which released SDKs send when they only save a draft. A run
+    mode is returned normalised because downstream code compares it with
+    ``== "prompt"``.
+    """
+    if value is True:
+        return True
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized == "true":
+            return True
+        if normalized in _IS_RUN_MODES:
+            return normalized
+    return False
+
+
 # Module-level ThreadPoolExecutor for background tasks that use instance methods
 # These can't be migrated to Temporal as they require 'self' context
 _PROMPT_TEMPLATE_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=10)
@@ -597,11 +621,22 @@ def replace_variables(
     def _render(text):
         if use_jinja:
             return render_template(text, jinja_context, TEMPLATE_FORMAT_JINJA2)
-        # Default: simple placeholder replacement (original behaviour)
-        for var_name, var_value in variable_names.items():
-            placeholder = f"{{{{{var_name}}}}}"
-            text = text.replace(placeholder, str(var_value))
-        return text
+        if not variable_names or not isinstance(text, str) or "{{" not in text:
+            return text
+
+        # Single-pass replacement so literal brace text inside a substituted value
+        # is never re-expanded by later keys, and spaced or padded placeholder names
+        # resolve cleanly against matching keys in variable_names.
+        def _substitute(match: re.Match[str]) -> str:
+            raw_key = match.group(1)
+            if raw_key in variable_names:
+                return str(variable_names[raw_key])
+            stripped = raw_key.strip()
+            if stripped in variable_names:
+                return str(variable_names[stripped])
+            return match.group(0)
+
+        return re.sub(r"\{\{([^{}]+)\}\}", _substitute, text)
 
     processed_messages = []
     for message in messages:
@@ -1402,7 +1437,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 return self._gm.bad_request(str(parse_serialized_errors(serializer)))
 
             versions = serializer.validated_data.get("versions", [])
-            is_run = serializer.validated_data.get("is_run", False)
+            is_run = _requested_run(serializer.validated_data.get("is_run", False))
 
             if len(versions) < 2:
                 return self._gm.bad_request(
@@ -1875,7 +1910,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             variable_names = request.data.get("variable_names", {})
             source = request.data.get("source", "prompt")
             evaluation_configs = request.data.get("evaluation_configs", [])
-            is_run = request.validated_data.get("is_run", False)
+            is_run = _requested_run(request.validated_data.get("is_run", False))
             run_index = request.data.get("run_index", None)
             placeholders = request.validated_data.get("placeholders", {})
 
@@ -2133,6 +2168,14 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     }
                 )
 
+            if version_to_run and named_draft is None and executions[-1].is_draft:
+                # The named version is committed, so the latest draft is a
+                # different version. Saving the request over it would silently
+                # replace that draft with another version's content.
+                return self._gm.bad_request(
+                    get_error_message("ONLY_DRAFT_VERSIONS_UPDATABLE")
+                )
+
             candidate = named_draft or executions[-1]
             with transaction.atomic():
                 parent_template = PromptTemplate.objects.select_for_update(
@@ -2141,14 +2184,26 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 target = PromptVersion.objects.select_for_update().get(
                     pk=candidate.pk, original_template=parent_template
                 )
-                fields = {
-                    "prompt_config_snapshot": prompt_updates[0],
-                    "variable_names": variable_names,
-                    "evaluation_configs": evaluation_configs,
-                }
                 edited_named_draft = named_draft is not None and target.is_draft
-                if not edited_named_draft or placeholders:
-                    fields["placeholders"] = placeholders
+                if edited_named_draft:
+                    # An omitted field keeps the saved value; a field that
+                    # is sent, even empty, replaces it.
+                    fields = {}
+                    if prompt_updates:
+                        fields["prompt_config_snapshot"] = prompt_updates[0]
+                    if "variable_names" in request.data:
+                        fields["variable_names"] = variable_names
+                    if "evaluation_configs" in request.data:
+                        fields["evaluation_configs"] = evaluation_configs
+                    if placeholders:
+                        fields["placeholders"] = placeholders
+                else:
+                    fields = {
+                        "prompt_config_snapshot": prompt_updates[0],
+                        "variable_names": variable_names,
+                        "evaluation_configs": evaluation_configs,
+                        "placeholders": placeholders,
+                    }
                 if target.is_draft:
                     for field, value in fields.items():
                         setattr(target, field, value)
@@ -2173,7 +2228,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     {
                         "prompt_config": [target.prompt_config_snapshot],
                         "variable_names": target.variable_names,
-                        "evaluation_configs": evaluation_configs,
+                        "evaluation_configs": target.evaluation_configs,
                         "template_id": parent_template.id,
                         "placeholders": target.placeholders,
                     }
@@ -2886,7 +2941,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             new_config = serializer.validated_data
             eval_id = new_config.get("id")
-            is_run = request.data.get("is_run", False)
+            is_run = _requested_run(request.data.get("is_run", False))
             version_to_run = request.data.get("version_to_run", [])
             user_eval_id = request.data.get("user_eval_id")
 
@@ -3383,8 +3438,27 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 scope_org_id = organization_id or getattr(
                     scope_template, "organization_id", None
                 )
+                scope_q = visible_eval_template_q(scope_org_id, scope_workspace)
+                prompt_org_id = getattr(scope_template, "organization_id", None)
+                if (
+                    scope_workspace is None
+                    and prompt_org_id is not None
+                    and str(prompt_org_id) == str(scope_org_id)
+                ):
+                    # A prompt with no workspace can bind its org's evals with
+                    # no workspace or in an active default workspace
+                    # (visible_prompt_evaluators); let those bindings run.
+                    default_ws_q = Q(
+                        workspace__is_default=True,
+                        workspace__is_active=True,
+                        workspace__organization_id=prompt_org_id,
+                    )
+                    scope_q |= Q(
+                        Q(workspace__isnull=True) | default_ws_q,
+                        organization_id=prompt_org_id,
+                    )
                 eval_template = EvalTemplate.no_workspace_objects.get(
-                    visible_eval_template_q(scope_org_id, scope_workspace),
+                    scope_q,
                     id=evaluation.eval_template.id,
                     deleted=False,
                 )
@@ -4612,7 +4686,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             first_configuration = first_prompt_config.get("configuration", {})
 
             # Get model configuration from prompt_config
-            model = first_configuration.get("model", "gpt-4")
+            model = first_configuration.get("model", "gpt-4o")
             temperature = first_configuration.get("temperature", 0.7)
 
             # Define available language options and their corresponding code templates

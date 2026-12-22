@@ -66,7 +66,8 @@ EXPECTED_VALUE: dict[str, Any] = {
     "count_of_errors": 2,
     "error_rates_for_function_calling": pytest.approx(1.0),
     "error_free_session_rates": pytest.approx(0.5),
-    "service_provider_error_rates": pytest.approx(0.0),
+    # openai (s2) and anthropic (s5) each had an ERROR span: 2 of 2 providers.
+    "service_provider_error_rates": pytest.approx(1.0),
     "llm_api_failure_rates": pytest.approx(1 / 3),
     "span_response_time": pytest.approx(172.0),
     "llm_response_time": pytest.approx(800 / 3),

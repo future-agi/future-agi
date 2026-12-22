@@ -68,6 +68,7 @@ from simulate.models import (
     CallExecution,
     CallLogEntry,
     ChatMessageModel,
+    HostedHarnessJob,
     RunTest,
     Scenarios,
     SimulateEvalConfig,
@@ -278,6 +279,7 @@ from simulate.utils.agent_optimiser import (
     populate_optimiser_run_input,
 )
 from simulate.utils.baseline import resolve_baseline_id
+from simulate.utils.csv_export import escape_csv_cell, prepare_csv_cell
 from simulate.utils.eval_summary import (
     _build_template_statistics,
     _calculate_final_template_summaries,
@@ -285,7 +287,10 @@ from simulate.utils.eval_summary import (
     _get_eval_configs_with_template,
     iter_live_eval_outputs,
 )
-from simulate.utils.owned_relations import with_owned_run_relation
+from simulate.utils.owned_relations import (
+    organization_default_workspace_id,
+    with_owned_run_relation,
+)
 from simulate.utils.recording_visibility import (
     RECORDINGS_KEPT_CONTEXT_KEY,
     call_recording_source,
@@ -400,6 +405,13 @@ def _filter_run_test_list(
             Q(name__regex=pattern) | Q(agent_definition__agent_name__regex=pattern)
         )
 
+    if query_data.get("environment_runs"):
+        queryset = queryset.filter(
+            Exists(
+                HostedHarnessJob.no_workspace_objects.filter(run_test_id=OuterRef("pk"))
+            )
+        )
+
     agent_type = query_data.get("agent_type")
     if agent_type is None:
         return queryset
@@ -443,13 +455,26 @@ def _readable_run_tests(request, organization):
     )
 
 
-def _run_test_read_queryset(queryset):
+def _default_workspace_id(request, organization):
+    """The caller organization's default workspace id, for legacy relations.
+
+    A caller in the default workspace already holds it; otherwise one lookup.
+    """
+    workspace = getattr(request, "workspace", None)
+    if workspace is not None and getattr(workspace, "is_default", False):
+        return workspace.pk
+    return organization_default_workspace_id(getattr(organization, "pk", None))
+
+
+def _run_test_read_queryset(queryset, *, default_workspace_id=None):
     """Attach every relation used by ``RunTestSerializer`` in bounded batches.
 
     The nested scenario serializer otherwise performs a row count, column
     lookup, and active-graph lookup for every scenario.  The nested agent
     serializer also asks for active/latest versions repeatedly.  A list page
     or one wide detail row must not turn those helpers into an N+1 request.
+    ``default_workspace_id`` lets a default-workspace run keep a legacy
+    simulator agent that has no workspace.
     """
 
     row_count_subquery = (
@@ -493,7 +518,9 @@ def _run_test_read_queryset(queryset):
     # The simulator agent and the prompt version's owner come from the same
     # query, so the serializer's ownership checks read no row of their own.
     live_version = Q(prompt_version__deleted=False)
-    queryset = with_owned_run_relation(queryset, "simulator_agent").annotate(
+    queryset = with_owned_run_relation(
+        queryset, "simulator_agent", default_workspace_id=default_workspace_id
+    ).annotate(
         _prompt_version_organization_id=Case(
             When(
                 live_version,
@@ -537,11 +564,16 @@ def _run_test_response_data(run_test):
     alone.
     """
     return RunTestSerializer(
-        _run_test_read_queryset(RunTest.no_workspace_objects).get(id=run_test.id)
+        _run_test_read_queryset(
+            RunTest.no_workspace_objects,
+            default_workspace_id=organization_default_workspace_id(
+                run_test.organization_id
+            ),
+        ).get(id=run_test.id)
     ).data
 
 
-def _run_test_summary_queryset(queryset):
+def _run_test_summary_queryset(queryset, *, default_workspace_id=None):
     """Load only relations and columns rendered by run-test list cards."""
 
     row_count_subquery = (
@@ -574,6 +606,7 @@ def _run_test_summary_queryset(queryset):
         queryset,
         "agent_definition",
         fields=RunTestListAgentSerializer.Meta.fields,
+        default_workspace_id=default_workspace_id,
     )
     return queryset.only(
         "id",
@@ -809,6 +842,8 @@ class RunTestListView(APIView):
         - agent_type: filter by agent type ('voice' or 'text'); 'text' also
             matches prompt simulations
         - summary: return the bounded list-card representation
+        - environment_runs: when true, return only run tests owned by a hosted
+            harness environment
         """
         try:
             # Get the organization of the logged-in user
@@ -825,10 +860,15 @@ class RunTestListView(APIView):
                 _readable_run_tests(request, user_organization),
                 query_data,
             )
+            default_workspace_id = _default_workspace_id(request, user_organization)
             run_tests = (
-                _run_test_summary_queryset(run_tests)
+                _run_test_summary_queryset(
+                    run_tests, default_workspace_id=default_workspace_id
+                )
                 if summary
-                else _run_test_read_queryset(run_tests)
+                else _run_test_read_queryset(
+                    run_tests, default_workspace_id=default_workspace_id
+                )
             )
 
             # Annotate with the most recent execution's created_at
@@ -1099,7 +1139,10 @@ class RunTestDetailView(APIView):
 
             run_test = get_object_or_404(
                 _run_test_read_queryset(
-                    _readable_run_tests(request, user_organization)
+                    _readable_run_tests(request, user_organization),
+                    default_workspace_id=_default_workspace_id(
+                        request, user_organization
+                    ),
                 ),
                 id=run_test_id,
             )
@@ -1935,6 +1978,81 @@ class TestExecutionCancelView(APIView):
                 f"Failed to cancel test: {str(e)}"
             )
 
+    def _cancel_hosted_harness_job(self, test_execution, hosted_job) -> dict:
+        """Record cancellation for a hosted harness job and signal its runner."""
+        from simulate.models import HostedHarnessJob
+        from simulate.services.hosted_harness import request_cancellation
+        from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
+
+        reason = "user_canceled"
+        test_execution_id = str(test_execution.id)
+        was_waiting = hosted_job.state == HostedHarnessJob.State.WAITING_FOR_CAPACITY
+        canceled_job = request_cancellation(hosted_job, reason)
+        if canceled_job.state == HostedHarnessJob.State.CANCELED:
+            if (
+                was_waiting
+                or canceled_job.cancel_confirmed_by
+                == HostedHarnessJob.CancelConfirmation.SANDBOX_ABSENT
+            ):
+                try:
+                    cancel_hosted_harness_gateway_workflow(str(hosted_job.id))
+                except Exception:
+                    logger.warning(
+                        "hosted simulation waiting workflow cancel signal failed job=%s",
+                        hosted_job.id,
+                        exc_info=True,
+                    )
+            return {
+                "success": True,
+                "message": "Hosted simulation cancelled",
+                "test_execution_id": test_execution_id,
+            }
+        signal_sent = True
+        try:
+            cancel_hosted_harness_gateway_workflow(str(hosted_job.id))
+        except Exception as exc:
+            signal_sent = False
+            if _is_temporal_workflow_not_found(exc):
+                logger.info(
+                    "hosted simulation workflow already ended before cancel signal job=%s",
+                    hosted_job.id,
+                )
+            else:
+                logger.warning(
+                    "hosted simulation workflow cancellation signal failed job=%s: %s",
+                    hosted_job.id,
+                    exc,
+                )
+            from simulate.services.live_view_flag import live_view_enabled
+            from simulate.tasks.hosted_harness_cancel import (
+                schedule_deferred_harness_cancel,
+            )
+
+            # With live view on, cleanup is retried by a deferred workflow; otherwise
+            # (or when it cannot be scheduled) it runs here.
+            if not live_view_enabled(
+                org=getattr(hosted_job, "organization_id", None)
+            ) or not schedule_deferred_harness_cancel(
+                str(hosted_job.id), reason=reason
+            ):
+                from simulate.services.hosted_harness_gateway import (
+                    HostedHarnessGateway,
+                )
+
+                HostedHarnessGateway(require_provider=False).cancel(
+                    hosted_job, reason=reason
+                )
+                signal_sent = True
+        return {
+            "success": True,
+            "message": (
+                "Cancellation signal sent to hosted simulation"
+                if signal_sent
+                else "Cancellation recorded; cleanup deferred"
+            ),
+            "test_execution_id": test_execution_id,
+        }
+
     def _cancel_with_temporal(self, test_execution) -> dict:
         """Cancel test execution via Temporal workflow, with DB fallback.
 
@@ -1942,9 +2060,7 @@ class TestExecutionCancelView(APIView):
         SimulationRunnerWorkflow, and any active RerunCoordinatorWorkflow.
         """
         from simulate.models import HostedHarnessJob
-        from simulate.services.hosted_harness import request_cancellation
         from simulate.temporal.client import (
-            cancel_hosted_harness_gateway_workflow,
             cancel_simulation_runner_workflow,
             cancel_test_execution,
             cancel_workflow,
@@ -1956,56 +2072,7 @@ class TestExecutionCancelView(APIView):
             test_execution_id=test_execution.id
         ).first()
         if hosted_job is not None:
-            reason = "user_canceled"
-            was_waiting = (
-                hosted_job.state == HostedHarnessJob.State.WAITING_FOR_CAPACITY
-            )
-            canceled_job = request_cancellation(hosted_job, reason)
-            if canceled_job.state == HostedHarnessJob.State.CANCELED:
-                if (
-                    was_waiting
-                    or canceled_job.cancel_confirmed_by
-                    == HostedHarnessJob.CancelConfirmation.SANDBOX_ABSENT
-                ):
-                    try:
-                        cancel_hosted_harness_gateway_workflow(str(hosted_job.id))
-                    except Exception:
-                        logger.warning(
-                            "hosted simulation waiting workflow cancel signal failed job=%s",
-                            hosted_job.id,
-                            exc_info=True,
-                        )
-                return {
-                    "success": True,
-                    "message": "Hosted simulation cancelled",
-                    "test_execution_id": test_execution_id,
-                }
-            try:
-                cancel_hosted_harness_gateway_workflow(str(hosted_job.id))
-            except Exception as exc:
-                if _is_temporal_workflow_not_found(exc):
-                    logger.info(
-                        "hosted simulation workflow already ended before cancel signal job=%s",
-                        hosted_job.id,
-                    )
-                else:
-                    logger.warning(
-                        "hosted simulation workflow cancellation signal failed job=%s: %s",
-                        hosted_job.id,
-                        exc,
-                    )
-                from simulate.services.hosted_harness_gateway import (
-                    HostedHarnessGateway,
-                )
-
-                HostedHarnessGateway(require_provider=False).cancel(
-                    hosted_job, reason=reason
-                )
-            return {
-                "success": True,
-                "message": "Cancellation signal sent to hosted simulation",
-                "test_execution_id": test_execution_id,
-            }
+            return self._cancel_hosted_harness_job(test_execution, hosted_job)
 
         any_cancelled = False
 
@@ -2141,6 +2208,8 @@ class RunTestAPIView(APIView):
         - agent_type: filter by agent type ('voice' or 'text'); 'text' also
             matches prompt simulations
         - summary: return the bounded list-card representation
+        - environment_runs: when true, return only run tests owned by a hosted
+            harness environment
         """
         try:
             # Get the organization of the logged-in user
@@ -2157,10 +2226,15 @@ class RunTestAPIView(APIView):
                 _readable_run_tests(request, user_organization),
                 query_data,
             )
+            default_workspace_id = _default_workspace_id(request, user_organization)
             run_tests = (
-                _run_test_summary_queryset(run_tests)
+                _run_test_summary_queryset(
+                    run_tests, default_workspace_id=default_workspace_id
+                )
                 if summary
-                else _run_test_read_queryset(run_tests)
+                else _run_test_read_queryset(
+                    run_tests, default_workspace_id=default_workspace_id
+                )
             )
 
             if summary:
@@ -5787,6 +5861,21 @@ class AddEvalConfigView(APIView):
             except KnowledgeBaseUnavailable as exc:
                 return self.gm.bad_request(str(exc))
 
+            artifact_level = harness_artifact_level(run_test.id)
+            try:
+                for eval_config_data in evaluations_config:
+                    eval_name = (
+                        eval_config_data.get("name")
+                        or f"Eval-{eval_config_data.get('template_id')}"
+                    )
+                    require_recording_if_mapped(
+                        eval_name,
+                        eval_config_data.get("mapping", {}),
+                        artifact_level,
+                    )
+            except EvalSelectionRefused as refused:
+                return self.gm.bad_request(str(refused))
+
             # Get existing eval config names for this run test
             existing_eval_configs = SimulateEvalConfig.objects.filter(
                 run_test=run_test, deleted=False
@@ -7230,6 +7319,9 @@ class RunTestExecutionsView(APIView):
             )
 
 
+_escape_csv_cell = escape_csv_cell
+
+
 class CSVExportView(APIView):
     """
     API View to export data as CSV - supports both RunTest and TestExecution
@@ -7422,11 +7514,11 @@ class CSVExportView(APIView):
                 fieldnames.append(tool_name)
                 fieldnames.append(f"{tool_name}_reason")
 
-            # Create a CSV writer
-            writer = csv.DictWriter(response, fieldnames=fieldnames)
+            # Create a CSV writer and neutralise formula-prefixed headers/cells
+            writer = csv.writer(response)
 
             # Write the header
-            writer.writeheader()
+            writer.writerow([_escape_csv_cell(name) for name in fieldnames])
 
             # Write data rows
             for call_execution in call_executions:
@@ -7482,8 +7574,8 @@ class CSVExportView(APIView):
                     eval_name = eval_data.get("name", f"Eval_{eval_config_id}")
                     eval_output = eval_data.get("output", "")
                     eval_reason = eval_data.get("reason", "")
-                    row_data[eval_name] = str(eval_output)
-                    row_data[f"{eval_name}_reason"] = str(eval_reason)
+                    row_data[eval_name] = prepare_csv_cell(eval_output)
+                    row_data[f"{eval_name}_reason"] = prepare_csv_cell(eval_reason)
 
                 # Initialize all tool output columns with empty values
                 for tool_name in tool_columns:
@@ -7499,8 +7591,8 @@ class CSVExportView(APIView):
                         tool_name = tool_data.get("name", f"Tool_{tool_eval_id}")
                         tool_value = tool_data.get("value", "")
                         tool_reason = tool_data.get("reason", "")
-                        row_data[tool_name] = str(tool_value)
-                        row_data[f"{tool_name}_reason"] = str(tool_reason)
+                        row_data[tool_name] = prepare_csv_cell(tool_value)
+                        row_data[f"{tool_name}_reason"] = prepare_csv_cell(tool_reason)
 
                 if not export_keeps_recordings:
                     # Every column, not only the audio URL: an eval or tool
@@ -7512,7 +7604,9 @@ class CSVExportView(APIView):
                         for column, value in row_data.items()
                     }
 
-                writer.writerow(row_data)
+                writer.writerow(
+                    [_escape_csv_cell(row_data.get(name, "")) for name in fieldnames]
+                )
 
             return response
 

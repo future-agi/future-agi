@@ -79,6 +79,7 @@ Set-Location $Root
 . (Join-Path $PSScriptRoot 'lib/ports.ps1')
 . (Join-Path $PSScriptRoot 'lib/summary.ps1')
 . (Join-Path $PSScriptRoot 'lib/build-local.ps1')
+. (Join-Path $PSScriptRoot 'lib/startup.ps1')
 
 $timestamp = (Get-Date -Format 'yyyyMMdd-HHmmss')
 $LogFile = Join-Path $Root "install-$timestamp.log"
@@ -703,6 +704,9 @@ if ($WipeVolumes) {
 # what each kind of install gets).
 $freshInstall = ($existingVolumes.Count -eq 0) -or $wipe
 Write-Secrets $freshInstall $IsDistributed $projectName
+# An upgraded install keeps the UI and LLM gateway on every interface when
+# they listen there now (bin/lib/ports.ps1).
+if (-not $freshInstall) { Set-UpgradeWideBinds $projectName }
 
 # The code sandbox security profile is an AppArmor profile, which bin/install
 # loads on a Linux host; Windows has none to load.
@@ -1053,9 +1057,30 @@ if ($appEntry -and $VmArch) {
   }
 }
 
+# An integer setting from .env (Default when unset) within [Min,Max]; anything
+# else stops the install, naming the setting.
+function Get-BoundedEnvInt {
+  param(
+    [string]$Var,
+    [int]$Default,
+    [int]$Min,
+    [int]$Max
+  )
+  $raw = Get-EnvValue $Var
+  if (-not $raw) { $raw = [string]$Default }
+  $value = 0
+  if (-not [int]::TryParse($raw, [ref]$value) -or $value -lt $Min -or $value -gt $Max) {
+    Die "$Var must be an integer in [$Min,$Max] (got '$raw')"
+  }
+  return $value
+}
+
 # ---- bring up ----
 Step "Starting the stack"
 if ($IsDistributed) {
+  # How long the schema migrations (postgres-schema-bootstrap) may run: an
+  # upgrade of a large database applies them for longer than any fixed wait.
+  $migrationTimeout = Get-BoundedEnvInt 'INSTALL_MIGRATION_TIMEOUT_SECONDS' 14400 600 86400
   # --build rebuilds fi-collector from this checkout, so a stale image tag
   # doesn't carry old source into a new install. A pinned fi-collector was
   # pulled above, so every other service with `build:` is built by name first
@@ -1071,8 +1096,11 @@ if ($IsDistributed) {
   # One attempt, as in bin/e2e: replaying compose up can rerun an exited schema
   # or mirror job after an uncertain write. Inspect retained state before resuming.
   # Preserve services omitted by an upgrade; legacy retirement is an explicit step.
-  Invoke-Compose up -d $buildFlag --wait --wait-timeout 1200
-  if ($LASTEXITCODE -ne 0) {
+  # That one `up` runs in the background while lib/startup.ps1 reports the
+  # schema migrations' progress: they may run INSTALL_MIGRATION_TIMEOUT_SECONDS,
+  # and the rest of the stack then has 1200 s to report running/healthy.
+  $started = Start-DistributedStack -BuildFlag $buildFlag -MigrationTimeout $migrationTimeout -ReadyTimeout 1200
+  if (-not ($started -is [bool] -and $started)) {
     Die "docker compose startup failed or timed out; partial state retained, no automatic retry. Inspect 'docker compose ps -a' and 'docker compose logs' before explicitly resuming."
   }
 } else {
@@ -1099,22 +1127,6 @@ if ($IsDistributed) {
   Step "Waiting for the application and property catalog to become ready"
 } else {
   Step "Waiting for the application to become ready"
-}
-
-function Get-BoundedEnvInt {
-  param(
-    [string]$Var,
-    [int]$Default,
-    [int]$Min,
-    [int]$Max
-  )
-  $raw = Get-EnvValue $Var
-  if (-not $raw) { $raw = [string]$Default }
-  $value = 0
-  if (-not [int]::TryParse($raw, [ref]$value) -or $value -lt $Min -or $value -gt $Max) {
-    Die "$Var must be an integer in [$Min,$Max] (got '$raw')"
-  }
-  return $value
 }
 
 function Get-ComposeServiceSnapshot {

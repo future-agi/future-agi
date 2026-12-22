@@ -2,6 +2,7 @@ import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "src/utils/test-utils";
 import { AutoRoutingSection } from "./RequestRoutingDetails";
+import { faTestTheme } from "../__tests__/faTheme";
 
 const DECISION = {
   model: "anthropic/claude-sonnet-5.5",
@@ -48,7 +49,8 @@ const AUTO_META = {
 };
 
 // Shell contract section 5: below 640 px a table becomes stacked cards (12 px
-// padding, radius 8, 11 px meta lines), so nothing scrolls sideways.
+// padding, radius 8, meta lines on the s2 type token), so nothing scrolls
+// sideways.
 function stubWidth(width) {
   window.matchMedia = vi.fn((query) => {
     const max = /max-width:\s*([\d.]+)px/.exec(query);
@@ -75,7 +77,8 @@ describe("Auto routing ranking below 640 px", () => {
 
   it("is stacked cards at 620 px, not a sideways-scrolling table", () => {
     stubWidth(620);
-    render(<AutoRoutingSection log={{ metadata: AUTO_META }} />);
+    const theme = faTestTheme("light");
+    render(<AutoRoutingSection log={{ metadata: AUTO_META }} />, { theme });
     expect(screen.queryByRole("table")).toBeNull();
     const list = screen.getByRole("list", { name: "Auto routing ranking" });
     const cards = within(list).getAllByTestId("stacked-row-card");
@@ -85,7 +88,7 @@ describe("Auto routing ranking below 640 px", () => {
     const meta = within(cards[0]).getByText(
       "Tier 0.91 · Score 0.97 · Est. cost $0.0123 · Latency 840ms · Success 99.8%",
     );
-    expect(meta).toHaveStyle({ fontSize: "11px" });
+    expect(meta).toHaveStyle({ fontSize: theme.typography.s2.fontSize });
   });
 
   it("stays a table at 640 px", () => {

@@ -508,7 +508,7 @@ it("Save with DCR and no discovery moves focus to the discovery-failed alert whe
 // Every failure the panel reports moves focus to its notice, so the admin
 // sees and hears it wherever they were in the panel.
 const DISCOVERY_FAILED =
-  "We couldn't find the sign-in settings. Check the server address and try again. If someone else manages this deployment, ask them to check certificate trust.";
+  "We couldn't find the sign-in settings. Check the server address, or ask whoever runs this deployment to check certificate trust.";
 const SAVE_FAILED =
   "Check the OAuth app details and enter the client secret again.";
 const NOT_SYNCED =

@@ -18,10 +18,10 @@ export const isStoredOnlyCheck = (name) => STORED_ONLY_CHECKS.has(name);
 export const STORED_ONLY_PARTNER_TITLE = "Saved partner checks";
 
 export const STORED_ONLY_PARTNER_HELP =
-  "Your organization saved these partner checks before. This release has not verified their partner services, so it offers no way to add one, turn one on or change one. Each stays in your config exactly as saved and is sent to the gateway as stored. An Owner or Admin can turn one off or remove it.";
+  "Partner checks saved earlier, which this release can't add, turn on or edit. They're sent to the gateway as saved; an Owner or Admin can turn one off or remove it.";
 
 export const STORED_ONLY_OVERVIEW_HELP =
-  "Read-only rows are checks your organization saved before that this release does not offer. They are kept and sent to the gateway exactly as saved. An Owner or Admin can turn one off here; none can be turned on or edited.";
+  "Read-only rows are checks your organization saved before that this release does not offer. They're sent to the gateway as saved; an Owner or Admin can turn one off, but not edit or turn one on.";
 
 // The confirmation for turning a stored-only check off: one consequence
 // sentence (the dialog title asks the question). In an editor's draft,

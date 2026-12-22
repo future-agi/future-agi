@@ -117,7 +117,8 @@ export default function useAddNodeOptimistic() {
           ...(payload.type === NODE_TYPES.LLM_PROMPT && {
             prompt_template: buildPromptTemplatePayload(config),
           }),
-          ...(payload.type === NODE_TYPES.HTTP_REQUEST && {
+          ...((payload.type === NODE_TYPES.HTTP_REQUEST ||
+            payload.type === NODE_TYPES.CONDITIONAL) && {
             config: config || {},
           }),
         },
