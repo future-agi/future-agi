@@ -2264,7 +2264,10 @@ def connected_agent_connection(
                     or ""
                 ).strip()
         if not api_key:
-            api_key = str(getattr(definition, "api_key", "") or "").strip()
+            from simulate.services.agent_definition import same_endpoint
+
+            if same_endpoint(config["url"], getattr(definition, "websocket_url", None)):
+                api_key = str(getattr(definition, "api_key", "") or "").strip()
         if api_key and not str(config["url"]).lower().startswith("https://"):
             from simulate.services.agent_definition import STORED_KEY_NEEDS_HTTPS
 
