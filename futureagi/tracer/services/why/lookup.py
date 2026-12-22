@@ -60,9 +60,9 @@ SUMMARY_CACHE_S = 300
 # hold too few changes, so it is kept only this long before the part is tried
 # again (``_kept_s``).
 UNCHECKED_CACHE_S = 60
-# When that try leaves it unchecked too, the project is taken as one that
-# always does (its voice spans are past the read's size cap), and until this
-# long after the first miss its answers are kept as long as whole ones.
+# When that try leaves something unchecked too, as every one does for a
+# project whose voice spans are past the read's size cap, its answers are
+# kept as long as whole ones until this long after the first miss.
 UNCHECKED_SEEN_S = 3600
 # Saved explanations a lookup reads: the newest of the last 30 days.
 SAVED_SINCE = timedelta(days=30)
@@ -642,11 +642,10 @@ def _collect(project, start: datetime, end: datetime) -> _Changes:
 
 def _kept_s(project, whole: bool, whole_s: int, now: datetime) -> int:
     """How long an answer that rests on an events read is kept: ``whole_s``,
-    or UNCHECKED_CACHE_S when the read left something unchecked. A project
-    that leaves it unchecked again on a later read always will, so from then
-    on, until UNCHECKED_SEEN_S after the first, its answers are kept
-    ``whole_s`` too: each says what it could not check, and reading
-    everything again every minute would not change it."""
+    or UNCHECKED_CACHE_S when the read left something unchecked. When a later
+    read of the project does too, reading everything again every minute is
+    not what will change it: from then on, until UNCHECKED_SEEN_S after the
+    first miss, its answers are kept ``whole_s`` as well."""
     if whole:
         return whole_s
     key = f"why-unchecked:v1:{project.pk}"
