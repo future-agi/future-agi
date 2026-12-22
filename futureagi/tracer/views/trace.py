@@ -9449,9 +9449,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         response = {
             "column_config": column_config,
             "metadata": metadata,
-            "aggregates": aggregates,
             "table": _sanitize_nonfinite_floats(table_data),
         }
+        if aggregates is not None:
+            response["aggregates"] = aggregates
 
         return self._gm.success_response(response)
 
