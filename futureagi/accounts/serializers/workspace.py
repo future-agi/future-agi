@@ -142,13 +142,14 @@ class UserListSerializer(serializers.ModelSerializer):
         if self.context.get("use_list_org_role"):
             return obj.list_org_role or obj.ws_role
 
-        role = obj.organization_role if obj.organization_role else None
+        organization = self.context.get("organization")
+        role = obj.get_organization_role(organization)
         if not role:
-            role = (
-                WorkspaceMembership.objects.filter(user=obj, is_active=True)
-                .first()
-                .role
-            )
+            ws_qs = WorkspaceMembership.objects.filter(user=obj, is_active=True)
+            if organization is not None:
+                ws_qs = ws_qs.filter(workspace__organization=organization)
+            ws_membership = ws_qs.first()
+            role = ws_membership.role if ws_membership else None
         return role
 
     def get_status(self, obj):
