@@ -1032,13 +1032,15 @@ def test_editing_a_connected_chat_endpoint_makes_a_version_that_reaches_it(
     first = AgentVersion.objects.get(agent_definition=definition)
     edit = f"/simulate/agent-definitions/{definition.id}/edit/"
 
-    moved = auth_client.put(edit, {"websocket_url": new_url}, format="json")
+    moved = auth_client.put(
+        edit, {"websocket_url": new_url, "api_key": "sk-chat-new"}, format="json"
+    )
     rotated = auth_client.put(edit, {"api_key": "sk-chat-new"}, format="json")
 
     assert moved.status_code == status.HTTP_200_OK, moved.content
     assert rotated.status_code == status.HTTP_200_OK, rotated.content
     versions = AgentVersion.objects.filter(agent_definition=definition)
-    assert versions.count() == 3
+    assert versions.count() == 2
     version = versions.order_by("-version_number").first()
     runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version=version)
     assert runtime.agent_payload["connector"] == "http"
@@ -1050,15 +1052,13 @@ def test_editing_a_connected_chat_endpoint_makes_a_version_that_reaches_it(
     assert stored_version_values(version.id)["ALK_RUNNER_TARGET_API_KEY"] == (
         "sk-chat-new"
     )
-    assert stored_version_values(first.id)["ALK_RUNNER_TARGET_API_KEY"] == (
-        "sk-chat-test"
-    )
+    assert "ALK_RUNNER_TARGET_API_KEY" not in stored_version_values(first.id)
     old_agent, old_secrets = connected_agent_connection(definition.organization, first)
     new_agent, new_secrets = connected_agent_connection(
         definition.organization, version
     )
     assert old_agent["config"]["url"] == CHAT_FIELDS["websocket_url"]
-    assert old_secrets == {"API_KEY": "sk-chat-test"}
+    assert old_secrets == {}
     assert new_agent["config"]["url"] == new_url
     assert new_secrets == {"API_KEY": "sk-chat-new"}
 

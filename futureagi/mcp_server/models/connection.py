@@ -95,7 +95,9 @@ class MCPConnection(BaseModel):
             if not adding:
                 self.refresh_from_db(fields=["oauth_generation"])
             from mcp_server.oauth_revocation import sync_connection_revocation_cache
+            from mcp_server.refresh_tokens import revoke_connection_refresh_families
 
+            revoke_connection_refresh_families([self.pk], now=disabled_at)
             sync_connection_revocation_cache(
                 self.pk,
                 str(self.oauth_generation),

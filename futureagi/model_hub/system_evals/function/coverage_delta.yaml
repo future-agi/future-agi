@@ -1,0 +1,120 @@
+eval_id: 289
+name: coverage_delta
+display_name: "Coverage Delta"
+description: Computes line and branch test coverage delta before vs after a code change from numeric percentages or Cobertura XML reports.
+criteria: Measures pre-to-post coverage percentage delta; unchanged coverage scores 0.5, increases score toward 1.0, and drops score below 0.5.
+eval_tags:
+- Code
+- Static Analysis
+- Security
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: JSON dict with coverage_before/coverage_after (0-100), line/branch rates, or Cobertura XML strings.
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+        import math
+        import xml.etree.ElementTree as ET
+
+        def _pct(val, label):
+            if isinstance(val, bool):
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}")
+            try:
+                num = float(val)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}") from exc
+            if not math.isfinite(num) or num < 0.0 or num > 100.0:
+                raise ValueError(f"{label} must be finite in [0, 100]: {val!r}")
+            return num
+
+        def _parse_xml_rate(xml_text, label):
+            try:
+                root = ET.fromstring(xml_text)
+            except ET.ParseError as exc:
+                raise ValueError(f"Cannot parse coverage XML for {label}: {exc}") from exc
+            line_rate = root.attrib.get("line-rate")
+            branch_rate = root.attrib.get("branch-rate")
+            rates = []
+            if line_rate is not None:
+                rates.append(_pct(float(line_rate) * 100.0, f"{label}.line-rate"))
+            if branch_rate is not None:
+                rates.append(_pct(float(branch_rate) * 100.0, f"{label}.branch-rate"))
+            if not rates:
+                raise ValueError(f"Coverage XML for {label} missing line-rate/branch-rate")
+            return sum(rates) / len(rates)
+
+        def _load(val):
+            if isinstance(val, str):
+                text = val.strip()
+                if not text:
+                    return None
+                if text.startswith("{"):
+                    try:
+                        return json.loads(text)
+                    except (json.JSONDecodeError, ValueError) as exc:
+                        raise ValueError(f"Cannot parse JSON input: {exc}") from exc
+            return val
+
+        payload = _load(output)
+        before = kwargs.get("coverage_before")
+        after = kwargs.get("coverage_after")
+        if isinstance(payload, dict):
+            if before is None:
+                before = payload.get("coverage_before")
+            if after is None:
+                after = payload.get("coverage_after")
+            if before is None and after is None:
+                lb = payload.get("line_before")
+                la = payload.get("line_after")
+                bb = payload.get("branch_before")
+                ba = payload.get("branch_after")
+                b_parts = []
+                a_parts = []
+                if lb is not None and la is not None:
+                    b_parts.append(_pct(lb, "line_before"))
+                    a_parts.append(_pct(la, "line_after"))
+                if bb is not None and ba is not None:
+                    b_parts.append(_pct(bb, "branch_before"))
+                    a_parts.append(_pct(ba, "branch_after"))
+                if b_parts:
+                    before = sum(b_parts) / len(b_parts)
+                    after = sum(a_parts) / len(a_parts)
+
+        if before is None or after is None:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): coverage_before and coverage_after are required",
+            }
+
+        b_val = (
+            _parse_xml_rate(before, "coverage_before")
+            if isinstance(before, str) and before.strip().startswith("<")
+            else _pct(before, "coverage_before")
+        )
+        a_val = (
+            _parse_xml_rate(after, "coverage_after")
+            if isinstance(after, str) and after.strip().startswith("<")
+            else _pct(after, "coverage_after")
+        )
+
+        delta = a_val - b_val
+        score = round(max(0.0, min(1.0, 0.5 + delta / 20.0)), 4)
+        return {
+            "score": score,
+            "reason": (
+                f"Coverage delta: {b_val:.2f}% -> {a_val:.2f}% "
+                f"(delta {delta:+.2f}pp, score {score:.4f})"
+            ),
+        }
