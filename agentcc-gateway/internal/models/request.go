@@ -216,6 +216,9 @@ type Message struct {
 	Name       string          `json:"name,omitempty"`
 	ToolCalls  []ToolCall      `json:"tool_calls,omitempty"`
 	ToolCallID string          `json:"tool_call_id,omitempty"`
+	// Prefix marks a last assistant message for the model to continue (Mistral,
+	// DeepSeek beta). Only an upstream that documents it is sent it.
+	Prefix bool `json:"prefix,omitempty"`
 	// Audio is also used on follow-up requests with only its reusable ID.
 	Audio   *MessageAudio `json:"audio,omitempty"`
 	Refusal *string       `json:"refusal,omitempty"`

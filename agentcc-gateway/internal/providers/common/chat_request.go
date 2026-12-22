@@ -17,6 +17,9 @@ func ChatRequestForUpstream(req *models.ChatCompletionRequest, usesOpenRouter bo
 	for i := range out.Messages {
 		message := &out.Messages[i]
 		message.ToolCalls = slices.Clone(message.ToolCalls)
+		// Strict upstreams answer 400 to it; the OpenAI-compatible provider
+		// puts it back for one that documents it.
+		message.Prefix = false
 		if usesOpenRouter {
 			continue
 		}
