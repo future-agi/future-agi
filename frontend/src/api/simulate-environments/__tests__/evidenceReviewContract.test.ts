@@ -127,6 +127,7 @@ const caseDetail = {
   name: "chat-1",
   status: "drafted",
   reason: "",
+  simulated: false,
   source_available: true,
   scenario_key: "evidence-1e5d8b0f2c3a",
   scenario_name: "Parcel never arrived",
