@@ -12,9 +12,12 @@ import hashlib
 import logging
 import os
 import re
+import sys
 import threading
 
 from opentelemetry import trace
+
+from .error_fields import format_exception_without_messages
 
 # Cache service name to avoid repeated env lookups
 _cached_service_name: str | None = None
@@ -188,6 +191,78 @@ def drop_user_email(logger, method_name: str, event_dict: dict) -> dict:
     """Drop ``user_email`` from log events so logs carry account ids only."""
     del logger, method_name
     event_dict.pop("user_email", None)
+    return event_dict
+
+
+# Personal fields that never belong in a log line. user_id stays: it links a
+# line to an account without carrying the person's details.
+PERSONAL_LOG_KEYS = frozenset({"user_email", "email", "ip", "client_ip", "remote_addr"})
+# Any key with this suffix (operator_email, target_email, ...) is dropped too.
+PERSONAL_LOG_KEY_SUFFIX = "_email"
+
+
+def _is_personal_key(key) -> bool:
+    if key in PERSONAL_LOG_KEYS:
+        return True
+    return isinstance(key, str) and key.endswith(PERSONAL_LOG_KEY_SUFFIX)
+
+
+def drop_personal_fields(logger, method_name: str, event_dict: dict) -> dict:
+    """Remove personal fields, wherever they were bound or passed.
+
+    The last step before rendering, so context bound by any library or call
+    site is covered. Values in the message text itself are not visible here
+    and must be kept out at the call site.
+    """
+    del logger, method_name
+    for key in [key for key in event_dict if _is_personal_key(key)]:
+        del event_dict[key]
+    return event_dict
+
+
+# Loggers whose exception is rendered as frames and class names only, without
+# the error text. Each logs an exception raised elsewhere, and that text can
+# carry personal data (an address in a mail or database error).
+MESSAGE_FREE_EXCEPTION_LOGGERS = frozenset(
+    {"temporalio", "django.request", "django_structlog.middlewares.request"}
+)
+MESSAGE_FREE_EXCEPTION_LOGGER_PREFIXES = ("temporalio.",)
+
+
+def _renders_exception_without_messages(name: object) -> bool:
+    if not isinstance(name, str):
+        return False
+    if name in MESSAGE_FREE_EXCEPTION_LOGGERS:
+        return True
+    return name.startswith(MESSAGE_FREE_EXCEPTION_LOGGER_PREFIXES)
+
+
+def _source_logger_name(logger, event_dict: dict) -> object:
+    record = event_dict.get("_record")
+    if record is not None:
+        return getattr(record, "name", None)
+    return getattr(logger, "name", None)
+
+
+def render_exc_info_without_messages(
+    logger, method_name: str, event_dict: dict
+) -> dict:
+    """Render the exception of the loggers above as frames and class names.
+
+    For MESSAGE_FREE_EXCEPTION_LOGGERS only, in both the stdlib and the
+    structlog chain. Runs before format_exc_info, which renders the exception
+    of every other record as before.
+    """
+    del method_name
+    if not _renders_exception_without_messages(_source_logger_name(logger, event_dict)):
+        return event_dict
+    exc_info = event_dict.pop("exc_info", None)
+    if exc_info is True:
+        exc_info = sys.exc_info()
+    if exc_info:
+        rendered = format_exception_without_messages(exc_info)
+        if rendered:
+            event_dict["exception"] = rendered
     return event_dict
 
 

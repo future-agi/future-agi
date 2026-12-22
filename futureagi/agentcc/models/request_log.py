@@ -117,7 +117,7 @@ class AgentccRequestLog(BaseModel):
 
     class Meta:
         db_table = "agentcc_request_log"
-        ordering = ["-created_at"]
+        ordering = ["-started_at", "-id"]
         indexes = [
             models.Index(fields=["organization", "-started_at"]),
             models.Index(fields=["model"]),

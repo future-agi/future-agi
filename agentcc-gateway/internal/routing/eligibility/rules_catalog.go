@@ -13,14 +13,15 @@ import (
 
 // StatusFor is the HTTP status of an explicit route refused with code: 410
 // for an expired model, 404 when no provider matches the caller's filters,
-// 403 for every other refusal.
+// 400 for a routing preference or a server tool the route cannot honour, 403
+// for every other refusal.
 func StatusFor(code string) int {
 	switch code {
 	case CodeModelExpired:
 		return http.StatusGone
 	case CodeNoProviderMatches:
 		return http.StatusNotFound
-	case CodeProviderPreferenceUnavailable:
+	case CodeProviderPreferenceUnavailable, CodeServerToolUnsupported:
 		return http.StatusBadRequest
 	}
 	return http.StatusForbidden

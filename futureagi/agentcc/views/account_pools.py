@@ -1140,7 +1140,7 @@ def _resolve_oauth_cookie_caller(request, state_param):
         not isinstance(expected_state, str)
         or not isinstance(org_id, str)
         or not isinstance(user_id, str)
-        or not hmac.compare_digest(expected_state, state_param)
+        or not hmac.compare_digest(expected_state.encode(), state_param.encode())
     ):
         return None
 
