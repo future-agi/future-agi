@@ -1,4 +1,5 @@
-"""GET /model-hub/develops/<id>/edit_dataset_behavior/ returns dataset details."""
+"""edit_dataset_behavior: GET returns dataset details; PUT saves what the
+Dataset settings dialog sends (name, description, tags)."""
 
 import uuid
 
@@ -117,3 +118,78 @@ def test_get_requires_authentication(api_client, workspace):
         status.HTTP_401_UNAUTHORIZED,
         status.HTTP_403_FORBIDDEN,
     )
+
+
+def test_put_saves_description_and_tags(auth_client, workspace):
+    dataset = _make_dataset(workspace)
+
+    response = auth_client.put(
+        _url(dataset.id),
+        {
+            "dataset_name": "Support tickets v2",
+            "description": "Weekly export",
+            "tags": ["prod", "support", "prod"],
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    details = auth_client.get(_url(dataset.id)).data["result"]
+    assert details["name"] == "Support tickets v2"
+    assert details["description"] == "Weekly export"
+    assert details["tags"] == ["prod", "support"]
+
+
+def test_put_clears_description_and_tags(auth_client, workspace):
+    dataset = _make_dataset(workspace, description="Old", tags=["old"])
+
+    response = auth_client.put(
+        _url(dataset.id), {"description": "", "tags": []}, format="json"
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    dataset.refresh_from_db()
+    assert dataset.description == ""
+    assert dataset.tags == []
+
+
+def test_put_without_description_or_tags_keeps_them(auth_client, workspace):
+    dataset = _make_dataset(workspace, description="Keep me", tags=["keep"])
+
+    response = auth_client.put(
+        _url(dataset.id), {"dataset_name": "Renamed"}, format="json"
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    dataset.refresh_from_db()
+    assert dataset.name == "Renamed"
+    assert dataset.description == "Keep me"
+    assert dataset.tags == ["keep"]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"description": "x" * 501},
+        {"tags": [f"t{i}" for i in range(21)]},
+        {"tags": ["Has Space"]},
+        {"tags": ["-leading-dash"]},
+        {"tags": ["x" * 31]},
+    ],
+    ids=[
+        "description-too-long",
+        "too-many-tags",
+        "tag-with-space",
+        "tag-leading-dash",
+        "tag-too-long",
+    ],
+)
+def test_put_rejects_invalid_description_or_tags(auth_client, workspace, payload):
+    dataset = _make_dataset(workspace, description="Old", tags=["old"])
+
+    response = auth_client.put(_url(dataset.id), payload, format="json")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    dataset.refresh_from_db()
+    assert dataset.description == "Old"
+    assert dataset.tags == ["old"]
