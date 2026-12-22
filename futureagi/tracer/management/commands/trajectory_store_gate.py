@@ -41,7 +41,10 @@ from django.core.management.base import BaseCommand, CommandError
 
 from tracer.services import trajectory_gate
 from tracer.services.clickhouse.v2.schema_topology import is_hosted_production
-from tracer.services.trajectory_seen_contract import open_seen_redis
+from tracer.services.trajectory_seen_contract import (
+    open_seen_redis,
+    seen_redis_target,
+)
 
 
 def _hosted_production() -> bool:
@@ -63,13 +66,7 @@ def _operator() -> str:
 def _redis_target(client) -> str:
     """``host:port db=N`` (or the socket path) of the client, with no
     credentials: compare it with the collectors' ``FI_AUTH_REDIS_ADDR``."""
-    pool = getattr(client, "connection_pool", None)
-    kwargs = getattr(pool, "connection_kwargs", None) or {}
-    if kwargs.get("path"):
-        where = f"unix:{kwargs['path']}"
-    else:
-        where = f"{kwargs.get('host', '?')}:{kwargs.get('port', '?')}"
-    return f"redis={where} db={kwargs.get('db', '?')}"
+    return seen_redis_target(client)
 
 
 class Command(BaseCommand):
@@ -142,6 +139,7 @@ class Command(BaseCommand):
         printed["redis_target"] = redis_target
         self.stdout.write(json.dumps(printed, sort_keys=True, default=str))
         if report.status == "refused":
+            verb = "closed" if options["close"] else "opened"
             raise CommandError(
-                "trajectory gate not opened: " + ", ".join(report.refusals)
+                f"trajectory gate not {verb}: " + ", ".join(report.refusals)
             )

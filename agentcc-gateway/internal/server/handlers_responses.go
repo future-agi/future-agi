@@ -174,6 +174,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 			provider = orgProvider
 			rc.Provider = providerID
 			rc.Metadata["org_provider_model_match"] = req.Model
+			rc.Metadata["billing_mode"] = billingBYOK
 			noteOrgUpstreamModel(rc, req.Model, host)
 			orgModelResolved = true
 		}
@@ -215,10 +216,10 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 
 	// Apply per-org provider override.
 	if shouldApplyOrgProviderOverride(rc) {
-		provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
+		provider = h.overrideWithOrgKey(rc, orgID, orgCfg, provider)
 	}
 	// Resolve ownership from the final instance, including early org-model
-	// matches and org overrides; these paths need not set billing_mode.
+	// matches and org overrides.
 	rc.CredentialSource = credentialSourceOf(provider, orgID)
 	if apiErr := h.admitRoute(rc, orgCfg, sentModel, provider); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
@@ -266,9 +267,10 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Refuse background:true upfront when the routed provider does not support
-	// asynchronous background Responses execution (e.g., OpenRouter), rather
-	// than silently executing synchronously and dropping the flag.
-	if req.Background != nil && *req.Background && responsesBackgroundUnsupported(rc.Provider, provider) {
+	// asynchronous background Responses execution (OpenRouter, Groq), rather
+	// than silently executing synchronously and dropping the flag. Failover
+	// picks its own targets and skips such a provider itself.
+	if background && responsesBackgroundUnsupported(rc.Provider, provider) && h.responsesFailover(rc, orgCfg, !orgModelResolved) == nil {
 		models.WriteError(w, models.ErrBadRequest(
 			"background_not_supported",
 			fmt.Sprintf("Provider %q does not support background=true on /v1/responses", rc.Provider),
@@ -283,17 +285,42 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// responsesBackgroundUnsupported reports whether a provider is known to answer
+// a background request synchronously: OpenRouter and Groq echo background
+// false after they have run, and charged for, the whole request.
 func responsesBackgroundUnsupported(providerID string, provider providers.Provider) bool {
 	if strings.EqualFold(providerID, "openrouter") {
 		return true
 	}
 	if hoster, ok := provider.(interface{ BaseURLHost() string }); ok {
 		host := strings.ToLower(hoster.BaseURLHost())
-		if host == "openrouter.ai" || strings.HasSuffix(host, ".openrouter.ai") {
+		if host == "openrouter.ai" || strings.HasSuffix(host, ".openrouter.ai") || host == "api.groq.com" {
 			return true
 		}
 	}
 	return false
+}
+
+// responsesSkippedError is the answer to a failover run that skipped targets
+// and got no provider's error: 400 when every target of the model is in
+// withoutBackground, the providers skipped for a background request, and 503
+// when another one could not be tried. Any other err is returned.
+func (h *Handlers) responsesSkippedError(model string, err error, withoutBackground map[string]bool) error {
+	if _, prev, skipped := routing.SkippedHop(err); !skipped || prev != nil {
+		return err
+	}
+	if len(withoutBackground) == 0 {
+		return models.ErrServiceUnavailable(fmt.Sprintf("the providers of model %q that serve /v1/responses are unavailable", model))
+	}
+	others := false
+	_, _ = h.registry.Router().ExcludeTargets(model, func(id string) error {
+		others = others || !withoutBackground[id]
+		return nil
+	})
+	if others {
+		return models.ErrServiceUnavailable(fmt.Sprintf("the providers of model %q that support background=true on /v1/responses are unavailable", model))
+	}
+	return models.ErrBadRequest("background_not_supported", fmt.Sprintf("No provider of model %q supports background=true on /v1/responses", model))
 }
 
 // responsesFailover returns the active Failover handler for a Responses API
@@ -468,14 +495,20 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 			return err
 		}
 		if fo := h.responsesFailover(callRC, orgCfg, allowFailover); fo != nil {
+			withoutBackground := map[string]bool{}
 			res, err := h.executeProviderFailover(callCtx, callRC, fo, orgCfg, func(foCtx context.Context, providerID string, p providers.Provider, modelOverride string) error {
 				targetRP, ok := p.(providers.ResponsesProvider)
+				if background && (!ok || responsesBackgroundUnsupported(providerID, p)) {
+					withoutBackground[providerID] = true
+					return routing.SkipHop(nil, models.ReasonPolicy)
+				}
 				if !ok {
 					return routing.SkipHop(nil, models.ReasonPolicy)
 				}
 				return dispatchSingle(foCtx, callRC, targetRP, providerID, modelOverride)
 			})
 			if err != nil {
+				err = h.responsesSkippedError(callRC.Model, err, withoutBackground)
 				h.recordProviderRateLimitRejection(callRC, err)
 				return err
 			}
@@ -527,10 +560,10 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		// A failed response's error is the upstream's text, and a 200 body
 		// that is not a response is the upstream's error: it is stored and
 		// served with its URL credentials removed.
-		respBody = redactResponsesBodyWithSecrets(respBody, rc.ProviderSecrets()...)
+		respBody = h.echoKeptResponse(redactResponsesBodyWithSecrets(respBody, rc.ProviderSecrets()...), continuation)
 		stored = h.rememberResponseErr(ctx, respBody, ownerOrgID, continuation, true, false) == nil
 		if !stored {
-			respBody = markResponseNotStored(respBody)
+			respBody = setResponseStore(respBody, false)
 		}
 		return nil
 	}
@@ -562,7 +595,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 	if !committed {
 		// The commit runs only for a response no plugin recorded an error
 		// on; one served without it is still redacted, and not stored.
-		respBody = markResponseNotStored(redactResponsesBodyWithSecrets(respBody, rc.ProviderSecrets()...))
+		respBody = setResponseStore(redactResponsesBodyWithSecrets(respBody, rc.ProviderSecrets()...), false)
 	}
 	if !stored {
 		w.Header().Set("X-AgentCC-Response-Stored", "false")
@@ -658,14 +691,20 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 			return err
 		}
 		if fo := h.responsesFailover(callRC, orgCfg, allowFailover); fo != nil {
+			withoutBackground := map[string]bool{}
 			res, err := h.executeProviderFailover(callCtx, callRC, fo, orgCfg, func(foCtx context.Context, providerID string, p providers.Provider, modelOverride string) error {
 				targetRP, ok := p.(providers.ResponsesProvider)
+				if background && (!ok || responsesBackgroundUnsupported(providerID, p)) {
+					withoutBackground[providerID] = true
+					return routing.SkipHop(nil, models.ReasonPolicy)
+				}
 				if !ok {
 					return routing.SkipHop(nil, models.ReasonPolicy)
 				}
 				return openSingle(foCtx, callRC, targetRP, providerID, modelOverride)
 			})
 			if err != nil {
+				err = h.responsesSkippedError(callRC.Model, err, withoutBackground)
 				h.recordProviderRateLimitRejection(callRC, err)
 				return err
 			}
@@ -798,6 +837,7 @@ relay:
 			// credentials in its failure text removed, the request's own
 			// provider credentials and every registered value included.
 			ev = redactResponsesStreamEvent(ev, isFailure, providerSecrets...)
+			ev = h.echoKeptResponseEvent(ev, continuation)
 			answer.Write(ev.Raw)
 			usage.Write(ev.Raw)
 			ttft.Write(ev.Raw)

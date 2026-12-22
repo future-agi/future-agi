@@ -38,6 +38,11 @@ func (m *mockPlugin) ProcessResponse(ctx context.Context, rc *models.RequestCont
 	return ResultContinue()
 }
 
+// mockObserver is a mockPlugin that only reads the request.
+type mockObserver struct{ *mockPlugin }
+
+func (mockObserver) IsPostParallel() bool { return true }
+
 func TestEnginePassThrough(t *testing.T) {
 	providerCalled := false
 	plugin := &mockPlugin{name: "noop", priority: 1}
@@ -267,6 +272,46 @@ func TestEngineContextCancelled(t *testing.T) {
 	}
 	if !rc.Flags.Timeout {
 		t.Error("Timeout flag should be set")
+	}
+}
+
+// A request out of time is a timeout, not whatever refusal a later plugin
+// makes of a context that has ended. Who the caller is still comes first.
+func TestEngineOutOfTimeIsATimeoutAfterAuth(t *testing.T) {
+	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	for _, keyValid := range []bool{true, false} {
+		auth := &mockPlugin{name: "auth", priority: 20, onReq: func(context.Context, *models.RequestContext) PluginResult {
+			if !keyValid {
+				return ResultError(models.ErrUnauthorized("invalid key"))
+			}
+			return ResultContinue()
+		}}
+		policy := &mockPlugin{name: "toolpolicy", priority: 36, onReq: func(context.Context, *models.RequestContext) PluginResult {
+			return ResultError(models.ErrBadRequest("policy", "cannot read the body"))
+		}}
+		observed := false
+		trace := mockObserver{&mockPlugin{name: "otel", priority: 34, onReq: func(context.Context, *models.RequestContext) PluginResult {
+			observed = true
+			return ResultContinue()
+		}}}
+		rc := models.AcquireRequestContext()
+		err := NewEngine(auth, trace, policy).Process(expired, rc, func(context.Context, *models.RequestContext) error {
+			t.Error("the provider was called")
+			return nil
+		})
+		want := 408
+		if !keyValid {
+			want = 401
+		}
+		var apiErr *models.APIError
+		if !errors.As(err, &apiErr) || apiErr.Status != want {
+			t.Errorf("valid key %v: got %v, want status %d", keyValid, err, want)
+		}
+		if observed != keyValid {
+			t.Errorf("valid key %v: the trace saw the request = %v", keyValid, observed)
+		}
+		rc.Release()
 	}
 }
 

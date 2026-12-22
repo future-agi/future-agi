@@ -1408,7 +1408,8 @@ type ComplexityTierConfig struct {
 	Provider string `yaml:"provider" json:"provider"`
 }
 
-// FastestConfig controls fastest-response (race) mode.
+// FastestConfig is the settings of fastest-response (race) mode, which is
+// accepted and does not run.
 type FastestConfig struct {
 	MaxConcurrent     int           `yaml:"max_concurrent" json:"max_concurrent"`
 	CancelDelay       time.Duration `yaml:"cancel_delay" json:"cancel_delay"`

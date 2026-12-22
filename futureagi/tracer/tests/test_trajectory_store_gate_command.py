@@ -305,3 +305,89 @@ def test_redis_target_names_the_redis_without_credentials(kwargs, expected):
     assert target == expected
     assert "s3cret-pw" not in target
     assert "gate-user" not in target
+
+
+def test_close_refused_on_seen_store_location_mismatch(monkeypatch):
+    redis = FakeRedis()
+    redis.connection_pool = SimpleNamespace(
+        connection_kwargs={"host": "backend-redis", "port": 6379, "db": 0}
+    )
+    redis.set(GATE_KEY, "{}")
+    redis.calls.clear()
+    monkeypatch.setenv("FI_AUTH_REDIS_ADDR", "collector-redis:6379")
+    monkeypatch.setattr(command, "open_seen_redis", lambda: redis)
+
+    out = io.StringIO()
+    with pytest.raises(CommandError, match="not closed.*seen_store_location_mismatch"):
+        call_command("trajectory_store_gate", "--close", stdout=out)
+
+    report = json.loads(out.getvalue().strip().splitlines()[-1])
+    assert report["status"] == "refused"
+    assert report["refusals"] == ["seen_store_location_mismatch"]
+    assert report["detail"]["collector_redis_addr"] == "collector-redis:6379"
+    assert report["detail"]["backend_redis_addr"] == "backend-redis:6379"
+    assert GATE_KEY in redis.strings
+    assert redis.calls == []
+
+
+def test_open_refused_on_seen_store_location_mismatch(monkeypatch):
+    redis = _redis_with_writers(("collector-0", {}))
+    redis.connection_pool = SimpleNamespace(
+        connection_kwargs={"host": "backend-redis", "port": 6379, "db": 1}
+    )
+    monkeypatch.setenv("FI_AUTH_REDIS_ADDR", "backend-redis:6379")
+    monkeypatch.setenv("FI_AUTH_REDIS_DB", "0")
+
+    report = _refused(
+        monkeypatch, redis, SchemaProbe().probe, "--open", "--expect-collectors", "1"
+    )
+    assert "seen_store_location_mismatch" in report["refusals"]
+    assert report["detail"]["collector_redis_db"] == "0"
+    assert report["detail"]["backend_redis_db"] == 1
+
+
+def test_location_mismatch_redacts_credentials_and_handles_ipv6_and_unix(monkeypatch):
+    redis = FakeRedis()
+    redis.connection_pool = SimpleNamespace(
+        connection_kwargs={"host": "backend-redis", "port": 6379, "db": 0}
+    )
+    redis.set(GATE_KEY, "{}")
+    redis.calls.clear()
+    monkeypatch.setenv(
+        "FI_AUTH_REDIS_ADDR",
+        "rediss://gate-user:super-secret-token@collector-redis:6380/0",
+    )
+    monkeypatch.setattr(command, "open_seen_redis", lambda: redis)
+
+    out = io.StringIO()
+    with pytest.raises(CommandError, match="not closed.*seen_store_location_mismatch"):
+        call_command("trajectory_store_gate", "--close", stdout=out)
+
+    raw_output = out.getvalue()
+    assert "super-secret-token" not in raw_output
+    assert "gate-user" not in raw_output
+    report = json.loads(raw_output.strip().splitlines()[-1])
+    assert report["detail"]["collector_redis_addr"] == "collector-redis:6380"
+
+    # Matching bare IPv6 and Unix socket clients pass location check cleanly.
+    ipv6_redis = FakeRedis()
+    ipv6_redis.connection_pool = SimpleNamespace(
+        connection_kwargs={"host": "::1", "port": 6379, "db": 0}
+    )
+    ipv6_redis.set(GATE_KEY, "{}")
+    monkeypatch.setenv("FI_AUTH_REDIS_ADDR", "::1")
+    monkeypatch.setattr(command, "open_seen_redis", lambda: ipv6_redis)
+    out_v6 = io.StringIO()
+    call_command("trajectory_store_gate", "--close", stdout=out_v6)
+    assert json.loads(out_v6.getvalue().strip().splitlines()[-1])["status"] == "closed"
+
+    unix_redis = FakeRedis()
+    unix_redis.connection_pool = SimpleNamespace(
+        connection_kwargs={"path": "/run/redis.sock", "db": 0}
+    )
+    unix_redis.set(GATE_KEY, "{}")
+    monkeypatch.setenv("FI_AUTH_REDIS_ADDR", "unix:/run/redis.sock")
+    monkeypatch.setattr(command, "open_seen_redis", lambda: unix_redis)
+    out_ux = io.StringIO()
+    call_command("trajectory_store_gate", "--close", stdout=out_ux)
+    assert json.loads(out_ux.getvalue().strip().splitlines()[-1])["status"] == "closed"
