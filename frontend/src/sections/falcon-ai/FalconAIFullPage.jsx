@@ -77,8 +77,12 @@ export default function FalconAIFullPage() {
         .then((s) => {
           if (!isCurrent()) return;
           // Only a reply that is still being generated locks the composer;
-          // "done", "error", "cancelled" and "none" mean the chat is idle.
-          setStreaming(s?.result?.stream_status === "running", null);
+          // setCurrentConversation already initialized idle state, so never
+          // overwrite an active reply the user started before status returned.
+          if (s?.result?.stream_status !== "running") return;
+          if (useFalconStore.getState().isStreaming) return;
+          setStreaming(true, null);
+          sendReconnect(urlConversationId);
         })
         .catch(() => {
           // Non-critical: the chat stays idle.
