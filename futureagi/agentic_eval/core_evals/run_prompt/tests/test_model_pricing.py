@@ -18,7 +18,7 @@ Run with:
     python -m pytest agentic_eval/core_evals/run_prompt/tests/test_model_pricing.py -v -m unit
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -27,6 +27,7 @@ from agentic_eval.core_evals.fi_utils.token_count_helper import (
     DEFAULT_TTS_FALLBACK_PRICING,
     calculate_total_cost,
 )
+from agentic_eval.core_evals.run_prompt import model_pricing
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 from agentic_eval.core_evals.run_prompt.model_pricing import (
     get_model_info,
@@ -253,8 +254,8 @@ class TestCharacterBasedPricing:
 # Unit Tests - Per-1k-Character Pricing (Gemini chat/embedding models)
 # =============================================================================
 
-# A catalog chat row priced per 1k characters. Rates are read from the catalog,
-# so a later catalog rate edit does not invalidate the calculator tests.
+# A chat row priced per 1k characters until its token prices start. Rates are
+# read back through get_model_pricing, with the clock before that start.
 PER_1K_CHARACTER_MODEL = "gemini/gemini-2.5-pro"
 PER_1K_CHARACTER_KEYS = {"input_per_1k_characters", "output_per_1k_characters"}
 
@@ -274,11 +275,18 @@ PER_1K_CHARACTER_ROWS = sorted(
 )
 
 
+@pytest.fixture
+def before_gemini_token_prices(monkeypatch):
+    before = model_pricing.TOKEN_PRICES_FROM - timedelta(days=1)
+    monkeypatch.setattr(model_pricing, "_utcnow", lambda: before)
+
+
 def _per_1k_cost(characters, rate):
     return round((characters / 1_000) * rate, 6)
 
 
 @pytest.mark.unit
+@pytest.mark.usefixtures("before_gemini_token_prices")
 class TestPer1kCharacterPricing:
     """Test per-1k-character pricing.
 
@@ -372,12 +380,21 @@ class TestPer1kCharacterPricing:
 
 
 @pytest.mark.unit
-def test_catalog_has_per_1k_character_rows():
-    assert PER_1K_CHARACTER_MODEL in PER_1K_CHARACTER_ROWS
+def test_no_catalogue_chat_row_is_priced_per_character():
+    chat_rows = {
+        model["model_name"]
+        for model in AVAILABLE_MODELS
+        if model.get("mode") == "chat"
+    }
+
+    assert chat_rows.isdisjoint(PER_1K_CHARACTER_ROWS)
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("model", PER_1K_CHARACTER_ROWS)
+@pytest.mark.usefixtures("before_gemini_token_prices")
+@pytest.mark.parametrize(
+    "model", sorted({*PER_1K_CHARACTER_ROWS, *model_pricing._PRICES_BEFORE})
+)
 @pytest.mark.parametrize("side", ["input", "output"])
 def test_per_1k_character_catalog_rows_bill_each_side(model, side):
     """Every numeric per-1k-character catalog row bills each side at its own rate.

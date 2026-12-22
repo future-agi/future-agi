@@ -48,6 +48,8 @@ from agentic_eval.core.llm.provider_keys import (
 from agentic_eval.core.utils.functions import download_image_to_base64
 from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core_evals.fi_utils.token_count_helper import (
+    billable_count,
+    cached_prompt_tokens,
     calculate_total_cost,
     cost_is_unknown,
 )
@@ -1283,21 +1285,23 @@ class LLM:
 
     def _count_usage(self, response: Any) -> None:
         if hasattr(response, "usage") and response.usage:
+            usage = response.usage
+            prompt = billable_count(usage.prompt_tokens)
             self.token_usage.update(
                 {
                     "total_tokens": self.token_usage["total_tokens"]
-                    + (response.usage.total_tokens or 0),
-                    "prompt_tokens": self.token_usage["prompt_tokens"]
-                    + (response.usage.prompt_tokens or 0),
+                    + billable_count(usage.total_tokens),
+                    "prompt_tokens": self.token_usage["prompt_tokens"] + prompt,
                     "completion_tokens": self.token_usage["completion_tokens"]
-                    + (response.usage.completion_tokens or 0),
+                    + billable_count(usage.completion_tokens),
                 }
             )
-            # Track cache tokens if available (Anthropic/Bedrock prompt caching)
-            cache_create = (
-                getattr(response.usage, "cache_creation_input_tokens", 0) or 0
+            # Track cache tokens if available. Providers report cache reads
+            # under different names; prompt_tokens includes them.
+            cache_create = billable_count(
+                getattr(usage, "cache_creation_input_tokens", 0)
             )
-            cache_read = getattr(response.usage, "cache_read_input_tokens", 0) or 0
+            cache_read = min(cached_prompt_tokens(usage), prompt)
             if cache_create or cache_read:
                 self.token_usage["cache_creation_input_tokens"] = (
                     self.token_usage.get("cache_creation_input_tokens", 0)

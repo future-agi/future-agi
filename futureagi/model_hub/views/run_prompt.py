@@ -49,7 +49,7 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from agentic_eval.core_evals.run_prompt.model_pricing import (
     get_model_pricing,
-    scheduled_rates,
+    price_changes,
 )
 from agentic_eval.core_evals.run_prompt.other_services.manager import (
     get_model_parameters,
@@ -290,9 +290,9 @@ def _display_pricing(model: dict) -> Any:
     entry = _CATALOGUE_BY_NAME.get(name)
     if entry is None or not pricing or pricing != entry.get("pricing"):
         return pricing
-    # Only a scheduled name's price changes with the date; for the rest the
+    # Few names have a price that changes with the date; for the rest the
     # catalogue's pricing is already in force, so the list skips the lookup.
-    if scheduled_rates(name) is None:
+    if not price_changes(name):
         return pricing
     return get_model_pricing(name)
 

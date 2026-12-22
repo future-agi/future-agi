@@ -471,3 +471,43 @@ def test_a_gateway_model_unpriced_at_the_start_raises_nothing(
         stage=LEDGER_STAGE,
     )
     assert lines == []
+
+
+@pytest.mark.parametrize(
+    ("observed", "priced"),
+    [(LAST_2026, False), (FIRST_2027, True)],
+    ids=["before-the-start", "after-the-start"],
+)
+def test_a_gemini_2_5_request_is_priced_only_from_the_start(
+    bound, monkeypatch, django_capture_on_commit_callbacks, observed, priced
+):
+    from simulate.services import harness_authoring_meter as meter
+
+    attempt, key, _, events, _ = bound
+    set_clock(monkeypatch, observed)
+    log = entry(
+        key,
+        timestamp=observed.isoformat(),
+        model="vertex_ai/gemini-2.5-flash",
+        resolved_model="gemini-2.5-flash",
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        assert post(log).status_code == 200
+
+    # A replay after the start must not price a request from before it.
+    set_clock(monkeypatch, FIRST_2027)
+    meter.replay_requests(attempt_id=attempt.id)
+
+    request = HarnessAuthoringRequest.no_workspace_objects.get()
+    if priced:
+        assert request.pricing_error == ""
+        [record] = request.report["records"]
+        assert record["cost_usd"] > 0
+        # The replay emits the same charge again, under the same request.
+        assert {(event.amount, event.timestamp) for event in events} == {
+            (record["credits"], observed)
+        }
+    else:
+        assert request.pricing_error == "authoring_model_unpriced"
+        assert request.report is None
+        assert events == []

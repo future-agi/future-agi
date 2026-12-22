@@ -24,6 +24,14 @@ PRICES_2027 = {
     "output_per_1M_tokens": 7.5,
 }
 DISCOVERED_PRICING = {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 2.0}
+# Their token prices start in 2027; until then they show what they showed.
+GEMINI_ROWS_PRICED_FROM_2027 = (
+    "gemini/gemini-2.5-pro",
+    "gemini/gemini-2.5-flash",
+    "gemini/gemini-2.5-flash-lite",
+    "gemini/gemini-2.0-flash",
+    "gemini/gemini-2.0-flash-lite",
+)
 
 
 def _catalogue(name):
@@ -124,4 +132,20 @@ def test_every_catalogue_entry_shows_its_own_price_in_2026(monkeypatch):
     monkeypatch.setattr(model_pricing, "_utcnow", lambda: LAST_2026, raising=False)
     for entry in AVAILABLE_MODELS:
         if isinstance(entry, dict) and entry.get("pricing"):
-            assert _display_pricing(entry) == entry["pricing"], entry["model_name"]
+            name = entry["model_name"]
+            if name in GEMINI_ROWS_PRICED_FROM_2027:
+                continue
+            assert _display_pricing(entry) == entry["pricing"], name
+
+
+@pytest.mark.parametrize("name", GEMINI_ROWS_PRICED_FROM_2027)
+def test_a_gemini_row_shows_the_price_in_force(monkeypatch, name):
+    from agentic_eval.core_evals.run_prompt import model_pricing
+    from model_hub.views.run_prompt import _display_pricing
+
+    monkeypatch.setattr(model_pricing, "_utcnow", lambda: LAST_2026)
+    assert "input_per_1k_characters" in _display_pricing(_catalogue(name))
+
+    monkeypatch.setattr(model_pricing, "_utcnow", lambda: FIRST_2027)
+    assert _display_pricing(_catalogue(name)) == _catalogue(name)["pricing"]
+    assert "cached_input_per_1M_tokens" in _catalogue(name)["pricing"]

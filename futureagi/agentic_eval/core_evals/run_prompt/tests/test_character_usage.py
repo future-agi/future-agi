@@ -1,18 +1,26 @@
 """Character pricing stays on measured counts through formatting."""
 
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
 
 from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
+from agentic_eval.core_evals.run_prompt import model_pricing
 from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils.response_formatter import (
     ResponseFormatter,
 )
 
 PRICING_LOOKUP = "agentic_eval.core_evals.run_prompt.model_pricing.get_model_pricing"
-# A catalog chat row priced per 1k characters on both sides.
+# A chat row priced per 1k characters on both sides until its token prices start.
 CHARACTER_MODEL = "gemini/gemini-2.5-pro"
+
+
+@pytest.fixture(autouse=True)
+def _before_the_token_prices(monkeypatch):
+    before = model_pricing.TOKEN_PRICES_FROM - timedelta(days=1)
+    monkeypatch.setattr(model_pricing, "_utcnow", lambda: before)
 
 
 def _capture_unknown_warnings(monkeypatch):
