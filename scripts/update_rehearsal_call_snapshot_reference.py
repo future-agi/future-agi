@@ -25,8 +25,9 @@ TRIALS = 100
 # fields and deprecated fields still mapped by Django. No target-only fields.
 # The customer cost fields (simulate 0129) ship in every release since v1.61.0;
 # the fixture leaves them empty, as released rerun snapshots do.
-# One reviewed shape from v1.66.0 to dev (scripts/update_rehearsal_inventory.py).
-SNAPSHOT_INVENTORY = check_shapes({'CallExecutionSnapshot': {'v1.66.0': (
+# Reviewed shapes: v1.66.0 up to the last release, then 'dev' while unreleased
+# (scripts/update_rehearsal_inventory.py). A model change adds a shape.
+_V1_66_SNAPSHOT_FIELDS = (
     'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'call_execution',
     'snapshot_timestamp', 'rerun_type', 'service_provider_call_id', 'status', 'started_at',
     'completed_at', 'ended_at', 'duration_seconds', 'recording_url', 'stereo_recording_url',
@@ -38,7 +39,12 @@ SNAPSHOT_INVENTORY = check_shapes({'CallExecutionSnapshot': {'v1.66.0': (
     'avg_agent_latency_ms', 'user_interruption_count', 'user_interruption_rate', 'user_wpm',
     'bot_wpm', 'talk_ratio', 'ai_interruption_count', 'ai_interruption_rate',
     'avg_stop_time_after_interruption_ms', 'conversation_metrics_data', 'transcripts',
-)}})
+)
+SNAPSHOT_INVENTORY = check_shapes({'CallExecutionSnapshot': {
+    'v1.66.0': _V1_66_SNAPSHOT_FIELDS,
+    # Adds customer_call_id (nullable, simulate 0204); unreleased.
+    'dev': (*_V1_66_SNAPSHOT_FIELDS, 'customer_call_id'),
+}})
 SNAPSHOT_FIELDS = list(SNAPSHOT_INVENTORY['CallExecutionSnapshot']['v1.66.0'])
 COHORTS = ('eval_only:no_call_status', 'call_and_eval:completed', 'call_and_eval:failed')
 
