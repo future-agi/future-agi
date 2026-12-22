@@ -706,8 +706,19 @@ describe("FallbacksSection", () => {
       expect(screen.queryByText("No models to fall back to yet")).toBeNull();
       providerQuery = {
         ...providerQuery,
+        isFetching: false,
+        failureReason: new Error("offline"),
+      };
+      view.rerender(<FallbacksSection />);
+      expect(
+        screen.getByText(/Couldn.t load available models/),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/Loading available models/)).toBeNull();
+      providerQuery = {
+        ...providerQuery,
         isPending: false,
         isFetching: false,
+        failureReason: null,
         error: new Error("offline"),
       };
       view.rerender(<FallbacksSection />);
