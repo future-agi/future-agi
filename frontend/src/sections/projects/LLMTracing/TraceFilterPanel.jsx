@@ -8046,8 +8046,10 @@ const TraceFilterPanel = ({
                 sx={{ ml: "auto" }}
               >
                 <MatchCount count={shownMatchCount} />
-                {/* Shown once a row is complete: before, nothing to clear. */}
-                {hasCompleteFilter && (
+                {/* In the Insights hub (designedPicker), Clear all waits for a
+                    complete filter; Observe/Develop/Skills keep it visible so
+                    partial property selections and panel sheets clear cleanly. */}
+                {(!designedPicker || hasCompleteFilter) && (
                   <Button
                     size="small"
                     data-filter-panel-action="clear"
@@ -8192,7 +8194,7 @@ const TraceFilterPanel = ({
               sx={{ mt: 1 }}
             >
               <MatchCount count={shownMatchCount} />
-              {hasCompleteFilter && (
+              {(!designedPicker || hasCompleteFilter) && (
                 <Button
                   size="small"
                   data-filter-panel-action="clear"

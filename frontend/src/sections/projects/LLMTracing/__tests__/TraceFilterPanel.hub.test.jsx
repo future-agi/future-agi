@@ -131,8 +131,8 @@ afterEach(() => {
 });
 
 describe("Clear all", () => {
-  it("waits for a whole filter", () => {
-    panel();
+  it("waits for a whole filter in the hub panel", () => {
+    panel({ designedPicker: true });
     expect(screen.queryByRole("button", { name: "Clear all" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Property" }));
     fireEvent.click(screen.getByText("Model"));
@@ -140,11 +140,17 @@ describe("Clear all", () => {
     fireEvent.click(screen.getByRole("button", { name: "Pick a value" }));
     expect(screen.getByRole("button", { name: "Clear all" })).toBeVisible();
   });
+
+  it("stays visible in Observe's panel before a value is chosen", () => {
+    panel();
+    expect(screen.getByRole("button", { name: "Clear all" })).toBeVisible();
+  });
 });
 
 describe("Clear all with a number that does not read", () => {
   it("waits until the number reads", () => {
     panel({
+      designedPicker: true,
       currentFilters: [
         {
           field: "latency",

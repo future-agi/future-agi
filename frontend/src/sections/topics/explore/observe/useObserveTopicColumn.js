@@ -1,6 +1,8 @@
 import { useCallback, useMemo, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
+import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { useInsightsHubEnabled } from "src/sections/insights-hub/insightsHubFlag";
+import { useTopicsLiveEnabled } from "../../topicsLiveFlag";
 import { fetchTopicsConfig, isTopicsActive } from "../api/configApi";
 import { topicsKeys } from "../api/topicsKeys";
 import { readLiveTopics } from "../live/liveApi";
@@ -27,10 +29,17 @@ const NOT_RETRIED = new Set([402, 403, 404, 409]);
  */
 export function useObserveTopicColumn({ projectId, list }) {
   const hub = useInsightsHubEnabled();
+  const live = useTopicsLiveEnabled();
+  const insights = useFeatureAllowed(CAPABILITY.INSIGHTS, {
+    enabled: Boolean(hub && live && projectId),
+  });
+  const canReadConfig = Boolean(
+    hub && live && insights.allowed && !insights.isLoading && projectId,
+  );
   const config = useQuery({
     queryKey: topicsKeys.config(projectId),
     queryFn: ({ signal }) => fetchTopicsConfig(projectId, signal),
-    enabled: Boolean(hub && projectId),
+    enabled: canReadConfig,
     staleTime: 60_000,
     retry: (failures, error) =>
       !NOT_RETRIED.has(Number(error?.statusCode ?? error?.response?.status)) &&
@@ -55,8 +64,7 @@ export function useObserveTopicColumn({ projectId, list }) {
   // The Sessions list of a project whose Topics counts traces has no topic
   // per row (a session holds several traces), so it shows no Topic column.
   const enabled = Boolean(
-    hub &&
-      projectId &&
+    canReadConfig &&
       !refused &&
       isTopicsActive(data, projectId) &&
       (list === "traces" || unit === "sessions"),
