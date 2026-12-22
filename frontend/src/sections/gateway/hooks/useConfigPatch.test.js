@@ -777,7 +777,7 @@ describe("useConfigPatch", () => {
 
   it("says why a save on changed settings was refused, and reads them again", async () => {
     const refusal =
-      "Someone else changed these settings after you opened them, so your change was not saved. Open the settings again to see the new values, then make your change.";
+      "Someone else changed these settings, so your change was not saved. Open them again, then make your change.";
     post.mockRejectedValue({ statusCode: 409, result: refusal });
     const invalidate = vi.spyOn(client, "invalidateQueries");
     const { result } = renderHook(() => useConfigPatch(), { wrapper });
