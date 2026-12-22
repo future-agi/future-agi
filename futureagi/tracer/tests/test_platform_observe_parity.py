@@ -129,3 +129,53 @@ def test_shared_link_hashed_resource_types_and_save_hashing():
     assert SharedLink._meta.get_field("token_revision").db_default == 1
     assert SharedLink._meta.get_field("trace_project_id") is not None
     assert SharedLink._meta.get_field("revoked_at") is not None
+
+
+@pytest.mark.django_db
+def test_collector_media_store_does_not_find_a_simulation_project(
+    organization, workspace, monkeypatch, settings
+):
+    """The collector's media route finds projects as the project routes do: a
+    simulation project answers 404 and gets no media row. A visible project is
+    found; with no S3 or MinIO storage its offload is off, so it answers 409."""
+    import base64
+
+    from rest_framework.test import APIClient
+
+    from model_hub.models.ai_model import AIModel
+    from tracer.models.observe_media import ObserveMedia
+    from tracer.models.project import Project
+    from tracer.services.simulation_project import ensure_simulation_project
+    from tracer.tests.test_simulation_project import _agent_without_context
+    from tracer.utils.media_offload import ALLOWED_MIME_TYPES
+
+    secret = uuid.uuid4().hex + uuid.uuid4().hex
+    monkeypatch.setenv("FI_COLLECTOR_MEDIA_SECRET", secret)
+    settings.STORAGE_BACKEND = "local"
+    hidden = ensure_simulation_project(
+        _agent_without_context(organization, workspace, "Media agent")
+    )
+    visible = Project.objects.create(
+        name="Media visible",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    client = APIClient()
+
+    def store(project):
+        return client.post(
+            reverse("observe-media-collector"),
+            {
+                "project_id": str(project.id),
+                "mime_type": sorted(ALLOWED_MIME_TYPES)[0],
+                "data": base64.b64encode(b"media-bytes").decode("ascii"),
+            },
+            format="json",
+            HTTP_AUTHORIZATION=f"Bearer {secret}",
+        )
+
+    assert store(hidden).status_code == 404
+    assert not ObserveMedia.all_objects.filter(project_id=hidden.id).exists()
+    assert store(visible).status_code == 409

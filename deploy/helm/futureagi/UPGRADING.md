@@ -365,6 +365,11 @@ the old key configured until `python manage.py integrations_reencrypt` reports
 the columns it checked. Releases without `agentcc_encrypt_org_config_secrets`
 do not list or move them: with such a release, do not remove the old key.
 
+`integrations_reencrypt` changes nothing until you pass
+`--external-readers-updated`, which confirms that every reader outside the app,
+such as a span collector deployment, already has the newest key. `--dry-run`
+only counts and does not need it.
+
 When upgrading from `v1.67.0` or earlier (`v1.68.0`+ reads `enc:v1:`), use
 `--wait`: `--wait` (and Argo CD / Flux health gating before `PostSync`) starts
 the Job after the updated pods are ready; old pods may still be finishing
