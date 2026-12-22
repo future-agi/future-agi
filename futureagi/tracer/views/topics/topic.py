@@ -43,6 +43,8 @@ from tracer.views.topics._common import (
     ERROR_RESPONSES,
     TopicFilterError,
     filtered_unit_ids,
+    ids_unread,
+    read_beside,
     scoped_project,
     topics_off,
 )
@@ -132,24 +134,40 @@ class TopicDetailView(_TopicReadView):
             window = (data["start"], data["end"])
             compare = data.get("compare") or "prev7"
             cw = topic_detail.compare_window(project, window, compare)
-            unit_ids = self._unit_ids(
-                request,
-                project,
-                config,
-                data.get("filters") or [],
-                topic_detail.read_window(window, cw),
-            )
+            part = data.get("part") or topic_detail.PART_ALL
+            filters = data.get("filters") or []
+            span = topic_detail.read_window(window, cw)
+
+            def page() -> tuple[dict, set[str] | None]:
+                kept = self._unit_ids(request, project, config, filters, span)
+                return (
+                    topic_detail.detail(
+                        project,
+                        topic,
+                        window=window,
+                        compare=compare,
+                        measure_id=measure_id,
+                        unit_ids=kept,
+                        part=part,
+                    ),
+                    kept,
+                )
+
+            if part == topic_detail.PART_ALL and ids_unread(
+                project, config, filters, span
+            ):
+                # The page's release marks don't depend on the filters: read
+                # beside them, not after them.
+                result, unit_ids = read_beside(
+                    page,
+                    lambda: topic_detail.read_markers_ahead(
+                        project, topic, window=window, measure_id=measure_id
+                    ),
+                )
+            else:
+                result, unit_ids = page()
         except _Refused as refused:
             return refused.response
-        result = topic_detail.detail(
-            project,
-            topic,
-            window=window,
-            compare=compare,
-            measure_id=measure_id,
-            unit_ids=unit_ids,
-            part=data.get("part") or topic_detail.PART_ALL,
-        )
         # Read ahead for the next hour by the sweep, so the page is not cold
         # again once the hour turns.
         detail_warm.note_read(

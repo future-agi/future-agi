@@ -2,10 +2,12 @@ import React, { useState } from "react";
 import PropTypes from "prop-types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import { fDateTime } from "src/utils/format-time";
 import OrgScope from "../OrgScope";
 import {
   ORG_FIELDS_FAILED,
   orgFieldsError,
+  orgFieldsStale,
   orgFilterProperties,
 } from "../orgFilterApi";
 
@@ -233,6 +235,47 @@ describe("orgFieldsError", () => {
   });
 });
 
+// The server answers the last fields it read when a read fails. They looked
+// like current ones: nothing said the counts were an earlier window's.
+describe("fields from an earlier read", () => {
+  const as_of = "2026-12-21T19:00:00+00:00";
+  const upTo = fDateTime(as_of, "MMM d, h:mm a");
+
+  it("are listed, with a line that says so and Retry", async () => {
+    state.get.mockReset().mockResolvedValue({
+      data: { status: true, result: { fields: FIELDS, stale: true, as_of } },
+    });
+    render(<Harness onApply={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    await screen.findByRole("dialog", { name: "Filter all projects" });
+    await waitFor(() => expect(state.panels.at(-1).catalogError).toBe(true));
+    expect(state.panels.at(-1).catalogErrorText).toBe(
+      `The latest values could not load. These were read up to ${upTo}.`,
+    );
+    expect(state.panels.at(-1).properties.map((p) => p.id)).toEqual([
+      "model",
+      "latency",
+      "tag",
+    ]);
+    // Retry reads the current ones, and the line goes.
+    state.get.mockResolvedValue({
+      data: { status: true, result: { fields: FIELDS } },
+    });
+    state.panels.at(-1).onCatalogRetry();
+    await waitFor(() => expect(state.panels.at(-1).catalogError).toBe(false));
+    expect(state.panels.at(-1).catalogErrorText).toBeNull();
+  });
+
+  it("read as current ones only when the server says nothing", () => {
+    expect(orgFieldsStale(undefined)).toBeNull();
+    expect(orgFieldsStale({ fields: FIELDS })).toBeNull();
+    expect(orgFieldsStale({ fields: FIELDS, stale: false })).toBeNull();
+    expect(orgFieldsStale({ fields: FIELDS, stale: true })).toBe(
+      "The latest values could not load. These are from an earlier read.",
+    );
+  });
+});
+
 describe("orgFilterProperties", () => {
   it("offers listed values as choices, each with its count across projects", () => {
     const [model, latency, tag] = orgFilterProperties(FIELDS);
@@ -256,16 +299,19 @@ describe("orgFilterProperties", () => {
     expect(tag.choices).toBeUndefined();
   });
 
-  it("marks the counts of a sampled field as estimates", () => {
-    const [model] = orgFilterProperties([{ ...FIELDS[0], approximate: true }]);
-    expect(model.choices).toEqual([
-      { value: "gpt-5.1", label: "gpt-5.1", count: 1204, countApprox: true },
+  it("marks the count of a value read over a sample as an estimate", () => {
+    const [model] = orgFilterProperties([
       {
-        value: "claude-haiku",
-        label: "claude-haiku",
-        count: 80,
-        countApprox: true,
+        ...FIELDS[0],
+        values: [
+          { v: "gpt-5.1", count: 1200, approximate: true },
+          { v: "claude-haiku", count: 83 },
+        ],
       },
+    ]);
+    expect(model.choices).toEqual([
+      { value: "gpt-5.1", label: "gpt-5.1", count: 1200, countApprox: true },
+      { value: "claude-haiku", label: "claude-haiku", count: 83 },
     ]);
   });
 

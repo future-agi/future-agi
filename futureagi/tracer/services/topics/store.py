@@ -135,30 +135,49 @@ def of_units(qs, unit_ids):
     (``unit_id = ANY(...)``), which Postgres checks with a hash while it
     reads the window's rows, so a filter keeping 180,000 sessions narrows
     in one pass. No ids keep nothing."""
+    bound = _bound_ids(unit_ids)
+    if isinstance(bound, list) and len(bound) <= ID_ARRAY_MIN:
+        return qs.filter(unit_id__in=bound)
+    return qs.filter(_AnyOf(F("unit_id"), bound))
+
+
+def _bound_ids(unit_ids) -> list[str] | str:
+    """The ids as a statement binds them (``_AnyOf``): canonical, and past
+    ID_ARRAY_MIN joined in one text, but for ids holding a newline. A hub
+    filter's set (``scope.UnitIds``) keeps its own, with how many ids it
+    was made of: a page narrows some twenty reads to the same 157,000 ids,
+    and checking and joining them for each held its other threads up."""
+    kept = getattr(unit_ids, "bound", None)
+    if isinstance(kept, tuple) and len(kept) == 2 and kept[0] == len(unit_ids):
+        found: list[str] | str = kept[1]
+        return found
     ids = _canonical_ids(unit_ids)
-    if len(ids) <= ID_ARRAY_MIN:
-        return qs.filter(unit_id__in=ids)
-    return qs.filter(_AnyOf(F("unit_id"), ids))
+    bound: list[str] | str = ids
+    if len(ids) > ID_ARRAY_MIN and not any("\n" in unit_id for unit_id in ids):
+        bound = "\n".join(ids)
+    if hasattr(type(unit_ids), "bound"):
+        unit_ids.bound = (len(unit_ids), bound)
+    return bound
 
 
 class _AnyOf(Lookup):
     """``<column> = ANY(...)`` over the ids, used as a filter (``of_units``):
     one newline-joined text split on the server (``string_to_array``), which
-    read 110,000 ids a third faster than the same ids bound as an array; an
-    id holding a newline sends the array. The column is compiled as Django
-    aliases it, so the narrowed queryset reads the same inside a subquery."""
+    read 110,000 ids a third faster than the same ids bound as an array; ids
+    holding a newline come as a list and are sent as the array. The column
+    is compiled as Django aliases it, so the narrowed queryset reads the same
+    inside a subquery."""
 
     lookup_name = "topics_any_of"
     prepare_rhs = False
 
     def as_sql(self, compiler, connection):
         lhs, lhs_params = self.process_lhs(compiler, connection)
-        ids = list(self.rhs)
-        if any("\n" in unit_id for unit_id in ids):
-            return f"{lhs} = ANY(%s::varchar[])", (*lhs_params, ids)
+        if not isinstance(self.rhs, str):
+            return f"{lhs} = ANY(%s::varchar[])", (*lhs_params, list(self.rhs))
         return (
             f"{lhs} = ANY(string_to_array(%s, %s))",
-            (*lhs_params, "\n".join(ids), "\n"),
+            (*lhs_params, self.rhs, "\n"),
         )
 
 

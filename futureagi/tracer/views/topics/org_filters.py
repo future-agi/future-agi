@@ -12,7 +12,9 @@ The view needs the topics entitlement, answers 404 while Topics is off for
 the caller's organization, and reads only Observe projects in the caller's
 organization and workspace (at most 100). It writes nothing and spends
 nothing, so Viewers may read it. A read that runs out of time answers the
-last fields read for the same projects, or 503 when there are none.
+last fields read for the same projects over nearly the same window (as long,
+ended within a day of it), marked ``stale`` with ``as_of``, the end of the
+window they were read over; or 503 when there are none.
 """
 
 from rest_framework import status
@@ -74,11 +76,11 @@ class TopicsOrgFilterFieldsView(TopicsLicenseRequired, APIView):
         organization = request_organization(request)
         try:
             # Kept under ``scope.org_filter_fields_key`` for CACHE_SECONDS.
-            fields = scope.org_filter_fields_read(
+            answer = scope.org_filter_fields_read(
                 getattr(organization, "id", None), project_ids, (start, end)
             )
         except scope.ScopeUnavailable:
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE, UNAVAILABLE, code=UNAVAILABLE_CODE
             )
-        return self._gm.success_response({"fields": fields})
+        return self._gm.success_response(answer)

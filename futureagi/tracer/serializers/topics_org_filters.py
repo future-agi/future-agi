@@ -31,6 +31,9 @@ class TopicsOrgFilterValueSerializer(serializers.Serializer):
     v = serializers.CharField(allow_blank=True)
     # Traces carrying the value, over every project that sent it.
     count = serializers.IntegerField()
+    # Present (true) when the count is an estimate: a large project that sent
+    # the value was read over a sample of its traces, and the count rounded.
+    approximate = serializers.BooleanField(required=False)
 
 
 class TopicsOrgFilterFieldSerializer(serializers.Serializer):
@@ -40,13 +43,14 @@ class TopicsOrgFilterFieldSerializer(serializers.Serializer):
     # Projects that sent the field in the window.
     projects = serializers.IntegerField()
     values = TopicsOrgFilterValueSerializer(many=True)
-    # Present (true) when the counts are estimates: a large project's spans
-    # were read over a sample of the window's hours, and the counts rounded.
-    approximate = serializers.BooleanField(required=False)
 
 
 class TopicsOrgFilterFieldsResultSerializer(serializers.Serializer):
     fields = TopicsOrgFilterFieldSerializer(many=True)  # type: ignore[assignment]  # the API field is named fields, as Serializer's own
+    # Present (true) when the read failed and these are the last fields read
+    # over nearly the same window; ``as_of`` is that window's end.
+    stale = serializers.BooleanField(required=False)
+    as_of = serializers.DateTimeField(required=False)
 
 
 class TopicsOrgFilterFieldsResponseSerializer(serializers.Serializer):

@@ -294,6 +294,48 @@ def test_filters_narrow_the_overview_and_are_described(
     assert calls[0][1] == "sessions"
 
 
+# The list read its week's units, then its compare window's and its chart's
+# 14 days, one ClickHouse read after the other before the first number.
+def test_a_cold_filter_reads_the_next_windows_beside_the_first(
+    auth_client, observe_project, monkeypatch
+):
+    live(observe_project)
+    kept = fact(observe_project, topic(observe_project, "Refunds"))
+    monkeypatch.setattr(
+        scope, "matching_unit_ids", lambda *args, **kwargs: {kept.unit_id}
+    )
+    monkeypatch.setattr(scope, "bound_filters", lambda request, filters: filters)
+    monkeypatch.setattr(scope, "is_kept", lambda *args: unread is False)
+    real = analytics.prefetch
+    ahead = []
+
+    def prefetch_scopes(project, config, window, compare, filters):
+        ahead.append((compare, filters))
+
+    def prefetch(calls, **kwargs):
+        calls = list(calls)
+        together.append(len(calls))
+        return real(calls, **kwargs)
+
+    monkeypatch.setattr(analytics, "prefetch_scopes", prefetch_scopes)
+    monkeypatch.setattr(analytics, "prefetch", prefetch)
+    for unread in (True, False):
+        cache.clear()
+        ahead.clear()
+        together = []
+        response = read(
+            auth_client, OVERVIEW, observe_project, filters=json.dumps([ERRORED])
+        )
+        assert response.status_code == status.HTTP_200_OK, response.content
+        # The view starts them with the first when it has to be read; the
+        # list looks for them again (kept by then) either way.
+        assert len(ahead) == (2 if unread else 1)
+        assert together[0] == (2 if unread else 7)
+        # The list's own reads at once: its totals, topics, users, days, the
+        # week before's topics and counts, and every unit of the window.
+        assert 7 in together
+
+
 def test_filters_the_server_cant_read_are_refused(
     auth_client, observe_project, monkeypatch
 ):

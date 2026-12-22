@@ -23,7 +23,7 @@ import time
 import uuid
 from collections import deque
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, TypeVar, cast
 
@@ -832,6 +832,18 @@ def _open_topics(project, lens: str):
     )
 
 
+def _facts_of(qs, unit_ids, *, joined: bool = True):
+    """What a grouped read of the assignments ``qs`` with their facts runs
+    under (``joined`` False: it reads no fact). Under a hub filter each unit's
+    fact is looked up (``pg_memory.by_lookup``): for the units a filter keeps,
+    Postgres otherwise hashed every fact there is, 7 to 9 s on 3.7M facts
+    when no parallel worker was free, where looking up 157,000 takes 4. Not
+    for filters that keep every unit (``scope.AllUnits``), read whole."""
+    if not joined or unit_ids is None or getattr(unit_ids, "window", None) is not None:
+        return nullcontext()
+    return pg_memory.by_lookup(qs.db)
+
+
 def _aggregate_request(window, unit_ids, topic_ids) -> dict:
     """What a grouped read's copy is kept under, besides its measure."""
     return {
@@ -899,11 +911,12 @@ def topic_aggregates(
     read_measure = None if derived_parts(measure_id) else measure_id
 
     def grouped() -> list[dict]:
-        return list(
-            qs.order_by()
-            .values("topic_id")
-            .annotate(**_annotations(read_measure, with_users=False))
-        )
+        with _facts_of(qs, unit_ids):
+            return list(
+                qs.order_by()
+                .values("topic_id")
+                .annotate(**_annotations(read_measure, with_users=False))
+            )
 
     def users() -> dict:
         return _users_by_topic(qs, project, window)
@@ -1182,13 +1195,20 @@ def _prev_unit_ids(project, config, filters, prev_window):
     return None if found is None else found if isinstance(found, set) else set(found)
 
 
+def _daily_span(end: datetime) -> tuple[datetime, datetime]:
+    """The DAILY_DAYS the daily chart draws, to the window's end."""
+    return end - timedelta(days=DAILY_DAYS), end
+
+
 def prefetch_scopes(project, config, window, compare: str, filters) -> None:
     """Reads the units the hub filters keep in the compare window and over
     the daily chart's DAILY_DAYS at once (``prefetch``), so a filtered read
     waits for the slower of them, not for both: the reads that follow
-    (``_prev_unit_ids``) find them in the scope's cache."""
-    end = window[1]
-    spans = [(end - timedelta(days=DAILY_DAYS), end)]
+    (``_prev_unit_ids``) find them in the scope's cache. On a week against
+    the week before, the DAILY_DAYS are the two weeks' ids joined
+    (``scope.matching_unit_ids``): a page that starts this beside its read
+    of the week waits for two reads at once, not three in turn."""
+    spans = [_daily_span(window[1])]
     try:
         compared = compare_window(project, window, compare)
     except CompareError:
@@ -1319,8 +1339,12 @@ def topic_rows(
     lean = bool((_context or {}).get("lean"))
     series_ids = unit_ids
     if unit_ids is not None and filters and not lean:
-        span = (end - timedelta(days=DAILY_DAYS), end)
-        series_ids = _prev_unit_ids(project, config, filters, span)
+        # The caller's, where it read them already (``_context``).
+        series_ids = (
+            _context["series_ids"]
+            if _context and "series_ids" in _context
+            else _prev_unit_ids(project, config, filters, _daily_span(end))
+        )
     with_measure = bool((_context or {}).get("daily_measure"))
 
     def read_now() -> dict:
@@ -1947,34 +1971,53 @@ def _overview_body(
             ),
         )
 
-    if unit_ids is not None and filters:
-        prefetch_scopes(project, config, window, compare, filters)
-    if stamp is not None and unit_ids is None:
-        # A first read of the scope: its independent reads at once.
-        compared = compare_window(project, window, compare)
-        prior = (
-            (compared["start"], compared["end"])
-            if compared["start"] is not None
-            else None
+    def every_unit() -> int:
+        """The window's units before any filter."""
+        return shared(
+            "units-all",
+            {"window": [_iso(window[0]), _iso(window[1])], "unit": unit},
+            lambda: int(store.facts(project, unit=unit, window=window).count()),
         )
+
+    compared = compare_window(project, window, compare)
+    prior = (
+        (compared["start"], compared["end"]) if compared["start"] is not None else None
+    )
+    # The units the filters keep in the compare window and over the daily
+    # chart's days, as ``topic_rows`` narrows to them.
+    prior_ids = None
+    series_ids = unit_ids
+    if unit_ids is not None:
+        if filters:
+            prefetch_scopes(project, config, window, compare, filters)
+            series_ids = _prev_unit_ids(
+                project, config, filters, _daily_span(window[1])
+            )
+        if prior is not None:
+            prior_ids = _prev_unit_ids(project, config, filters, prior)
+            if prior_ids is None:
+                prior_ids = set()
+    if stamp is not None:
+        # A first read of the scope: its independent reads at once, each kept
+        # under the stamp for the reads below.
         topic_ids = [
             str(t) for t in _open_topics(project, lens).values_list("id", flat=True)
         ]
-        calls = [
+        calls: list[Callable[[], object]] = [
             lambda: window_totals(
-                project, lens, unit, window, None, agg_measure, stamp=stamp
+                project, lens, unit, window, unit_ids, agg_measure, stamp=stamp
             ),
             lambda: topic_aggregates(
                 project,
                 lens,
                 window=window,
-                unit_ids=None,
+                unit_ids=unit_ids,
                 measure_id=agg_measure,
                 with_users=False,
                 _stamp=stamp,
             ),
             lambda: shared_users(
-                project, lens, window=window, unit_ids=None, stamp=stamp
+                project, lens, window=window, unit_ids=unit_ids, stamp=stamp
             ),
             lambda: daily(
                 project,
@@ -1982,7 +2025,7 @@ def _overview_body(
                 topic_ids,
                 window=window,
                 measure_id=measure_id,
-                unit_ids=None,
+                unit_ids=series_ids,
                 with_measure=bool(daily_measure),
                 _stamp=stamp,
             ),
@@ -1993,31 +2036,30 @@ def _overview_body(
                     project,
                     lens,
                     window=prior,
-                    unit_ids=None,
+                    unit_ids=prior_ids,
                     measure_id=agg_measure,
                     with_users=False,
                     _stamp=stamp,
                 )
             )
             if agg_measure and derived_parts(agg_measure):
-                calls.append(lambda: prior_counts(prior, None))
+                calls.append(lambda: prior_counts(prior, prior_ids))
+        if unit_ids is not None:
+            calls.append(every_unit)
         prefetch(calls)
 
     totals = window_totals(
         project, lens, unit, window, unit_ids, agg_measure, stamp=stamp
     )
     matched = totals["matched"]
-    all_units = (
-        matched
-        if unit_ids is None
-        else store.facts(project, unit=unit, window=window).count()
-    )
+    all_units = matched if unit_ids is None else every_unit()
     context = {
         "config": config,
         "matched": matched,
         "daily_measure": bool(daily_measure),
         "stamp": stamp,
         "base_rates": window_signal_rates(totals, lens),
+        "series_ids": series_ids,
     }
     rows = topic_rows(
         project,
@@ -2027,6 +2069,7 @@ def _overview_body(
         measure_id=measure_id,
         unit_ids=unit_ids,
         filters=filters,
+        prev_unit_ids=prior_ids,
         _context=context,
     )
     now = context["now"]
@@ -2042,13 +2085,7 @@ def _overview_body(
 
     total_now = totals["measure"]
     total_prev = None
-    if compared["start"] is not None and agg_measure:
-        prior = (compared["start"], compared["end"])
-        prior_ids = None
-        if unit_ids is not None:
-            prior_ids = _prev_unit_ids(project, config, filters, prior)
-            if prior_ids is None:
-                prior_ids = set()
+    if prior is not None and agg_measure:
         prior_facts = store.facts(project, unit=unit, window=prior, unit_ids=prior_ids)
         if derived_parts(agg_measure):
             # The prior window's counts, kept once for every derivable rate.
@@ -2245,11 +2282,12 @@ def daily(
         annotations.update(measures.aggregates(agg_measure, "fact__"))
 
     def grouped() -> list[dict]:
-        return list(
-            qs.order_by()
-            .values("topic_id", day=TruncDate("started_at", tzinfo=UTC))
-            .annotate(**annotations)
-        )
+        with _facts_of(qs, unit_ids, joined=bool(agg_measure)):
+            return list(
+                qs.order_by()
+                .values("topic_id", day=TruncDate("started_at", tzinfo=UTC))
+                .annotate(**annotations)
+            )
 
     if _stamp is None:
         rows = grouped()

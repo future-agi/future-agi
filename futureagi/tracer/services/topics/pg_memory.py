@@ -186,3 +186,46 @@ def parallel_fallback():
             if _serial_retry not in connection.execute_wrappers:
                 stack.enter_context(connection.execute_wrapper(_serial_retry))
         yield
+
+
+# ``by_lookup()``: the joins that read a whole table to match a part of it.
+SCAN_JOINS = ("enable_hashjoin", "enable_mergejoin")
+SETTING_SQL = "SELECT current_setting(%s)"
+SET_LOCAL_SQL = "SELECT set_config(%s, %s, true)"
+
+
+@contextmanager
+def by_lookup(alias: str = "default"):
+    """The reads inside join by looking rows up (nested loops over indexes)
+    and not by reading the joined table whole (SCAN_JOINS off), for one
+    transaction: for a read whose rows are a known part of the table, which
+    the planner takes for a larger one. The settings are ``SET LOCAL``
+    (``set_config(..., true)``), which never outlive the transaction, so they
+    are safe behind a transaction-pooling PgBouncer: outside the caller's
+    transaction the reads run in one of their own; inside one, the caller's
+    values are put back after them. Nothing changes on another database.
+    Keep only leaf reads inside: a read at once (``analytics.prefetch``)
+    inside a transaction reads its parts one after another."""
+    from django.db import connections, transaction
+
+    connection = connections[alias]
+    if connection.vendor != "postgresql":
+        yield
+        return
+    if not connection.in_atomic_block:
+        with transaction.atomic(using=alias):
+            for name in SCAN_JOINS:
+                _own(connection, SET_LOCAL_SQL, (name, "off"))
+            yield
+        return
+    before = {name: _own(connection, SETTING_SQL, (name,))[0] for name in SCAN_JOINS}
+    for name in SCAN_JOINS:
+        _own(connection, SET_LOCAL_SQL, (name, "off"))
+    try:
+        yield
+    finally:
+        try:
+            for name, value in before.items():
+                _own(connection, SET_LOCAL_SQL, (name, value))
+        except Exception:  # noqa: BLE001 - an aborted transaction ends it anyway
+            logger.warning("topics_scan_joins_not_restored", alias=alias)

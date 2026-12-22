@@ -575,14 +575,14 @@ def warm_filter_fields(organization_id, now: datetime) -> int:
             try:
                 if cache.get(key) is not None:
                     continue
-                fields = scope.org_filter_fields(project_ids, (start, end))
-                cache.set(key, fields, scope.ORG_FIELDS_CACHE_S)
-                # What the panel answers should a later read fail.
-                cache.set(
-                    scope.org_filter_fields_last_key(organization_id, project_ids),
-                    fields,
-                    scope.ORG_FIELDS_LAST_S,
+                # Read as the panel reads them (one read at a time, and kept
+                # for a later read that fails).
+                answer = scope.org_filter_fields_read(
+                    organization_id, project_ids, (start, end)
                 )
+                if answer.get("stale"):
+                    # Fields of an earlier window: this one was not read.
+                    continue
             except Exception:  # noqa: BLE001 - the panel reads on request
                 logger.warning(
                     "topics_org_filter_fields_warm_failed",
@@ -731,7 +731,16 @@ _JOIN = object()
 
 
 def _scopes(
-    mods, project, unit: str, filters, window, previous, *, span_too: bool = True
+    mods,
+    project,
+    unit: str,
+    filters,
+    window,
+    previous,
+    *,
+    span_too: bool = True,
+    beside: list[Callable] | None = None,
+    into: dict | None = None,
 ) -> tuple:
     """The units ``filters`` keep in the window and in its compare window
     (``previous``; None for no compare), each None when nothing narrows.
@@ -747,7 +756,11 @@ def _scopes(
     reads start once the two weeks are in. A ScopeUnavailable from the
     window or its compare window answers the request, read once; the 14
     days' is left to the reads that need them, which leave their series
-    out as before."""
+    out as before.
+
+    ``beside``: reads of the row that no filter narrows, started with these
+    into their own copies (the database waits on ClickHouse otherwise).
+    ``into`` gets the 14 days' ids as ``"span"``, when they were read."""
     project_id = str(project.id)
     if not filters:
         return scope.matching_unit_ids(project_id, unit, filters, window), None
@@ -787,7 +800,7 @@ def _scopes(
         calls["span"] = read_span
     prefetch = getattr(getattr(mods, "analytics", None), "prefetch", None)
     if prefetch is not None:
-        prefetch(list(calls.values()))
+        prefetch([*calls.values(), *(beside or [])])
     for name, call in calls.items():
         if name not in out:
             call()
@@ -821,16 +834,21 @@ def _scopes(
             project_id=project_id,
             error=str(out["span"][1])[:200],
         )
+    elif into is not None:
+        into["span"] = out["span"][1]
     return found["now"], found.get("before")
 
 
-def _series_ahead(mods, project, unit: str, filters, window, stamp) -> Callable | None:
+def _series_ahead(
+    mods, project, unit: str, filters, window, stamp, spans: dict | None = None
+) -> Callable | None:
     """Under filters, a call reading What users want's daily series over the
     SPARKLINE_DAYS, as the hero card reads it and kept as it keeps it
     (``analytics.daily`` under the lens's stamp): read beside the rows, the
     card finds it rather than reading it after them, and the movers'
-    sparklines are drawn from it (``_sparklines``). None without filters
-    (the card reads it ahead itself) or a stamp."""
+    sparklines are drawn from it (``_sparklines``). ``spans`` holds the ids
+    the filters keep over them where the row has them at hand (``_scopes``).
+    None without filters (the card reads it ahead itself) or a stamp."""
     analytics = getattr(mods, "analytics", None)
     if (
         not filters
@@ -853,7 +871,9 @@ def _series_ahead(mods, project, unit: str, filters, window, stamp) -> Callable 
             ]
             if not ids:
                 return
-            unit_ids = scope.matching_unit_ids(str(project.id), unit, filters, span)
+            unit_ids = (spans or {}).get("span")
+            if unit_ids is None:
+                unit_ids = scope.matching_unit_ids(str(project.id), unit, filters, span)
             analytics.daily(
                 project,
                 WANT,
@@ -1005,8 +1025,30 @@ def _live_row(
     row = _blank_row(project, config)
     unit = _unit(config)
     compare, previous = _project_compare(mods, project, window, compare)
+    want_context = (
+        _lens_context(mods, project, config, WANT) if mods is not None else None
+    )
+    stamp = (want_context or {}).get("stamp")
+    all_units = _all_units_of(mods, project, unit, window, stamp, store)
+    # What a filtered row reads of every unit, whatever the filters keep: the
+    # window's units, and which units carry each release the card may name.
+    unnarrowed: list[Callable] = []
+    if filters and stamp is not None:
+        unnarrowed.append(all_units)
+        warm_releases = getattr(mods.changes, "warm_releases", None)
+        if warm_releases is not None and not counts_only:
+            unnarrowed.append(lambda: warm_releases(project, WANT, window))
+    spans: dict[str, Any] = {}
     matching, previous_ids = _scopes(
-        mods, project, unit, filters, window, previous, span_too=not counts_only
+        mods,
+        project,
+        unit,
+        filters,
+        window,
+        previous,
+        span_too=not counts_only,
+        beside=unnarrowed,
+        into=spans,
     )
     facts = store.facts(project, unit=unit, window=window, unit_ids=matching)
     previous_facts = (
@@ -1014,12 +1056,7 @@ def _live_row(
         if previous is not None
         else None
     )
-    want_context = (
-        _lens_context(mods, project, config, WANT) if mods is not None else None
-    )
-    stamp = (want_context or {}).get("stamp")
     totals_of = _totals_of(mods, project, unit, window, matching, stamp)
-    all_units = _all_units_of(mods, project, unit, window, stamp, store)
     # Under filters, the compare window's units, outcomes and rate: one read
     # of its totals (kept as the window's are), not three passes over the
     # filtered units. Without filters the three counts read the window
@@ -1092,7 +1129,7 @@ def _live_row(
             want_context=want_context,
             totals_of=totals_of,
         )
-        series = _series_ahead(mods, project, unit, filters, window, stamp)
+        series = _series_ahead(mods, project, unit, filters, window, stamp, spans)
     # The longest first: a reader short of threads starts on the card.
     calls = {**topic_calls, "now": read_now, "before": read_before}
     if series is not None and "card" in topic_calls:
@@ -1100,7 +1137,15 @@ def _live_row(
         calls = {"series": series, **calls}
     if "card" in calls:
         calls = {"card": calls.pop("card"), **calls}
+    if filters and "want" in calls and "short" in calls:
+        # The falls-short list after the other, which the card waits for: at
+        # once, their grouped reads and the series asked for more parallel
+        # workers than the database has (8 by default), and the one left
+        # without, the series, took 7 s where it takes 3.
+        first, then = calls.pop("want"), calls.pop("short")
+        calls["lists"] = lambda: {"want": first(), "short": then()}
     read = _at_once(mods, calls)
+    read.update(read.pop("lists", {}))
     sessions = read["now"]["sessions"]
     sessions_all = read["now"]["sessions_all"]
     outcomes = read["now"]["outcomes"]

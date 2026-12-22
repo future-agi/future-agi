@@ -1872,6 +1872,95 @@ def test_a_skill_file_read_attribute_is_no_measure(observe_project, key):
     assert topic_detail.known_measure(observe_project, "want", "attr:plan") is True
 
 
+# ─── A filtered page's own units ─────────────────────────────────────────────
+def _filtered_page(project, monkeypatch, name="Refund status"):
+    """A page of ``name`` read under a filter keeping some of its units and
+    some of another topic's, with every module: ``(page, the topic, the
+    filter's units, its own of them)``. ``page(pick)`` reads it with its own
+    units picked out first, or not."""
+    from django.core.cache import cache
+
+    from tracer.services.topics import scope
+
+    monkeypatch.setattr(topic_detail, "_optional", REAL_OPTIONAL)
+    refunds = make_topic(project, name)
+    others = make_topic(project, "Delivery")
+    failed = make_topic(project, "Tool failed", lens="short")
+    plans = {"prompt_version": "v2.4", "plan": "free"}
+    mine = add_facts(project, refunds, 36, attrs=plans)
+    mine += add_facts(
+        project,
+        refunds,
+        34,
+        outcome="unresolved",
+        attrs={"prompt_version": "v2.3", "plan": "team"},
+    )
+    mine += add_facts(project, refunds, 40, days_ago=9, attrs=plans)
+    rest = add_facts(project, others, 45, attrs=plans)
+    assign(project, mine[:20], failed)
+    assign(project, rest[:5], failed)
+    own = {fact.unit_id for fact in mine[3:]}
+    ids = own | {fact.unit_id for fact in rest[4:]}
+    span = window()
+
+    def page(pick: bool) -> dict:
+        cache.clear()
+        monkeypatch.setattr(topic_detail, "OWN_IDS_MIN", 0 if pick else 10**9)
+        return topic_detail.detail(
+            project,
+            refunds,
+            window=span,
+            compare="prev7",
+            measure_id="resolution_rate",
+            unit_ids=scope.UnitIds(ids),
+        )
+
+    return page, refunds, ids, own
+
+
+# Each of the page's reads of the topic looked for the filter's units of every
+# topic among every unit of the lens.
+def test_a_filtered_page_reads_its_own_units_and_says_the_same(
+    observe_project, config, monkeypatch
+):
+    from tracer.services.topics import store
+
+    page, refunds, ids, own = _filtered_page(observe_project, monkeypatch)
+    whole = page(pick=False)
+    assert whole["topic"]["sessions"] == 67
+    assert whole["cross_lens"][0]["sessions"] == 17
+    assert whole["concentration"]
+
+    asked = []
+    real = store.assignments
+
+    def assignments(*args, **kwargs):
+        if kwargs.get("topic_ids") and kwargs.get("unit_ids") is not None:
+            asked.append(set(kwargs["unit_ids"]))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(store, "assignments", assignments)
+    assert page(pick=True) == whole
+    # Picked once from the filter's units, then every read is of them (or of
+    # none: the row sets no week before against a filtered topic).
+    assert asked[0] == ids
+    assert len(asked) > 5 and all(kept in (own, set()) for kept in asked[1:])
+    assert asked.count(own) > 5
+
+
+def test_the_lens_own_other_topic_keeps_the_filters_units(
+    observe_project, config, monkeypatch
+):
+    # Its page also counts the units of hidden topics and unsorted ones.
+    page, other, ids, _ = _filtered_page(observe_project, monkeypatch, "Other")
+    hidden = make_topic(observe_project, "Hidden", status=TopicStatus.HIDDEN)
+    extra = add_facts(observe_project, hidden, 5)
+    ids |= {fact.unit_id for fact in extra}
+    whole = page(pick=False)
+    assert whole["topic"]["sessions"] == 72
+    assert page(pick=True) == whole
+
+
 def test_units_newest_first_and_truncated(observe_project, config):
     refunds = make_topic(observe_project, "Refund status")
     old = add_facts(observe_project, refunds, 1, days_ago=3)

@@ -247,7 +247,153 @@ def test_too_many_joined_are_left_to_the_14_days_own_read(monkeypatch):
     )
 
 
+# ─── Two weeks read as their weeks ───────────────────────────────────────────
+@pytest.fixture
+def frozen_windows(monkeypatch):
+    """The filters handed to the builder as they are asked, the window last."""
+    monkeypatch.setattr(
+        rows_service, "_frozen_filters", lambda filters, _: (filters, None, None)
+    )
+
+
+def week_reads(monkeypatch, ids, *, sql=TILE_SQL, fail=None):
+    """The grid's count statement answering ``ids(window)`` for the window it
+    is built over; the windows read, in order."""
+    asked = []
+
+    def builder(project_id, row_type, filters):
+        dates = filters[-1]["filter_config"]["filter_value"]
+        read = tuple(datetime.fromisoformat(value) for value in dates)
+        made = CountBuilder(sql)
+        made.window = read
+        build = made.build_count_query
+        made.build_count_query = lambda: (build()[0], {"window": read})
+        return made, "id"
+
+    def ch(statement, params):
+        asked.append(params["window"])
+        if fail is not None:
+            raise fail
+        found = sorted(ids(params["window"]))
+        return [{"scope_matched": len(found), "scope_ids": found}]
+
+    monkeypatch.setattr(rows_service, "_builder", builder)
+    monkeypatch.setattr(rows_service, "_ch", ch)
+    return asked
+
+
+def by_week(window):
+    return {WEEK: {"a", "both"}, BEFORE: {"b", "both"}}[window]
+
+
+# The topic page read its 14 days in one statement (3.8 s on ten times the
+# demo), and the Topics list read its week, then the week before beside the
+# 14 days: 7 s of ClickHouse before the first number.
+def test_the_14_days_are_read_as_their_two_weeks(reads, frozen_windows, monkeypatch):
+    asked = week_reads(monkeypatch, by_week)
+    found = real_matching("p1", "sessions", [MODEL], SPAN)
+    assert found == {"a", "b", "both"} and found.tiles is True
+    assert sorted(asked) == [BEFORE, WEEK]
+    # The page's week and the week before are those reads, kept; so is the
+    # 14 days' own answer.
+    assert real_matching("p1", "sessions", [MODEL], WEEK) == {"a", "both"}
+    assert real_matching("p1", "sessions", [MODEL], BEFORE) == {"b", "both"}
+    assert real_matching("p1", "sessions", [MODEL], SPAN) == found
+    assert len(asked) == 2
+    assert reads["picks"] == []
+
+
+def test_only_a_window_of_over_a_week_and_up_to_two_is_read_in_weeks(
+    reads, frozen_windows, monkeypatch
+):
+    asked = week_reads(monkeypatch, lambda window: {"a"})
+    month = (END - timedelta(days=30), END)
+    for window in (WEEK, month):
+        real_matching("p1", "sessions", [MODEL], window)
+    assert asked == [WEEK, month]
+
+
+def test_a_filter_that_does_not_tile_is_read_whole(reads, frozen_windows, monkeypatch):
+    asked = week_reads(monkeypatch, lambda window: {"a"}, sql=TIMED_SQL)
+    assert real_matching("p1", "sessions", [MODEL], SPAN) == {"a"}
+    assert asked == [SPAN]
+
+
+def test_a_filter_the_count_statement_cannot_read_is_listed_once_whole(
+    reads, frozen_windows, monkeypatch
+):
+    # A Prompt version filter: ClickHouse refuses the statement, which looks
+    # like one that tiles. The weeks are not listed one by one for nothing.
+    asked = week_reads(monkeypatch, by_week, fail=RuntimeError("unknown column"))
+    assert real_matching("p1", "sessions", [MODEL], SPAN) == {"row-1"}
+    assert sorted(set(asked)) == [BEFORE, SPAN, WEEK]
+    assert len(reads["picks"]) == 1
+
+
+def test_weeks_that_keep_too_many_together_are_refused_as_the_14_days_are(
+    reads, frozen_windows, monkeypatch
+):
+    monkeypatch.setattr(scope, "MAX_MATCHED", 2)
+    asked = week_reads(monkeypatch, by_week)
+    for _ in range(2):
+        with pytest.raises(scope.ScopeUnavailable) as raised:
+            real_matching("p1", "sessions", [MODEL], SPAN)
+        assert str(raised.value) == scope.TOO_MANY
+    assert sorted(asked) == [BEFORE, WEEK]
+
+
+def test_a_week_that_cannot_be_read_refuses_the_14_days(
+    reads, frozen_windows, monkeypatch
+):
+    week_reads(monkeypatch, by_week, fail=TimeoutError("statement cap"))
+    with pytest.raises(scope.ScopeUnavailable) as raised:
+        real_matching("p1", "sessions", [MODEL], SPAN)
+    assert str(raised.value) == scope.TOO_SLOW
+    assert reads["picks"] == []
+
+
+def test_whether_the_ids_are_kept_is_told_without_reading(
+    reads, frozen_windows, monkeypatch
+):
+    asked = week_reads(monkeypatch, by_week)
+    # Nothing narrows: nothing to read.
+    assert scope.is_kept("p1", "sessions", [], WEEK) is True
+    assert scope.is_kept("p1", "sessions", [MODEL], WEEK) is False
+    assert asked == []
+    real_matching("p1", "sessions", [MODEL], WEEK)
+    assert scope.is_kept("p1", "sessions", [MODEL], WEEK) is True
+    assert scope.is_kept("p1", "sessions", [MODEL], BEFORE) is False
+
+
 # ─── The page's spans ────────────────────────────────────────────────────────
+def test_what_no_filter_narrows_is_read_beside_the_weeks(monkeypatch):
+    _asking(monkeypatch, lambda window: tiled({"a"} if window == WEEK else {"b"}))
+    monkeypatch.setattr(scope, "reads_tile", lambda *args: True)
+    ran, started = [], []
+
+    def prefetch(calls, *, workers=None):
+        started.append(len(calls))
+        for call in calls:
+            call()
+
+    mods = SimpleNamespace(analytics=SimpleNamespace(prefetch=prefetch))
+    into: dict = {}
+    now, before = org_overview._scopes(
+        mods,
+        PROJECT,
+        "sessions",
+        [MODEL],
+        WEEK,
+        BEFORE,
+        beside=[lambda: ran.append("units"), lambda: ran.append("releases")],
+        into=into,
+    )
+    assert (now, before) == ({"a"}, {"b"})
+    # The week, the one before and the 14 days, and the two beside them.
+    assert started == [5] and ran == ["units", "releases"]
+    assert into == {"span": {"a", "b"}}
+
+
 def _asking(monkeypatch, answer):
     asked = []
 

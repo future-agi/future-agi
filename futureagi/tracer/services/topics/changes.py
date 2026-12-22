@@ -734,6 +734,15 @@ def _read_ahead(
     analytics.prefetch(calls)
 
 
+def warm_releases(project, lens: str, window) -> None:
+    """Works out which units carry each release a drop of the lens may name
+    over the days its chart draws (or the whole window when it is longer),
+    kept for the cards' own read. No filter narrows it."""
+    end = window[1]
+    start = min(window[0], end - timedelta(days=analytics.DAILY_DAYS))
+    _warm_releases(project, lens, (start, end))
+
+
 def _warm_releases(project, lens: str, window) -> None:
     try:
         from tracer.services.topics.release_attribution import warm_bases
@@ -863,14 +872,24 @@ def _cards_body(
     unfiltered_before: dict[str, dict] = {}
 
     def prev_all() -> dict:
-        """The compare window over every unit (no filters), read once."""
+        """The compare window over every unit (no filters), read once, for
+        the topics set against it: those the filters leave few units of
+        before, or, under a filter holding a version, every one. A topic new
+        this week, the usual one, had no unit then: reading it alone reads
+        its rows, not every unit of the week before."""
         if "groups" not in unfiltered_before:
+            wanted = [
+                tid
+                for tid in by_id
+                if n_of(tid) >= MIN_N and (pinned_versions or n_of(tid, prev) < MIN_N)
+            ]
             unfiltered_before["groups"] = analytics.topic_aggregates(
                 project,
                 lens,
                 window=(compared["start"], compared["end"]),
                 unit_ids=None,
                 measure_id=agg_measure,
+                topic_ids=None if len(wanted) == len(by_id) else wanted,
                 with_users=False,
                 _stamp=stamp,
             )

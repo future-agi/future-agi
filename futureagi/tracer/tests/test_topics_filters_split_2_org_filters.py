@@ -167,11 +167,27 @@ def test_a_read_that_fails_answers_the_last_fields_read(
         URL, {"start": iso(later - timedelta(days=7)), "end": iso(later)}
     )
     assert response.status_code == status.HTTP_200_OK, response.content
-    assert response.json()["result"] == {"fields": FIELDS}
+    # Marked as another window's, with that window's end.
+    body = response.json()
+    assert body["result"] == {
+        "fields": FIELDS,
+        "stale": True,
+        "as_of": "2026-12-08T10:00:00+00:00",
+    }
+    assert TopicsOrgFilterFieldsResponseSerializer(data=body).is_valid()
+    # Another range over the same projects has no last fields.
+    response = auth_client.get(
+        URL, {"start": iso(later - timedelta(days=1)), "end": iso(later)}
+    )
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
 
 
 def test_estimated_counts_say_so(auth_client, observe_project, monkeypatch):
-    sampled = [{**FIELDS[0], "approximate": True}, FIELDS[1]]
+    values = [
+        {"v": "gpt-5.1-mini", "count": 150_000, "approximate": True},
+        {"v": "claude", "count": 41},
+    ]
+    sampled = [{**FIELDS[0], "values": values}, FIELDS[1]]
     monkeypatch.setattr(scope, "org_filter_fields", lambda ids, window: sampled)
     body = auth_client.get(URL).json()
     assert body["result"] == {"fields": sampled}

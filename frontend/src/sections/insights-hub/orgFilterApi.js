@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import axios from "src/utils/axios";
+import { fDateTime } from "src/utils/format-time";
 import { apiPath } from "src/api/contracts/api-surface";
 import { topicsKeys } from "src/sections/topics/explore/api/topicsKeys";
 import {
@@ -17,7 +18,16 @@ const NOT_RETRIED = new Set([400, 402, 403, 404, 409, 429, 503]);
 const retry = (failures, error) =>
   !NOT_RETRIED.has(errorStatus(error)) && failures < 1;
 
-/** GET /tracer/topics/org-filter-fields/: `{fields}` over `range`. */
+// Fields kept from an earlier read (`stale`) are asked for again when the page
+// next needs them after this long; current ones are kept ten minutes.
+const STALE_FIELDS_MS = 30_000;
+const FIELDS_MS = 600_000;
+
+/**
+ * GET /tracer/topics/org-filter-fields/: `{fields}` over `range`. When the
+ * server's read failed, the last fields it read, as `{fields, stale: true,
+ * as_of}` (`as_of`: the end of the window they were read over).
+ */
 export function useOrgFilterFields(range, enabled = true) {
   return useQuery({
     queryKey: topicsKeys.org({ view: "filter-fields", ...range }),
@@ -29,7 +39,8 @@ export function useOrgFilterFields(range, enabled = true) {
       return response?.data?.result ?? null;
     },
     enabled: Boolean(enabled),
-    staleTime: 600_000,
+    staleTime: (query) =>
+      query.state.data?.stale === true ? STALE_FIELDS_MS : FIELDS_MS,
     retry,
     meta: { errorHandled: true },
   });
@@ -57,11 +68,24 @@ export function orgFieldsError(query) {
 }
 
 /**
+ * The panel's line for fields kept from an earlier read (`stale`): the list
+ * is that read's, so its values and counts may be behind. Null for current
+ * fields.
+ */
+export function orgFieldsStale(result) {
+  if (result?.stale !== true) return null;
+  const upTo = fDateTime(result.as_of, "MMM d, h:mm a");
+  return upTo
+    ? `The latest values could not load. These were read up to ${upTo}.`
+    : "The latest values could not load. These are from an earlier read.";
+}
+
+/**
  * The fields as the filter panel's System properties: a field with listed
  * values offers them as fixed choices, each with its count across the
- * projects; one without (a number, a tag) takes a typed value. A field whose
- * counts are estimates (`approximate`: a large project was read over a
- * sample of its hours) marks each count as about that many.
+ * projects; one without (a number, a tag) takes a typed value. A value whose
+ * count is an estimate (`approximate`: a large project was read over a
+ * sample of its traces) shows it as about that many.
  */
 export function orgFilterProperties(fields) {
   return (fields ?? [])
@@ -81,7 +105,7 @@ export function orgFilterProperties(fields) {
             label: String(item.v),
             ...(Number.isFinite(item.count) && {
               count: item.count,
-              ...(field.approximate === true && { countApprox: true }),
+              ...(item.approximate === true && { countApprox: true }),
             }),
           })),
         }),

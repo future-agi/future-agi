@@ -17,6 +17,7 @@ import uuid
 from datetime import timedelta
 
 import pytest
+from django.core.cache import cache
 from django.utils import timezone
 
 from tracer.services.topics import (
@@ -875,6 +876,61 @@ def test_filtered_to_the_release_only_there_is_no_before(observe_project, monkey
     assert first["title"] == "Refund status"
 
 
+# A topic new this week keeps no unit in the week before, so under any filter
+# one such topic had every unit of that week read for every topic (6 s on ten
+# times the demo week), for a before it has none of.
+def test_only_the_topics_left_no_before_are_read_unfiltered(
+    observe_project, monkeypatch
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    delivery = topic(observe_project, "Delivery")
+    fresh = topic(observe_project, "New request")
+    now_facts, before_facts = [], []
+    for owner, resolved, was, kept_before in (
+        (refunds, 24, 38, 40),
+        (delivery, 20, 39, 10),
+        (fresh, 30, None, 0),
+    ):
+        now_facts += many(observe_project, owner, 40, resolved)
+        if was is not None:
+            before_facts += many(observe_project, owner, 40, was, started_at=LAST_WEEK)[
+                :kept_before
+            ]
+    kept = {f.unit_id for f in now_facts}
+    kept_before = {f.unit_id for f in before_facts}
+    fake_scope(
+        monkeypatch, lambda window: kept if window[1] > WINDOW[0] else kept_before
+    )
+    asked = []
+    read = analytics.topic_aggregates
+
+    def aggregates(*args, **kwargs):
+        if kwargs["unit_ids"] is None:
+            asked.append(kwargs["topic_ids"])
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(analytics, "topic_aggregates", aggregates)
+    status_filter = [scope_item("status", "equals", "ERROR")]
+    found = by_topic(cards(observe_project, unit_ids=kept, filters=status_filter))
+    # Read without the filters only for the two topics with too few units
+    # before: one's drop is found against every unit of its week before.
+    assert [sorted(ids) for ids in asked] == [sorted([str(delivery.id), str(fresh.id)])]
+    assert found[str(refunds.id)]["value"]["before"] == pytest.approx(0.95)
+    assert str(delivery.id) in found
+
+
+def scope_item(column_id, op, value):
+    return {
+        "column_id": column_id,
+        "filter_config": {
+            "filter_type": "text",
+            "filter_op": op,
+            "filter_value": value,
+        },
+    }
+
+
 def test_filters_that_leave_the_release_out(observe_project, monkeypatch):
     live(observe_project)
     attributed(monkeypatch, name="v2.4")
@@ -1099,16 +1155,21 @@ def test_a_prompt_release_is_read_on_the_units_by_its_prompt_version(
     assert population.facts.filter(off).count() == 0
 
 
-def test_a_release_gap_reads_both_sides_at_once(observe_project):
-    """Both sides' units and measure come from one grouped read: the same
-    counts and measures.value() each side's own reads give."""
+def test_a_release_gap_reads_both_sides_at_once(
+    observe_project, django_assert_num_queries
+):
+    """Both sides' units and measure come from one read of the topic's
+    units: the same counts and measures.value() each side's own reads of its
+    facts give."""
     from tracer.services.topics import measures
 
     live(observe_project)
     refunds = topic(observe_project, "Refund status")
+    others = topic(observe_project, "Delivery")
     many(observe_project, refunds, 40, 20, attrs={"prompt_version": "v2.4"})
     many(observe_project, refunds, 30, 27, attrs={"prompt_version": "v2.3"})
     many(observe_project, refunds, 5, 5, attrs={})
+    many(observe_project, others, 35, 1, attrs={"prompt_version": "v2.4"})
     population = release_attribution._Population(observe_project, "want", WINDOW)
     release = {
         "id": "m1",
@@ -1116,24 +1177,81 @@ def test_a_release_gap_reads_both_sides_at_once(observe_project):
         "at": NOW - timedelta(days=3),
         "version": "v2.4",
     }
-    on, off = population.sides(release)
-    facts = population.topic_facts(str(refunds.id))
-    for measure_id in ("resolution_rate", "ended_badly"):
-        assert release_attribution._sides(facts, on, off, measure_id) == {
-            1: (40, measures.value(measure_id, facts.filter(on))),
-            0: (30, measures.value(measure_id, facts.filter(off))),
-        }
-    # 50% on the release against 90% off it: 40 points worse.
-    assert release_attribution._rate_gap(facts, on, off, "resolution_rate") == (
-        "rate_gap"
-    )
-    # No units on either side: no rule.
-    assert (
-        release_attribution._rate_gap(
-            population.facts.none(), on, off, "resolution_rate"
+    # Read by the prompt version it names, and one no unit carries: by time.
+    by_time = {**release, "id": "m2", "version": "v9"}
+    topic_id = str(refunds.id)
+    facts = population.topic_facts(topic_id)
+    units = population.topic_units(topic_id)
+    for marker in (release, by_time):
+        on, off = population.sides(marker)
+        joined = population.sides(marker, "fact__")
+        for measure_id in ("resolution_rate", "ended_badly"):
+            with django_assert_num_queries(1):
+                found = release_attribution._sides(units, *joined, measure_id)
+            expected = {
+                side: (kept.count(), measures.value(measure_id, kept))
+                for side, kept in ((1, facts.filter(on)), (0, facts.filter(off)))
+                if kept.count()
+            }
+            assert found == expected
+        if marker is release:
+            assert {side: n for side, (n, _) in found.items()} == {1: 40, 0: 30}
+
+    def gap(topic_id, marker=release):
+        return release_attribution._rate_gap(
+            population, topic_id, marker, "resolution_rate"
         )
-        is None
+
+    # 50% on the release against 90% off it: 40 points worse.
+    assert gap(topic_id) == "rate_gap"
+    # Every unit on one side, or no units at all: no rule.
+    assert gap(str(others.id)) is None
+    assert gap(str(uuid.uuid4())) is None
+
+
+def test_a_topics_attribution_under_way_is_waited_for(observe_project, monkeypatch):
+    """A topic page starts the attribution beside its filters' read; its own
+    parts then wait for that answer rather than read it again."""
+    found = [{"id": "m1", "name": "Prompt v2.4", "at": NOW - timedelta(days=3)}]
+    answer = [{**found[0], "attributed": True, "rule": "rate_gap"}]
+    monkeypatch.setattr(release_attribution, "markers_in", lambda *args: found)
+    topic_id = str(uuid.uuid4())
+    evaluated = []
+
+    def evaluate(*args):
+        evaluated.append(args)
+        return answer
+
+    monkeypatch.setattr(release_attribution, "_evaluate", evaluate)
+    start, end = release_attribution._bounds(WINDOW)
+    key = release_attribution._attribution_key(
+        observe_project, "want", topic_id, "resolution_rate", start, end, found
     )
+    cache.set(f"{key}:running", 1, 60)
+
+    def sleep(seconds):
+        # The other read keeps its answer, then lifts its mark.
+        cache.set(key, answer, 60)
+        cache.delete(f"{key}:running")
+
+    monkeypatch.setattr(release_attribution.clock, "sleep", sleep)
+
+    def attributed():
+        return release_attribution.attribute(
+            observe_project,
+            "want",
+            topic_id,
+            window=WINDOW,
+            measure_id="resolution_rate",
+        )
+
+    assert attributed() == answer
+    assert evaluated == []
+    # Read when nobody else does, once, and the mark lifted.
+    cache.delete(key)
+    assert attributed() == attributed() == answer
+    assert len(evaluated) == 1
+    assert cache.get(f"{key}:running") is None
 
 
 def test_an_eval_measure_names_no_release_while_its_eval_changed(

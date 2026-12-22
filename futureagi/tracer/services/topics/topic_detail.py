@@ -168,6 +168,11 @@ UNSET = "__unset__"
 OTHER_LABEL = "Other"
 UNSET_LABEL = "Not set"
 UNITS_LIMIT = 5000
+# How many units a filter keeps for the topic page to pick its own out first
+# (``_Context.own_ids``): fewer are bound one by one anyway
+# (``store.ID_ARRAY_MIN``), and more take longer to pick than they save.
+OWN_IDS_MIN = 1000
+OWN_IDS_MAX = 250_000
 
 OUTCOME_BUCKET = {
     "resolved": "resolved",
@@ -576,6 +581,21 @@ def read_window(window, cw: dict):
 
 
 # ─── One topic's reads ───────────────────────────────────────────────────────
+def _ids_digest(unit_ids) -> str | None:
+    """The name of the units the filters keep (``analytics.ids_digest``, made
+    once a set: 157,000 ids take 0.2 s to sort), None for every unit."""
+    analytics = _optional("analytics")
+    named = getattr(analytics, "ids_digest", None)
+    if named is not None:
+        digest: str | None = named(unit_ids)
+        return digest
+    if unit_ids is None:
+        return None
+    return hashlib.sha1(
+        "\n".join(sorted(str(u) for u in unit_ids)).encode(), usedforsecurity=False
+    ).hexdigest()
+
+
 _NOT_READ = object()
 
 
@@ -632,6 +652,9 @@ class _Context:
         self.compare = compare or "none"
         self.measure_id = measure_id or default_measure(self.lens)
         self.unit_ids = unit_ids
+        # Whether the topic's own units are picked out of the filters' first
+        # (``own_ids``): the whole page does, for its many reads of them.
+        self.picks_own = False
         self.filters = list(filters or [])
         # What the topic's row read left behind (its series), once read.
         self.row_context: dict | None = None
@@ -688,13 +711,48 @@ class _Context:
             return [self.tid, *_split_parts(self.topic)]
         return [self.tid]
 
+    @_read_once
+    def own_ids(self):
+        """The filters' units (``unit_ids``) as the topic's reads narrow to
+        them: on the whole page, only those in the topic. The filters keep
+        units of every topic (157,000 over two weeks of ten times the demo),
+        and each of the page's twenty reads of this topic looked for all of
+        them among every unit of the lens; the 35,000 in the topic are looked
+        up by their own index. Read once, over every day the page reads
+        (``read_window``). The filters' units as they are when they are few,
+        when they are too many for picking to pay, and for the lens's own
+        Other topic, which also counts units of other topics."""
+        ids = self.unit_ids
+        if (
+            not self.picks_own
+            or ids is None
+            # Every unit there is (``scope.AllUnits``): nothing narrows.
+            or getattr(ids, "window", None) is not None
+            or not OWN_IDS_MIN < len(ids) <= OWN_IDS_MAX
+        ):
+            return ids
+        analytics = _optional("analytics")
+        catch_all = getattr(analytics, "catch_all", None)
+        if catch_all is None or catch_all(self.project, self.lens) in self.member_ids:
+            return ids
+        kept = self.store.assignments(
+            self.project,
+            self.lens,
+            window=read_window(self.window, self.cw),
+            topic_ids=self.member_ids,
+            unit_ids=ids,
+        )
+        # A set that keeps its name (``analytics.ids_digest``), as ``ids`` does.
+        named = getattr(_optional("scope"), "UnitIds", set)
+        return named(kept.order_by().values_list("unit_id", flat=True))
+
     def _assignments(self, window):
         return self.store.assignments(
             self.project,
             self.lens,
             window=window,
             topic_ids=self.member_ids,
-            unit_ids=self.unit_ids,
+            unit_ids=self.own_ids,
             include_other=False,
         )
 
@@ -778,14 +836,7 @@ class _Context:
         changes with any new read or topic change). None without a stamp."""
         if self.stamp is None:
             return None
-        units = (
-            None
-            if self.unit_ids is None
-            else hashlib.sha1(
-                "\n".join(sorted(str(u) for u in self.unit_ids)).encode(),
-                usedforsecurity=False,
-            ).hexdigest()
-        )
+        units = _ids_digest(self.unit_ids)
         raw = json.dumps(
             [_iso(self.window[0]), _iso(self.window[1]), units, self.measure_id],
             default=str,
@@ -1070,7 +1121,7 @@ def _analytics_row(ctx):
         window=ctx.window,
         compare=ctx.compare,
         measure_id=ctx.measure_id,
-        unit_ids=ctx.unit_ids,
+        unit_ids=ctx.own_ids,
         topic_ids=[ctx.tid],
         # The why link is looked up on every request (``_attach_why``).
         with_why=False,
@@ -1402,7 +1453,7 @@ def _daily_points(ctx, measure_id: str) -> list[dict]:
         [ctx.tid],
         window=(end - timedelta(days=SERIES_DAYS), end),
         measure_id=measure_id,
-        unit_ids=ctx.unit_ids,
+        unit_ids=ctx.own_ids,
         **stamp,
     )
     return (found or {}).get(ctx.tid) or []
@@ -1473,6 +1524,23 @@ def _markers(ctx) -> list[dict]:
         for item in found or []
     ]
     return releases + _expected_marks(ctx.project, window, ctx.measure_id)
+
+
+def read_markers_ahead(project, topic, *, window, measure_id: str) -> None:
+    """Works out the page's release marks (``_markers``) into their copy:
+    they are of the topic's every unit, whatever the hub filters keep, so a
+    filtered page starts them beside its filters' read rather than after it.
+    The page asked for in the meantime waits for them
+    (``release_attribution.attribute``). Never raises."""
+    ctx = _Context(
+        project,
+        topic,
+        window=window,
+        compare="none",
+        measure_id=measure_id,
+        unit_ids=None,
+    )
+    _safe("markers", [], _markers, ctx)
 
 
 # At most this many changes marked as expected are drawn on one chart.
@@ -1871,9 +1939,6 @@ def _cross_lens(ctx) -> list[dict]:
     other = SHORT if ctx.lens == WANT else WANT
     if other == ctx.lens or not _lens_on(ctx.config, other):
         return []
-    n_topic = ctx.n_now
-    if not n_topic:
-        return []
     others = ctx.store.assignments(
         ctx.project, other, window=ctx.window, unit_ids=None, include_other=False
     )
@@ -1888,16 +1953,18 @@ def _cross_lens(ctx) -> list[dict]:
             if row["topic_id"] is not None
         }
 
-    # The topic's units and every unit in scope, at once (the second is
-    # read only to set against the first).
+    # The topic's units and every unit in scope, at once (the second, the
+    # longer, is read only to set against the first: it does not wait for
+    # the topic's own count).
     found = _at_once(
         {
-            "topic": lambda: counted(ctx.facts_now),
             "base": lambda: counted(ctx.scope_now),
+            "topic": lambda: counted(ctx.facts_now) if ctx.n_now else {},
         }
     )
+    n_topic = ctx.n_now
     in_topic = found["topic"]
-    if not in_topic:
+    if not n_topic or not in_topic:
         return []
     base = found["base"]
     total = ctx.n_scope
@@ -2021,7 +2088,7 @@ def _route(ctx, row: dict) -> dict | None:
     if resolution < changes.COST_RESOLUTION or share < changes.COST_SHARE:
         return None
     cheaper = changes.cheaper_model(
-        ctx.project, ctx.lens, ctx.tid, ctx.window, ctx.unit_ids, resolution, cost
+        ctx.project, ctx.lens, ctx.tid, ctx.window, ctx.own_ids, resolution, cost
     )
     if not cheaper:
         return None
@@ -2123,7 +2190,7 @@ def _card_batch(ctx, props: list[dict]):
         props=props,
         measure_id=ctx.measure_id,
         window=ctx.window,
-        unit_ids=ctx.unit_ids,
+        unit_ids=ctx.own_ids,
         topic_ids=ctx.member_ids,
     )
 
@@ -2143,7 +2210,7 @@ def _measure_card(ctx, prop: dict, filters=(), batch=None) -> dict | None:
             prop=prop,
             measure_id=ctx.measure_id,
             window=ctx.window,
-            unit_ids=ctx.unit_ids,
+            unit_ids=ctx.own_ids,
             topic_ids=ctx.member_ids,
             source="live",
             run_id=None,
@@ -2462,7 +2529,7 @@ def _suggested_props(ctx) -> list[dict]:
         lens=ctx.lens,
         measure_id=ctx.measure_id,
         window=ctx.window,
-        unit_ids=ctx.unit_ids,
+        unit_ids=ctx.own_ids,
         source="live",
         run_id=None,
         topic_id=ctx.tid,
@@ -2524,7 +2591,7 @@ def _spare_attributes(ctx, taken: set) -> list[dict]:
             ctx.project,
             lens=ctx.lens,
             window=ctx.window,
-            unit_ids=ctx.unit_ids,
+            unit_ids=ctx.own_ids,
             topic_id=ctx.tid,
         )
     except Exception:  # noqa: BLE001 - a spare card is optional
@@ -2738,6 +2805,7 @@ def detail(
         measure_id=measure_id,
         unit_ids=unit_ids,
     )
+    ctx.picks_own = part == PART_ALL
     if topic.status == TopicStatus.MERGED:
         return _minimal_merged(ctx)
     key = _detail_key(ctx)
@@ -2988,14 +3056,7 @@ def _detail_key(ctx) -> str | None:
             "window": [_iso(ctx.window[0]), _iso(ctx.window[1])],
             "compare": ctx.compare,
             "measure": ctx.measure_id,
-            "ids": (
-                None
-                if ctx.unit_ids is None
-                else hashlib.sha1(
-                    "\n".join(sorted(str(u) for u in ctx.unit_ids)).encode(),
-                    usedforsecurity=False,
-                ).hexdigest()
-            ),
+            "ids": _ids_digest(ctx.unit_ids),
             "read": _iso(analytics._latest_read(ctx.project)),
             "version": analytics._taxonomy_version(ctx.project, ctx.lens),
             "topics": analytics.topics_stamp(ctx.project, ctx.lens),

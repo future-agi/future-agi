@@ -41,12 +41,14 @@ from __future__ import annotations
 
 import hashlib
 import math
+import time as clock
+from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
 
 import structlog
 from django.core.cache import cache
 from django.core.exceptions import FieldError
-from django.db.models import Case, Count, IntegerField, Q, Value, When
+from django.db.models import Count, Q
 
 from tracer.models.topics import TopicConfig
 from tracer.models.why import MARKER_NAME_MAX, RELEASE, ChangeMarker
@@ -86,6 +88,11 @@ AGENT_KIND = "agent"
 RATE_UNIT = "pct"
 MARKERS_TTL_S = 60
 ATTRIBUTION_TTL_S = 600
+# A topic's attribution another caller is reading is waited for this long
+# (``_once``); the mark that it is under way lapses after ONCE_LOCK_S.
+ONCE_WAIT_S = 30.0
+ONCE_POLL_S = 0.05
+ONCE_LOCK_S = 60
 HOUR = timedelta(hours=1)
 # Float slack, so a gap of exactly 8 points counts.
 EPSILON = 1e-9
@@ -250,15 +257,38 @@ def attribute(
         return []
     start, end = _bounds(window)
     key = _attribution_key(project, lens, str(topic_id), measure_id, start, end, found)
-    cached: list[dict] | None = cache.get(key)
-    if cached is not None:
-        return cached
-    if _eval_changed(project, measure_id, start, end):
-        items = _unattributed(found)
-    else:
+
+    def read() -> list[dict]:
+        if _eval_changed(project, measure_id, start, end):
+            return _unattributed(found)
         population = _Population(project, lens, (start, end))
-        items = _evaluate(population, str(topic_id), found, measure_id)
-    cache.set(key, items, ATTRIBUTION_TTL_S)
+        return _evaluate(population, str(topic_id), found, measure_id)
+
+    return _once(key, read)
+
+
+def _once(key: str, read: Callable[[], list[dict]]) -> list[dict]:
+    """The attribution kept under ``key``, else ``read()``, kept for
+    ATTRIBUTION_TTL_S. One read at a time: a topic page starts it beside its
+    filters' read (``topic_detail.read_markers_ahead``) and asks for it
+    again with its own parts, which then wait for that answer."""
+    deadline = clock.monotonic() + ONCE_WAIT_S
+    mark = f"{key}:running"
+    while True:
+        cached: list[dict] | None = cache.get(key)
+        if cached is not None:
+            return cached
+        if cache.add(mark, 1, ONCE_LOCK_S):
+            break
+        if clock.monotonic() >= deadline:
+            # Too long: read it here, leaving the mark to its reader.
+            return read()
+        clock.sleep(ONCE_POLL_S)
+    try:
+        items = read()
+        cache.set(key, items, ATTRIBUTION_TTL_S)
+    finally:
+        cache.delete(mark)
     return items
 
 
@@ -414,7 +444,8 @@ class _Population:
         self.project = project
         self.lens = lens
         self.window = window
-        self.facts = store.facts(project, unit=_unit(project), window=window)
+        self.unit = _unit(project)
+        self.facts = store.facts(project, unit=self.unit, window=window)
         # By release id: the (attribute, value) its units carry, or None when
         # the release is read by time.
         self.basis: dict[str, tuple[str, str] | None] = {}
@@ -429,6 +460,19 @@ class _Population:
         ).values("fact_id")
         return self.facts.filter(id__in=members)
 
+    def topic_units(self, topic_id: str):
+        """``topic_facts``' units as their assignments joined to the facts
+        (a fact has one live assignment a lens): their fields are under
+        ``fact__``."""
+        members = store.assignments(
+            self.project,
+            self.lens,
+            window=self.window,
+            topic_ids=[topic_id],
+            include_other=False,
+        ).filter(fact__unit=self.unit)
+        return store.with_fact_scope(members, self.project, self.window)
+
     def previous_count(self, topic_id: str) -> int:
         start, end = self.window
         before = (start - (end - start), start)
@@ -441,20 +485,25 @@ class _Population:
         ).count()
         return count
 
-    def sides(self, marker: dict) -> tuple[Q, Q]:
+    def sides(self, marker: dict, prefix: str = "") -> tuple[Q, Q]:
         """(units on the release, units off it): by service version when any
         fact in the window carries the release's name as its version, else by
         prompt version when any carries the prompt version the release names,
-        else by time."""
+        else by time. ``prefix`` is where the facts are reached from ("" on
+        facts, "fact__" on ``topic_units``)."""
         if marker["id"] not in self.basis:
             self.basis[marker["id"]] = self._basis(marker)
         basis = self.basis[marker["id"]]
         if basis is not None:
             key, value = basis
-            on = Q(**{f"attrs__{key}": value})
-            off = Q(attrs__has_key=key) & ~on
+            on = Q(**{f"{prefix}attrs__{key}": value})
+            off = Q(**{f"{prefix}attrs__has_key": key}) & ~on
             return on, off
-        return Q(started_at__gte=marker["at"]), Q(started_at__lt=marker["at"])
+        at = marker["at"]
+        return (
+            Q(**{f"{prefix}started_at__gte": at}),
+            Q(**{f"{prefix}started_at__lt": at}),
+        )
 
     def _basis(self, marker: dict) -> tuple[str, str] | None:
         """Which units carry the release, kept as long as the release list
@@ -489,13 +538,23 @@ class _Population:
 
     def _read_basis(self, marker: dict) -> tuple[str, str] | None:
         name = marker["name"]
-        if self.facts.filter(**{f"attrs__{VERSION_KEY}": name}).exists():
-            return VERSION_KEY, name
         version = str(marker.get("version") or "")
-        on_prompt = {f"attrs__{PROMPT_KEY}": version}
-        if version and self.facts.filter(**on_prompt).exists():
-            return PROMPT_KEY, version
-        return None
+        on_service = Q(**{f"attrs__{VERSION_KEY}": name})
+        if not version:
+            if self.facts.filter(on_service).exists():
+                return VERSION_KEY, name
+            return None
+        # A prompt release: no unit's service version is its name, as a rule,
+        # and looking for a first one then reads every fact, alone (2.4 s on
+        # two weeks of 3.6M). Both are counted in one pass, which Postgres
+        # shares between its workers.
+        found = self.facts.order_by().aggregate(
+            service=Count("id", filter=on_service),
+            prompt=Count("id", filter=Q(**{f"attrs__{PROMPT_KEY}": version})),
+        )
+        if found["service"]:
+            return VERSION_KEY, name
+        return (PROMPT_KEY, version) if found["prompt"] else None
 
 
 def _evaluate(
@@ -508,10 +567,10 @@ def _evaluate(
     grew = _grew(population, topic, topic_id) if falls_short and newest else False
 
     def rule_of(marker: dict) -> str | None:
-        on, off = population.sides(marker)
         if falls_short:
+            on, off = population.sides(marker)
             return _over_index(population.facts, topic, on, off, grew)
-        return _rate_gap(topic, on, off, measure_id)
+        return _rate_gap(population, topic_id, marker, measure_id)
 
     # Each release's units and sides are read on their own: at once.
     rules = _at_once(
@@ -536,44 +595,52 @@ def _rate_measure(measure_id: str) -> str:
     return measure_id if is_rate else DEFAULT_RATE_MEASURE
 
 
-def _sides(topic, on: Q, off: Q, measure: str) -> dict[int, tuple[int, float | None]]:
+def _sides(units, on: Q, off: Q, measure: str) -> dict[int, tuple[int, float | None]]:
     """``{1: (units, measure) on the release, 0: (units, measure) off it}``
-    in one grouped read of the topic's facts: the counts and
-    ``measures.value`` of each side (a side without units is left out)."""
-    side = Case(
-        When(on, then=Value(1)),
-        When(off, then=Value(0)),
-        default=None,
-        output_field=IntegerField(),
-    )
-    rows = (
-        topic.annotate(release_side=side)
-        .filter(release_side__isnull=False)
-        .order_by()
-        .values("release_side")
-        .annotate(units=Count("id"), **measures.aggregates(measure, ""))
-    )
-    return {
-        int(row["release_side"]): (
-            int(row["units"]),
-            measures.from_aggregates(measure, row),
-        )
-        for row in rows
-    }
+    in one read of the topic's units (``_Population.topic_units``): the
+    counts and ``measures.value`` of each side (a side without units is left
+    out). Each side is counted by its condition, not grouped by it: grouped,
+    Postgres sorted every unit of the topic first, and reading the facts by
+    ``id IN (...)`` spilled their attributes to disk (6 s on 944,000 units,
+    3.4 to 4.1 s this way)."""
+    annotations = {}
+    for side, condition in ((1, on), (0, off)):
+        annotations[f"units_{side}"] = Count("id", filter=condition)
+        for name, aggregate in measures.aggregates(measure, "fact__").items():
+            counted = aggregate.copy()
+            counted.filter = condition
+            annotations[f"{name}_{side}"] = counted
+    row = units.order_by().aggregate(**annotations)
+    out = {}
+    for side in (1, 0):
+        count = int(row[f"units_{side}"] or 0)
+        if count:
+            read = {
+                name[: -len("_0")]: value
+                for name, value in row.items()
+                if name.endswith(f"_{side}")
+            }
+            out[side] = (count, measures.from_aggregates(measure, read))
+    return out
 
 
-def _rate_gap(topic, on: Q, off: Q, measure_id: str) -> str | None:
+def _rate_gap(
+    population: _Population, topic_id: str, marker: dict, measure_id: str
+) -> str | None:
     measure = _rate_measure(measure_id)
     parsed = measures.parse_id(measure)
     if parsed == "thumbs_down_rate":
         # Its attribute is found on each side's own facts.
+        topic = population.topic_facts(topic_id)
+        on, off = population.sides(marker)
         on_facts, off_facts = topic.filter(on), topic.filter(off)
         if on_facts.count() < MIN_UNITS or off_facts.count() < MIN_UNITS:
             return None
         value_on = measures.value(measure, on_facts)
         value_off = measures.value(measure, off_facts)
     else:
-        sides = _sides(topic, on, off, parsed)
+        on, off = population.sides(marker, "fact__")
+        sides = _sides(population.topic_units(topic_id), on, off, parsed)
         n_on, value_on = sides.get(1, (0, None))
         n_off, value_off = sides.get(0, (0, None))
         if n_on < MIN_UNITS or n_off < MIN_UNITS:

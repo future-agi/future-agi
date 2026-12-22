@@ -497,6 +497,35 @@ def test_canonical_ids_keep_a_set_of_canonical_uuids_as_they_are():
     assert store._canonical_ids([upper, upper.lower()]) == [upper.lower()]
 
 
+# A topic page narrows some twenty reads to one filter's 157,000 ids: each
+# checked them and joined them again.
+def test_a_filters_ids_are_joined_once_for_every_read(monkeypatch):
+    monkeypatch.setattr(store, "ID_ARRAY_MIN", 2)
+    asked = []
+    real = store._canonical_ids
+
+    def canonical(ids):
+        asked.append(len(ids))
+        return real(ids)
+
+    monkeypatch.setattr(store, "_canonical_ids", canonical)
+    ids = scope.UnitIds(str(uuid.uuid4()) for _ in range(3))
+    bound = store._bound_ids(ids)
+    assert isinstance(bound, str) and set(bound.split("\n")) == ids
+    assert store._bound_ids(ids) is bound
+    assert asked == [3]
+    # Joined again once the set has changed; a plain set, every time.
+    ids.add(str(uuid.uuid4()))
+    assert set(store._bound_ids(ids).split("\n")) == ids
+    assert asked == [3, 4]
+    plain = set(ids)
+    assert store._bound_ids(plain) and store._bound_ids(plain)
+    assert asked == [3, 4, 4, 4]
+    # A few ids, and ids a joined text can't tell apart, stay a list.
+    assert store._bound_ids({"a"}) == ["a"]
+    assert sorted(store._bound_ids({"a\nb", "c", "d"})) == ["a\nb", "c", "d"]
+
+
 def test_a_filters_ids_are_named_once_and_again_when_they_change(monkeypatch):
     ids = scope.UnitIds(str(uuid.uuid4()) for _ in range(50))
     first = analytics.ids_digest(ids)

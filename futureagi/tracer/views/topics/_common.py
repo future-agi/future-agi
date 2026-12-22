@@ -83,6 +83,43 @@ def filtered_unit_ids(request, project, unit, filters, window):
         raise TopicFilterError(str(exc)) from exc
 
 
+def ids_unread(project, config, filters, window) -> bool:
+    """Whether the units ``filters`` keep in ``window`` have yet to be read
+    from ClickHouse: a page then starts what it reads next beside that
+    read (``read_beside``)."""
+    if not filters:
+        return False
+    try:
+        from tracer.services.topics.scope import is_kept
+    except ImportError:
+        return False
+    unit = getattr(config, "unit", None) or "sessions"
+    return not is_kept(str(project.id), unit, filters, window)
+
+
+def read_beside(read, beside):
+    """``read()``, with ``beside()`` run at once (``analytics.prefetch``):
+    its answer, or its error as it was raised. An error of ``beside`` is only
+    logged: what it reads ahead is read again where it is needed."""
+    from tracer.services.topics import analytics
+
+    out: dict = {}
+
+    def run() -> None:
+        try:
+            out["found"] = read()
+        except Exception as exc:  # noqa: BLE001 - raised below
+            out["error"] = exc
+
+    analytics.prefetch([run, beside])
+    if not out:
+        # Its reader is late: read here.
+        run()
+    if "error" in out:
+        raise out["error"]
+    return out["found"]
+
+
 def lens_ids(config: TopicConfig | None) -> list[str]:
     """The ids of the lenses a project sorts by: its saved ones, else the
     built-in three."""

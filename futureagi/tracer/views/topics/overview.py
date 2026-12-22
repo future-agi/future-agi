@@ -47,6 +47,7 @@ from tracer.views._license import TopicsLicenseRequired
 from tracer.views.topics._common import (
     ERROR_RESPONSES,
     lens_ids,
+    read_beside,
     scoped_project,
     topics_off,
 )
@@ -90,9 +91,11 @@ def _lens_refused(gm, config, lens: str):
     return None
 
 
-def _unit_ids(gm, request, project, unit: str, filters: list, window):
+def _unit_ids(gm, request, project, unit: str, filters: list, window, *, beside=None):
     """(unit ids the hub filters keep, None) or (None, the refusal). No
-    filters: (None, None), nothing narrows."""
+    filters: (None, None), nothing narrows. ``beside`` (the ids the page
+    reads next: its compare window's, its chart's) runs beside the read of
+    the window, when that is not kept already."""
     if not filters:
         return None, None
     try:
@@ -104,8 +107,16 @@ def _unit_ids(gm, request, project, unit: str, filters: list, window):
     try:
         bind = getattr(scope, "bound_filters", None)
         bound = bind(request, filters) if bind else filters
-        # Any: a stand-in scope may hand back another iterable of ids.
-        found: Any = scope.matching_unit_ids(str(project.id), unit, bound, window)
+        project_id = str(project.id)
+        kept = getattr(scope, "is_kept", None)
+        if beside is not None and kept and not kept(project_id, unit, bound, window):
+            found: Any = read_beside(
+                lambda: scope.matching_unit_ids(project_id, unit, bound, window),
+                beside,
+            )
+        else:
+            # Any: a stand-in scope may hand back another iterable of ids.
+            found = scope.matching_unit_ids(project_id, unit, bound, window)
     except errors as exc:
         respond = getattr(scope, "unavailable_response", None)
         return None, (respond(gm, exc) if respond else gm.bad_request(str(exc)))
@@ -193,7 +204,17 @@ class TopicOverviewView(TopicsLicenseRequired, APIView):
         if off is not None:
             return off
         unit = getattr(config, "unit", None) or "sessions"
-        unit_ids, refused = _unit_ids(self._gm, request, project, unit, filters, window)
+        unit_ids, refused = _unit_ids(
+            self._gm,
+            request,
+            project,
+            unit,
+            filters,
+            window,
+            beside=lambda: analytics.prefetch_scopes(
+                project, config, window, data["compare"], filters
+            ),
+        )
         if refused is not None:
             return refused
         # The E2E fault switch (locked everywhere else) fails this read on
