@@ -229,6 +229,20 @@ before writing spans. Set `off` only on an operator's explicit decision: it
 turns redaction off for every project. Without authentication there is no
 project setting to enforce; the collector binary requires authentication to start.
 
+`FI_PII_PHONE_MATCHER=superset|parity` chooses how redaction finds phone
+numbers, once for the whole process. The default, `superset` (also when the
+variable is unset), masks every 7–15 digit phone shape without checking that
+the number exists anywhere. It masks more than the Python scrubber, never
+less, and is what production runs. `parity` ports python-phonenumbers' matcher
+onto `github.com/nyaruka/phonenumbers` v1.5.0, so a number that the Python
+scrubber would not mask is stored as sent; the collector logs a warning at
+start-up when it is selected. Its metadata comes from that library (last
+updated in its v1.4.4) and is older than the Python scrubber's phonenumbers
+9.0.26, its parser differs in places, and the national-prefix check is the
+collector's own port because the library's never fails; see
+[pkg/piiscrub/DIVERGENCES.md](pkg/piiscrub/DIVERGENCES.md). Any other value
+stops the collector at start-up, like an unknown `FI_PII_SCRUB` value.
+
 Settings are read from the **Postgres primary** (`auth.pg_write`), not a read
 replica. A setting becomes stale at `auth.pii_max_age` (default 30 seconds),
 measured from the start of the last successful read. Active projects refresh
@@ -255,10 +269,12 @@ search, not the number of distinct strings. Separately, the collector admits
 up to 80,000 candidate findings per export attempt and 10,000 per text value, before
 deduplication. At 16 MiB that is about one candidate per 210 bytes. The
 near-limit coding-batch regression fixture needs 65,536 candidates just for
-namespace separators and phone-shaped numeric log fields, before any contact
+namespace separators and phone numbers in log fields, before any contact
 details. Denser batches can still hit the limit even without personal data.
-Only candidates submitted for validation or anonymization cost a unit. A
-candidate-free scan costs nothing. A cache hit reuses the result at no cost,
+Only candidates submitted for validation or anonymization cost a unit. With
+the default phone matcher each phone range left after other entities costs a
+unit; with `parity` a phone candidate costs one unit however many default
+regions parse it. A candidate-free scan costs nothing. A cache hit reuses the result at no cost,
 even after exhaustion. This includes a cached marker for an identical value
 that exceeded the per-value cap; each occurrence still counts as masked.
 Across all projects, an attempt caches at most 65,536 entries and 16 MiB of

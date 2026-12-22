@@ -67,7 +67,7 @@ def test_distributed_django_services_mount_secrets_volume():
         assert SECRET_MOUNT_RO in (svc.get("volumes") or []), name
 
     # Serving must not inherit SECRET_KEY_FILE.
-    assert services["serving"]["environment"]["SECRET_KEY_FILE"] == ""
+    assert "SECRET_KEY_FILE" not in services["serving"]["environment"]
 
 
 def test_production_overlay_still_requires_explicit_secret_key():
