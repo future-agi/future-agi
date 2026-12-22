@@ -123,6 +123,10 @@ const MCPServerPage = lazyWithRetry(
 const IntegrationDetailPage = lazyWithRetry(
   () => import("src/sections/settings/integrations/IntegrationDetail"),
 );
+const WebhookEndpointPage = lazyWithRetry(
+  () =>
+    import("src/sections/settings/integrations/webhooks/WebhookEndpointPage"),
+);
 const ApiKeys = lazyWithRetry(
   () => import("src/pages/dashboard/settings/ApiKeys"),
 );
@@ -964,6 +968,10 @@ export const dashboardRoutes = (
       ),
     },
     {
+      path: "keys",
+      element: <Navigate to="/dashboard/keys" replace />,
+    },
+    {
       path: "usage-summary",
       element: (
         <RoleProtection
@@ -1058,6 +1066,22 @@ export const dashboardRoutes = (
           ]}
         >
           <IntegrationDetailPage />
+        </RoleProtection>
+      ),
+    },
+    {
+      path: "integrations/webhooks/:endpointId",
+      element: (
+        <RoleProtection
+          allowedRoles={[
+            "Owner",
+            "Admin",
+            "Member",
+            "workspace_admin",
+            "workspace_member",
+          ]}
+        >
+          <WebhookEndpointPage />
         </RoleProtection>
       ),
     },
@@ -1273,6 +1297,16 @@ export const dashboardRoutes = (
               ),
             },
             {
+              path: "integrations/webhooks/:endpointId",
+              element: (
+                <WorkspaceRoleProtection
+                  allowedRoles={["workspace_admin", "workspace_member"]}
+                >
+                  <WebhookEndpointPage />
+                </WorkspaceRoleProtection>
+              ),
+            },
+            {
               path: "ai-providers",
               element: (
                 <WorkspaceRoleProtection
@@ -1409,6 +1443,14 @@ export const dashboardRoutes = (
     //   path: "evaluations",
     //   element: <Evals />,
     // },
+    {
+      path: "evaluate",
+      element: <Navigate to="/dashboard/evaluations" replace />,
+    },
+    {
+      path: "evaluate/*",
+      element: <Navigate to="/dashboard/evaluations" replace />,
+    },
     {
       path: "evaluations",
       children: [
@@ -1745,6 +1787,14 @@ export const dashboardRoutes = (
           ],
         },
       ],
+    },
+    {
+      path: "knowledge-base",
+      element: <Navigate to="/dashboard/knowledge" replace />,
+    },
+    {
+      path: "knowledge-base/*",
+      element: <Navigate to="/dashboard/knowledge" replace />,
     },
     {
       path: "knowledge",
