@@ -24,7 +24,7 @@ vi.mock("../../api/topicsKeys", async (importOriginal) => ({
   invalidateTopics: (...args) => h.invalidate(...args),
 }));
 
-import { runTopicEdit, undoTopicChange } from "../topicEdits";
+import { LASTING_MS, runTopicEdit, undoTopicChange } from "../topicEdits";
 
 const RESULT = {
   edit_id: "e1",
@@ -75,6 +75,23 @@ describe("runTopicEdit", () => {
       "Renamed",
       expect.objectContaining({ variant: "success" }),
     );
+  });
+
+  it("opens the topic a change made from its toast, beside Undo", async () => {
+    const openTopic = vi.fn();
+    await runTopicEdit({
+      projectId: "p1",
+      lens: "want",
+      body: { op: "add", name: "Flaky test retry" },
+      message: "Added",
+      openTopic,
+    });
+    const [, options] = h.snack.mock.calls.at(-1);
+    render(<>{options.action("snack-1")}</>);
+    expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open topic" }));
+    expect(openTopic).toHaveBeenCalledWith("t1");
+    expect(h.close).toHaveBeenCalledWith("snack-1");
   });
 
   it("refreshes nothing without a query client", async () => {
@@ -139,6 +156,65 @@ describe("runTopicEdit", () => {
     });
     expect(h.invalidate).toHaveBeenCalledWith(client, "p1");
     expect(onUndone).toHaveBeenCalled();
+  });
+
+  it("draws the change at once, and takes it back on Undo or a failure", async () => {
+    const steps = [];
+    const optimistic = {
+      apply: vi.fn(() => steps.push("apply")),
+      revert: vi.fn(() => steps.push("revert")),
+    };
+    let answer;
+    h.post.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const running = runTopicEdit({
+      projectId: "p1",
+      lens: "want",
+      body: { op: "hide", topic_ids: ["t1"] },
+      message: "Hid it",
+      optimistic,
+    });
+    // Before the server answers, the row is already gone.
+    expect(steps).toEqual(["apply"]);
+    answer(RESULT);
+    await running;
+    clickUndo();
+    // Undo puts it back before the undo is sent.
+    expect(steps).toEqual(["apply", "revert"]);
+    await waitFor(() => expect(h.undo).toHaveBeenCalled());
+
+    // A change the server refuses is taken back.
+    steps.length = 0;
+    h.post.mockRejectedValue({ statusCode: 409, message: "Still sorting." });
+    await runTopicEdit({
+      projectId: "p1",
+      lens: "want",
+      body: { op: "hide", topic_ids: ["t1"] },
+      message: "Hid it",
+      optimistic,
+    });
+    expect(steps).toEqual(["apply", "revert"]);
+  });
+
+  it("keeps a split's or a merge's Undo up while the topics re-sort", async () => {
+    await runTopicEdit({
+      projectId: "p1",
+      lens: "want",
+      body: { op: "split", topic_ids: ["t1"], parts: [] },
+      message: "Split into 3 topics.",
+      lasting: true,
+    });
+    expect(h.snack.mock.calls[0][1].autoHideDuration).toBe(LASTING_MS);
+    await runTopicEdit({
+      projectId: "p1",
+      lens: "want",
+      body: { op: "rename", topic_ids: ["t1"], name: "Refund state" },
+      message: "Renamed",
+    });
+    expect(h.snack.mock.calls[1][1]).not.toHaveProperty("autoHideDuration");
   });
 
   it("offers no Undo when the change can't be undone", async () => {

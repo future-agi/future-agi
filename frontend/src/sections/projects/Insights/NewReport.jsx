@@ -9,7 +9,6 @@ import {
   CircularProgress,
   IconButton,
   LinearProgress,
-  Menu,
   MenuItem,
   Stack,
   TextField,
@@ -68,17 +67,22 @@ import {
   fixedScope,
   reanchorScope,
   sampleSentence,
-  sampleShareTip,
   sampleSizeOptions,
   scopeHeadline,
+  scopeRest,
   seedTopic,
   shownScopeLabel,
   spreadPick,
   storedScope,
   toPopulation,
+  topicCostNote,
 } from "./insightsScope";
 import NewReportTune from "./NewReportTune";
+import { compareGroups, compareText, withCompare } from "./insightsCompare";
+import SampleSizePicker from "./SampleSizePicker";
 import { CreditLimit, ErrorText } from "./parts";
+import { useTopicsConfig } from "src/sections/topics/explore/api/configApi";
+import { useLiveRead } from "src/sections/topics/explore/live/liveApi";
 import { creditWords } from "src/sections/projects/LLMTracing/InstantEval/page/askFilter";
 import PreviewExamples from "./PreviewExamples";
 import ActionCreditNote from "./ActionCreditNote";
@@ -288,97 +292,10 @@ LensPicker.propTypes = {
   disabled: PropTypes.bool,
 };
 
-// The sample as one big number that opens the sizes; how much of the scope
-// it reads is in the tooltip.
-function SamplePicker({
-  unit,
-  sampleSize,
-  total,
-  isLowerBound,
-  handedOver,
-  onChange,
-  disabled,
-}) {
-  const [anchor, setAnchor] = useState(null);
-  const counted = Number.isFinite(total) && !isLowerBound && total > 0;
-  const all = counted && total <= sampleSize;
-  const shown = all ? total : sampleSize;
-  const word = unitWord(unit, shown);
-  return (
-    <Stack direction="row" spacing={1} alignItems="center">
-      <Typography variant="body2" color="text.secondary">
-        Sample
-      </Typography>
-      {/* On the button itself, so focusing it gives the share as its
-          description; a disabled button has no tooltip. */}
-      <Tooltip
-        describeChild
-        arrow
-        title={
-          disabled
-            ? ""
-            : sampleShareTip({ total, isLowerBound, sampleSize, handedOver })
-        }
-      >
-        <Button
-          variant="outlined"
-          color="inherit"
-          aria-label={`Sample size: ${formatCount(shown)} ${word}`}
-          aria-haspopup="menu"
-          aria-expanded={anchor ? "true" : undefined}
-          onClick={(event) => setAnchor(event.currentTarget)}
-          disabled={disabled}
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
-          sx={{ gap: 0.75 }}
-        >
-          <Typography
-            component="span"
-            variant="l3"
-            sx={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}
-          >
-            {formatCount(shown)}
-          </Typography>
-          <Typography component="span" variant="body2" color="text.secondary">
-            {all ? `${word} · all` : word}
-          </Typography>
-        </Button>
-      </Tooltip>
-      <Menu
-        anchorEl={anchor}
-        open={Boolean(anchor)}
-        onClose={() => setAnchor(null)}
-      >
-        {sampleSizeOptions(sampleSize).map((size) => (
-          <MenuItem
-            key={size}
-            selected={size === sampleSize}
-            onClick={() => {
-              setAnchor(null);
-              onChange(size);
-            }}
-          >
-            {formatCount(size)}
-            {counted && size >= total ? " · all" : ""}
-          </MenuItem>
-        ))}
-      </Menu>
-    </Stack>
-  );
-}
-
-SamplePicker.propTypes = {
-  unit: PropTypes.string.isRequired,
-  sampleSize: PropTypes.number.isRequired,
-  total: PropTypes.number,
-  isLowerBound: PropTypes.bool,
-  handedOver: PropTypes.bool,
-  onChange: PropTypes.func.isRequired,
-  disabled: PropTypes.bool,
-};
-
 export default function NewReport({
   projectId,
   seed,
+  sourceShown = false,
   initialLens,
   configs,
   onCancel,
@@ -387,6 +304,17 @@ export default function NewReport({
   const queryClient = useQueryClient();
   const { inHub } = useInsightsHub();
   const canRun = useCanStartRuns();
+  // A report on a topic's units says, by its sample, why it costs more than
+  // Topics did to sort them, with the project's prices where it is billed.
+  const sourceText = String(seed?.source ?? "");
+  const fromTopic =
+    inHub && (Boolean(seed?.topic) || /^Topics(:|$)/.test(sourceText));
+  const topicPricing = useLiveRead(
+    "pricing",
+    { project_id: projectId },
+    fromTopic,
+  );
+  const topicsConfig = useTopicsConfig(fromTopic ? projectId : null);
   const draftCredits = useActionCredits(projectId, "draft");
   const previewCredits = useActionCredits(projectId, "preview");
   const fixedPopulation = useMemo(
@@ -395,6 +323,9 @@ export default function NewReport({
     [seed],
   );
   const fixed = fixedPopulation.length > 0;
+  // A before/after report from a change explanation compares two groups of
+  // its units: the days after the change against the days before.
+  const compare = useMemo(() => compareGroups(seed?.compare), [seed]);
   const [draft, setDraft] = useState(() => initialDraft(seed, initialLens));
   const [touched, setTouched] = useState(() => ({
     unit: Boolean(UNITS[seed?.unit]),
@@ -407,25 +338,56 @@ export default function NewReport({
   const [startPhase, setStartPhase] = useState("");
   const update = (patch) => setDraft((current) => ({ ...current, ...patch }));
 
-  // Default unit: sessions when the project has them, else traces.
-  const probing = !touched.unit && !lensFor(draft.lens).unit;
-  const hasSessions = useHasSessions(projectId, probing);
+  // Default unit: sessions when the project has them, else traces. In the
+  // hub the answer also keeps Sessions and Users off where there are none.
+  // In the hub a lens that reads one unit (Personas) waits for the answer
+  // too: a project without users reads traces instead.
+  const lensReads = lensFor(draft.lens).unit;
+  const probing = !touched.unit && (!lensReads || (inHub && !fixed));
+  const hasSessions = useHasSessions(projectId, probing || (inHub && !fixed));
+  // A project without sessions or users, in the hub: it reads traces only,
+  // Personas included, as the design keeps Traces there.
+  const noSessions = inHub && !fixed && hasSessions.data === false;
+  // Why a unit can't be picked, or "": a lens that reads one unit only
+  // (Personas reads users), or a project without sessions or users.
+  const lensUnit = noSessions ? undefined : lensReads;
+  const unitLock = (unit) => {
+    if (fixed) return "";
+    if (lensUnit && unit !== lensUnit)
+      return `${lensFor(draft.lens).title} always reads ${UNITS[lensUnit].plural}`;
+    if (
+      inHub &&
+      hasSessions.data === false &&
+      (unit === "sessions" || unit === "users")
+    )
+      return "This project has no sessions or users";
+    return "";
+  };
   const defaultUnit = hasSessions.data === false ? "traces" : "sessions";
   // Until then, and until the effect below has moved the unit, the unit may
-  // still change: counting sessions first would cost an estimate that is
-  // thrown away. A unit the user chose is final, so a probe still in flight
-  // holds nothing up.
+  // still change. Sessions, the default, is counted beside the check rather
+  // than after it: the check reads the whole sessions list and can take
+  // longer than the count, and most projects have sessions. A project
+  // without them throws that one count away and counts traces. Another
+  // unit (Users, for Personas) still waits for the check. A unit the user
+  // chose is final, so a check still in flight holds nothing up.
+  // A unit the project can't read, which the effect below moves to traces.
+  const unreadable =
+    hasSessions.data === false &&
+    (draft.unit === "sessions" || (noSessions && draft.unit === "users"));
   const unitSettling =
     !fixed &&
     !touched.unit &&
-    ((probing && hasSessions.isLoading) ||
-      (hasSessions.data === false && draft.unit === "sessions"));
+    ((probing && hasSessions.isLoading && draft.unit !== "sessions") ||
+      unreadable);
   useEffect(() => {
     if (touched.unit || fixed || hasSessions.data !== false) return;
     setDraft((current) =>
-      current.unit === "sessions" ? withUnit(current, "traces") : current,
+      current.unit === "sessions" || (noSessions && current.unit === "users")
+        ? withUnit(current, "traces")
+        : current,
     );
-  }, [hasSessions.data, touched.unit, fixed]);
+  }, [hasSessions.data, touched.unit, fixed, noSessions]);
 
   // The agent rarely changes between reports; start from the last one's.
   const priorAgent = useMemo(
@@ -448,7 +410,7 @@ export default function NewReport({
     if (!touched.question) patch.question = next.question;
     let unit = null;
     if (!touched.unit && !fixed) {
-      if (next.unit) unit = next.unit;
+      if (next.unit) unit = noSessions ? "traces" : next.unit;
       else if (previous.unit) unit = defaultUnit;
     }
     setDraft((current) => {
@@ -485,11 +447,21 @@ export default function NewReport({
     search: settledScope.search,
     enabled: !fixed && Boolean(count.data) && !serverExamples,
   });
+  // No sessions counted beside a check still out doesn't yet mean an empty
+  // scope: a project without sessions counts traces once the check answers.
+  // Until then the form is still counting, not saying the scope is empty.
+  const sessionsUnconfirmed =
+    !fixed &&
+    probing &&
+    hasSessions.isLoading &&
+    draft.unit === "sessions" &&
+    count.data?.total === 0;
   // A new scope is being counted; a Users count still climbing ("N+") is
   // read again on its own and needn't hold anything up.
   const counting =
     !fixed &&
     (unitSettling ||
+      sessionsUnconfirmed ||
       count.isLoading ||
       count.isPlaceholderData ||
       settledScope !== countScope);
@@ -510,6 +482,7 @@ export default function NewReport({
   const scopePending =
     !fixed &&
     (unitSettling ||
+      sessionsUnconfirmed ||
       settledScope !== countScope ||
       (!countFresh && !count.isError && countedKey !== countKey));
   const population = fixed
@@ -634,15 +607,25 @@ export default function NewReport({
   const creditBlocker = creditLimited
     ? credits.message || "The credits left this month don't cover this report."
     : "";
-  const blocker = questionMissing
-    ? inHub
-      ? "Add a question to run the report"
-      : "Write the question this report should answer."
-    : attributeProblem
-      ? "Fix the attribute keys first."
-      : noData
-        ? `There are no ${UNITS[draft.unit].plural} in this scope.`
-        : creditBlocker;
+  // An install that can't run reports at all (no license for the managed
+  // models) says so before Run report, rather than failing the run.
+  const setupBlocker =
+    (fixed ? handedCost.data?.setup : count.data?.setup)?.message || "";
+  // The footer says the setup first; an empty question then says so under
+  // the field instead, so both show.
+  const questionUnder =
+    inHub && canRun && questionMissing && Boolean(setupBlocker);
+  const blocker = setupBlocker
+    ? setupBlocker
+    : questionMissing
+      ? inHub
+        ? "Add a question to run the report"
+        : "Write the question this report should answer."
+      : attributeProblem
+        ? "Fix the attribute keys first."
+        : noData
+          ? `There are no ${UNITS[draft.unit].plural} in this scope.`
+          : creditBlocker;
 
   const runReport = () =>
     starting.run(async () => {
@@ -671,7 +654,8 @@ export default function NewReport({
         buildRunPayload({
           projectId,
           draft: { ...draft, name: draft.name.trim() || namePlaceholder },
-          scope,
+          // The report keeps the groups it compares with its scope.
+          scope: withCompare(scope, compare),
           population: rows,
         }),
       );
@@ -687,10 +671,28 @@ export default function NewReport({
     isLowerBound: population?.isLowerBound,
     sampleSize: draft.sampleSize,
     handedOver: fixed,
+    // A map selection's rows are a sample of it: never "all" of it.
+    ofTotal: fixed ? seed?.represents : undefined,
   });
   const estimate = Number.isFinite(shownTotal)
     ? estimateMinutes(effectiveSample(shownTotal, draft.sampleSize))
     : "";
+  // While something keeps Run report off (the install's setup, a missing
+  // question), the time and cost still show, as the design's footer does.
+  // Not for a scope with nothing in it, which has no run to estimate.
+  const blockedEstimate =
+    blocker && !noData && estimate && !counting && !costing
+      ? [
+          estimate,
+          credits?.estimate > 0 && creditWords(credits.estimate),
+          "it keeps running if you leave",
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : "";
+  // Outside the hub, what the handed-over label adds to its source, so a
+  // category's rows name their report once.
+  const seedRest = scopeRest(seed?.label, seed?.source);
   // Inside the hub the scope reads as one line, its count first.
   const headline = fixed
     ? scopeHeadline({
@@ -746,7 +748,8 @@ export default function NewReport({
         sx={{ mb: 0 }}
       />
 
-      {seed?.source && (
+      {/* In the hub the page's own banner says where it came from. */}
+      {seed?.source && !sourceShown && (
         <Alert
           severity="info"
           icon={<Iconify icon="solar:link-linear" width={18} />}
@@ -771,7 +774,14 @@ export default function NewReport({
             required={draft.lens === "custom"}
             autoFocus={draft.lens === "custom" && !draft.question}
             InputLabelProps={{ shrink: true }}
-            helperText={`The report's heading and what its summary answers · ${draft.question.length}/500`}
+            // In the hub, while the install's setup holds the footer, an
+            // empty question still says so here, as the design's red line.
+            error={questionUnder}
+            helperText={
+              questionUnder
+                ? "Add a question to run the report"
+                : `The report's heading and what its summary answers · ${draft.question.length}/500`
+            }
           />
           <Box>
             <Typography variant="subtitle2" sx={{ mb: 0.75 }}>
@@ -801,11 +811,26 @@ export default function NewReport({
                   aria-label={inHub ? "Analyse each" : "What each item is"}
                   disabled={fixed || busy}
                 >
-                  {UNIT_ORDER.map((unit) => (
-                    <ToggleButton key={unit} value={unit}>
-                      {UNITS[unit].title}
-                    </ToggleButton>
-                  ))}
+                  {UNIT_ORDER.map((unit) => {
+                    const lock = unitLock(unit);
+                    const button = (
+                      <ToggleButton
+                        key={unit}
+                        value={unit}
+                        disabled={Boolean(lock)}
+                      >
+                        {UNITS[unit].title}
+                      </ToggleButton>
+                    );
+                    // A unit that can't be read says why on hover.
+                    return lock ? (
+                      <Tooltip key={unit} title={lock} arrow describeChild>
+                        <span>{button}</span>
+                      </Tooltip>
+                    ) : (
+                      button
+                    );
+                  })}
                 </ToggleButtonGroup>
               </Tooltip>
               <Typography variant="body2" color="text.secondary">
@@ -818,6 +843,19 @@ export default function NewReport({
 
       <Step number={2} title="Which data">
         <Stack spacing={2}>
+          {compare && (
+            <Stack
+              direction="row"
+              alignItems="center"
+              gap={1}
+              data-testid="report-groups"
+            >
+              <Iconify icon="solar:transfer-horizontal-linear" width={16} />
+              <Typography variant="body2">
+                Compares {compareText(compare)}
+              </Typography>
+            </Stack>
+          )}
           {fixed ? (
             <Section
               variant="plain"
@@ -841,9 +879,7 @@ export default function NewReport({
                     {unitWord(draft.unit, fixedPopulation.length)}
                   </strong>
                   {seed?.source ? ` from ${seed.source}` : ""}
-                  {seed?.label && seed.label !== seed?.source
-                    ? ` · ${seed.label}`
-                    : ""}
+                  {seedRest ? ` · ${seedRest}` : ""}
                 </Typography>
               )}
             </Section>
@@ -913,14 +949,28 @@ export default function NewReport({
                   ) : null}
                 </Box>
               )}
-              <SamplePicker
-                unit={draft.unit}
-                sampleSize={draft.sampleSize}
+              {/* One big number, as the design draws the sample; its tooltip
+                  says what share of the scope that is. */}
+              <SampleSizePicker
+                value={draft.sampleSize}
+                options={sampleSizeOptions(draft.sampleSize)}
                 total={shownTotal}
                 isLowerBound={Boolean(population?.isLowerBound)}
+                unit={draft.unit}
                 handedOver={fixed}
-                onChange={(size) => update({ sampleSize: size })}
+                ofTotal={fixed ? seed?.represents : undefined}
+                costNote={
+                  fromTopic
+                    ? topicCostNote({
+                        one: UNITS[draft.unit]?.noun,
+                        pricing: topicPricing.data,
+                        model: topicsConfig.data?.reading_model,
+                        basic: topicsConfig.data?.reading_mode === "basic",
+                      })
+                    : undefined
+                }
                 disabled={busy}
+                onChange={(size) => update({ sampleSize: size })}
               />
             </Stack>
           ) : (
@@ -1238,15 +1288,38 @@ export default function NewReport({
               </Typography>
             ) : (
               // Wraps rather than cuts off: a refusal is read whole, with
-              // its way to billing.
-              <Typography variant="body2" color="text.secondary">
+              // its way to billing. In the hub a missing question is the
+              // design's red line, as it is what keeps Run report off.
+              <Typography
+                variant="body2"
+                color={
+                  canRun && (setupBlocker || (inHub && questionMissing))
+                    ? "status.danger.fg"
+                    : "text.secondary"
+                }
+              >
                 {!canRun ? (
                   VIEWER_CANT_RUN
                 ) : blocker ? (
-                  <ErrorText
-                    message={blocker}
-                    billing={blocker === creditBlocker && !credits.unavailable}
-                  />
+                  <>
+                    <ErrorText
+                      message={blocker}
+                      billing={
+                        blocker === creditBlocker && !credits.unavailable
+                      }
+                    />
+                    {/* As the design's footer: what the run would take
+                        stays in view beside what keeps it off. */}
+                    {blockedEstimate && (
+                      <Box
+                        component="span"
+                        data-testid="report-blocked-estimate"
+                        sx={{ display: "block", color: "text.secondary" }}
+                      >
+                        {blockedEstimate}
+                      </Box>
+                    )}
+                  </>
                 ) : !sentence && (counting || costing) ? (
                   // While the scope is counted, a sentence of its own rather
                   // than the tail of one.
@@ -1302,6 +1375,8 @@ export default function NewReport({
 NewReport.propTypes = {
   projectId: PropTypes.string.isRequired,
   seed: PropTypes.object,
+  // The page already shows where the seed came from (the hub's banner).
+  sourceShown: PropTypes.bool,
   initialLens: PropTypes.string,
   configs: PropTypes.array,
   onCancel: PropTypes.func.isRequired,

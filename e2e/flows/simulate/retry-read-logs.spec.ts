@@ -58,7 +58,7 @@ test('SIM-E2E-125: Retry read on a failed reading shows only the running attempt
     ],
     backendChecks: [
       'GET /simulate/agent-definitions/{id}/versions/{version}/logs/ before the retry is not live, names the old sandbox, has a finished_at and draws "Model calls: 6 / 60"',
-      'POST /simulate/agent-definitions/{id}/versions/{version}/retry/ answers 200',
+      'POST /simulate/agent-definitions/{id}/versions/{version}/retry/ answers 202',
       'PG simulate_harness_agent_version_runtime keeps source_scan and preflighted_at after the retry, and no longer holds the failed reading or the old sandbox meta',
       'the same logs GET after the retry is live with finished_at null, not the old sandbox, no error entries, and no entry with "Model calls" or "504"',
     ],
@@ -139,7 +139,7 @@ test('SIM-E2E-125: Retry read on a failed reading shows only the running attempt
       { timeout: UI_READY },
     );
     await banner.getByRole('button', { name: 'Retry read', exact: true }).click();
-    expect((await retried).status()).toBe(200);
+    expect((await retried).status()).toBe(202);
     await expect(banner).toHaveText(/^(Checking|Reading|Storing the code of) v\d+/, { timeout: UI_READY });
   });
 
