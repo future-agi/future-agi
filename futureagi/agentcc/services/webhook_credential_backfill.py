@@ -30,6 +30,7 @@ Output is counts only: never an id, address, header name or value.
 
 import json
 from collections import Counter
+from typing import Any
 
 from django.db import transaction
 
@@ -83,6 +84,7 @@ def _context(row, field):
 def _encrypt_field(row, field, original):
     """Return (ciphertext, preserved) for one clear value."""
     trusted = _context(row, field)
+    material: dict[str, Any] | str
     if field == "headers":
         try:
             material = header_map(original)
@@ -143,7 +145,7 @@ def encrypt_legacy_webhook_credentials(model, *, using="default", write=print):
     """
     rows = model._base_manager.using(using)
     legacy = _legacy_rows(model).using(using)
-    counts = Counter()
+    counts: Counter[str] = Counter()
     if not legacy.exists():
         return counts
     problem = key_problem()
