@@ -268,6 +268,7 @@ describe("parseVersionResponse", () => {
         {
           id: "n1",
           type: "atomic",
+          node_template_name: "llm_prompt",
           name: "My Prompt",
           position: { x: 100, y: 200 },
           promptTemplate: {
@@ -312,15 +313,16 @@ describe("parseVersionResponse", () => {
         {
           id: "n1",
           type: "atomic",
+          node_template_name: "llm_prompt",
           name: "Node",
           promptTemplate: { model: "gpt-4", messages: [] },
           ports: [
             {
               id: "port-1",
               key: "response",
-              displayName: "response",
+              display_name: "response",
               direction: "output",
-              dataSchema: { type: "string" },
+              data_schema: { type: "string" },
               required: false,
             },
           ],
@@ -341,6 +343,7 @@ describe("parseVersionResponse", () => {
         {
           id: "n1",
           type: "atomic",
+          node_template_name: "llm_prompt",
           name: "Source",
           promptTemplate: { model: "gpt-4", messages: [] },
           ports: [],
@@ -348,6 +351,7 @@ describe("parseVersionResponse", () => {
         {
           id: "n2",
           type: "atomic",
+          node_template_name: "llm_prompt",
           name: "Target",
           promptTemplate: { model: "gpt-4", messages: [] },
           ports: [],
@@ -367,6 +371,7 @@ describe("parseVersionResponse", () => {
         {
           id: "n1",
           type: "atomic",
+          node_template_name: "llm_prompt",
           name: "Source",
           node_template_id: "tpl-backend",
           prompt_template: {
@@ -390,6 +395,7 @@ describe("parseVersionResponse", () => {
         {
           id: "n2",
           type: "atomic",
+          node_template_name: "llm_prompt",
           name: "Target",
           node_template_id: "tpl-backend",
           prompt_template: {
@@ -460,6 +466,7 @@ describe("parseVersionResponse", () => {
         {
           id: "n1",
           type: "atomic",
+          node_template_name: "llm_prompt",
           name: "Node",
           promptTemplate: {
             model: "gpt-4",
@@ -497,6 +504,7 @@ describe("parseVersionResponse", () => {
         {
           id: "n1",
           type: "atomic",
+          node_template_name: "llm_prompt",
           name: "Node",
           promptTemplate,
           ports: [],
@@ -543,12 +551,13 @@ describe("round-trip: buildVersionPayload → parseVersionResponse", () => {
         promptTemplate: n.prompt_template,
         position: n.position,
         nodeTemplateId: n.node_template_id,
+        node_template_name: "llm_prompt",
         ports: (n.ports || []).map((p) => ({
           id: p.id,
           key: p.key,
-          displayName: p.display_name,
+          display_name: p.display_name,
           direction: p.direction,
-          dataSchema: p.data_schema,
+          data_schema: p.data_schema,
           required: p.required,
         })),
       })),
@@ -625,11 +634,12 @@ describe("edge cases", () => {
           {
             id: "n1",
             type: "atomic",
+            node_template_name: "llm_prompt",
             name: "Node 1",
             promptTemplate: { model: "gpt-4", messages: [] },
             position: { x: 0, y: 0 },
             ports: [
-              { key: "response", displayName: "response", direction: "output" },
+              { key: "response", display_name: "response", direction: "output" },
             ],
           },
         ],
@@ -647,6 +657,7 @@ describe("edge cases", () => {
           {
             id: "n1",
             type: "atomic",
+            node_template_name: "llm_prompt",
             name: "Node 1",
             promptTemplate: { model: "gpt-4", messages: [] },
             position: { x: 0, y: 0 },
@@ -654,7 +665,7 @@ describe("edge cases", () => {
               {
                 id: "p1",
                 key: "response",
-                displayName: "response",
+                display_name: "response",
                 direction: "output",
               },
             ],
@@ -674,6 +685,7 @@ describe("edge cases", () => {
           {
             id: "n1",
             type: "atomic",
+            node_template_name: "llm_prompt",
             name: "Node 1",
             promptTemplate: { model: "gpt-4", messages: null },
             position: { x: 0, y: 0 },
@@ -827,12 +839,19 @@ describe("edge cases", () => {
     it("coerces malformed stored positions to { x: 0, y: 0 } in parseVersionResponse", () => {
       const result = parseVersionResponse({
         nodes: [
-          { id: "n1", type: "atomic", name: "Bad null", position: { x: null } },
+          {
+            id: "n1",
+            type: "atomic",
+            node_template_name: "llm_prompt",
+            name: "Bad null",
+            position: { x: null },
+          },
           { id: "n2", type: "atomic", name: "Empty", position: {} },
           { id: "n3", type: "atomic", name: "List", position: [1, 2] },
           {
             id: "n4",
             type: "atomic",
+            node_template_name: "llm_prompt",
             name: "Valid",
             position: { x: 10, y: 20 },
           },
