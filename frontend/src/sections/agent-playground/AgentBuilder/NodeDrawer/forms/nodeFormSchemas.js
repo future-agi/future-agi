@@ -395,7 +395,7 @@ export const codeExecutionNodeFormSchema = z.object({
     .number()
     .int("Timeout must be a whole number")
     .min(1, "Timeout must be at least 1 second")
-    .max(300, "Timeout must be 300 seconds or less")
+    .max(45, "Timeout must be 45 seconds or less")
     .optional()
     .default(30),
 });
