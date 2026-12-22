@@ -49,7 +49,11 @@ LIST_CACHE_SECONDS = 300
 PAGE_SIZE = 50
 SUSPENDED_MESSAGE = "The GitHub App installation is suspended on GitHub."
 _GITHUB_PER_PAGE = 100
-_GITHUB_MAX_PAGES = 200
+_GITHUB_MAX_PAGES = 10
+# Only the installation's repository list may page this deep: it is cached and
+# an org can grant the app far more than 1,000 repositories. Branches and the
+# user's installations are read inside one web request and keep the 10-page cap.
+_GITHUB_REPOSITORY_MAX_PAGES = 200
 _READ_TOKEN_SECONDS = 55 * 60
 _READ_TOKEN_RETRY_SECONDS = 60
 _read_tokens: dict[str, tuple[str, float]] = {}
@@ -152,12 +156,18 @@ def _next_page_url(response: requests.Response) -> tuple[bool, str | None]:
 
 
 def _paged(
-    url: str, token: str, *, key: str | None, code: str, message: str
+    url: str,
+    token: str,
+    *,
+    key: str | None,
+    code: str,
+    message: str,
+    max_pages: int = _GITHUB_MAX_PAGES,
 ) -> Iterator[dict[str, Any]]:
     next_url: str | None = url
     params: dict[str, int] | None = {"per_page": _GITHUB_PER_PAGE, "page": 1}
     seen: set[tuple[str, int | None]] = set()
-    for page in range(1, _GITHUB_MAX_PAGES + 1):
+    for page in range(1, max_pages + 1):
         if next_url is None:
             return
         visit_key = (next_url, params["page"] if params else None)
@@ -981,6 +991,7 @@ def _installation_repositories(installation_id: str) -> list[Repository]:
                 key="repositories",
                 code="github_repositories_unreadable",
                 message="GitHub did not list the installation's repositories",
+                max_pages=_GITHUB_REPOSITORY_MAX_PAGES,
             )
             if item.get("id") and item.get("full_name")
         ]
