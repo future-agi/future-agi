@@ -368,7 +368,10 @@ function PickFromGitHub({
             )}
           />
         </Box>
-        <Box sx={{ width: { xs: "100%", sm: 220 }, flexShrink: 0 }}>
+        <Box
+          data-testid="github-branch-picker"
+          sx={{ width: { xs: "100%", sm: 280, md: 320 }, minWidth: 0, flexShrink: 0 }}
+        >
           <Stack
             direction="row"
             alignItems="center"
@@ -391,11 +394,13 @@ function PickFromGitHub({
               value ? (
                 <Box
                   component="span"
+                  title={value}
                   sx={{
                     fontFamily: MONO,
                     display: "block",
                     overflow: "hidden",
                     textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
                   }}
                 >
                   {value}
@@ -536,7 +541,10 @@ function PasteLink({ link, onLink, branch, onBranch, onCommit, onPick }) {
             helper="Public repositories only. Private ones need the GitHub App. Paste the link, press Enter or leave the field to find its agents."
           />
         </Box>
-        <Box sx={{ width: { xs: "100%", sm: 220 }, flexShrink: 0 }}>
+        <Box
+          data-testid="github-link-branch-picker"
+          sx={{ width: { xs: "100%", sm: 280, md: 320 }, minWidth: 0, flexShrink: 0 }}
+        >
           <Field
             label="Branch or tag"
             mono

@@ -1501,4 +1501,36 @@ describe("GitHubConnectFlow", () => {
       entry: "agents/support/server.py",
     });
   });
+
+  it("renders a widened branch picker with full branch name title in GitHub App mode", () => {
+    const longBranch = "feat/connected-agent-branch-picker-full-name";
+    githubState.data = { id: "conn-1", display_name: "acme" };
+    startAt({
+      mode: "app",
+      repository: {
+        id: 1,
+        full_name: "acme/support-agent",
+        default_branch: longBranch,
+      },
+      branch: longBranch,
+    });
+
+    const branchPicker = screen.getByTestId("github-branch-picker");
+    expect(branchPicker).toBeInTheDocument();
+    const selected = within(branchPicker).getByText(longBranch);
+    expect(selected).toHaveAttribute("title", longBranch);
+  });
+
+  it("renders the side-by-side branch field in paste-link mode", () => {
+    const longBranch = "release/2026-12-connected-agent-patch";
+    startAt({
+      mode: "link",
+      link: "acme/support-agent",
+      linkBranch: longBranch,
+    });
+
+    const linkBranchPicker = screen.getByTestId("github-link-branch-picker");
+    expect(linkBranchPicker).toBeInTheDocument();
+    expect(within(linkBranchPicker).getByDisplayValue(longBranch)).toBeInTheDocument();
+  });
 });
