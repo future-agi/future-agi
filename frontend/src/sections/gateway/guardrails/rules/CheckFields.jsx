@@ -10,16 +10,20 @@ import TextField from "@mui/material/TextField";
 import { useQuery } from "@tanstack/react-query";
 
 import axios, { endpoints } from "src/utils/axios";
-import { invalidSelectValue } from "../catalog/form-model";
+import {
+  hasOption,
+  invalidSelectValue,
+  optionValue,
+} from "../catalog/form-model";
 import {
   isCloudFutureAgiBaseUrl,
   isSelfHostedOrigin,
 } from "../../settings/guardrailChecks";
 
-const selectOption = (option) =>
-  option && typeof option === "object"
-    ? option
-    : { value: option, label: option };
+const selectOption = (option) => ({
+  value: optionValue(option),
+  label: option && typeof option === "object" ? option.label : option,
+});
 
 // Options an async field fetches (today only Future AGI's Protect templates).
 function useAsyncOptions(fetchKey) {
@@ -176,9 +180,9 @@ export default function CheckField({
           {!invalidSelectValue(field, value) &&
             typeof value === "string" &&
             value !== "" &&
-            !(field.options || []).some(
-              (option) => selectOption(option).value === value,
-            ) && <MenuItem value={value}>{value}</MenuItem>}
+            !hasOption(field, value) && (
+              <MenuItem value={value}>{value}</MenuItem>
+            )}
           {(field.options || []).map(selectOption).map((option) => (
             <MenuItem key={option.value} value={option.value}>
               {option.label}
