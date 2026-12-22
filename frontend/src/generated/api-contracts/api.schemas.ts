@@ -5042,6 +5042,13 @@ export interface GatewayConfigLoggingApi {
   content_mode?: string;
 }
 
+export interface GatewayGuardrailPipelineApi {
+  enabled: boolean;
+  fail_open?: boolean;
+  /** @minLength 1 */
+  mode?: string;
+}
+
 export type GatewayStatusApiDeploymentProfile =
   (typeof GatewayStatusApiDeploymentProfile)[keyof typeof GatewayStatusApiDeploymentProfile];
 
@@ -5119,6 +5126,7 @@ export interface GatewayConfigResultApi {
   updated_at?: string;
   providers: GatewayConfigResultApiProviders;
   logging?: GatewayConfigLoggingApi;
+  guardrail_pipeline?: GatewayGuardrailPipelineApi;
   gateway: GatewayStatusApi;
 }
 

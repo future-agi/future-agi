@@ -187603,6 +187603,27 @@
                 }
             }
         },
+        "GatewayGuardrailPipeline": {
+            "required": [
+                "enabled"
+            ],
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "title": "Enabled",
+                    "type": "boolean"
+                },
+                "fail_open": {
+                    "title": "Fail open",
+                    "type": "boolean"
+                },
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
         "GatewayStatus": {
             "required": [
                 "status"
@@ -187751,6 +187772,9 @@
                 },
                 "logging": {
                     "$ref": "#/definitions/GatewayConfigLogging"
+                },
+                "guardrail_pipeline": {
+                    "$ref": "#/definitions/GatewayGuardrailPipeline"
                 },
                 "gateway": {
                     "$ref": "#/definitions/GatewayStatus"
