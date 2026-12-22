@@ -122,6 +122,24 @@ describe("resolveTraceListSources", () => {
     ).toBe(false);
   });
 
+  it("keeps Trace/Span lists active for mixed projects where backend returns has_voice_calls=false", () => {
+    const sources = resolveTraceListSources({
+      ...loading,
+      projectDetail: { source: "observe", has_voice_calls: false },
+      isSuccess: true,
+    });
+    expect(sources).toEqual({
+      confirmedSource: "observe",
+      requestSource: "observe",
+    });
+    expect(
+      isTraceListProjectReady({
+        projectId: "project-1",
+        projectSource: sources.confirmedSource,
+      }),
+    ).toBe(true);
+  });
+
   it("never confirms from placeholder data", () => {
     expect(
       resolveTraceListSources({

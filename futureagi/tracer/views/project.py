@@ -270,24 +270,26 @@ def _project_has_traces(project_id: str) -> bool | None:
 def _project_has_voice_calls(
     project: Project, *, has_traces: bool | None = None
 ) -> bool:
-    """Detect whether an Observe project has voice/conversation root spans.
+    """Detect whether an Observe project should open in the voice call grid.
 
     Simulator projects always use the voice call grid without touching ClickHouse.
-    Empty projects (``has_traces is False``) short-circuit to ``False`` without an
-    extra ClickHouse read. SDK-instrumented voice projects probe ClickHouse via
-    the bounded ``_has_voice_conversation_roots`` helper and fail open to ``False``
-    on errors.
+    Empty or probe-unavailable projects (``has_traces is not True``) short-circuit
+    to ``False`` without an extra ClickHouse read. SDK-instrumented voice projects
+    probe ClickHouse via the bounded 30-day ``_has_recent_voice_only_roots`` helper
+    (requiring recent conversation roots and no recent non-conversation roots so
+    mixed text+voice projects keep standard Trace/Span mode) and fail open to
+    ``False`` on errors.
     """
     if getattr(project, "source", None) == ProjectSourceChoices.SIMULATOR.value:
         return True
-    if has_traces is False:
+    if has_traces is not True:
         return False
     try:
-        from tracer.views.trace import _has_voice_conversation_roots
+        from tracer.views.trace import _has_recent_voice_only_roots
 
         deadline = ReadDeadline.start(_PROJECT_HAS_TRACES_TIMEOUT_MS)
         return bool(
-            _has_voice_conversation_roots(str(project.id), read_deadline=deadline)
+            _has_recent_voice_only_roots(str(project.id), read_deadline=deadline)
         )
     except Exception:
         logger.warning(
