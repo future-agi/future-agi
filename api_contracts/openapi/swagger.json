@@ -211316,6 +211316,11 @@
                     "title": "Is active",
                     "type": "boolean"
                 },
+                "reconnect_required": {
+                    "title": "Reconnect required",
+                    "type": "boolean",
+                    "readOnly": true
+                },
                 "client_name": {
                     "title": "Client name",
                     "type": "string",
