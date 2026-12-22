@@ -481,6 +481,7 @@ def test_partial_legacy_playback_survives_until_verified_replacement(
         stereo_recording_url=stereo,
         recording_available=True,
         provider_call_data=data,
+        test_execution_id=None,
     )
     serializer = CallExecutionDetailSerializer()
     before = serializer.get_recordings(call)
@@ -566,6 +567,7 @@ def test_feeder_retry_preserves_completed_preupgrade_call(
         stereo_recording_url=saved["stereo"],
         simulation_call_type="voice",
         call_metadata={"call_direction": "inbound"},
+        test_execution_id=None,
         provider_call_data={
             PROVIDER_KEY: {
                 "egress_id": "EG_1",

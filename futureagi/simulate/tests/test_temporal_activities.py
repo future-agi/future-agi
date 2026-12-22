@@ -2593,7 +2593,6 @@ class TestFetchAndPersistCallResultActivity:
         from ee.voice.services.livekit.service import LivekitService
         from ee.voice.services.types.voice import CostBreakdown
         from simulate.temporal.types.activities import FetchAndPersistCallResultInput
-        from simulate.views.livekit_api import _handle_egress_ended
         from tfc.temporal.common.heartbeat import Heartbeater
 
         call_id = str(call_execution.id)
@@ -2616,22 +2615,13 @@ class TestFetchAndPersistCallResultActivity:
         )
 
         async def publish_new_recording():
-            # The webhook updates the ID and raw files. A second recording
-            # writer then publishes the new tracks.
-            await _handle_egress_ended(
-                MagicMock(
-                    room=None,
-                    egress_info=MagicMock(
-                        room_name=room,
-                        egress_id="EG_2",
-                        file_results=[MagicMock(filename="raw/two.ogg")],
-                    ),
-                )
-            )
+            # A newer dispatch binds EG_2 and a second recording writer
+            # publishes its tracks concurrently with the in-flight EG_1 save.
             current = await CallExecution.objects.aget(pk=call_id)
             current_lk = current.provider_call_data["livekit"]
-            assert current_lk["egress_id"] == "EG_2"
             current_lk.update(
+                egress_id="EG_2",
+                recording_files=["raw/two.ogg"],
                 recording_source={"call_id": call_id, "egress_id": "EG_2"},
                 recording=new,
                 assistant_recording_url=new["assistant"],
