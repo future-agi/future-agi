@@ -77,7 +77,7 @@ func LicenseAuth(cfg config.LicenseAuthConfig, store *redisstate.LicenseStore, k
 				return
 			}
 			if len(keys) == 0 {
-				models.WriteError(w, models.ErrServiceUnavailable("license verification unavailable"))
+				writeKeyError(w, r, models.ErrServiceUnavailable("license verification unavailable"))
 				return
 			}
 
@@ -100,7 +100,7 @@ func LicenseAuth(cfg config.LicenseAuthConfig, store *redisstate.LicenseStore, k
 			}
 			if rawToken == "" {
 				if isManagedEndpoint(r) {
-					models.WriteError(w, models.ErrUnauthorized("Missing managed service token"))
+					writeKeyError(w, r, models.ErrUnauthorized("Missing managed service token"))
 					return
 				}
 				next.ServeHTTP(w, r)
@@ -112,7 +112,7 @@ func LicenseAuth(cfg config.LicenseAuthConfig, store *redisstate.LicenseStore, k
 			// the pipeline auth plugin.
 			if !looksLikeJWT(rawToken) {
 				if isManagedEndpoint(r) && !allowNonJWT {
-					models.WriteError(w, models.ErrUnauthorized("Invalid or missing managed service token"))
+					writeKeyError(w, r, models.ErrUnauthorized("Invalid or missing managed service token"))
 					return
 				}
 				next.ServeHTTP(w, r)
@@ -121,18 +121,18 @@ func LicenseAuth(cfg config.LicenseAuthConfig, store *redisstate.LicenseStore, k
 
 			claims, err := verifyLicenseToken(rawToken, keys, cfg)
 			if err != nil {
-				models.WriteError(w, models.ErrUnauthorized("Invalid managed service token"))
+				writeKeyError(w, r, models.ErrUnauthorized("Invalid managed service token"))
 				return
 			}
 
 			if err := authorizeManagedRequest(r, claims); err != nil {
-				models.WriteError(w, models.ErrForbidden(err.Error()))
+				writeKeyError(w, r, models.ErrForbidden(err.Error()))
 				return
 			}
 
 			resv, apiErr := authorizeRuntimeState(claims, cfg, store)
 			if apiErr != nil {
-				models.WriteError(w, apiErr)
+				writeKeyError(w, r, apiErr)
 				return
 			}
 

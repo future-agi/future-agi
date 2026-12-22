@@ -299,7 +299,7 @@ func refuseScope(w http.ResponseWriter, r *http.Request, scopes KeyScopes, keyID
 	scopes.Refusals.Report(keyscope.Refusal{KeyID: keyID, Code: keyscope.CodeScopeDenied,
 		Method: r.Method, Path: httppath.Canonical(r.URL.Path)})
 	apiErr := keyscope.ErrScopeDenied(sc, r.Method, httppath.Canonical(r.URL.Path))
-	models.WriteError(w, apiErr)
+	writeKeyError(w, r, apiErr)
 	notifyGateRefusal(w, r, apiErr)
 }
 
