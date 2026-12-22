@@ -183,6 +183,8 @@ const ObserveToolbar = ({
   activeFilterCount,
   canSaveView: canSaveViewProp,
   onSaveView,
+  saveViewLabel = "Save view",
+  isSavingView = false,
   isFilterOpen,
   onFilterToggle,
   onApplyExtraFilters,
@@ -256,6 +258,7 @@ const ObserveToolbar = ({
   // The action's label, for a caller whose action saves without sharing;
   // DisplayPanel says "Share with project" otherwise.
   setDefaultLabel,
+  onSaveAsNewView,
   // External filter anchor (compare mode)
   externalFilterAnchor,
   // Compare mode: which graph's filter is being edited
@@ -920,8 +923,14 @@ const ObserveToolbar = ({
           {/* Save view — updates the currently-active saved view in place
               when its state has diverged from the saved baseline. The "+"
               button in the tab bar handles save-as-new. */}
+          {canSaveView && !isPhone && saveViewLabel === "Save view" && (
+            <Typography variant="caption" color="text.secondary">
+              Unsaved changes
+            </Typography>
+          )}
           {canSaveView && !isPhone && (
             <Button
+              disabled={isSavingView}
               variant="outlined"
               size="small"
               startIcon={<Iconify icon="solar:diskette-linear" width={14} />}
@@ -937,7 +946,7 @@ const ObserveToolbar = ({
                 },
               }}
             >
-              Save view
+              {isSavingView ? "Saving…" : saveViewLabel}
             </Button>
           )}
 
@@ -1130,6 +1139,7 @@ const ObserveToolbar = ({
             onSetDefaultView={onSetDefaultView}
             setDefaultDisabledReason={setDefaultDisabledReason}
             setDefaultLabel={setDefaultLabel}
+            onSaveAsNewView={onSaveAsNewView}
             isSimulator={isSimulator}
             excludeSimulationCalls={excludeSimulationCalls}
             onToggleSimulationCalls={onToggleSimulationCalls}
@@ -1289,6 +1299,8 @@ ObserveToolbar.propTypes = {
   activeFilterCount: PropTypes.number,
   canSaveView: PropTypes.bool,
   onSaveView: PropTypes.func,
+  saveViewLabel: PropTypes.string,
+  isSavingView: PropTypes.bool,
   isFilterOpen: PropTypes.bool,
   onFilterToggle: PropTypes.func,
   filters: PropTypes.array,
@@ -1352,6 +1364,7 @@ ObserveToolbar.propTypes = {
   onSetDefaultView: PropTypes.func,
   setDefaultDisabledReason: PropTypes.string,
   setDefaultLabel: PropTypes.string,
+  onSaveAsNewView: PropTypes.func,
   externalFilterAnchor: PropTypes.any,
   filterTarget: PropTypes.string,
   onApplyCompareExtraFilters: PropTypes.func,

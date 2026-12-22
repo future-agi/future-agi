@@ -82,6 +82,7 @@ def _stub_job(
         environment_id=environment_id,
         agent_version_id=agent_version_id,
         agent_version=agent_version,
+        schema_version="futureagi.harness-job.v1",
         state=state,
         current_stage=stage,
         current_attempt_number=1,
