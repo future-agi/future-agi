@@ -25,10 +25,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from jinja2.defaults import DEFAULT_TESTS
 from rest_framework import status
-from rest_framework.test import APIClient
 
-from accounts.models import Organization, User
-from accounts.models.workspace import Workspace
 from model_hub.models.api_key import ApiKey
 from model_hub.models.choices import (
     CellStatus,
@@ -40,7 +37,6 @@ from model_hub.models.choices import (
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.experiments import ExperimentsTable
 from model_hub.models.run_prompt import RunPrompter
-from tfc.middleware.workspace_context import set_workspace_context
 
 TTS_MODEL = "openai/tts-1"
 PREVIEW_URL = "/model-hub/develops/preview_run_prompt_column/"
@@ -109,39 +105,6 @@ def user_prompt(text):
 
 
 # ----------------------------------------------------------------- fixtures
-
-
-@pytest.fixture
-def organization(db):
-    return Organization.objects.create(name="TTS-Media Organization")
-
-
-@pytest.fixture
-def user(db, organization):
-    return User.objects.create_user(
-        email="tts-media@example.com",
-        password="testpassword123",
-        name="TTS-Media User",
-        organization=organization,
-    )
-
-
-@pytest.fixture
-def workspace(db, organization, user):
-    return Workspace.objects.create(
-        name="TTS-Media Workspace",
-        organization=organization,
-        is_default=True,
-        created_by=user,
-    )
-
-
-@pytest.fixture
-def auth_client(user, workspace):
-    client = APIClient()
-    client.force_authenticate(user=user)
-    set_workspace_context(workspace=workspace, organization=user.organization)
-    return client
 
 
 @pytest.fixture

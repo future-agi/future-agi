@@ -1363,9 +1363,9 @@ def _jinja2_variable_paths(source, context) -> list:
     tracker.visit(tree)
     lookups = (jinja2_nodes.Getattr, jinja2_nodes.Getitem)
     inner = {
-        id(node.node)
-        for node in tree.find_all(lookups)
-        if _jinja2_lookup_key(node) is not None
+        id(lookup.node)
+        for lookup in tree.find_all(lookups)
+        if isinstance(lookup, lookups) and _jinja2_lookup_key(lookup) is not None
     }
     paths = []
     for raw_node in tree.find_all(lookups + (jinja2_nodes.Name,)):
