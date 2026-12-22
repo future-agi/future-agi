@@ -30,16 +30,18 @@ import type {
 } from "src/generated/api-contracts/api.schemas";
 
 // The deployment's setting, as the capabilities read carries it.
-const caps = vi.hoisted(() => ({ codingAgent: true }));
+const caps = vi.hoisted(() => ({ codingAgent: true, isError: false }));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("src/hooks/useCapabilities")>();
   return {
     ...actual,
     useCapabilities: () => ({
-      data: { coding_agent_attempts_enabled: caps.codingAgent },
+      data: caps.isError
+        ? undefined
+        : { coding_agent_attempts_enabled: caps.codingAgent },
       isLoading: false,
-      isError: false,
+      isError: caps.isError,
     }),
     useFeatureAllowed: () => ({ allowed: true, isLoading: false }),
   };
@@ -101,7 +103,7 @@ const { candidateGroups, headline, stageLabel, stepRows } = await import(
 const { default: OutsideAttemptVerdict } = await import(
   "../OutsideAttemptVerdict"
 );
-const { codingAgentSetup } = await import(
+const { codingAgentSetup, isBriefCopyable } = await import(
   "src/api/simulate-environments/codingAgent"
 );
 const { attemptNote, isUncountedAttempt } = await import(
@@ -109,8 +111,12 @@ const { attemptNote, isUncountedAttempt } = await import(
 );
 
 const SETUP_URL = `${window.location.origin}/dashboard/settings/mcp-server`;
-const attemptFix = (): AgentFixRunDetailApi =>
-  outsideAttemptFix(structuredClone(fixtureFixRun("fix-ready-archive")));
+const attemptFix = (): AgentFixRunDetailApi => {
+  const fix = outsideAttemptFix(
+    structuredClone(fixtureFixRun("fix-ready-archive")),
+  );
+  return { ...fix, request: { ...fix.request, budget_credits: 15 } };
+};
 
 // The candidates' chart reads theme.palette.data, so render with the app theme. The
 // palette's mode reads as a string from its JS, so it is named again here.
@@ -138,6 +144,7 @@ const briefCalls = () =>
 
 beforeEach(() => {
   caps.codingAgent = true;
+  caps.isError = false;
   api.brief = fixtureBrief();
   api.briefStatus = 200;
   api.verdict = fixtureVerdict();
@@ -153,6 +160,19 @@ describe("Copy for coding agent on the Epoch page's ⋯ menu", () => {
     await user.click(screen.getByRole("button", { name: "More actions" }));
     return user;
   }
+
+  it("is not on the menu for paid/engine Epochs even when the setting is on (A14)", async () => {
+    await openMenu(structuredClone(fixtureFixRun("fix-ready-archive")));
+    expect(screen.getByText("Copy epoch ID")).toBeInTheDocument();
+    expect(screen.queryByText("Copy for coding agent")).not.toBeInTheDocument();
+    expect(briefCalls()).toHaveLength(0);
+  });
+
+  it("is not on the menu for failed engine Epochs (A14)", async () => {
+    await openMenu(structuredClone(fixtureFixRun("fix-failed")));
+    expect(screen.getByText("Copy epoch ID")).toBeInTheDocument();
+    expect(screen.queryByText("Copy for coding agent")).not.toBeInTheDocument();
+  });
 
   it("is not on the menu, and reads no brief, while the setting is off", async () => {
     caps.codingAgent = false;
@@ -202,6 +222,29 @@ describe("Copy for coding agent on the Epoch page's ⋯ menu", () => {
       ),
     ).toBeInTheDocument();
   });
+
+  it("shows Copy for coding agent on a running outside attempt and copies while fix_run_active", async () => {
+    const base = fixtureBrief();
+    api.brief = {
+      ...base,
+      blocked: {
+        code: "fix_run_active",
+        message:
+          "An epoch is already running in this environment. Open it, or wait for it to finish.",
+      },
+    };
+    const user = await openMenu({ ...attemptFix(), state: "running" });
+    await user.click(screen.getByText("Copy for coding agent"));
+    await waitFor(() => expect(clipboard.copy).toHaveBeenCalledTimes(1));
+    expect(clipboard.copy.mock.calls[0][0]).toBe(
+      `${codingAgentSetup(SETUP_URL)}\n\n---\n\n${base.instructions}`,
+    );
+    expect(
+      await screen.findByText(
+        "Copied. Paste it into your coding agent. Submit your candidate after the running Epoch finishes.",
+      ),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("An attempt from a person's coding agent on its Epoch page", () => {
@@ -243,10 +286,10 @@ describe("An attempt from a person's coding agent on its Epoch page", () => {
       "not-run",
     ]);
     expect(rows[2]).toHaveTextContent(
-      "Held-back scenariosDid not pass on cases your agent wasn't given.",
+      "Tests it never sawDid not pass on cases your agent wasn't given.",
     );
     expect(rows[4]).toHaveTextContent(
-      "Not run: an earlier check failed (Held-back scenarios)",
+      "Not run: an earlier check failed (Tests it never saw)",
     );
     // Nothing of the engine's own words, and no held-back case, reaches the page.
     const text = panel.textContent;
@@ -469,6 +512,115 @@ describe("Copy for coding agent reads the brief fresh", () => {
     expect(document.body).not.toHaveTextContent("Not found");
     expect(clipboard.copy).not.toHaveBeenCalled();
   });
+
+  it("copies the brief while fix_run_active and still refuses permanent blockers", async () => {
+    const base = fixtureBrief();
+    api.brief = {
+      ...base,
+      blocked: {
+        code: "fix_run_active",
+        message:
+          "An epoch is already running in this environment. Open it, or wait for it to finish.",
+      },
+    };
+    const user = userEvent.setup();
+    renderUi(<CopyForCodingAgentButton sourceRunId={SOURCE_RUN_ID} />);
+    await user.click(
+      screen.getByRole("button", { name: /Copy for coding agent/ }),
+    );
+    await waitFor(() => expect(clipboard.copy).toHaveBeenCalledTimes(1));
+    expect(clipboard.copy.mock.calls[0][0]).toBe(
+      `${codingAgentSetup(SETUP_URL)}\n\n---\n\n${base.instructions}`,
+    );
+    expect(
+      await screen.findByText(
+        "Copied. Paste it into your coding agent. Submit your candidate after the running Epoch finishes.",
+      ),
+    ).toBeInTheDocument();
+
+    clipboard.copy.mockClear();
+    api.brief = fixtureBlockedBrief("fix_attempts_used");
+    await user.click(
+      screen.getByRole("button", { name: /Copied|Copy for coding agent/ }),
+    );
+    expect(
+      await screen.findByText(BLOCKED_BRIEFS.fix_attempts_used),
+    ).toBeInTheDocument();
+    expect(clipboard.copy).not.toHaveBeenCalled();
+  });
+
+  it("copies the brief while issue_epoch_measuring with the starting-Epoch toast", async () => {
+    const base = fixtureBrief();
+    api.brief = {
+      ...base,
+      blocked: {
+        code: "issue_epoch_measuring",
+        message:
+          "An epoch is starting in this environment. Wait for it to start.",
+      },
+    };
+    const user = userEvent.setup();
+    renderUi(<CopyForCodingAgentButton sourceRunId={SOURCE_RUN_ID} />);
+    await user.click(
+      screen.getByRole("button", { name: /Copy for coding agent/ }),
+    );
+    await waitFor(() => expect(clipboard.copy).toHaveBeenCalledTimes(1));
+    expect(clipboard.copy.mock.calls[0][0]).toBe(
+      `${codingAgentSetup(SETUP_URL)}\n\n---\n\n${base.instructions}`,
+    );
+    expect(
+      await screen.findByText(
+        "Copied. Paste it into your coding agent. Submit your candidate after the starting Epoch finishes.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("validates targets, attempts, and whitespace-only instructions uniformly in isBriefCopyable", () => {
+    expect(isBriefCopyable(fixtureBrief())).toBe(true);
+    expect(
+      isBriefCopyable(
+        fixtureBrief({
+          blocked: { code: "fix_run_active", message: "Epoch running." },
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isBriefCopyable(
+        fixtureBrief({
+          blocked: {
+            code: "issue_epoch_measuring",
+            message: "Epoch starting.",
+          },
+        }),
+      ),
+    ).toBe(true);
+    expect(isBriefCopyable(fixtureBrief({ instructions: "   \n\t " }))).toBe(
+      false,
+    );
+    expect(isBriefCopyable(fixtureBrief({ targets: [] }))).toBe(false);
+    expect(
+      isBriefCopyable(
+        fixtureBrief({
+          targets: [],
+          blocked: { code: "fix_run_active", message: "Epoch running." },
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isBriefCopyable(fixtureBrief({ attempts: { used: 4, max: 4 } })),
+    ).toBe(false);
+    expect(
+      isBriefCopyable(
+        fixtureBrief({
+          attempts: { used: 4, max: 4 },
+          blocked: { code: "fix_run_active", message: "Epoch running." },
+        }),
+      ),
+    ).toBe(false);
+    expect(isBriefCopyable(fixtureBlockedBrief("fix_attempts_used"))).toBe(
+      false,
+    );
+  });
 });
 
 describe("The candidates table of an attempt", () => {
@@ -478,10 +630,10 @@ describe("The candidates table of an attempt", () => {
     state: "no_improvement",
     candidates: [
       {
-        ...fix.candidates[0],
+        ...fix.candidates?.[0],
         outcome: "rejected",
         verdict: {
-          ...fix.candidates[0].verdict,
+          ...fix.candidates?.[0].verdict,
           accepted: false,
           target_pass_rate: [0.25, 0.92],
           held_back_pass_rate: [0.25, 0.25],
@@ -500,9 +652,7 @@ describe("The candidates table of an attempt", () => {
     expect(group.label).toBe(
       "Your coding agent's change didn't hold on scenarios it wasn't given",
     );
-    expect(group.rows[0].result).toBe(
-      "25% → 25% on scenarios your coding agent wasn't given, not a clear gain.",
-    );
+    expect(group.rows[0].result).toBe("Not a clear gain.");
     expect(JSON.stringify(group)).not.toMatch(/never saw/);
   });
 
@@ -510,9 +660,7 @@ describe("The candidates table of an attempt", () => {
     const engineFix = structuredClone(fixtureFixRun("fix-ready-archive"));
     const [group] = candidateGroups(heldBackRejected(engineFix));
     expect(group.label).toBe("Didn't hold on the held-back scenarios");
-    expect(group.rows[0].result).toBe(
-      "25% → 25% on scenarios the epoch never saw, not a clear gain.",
-    );
+    expect(group.rows[0].result).toBe("Not a clear gain.");
   });
 });
 
@@ -608,9 +756,9 @@ describe("An attempt's running stages and ending", () => {
   // A counted attempt's tree was checked: the platform refuses it again
   // (fix_outside_tree_checked).
   it.each([
-    ["failed", { code: "fix_engine_failed", message: "x" }, 1500],
-    ["failed", { code: "fix_deadline", message: "x" }, 1500],
-    ["out_of_budget", null, 1500],
+    ["failed", { code: "fix_engine_failed", message: "x" }, 15],
+    ["failed", { code: "fix_deadline", message: "x" }, 15],
+    ["out_of_budget", null, 15],
   ])(
     "never tells a counted %s attempt to send the same tree again",
     (state, failure, budget_credits) => {
@@ -647,14 +795,14 @@ describe("An attempt's running stages and ending", () => {
     [
       "out_of_budget",
       null,
-      1500,
+      15,
       2,
       "Submit it again with a larger budget: fagi epoch submit --budget-credits.",
     ],
     [
       "failed",
       { code: "fix_engine_failed", message: "x" },
-      1500,
+      15,
       4,
       "Submit it again with fagi epoch submit.",
     ],
@@ -774,6 +922,7 @@ describe("An attempt's running stages and ending", () => {
     ["failed", { code: "fix_deadline", message: "x" }, false],
     ["no_improvement", null, false],
     ["out_of_budget", null, false],
+    ["out_of_time", null, false],
   ])(
     "ends %s in attempt words, with the coding agent's next step",
     (state, failure, retryable) => {
@@ -833,7 +982,12 @@ describe("An attempt's running stages and ending", () => {
 describe("Which attempts the Epochs list marks as not counted", () => {
   it("is the one the platform says does not count, whatever its state and candidates", () => {
     const fix = attemptFix();
-    for (const state of ["out_of_budget", "stopped", "failed"] as const) {
+    for (const state of [
+      "out_of_budget",
+      "out_of_time",
+      "stopped",
+      "failed",
+    ] as const) {
       expect(
         isUncountedAttempt({ ...fix, state, candidates: [], counted: false }),
       ).toBe(true);
@@ -849,5 +1003,70 @@ describe("Which attempts the Epochs list marks as not counted", () => {
     ).toBe(false);
     // An Epoch the engine made is no attempt.
     expect(isUncountedAttempt({ ...fix, counted: null })).toBe(false);
+  });
+});
+
+describe("Coding-agent failure paths and disabled finished-view layout", () => {
+  it("renders no empty primary container in FixFinishedView when the flag is off or capabilities fail", () => {
+    const fix = { ...attemptFix(), state: "no_improvement" };
+
+    caps.codingAgent = false;
+    const { unmount } = renderUi(
+      <FixFinishedView fix={fix} tab="trials" onTab={() => {}} />,
+    );
+    expect(
+      screen.queryByTestId("attempt-copy-for-coding-agent"),
+    ).not.toBeInTheDocument();
+    const headerRow = screen.getByTestId("epoch-ending").firstElementChild;
+    expect(headerRow?.children).toHaveLength(2);
+    unmount();
+
+    caps.codingAgent = true;
+    caps.isError = true;
+    renderUi(<FixFinishedView fix={fix} tab="trials" onTab={() => {}} />);
+    expect(
+      screen.queryByTestId("attempt-copy-for-coding-agent"),
+    ).not.toBeInTheDocument();
+    const errorHeaderRow = screen.getByTestId("epoch-ending").firstElementChild;
+    expect(errorHeaderRow?.children).toHaveLength(2);
+  });
+
+  it("shows an error notice and does not flash Copied when clipboard copy fails", async () => {
+    clipboard.copy.mockResolvedValueOnce(false);
+    const user = userEvent.setup();
+    renderUi(<CopyForCodingAgentButton sourceRunId={SOURCE_RUN_ID} />);
+
+    await user.click(
+      screen.getByRole("button", { name: "Copy for coding agent" }),
+    );
+
+    await waitFor(() => {
+      expect(clipboard.copy).toHaveBeenCalledTimes(1);
+    });
+    expect(
+      await screen.findByText(/Your browser did not allow the copy/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Copy for coding agent" }),
+    ).toBeInTheDocument();
+  });
+
+  it("stops polling the attempt verdict once the verdict is in a terminal state", async () => {
+    const terminalVerdict = { ...fixtureVerdict(), state: "ready" };
+    api.verdict = terminalVerdict;
+    const fix = { ...attemptFix(), state: "ready" };
+
+    renderUi(<OutsideAttemptVerdict fix={fix} />);
+
+    await waitFor(() => {
+      expect(
+        api.get.mock.calls.filter(([url]) => url.includes("/verdict")),
+      ).toHaveLength(1);
+    });
+    // Terminal state disables refetchInterval; no additional verdict reads fire.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(
+      api.get.mock.calls.filter(([url]) => url.includes("/verdict")),
+    ).toHaveLength(1);
   });
 });

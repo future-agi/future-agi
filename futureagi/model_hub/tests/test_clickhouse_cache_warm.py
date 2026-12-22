@@ -64,8 +64,10 @@ def test_python_c_without_deployment_env_skips_every_startup_mutation_path(monke
         "backfill_harness_agent_prompts",
         "backfill_legacy_scans",
         "backfill_score_tracer_project",
+        "bootstrap_postgres",
         "ch25_apply_schema",
         "createcachetable",
+        "encrypt_agent_api_keys",
         "future_schema_command",
         "harness_versions_backfill",
         "makemigrations",
@@ -77,6 +79,7 @@ def test_python_c_without_deployment_env_skips_every_startup_mutation_path(monke
         "requeue_investigations",
         "register_temporal_schedules",
         "seed_system_evals",
+        "seed_system_personas",
     ],
 )
 def test_mutation_guard_rejects_unsafe_management_commands(command):
@@ -89,10 +92,12 @@ def test_mutation_guard_rejects_unsafe_management_commands(command):
         "backfill_harness_agent_prompts",
         "backfill_legacy_scans",
         "backfill_score_tracer_project",
+        "bootstrap_postgres",
         "ch25_apply_schema",
         "ch25_remove_pg",
         "createcachetable",
         "drop_legacy_observation_span",
+        "encrypt_agent_api_keys",
         "harness_versions_backfill",
         "migrate",
         "provision_grouping_features",
@@ -102,6 +107,7 @@ def test_mutation_guard_rejects_unsafe_management_commands(command):
         "requeue_investigations",
         "register_temporal_schedules",
         "seed_system_evals",
+        "seed_system_personas",
     ],
 )
 def test_operator_bootstrap_authorizes_only_explicit_commands(monkeypatch, command):
@@ -631,7 +637,7 @@ def test_the_documented_harness_backfill_run_is_allowed(monkeypatch, env_type):
         one
         for one in install.read_text(encoding="utf-8").splitlines()
         if one.startswith("docker compose exec")
-        and one.endswith("manage.py harness_versions_backfill")
+        and one.endswith("manage.py harness_versions_backfill --auto")
     ]
     monkeypatch.setenv("ENV_TYPE", env_type)
     monkeypatch.setenv("NO_STARTUP_DB_MUTATIONS", "true")
@@ -639,7 +645,7 @@ def test_the_documented_harness_backfill_run_is_allowed(monkeypatch, env_type):
         monkeypatch.setenv(key, value)
 
     assert explicit_management_mutation_authorized(
-        ["manage.py", "harness_versions_backfill"]
+        ["manage.py", "harness_versions_backfill", "--auto"]
     )
 
 

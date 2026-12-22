@@ -1,5 +1,11 @@
 import { getRandomId } from "src/utils/getRandomId";
-import { NODE_TYPES } from "../../utils/constants";
+import {
+  CONDITIONAL_TEMPLATE_FORMAT_VALUES,
+  DEFAULT_CODE_SNIPPETS,
+  DEFAULT_CONDITIONAL_BRANCHES,
+  NODE_TYPES,
+} from "../../utils/constants";
+import { isGenericNodeType } from "../../nodeKit/overrides/names";
 
 /**
  * Normalize responseFormat to always return a string (for dropdown/form use).
@@ -23,7 +29,19 @@ export function extractResponseSchema(rf) {
   return null;
 }
 
-export const KNOWN_FORMAT_VALUES = ["text", "json", "none", ""];
+export function resolveResponseSchema(responseFormat, responseSchema) {
+  return responseSchema ?? extractResponseSchema(responseFormat);
+}
+
+export const KNOWN_FORMAT_VALUES = [
+  "text",
+  "json",
+  "json_schema",
+  "json_object",
+  "string",
+  "none",
+  "",
+];
 
 /**
  * Resolve responseFormat for API payloads.
@@ -38,6 +56,20 @@ export function resolveResponseFormatForApi(modelConfig) {
     return modelConfig.responseSchema;
   }
   return rf;
+}
+
+/**
+ * Resolve the response output port's data_schema from the response format,
+ * matching the backend's get_output_schema_for_response_format: the selected
+ * schema for a custom response schema, an object for JSON, otherwise a string.
+ * @param {Object} modelConfig - { responseFormat: string, responseSchema: Object|null }
+ * @returns {Object} JSON schema for the response port
+ */
+export function resolveResponsePortSchema(modelConfig) {
+  const rf = resolveResponseFormatForApi(modelConfig);
+  if (rf && typeof rf === "object" && rf.schema) return rf.schema;
+  if (rf === "json") return { type: "object" };
+  return { type: "string" };
 }
 
 /**
@@ -99,12 +131,15 @@ export function getDefaultValues(nodeData) {
           mergedConfig.outputFormat ||
           mergedConfig.payload?.promptConfig?.[0]?.configuration
             ?.outputFormat ||
+          mergedConfig.payload?.promptConfig?.[0]?.configuration
+            ?.output_format ||
           "string",
         templateFormat:
           mergedConfig.templateFormat ||
           mergedConfig.payload?.promptConfig?.[0]?.configuration
             ?.template_format ||
           "mustache",
+        payload: mergedConfig.payload,
         modelConfig: mergedConfig.modelConfig || PROMPT_DEFAULT_MODEL_CONFIG,
         messages: mergedConfig.messages || [
           {
@@ -160,10 +195,77 @@ export function getDefaultValues(nodeData) {
     };
   }
 
-  if (nodeData?.type === "eval") {
+  // Generic (template-driven) nodes edit their raw `config`.
+  if (isGenericNodeType(nodeData?.type)) {
     return {
       ...baseValues,
-      evaluators: mergedConfig?.evaluators || [],
+      config: savedConfig && typeof savedConfig === "object" ? savedConfig : {},
+    };
+  }
+
+  if (nodeData?.type === NODE_TYPES.HTTP_REQUEST) {
+    return {
+      ...baseValues,
+      method: mergedConfig?.method || "GET",
+      url: mergedConfig?.url || "",
+      headers: mergedConfig?.headers || {},
+      body: mergedConfig?.body ?? "",
+      authType: mergedConfig?.auth?.type || "none",
+      authToken: mergedConfig?.auth?.token || "",
+      authUsername: mergedConfig?.auth?.username || "",
+      authPassword: mergedConfig?.auth?.password || "",
+      timeout: mergedConfig?.timeout ?? 30,
+      retries: mergedConfig?.retries ?? 0,
+    };
+  }
+
+  if (nodeData?.type === NODE_TYPES.CODE_EXECUTION) {
+    const language =
+      mergedConfig?.language === "javascript" ? "javascript" : "python";
+    return {
+      ...baseValues,
+      language,
+      code: mergedConfig?.code ?? DEFAULT_CODE_SNIPPETS[language],
+      timeoutSeconds: mergedConfig?.timeout_seconds ?? 30,
+    };
+  }
+
+  if (nodeData?.type === NODE_TYPES.CONDITIONAL) {
+    const rawBranches = Array.isArray(mergedConfig?.branches)
+      ? mergedConfig.branches
+      : [];
+    const branches =
+      rawBranches.length > 0
+        ? rawBranches.map((branch, idx) => ({
+            id: branch.id || (idx === 0 ? "if" : `else_if_${idx}`),
+            label: branch.label ?? (idx === 0 ? "If" : `Else if ${idx}`),
+            logical_operator: branch.logical_operator === "or" ? "or" : "and",
+            ...(CONDITIONAL_TEMPLATE_FORMAT_VALUES.includes(
+              branch.template_format,
+            )
+              ? { template_format: branch.template_format }
+              : {}),
+            conditions: Array.isArray(branch.conditions)
+              ? branch.conditions.map((cond) => ({
+                  left: cond?.left ?? "",
+                  operator: cond?.operator || "==",
+                  right: cond?.right ?? "",
+                  ...(CONDITIONAL_TEMPLATE_FORMAT_VALUES.includes(
+                    cond?.template_format,
+                  )
+                    ? { template_format: cond.template_format }
+                    : {}),
+                }))
+              : [],
+          }))
+        : DEFAULT_CONDITIONAL_BRANCHES.map((branch) => ({
+            ...branch,
+            conditions: [...branch.conditions],
+          }));
+
+    return {
+      ...baseValues,
+      branches,
     };
   }
 
@@ -229,7 +331,10 @@ export function mapNodeDetailToNodeData(apiNode, existingNode) {
             existingConfig?.modelConfig?.modelDetail ||
             {},
           responseFormat: normalizeResponseFormat(responseFormat),
-          responseSchema: extractResponseSchema(responseFormat),
+          responseSchema: resolveResponseSchema(
+            responseFormat,
+            firstDefined(pt.responseSchema, pt.response_schema),
+          ),
           toolChoice:
             firstDefined(pt.toolChoice, pt.tool_choice) ??
             existingConfig?.modelConfig?.toolChoice ??
@@ -281,6 +386,10 @@ export function mapNodeDetailToNodeData(apiNode, existingNode) {
                 ),
                 tools: pt.tools || [],
                 toolChoice: firstDefined(pt.toolChoice, pt.tool_choice),
+                response_schema: firstDefined(
+                  pt.responseSchema,
+                  pt.response_schema,
+                ),
                 template_format:
                   firstDefined(pt.templateFormat, pt.template_format) ||
                   "mustache",
@@ -343,13 +452,29 @@ export function mapNodeDetailToNodeData(apiNode, existingNode) {
     };
   }
 
-  // Fallback: merge label and ports
+  if (
+    nodeType === NODE_TYPES.HTTP_REQUEST ||
+    nodeType === NODE_TYPES.CONDITIONAL
+  ) {
+    return {
+      ...existingNode,
+      data: {
+        ...existingNode?.data,
+        label: apiNode.name || existingNode?.data?.label,
+        ports: apiNode.ports || existingNode?.data?.ports || [],
+        config: apiNode.config ?? existingNode?.data?.config ?? {},
+      },
+    };
+  }
+
+  // Fallback: merge label, ports, and raw config (e.g. code_execution)
   return {
     ...existingNode,
     data: {
       ...existingNode?.data,
       label: apiNode.name || existingNode?.data?.label,
       ports: apiNode.ports || existingNode?.data?.ports || [],
+      ...(apiNode.config !== undefined ? { config: apiNode.config } : {}),
     },
   };
 }

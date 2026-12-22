@@ -37,40 +37,78 @@ class ListWorkspaceMembersTool(BaseTool):
         self, params: ListWorkspaceMembersInput, context: ToolContext
     ) -> ToolResult:
 
-        from accounts.models.workspace import Workspace, WorkspaceMembership
+        from accounts.models.user import User
+        from accounts.models.workspace import WorkspaceMembership
+        from ai_tools.tools.users._membership import (
+            has_org_admin_access,
+            org_member_user_ids,
+            refuse_support_session,
+            resolve_target_workspace,
+            roster_access_denied,
+        )
+        from tfc.constants.levels import Level
+        from tfc.permissions.utils import get_effective_workspace_level
+
+        refused = refuse_support_session(context)
+        if refused is not None:
+            return refused
 
         org = context.organization
+        if context.user is None or org is None:
+            return roster_access_denied()
 
-        # Determine target workspace
-        if params.workspace_id:
-            try:
-                workspace = Workspace.objects.get(
-                    id=params.workspace_id,
-                    organization=org,
-                    is_active=True,
-                )
-            except Workspace.DoesNotExist:
-                return ToolResult.not_found("Workspace", str(params.workspace_id))
-        else:
-            workspace = context.workspace
+        is_org_admin = has_org_admin_access(context)
+        workspace, ws_error = resolve_target_workspace(
+            context, params.workspace_id, is_org_admin=is_org_admin
+        )
+        if ws_error is not None:
+            return ws_error
+
+        # The roster is for an active Organization Admin or an effective
+        # Workspace Admin of the workspace being listed.
+        if not is_org_admin:
+            effective_level = get_effective_workspace_level(
+                context.user, workspace.id, organization=org
+            )
+            if effective_level is None or effective_level < Level.WORKSPACE_ADMIN:
+                return roster_access_denied()
+
+        # A workspace row counts only for a member of the workspace's
+        # organization, as in User.get_membership_level.
+        org_member_ids = org_member_user_ids(workspace.organization_id)
 
         # Query memberships
         qs = (
             WorkspaceMembership.no_workspace_objects.filter(
                 workspace=workspace,
                 is_active=True,
+                user_id__in=org_member_ids,
             )
             .select_related("user", "invited_by")
             .order_by("-created_at")
         )
 
         total = qs.count()
-        memberships = qs[params.offset : params.offset + params.limit]
+        memberships = list(qs[params.offset : params.offset + params.limit])
+
+        # An inviter is shown only when they are a member of the organization
+        # too, as in get_user.
+        inviter_ids = {m.invited_by_id for m in memberships if m.invited_by_id}
+        member_inviter_ids = set(
+            User.objects.filter(id__in=org_member_ids)
+            .filter(id__in=inviter_ids)
+            .values_list("id", flat=True)
+        )
 
         rows = []
         data_list = []
         for m in memberships:
-            invited_by = m.invited_by.email if m.invited_by else "—"
+            inviter = m.invited_by
+            invited_by = (
+                inviter.email
+                if inviter is not None and m.invited_by_id in member_inviter_ids
+                else "—"
+            )
             rows.append(
                 [
                     format_uuid(m.user.id),

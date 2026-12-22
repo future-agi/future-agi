@@ -8,12 +8,18 @@ from model_hub.views.skills_hub_r3 import (
     ArchivedSkillsView,
     DraftCheckpointRestoreView,
     DraftCheckpointsView,
+    DraftCheckpointView,
     SpendPolicyView,
 )
 from model_hub.views.skills_migration import (
     LangfusePreviewView,
     MigrationExportView,
     MigrationReviewView,
+)
+from model_hub.views.skills_upload_plans import (
+    UploadPlanPreviewView,
+    UploadPlanPublishView,
+    UploadPlanReviseView,
 )
 from model_hub.views.skills_workflows import (
     EvidenceAnnotationsView,
@@ -74,6 +80,21 @@ urlpatterns = [
         name="skills-intake-receipts",
     ),
     path(
+        "import/plans/",
+        UploadPlanPreviewView.as_view(),
+        name="skills-upload-plan-preview",
+    ),
+    path(
+        "import/plans/<uuid:plan_id>/publish/",
+        UploadPlanPublishView.as_view(),
+        name="skills-upload-plan-publish",
+    ),
+    path(
+        "import/plans/<uuid:plan_id>/revise/",
+        UploadPlanReviseView.as_view(),
+        name="skills-upload-plan-revise",
+    ),
+    path(
         "contexts/<uuid:context_id>/captures/source/",
         TraceCaptureSourceView.as_view(),
         name="context-capture-source",
@@ -107,6 +128,16 @@ urlpatterns = [
         "contexts/<uuid:resource_id>/draft/checkpoints/<uuid:checkpoint_id>/restore/",
         DraftCheckpointRestoreView.as_view(resource_kind="agent_context"),
         name="context-checkpoint-restore",
+    ),
+    path(
+        "<uuid:resource_id>/draft/checkpoints/<uuid:checkpoint_id>/",
+        DraftCheckpointView.as_view(),
+        name="skill-checkpoint",
+    ),
+    path(
+        "contexts/<uuid:resource_id>/draft/checkpoints/<uuid:checkpoint_id>/",
+        DraftCheckpointView.as_view(resource_kind="agent_context"),
+        name="context-checkpoint",
     ),
     path("spend-policy/", SpendPolicyView.as_view(), name="skills-spend-policy"),
     path(

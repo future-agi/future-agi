@@ -14,14 +14,23 @@ from django.db import transaction
 from django.utils import timezone
 
 from agent_playground.models.choices import GraphVersionStatus, PortDirection
+from agent_playground.models.graph import Graph
 from agent_playground.models.graph_dataset import GraphDataset
 from agent_playground.models.graph_version import GraphVersion
-from agent_playground.utils.graph import get_exposed_ports_for_versions
+from agent_playground.utils.graph import (
+    get_exposed_ports_for_versions,
+    get_linked_only_input_names,
+)
 from agent_playground.utils.graph_validation import validate_version_for_activation
 from model_hub.models.choices import DataTypeChoices, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column, Row
 from model_hub.services.lifecycle import bulk_restore
+from tfc.routers import force_primary
 from tfc.temporal.agent_playground.client import start_graph_execution
+from tfc.temporal.agent_playground.types import (
+    DEFAULT_MAX_CONCURRENT_NODES,
+    validate_max_concurrent_nodes,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -98,6 +107,8 @@ def sync_dataset_columns(
 
     dataset = graph_dataset.dataset
     needed_names = _get_exposed_input_display_names(version.id)
+    # A port that mirrors a graph this graph may not use gets no column.
+    needed_names -= get_linked_only_input_names([version.id])
     if not needed_names:
         return
 
@@ -163,6 +174,62 @@ def commit_draft_prompt_versions(version: GraphVersion) -> int:
     ).update(is_draft=False)
 
 
+def sync_dataset_columns_after_activation(graph, version: GraphVersion) -> None:
+    """Best-effort dataset column sync after version activation commits."""
+    try:
+        with transaction.atomic():
+            sync_dataset_columns(
+                graph=graph,
+                version=version,
+            )
+    except Exception:
+        logger.exception(
+            "Failed to sync dataset columns on version activation",
+            graph_id=str(graph.id),
+            version_id=str(version.id),
+        )
+
+
+def activate_version_locked(
+    graph, version: GraphVersion, commit_message: str | None = None
+) -> GraphVersion:
+    """Lock the owner graph and version rows, validate, and promote to active.
+
+    Acquires the owner ``Graph`` row lock before ``GraphVersion`` so activation
+    serializes with granular node writes and graph deletion without deadlocking.
+    """
+    with force_primary(), transaction.atomic():
+        locked_graph = (
+            Graph.no_workspace_objects.using("default")
+            .select_for_update()
+            .get(pk=graph.pk)
+        )
+        locked_version = (
+            GraphVersion.no_workspace_objects.using("default")
+            .select_for_update()
+            .get(pk=version.pk, graph_id=locked_graph.pk)
+        )
+        validate_version_for_activation(locked_version)
+
+        old_active_qs = GraphVersion.no_workspace_objects.using("default").filter(
+            graph=locked_graph, status=GraphVersionStatus.ACTIVE
+        )
+        old_active_qs.update(status=GraphVersionStatus.INACTIVE)
+
+        locked_version.status = GraphVersionStatus.ACTIVE
+        if commit_message:
+            locked_version.commit_message = commit_message
+        locked_version.save()
+
+        # Commit draft prompt versions linked to this graph version's nodes (TH-3780)
+        commit_draft_prompt_versions(locked_version)
+
+    version.status = locked_version.status
+    if commit_message:
+        version.commit_message = locked_version.commit_message
+    return locked_version
+
+
 def activate_version_and_sync(
     graph, version: GraphVersion, commit_message: str | None = None
 ) -> None:
@@ -170,38 +237,13 @@ def activate_version_and_sync(
     Promote a version to active and sync dataset columns.
 
     Handles the full activation flow:
-    1. Deactivate current active version
-    2. Set the given version to active
-    3. Sync dataset columns with new version's input ports
+    1. Lock owner graph and version rows and validate for activation
+    2. Deactivate current active version
+    3. Set the given version to active
+    4. Sync dataset columns with new version's input ports
     """
-
-    validate_version_for_activation(version)
-
-    with transaction.atomic():
-        old_active_qs = GraphVersion.no_workspace_objects.filter(
-            graph=graph, status=GraphVersionStatus.ACTIVE
-        )
-        old_active_qs.update(status=GraphVersionStatus.INACTIVE)
-
-        version.status = GraphVersionStatus.ACTIVE
-        if commit_message:
-            version.commit_message = commit_message
-        version.save()
-
-        # Commit draft prompt versions linked to this graph version's nodes (TH-3780)
-        commit_draft_prompt_versions(version)
-
-    try:
-        sync_dataset_columns(
-            graph=graph,
-            version=version,
-        )
-    except Exception:
-        logger.exception(
-            "Failed to sync dataset columns on version activation",
-            graph_id=str(graph.id),
-            version_id=str(version.id),
-        )
+    activate_version_locked(graph, version, commit_message)
+    sync_dataset_columns_after_activation(graph, version)
 
 
 def build_input_payload(graph_version: GraphVersion, row: Row) -> dict[str, Any]:
@@ -238,6 +280,7 @@ def execute_rows(
     dataset,
     row_ids: list[UUID] | None = None,
     task_queue: str = "tasks_l",
+    max_concurrent_nodes: int | None = None,
 ) -> list[str]:
     """
     Execute dataset rows as individual graph executions.
@@ -247,10 +290,19 @@ def execute_rows(
         dataset: The Dataset containing rows.
         row_ids: Optional list of specific row IDs to execute. If None, executes all rows.
         task_queue: Temporal task queue used for dispatch.
+        max_concurrent_nodes: Max nodes that may run at once. If None, uses the
+            value stored on the agent (graph), defaulting to 10.
 
     Returns:
         List of graph_execution_id strings.
     """
+    if max_concurrent_nodes is None:
+        max_concurrent_nodes = getattr(
+            graph_version.graph, "max_concurrent_nodes", None
+        )
+    if max_concurrent_nodes is None:
+        max_concurrent_nodes = DEFAULT_MAX_CONCURRENT_NODES
+    max_concurrent_nodes = validate_max_concurrent_nodes(max_concurrent_nodes)
     rows_qs = Row.no_workspace_objects.filter(dataset=dataset).order_by("order")
 
     if row_ids:
@@ -267,6 +319,7 @@ def execute_rows(
             execution_id = start_graph_execution(
                 graph_version_id=str(graph_version.id),
                 input_payload={},
+                max_concurrent_nodes=max_concurrent_nodes,
                 task_queue=task_queue,
             )
             return [execution_id]
@@ -288,6 +341,7 @@ def execute_rows(
         execution_id = start_graph_execution(
             graph_version_id=str(graph_version.id),
             input_payload=payload,
+            max_concurrent_nodes=max_concurrent_nodes,
             task_queue=task_queue,
         )
         execution_ids.append(execution_id)

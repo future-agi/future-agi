@@ -17,14 +17,16 @@ from typing import Any
 from uuid import UUID
 
 from django.conf import settings
+from django.contrib.postgres.aggregates import StringAgg
 from django.core import signing
 from django.db import connection
-from django.db.models import Q, QuerySet
+from django.db.models import Count, Func, Min, Q, QuerySet, TextField
+from django.db.models.functions import MD5, Cast
 from django.utils.dateparse import parse_datetime
 
 PREVIEW_CURSOR_MAX_AGE_SECONDS = settings.SIMULATION_PREVIEW_CURSOR_MAX_AGE_SECONDS
-PREVIEW_CURSOR_VERSION = 2
-PREVIEW_CURSOR_SALT = "simulate.preview-pagination.v2"
+PREVIEW_CURSOR_VERSION = 3
+PREVIEW_CURSOR_SALT = "simulate.preview-pagination.v3"
 
 
 class PreviewCursorInvalid(ValueError):
@@ -44,6 +46,7 @@ class PreviewRevision:
     snapshot: str
     physical_total: int
     active_total: int
+    execution_digest: str
 
 
 @dataclass(frozen=True)
@@ -69,6 +72,7 @@ def encode_preview_cursor(state: PreviewCursorState) -> str:
         "snapshot": state.revision.snapshot,
         "physical_total": state.revision.physical_total,
         "snapshot_total": state.revision.active_total,
+        "execution_digest": state.revision.execution_digest,
         "page_size": state.page_size,
         "emitted": state.emitted,
         "after_created_at": (
@@ -113,6 +117,7 @@ def decode_preview_cursor(
         after_id_raw = payload.get("after_id")
         after_id = UUID(str(after_id_raw)) if after_id_raw else None
         snapshot = payload.get("snapshot")
+        execution_digest = payload.get("execution_digest")
         physical_total = int(payload.get("physical_total"))
         snapshot_total = int(payload.get("snapshot_total"))
         emitted = int(payload.get("emitted", 0))
@@ -120,6 +125,8 @@ def decode_preview_cursor(
             snapshot_at is None
             or not isinstance(snapshot, str)
             or not snapshot
+            or not isinstance(execution_digest, str)
+            or not execution_digest
             or physical_total < 0
             or snapshot_total < 0
             or emitted < 0
@@ -149,6 +156,7 @@ def decode_preview_cursor(
             snapshot=snapshot,
             physical_total=physical_total,
             active_total=snapshot_total,
+            execution_digest=execution_digest,
         ),
         page_size=expected_page_size,
         emitted=emitted,
@@ -171,6 +179,32 @@ _REVISION_TABLES = {
 }
 
 
+def _active_preview_state(queryset: QuerySet, kind: str) -> tuple[int, str]:
+    """Count and fingerprint the execution projection in the page's own scope."""
+    calls = kind == "test_execution_calls"
+    prefix = "test_execution__" if calls else ""
+    execution = Cast(
+        Func(
+            f"{prefix}id",
+            f"{prefix}run_test_id",
+            f"{prefix}deleted",
+            f"{prefix}status",
+            f"{prefix}created_at",
+            function="ROW",
+        ),
+        TextField(),
+    )
+    # All calls share one execution. For runs, include every visible execution
+    # in a stable order, including those outside the requested page.
+    projection = (
+        Min(execution, default="")
+        if calls
+        else StringAgg(execution, delimiter=",", order_by="id", default="")
+    )
+    state = queryset.aggregate(total=Count("*"), digest=MD5(projection))
+    return state["total"], state["digest"]
+
+
 def _read_revision_state(
     *,
     kind: str,
@@ -184,51 +218,48 @@ def _read_revision_state(
     except KeyError as exc:
         raise PreviewSnapshotUnavailable("Unsupported preview snapshot kind.") from exc
 
-    # Identifiers come exclusively from the constant mapping above. Request data
-    # remains parameterized. Include deleted physical rows so an equal-count
-    # soft-delete/insert swap cannot evade the fence.
-    # ``xmin`` is stored as a wrapping 32-bit xid, while ``txid_snapshot``
-    # contains epoch-extended 64-bit ids. Reconstruct the current tuple xid in
-    # the current epoch before checking visibility; a direct xmin::bigint cast
-    # would misclassify new tuples after the cluster's first XID wraparound.
+    # Progress writes change TestExecution.xmin even when the preview is
+    # identical. Only the other side of the relation uses row visibility.
+    # Reconstruct the wrapping 32-bit xmin in the current transaction epoch.
+    if kind == "run_test_executions":
+        parent_visible = """txid_visible_in_snapshot(
+            xid_clock.current_txid - age(parent_item.xmin),
+            %(snapshot)s::txid_snapshot
+        )"""
+        all_visible = "TRUE"
+    else:
+        parent_visible = "NOT parent_item.deleted"
+        all_visible = """COALESCE(BOOL_AND(txid_visible_in_snapshot(
+            xid_clock.current_txid - age(child_item.xmin),
+            %(snapshot)s::txid_snapshot
+        )), TRUE)"""
+
+    # Count physical children, including deleted rows, independently of the
+    # scoped queryset. Only constant identifiers and expressions enter the SQL.
     sql = f"""
         WITH xid_clock AS MATERIALIZED (
           SELECT txid_current()::bigint AS current_txid
         )
         SELECT
           COALESCE((
-            SELECT txid_visible_in_snapshot(
-              xid_clock.current_txid - age(parent_item.xmin),
-              %s::txid_snapshot
-            )
+            SELECT {parent_visible}
             FROM {parent_table} AS parent_item
             CROSS JOIN xid_clock
-            WHERE parent_item.id = %s
+            WHERE parent_item.id = %(parent_id)s
           ), FALSE) AS parent_visible,
           child_state.physical_count,
           child_state.all_visible
         FROM (
           SELECT
             COUNT(*)::bigint AS physical_count,
-            COALESCE(BOOL_AND(txid_visible_in_snapshot(
-              xid_clock.current_txid - age(child_item.xmin),
-              %s::txid_snapshot
-            )), TRUE) AS all_visible
+            {all_visible} AS all_visible
           FROM {child_table} AS child_item
           CROSS JOIN xid_clock
-          WHERE child_item.{child_fk} = %s
+          WHERE child_item.{child_fk} = %(parent_id)s
         ) AS child_state
     """
     with connection.cursor() as cursor:
-        cursor.execute(
-            sql,
-            [
-                original_snapshot,
-                parent_id,
-                original_snapshot,
-                parent_id,
-            ],
-        )
+        cursor.execute(sql, {"snapshot": original_snapshot, "parent_id": parent_id})
         state = cursor.fetchone()
     if not state:
         raise PreviewSnapshotUnavailable(
@@ -238,7 +269,12 @@ def _read_revision_state(
 
 
 def capture_preview_revision(
-    *, kind: str, parent_id: str, snapshot: str, active_total: int
+    *,
+    kind: str,
+    parent_id: str,
+    snapshot: str,
+    active_total: int,
+    execution_digest: str,
 ) -> PreviewRevision:
     parent_visible, physical_total, all_visible = _read_revision_state(
         kind=kind,
@@ -253,6 +289,7 @@ def capture_preview_revision(
         snapshot=snapshot,
         physical_total=int(physical_total),
         active_total=active_total,
+        execution_digest=execution_digest,
     )
 
 
@@ -262,6 +299,7 @@ def assert_preview_revision(
     parent_id: str,
     revision: PreviewRevision,
     active_total: int,
+    execution_digest: str,
 ) -> None:
     parent_visible, physical_total, all_visible = _read_revision_state(
         kind=kind,
@@ -273,6 +311,7 @@ def assert_preview_revision(
         and all_visible
         and int(physical_total) == revision.physical_total
         and active_total == revision.active_total
+        and execution_digest == revision.execution_digest
     ):
         raise PreviewSnapshotChanged(
             "Simulation preview data changed while more rows were loading."
@@ -295,11 +334,9 @@ def paginate_preview_snapshot(
     """Return one exact keyset page for a cursor-bound simulation snapshot.
 
     The caller owns the repeatable-read transaction.  ``created_at`` and the
-    UUID primary key form the immutable order. PostgreSQL ``xmin`` visibility
-    plus the physical count and ``queryset``'s count form the revision fence,
-    including bulk SQL updates that bypass ``auto_now``. We deliberately fail
-    closed on any update/delete/restore/backdated insert affecting the initial
-    membership. ``queryset`` alone decides membership, for the page and its total.
+    UUID primary key form the immutable order. The revision combines the scoped
+    execution digest, RunTest or CallExecution ``xmin`` visibility and both
+    physical and active counts. ``queryset`` alone decides page membership.
     """
 
     if cursor:
@@ -316,7 +353,7 @@ def paginate_preview_snapshot(
 
     if before_query:
         before_query()
-    active_total = queryset.count()
+    active_total, execution_digest = _active_preview_state(queryset, kind)
     if before_query:
         before_query()
     if state is None:
@@ -325,6 +362,7 @@ def paginate_preview_snapshot(
             parent_id=parent_id,
             snapshot=snapshot,
             active_total=active_total,
+            execution_digest=execution_digest,
         )
         state = PreviewCursorState(
             kind=kind,
@@ -340,6 +378,7 @@ def paginate_preview_snapshot(
             parent_id=parent_id,
             revision=state.revision,
             active_total=active_total,
+            execution_digest=execution_digest,
         )
 
     # Membership is frozen by the signed PostgreSQL MVCC revision above. A

@@ -9,14 +9,12 @@ import { enqueueSnackbar } from "src/components/snackbar";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Typography,
 } from "@mui/material";
-import Iconify from "src/components/iconify";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { FormSelectField } from "src/components/FormSelectField";
 import { LoadingButton } from "@mui/lab";
 import { useDevelopDatasetList } from "src/api/develop/develop-detail";
@@ -91,7 +89,7 @@ const CloneDevelopDataset = ({ open, onClose, refreshGrid }) => {
   );
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onCloseClick}
       maxWidth={false}
@@ -113,12 +111,9 @@ const CloneDevelopDataset = ({ open, onClose, refreshGrid }) => {
             justifyContent: "space-between",
           }}
         >
-          <Typography fontWeight={600} fontSize="16px">
+          <Typography fontWeight={600} fontSize="14px">
             Add from existing dataset
           </Typography>
-          <IconButton onClick={onCloseClick}>
-            <Iconify icon="solar:close-linear" />
-          </IconButton>
         </Box>
       </DialogTitle>
 
@@ -186,7 +181,7 @@ const CloneDevelopDataset = ({ open, onClose, refreshGrid }) => {
           Done
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

@@ -242,6 +242,33 @@ def test_dossier_keeps_the_call_once_with_timed_turns_and_tool_activity():
     assert not {"+15550100", "+15550101"} & set(json.dumps(dossier).split('"'))
 
 
+def test_dossier_of_a_redacted_call_labels_no_masked_value_as_a_call_number():
+    # A redacting project stores both call numbers, and any other number the
+    # scrubber masked, as the same token.
+    raw_log = {
+        **RAW_LOG,
+        "from_number": "<PHONE_NUMBER>",
+        "to_number": "<PHONE_NUMBER>",
+        "retell_llm_dynamic_variables": {
+            "greeting_line": "Hello, this is the scheduler.",
+            "transfer_phone": "<PHONE_NUMBER>",
+        },
+        "collected_dynamic_variables": {"callback_phone": "<PHONE_NUMBER>"},
+    }
+
+    dossier = conversation_dossier(_span(attrs={"raw_log": json.dumps(raw_log)}))
+
+    # The masked transfer target stays masked: it is not a participant's number.
+    assert dossier["variables"] == {
+        "configured": {
+            "greeting_line": "Hello, this is the scheduler.",
+            "transfer_phone": "<PHONE_NUMBER>",
+        },
+        "collected": {"callback_phone": "<PHONE_NUMBER>"},
+    }
+    assert "[number of a call participant]" not in json.dumps(dossier)
+
+
 def test_dossier_carries_the_provider_log_issues_when_the_log_was_read():
     issues = [{"at": 12.5, "level": "error", "message": "model response timed out"}]
     read = conversation_dossier(
@@ -452,11 +479,12 @@ def test_claimed_provider_call_gets_one_evidence_row_in_the_stored_span_shape(
 
     rows, reader = _rows(claim, [_span()])
 
-    # The read stops at the attempt's cutoff: a call log rewritten after the
-    # claim is not this attempt's evidence.
+    # The read stops at the attempt's cutoff and includes heavy columns so
+    # attributes_extra (where collector ingest stores raw_log) is loaded.
     reader.roots_by_trace_ids.assert_called_once_with(
         [str(claim["trace_id"])],
         project_id=str(claim["project_id"]),
+        include_heavy=True,
         cutoff=TraceInvestigationAttempt.no_workspace_objects.get(
             id=claim["attempt_id"]
         ).read_cutoff,
@@ -550,3 +578,25 @@ def test_endpoint_serves_rows_to_the_worker_and_reports_a_dead_claim(
     assert served.status_code == 200
     assert [row["id"] for row in served.json()["rows"]] == ["span-1"]
     assert refused.status_code == 409
+
+
+@pytest.mark.parametrize(
+    "raw_log_value",
+    [json.dumps(RAW_LOG), RAW_LOG],
+    ids=["json-string-in-attributes-extra", "object-in-attributes-extra"],
+)
+def test_dossier_reads_raw_log_stored_only_in_attributes_extra(
+    observe_project, raw_log_value
+):
+    span = _span(
+        attrs={"raw_log": ""},
+        attributes_extra=json.dumps({"raw_log": raw_log_value}),
+    )
+    assert "raw_log" not in span.attrs_string
+
+    dossier = conversation_dossier(span)
+
+    assert dossier == conversation_dossier(_span())
+    rows, _reader = _rows(_claim(observe_project), [span])
+    assert len(rows) == 1
+    assert rows[0]["conversation"] == dossier

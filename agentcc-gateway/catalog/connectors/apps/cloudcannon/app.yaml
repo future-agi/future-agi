@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cloudcannon"
+version: "1.0.0"
+name: "CloudCannon"
+description: "Git-backed visual CMS enabling editorial teams to edit Astro, Next.js, and Hugo sites live."
+vendor:
+  name: "CloudCannon"
+  domains:
+    - "cloudcannon.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "git-cms"
+  - "visual-cms"
+  - "publishing"
+tags:
+  - "git-based-cms"
+  - "astro"
+  - "hugo"
+  - "visual-editing"
+docsUrl: "https://cloudcannon.com/documentation/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://cloudcannon.com/documentation/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -29,6 +29,7 @@ class SchemaReadinessChecker:
     def __init__(self) -> None:
         self._lock = Lock()
         self._state = SchemaState.PENDING
+        self._has_migrations_table = True
         self._next_check = 0.0
 
     def check(self) -> SchemaState:
@@ -43,6 +44,7 @@ class SchemaReadinessChecker:
                 self._state = self._read_state()
             except (DatabaseError, InterfaceError):
                 logger.warning("startup_schema_database_unavailable", exc_info=True)
+                self._has_migrations_table = True
                 self._state = SchemaState.UNAVAILABLE
             if self._state is SchemaState.PENDING:
                 # At most one line per worker per recheck, so a stalled
@@ -53,10 +55,17 @@ class SchemaReadinessChecker:
             self._next_check = monotonic() + RECHECK_SECONDS
             return self._state
 
+    def has_no_migrations_table(self) -> bool:
+        """Return True only when the latest check saw a fresh unmigrated DB."""
+        with self._lock:
+            return self._state is SchemaState.PENDING and not self._has_migrations_table
+
     def _read_state(self) -> SchemaState:
         connection = connections[DEFAULT_DB_ALIAS]
         if not MigrationRecorder(connection).has_table():
+            self._has_migrations_table = False
             return SchemaState.PENDING
+        self._has_migrations_table = True
         loader = MigrationLoader(connection, ignore_no_migrations=True)
         # Django resolves squashed/replaced migrations against the recorded set.
         # Extra applied migrations must not block old pods during an upgrade.

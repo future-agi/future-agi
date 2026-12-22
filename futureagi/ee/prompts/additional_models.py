@@ -49,7 +49,7 @@ EE_ONLY_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 90,
-        "pricing": {"input_per_1M_tokens": 5, "output_per_1M_tokens": 15},
+        "pricing": {"input_per_1M_tokens": 2.5, "output_per_1M_tokens": 10.0},
     },
     {
         "model_name": "turing_large",
@@ -197,7 +197,7 @@ EE_ONLY_AVAILABLE_MODELS = [
         "use_case": ["software development", "customer-facing AI", "data analysis"],
         "cutoff": "04-2026",
         "latency": 300,
-        "pricing": {"input_per_1M_tokens": 3, "output_per_1M_tokens": 15},
+        "pricing": {"input_per_1M_tokens": 3.3, "output_per_1M_tokens": 16.5},
     },
     {
         "model_name": "global.anthropic.claude-sonnet-4-6",
@@ -219,7 +219,7 @@ EE_ONLY_AVAILABLE_MODELS = [
         "use_case": ["software development", "customer-facing AI", "data analysis"],
         "cutoff": "04-2026",
         "latency": 300,
-        "pricing": {"input_per_1M_tokens": 3, "output_per_1M_tokens": 15},
+        "pricing": {"input_per_1M_tokens": 3.3, "output_per_1M_tokens": 16.5},
     },
     {
         "model_name": "us.anthropic.claude-opus-4-6",
@@ -297,7 +297,11 @@ EE_ONLY_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": None, "requests_per_day": 50000},
         },
         "latency": 900,
-        "pricing": {"input_per_1M_tokens": 1.25, "output_per_1M_tokens": 10},
+        "pricing": {
+            "input_per_1M_tokens": 1.25,
+            "cached_input_per_1M_tokens": 0.125,
+            "output_per_1M_tokens": 10.0,
+        },
     },
     {
         "model_name": "vertex_ai/gemini-3.6-flash",
@@ -316,7 +320,7 @@ EE_ONLY_AVAILABLE_MODELS = [
         ],
         "cutoff": "06-2026",
         "latency": 400,
-        "pricing": {"input_per_1M_tokens": 1.5, "output_per_1M_tokens": 7.5},
+        "pricing": {"input_per_1M_tokens": 0.75, "output_per_1M_tokens": 3.75},
         "notes": "Global tier pricing; Non-global regions are ~10% higher.",
     },
     {
@@ -479,5 +483,15 @@ EE_ONLY_AVAILABLE_MODELS = [
         "speed": "very fast",
         "notes": "FutureAGI Protect Flash — single-model all-in-one safety detection for toxicity, "
         "bias, privacy, and prompt injection.",
+    },
+]
+
+# EE-only internal model aliases retained for pricing without adding them to pickers.
+EE_ONLY_PRICING_MODELS = [
+    {
+        "model_name": "protect",
+        "providers": "futureagi",
+        "mode": "moderation",
+        "pricing": {"input_per_1M_tokens": 0.02, "output_per_1M_tokens": 0.02},
     },
 ]

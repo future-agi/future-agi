@@ -55,8 +55,15 @@ def _uuid(value):
         return None
 
 
-def _catalog(principal, ids, kind):
+def _catalog(principal, ids, kind, *, include_archived=False):
+    # Traces are history: archiving hides an identity but keeps its versions, so
+    # a recorded skill load must still resolve. Only those loads opt in; contexts
+    # and linked skills stay live-only. Both reads keep the principal's scope.
     resources = resources_for_scope(scope=principal.scope, kind=kind)
+    if include_archived:
+        resources = resources | resources_for_scope(
+            scope=principal.scope, kind=kind, archived=True
+        )
     valid_ids = {valid for value in ids if (valid := _uuid(value))}
     return {
         str(row.pk): row
@@ -91,9 +98,12 @@ def _skill_rows(rows, catalog, project_id):
             if version and version.digest == row["skill_digest"]
             else "mismatch"
         )
+        # One row per agent and request: the file-read batches of one agent's
+        # load merge, while another agent loading the same skill keeps its row.
         key = (
             row["skill_id"],
             row["skill_version_id"],
+            row["trace_id"],
             row["service_name"],
             row["agent_name"],
             row["requested_label"],
@@ -114,11 +124,14 @@ def _skill_rows(rows, catalog, project_id):
                 "agent_key": [str(project_id), row["service_name"], row["agent_name"]],
                 "evidence": row["evidence"],
                 "digest_status": digest,
-                "loads": 0,
+                # One row is one logical load (trace, version, evidence);
+                # further file-read batches only add span ids and root_file.
+                "loads": 1,
+                "root_file": False,
                 "span_ids": [],
             },
         )
-        item["loads"] += 1
+        item["root_file"] |= bool(row.get("root_file"))
         item["span_ids"].append(row["span_id"])
     return list(groups.values())
 
@@ -223,7 +236,12 @@ def trace_skills_projection(*, principal, workspace, query):
     # as delivered bytes or count it toward scope coverage.
     failed_ids = {(row["trace_id"], row["span_id"]) for row in failed}
     rows = [row for row in rows if (row["trace_id"], row["span_id"]) not in failed_ids]
-    catalog = _catalog(principal, [row["skill_version_id"] for row in rows], "skill")
+    catalog = _catalog(
+        principal,
+        [row["skill_version_id"] for row in rows],
+        "skill",
+        include_archived=True,
+    )
     entries = {}
     for trace_id in page:
         skills = _skill_rows(

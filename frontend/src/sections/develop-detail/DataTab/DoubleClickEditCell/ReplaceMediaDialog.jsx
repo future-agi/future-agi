@@ -2,17 +2,16 @@ import React, { useState } from "react";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Stack,
   Tab,
   Tabs,
   Typography,
   useTheme,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import SvgColor from "src/components/svg-color";
 import PropTypes from "prop-types";
 import { ShowComponent } from "../../../../components/show";
@@ -105,7 +104,7 @@ export default function ReplaceMediaDialog({
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={handleClose}
       sx={{}}
@@ -138,16 +137,6 @@ export default function ReplaceMediaDialog({
             >
               {titleMapper[type]}
             </Typography>
-            <IconButton size="small" onClick={handleClose}>
-              <SvgColor
-                sx={{
-                  height: 24,
-                  width: 24,
-                  bgcolor: "text.primary",
-                }}
-                src="/assets/icons/ic_close.svg"
-              />
-            </IconButton>
           </Stack>
           <Typography
             variant="s1"
@@ -174,7 +163,11 @@ export default function ReplaceMediaDialog({
             onChange={(e, value) => {
               setCurrentTab(value);
             }}
-            sx={{ boxShadow: "none", borderBottom: "1px solid", borderColor: "divider" }}
+            sx={{
+              boxShadow: "none",
+              borderBottom: "1px solid",
+              borderColor: "divider",
+            }}
           >
             {tabItems.map((tab) => (
               <Tab
@@ -230,7 +223,7 @@ export default function ReplaceMediaDialog({
                 size="small"
                 startIcon={
                   <SvgColor
-                    width={16}
+                    width={14}
                     src={`/assets/icons/components/ic_delete.svg`}
                     sx={{ color: "text.primary" }}
                   />
@@ -238,7 +231,7 @@ export default function ReplaceMediaDialog({
                 onClick={() => reset({ file: [] })}
                 sx={{
                   color: "text.primary",
-                  lineHeight: "18px",
+                  lineHeight: "16px",
                   ml: "auto",
                 }}
               >
@@ -254,8 +247,8 @@ export default function ReplaceMediaDialog({
               uploadIcon={
                 <Iconify
                   icon="solar:download-minimalistic-bold"
-                  height={24}
-                  width={24}
+                  height={22}
+                  width={22}
                   color="primary.main"
                 />
               }
@@ -310,7 +303,9 @@ export default function ReplaceMediaDialog({
         <LoadingButton
           color="primary"
           variant="contained"
-          startIcon={<SvgColor width={24} src="/icons/datasets/upload_file.svg" />}
+          startIcon={
+            <SvgColor width={22} src="/icons/datasets/upload_file.svg" />
+          }
           onClick={handleSubmit(onSubmit)}
           sx={{
             minWidth: "200px",
@@ -324,7 +319,7 @@ export default function ReplaceMediaDialog({
           Upload
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

@@ -2,17 +2,15 @@ import { LoadingButton } from "@mui/lab";
 import {
   Alert,
   Box,
-  Dialog,
-  IconButton,
   TextField,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import React, { useMemo, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { FormSelectField } from "src/components/FormSelectField";
-import Iconify from "src/components/iconify";
 import Logo from "src/components/logo";
 import HelperText from "src/sections/develop-detail/Common/HelperText";
 import axios, { endpoints } from "src/utils/axios";
@@ -22,6 +20,7 @@ import { HuggingFaceDatasetValidationSchema } from "./validation";
 import { useNavigate } from "react-router";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
+import { hfRequestFields } from "src/sections/huggingface/hfLaunchModel";
 
 const ImportFromHuggingFace = ({ open, onClose, refreshGrid }) => {
   const [searchText, setSearchText] = useState("");
@@ -121,6 +120,8 @@ const ImportFromHuggingFace = ({ open, onClose, refreshGrid }) => {
     // @ts-ignore
     createHuggingFaceDataset({
       ...data,
+      // Import the commit the subset and split options were read from.
+      ...hfRequestFields(loadedDataset?.data?.result),
       huggingface_dataset_name: searchText,
     });
   };
@@ -151,18 +152,13 @@ const ImportFromHuggingFace = ({ open, onClose, refreshGrid }) => {
   }, [loadedDataset, subset]);
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onCloseClick}
       maxWidth="xs"
       fullWidth
       fullScreen
     >
-      <Box sx={{ position: "absolute", top: 10, right: 10 }}>
-        <IconButton onClick={onCloseClick}>
-          <Iconify icon="solar:close-linear" />
-        </IconButton>
-      </Box>
       <Box
         sx={{
           alignItems: "center",
@@ -186,10 +182,10 @@ const ImportFromHuggingFace = ({ open, onClose, refreshGrid }) => {
             height={51}
             sx={{ width: "51px", height: "51px", marginBottom: 1.5 }}
           />
-          <Typography fontWeight={600} fontSize="20px">
+          <Typography fontWeight={600} fontSize="18px">
             Experiment with Hugging Face 🤗
           </Typography>
-          <Typography fontSize="12px">
+          <Typography fontSize="11px">
             Grab a HuggingFace dataset, and start experimenting in Future AGI
           </Typography>
         </Box>
@@ -246,7 +242,7 @@ const ImportFromHuggingFace = ({ open, onClose, refreshGrid }) => {
             <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
               <Typography
                 fontWeight={600}
-                fontSize="12px"
+                fontSize="11px"
                 color="text.secondary"
               >
                 Dataset Details
@@ -334,7 +330,7 @@ const ImportFromHuggingFace = ({ open, onClose, refreshGrid }) => {
           </form>
         )}
       </Box>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

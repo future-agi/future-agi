@@ -1,5 +1,6 @@
 eval_id: 122
 name: TTS_accuracy
+display_name: "Tts Accuracy"
 description: Analyzes if the text-to-speech output accurately reflects the intended message, including pronunciation, emphasis,
   and emotional tone.
 criteria: "You are evaluating whether text-to-speech audio output accurately conveys the intended text message.\n\n## Criteria\n\

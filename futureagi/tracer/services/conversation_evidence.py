@@ -140,6 +140,25 @@ def _mapping(value: object) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
+def _is_redaction_token(value: str) -> bool:
+    """Whether *value* is a redaction token such as ``<PHONE_NUMBER>``, which a
+    redacting project stores in place of any number it masks."""
+    return value.startswith("<") and value.endswith(">")
+
+
+def _call_numbers(raw_log: Mapping[str, Any]) -> set[object]:
+    """The caller's and the callee's own numbers.
+
+    A redaction token is no number: on a redacted call every masked number holds
+    the same token, so it would mark a configured line as a participant's.
+    """
+    return {
+        number
+        for number in (raw_log.get("from_number"), raw_log.get("to_number"))
+        if isinstance(number, str) and number and not _is_redaction_token(number)
+    }
+
+
 def _without_call_numbers(variables: object, numbers: set[object]) -> dict[str, Any]:
     """Variables with the caller's and the callee's own numbers masked.
 
@@ -157,7 +176,7 @@ def _retell_dossier(raw_log: Mapping[str, Any]) -> dict[str, Any] | None:
     if turns is None:
         return None
     analysis = _mapping(raw_log.get("call_analysis"))
-    numbers = {raw_log.get("from_number"), raw_log.get("to_number")} - {None, ""}
+    numbers = _call_numbers(raw_log)
     duration_ms = _seconds(raw_log.get("duration_ms"))
     return {
         "call": {
@@ -211,6 +230,26 @@ def _provider_log_issues(attrs: Mapping[str, str]) -> list[Any] | None:
     return issues if isinstance(issues, list) else None
 
 
+def _raw_log_from_span(span: CHSpan) -> dict[str, Any]:
+    """Resolve ``raw_log`` from ``attributes_extra`` and ``attrs_string``.
+
+    Collector-ingested rows store ``raw_log`` in ``attributes_extra`` (as a
+    JSON string or object); older collector rows kept it in ``attrs_string``.
+    """
+    merged: dict[str, Any] = {}
+    if span.attributes_extra:
+        try:
+            extra = json.loads(span.attributes_extra)
+        except (json.JSONDecodeError, TypeError):
+            extra = None
+        if isinstance(extra, Mapping):
+            merged.update(extra)
+    if span.attrs_string:
+        for key, value in span.attrs_string.items():
+            merged.setdefault(key, value)
+    return span_raw_log(merged, span_id=span.id)
+
+
 def conversation_dossier(span: CHSpan) -> dict[str, Any] | None:
     """The compact call record of a provider conversation span.
 
@@ -221,7 +260,7 @@ def conversation_dossier(span: CHSpan) -> dict[str, Any] | None:
         return None
     attrs = span.attrs_string
     build = _PROVIDER_DOSSIERS.get(attrs.get("gen_ai.system") or span.provider)
-    raw_log = span_raw_log(attrs, span_id=span.id)
+    raw_log = _raw_log_from_span(span)
     call = build(raw_log) if build is not None and raw_log else None
     if call is None:
         return None
@@ -272,6 +311,7 @@ def conversation_evidence_rows(
         roots = reader.roots_by_trace_ids(
             [str(job.trace_id)],
             project_id=str(job.project_id),
+            include_heavy=True,
             cutoff=attempt.read_cutoff,
         )
     if len(roots) != 1:

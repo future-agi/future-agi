@@ -63,6 +63,10 @@ const Wrapper = ({ type, id, onClick, children, theme }) => {
         display: "flex",
         alignItems: "center",
         flex: 1,
+        // Let the link
+        // shrink (its text ends in an ellipsis) so a long name or "Created
+        // by ... Last modified" line never pushes More actions off the row.
+        minWidth: 0,
         gap: theme.spacing(1.5),
       }}
     >
@@ -166,14 +170,18 @@ export default function PromptItem({
             typography={"s2"}
             fontWeight={"fontWeightRegular"}
             color={
-              !extraData?.prompt_folder ? "text.secondary" : "text.disabled"
+              !extraData?.prompt_folder ? "text.secondary" : "text.tertiary"
             }
           >
             All Prompts
           </Typography>
-          <ShowComponent condition={extraData?.prompt_folderName}>
+          <ShowComponent
+            condition={
+              extraData?.prompt_folder_name || extraData?.prompt_folderName
+            }
+          >
             <SvgColor
-              sx={{ height: 16, width: 16, color: "text.tertiary" }}
+              sx={{ height: 14, width: 14, color: "text.tertiary" }}
               src="/assets/icons/custom/lucide--chevron-right.svg"
             />
             <Typography
@@ -181,7 +189,7 @@ export default function PromptItem({
               fontWeight={"fontWeightRegular"}
               color={"text.secondary"}
             >
-              {extraData?.prompt_folderName}
+              {extraData?.prompt_folder_name || extraData?.prompt_folderName}
             </Typography>
           </ShowComponent>
         </Stack>
@@ -209,6 +217,7 @@ export default function PromptItem({
           >
             <Box
               component="img"
+              alt=""
               src={PROMPT_ICON_MAPPER[type] ?? PROMPT_ICON_MAPPER["PROMPT"]}
               sx={{
                 height: 16,
@@ -218,8 +227,8 @@ export default function PromptItem({
           </Box>
           <Stack sx={{ minWidth: 0 }}>
             <Typography
-              fontSize={12}
-              lineHeight="20px"
+              fontSize={11}
+              lineHeight="18px"
               color="text.primary"
               fontWeight="fontWeightMedium"
               noWrap
@@ -254,7 +263,7 @@ export default function PromptItem({
             "& .MuiAvatar-root": {
               width: 24,
               height: 24,
-              fontSize: 11,
+              fontSize: 10,
               fontWeight: 600,
             },
           }}
@@ -274,7 +283,7 @@ export default function PromptItem({
                 sx={{
                   width: 24,
                   height: 24,
-                  fontSize: 11,
+                  fontSize: 10,
                   fontWeight: 600,
                 }}
               >
@@ -287,6 +296,7 @@ export default function PromptItem({
           <IconButton
             ref={ref}
             size="small"
+            aria-label={`More actions for ${name}`}
             sx={{ ml: "auto" }}
             onClick={(e) => {
               e.stopPropagation();
@@ -296,9 +306,9 @@ export default function PromptItem({
             <SvgColor
               src="/assets/icons/ic_ellipsis.svg"
               sx={{
-                color: "text.disabled",
-                height: 16,
-                width: 16,
+                color: "text.secondary",
+                height: 14,
+                width: 14,
                 rotate: "90deg",
               }}
             />
@@ -334,8 +344,8 @@ export default function PromptItem({
             <SvgColor
               src="/assets/icons/ic_pen.svg"
               sx={{
-                width: 16,
-                height: 16,
+                width: 14,
+                height: 14,
                 ml: 0.5,
               }}
             />
@@ -365,8 +375,8 @@ export default function PromptItem({
                 <Iconify
                  icon="solar:folder-linear"
                   sx={{
-                    width: 16,
-                    height: 16,
+                    width: 14,
+                    height: 14,
                     ml: 0.5,
                   }}
                 />
@@ -396,8 +406,8 @@ export default function PromptItem({
             <SvgColor
               src="/assets/icons/ic_delete.svg"
               sx={{
-                height: 20,
-                width: 20,
+                height: 18,
+                width: 18,
               }}
             />
           </ListItemIcon> */}

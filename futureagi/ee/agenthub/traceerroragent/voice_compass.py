@@ -141,6 +141,7 @@ class VoiceCategoryEvaluator:
     def __init__(self) -> None:
         cfg = ModelConfigs.VERTEX_GEMINI_3_FLASH
         self.llm = LLM(
+            is_judge=True,
             provider=cfg.provider,
             model_name=cfg.model_name,
             temperature=cfg.temperature,
@@ -374,6 +375,7 @@ class VoiceCompassAgent:
         """Score the call on 4 dimensions using Gemini 3 Flash."""
         cfg = ModelConfigs.VERTEX_GEMINI_3_FLASH
         llm = LLM(
+            is_judge=True,
             provider=cfg.provider,
             model_name=cfg.model_name,
             temperature=cfg.temperature,

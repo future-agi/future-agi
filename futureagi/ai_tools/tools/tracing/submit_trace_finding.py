@@ -7,6 +7,11 @@ from pydantic import Field
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import key_value_block, section
 from ai_tools.registry import register_tool
+from ai_tools.tools.tracing._scope import (
+    project_scope_q,
+    resolve_ch_trace_project,
+    write_refusal,
+)
 
 
 class SubmitTraceFindingInput(PydanticBaseModel):
@@ -106,42 +111,124 @@ class SubmitTraceFindingTool(BaseTool):
                 f"Invalid impact '{params.impact}'. Must be HIGH, MEDIUM, or LOW."
             )
 
-        # Verify trace access
-        try:
-            trace = Trace.objects.select_related("project").get(
-                id=params.trace_id,
-                project__organization=context.organization,
-            )
-        except Trace.DoesNotExist:
-            return ToolResult.not_found("Trace", str(params.trace_id))
+        # Verify trace access. Check PG Trace first for legacy traces; for
+        # collector traces (stored only in ClickHouse), resolve the authorized
+        # project from ClickHouse within the caller's project scope.
+        from tracer.models.project import Project
 
+        pg_trace = None
+        try:
+            pg_trace = Trace.objects.select_related("project").get(
+                project_scope_q(context), id=params.trace_id
+            )
+            project = pg_trace.project
+            project_id = pg_trace.project_id
+        except Trace.DoesNotExist:
+            preferred_project_id = None
+            if params.analysis_id:
+                existing_project_id = (
+                    TraceErrorAnalysis.objects.filter(
+                        id=params.analysis_id,
+                        trace_id=params.trace_id,
+                    )
+                    .values_list("project_id", flat=True)
+                    .first()
+                )
+                if existing_project_id is not None:
+                    preferred_project_id = str(existing_project_id)
+            resolved_project, ambig_err = resolve_ch_trace_project(
+                params.trace_id,
+                context,
+                preferred_project_id=preferred_project_id,
+            )
+            if ambig_err is not None:
+                return ToolResult.validation_error(ambig_err)
+            if resolved_project is None:
+                return ToolResult.not_found("Trace", str(params.trace_id))
+            project = resolved_project
+            project_id = project.id
+
+        # Reading the trace is enough to find it; storing a finding needs
+        # write access to the caller's workspace.
+        refusal = write_refusal(context)
+        if refusal is not None:
+            return refusal
+
+        scope_key = (str(project_id), str(params.trace_id))
         with transaction.atomic():
+            # Serialize concurrent finding appends for the same trace so
+            # parallel tool calls in one turn share a single analysis and
+            # assign sequential E001..E00N identifiers without races.
+            if pg_trace is not None:
+                Trace.objects.select_for_update().get(
+                    id=pg_trace.id, project=pg_trace.project
+                )
+            else:
+                Project.no_workspace_objects.select_for_update(no_key=True).get(
+                    id=project_id
+                )
             analysis = None
 
-            # If analysis_id provided, reuse that specific analysis
+            # If analysis_id provided, strictly validate it against this trace
+            # and project instead of silently creating a new row.
             if params.analysis_id:
                 try:
-                    analysis = TraceErrorAnalysis.objects.get(
+                    analysis = TraceErrorAnalysis.objects.select_for_update().get(
                         id=params.analysis_id,
-                        trace=trace,
+                        trace_id=params.trace_id,
+                        project=project,
                     )
                 except TraceErrorAnalysis.DoesNotExist:
-                    # Invalid analysis_id — create a new one
+                    if scope_key in getattr(context, "trace_analysis_ids", {}):
+                        return ToolResult.error(
+                            f"Analysis `{params.analysis_id}` was not found for trace `{params.trace_id}`.",
+                            error_code="VALIDATION_ERROR",
+                        )
                     analysis = None
-
-            # Create a new analysis record (same as the old agent did)
-            if analysis is None:
-                analysis = TraceErrorAnalysis.objects.create(
-                    trace=trace,
-                    project=trace.project,
-                    overall_score=None,
-                    total_errors=0,
-                    high_impact_errors=0,
-                    medium_impact_errors=0,
-                    low_impact_errors=0,
-                    recommended_priority="LOW",
-                    agent_version="falcon-skill-1.0",
+            else:
+                run_analysis_id = getattr(context, "trace_analysis_ids", {}).get(
+                    scope_key
                 )
+                if run_analysis_id is not None:
+                    analysis = (
+                        TraceErrorAnalysis.objects.select_for_update()
+                        .filter(
+                            id=run_analysis_id,
+                            trace_id=params.trace_id,
+                            project=project,
+                        )
+                        .first()
+                    )
+
+            # Create a new analysis record for this run when none exists yet
+            if analysis is None:
+                if pg_trace is not None:
+                    analysis = TraceErrorAnalysis.objects.create(
+                        trace=pg_trace,
+                        project=project,
+                        overall_score=None,
+                        total_errors=0,
+                        high_impact_errors=0,
+                        medium_impact_errors=0,
+                        low_impact_errors=0,
+                        recommended_priority="LOW",
+                        agent_version="falcon-skill-1.0",
+                    )
+                else:
+                    analysis = TraceErrorAnalysis.objects.create(
+                        trace_id=params.trace_id,
+                        project=project,
+                        overall_score=None,
+                        total_errors=0,
+                        high_impact_errors=0,
+                        medium_impact_errors=0,
+                        low_impact_errors=0,
+                        recommended_priority="LOW",
+                        agent_version="falcon-skill-1.0",
+                    )
+
+            if isinstance(getattr(context, "trace_analysis_ids", None), dict):
+                context.trace_analysis_ids[scope_key] = analysis.id
 
             # Generate error_id based on existing count in THIS analysis
             existing_count = TraceErrorDetail.objects.filter(analysis=analysis).count()

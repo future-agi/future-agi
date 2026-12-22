@@ -80,7 +80,6 @@ stack_ports() { # distributed (0|1), COMPOSE_PROFILES
       REDIS_PORT:6379 \
       MINIO_API_PORT:9005 \
       MINIO_CONSOLE_PORT:9006 \
-      TEMPORAL_PORT:7233 \
       PROPERTY_CATALOG_KAFKA_PORT:29092 \
       FI_COLLECTOR_OTLP_PORT:4317 \
       FI_COLLECTOR_OTLP_HTTP_PORT:4318 \
@@ -104,6 +103,30 @@ stack_ports() { # distributed (0|1), COMPOSE_PROFILES
   fi
 }
 
+# Whether a running container of compose project $2 publishes host port $1.
+# Docker prints each mapping as [ADDR:]HOST->CONTAINER/proto, and folds
+# adjacent ports into one range, so the collector's pair shows as
+# 127.0.0.1:4317-4318->4317-4318/tcp. Match the port inside a range too, or a
+# re-run takes its own collector for a foreign process and moves it.
+held_by_project() { # port, project
+  docker ps --format '{{.Names}}\t{{.Ports}}' 2>/dev/null \
+    | awk -F'\t' -v port="$1" -v proj="$2" '
+        index($1, proj "-") == 1 {
+          n = split($2, maps, /, */)
+          for (k = 1; k <= n; k++) {
+            arrow = index(maps[k], "->")
+            if (!arrow) continue
+            host = substr(maps[k], 1, arrow - 1)
+            sub(/.*:/, "", host)
+            lo = host; hi = host
+            if (split(host, r, "-") == 2) { lo = r[1]; hi = r[2] }
+            if (lo ~ /^[0-9]+$/ && hi ~ /^[0-9]+$/ &&
+                port + 0 >= lo + 0 && port + 0 <= hi + 0) found = 1
+          }
+        }
+        END { exit !found }'
+}
+
 # Catch host-port collisions BEFORE the slow docker compose up. Without this,
 # compose retries 3× on what's actually a structural conflict. A taken port
 # gets a free one in .env, asked for unless non-interactive; the run stops
@@ -111,7 +134,7 @@ stack_ports() { # distributed (0|1), COMPOSE_PROFILES
 check_host_ports() { # distributed (0|1), project, non_interactive (0|1)
   local distributed="$1" project="$2" non_interactive="$3"
   local entry i j var port holder suggestion apply answer host_api c
-  local -a port_vars=() port_values=() unresolved=()
+  local -a port_vars=() port_values=() unresolved=() moved=()
 
   # Every var's port, as configured and then as switched below.
   while IFS= read -r entry; do
@@ -147,10 +170,7 @@ check_host_ports() { # distributed (0|1), project, non_interactive (0|1)
       # of bin/install on the same project are fine. Anything else collides.
       # Ask Docker rather than trusting the holder's process name: Colima
       # forwards published ports through `ssh`, not docker-proxy.
-      if docker ps --format '{{.Names}}\t{{.Ports}}' 2>/dev/null \
-           | awk -v p=":$port->" -v proj="^${project}-" \
-                '$0 ~ p && $1 ~ proj' \
-           | grep -q .; then
+      if held_by_project "$port" "$project"; then
         ok "  $var=$port  (held by this project's container — fine)"
         continue
       fi
@@ -185,6 +205,7 @@ check_host_ports() { # distributed (0|1), project, non_interactive (0|1)
     if (( apply == 1 )); then
       set_env_var "$var" "$suggestion"
       port_values[i]="$suggestion"
+      moved+=("$var: $port → $suggestion")
       ok "  $var=$suggestion  written to .env"
       # Keep VITE_HOST_API in sync when BACKEND_PORT moves: the UI calls the
       # API there, http://localhost:8000 when it is unset. A URL naming another
@@ -201,6 +222,22 @@ check_host_ports() { # distributed (0|1), project, non_interactive (0|1)
     fi
   done
 
+  # A moved port is one clients may have been pointed at (the OTLP ports in
+  # particular), so name each new port where it cannot be missed.
+  if (( ${#moved[@]} > 0 )); then
+    say ""
+    warn "  ${BOLD}Host ports moved${RESET} (saved in .env). Anything that connects to the old port must use the new one:"
+    for c in "${moved[@]}"; do say "    • $c"; done
+    case " ${moved[*]}" in
+      *" FI_COLLECTOR_OTLP_"*)
+        say "    Apps sending traces over OTLP (traceAI, OpenTelemetry exporters) to"
+        say "    the old collector port lose them until they use the new port."
+        ;;
+    esac
+    say "  To keep the documented ports, free them, remove these vars from .env"
+    say "  and re-run ${BOLD}./bin/install${RESET}."
+  fi
+
   if (( ${#unresolved[@]} > 0 )); then
     say ""
     say "  ${BOLD}${YELLOW}Unresolved port conflicts:${RESET}"
@@ -210,4 +247,42 @@ check_host_ports() { # distributed (0|1), project, non_interactive (0|1)
     say "  to a free port, then re-run ${BOLD}./bin/install${RESET}."
     exit 1
   fi
+}
+
+# Releases up to v1.68.0 published the UI and the LLM gateway on every
+# interface; FI_UI_BIND and FI_GATEWAY_BIND now default to 127.0.0.1, so an
+# upgrade alone would cut off browsers and SDK clients on other machines. When
+# this project's container publishes one of them on every interface today and
+# its variable is unset (or empty) in .env and not exported, write 0.0.0.0 for
+# it. A fresh install, one already on 127.0.0.1 and any value set by hand keep
+# what they have. ./bin/update apply does the same (deploy/update/host_binds.py).
+keep_wide_binds() { # project
+  local project="$1" entry var service port id published rows
+  # VAR:service:container port, for Standalone (app) and Distributed (whose
+  # frontend listened on 80 up to v1.68.0 and on 8080 now).
+  for entry in FI_UI_BIND:app:3000 FI_UI_BIND:frontend:80 FI_UI_BIND:frontend:8080 \
+    FI_GATEWAY_BIND:app:8080 FI_GATEWAY_BIND:agentcc-gateway:8080; do
+    IFS=: read -r var service port <<<"$entry"
+    if _env_exported "$var" || [[ -n "$(env_value "$var" "")" ]]; then
+      continue
+    fi
+    while read -r id; do
+      [[ -n "$id" ]] || continue
+      # " 3000/tcp=[] 8000/tcp=[] ...": each port with the HostIp of its
+      # bindings, empty for every interface (no address in the compose file).
+      # The $ names are docker's Go template variables, not the shell's.
+      # shellcheck disable=SC2016
+      published=" $(docker inspect --format '{{range $p, $b := .HostConfig.PortBindings}}{{$p}}={{range $b}}[{{.HostIp}}]{{end}} {{end}}' "$id" 2>/dev/null || true)"
+      rows=${published#*" ${port}/tcp="}
+      [[ "$rows" != "$published" ]] || continue
+      rows=${rows%% *}
+      if [[ "$rows" == *"[]"* || "$rows" == *"[0.0.0.0]"* || "$rows" == *"[::]"* ]]; then
+        if set_env_var "$var" 0.0.0.0; then
+          warn "${var}=0.0.0.0 written to .env: this install published it on every interface before, and the release defaults it to 127.0.0.1. Set ${var}=127.0.0.1 in .env to keep it to this machine."
+        fi
+        break
+      fi
+    done < <(docker ps -aq --filter "label=com.docker.compose.project=${project}" \
+      --filter "label=com.docker.compose.service=${service}" 2>/dev/null || true)
+  done
 }

@@ -14,12 +14,6 @@ variable "E2E_STACK" {
   default = "distributed"
 }
 
-# The Skills cohort jobs set VITE_SKILL_TRACES=on to build the frontend with the Skills
-# trace UI; every other build keeps the Dockerfile's production default (off).
-variable "VITE_SKILL_TRACES" {
-  default = ""
-}
-
 variable "CACHE_REPO" {
   default = "ghcr.io/future-agi/future-agi/e2e-cache"
 }
@@ -53,12 +47,31 @@ target "backend" {
 }
 
 # Both topologies exercise the mandatory executor's policy propagation.
+# Its base comes from this checkout's Dockerfile.base (the target below), not
+# the futureagi/code-executor-base tag the Dockerfile pins: a change to the
+# base must pin a tag that is not published yet (backend-ci.yml, "code-executor
+# base pin is new"), and a release publishes it only after the merge.
 target "code-executor" {
   context    = "futureagi/code-executor"
   dockerfile = "Dockerfile"
+  args = {
+    CODE_EXECUTOR_BASE = "code-executor-base"
+  }
+  contexts = {
+    "code-executor-base" = "target:code-executor-base"
+  }
   tags       = ["futureagi/code-executor:${IMAGE_TAG}"]
   cache-from = ["type=registry,ref=${CACHE_REPO}:code-executor"]
   output     = ["type=docker"]
+}
+
+# Built only as the code-executor target's base context; never tagged or
+# loaded. e2e-cache.yml warms its layers (nsjail is compiled from source).
+target "code-executor-base" {
+  context    = "futureagi/code-executor"
+  dockerfile = "Dockerfile.base"
+  cache-from = ["type=registry,ref=${CACHE_REPO}:code-executor-base"]
+  output     = ["type=cacheonly"]
 }
 
 target "fi-collector" {
@@ -69,12 +82,13 @@ target "fi-collector" {
   output     = ["type=docker"]
 }
 
+# One shared frontend image for every E2E leg (ordinary, Skills and Error Feed).
+# Runtime container env (VITE_HOST_API, VITE_INSIGHTS_HUB, VITE_SKILL_TRACES)
+# writes /config.js at container start via frontend/docker-entrypoint.sh, so
+# every leg reuses the single :frontend layer cache.
 target "frontend" {
   context    = "frontend"
   dockerfile = "Dockerfile"
-  args = {
-    VITE_SKILL_TRACES = VITE_SKILL_TRACES != "" ? VITE_SKILL_TRACES : null
-  }
   tags       = ["futureagi/frontend:${IMAGE_TAG}"]
   cache-from = ["type=registry,ref=${CACHE_REPO}:frontend"]
   output     = ["type=docker"]

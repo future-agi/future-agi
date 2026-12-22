@@ -12,15 +12,27 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 )
 
+const defaultCrowdstrikeRefreshMinInterval = 30 * time.Second
+
 type crowdstrikeAdapter struct {
 	clientID          string
 	clientSecret      string
 	baseURL           string
 	severityThreshold int
+	// client is the external guardrail's client, so the OAuth token call
+	// goes through the same guard as the guard-chat call: an
+	// org-set base_url cannot reach a loopback or metadata token endpoint.
+	client *http.Client
+
+	// refreshMinInterval bounds how often a refused token may trigger a cache
+	// invalidation and re-mint. Zero falls back to defaultCrowdstrikeRefreshMinInterval.
+	refreshMinInterval time.Duration
+	nowFn              func() time.Time
 
 	mu          sync.Mutex
 	cachedToken string
 	tokenExpiry time.Time
+	lastRefresh time.Time
 }
 
 type crowdstrikeGuardRequest struct {
@@ -54,20 +66,61 @@ type crowdstrikeTokenResponse struct {
 	ExpiresIn   int    `json:"expires_in"`
 }
 
-func newCrowdstrikeAdapter(cfg map[string]interface{}) *crowdstrikeAdapter {
+func newCrowdstrikeAdapter(cfg map[string]interface{}, client *http.Client) *crowdstrikeAdapter {
 	return &crowdstrikeAdapter{
-		clientID:          getStringConfig(cfg, "client_id", ""),
-		clientSecret:      getStringConfig(cfg, "client_secret", ""),
-		baseURL:           getStringConfig(cfg, "base_url", "https://api.crowdstrike.com"),
-		severityThreshold: getIntConfig(cfg, "severity_threshold", 3),
+		clientID:           getStringConfig(cfg, "client_id", ""),
+		clientSecret:       getStringConfig(cfg, "client_secret", ""),
+		baseURL:            getStringConfig(cfg, "base_url", "https://api.crowdstrike.com"),
+		severityThreshold:  getIntConfig(cfg, "severity_threshold", 3),
+		client:             client,
+		refreshMinInterval: defaultCrowdstrikeRefreshMinInterval,
 	}
+}
+
+func (a *crowdstrikeAdapter) now() time.Time {
+	if a.nowFn != nil {
+		return a.nowFn()
+	}
+	return time.Now()
+}
+
+func (a *crowdstrikeAdapter) minRefreshInterval() time.Duration {
+	if a.refreshMinInterval > 0 {
+		return a.refreshMinInterval
+	}
+	return defaultCrowdstrikeRefreshMinInterval
+}
+
+// invalidateToken drops the cached token only when it still matches the token
+// refused by the guard endpoint and the per-adapter refresh interval has elapsed.
+// It returns true when the caller may perform a single retry with a freshly
+// minted token.
+func (a *crowdstrikeAdapter) invalidateToken(refusedToken string) bool {
+	if refusedToken == "" {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if a.cachedToken != refusedToken {
+		return false
+	}
+	now := a.now()
+	if !a.lastRefresh.IsZero() && now.Sub(a.lastRefresh) < a.minRefreshInterval() {
+		return false
+	}
+	a.cachedToken = ""
+	a.tokenExpiry = time.Time{}
+	a.lastRefresh = now
+	return true
 }
 
 func (a *crowdstrikeAdapter) getToken(ctx context.Context) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	if a.cachedToken != "" && time.Now().Before(a.tokenExpiry) {
+	now := a.now()
+	if a.cachedToken != "" && now.Before(a.tokenExpiry) {
 		return a.cachedToken, nil
 	}
 
@@ -80,34 +133,38 @@ func (a *crowdstrikeAdapter) getToken(ctx context.Context) (string, error) {
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := a.client.Do(req)
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return "", fmt.Errorf("%w: crowdstrike oauth failed: HTTP %d", guardrails.ErrMisconfigured, resp.StatusCode)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("crowdstrike oauth failed: HTTP %d", resp.StatusCode)
 	}
 
 	var tokenResp crowdstrikeTokenResponse
 	if err := json.NewDecoder(resp.Body).Decode(&tokenResp); err != nil {
-		return "", fmt.Errorf("failed to decode token response: %v", err)
+		return "", fmt.Errorf("failed to decode token response: %w", err)
 	}
 	if tokenResp.AccessToken == "" {
 		return "", fmt.Errorf("crowdstrike oauth failed: no access_token in token response")
 	}
 
 	a.cachedToken = tokenResp.AccessToken
-	a.tokenExpiry = time.Now().Add(time.Duration(tokenResp.ExpiresIn-60) * time.Second)
+	a.tokenExpiry = a.now().Add(time.Duration(tokenResp.ExpiresIn-60) * time.Second)
 	return a.cachedToken, nil
 }
 
 func (a *crowdstrikeAdapter) buildRequest(ctx context.Context, text string) (*http.Request, error) {
 	token, err := a.getToken(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("crowdstrike auth failed: %v", err)
+		// %w keeps a dial, DNS or proxy error findable, so the caller's
+		// guardrails.CallError reports the failure without its address.
+		return nil, fmt.Errorf("crowdstrike auth failed: %w", err)
 	}
 
 	url := strings.TrimRight(a.baseURL, "/") + "/aidr/aiguard/v1/guard_chat_completions"

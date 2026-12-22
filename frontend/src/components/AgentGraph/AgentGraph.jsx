@@ -13,6 +13,8 @@ import ExecutionNode from "./ExecutionNode";
 import StartEndNode from "./StartEndNode";
 import SubgraphGroupNode from "./SubgraphGroupNode";
 import { buildExecutionGraph } from "./layoutUtils";
+import { isSkippedExecutionStatus } from "./nodeUtils";
+import useLoadNodeTemplates from "src/sections/agent-playground/nodeKit/useLoadNodeTemplates";
 import "./agent-graph-animations.css";
 
 const nodeTypes = {
@@ -22,6 +24,8 @@ const nodeTypes = {
 };
 
 function AgentGraphInner({ executionData, onNodeClick, selectedNodeId }) {
+  // Node icons and colours come from the served node templates.
+  useLoadNodeTemplates();
   const { nodes, edges } = useMemo(
     () => buildExecutionGraph(executionData),
     [executionData],
@@ -39,6 +43,7 @@ function AgentGraphInner({ executionData, onNodeClick, selectedNodeId }) {
   const handleNodeClick = useCallback(
     (event, node) => {
       if (!node.data?.nodeExecution) return;
+      if (isSkippedExecutionStatus(node.data.nodeExecution.status)) return;
       onNodeClick?.(event, node);
     },
     [onNodeClick],

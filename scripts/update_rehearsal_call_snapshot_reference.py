@@ -9,19 +9,55 @@ from __future__ import annotations
 
 import time
 
+import runpy
+from pathlib import Path
+
+# By path, not as scripts.update_rehearsal_inventory: Backend CI runs this file
+# with runpy from futureagi/, where `scripts` is futureagi/scripts.
+_INVENTORY = runpy.run_path(str(Path(__file__).resolve().with_name('update_rehearsal_inventory.py')))
+shape_check, check_shapes, check_written = (
+    _INVENTORY['shape_check'], _INVENTORY['check_shapes'], _INVENTORY['check_written'])
+insert_check = _INVENTORY['insert_check']
+
 
 CALL_SNAPSHOT_REFERENCE_MODELS = {('simulate', 'CallExecutionSnapshot'): 'simulate_call_execution_snapshot'}
 CHUNK_ROWS = 2500
 TRIALS = 100
 # Reviewed snapshot inventory on the latest-stable source, including BaseModel
 # fields and deprecated fields still mapped by Django. No target-only fields.
-SNAPSHOT_FIELDS = '''id created_at updated_at deleted deleted_at call_execution snapshot_timestamp rerun_type
-    service_provider_call_id status started_at completed_at ended_at duration_seconds recording_url stereo_recording_url
-    cost_cents stt_cost_cents llm_cost_cents tts_cost_cents vapi_cost_cents call_summary ended_reason overall_score
-    response_time_ms assistant_id customer_number call_type message_count transcript_available recording_available
-    analysis_data evaluation_data eval_outputs tool_outputs provider_call_data monitor_call_data avg_agent_latency_ms
-    user_interruption_count user_interruption_rate user_wpm bot_wpm talk_ratio ai_interruption_count ai_interruption_rate
-    avg_stop_time_after_interruption_ms conversation_metrics_data transcripts'''.split()
+# The customer cost fields (simulate 0129) ship in every release since v1.61.0;
+# the fixture leaves them empty, as released rerun snapshots do.
+# Reviewed shapes: v1.66.0 up to the last release, then 'dev' while unreleased
+# (scripts/update_rehearsal_inventory.py). A model change adds a shape.
+_V1_66_SNAPSHOT_FIELDS = (
+    'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'call_execution',
+    'snapshot_timestamp', 'rerun_type', 'service_provider_call_id', 'status', 'started_at',
+    'completed_at', 'ended_at', 'duration_seconds', 'recording_url', 'stereo_recording_url',
+    'cost_cents', 'customer_cost_cents', 'customer_cost_breakdown', 'stt_cost_cents',
+    'llm_cost_cents', 'tts_cost_cents', 'vapi_cost_cents', 'call_summary', 'ended_reason',
+    'overall_score', 'response_time_ms', 'assistant_id', 'customer_number', 'call_type',
+    'message_count', 'transcript_available', 'recording_available', 'analysis_data',
+    'evaluation_data', 'eval_outputs', 'tool_outputs', 'provider_call_data', 'monitor_call_data',
+    'avg_agent_latency_ms', 'user_interruption_count', 'user_interruption_rate', 'user_wpm',
+    'bot_wpm', 'talk_ratio', 'ai_interruption_count', 'ai_interruption_rate',
+    'avg_stop_time_after_interruption_ms', 'conversation_metrics_data', 'transcripts',
+)
+SNAPSHOT_INVENTORY = check_shapes({'CallExecutionSnapshot': {
+    'v1.66.0': _V1_66_SNAPSHOT_FIELDS,
+    # Adds customer_call_id (nullable, simulate 0204); unreleased.
+    'dev': (*_V1_66_SNAPSHOT_FIELDS, 'customer_call_id'),
+}})
+SNAPSHOT_FIELDS = list(SNAPSHOT_INVENTORY['CallExecutionSnapshot']['v1.66.0'])
+
+# The fields every row the seed inserts carries (measured from the seed's own
+# inserts); eval-only snapshots leave the call's fields out, so every other field of the model must be nullable or defaulted.
+SNAPSHOT_WRITTEN = check_written(SNAPSHOT_INVENTORY, {
+    'CallExecutionSnapshot': (
+        'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'call_execution',
+        'snapshot_timestamp', 'rerun_type', 'overall_score', 'eval_outputs', 'tool_outputs',
+        'provider_call_data',
+    ),
+})
 COHORTS = ('eval_only:no_call_status', 'call_and_eval:completed', 'call_and_eval:failed')
 
 
@@ -108,7 +144,7 @@ def payloads(start,stop):
     return rows
 '''
 
-COMMON = ROWS + '''
+COMMON = ROWS + insert_check('call_snapshot', SNAPSHOT_WRITTEN) + '''
 from django.apps import apps
 from django.db import connection, transaction
 from django.db.models import Count
@@ -126,7 +162,7 @@ def matching(kind,objects,expected):
     assert actual==expected, 'call_snapshot_reference: incompatible existing '+kind
 
 def instances(rows):
-    return {kind:[models[kind](**row) for row in data] for kind,data in rows.items()}
+    return {kind:[build(models[kind],**row) for row in data] for kind,data in rows.items()}
 
 def values(kind,objects):
     fields=value_fields(kind)
@@ -164,7 +200,8 @@ def bounds():
     return start,stop
 '''
 
-PREPARE = COMMON + '\nSNAPSHOT_FIELDS = ' + repr(SNAPSHOT_FIELDS) + '''
+PREPARE = COMMON + shape_check('call_snapshot') + '\nINVENTORY = ' + repr(SNAPSHOT_INVENTORY) + (
+    '\nWRITTEN = ' + repr(SNAPSHOT_WRITTEN)) + '''
 # Refuse a mismatched model or physical schema before creating any row.
 assert connection.vendor=='postgresql', 'call_snapshot_reference: PostgreSQL required'
 tables=dict(Run='simulate_run_test',Scenario='simulate_scenarios',Test='simulate_test_execution',
@@ -180,7 +217,8 @@ with connection.cursor() as cursor:
         mapped={f.column for f in fields}
         assert mapped<=columns, 'call_snapshot_reference: missing physical column '+kind
         if kind=='Snapshot':
-            assert {f.name for f in fields}==set(SNAPSHOT_FIELDS) and mapped==columns, 'call_snapshot_reference: snapshot source inventory drift'
+            inventory_shape(model,INVENTORY['CallExecutionSnapshot'],WRITTEN['CallExecutionSnapshot'])
+            assert mapped==columns, 'call_snapshot_reference: snapshot source inventory drift'
         constraints[kind]=connection.introspection.get_constraints(cursor,table)
         assert model._meta.pk.column in {c for key in constraints[kind].values() if key['primary_key'] for c in key['columns']}, 'call_snapshot_reference: physical pk drift '+kind
 for kind,name,target in [('Test','run_test','Run'),('Call','test_execution','Test'),('Call','scenario','Scenario'),

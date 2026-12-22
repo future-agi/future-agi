@@ -8,18 +8,44 @@ back from it; with any other credential, none, and the brief and the verdict say
 these reads give a coding agent names a held-back case, and Future AGI runs every candidate
 and computes its verdict."""
 
+import io
 import math
-from collections.abc import Iterable, Mapping
-from decimal import Decimal
+import tarfile
+import zlib
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Mapping
+from datetime import UTC, datetime
+from decimal import ROUND_CEILING, Decimal
 from hashlib import sha256
-from typing import Any
+from typing import Any, TypeVar
 from uuid import UUID
 
-from django.db.models import QuerySet
+import structlog
+from django.conf import settings
+from django.core.cache import cache
+from django.db import transaction
+from django.db.models import (
+    Case,
+    Count,
+    DecimalField,
+    Exists,
+    F,
+    OuterRef,
+    Q,
+    QuerySet,
+    Sum,
+    Value,
+    When,
+)
+from django.db.models.functions import Coalesce
+from django.utils import timezone
 from pydantic import ValidationError
 
+from integrations.services.github_app import installation_connected
 from simulate.models import (
+    AgentFixCandidate,
     AgentFixRun,
+    AgentVersion,
     CallExecution,
     EvidenceImport,
     EvidenceImportCase,
@@ -41,37 +67,88 @@ from simulate.pydantic_schemas.agent_fix import (
     FixRequest,
     FixStep,
     LaunchBlocked,
+    LaunchEnvironment,
     LaunchOptions,
     LaunchScenario,
+    LaunchSourceRun,
     OutsideAttempts,
     OutsideCandidate,
 )
+from simulate.selectors.agent_epoch_constraints import (
+    agent_for_environment,
+    agent_for_version,
+    merge_locked_paths,
+    read_epoch_constraints,
+)
 from simulate.selectors.agent_fix import (
+    ENGINE_SLOT_Q,
     FINISHED_RUN_STATES,
+    PLATFORM_FAILURE_CODES,
+    OrgEpochQuotaUsage,
+    _source_run_result_blocker,
+    agent_identity,
     base_commit,
     default_max_minutes,
+    environment_split_history,
     fix_step,
-    launch_options,
+    held_back_keys,
+    launch_blocker,
     measured_automatically,
     models_called,
+    org_epoch_admission_blocker,
     outside_attempt_hold_usd,
+    run_number,
     scenario_results,
     source_failures,
     source_run_usage,
+    split_held_back,
+    split_seed,
+    usage_blocker,
     verdict_tiers,
+    with_spend,
 )
-from simulate.selectors.evidence_import import evidence_origins
+from simulate.selectors.evidence_import import (
+    SessionTraces,
+    evidence_origins,
+    tied_case_ids,
+    unreadable_case_ids,
+)
 from simulate.selectors.held_back import coding_agent_reader
-from simulate.services.agent_fix_agents import agent_kind
+from simulate.services.agent_fix_agents import (
+    AgentKind,
+    VersionedSourceAgent,
+    agent_kind,
+)
 from simulate.services.agent_fix_engine import (
     MAX_PATCH_BYTES,
-    archive_files,
     run_source_archive,
 )
-from simulate.services.agent_fix_runs import split_held_back
+from simulate.services.agent_fix_tree import tree_blocker
+from simulate.services.agent_fix_tree_counts import CACHE_ERRORS, over_tree_limits
+from simulate.services.code_archives import commit_archive_record
 from simulate.services.evidence_drafts import scenario_key_for
-from simulate.services.harness_verify import read_held_back, require_held_back
+from simulate.services.harness_environment import (
+    AGENT_TYPE_VOICE,
+    _with_agent_type,
+    environment_name,
+)
+from simulate.services.harness_usage import epoch_org_limits
+from simulate.services.harness_verify import (
+    preview_held_back,
+    preview_required_held_back,
+    read_held_back,
+    require_held_back,
+    retry_on_deadlock,
+)
+from simulate.services.harness_versioning.locked_versions import run_locked_version
 from simulate.services.hosted_harness import HostedHarnessError
+
+logger = structlog.get_logger(__name__)
+_ARCHIVE_FILES_CACHE_TTL = 24 * 3600
+_MONEY_STEP = Decimal("0.0001")
+
+# What a read served by read_then_mark returns.
+_Served = TypeVar("_Served")
 
 HELD_BACK_RULE = (
     "Do not read held-back cases or any held-back field of an Epoch. Future AGI checks"
@@ -91,6 +168,12 @@ REASON_CHARS = 300
 # The default budget's room over the worst-case hold: a check run holds its actual cost
 # once that is more than the estimate.
 BUDGET_HEADROOM = Decimal("1.25")
+# What a coding agent is told to do once a run has nothing left for it to fix. Its key
+# may start a run, but none of the routes it fixes with read a run a key started.
+PERSON_RUNS_AGAIN = (
+    "Ask a person to run the environment again, in the Future AGI app or with their"
+    " own key, then fix the new run."
+)
 
 
 def outside_attempts(source_run: HostedHarnessJob) -> QuerySet[AgentFixRun]:
@@ -111,24 +194,59 @@ def counts_as_attempt(fix_run: AgentFixRun) -> bool:
     )
 
 
+def fix_runs_for_verdict(runs: QuerySet[AgentFixRun]) -> QuerySet[AgentFixRun]:
+    """Slim queryset for the verdict poll: only the attempt, its source run (and
+    environment for reader visibility), and its candidates."""
+    return runs.select_related("source_run__environment").prefetch_related("candidates")
+
+
+def used_attempts_queryset(source_run: HostedHarnessJob) -> QuerySet[AgentFixRun]:
+    """Outside attempts and sandbox-free verify runs on ``source_run`` that use one of
+    the baseline's attempts (``counts_as_attempt``), oldest first.
+
+    Filters in SQL with ``EXISTS`` so unchecked retries are never loaded and no
+    ``candidates`` prefetch runs.
+    """
+    has_verdict = AgentFixCandidate.no_workspace_objects.filter(
+        fix_run_id=OuterRef("pk"),
+        verdict__isnull=False,
+    )
+    return AgentFixRun.no_workspace_objects.filter(
+        Q(request__outside_candidate__number__isnull=False)
+        | Q(request__verify_change__number__isnull=False),
+        ~Q(state__in=AgentFixRun.UNCHECKED_ENDINGS) | Exists(has_verdict),
+        source_run=source_run,
+    ).order_by("created_at", "id")
+
+
+def used_attempts_count(
+    source_run: HostedHarnessJob, *, limit: int = OUTSIDE_ATTEMPTS_MAX
+) -> int:
+    """Count used attempts up to ``limit`` with an ordered LIMIT/EXISTS query."""
+    return used_attempts_queryset(source_run)[:limit].count()
+
+
 def used_attempts(source_run: HostedHarnessJob) -> list[AgentFixRun]:
-    """The outside attempts on a run that use one of its attempts (counts_as_attempt),
-    oldest first."""
-    return [
-        attempt
-        for attempt in outside_attempts(source_run).prefetch_related("candidates")
-        if counts_as_attempt(attempt)
-    ]
+    """Every outside attempt and sandbox-free verify run on ``source_run`` that uses one
+    of the baseline's attempts (counts_as_attempt), oldest first."""
+    return list(used_attempts_queryset(source_run))
 
 
-def attempts_used(attempts: int) -> HostedHarnessError | None:
-    """The refusal once a run has had all its outside attempts; None before."""
+def attempts_used(
+    attempts: int, *, reader: CodingAgentReader | None = None
+) -> HostedHarnessError | None:
+    """The refusal once a run has had all its outside attempts; None before. A coding
+    agent (``reader``) is told a person must start the new run (PERSON_RUNS_AGAIN)."""
     if attempts < OUTSIDE_ATTEMPTS_MAX:
         return None
+    then = (
+        PERSON_RUNS_AGAIN
+        if reader is not None
+        else "Run the environment again, then fix the new run."
+    )
     return HostedHarnessError(
         "fix_attempts_used",
-        f"This run has had its {OUTSIDE_ATTEMPTS_MAX} attempts. Run the environment"
-        " again, then fix the new run.",
+        f"This run has had its {OUTSIDE_ATTEMPTS_MAX} attempts. {then}",
         status_code=409,
     )
 
@@ -169,29 +287,126 @@ def cases_readable(request: Any, environment: HostedHarnessJob) -> Readable | No
     return frozenset(chosen.seen_keys) if chosen is not None else frozenset()
 
 
-def import_readable(
-    request: Any, environment: HostedHarnessJob, evidence_import: EvidenceImport
-) -> Readable | None:
-    """cases_readable for a read of ``evidence_import``. A coding agent reads each case
-    not added yet, one it made itself or a person's, so each joins the cases its
-    environment shows it (require_held_back) before the read is served: no suite it is
-    added to later holds it back, and no verdict claims a check on it. Its scenario key
-    is set when the case is made (scenario_key_for), so the first read marks it: the
-    create that made it, or a read of a person's import. A case that repeats another
-    import's case holds the same conversation, so that case is marked too. With no
-    suite version nothing can be marked, so the read is refused."""
+def previewed_readable(request: Any, environment: HostedHarnessJob) -> Readable | None:
+    """cases_readable as it reads now, without marking any case as read: what a call
+    that may still be refused reads its cases with first (read_then_mark)."""
     if coding_agent_reader(request) is None:
         return None
-    pending = evidence_import.cases.exclude(
+    chosen = preview_held_back(environment)
+    return frozenset(chosen.seen_keys) if chosen is not None else frozenset()
+
+
+def read_then_mark(
+    request: Any,
+    environment: HostedHarnessJob,
+    read: Callable[[Readable | None], _Served],
+) -> _Served:
+    """``read`` served with cases_readable, read before any case is marked as read: a
+    read refused, as when Observe cannot say which session a trace is in
+    (tied_case_ids), marks nothing. Marked once it is read; when the marking changes
+    the cases a coding agent may read, as a call between the two can, it is read again
+    with those, and a refusal then rolls the marking back."""
+    readable = previewed_readable(request, environment)
+    served = read(readable)
+    if readable is None:
+        return served
+
+    def _mark() -> _Served:
+        with transaction.atomic():
+            marked = cases_readable(request, environment)
+            if marked != readable:
+                return read(marked)
+            return served
+
+    return retry_on_deadlock(_mark)
+
+
+def import_readable(
+    request: Any,
+    environment: HostedHarnessJob,
+    evidence_import: EvidenceImport,
+    *,
+    traces: SessionTraces | None = None,
+) -> Readable | None:
+    """cases_readable for a read of ``evidence_import``. A coding agent reads each case
+    of it but those held back, added or not. Each not added yet, one it made itself or
+    a person's, joins the cases its environment shows it (require_held_back) before
+    the read is served: no suite it is added to later holds it back, and no verdict
+    claims a check on it. Its scenario key is set when the case is made
+    (scenario_key_for), so the first read marks it: the create that made it, or a read
+    of a person's import. Every case not added yet that holds the same evidence as one
+    it reads, added or not, in any import (tied_case_ids, as the read hides them), is
+    marked too: those stored by the time of the read. A case of the same evidence
+    stored after it is not marked by this read. With no suite version nothing can be
+    marked, so the read is refused.
+
+    Every case is followed before any is marked: a read refused because Observe cannot
+    say which session a trace is in marks nothing. ``traces`` keeps what Observe said
+    for the rest of the request: the read that serves the import with the cases
+    returned follows no case this one did not, so it never asks Observe again."""
+    if coding_agent_reader(request) is None:
+        return None
+    if traces is None:
+        traces = SessionTraces(environment.id)
+    seen = frozenset(preview_required_held_back(environment).seen_keys)
+    keys = _shown_keys(environment, evidence_import, seen, traces)
+
+    # Marked only now, as before: first every case it may read, then the cases the
+    # read shows.
+    def _mark() -> Readable:
+        with transaction.atomic():
+            marked = frozenset(require_held_back(environment).seen_keys)
+            marked_keys = keys
+            if marked != seen:
+                # Changed since the preview, by another call: followed again with the
+                # cases marked; a refusal now rolls the marking back.
+                marked_keys = _shown_keys(environment, evidence_import, marked, traces)
+            return frozenset(require_held_back(environment, marked_keys).seen_keys)
+
+    return retry_on_deadlock(_mark)
+
+
+def resolve_import_readable(
+    request: Any,
+    environment: HostedHarnessJob,
+    evidence_import: EvidenceImport,
+    traces: SessionTraces,
+) -> None:
+    """Ask Observe now, into ``traces``, what import_readable of ``evidence_import``
+    asks it, marking nothing: a call that stores something before it reads the import
+    back is refused before it stores anything when Observe cannot say. A stop does
+    not ask first: it is stored, and only its reply is refused. Without a suite
+    version it asks nothing: import_readable refuses that read as before."""
+    if coding_agent_reader(request) is None:
+        return
+    chosen = preview_held_back(environment)
+    if chosen is None:
+        return
+    _shown_keys(environment, evidence_import, frozenset(chosen.seen_keys), traces)
+
+
+def _shown_keys(
+    environment: HostedHarnessJob,
+    evidence_import: EvidenceImport,
+    readable: Readable,
+    traces: SessionTraces,
+) -> list[str]:
+    """The scenario keys of the cases of ``evidence_import`` not added yet that a
+    coding agent reading ``readable`` is shown, with every case not added yet holding
+    the same evidence as one of them. Reads only; asks Observe through ``traces``."""
+    # A case tied to a held-back one (a variant of its source, a repeat, a case
+    # merged into it, the same source or conversation, or one of its traces read
+    # under another kind) is never shown, so it is never marked either: marking it
+    # would make it readable once it is added.
+    hidden = unreadable_case_ids(environment.id, readable, traces=traces)
+    # The read shows every case of the import but the hidden ones, added cases too.
+    shown = tied_case_ids(
+        environment.id, evidence_import.cases.all(), apart=hidden, traces=traces
+    )
+    pending = EvidenceImportCase.no_workspace_objects.filter(id__in=shown).exclude(
         status=EvidenceImportCase.Status.ADDED
-    ).select_related("duplicate_of")
-    keys = [
-        scenario_key_for(one)
-        for case in pending
-        for one in (case, case.duplicate_of)
-        if one is not None
-    ]
-    return frozenset(require_held_back(environment, keys).seen_keys)
+    )
+    return [scenario_key_for(case) for case in pending.only("id")]
 
 
 def epoch_cases(request: Mapping[str, Any], ran: Iterable[str]) -> set[str]:
@@ -211,7 +426,8 @@ def epoch_cases(request: Mapping[str, Any], ran: Iterable[str]) -> set[str]:
 def _held_from(scope: FixRequest, readable: Readable | None) -> FixRequest:
     """``scope`` holding back its targets its caller cannot read (``readable``), and
     protecting none of the other cases it cannot read. Refused when every target is
-    held back, as the coding agent would have nothing to fix."""
+    held back, as the coding agent would have nothing to fix: only a coding agent reads
+    this refusal, so it says a person must start the new run (PERSON_RUNS_AGAIN)."""
     if readable is None:
         return scope.model_copy(update={"held_back_scenario_keys": []})
     held = [key for key in scope.target_scenario_keys if key not in readable]
@@ -219,7 +435,7 @@ def _held_from(scope: FixRequest, readable: Readable | None) -> FixRequest:
         raise HostedHarnessError(
             "fix_targets_held_back",
             "Every failing case of this run is held back from your coding agent, so it"
-            " has nothing to fix. Run the environment again, then fix the new run.",
+            f" has nothing to fix. {PERSON_RUNS_AGAIN}",
             status_code=422,
         )
     return scope.model_copy(
@@ -236,6 +452,11 @@ def _attempt_scope(
     source_run: HostedHarnessJob,
     previous: AgentFixRun | None,
     readable: Readable | None,
+    *,
+    ran: list[LaunchScenario] | None = None,
+    usage: dict[str, Any] | None = None,
+    kind: AgentKind | None = None,
+    version: AgentVersion | None = None,
 ) -> FixRequest:
     """The cases an outside attempt is checked on. A later attempt keeps the targets and
     protected cases of the one before it, so it reads that one's baseline again. The first
@@ -244,14 +465,30 @@ def _attempt_scope(
     read (readable_cases, _held_from), so a caller that can read every case gets none
     held back. Its budget is sized by outside_attempt_request."""
     if previous is not None:
-        return _held_from(FixRequest.model_validate(previous.request), readable)
+        agent = (
+            (
+                version.agent_definition
+                if version is not None and version.id == previous.base_agent_version_id
+                else None
+            )
+            or agent_for_version(previous.base_agent_version_id)
+            or agent_for_environment(source_run.environment)
+        )
+        constraints = read_epoch_constraints(agent)
+        prev_scope = FixRequest.model_validate(previous.request)
+        merged_locked = merge_locked_paths(
+            constraints.locked_paths, prev_scope.locked_paths
+        )
+        if merged_locked != prev_scope.locked_paths:
+            prev_scope = prev_scope.model_copy(update={"locked_paths": merged_locked})
+        return _held_from(prev_scope, readable)
     environment = source_run.environment
     if environment is None:
         raise HostedHarnessError(
             "fix_source_not_a_run", "Epoch starts from a run", status_code=422
         )
     seed = str(source_run.id)
-    ran = scenario_results(source_run)
+    ran = scenario_results(source_run) if ran is None else ran
     by_scenario = _failing_cases(ran, seed)
     if not by_scenario:
         raise HostedHarnessError(
@@ -260,9 +497,28 @@ def _attempt_scope(
             " failing cases.",
             status_code=422,
         )
-    usage = source_run_usage(source_run)
+    usage = source_run_usage(source_run) if usage is None else usage
     seen = models_called(usage)
     targets = list(by_scenario)
+    kind = agent_kind(environment) if kind is None else kind
+    base_version_id = kind.base_version_id(source_run)
+    agent = (
+        (
+            version.agent_definition
+            if version is not None and version.id == base_version_id
+            else None
+        )
+        or agent_for_version(base_version_id)
+        or agent_for_environment(environment)
+    )
+    constraints = read_epoch_constraints(agent)
+    allowed_surfaces = [one for one in constraints.surfaces if one in kind.surfaces]
+    if not allowed_surfaces:
+        raise HostedHarnessError(
+            "epoch_wider_than_agent",
+            "This agent's Constraints do not allow any changes.",
+            status_code=400,
+        )
     try:
         scope = FixRequest(
             target_scenario_keys=targets,
@@ -277,9 +533,9 @@ def _attempt_scope(
             failing_sub_goals=list(
                 dict.fromkeys(name for names in by_scenario.values() for name in names)
             ),
-            # The coding agent edits the agent's own files, so every part is open to it.
-            surfaces=sorted(agent_kind(environment).surfaces),
-            budget_usd=BUDGET_CREDITS_MAX / 100,
+            surfaces=allowed_surfaces,
+            locked_paths=list(constraints.locked_paths),
+            budget_usd=float(BUDGET_CREDITS_MAX),
             max_minutes=default_max_minutes(len(ran)),
             evidence=evidence_origins(environment, targets),
             allowed_models=seen,
@@ -300,14 +556,27 @@ def _failing_cases(ran: list[LaunchScenario], seed: str) -> dict[str, list[str]]
 
 
 def run_held_back(source_run: HostedHarnessJob, ran: list[LaunchScenario]) -> set[str]:
-    """Every case an Epoch on a run holds back, or might: the split of the run's failing
-    cases ``ran`` (its scenario_results), and the held-back cases of each Epoch and outside
-    attempt on it already, whoever started it. While the run is still going,
-    every failing case: the split changes as more cases fail."""
+    """Every case an Epoch on a run holds back, or might: of the run's failing cases
+    ``ran`` (its scenario_results), split_held_back's sample (off any locked version,
+    what a launch holds back there, held_back_keys: an earlier lock's test cases, cases
+    earlier Epochs on this environment held back, and an environment-seeded sample of
+    the rest), and the held-back cases of each Epoch and outside attempt on it already,
+    whoever started it. While the run is still going, every failing case: the split
+    changes as more cases fail.
+
+    A run of a locked version reads as it did before earlier locks counted: only the
+    sample is left out, so its failing test-split cases stay listed for a caller to
+    name, and a launch holds back each one it names."""
     if source_run.state not in FINISHED_RUN_STATES:
         return {one.key for one in ran if one.failing_sub_goals}
-    seed = str(source_run.id)
-    held = set(split_held_back(seed, _failing_cases(ran, seed)))
+    failing = _failing_cases(ran, str(source_run.id))
+    seed = split_seed(source_run)
+    if run_locked_version(source_run) is not None:
+        held = set(split_held_back(seed, failing))
+    else:
+        history = environment_split_history(source_run.environment_id)
+        held = set(held_back_keys(source_run, failing, None, history=history))
+        held.update(history.carried)
     for request in AgentFixRun.no_workspace_objects.filter(
         source_run=source_run
     ).values_list("request", flat=True):
@@ -350,12 +619,18 @@ def hidden_launch_options(options: LaunchOptions, held_back: set[str]) -> Launch
     and protected cases, and the list of the cases an Epoch would hold back (empty, as on
     a hidden Epoch read)."""
     suggested = options.suggested
+    visible = [one for one in options.scenarios if one.key not in held_back]
     return options.model_copy(
         update={
             "held_back_scenario_keys": (
                 None if options.held_back_scenario_keys is None else []
             ),
-            "scenarios": [one for one in options.scenarios if one.key not in held_back],
+            "scenarios": visible,
+            "excluded_without_sub_goal_count": sum(
+                1
+                for one in visible
+                if one.passed is False and not one.failing_sub_goals
+            ),
             "suggested": suggested.model_copy(
                 update={
                     "target_scenario_keys": [
@@ -414,15 +689,25 @@ def outside_attempt_request(
         previous,
         readable_cases(source_run, reader=reader),
     )
+    environment = source_run.environment
+    base_version_id = (
+        previous.base_agent_version_id
+        if previous
+        else (
+            agent_kind(environment).base_version_id(source_run) if environment else None
+        )
+    )
+    agent = agent_for_version(base_version_id) or agent_for_environment(environment)
+    constraints = read_epoch_constraints(agent)
     budget_credits = attempt_budget_credits(source_run, scope, previous, budget_credits)
     try:
         return FixRequest.model_validate(
             {
                 **scope.model_dump(mode="json"),
-                "locked_paths": list(
-                    dict.fromkeys([*scope.locked_paths, *(locked_paths or [])])
+                "locked_paths": merge_locked_paths(
+                    constraints.locked_paths, scope.locked_paths, locked_paths
                 ),
-                "budget_usd": budget_credits / 100,
+                "budget_usd": float(budget_credits),
                 "outside_candidate": OutsideCandidate(
                     summary=summary, number=number, reader=reader
                 ).model_dump(mode="json"),
@@ -443,9 +728,7 @@ def attempt_budget_credits(
     up to what an Epoch may use. Given, at least the hold, or the attempt's own check runs
     would be refused. An attempt whose hold is more than an Epoch may use is refused,
     never cut short."""
-    hold = max(
-        1, math.ceil(outside_attempt_hold_usd(source_run, scope, previous) * 100)
-    )
+    hold = max(1, math.ceil(outside_attempt_hold_usd(source_run, scope, previous)))
     if hold > BUDGET_CREDITS_MAX:
         raise HostedHarnessError(
             "fix_attempt_too_large",
@@ -469,6 +752,328 @@ def attempt_budget_credits(
     return credits
 
 
+# An active-epoch lock delays submission, not reading: permanent brief refusals still win.
+_ACTIVE_EPOCH_CODES = frozenset({"fix_run_active", "issue_epoch_measuring"})
+
+
+def _launch_blocked(error: HostedHarnessError | None) -> LaunchBlocked | None:
+    """Convert a ``HostedHarnessError`` into ``LaunchBlocked``, keeping ``cluster_id``."""
+    if error is None:
+        return None
+    return LaunchBlocked(
+        code=error.code,
+        message=error.message,
+        cluster_id=(error.details or {}).get("cluster_id"),
+    )
+
+
+def _agent_kind_or_none(environment: HostedHarnessJob | None) -> AgentKind | None:
+    if environment is None:
+        return None
+    try:
+        return agent_kind(environment)
+    except HostedHarnessError:
+        return None
+
+
+def _ceil_rate_decimal(cost: Decimal, scenarios: int) -> Decimal:
+    return (Decimal(cost) / Decimal(scenarios)).quantize(
+        _MONEY_STEP, rounding=ROUND_CEILING
+    )
+
+
+def _org_epoch_quota_usage_fast(
+    organization_id: UUID | str, *, now: datetime | None = None
+) -> OrgEpochQuotaUsage:
+    """Same quota usage figures as ``org_epoch_quota_usage`` without triggering
+    ``with_spend()``'s ``_sql_per_execution()`` correlated SubPlan explosion.
+
+    Closed runs only need billed ``fix_spent_usd`` (3 small indexed queries using a
+    subquery instead of a Python IN list). Active runs precompute each run's exact
+    1-step-back ``_sql_per_execution`` rate in 2 batched queries, then group by
+    distinct rate and delegate ``committed_usd`` to ``with_spend`` with the
+    precomputed ``per_execution_usd`` so eval holds, winner grading, and ``graded_for``
+    stay a single source of truth."""
+    ref_now = (now or timezone.now()).astimezone(UTC)
+    month_start = ref_now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    next_month_start = (
+        month_start.replace(year=month_start.year + 1, month=1)
+        if month_start.month == 12
+        else month_start.replace(month=month_start.month + 1)
+    )
+    base = AgentFixRun.no_workspace_objects.filter(
+        organization_id=organization_id, deleted=False
+    )
+    slot_counts = base.filter(
+        ENGINE_SLOT_Q, state__in=AgentFixRun.ACTIVE_STATES
+    ).aggregate(
+        running=Count(
+            "id",
+            filter=Q(state__in=(AgentFixRun.State.RUNNING, AgentFixRun.State.STOPPING)),
+        ),
+        queued=Count("id", filter=Q(state=AgentFixRun.State.QUEUED)),
+    )
+    monthly_runs_used = base.filter(
+        ENGINE_SLOT_Q,
+        Q(failure__code__isnull=True) | ~Q(failure__code__in=PLATFORM_FAILURE_CODES),
+        created_at__gte=month_start,
+        created_at__lt=next_month_start,
+        retried_from__isnull=True,
+    ).count()
+
+    money: DecimalField = DecimalField(max_digits=12, decimal_places=4)
+    closed_qs = base.filter(
+        created_at__gte=month_start, created_at__lt=next_month_start
+    ).exclude(state__in=AgentFixRun.ACTIVE_STATES)
+    closed_summary = closed_qs.aggregate(
+        count=Count("id"),
+        engine_spent=Coalesce(Sum("spent_usd"), Value(Decimal(0)), output_field=money),
+    )
+    if not closed_summary["count"]:
+        closed_spend = Decimal(0)
+    else:
+        closed_ids = closed_qs.values("id")
+        engine_spent = Decimal(closed_summary["engine_spent"] or 0)
+        check_spent = HostedHarnessJob.no_workspace_objects.filter(
+            fix_run_id__in=closed_ids, deleted=False
+        ).aggregate(
+            total=Coalesce(
+                Sum(
+                    Coalesce(F("fix_cost_usd"), Value(Decimal(0)))
+                    + Case(
+                        When(
+                            graded_for__isnull=True,
+                            then=F("fix_eval_cost_usd"),
+                        ),
+                        default=Value(Decimal(0)),
+                        output_field=money,
+                    )
+                ),
+                Value(Decimal(0)),
+                output_field=money,
+            )
+        )["total"] or Decimal(0)
+        adopted_spent = HostedHarnessJob.no_workspace_objects.filter(
+            graded_for_id__in=closed_ids, deleted=False
+        ).aggregate(
+            total=Coalesce(
+                Sum("fix_eval_cost_usd"), Value(Decimal(0)), output_field=money
+            )
+        )["total"] or Decimal(0)
+        closed_spend = engine_spent + Decimal(check_spent) + Decimal(adopted_spent)
+
+    active_runs = list(
+        base.filter(state__in=AgentFixRun.ACTIVE_STATES)
+        .select_related("source_run")
+        .only(
+            "id",
+            "environment_id",
+            "retried_from_id",
+            "attempt_of_id",
+            "source_run__deleted",
+            "source_run__state",
+            "source_run__fix_cost_usd",
+            "source_run__scenario_count",
+        )
+    )
+    active_spend = Decimal(0)
+    if active_runs:
+        text_floor = Decimal(
+            str(settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION)
+        ).quantize(_MONEY_STEP, rounding=ROUND_CEILING)
+        voice_floor = max(
+            text_floor,
+            Decimal(
+                str(settings.AGENT_FIX_VOICE_WORST_CASE_USD_PER_EXECUTION)
+            ).quantize(_MONEY_STEP, rounding=ROUND_CEILING),
+        )
+        active_env_ids = {run.environment_id for run in active_runs}
+        voice_env_ids = set(
+            _with_agent_type(
+                HostedHarnessJob.no_workspace_objects.filter(id__in=active_env_ids)
+            )
+            .filter(Q(list_agent_type=AGENT_TYPE_VOICE))
+            .values_list("id", flat=True)
+        )
+        # Match _sql_per_execution's exact 1-step-back lineage scope: pk | retried_from | attempt_of.
+        lineage_ids = {
+            fid
+            for run in active_runs
+            for fid in (run.id, run.retried_from_id, run.attempt_of_id)
+            if fid is not None
+        }
+        max_check_rate: dict[UUID, Decimal] = {}
+        for fid, cost, scenarios in HostedHarnessJob.no_workspace_objects.filter(
+            fix_run_id__in=lineage_ids,
+            state=HostedHarnessJob.State.COMPLETED,
+            deleted=False,
+            fix_cost_usd__gt=0,
+            scenario_count__gt=0,
+        ).values_list("fix_run_id", "fix_cost_usd", "scenario_count"):
+            if fid is None or cost is None or not scenarios:
+                continue
+            rate = _ceil_rate_decimal(cost, scenarios)
+            prev = max_check_rate.get(fid)
+            if prev is None or rate > prev:
+                max_check_rate[fid] = rate
+
+        ids_by_rate: dict[Decimal, list[UUID]] = defaultdict(list)
+        for run in active_runs:
+            floor = voice_floor if run.environment_id in voice_env_ids else text_floor
+            src = run.source_run
+            if (
+                src is not None
+                and not src.deleted
+                and src.state == HostedHarnessJob.State.COMPLETED
+                and src.fix_cost_usd is not None
+                and src.fix_cost_usd > 0
+                and src.scenario_count
+                and src.scenario_count > 0
+            ):
+                source_rate = _ceil_rate_decimal(src.fix_cost_usd, src.scenario_count)
+            else:
+                source_rate = Decimal(0)
+            check_rate = max(
+                (
+                    max_check_rate.get(fid, Decimal(0))
+                    for fid in (run.id, run.retried_from_id, run.attempt_of_id)
+                    if fid is not None
+                ),
+                default=Decimal(0),
+            )
+            ids_by_rate[max(floor, source_rate, check_rate)].append(run.id)
+
+        for rate, run_ids in ids_by_rate.items():
+            for row in with_spend(
+                base.filter(id__in=run_ids).only(
+                    "id", "spent_usd", "request", "engine_notes"
+                ),
+                per_execution_usd=rate,
+            ):
+                committed = Decimal(getattr(row, "committed_usd", None) or 0)
+                req_budget = Decimal(str((row.request or {}).get("budget_usd") or 0))
+                active_spend += max(committed, req_budget)
+
+    return OrgEpochQuotaUsage(
+        running_count=int(slot_counts["running"] or 0),
+        queued_count=int(slot_counts["queued"] or 0),
+        monthly_runs_used=monthly_runs_used,
+        monthly_spend_usd=closed_spend + active_spend,
+    )
+
+
+def _archive_file_paths(body: bytes) -> list[str]:
+    """Sorted relative file paths in an agent tree tar.gz, applying the same size,
+    entry-count, and path checks as ``archive_files`` without reading file bodies."""
+    too_large = HostedHarnessError(
+        "fix_tree_too_large",
+        "the candidate's tree is over the size limit",
+        status_code=413,
+    )
+    try:
+        with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
+            paths: set[str] = set()
+            files_count = entries = size = 0
+            for member in archive:
+                entries += 1
+                if member.isfile():
+                    files_count += 1
+                    size += member.size
+                    paths.add(member.name.removeprefix("./").removeprefix("source/"))
+                if over_tree_limits(files_count, size, entries):
+                    raise too_large
+    except (tarfile.TarError, EOFError, zlib.error, OSError) as exc:
+        raise HostedHarnessError(
+            "fix_tree_invalid", "the candidate's tree is not a tar.gz", status_code=400
+        ) from exc
+    if invalid := sorted(
+        path
+        for path in paths
+        if any(part in ("", ".", "..") for part in path.split("/"))
+    ):
+        raise HostedHarnessError(
+            "fix_tree_invalid",
+            f"the tree has invalid paths: {', '.join(invalid[:10])}",
+            status_code=400,
+        )
+    if not paths:
+        raise HostedHarnessError(
+            "fix_tree_empty", "the candidate's tree has no files", status_code=400
+        )
+    return sorted(paths)
+
+
+def _source_archive_cache_key(source_run: HostedHarnessJob) -> str | None:
+    """Tenant- and content-addressed cache key for an immutable source archive's
+    validated file list after org/workspace/installation access checks; None when
+    uncacheable."""
+    source = (source_run.payload or {}).get("source")
+    if not isinstance(source, Mapping):
+        return None
+    max_files = settings.AGENT_FIX_MAX_TREE_FILES
+    max_bytes = settings.AGENT_FIX_MAX_TREE_BYTES
+    org = str(source_run.organization_id)
+    ws = str(source_run.workspace_id or "")
+    src_kind = source.get("kind")
+    if src_kind == "github":
+        repository = str(source.get("repository") or "")
+        pinned_commit = str(source.get("commit_sha") or "").lower()
+        if not repository or not pinned_commit:
+            return None
+        installation_id = str(source.get("installation_id") or "")
+        if source.get("visibility") == "private" and not installation_connected(
+            organization_id=source_run.organization_id,
+            workspace_id=source_run.workspace_id,
+            installation_id=installation_id,
+        ):
+            return None
+        archive = commit_archive_record(
+            organization_id=source_run.organization_id,
+            workspace_id=source_run.workspace_id,
+            repository=repository,
+            commit_sha=pinned_commit,
+        )
+        if archive is None or not archive.sha256:
+            return None
+        digest = sha256(
+            f"{org}:{ws}:{installation_id}:{archive.sha256}".encode()
+        ).hexdigest()[:32]
+        return f"agent-fix:archive-files:v2:gh:{digest}:{max_files}:{max_bytes}"
+    if src_kind == "archive":
+        artifact_id = str(source.get("archive_artifact_id") or "")
+        if not artifact_id:
+            return None
+        digest = sha256(f"{org}:{ws}:{artifact_id}".encode()).hexdigest()[:32]
+        return f"agent-fix:archive-files:v2:up:{digest}:{max_files}:{max_bytes}"
+    return None
+
+
+def _source_archive_file_paths(
+    source_run: HostedHarnessJob, *, kind: AgentKind | None
+) -> list[str]:
+    """Editable file paths for ``source_run``'s tree. Reuses Redis for immutable
+    source archives so opening the brief avoids re-downloading and untarring S3."""
+    cache_key: str | None = None
+    if isinstance(kind, VersionedSourceAgent):
+        cache_key = _source_archive_cache_key(source_run)
+        if cache_key is not None:
+            try:
+                cached = cache.get(cache_key)
+                if isinstance(cached, list) and all(
+                    isinstance(item, str) for item in cached
+                ):
+                    return cached
+            except CACHE_ERRORS:
+                logger.warning("agent_fix_archive_files_cache_read_failed")
+    paths = _archive_file_paths(run_source_archive(source_run))
+    if cache_key is not None:
+        try:
+            cache.set(cache_key, paths, timeout=_ARCHIVE_FILES_CACHE_TTL)
+        except CACHE_ERRORS:
+            logger.warning("agent_fix_archive_files_cache_write_failed")
+    return paths
+
+
 def coding_agent_brief(
     source_run: HostedHarnessJob, *, reader: CodingAgentReader | None
 ) -> CodingAgentBrief:
@@ -476,27 +1081,129 @@ def coding_agent_brief(
     for a caller that reads every case): its failing cases (never a held-back one), the
     agent's files, the rules, and how to submit. A run still going names no case: its
     failing cases change as more fail, and launch refuses it."""
-    options = launch_options(source_run)
-    attempts = list(outside_attempts(source_run))
-    used = len(used_attempts(source_run))
+    environment = source_run.environment
+    if environment is None:
+        raise HostedHarnessError(
+            "fix_source_not_a_run", "Epoch starts from a run", status_code=422
+        )
+    kind = _agent_kind_or_none(environment)
+    version_id = (
+        kind.base_version_id(source_run)
+        if kind is not None
+        else source_run.agent_version_id or environment.agent_version_id
+    )
+    version = (
+        AgentVersion.no_workspace_objects.select_related(
+            "agent_definition__epoch_constraints_record", "harness_runtime"
+        )
+        .filter(id=version_id)
+        .first()
+        if version_id is not None
+        else None
+    )
+    ran = scenario_results(source_run)
+    number = (
+        HostedHarnessJob.no_workspace_objects.filter(id=source_run.id)
+        .annotate(number=run_number())
+        .values_list("number", flat=True)
+        .first()
+    )
+    finished = source_run.state in FINISHED_RUN_STATES
+    # Check cheap pre-usage blockers first (running source, non-code agent,
+    # active Epoch, measuring issue Epoch) so quota SQL is skipped whenever
+    # launch is already blocked earlier.
+    raw_blocked = launch_blocker(source_run, usage=False, defer_tree=True)
+    if raw_blocked is None:
+        raw_blocked = usage_blocker(source_run)
+    if raw_blocked is None:
+        quota_limits = epoch_org_limits(str(source_run.organization_id))
+        quota_usage = _org_epoch_quota_usage_fast(source_run.organization_id)
+        raw_blocked = org_epoch_admission_blocker(
+            source_run.organization_id,
+            consume_rate=False,
+            limits=quota_limits,
+            usage=quota_usage,
+        )
+    if raw_blocked is None:
+        raw_blocked = tree_blocker(source_run)
+
+    all_verify = list(
+        AgentFixRun.no_workspace_objects.filter(
+            Q(request__outside_candidate__number__isnull=False)
+            | Q(request__verify_change__number__isnull=False),
+            source_run=source_run,
+        )
+        .order_by("created_at", "id")
+        .prefetch_related("candidates")
+    )
+    attempts = [
+        run
+        for run in all_verify
+        if ((run.request or {}).get("outside_candidate") or {}).get("number")
+        is not None
+    ]
+    used = sum(1 for run in all_verify if counts_as_attempt(run))
     previous = attempts[-1] if attempts else None
-    blocked = options.blocked
+
+    permanent: HostedHarnessError | None = None
+    if raw_blocked is not None and raw_blocked.code in _ACTIVE_EPOCH_CODES:
+        # launch_blocker stops at an active Epoch before usage_limit and tree_blocker;
+        # check both now so a brief is not shown when launch itself is permanently blocked.
+        permanent = usage_blocker(source_run) or tree_blocker(source_run)
+        if permanent is not None:
+            raw_blocked = permanent
+
+    usage: dict[str, Any] | None = None
+    usage_error: HostedHarnessError | None = None
+    if permanent is None and (
+        raw_blocked is None
+        or (raw_blocked.code in _ACTIVE_EPOCH_CODES and finished and previous is None)
+    ):
+        try:
+            usage = source_run_usage(source_run)
+        except HostedHarnessError as exc:
+            usage = {}
+            usage_error = exc
+            if raw_blocked is None:
+                raw_blocked = exc
+
+    if raw_blocked is None:
+        raw_blocked = _source_run_result_blocker(ran, source_run=source_run)
+
+    blocked = _launch_blocked(raw_blocked)
+    attempts_refused = attempts_used(used, reader=reader)
     request, files = None, []
     try:
-        if source_run.state in FINISHED_RUN_STATES:
-            request = _attempt_scope(
-                source_run,
-                previous,
-                readable_cases(source_run, reader=reader),
-            )
-            attempt_budget_credits(source_run, request, previous)
-        files = sorted(archive_files(run_source_archive(source_run)))
+        if permanent is None:
+            if finished:
+                if usage_error is not None and previous is None:
+                    raise usage_error
+                request = _attempt_scope(
+                    source_run,
+                    previous,
+                    readable_cases(source_run, reader=reader),
+                    ran=ran,
+                    usage=usage,
+                    kind=kind,
+                    version=version,
+                )
+                attempt_budget_credits(source_run, request, previous)
+            if attempts_refused is None:
+                files = _source_archive_file_paths(source_run, kind=kind)
     except HostedHarnessError as exc:
-        blocked = blocked or LaunchBlocked(code=exc.code, message=exc.message)
-    if blocked is None and (refused := attempts_used(used)):
-        blocked = LaunchBlocked(code=refused.code, message=refused.message)
-    held_back = set(request.held_back_scenario_keys) if request else set()
-    scenarios = {one.key: one for one in options.scenarios}
+        if blocked is None or blocked.code in _ACTIVE_EPOCH_CODES:
+            blocked = _launch_blocked(exc)
+    if (
+        blocked is None or blocked.code in _ACTIVE_EPOCH_CODES
+    ) and attempts_refused is not None:
+        blocked = _launch_blocked(attempts_refused)
+    attempt_held_back = set(request.held_back_scenario_keys) if request else set()
+    held_back = (
+        attempt_held_back | run_held_back(source_run, ran)
+        if request and reader is not None
+        else attempt_held_back
+    )
+    scenarios = {one.key: one for one in ran}
     targets = [
         CodingAgentTarget(
             key=key,
@@ -508,29 +1215,54 @@ def coding_agent_brief(
         for key in (request.target_scenario_keys if request else [])
         if key not in held_back
     ]
-    failures = source_failures(source_run, request) if request else []
+    brief_request = (
+        request.model_copy(update={"held_back_scenario_keys": sorted(held_back)})
+        if request and held_back != attempt_held_back
+        else request
+    )
+    failures = source_failures(source_run, brief_request) if brief_request else []
     commit = base_commit(source_run)
+    environment_version = (
+        source_run.environment_version or environment.environment_version
+    )
+    source_run_info = LaunchSourceRun(
+        id=str(source_run.test_execution_id),
+        number=number,
+        state=source_run.state,
+        finished_at=source_run.terminal_at.isoformat()
+        if source_run.terminal_at
+        else None,
+    )
+    environment_info = LaunchEnvironment(
+        id=str(environment.id),
+        name=environment_name(environment),
+        version=environment_version.version_number if environment_version else None,
+    )
     return CodingAgentBrief(
-        source_run=options.source_run,
-        environment=options.environment,
-        agent=options.agent,
+        source_run=source_run_info,
+        environment=environment_info,
+        agent=agent_identity(version) if version else None,
         base_commit=commit,
         files=files,
         targets=targets,
-        protected_scenario_keys=request.protected_scenario_keys if request else [],
+        protected_scenario_keys=(
+            [key for key in request.protected_scenario_keys if key not in held_back]
+            if request
+            else []
+        ),
         locked_paths=request.locked_paths if request else [],
         failures=failures,
         attempts=OutsideAttempts(used=used, max=OUTSIDE_ATTEMPTS_MAX),
         blocked=blocked,
         instructions=_instructions(
-            source_run_id=options.source_run.id,
-            environment=options.environment.name,
+            source_run_id=source_run_info.id,
+            environment=environment_info.name,
             targets=targets,
             failures=failures,
             commit=commit,
             used=used,
             locked=request.locked_paths if request else [],
-            held_back=bool(held_back) if request else None,
+            held_back=bool(attempt_held_back) if request else None,
             reader=reader,
         ),
     )

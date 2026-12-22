@@ -1,7 +1,6 @@
 import { LoadingButton } from "@mui/lab";
 import {
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -11,6 +10,7 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
 import React from "react";
 import SvgColor from "src/components/svg-color";
@@ -30,12 +30,14 @@ export default function DuplicateAlert({ open, onClose, onAction, isLoading }) {
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       PaperProps={{
         sx: {
           p: 2,
           maxWidth: "560px",
-          minWidth: "560px",
+          // 560px; on a phone the screen less the dialog's 16px margins, so
+          // the Duplicate button and the close icon stay in view.
+          minWidth: "min(560px, calc(100vw - 32px))",
         },
       }}
       open={open}
@@ -115,7 +117,7 @@ export default function DuplicateAlert({ open, onClose, onAction, isLoading }) {
           Duplicate
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

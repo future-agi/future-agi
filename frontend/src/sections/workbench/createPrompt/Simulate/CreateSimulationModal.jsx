@@ -3,7 +3,6 @@ import {
   Button,
   Checkbox,
   CircularProgress,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -23,6 +22,7 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import React, { useEffect, useMemo, useState } from "react";
@@ -159,8 +159,15 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
   };
 
   const handleCreateNewScenario = () => {
-    // Open scenarios page in new tab
-    window.open("/dashboard/simulate/scenarios/create", "_blank");
+    // Open scenarios page in new tab with the current prompt context so fields pre-populate
+    const params = new URLSearchParams();
+    if (promptTemplateId) params.set("promptTemplateId", promptTemplateId);
+    if (formData.versionId) params.set("promptVersionId", formData.versionId);
+    const query = params.toString();
+    window.open(
+      `/dashboard/simulate/scenarios/create${query ? `?${query}` : ""}`,
+      "_blank",
+    );
   };
 
   const { mutate: createSimulation, isPending: isCreating } = useMutation({
@@ -242,7 +249,7 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth={false}
@@ -252,12 +259,7 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
       }}
     >
       <DialogTitle>
-        <Box display="flex" justifyContent="space-between" alignItems="center">
-          <Typography variant="h6">Create Chat Simulation</Typography>
-          <IconButton onClick={onClose} size="small">
-            <Iconify icon="solar:close-linear" />
-          </IconButton>
-        </Box>
+        <Typography variant="h6">Create Chat Simulation</Typography>
       </DialogTitle>
 
       <DialogContent dividers>
@@ -372,7 +374,7 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
                   >
                     <Iconify
                       icon="solar:refresh-linear"
-                      width={20}
+                      width={18}
                       sx={{
                         animation: isFetchingScenarios
                           ? "spin 1s linear infinite"
@@ -420,7 +422,7 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
                     <ListItemIcon sx={{ minWidth: 36 }}>
                       <Iconify
                         icon="solar:add-circle-linear"
-                        width={16}
+                        width={14}
                         sx={{ color: theme.palette.primary.main }}
                       />
                     </ListItemIcon>
@@ -434,7 +436,7 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
                     />
                     <Iconify
                       icon="solar:arrow-right-up-linear"
-                      width={16}
+                      width={14}
                       sx={{ color: theme.palette.text.secondary }}
                     />
                   </ListItemButton>
@@ -551,7 +553,7 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
               : "Create Simulation"}
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

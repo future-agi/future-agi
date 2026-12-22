@@ -2,6 +2,7 @@ import ast
 import json
 import traceback
 import uuid
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -17,7 +18,7 @@ from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import MethodNotAllowed, NotFound
+from rest_framework.exceptions import APIException, MethodNotAllowed, NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
@@ -42,6 +43,7 @@ from model_hub.models.choices import (
 from model_hub.models.develop_annotations import Annotations, AnnotationsLabels
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.serializers.annotation import AnnotationTaskSerializer
+from model_hub.serializers.dataset_summary import DatasetSummaryQuerySerializer
 from model_hub.serializers.develop_annotations import (
     AnnotateRowQuerySerializer,
     AnnotationActionMessageResponseSerializer,
@@ -60,16 +62,21 @@ from model_hub.serializers.develop_annotations import (
     UpdateAnnotationCellsRequestSerializer,
     UserSerializer,
 )
+from model_hub.services.dataset_summary_scope import resolve_summary_row_ids
 from model_hub.utils.auto_annotate import generate_annotations_task
 from model_hub.utils.utils import corpus_builder
-from tfc.constants.levels import Level
 from tfc.ee_gating import FeatureUnavailable
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import (
     ApiTextErrorResponseSerializer,
     EmptyRequestSerializer,
 )
-from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
+from tfc.utils.base_viewset import (
+    BaseModelViewSetMixinWithUserOrg,
+    no_workspace_q,
+    reads_every_workspace_of,
+    workspace_q,
+)
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
@@ -83,10 +90,16 @@ ERROR_RESPONSES = {
 }
 
 
+class _AnnotationListPagination(ExtendedPageNumberPagination):
+    """The query serializers accept ``limit`` up to 500; keep that cap."""
+
+    max_page_size = 500
+
+
 class AnnotationTaskViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = AnnotationTaskSerializer
     permission_classes = [IsAuthenticated]
-    pagination_class = ExtendedPageNumberPagination
+    pagination_class = _AnnotationListPagination
 
     @swagger_auto_schema(
         manual_parameters=[
@@ -116,16 +129,15 @@ class AnnotationTaskViewSet(viewsets.ReadOnlyModelViewSet):
             .order_by("-created_at")
         )
 
-        organization = getattr(self.request, "organization", None)
-        if not organization:
-            from accounts.utils import get_user_organization
-
-            organization = get_user_organization(self.request.user)
-        if organization:
-            queryset = queryset.filter(organization=organization)
+        org = getattr(self.request, "organization", None)
+        if org is None or not hasattr(self.request, "workspace"):
+            return queryset.none()
+        queryset = queryset.filter(organization=org)
 
         workspace = getattr(self.request, "workspace", None)
         if workspace:
+            if workspace.organization_id != org.pk:
+                return queryset.none()
             if getattr(workspace, "is_default", False):
                 queryset = queryset.filter(
                     Q(workspace=workspace)
@@ -137,6 +149,8 @@ class AnnotationTaskViewSet(viewsets.ReadOnlyModelViewSet):
                 )
             else:
                 queryset = queryset.filter(workspace=workspace)
+        elif not reads_every_workspace_of(self.request, org):
+            return queryset.none()
 
         query_serializer = AnnotationTaskListQuerySerializer(
             data=self.request.query_params
@@ -152,7 +166,7 @@ class AnnotationTaskViewSet(viewsets.ReadOnlyModelViewSet):
 class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
     serializer_class = AnnotationsLabelsSerializer
     permission_classes = [IsAuthenticated]
-    pagination_class = ExtendedPageNumberPagination
+    pagination_class = _AnnotationListPagination
     _gm = GeneralMethods()
 
     def _get_validated_query_params(self):
@@ -165,7 +179,37 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
         self._validated_query_params = query_serializer.validated_data
         return self._validated_query_params
 
+    def _scope_all_objects_to_request(self, queryset):
+        """Scope an ``AnnotationsLabels.all_objects`` queryset to the request's
+        workspace and organization, as the mixin does for live rows.
+
+        The organization is the request's, else the user's active membership,
+        and neither means no rows (``for_request_organization``).
+        """
+        request = getattr(self, "request", None)
+        org = getattr(request, "organization", None)
+        if request is None or org is None or not hasattr(request, "workspace"):
+            return queryset.none()
+        queryset = queryset.filter(organization=org)
+        workspace = getattr(request, "workspace", None)
+        if workspace:
+            if workspace.organization_id != org.pk:
+                return queryset.none()
+            return queryset.filter(
+                workspace_q(workspace, "workspace", AnnotationsLabels)
+            )
+        if not reads_every_workspace_of(request, org):
+            return queryset.none()
+        return queryset
+
     def get_queryset(self):
+        if getattr(self, "action", None) == "restore":
+            # Same scoped archived queryset the archived list uses.
+            return self._scope_all_objects_to_request(
+                AnnotationsLabels.all_objects.select_related("project").filter(
+                    deleted=True
+                )
+            )
         query_params = self._get_validated_query_params()
         dataset_id = query_params.get("dataset")
         project_id = query_params.get("project_id")
@@ -180,19 +224,17 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
         include_archived = query_params.get("include_archived", False)
 
         if archived is True:
-            queryset = AnnotationsLabels.all_objects.select_related("project").filter(
-                deleted=True
+            queryset = self._scope_all_objects_to_request(
+                AnnotationsLabels.all_objects.select_related("project").filter(
+                    deleted=True
+                )
             )
-            org = getattr(self.request, "organization", None)
-            if org is not None:
-                queryset = queryset.filter(organization=org)
         elif include_archived:
-            queryset = AnnotationsLabels.all_objects.select_related("project")
-            # Re-apply the mixin's organization filter manually since we
-            # bypassed its get_queryset.
-            org = getattr(self.request, "organization", None)
-            if org is not None:
-                queryset = queryset.filter(organization=org)
+            # Re-apply the mixin's workspace and organization scope here: this
+            # list starts from all_objects, not the mixin's get_queryset.
+            queryset = self._scope_all_objects_to_request(
+                AnnotationsLabels.all_objects.select_related("project")
+            )
         else:
             # Get base queryset with automatic filtering from mixin
             queryset = super().get_queryset().select_related("project")
@@ -443,12 +485,8 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
     def restore(self, request, pk=None):
         """Restore a soft-deleted (archived) annotation label."""
         try:
-            label = AnnotationsLabels.all_objects.get(
-                pk=pk,
-                deleted=True,
-                organization=get_request_organization(request),
-            )
-        except AnnotationsLabels.DoesNotExist:
+            label = self.get_object()
+        except Http404:
             return self._gm.not_found("Label not found or not archived.")
 
         label.deleted = False
@@ -459,10 +497,30 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
         return self._gm.success_response(serializer.data)
 
 
+def _is_uuid(value):
+    try:
+        uuid.UUID(str(value))
+    except (TypeError, ValueError, AttributeError):
+        return False
+    return True
+
+
 class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
     serializer_class = AnnotationsSerializer
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        # Annotation and dataset ids are UUIDs. Check them here, before any
+        # handler runs, so a malformed id is answered as not found (path) or
+        # as a bad request (query) by every action alike.
+        lookup = self.lookup_url_kwarg or self.lookup_field
+        if lookup in kwargs and not _is_uuid(kwargs[lookup]):
+            raise NotFound(get_error_message("ANNOTATION_ID_NOT_EXIST"))
+        dataset_id = request.query_params.get("dataset")
+        if dataset_id and not _is_uuid(dataset_id):
+            raise serializers.ValidationError({"dataset": ["Must be a valid UUID."]})
 
     def _request_organization(self):
         return (
@@ -473,7 +531,8 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
     def _workspace_filter(self, field_name="workspace"):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
-            return Q()
+            # Every workspace for an organization Admin or Owner, else none.
+            return no_workspace_q(self.request)
         if getattr(workspace, "is_default", False):
             return (
                 Q(**{field_name: workspace})
@@ -865,6 +924,9 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                 self.process_new_annotaion(annotation, added_labels, label_requirements)
 
             return self._gm.success_response("Annotation updated successfully")
+        except Http404:
+            transaction.set_rollback(True)
+            return self._gm.not_found(get_error_message("ANNOTATION_NOT_FOUND"))
         except (ValidationError, serializers.ValidationError):
             transaction.set_rollback(True)
             return self._gm.bad_request(
@@ -1239,10 +1301,18 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                     dataset=annotation.dataset, row_id=row_id, column_id=column_id
                 )
                 cell.value = value
-                cell.save()
+                if not created and column.source == SourceChoices.RUN_PROMPT.value:
+                    # A run-prompt cell is priced at the rates in force at its
+                    # updated_at, the time of its last run: an edit of its
+                    # text is not a run, so it keeps that time.
+                    cell.save(update_fields=["value"])
+                else:
+                    cell.save()
 
             return self._gm.success_response({"message": "Cells updated successfully"})
 
+        except Http404:
+            return self._gm.not_found(get_error_message("ANNOTATION_NOT_FOUND"))
         except Exception as e:
             logger.exception(f"Error in cell updation: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -1312,8 +1382,18 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                     get_error_message("ONLY_OWNER_CAN_VIEW_TEAMS")
                 )
 
+            if (
+                annotation.dataset_id is None
+                or not self._scoped_datasets().filter(id=annotation.dataset_id).exists()
+            ):
+                return self._gm.bad_request(get_error_message("ROW_NOT_EXIST"))
+
             try:
-                row = Row.objects.get(id=row_id)
+                row = Row.objects.get(
+                    id=row_id,
+                    dataset=annotation.dataset,
+                    deleted=False,
+                )
             except Row.DoesNotExist:
                 return self._gm.bad_request(get_error_message("ROW_NOT_EXIST"))
 
@@ -1347,7 +1427,7 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                 {"message": "Annotations reset successfully"}
             )
 
-        except Annotations.DoesNotExist:
+        except (Http404, Annotations.DoesNotExist):
             return self._gm.not_found(get_error_message("ANNOTATION_ID_NOT_EXIST"))
         except Exception as e:
             logger.exception(f"Error in reseting the annotation: {str(e)}")
@@ -1491,7 +1571,11 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                 fields = getattr(annotation, field_type, []) or []
                 for field in fields:
                     try:
-                        column = Column.objects.get(id=field["column_id"])
+                        column = Column.objects.get(
+                            id=field["column_id"],
+                            dataset=annotation.dataset,
+                            deleted=False,
+                        )
                         cell = Cell.objects.get(
                             dataset=annotation.dataset,
                             column=column,
@@ -1531,7 +1615,7 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
             return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
         except Row.DoesNotExist:
             return self._gm.not_found(get_error_message("ROW_NOT_FOUND"))
-        except Annotations.DoesNotExist:
+        except (Http404, Annotations.DoesNotExist):
             return self._gm.not_found(get_error_message("ANNOTATION_NOT_FOUND"))
         except Exception as e:
             logger.exception(f"Error in annotation of row: {str(e)}")
@@ -1637,7 +1721,9 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
 
         for column_id in static_columns:
             try:
-                column = Column.objects.get(id=column_id, deleted=False)
+                column = Column.objects.get(
+                    id=column_id, dataset_id=dataset_id, deleted=False
+                )
                 cell = Cell.objects.get(
                     dataset_id=dataset_id, row=first_row, column=column, deleted=False
                 )
@@ -1659,7 +1745,9 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
 
         for column_id in response_columns:
             try:
-                column = Column.objects.get(id=column_id, deleted=False)
+                column = Column.objects.get(
+                    id=column_id, dataset_id=dataset_id, deleted=False
+                )
                 cell = Cell.objects.get(
                     dataset_id=dataset_id, row=first_row, column=column, deleted=False
                 )
@@ -1794,13 +1882,11 @@ class UserViewSet(viewsets.ModelViewSet):
         )
 
     def _resolve_org_access(self, organization_id):
-        """Authorize the requester and return their visibility scope.
+        """Authorize the requester for the organization's member list.
 
-        Returns ``"org"`` when the user has org-wide visibility (an active
-        ``OrganizationMembership``) or ``"workspace"`` when access is granted
-        only through a ``WorkspaceMembership`` (membership drift: some workspace
-        members have no org-membership row). Raises ``NotFound`` (fail-closed)
-        when the user has no access.
+        Only an active, non-deleted ``OrganizationMembership`` in the
+        organization grants access; a ``WorkspaceMembership`` on its own never
+        does. Raises ``NotFound`` (fail-closed) when the user has no access.
 
         We intentionally do NOT require the URL org to equal the request's
         *currently-active* org/workspace. That coupling 404s legitimate lookups
@@ -1810,43 +1896,38 @@ class UserViewSet(viewsets.ModelViewSet):
         foreign orgs, so the coupling was pure breakage (TH-6156).
         """
         from accounts.models.organization_membership import OrganizationMembership
-        from accounts.models.workspace import WorkspaceMembership
 
-        # The unique constraint (user, organization) WHERE deleted=False means at
-        # most one non-deleted row. An *inactive* row is a deliberate removal:
-        # fail closed and never let a lingering workspace row re-authorize the
-        # user (a removed member must not regain visibility via drift).
-        org_membership = OrganizationMembership.no_workspace_objects.filter(
+        # Same rule as User.get_membership and the central RBAC helpers: only an
+        # active, non-deleted org membership grants access. A workspace row on
+        # its own never does, whether the org row is inactive, soft-deleted or
+        # missing.
+        has_active_org_membership = OrganizationMembership.no_workspace_objects.filter(
             user=self.request.user,
             organization_id=organization_id,
-        ).first()
-        if org_membership is not None:
-            if org_membership.is_active:
-                return "org"
-            raise NotFound(detail="No users found for the specified organization.")
-
-        # No org-membership row at all → genuine drift. Grant workspace-scoped
-        # access only through a *live* workspace (a soft-deleted or deactivated
-        # workspace's stale membership must not authorize).
-        has_live_workspace_membership = WorkspaceMembership.no_workspace_objects.filter(
-            user=self.request.user,
-            workspace__organization_id=organization_id,
-            workspace__deleted=False,
-            workspace__is_active=True,
             is_active=True,
         ).exists()
-        if not has_live_workspace_membership:
+        if not has_active_org_membership:
             raise NotFound(detail="No users found for the specified organization.")
-        return "workspace"
 
     def get_queryset(self):
         try:
-            from accounts.models.organization_membership import OrganizationMembership
+            from accounts.models.organization_membership import (
+                OrganizationMembership,
+                org_admin_q,
+            )
             from accounts.models.workspace import WorkspaceMembership
 
             organization_id = self.kwargs["organization_id"]
-            access_scope = self._resolve_org_access(organization_id)
+            # Organization ids are UUIDs: any other value names no
+            # organization, so it is answered like an unknown one.
+            if not _is_uuid(organization_id):
+                raise NotFound(detail="No users found for the specified organization.")
+            self._resolve_org_access(organization_id)
             is_active_param = self.request.query_params.get("is_active")
+            active_org_member_ids = OrganizationMembership.no_workspace_objects.filter(
+                organization_id=organization_id,
+                is_active=True,
+            ).values("user_id")
 
             # Prefer workspace-level filtering only when the active workspace
             # actually belongs to the requested org. When a different org is
@@ -1855,48 +1936,31 @@ class UserViewSet(viewsets.ModelViewSet):
             # to the org-wide member list instead (TH-6156).
             workspace = getattr(self.request, "workspace", None)
             if workspace and str(workspace.organization_id) == str(organization_id):
+                # List only workspace members that queue create and update
+                # accept: a workspace row counts only alongside an active
+                # membership of this organization.
                 explicit_workspace_user_ids = WorkspaceMembership.objects.filter(
                     workspace=workspace,
                     workspace__organization_id=organization_id,
                     is_active=True,
+                    user_id__in=active_org_member_ids,
                 ).values_list("user_id", flat=True)
                 auto_access_user_ids = (
                     OrganizationMembership.no_workspace_objects.filter(
                         organization_id=organization_id,
                         is_active=True,
                     )
-                    .filter(
-                        Q(level__gte=Level.ADMIN)
-                        | Q(level__isnull=True, role__in=["Admin", "Owner"])
-                    )
+                    .filter(org_admin_q())
                     .values_list("user_id", flat=True)
                 )
                 user_ids = list(explicit_workspace_user_ids) + list(
                     auto_access_user_ids
                 )
-            elif access_scope == "org":
-                # Org-wide visibility (active org membership) with no matching
-                # active workspace → the full org member list.
+            else:
+                # The request workspace is not in this org → the full list of
+                # active org members.
                 user_ids = OrganizationMembership.no_workspace_objects.filter(
                     organization_id=organization_id, is_active=True
-                ).values_list("user_id", flat=True)
-            else:
-                # Workspace-only (drift) requester whose active workspace is a
-                # different org. Fail closed against the org-wide list: scope to
-                # the members of the *live* workspaces the requester belongs to in
-                # this org, so drift access never leaks the whole org (TH-6156).
-                requester_workspace_ids = (
-                    WorkspaceMembership.no_workspace_objects.filter(
-                        user=self.request.user,
-                        workspace__organization_id=organization_id,
-                        workspace__deleted=False,
-                        workspace__is_active=True,
-                        is_active=True,
-                    ).values_list("workspace_id", flat=True)
-                )
-                user_ids = WorkspaceMembership.no_workspace_objects.filter(
-                    workspace_id__in=list(requester_workspace_ids),
-                    is_active=True,
                 ).values_list("user_id", flat=True)
 
             user_ids = list(dict.fromkeys(user_ids))
@@ -2114,12 +2178,15 @@ class AnnotationSummaryView(APIView):
                         counts[row_idx, cat_index[label]] += 1
         return counts
 
-    def build_corpus(self, dataset_id, label, texts):
+    def build_corpus(self, dataset_id, label, texts, persist=True):
         sentences = texts["value"].tolist()
         vocab, top_20, min_len, max_len, avg_len = (
             corpus_builder.build_annotation_corpus(sentences)
         )
-        existing_metadata = label.metadata
+        if not persist:
+            # A scoped read (e.g. one split) must not overwrite the
+            # dataset-wide cache kept on the label.
+            return vocab, top_20, min_len, max_len, avg_len
         existing_metadata = label.metadata or {}
         existing_metadata[str(dataset_id)] = {
             "vocab": vocab,
@@ -2143,8 +2210,14 @@ class AnnotationSummaryView(APIView):
             return [self.nan_to_none(x) for x in obj]
         return obj
 
-    @swagger_auto_schema(
-        responses={200: AnnotationSummaryResponseSerializer, **ERROR_RESPONSES},
+    @validated_request(
+        query_serializer=DatasetSummaryQuerySerializer,
+        responses={
+            200: AnnotationSummaryResponseSerializer,
+            **ERROR_RESPONSES,
+            404: ApiTextErrorResponseSerializer,
+            409: ApiTextErrorResponseSerializer,
+        },
     )
     def get(self, request, dataset_id):
         try:
@@ -2167,7 +2240,12 @@ class AnnotationSummaryView(APIView):
             except ImportError:
                 pass
 
-            get_object_or_404(Dataset, id=dataset_id, organization=organization)
+            dataset = get_object_or_404(
+                Dataset, id=dataset_id, organization=organization
+            )
+            # None summarizes every live row; a list (possibly empty) is the
+            # union of the selected splits' live rows.
+            row_ids = resolve_summary_row_ids(dataset, request.validated_query_data)
 
             # Score-only data path. Reads the unified Score model
             # (`source_type='dataset_row'`) instead of the legacy
@@ -2179,7 +2257,7 @@ class AnnotationSummaryView(APIView):
             )
 
             summary_data = get_annotation_summary_data(
-                dataset_id, organization_id=organization.id
+                dataset_id, organization_id=organization.id, row_ids=row_ids
             )
             header_df = summary_data["header_data"]
             metric_df = summary_data["metric_calc"]
@@ -2187,18 +2265,15 @@ class AnnotationSummaryView(APIView):
             heatmap_df = summary_data["heatmap"]
             annotator_performance_df = summary_data["annotator_performance"]
             dataset_coverage_df = summary_data["dataset_annot_summary"]
-            dataset_coverage = round(
-                (
-                    dataset_coverage_df["fully_annotated_rows"].iloc[0]
-                    / dataset_coverage_df["not_deleted_rows"].iloc[0]
-                )
-                * 100,
-                2,
-            )
-
             total_rows = int(dataset_coverage_df["not_deleted_rows"].iloc[0])
             fully_annotated_rows = int(
                 dataset_coverage_df["fully_annotated_rows"].iloc[0]
+            )
+            # An empty population (empty dataset or split) has no coverage.
+            dataset_coverage = (
+                round(fully_annotated_rows / total_rows * 100, 2)
+                if total_rows
+                else None
             )
 
             dataset_coverage_df = dataset_coverage_df.map(
@@ -2219,7 +2294,7 @@ class AnnotationSummaryView(APIView):
                 completion_eta_seconds = remaining_rows / total_throughput
 
             records = header_df.to_dict(orient="records")
-            result = {"labels": []}
+            result: dict[str, Any] = {"labels": []}
 
             agreements = []
             for r in records:
@@ -2312,10 +2387,22 @@ class AnnotationSummaryView(APIView):
                             continue
 
                         text_metrics = metric_df[metric_df["label_id"] == r["label_id"]]
-                        corpus = label.metadata.get(str(dataset_id))
+                        # The cached corpus is dataset-wide; a scoped read
+                        # computes its own and leaves the cache alone.
+                        scoped = row_ids is not None
+                        corpus = (
+                            None
+                            if scoped
+                            else (label.metadata or {}).get(str(dataset_id))
+                        )
                         if not corpus:
                             vocab, top_20, min_len, max_len, avg_len = (
-                                self.build_corpus(dataset_id, label, text_metrics)
+                                self.build_corpus(
+                                    dataset_id,
+                                    label,
+                                    text_metrics,
+                                    persist=not scoped,
+                                )
                             )
                         else:
                             vocab = corpus.get("vocab")
@@ -2354,9 +2441,7 @@ class AnnotationSummaryView(APIView):
             )
             result["annotators"] = annotator_performance_df.to_dict(orient="records")
             result["header"] = {
-                "dataset_coverage": (
-                    dataset_coverage.item() if dataset_coverage is not None else None
-                ),
+                "dataset_coverage": dataset_coverage,
                 "completion_eta": (
                     round(completion_eta_seconds.item(), 2)
                     if completion_eta_seconds is not None
@@ -2367,8 +2452,16 @@ class AnnotationSummaryView(APIView):
                 ),
             }
             return self._gm.success_response(self.nan_to_none(result))
+        except Http404:
+            raise
+        except APIException as e:
+            # Scope refusals: unknown split or version (404), or a saved
+            # version whose historical scores are not kept (409).
+            return self._gm.custom_error_response(e.status_code, str(e.detail))
+        except (ValidationError, ValueError) as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception(f"ERROR IN ANNOTATION SUMMARY: {e}")
-            return self._gm.bad_request(
+            return self._gm.internal_server_error_response(
                 get_error_message("UNABLE_TO_FETCH_ANNOTATION_SUMMARY")
             )

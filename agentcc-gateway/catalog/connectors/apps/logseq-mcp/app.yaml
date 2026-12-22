@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "logseq-mcp"
+version: "1.0.0"
+name: "Logseq Graph MCP"
+description: "Local stdio MCP server querying blocks, pages, and daily journals in Logseq graphs."
+vendor:
+  name: "Logseq"
+  domains:
+    - "logseq.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "notes"
+  - "outliner"
+  - "knowledge-graph"
+tags:
+  - "logseq"
+  - "outliner"
+  - "journals"
+  - "blocks"
+docsUrl: "https://docs.logseq.com"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.logseq.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

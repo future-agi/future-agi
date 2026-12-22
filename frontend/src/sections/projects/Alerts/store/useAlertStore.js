@@ -108,6 +108,11 @@ export const useAlertStore = create((set, get) => ({
   // ========== DATA STATE ==========
   selectedProject: null,
   alertType: "span_response_time",
+  prefillMetricType: "",
+  prefillMetric: "",
+  prefillName: "",
+  prefillFilters: null,
+  prefillNotices: [],
   hasData: true,
   currentPageAlertList: [],
   columnDefs: initialColumnDefs,
@@ -137,6 +142,30 @@ export const useAlertStore = create((set, get) => ({
 
   setDuplicateAlertName: (name) => set({ duplicateAlertName: name }),
 
+  setPrefillMetricType: (metricType) =>
+    set({ prefillMetricType: typeof metricType === "string" ? metricType : "" }),
+
+  setPrefillMetric: (metric) =>
+    set({ prefillMetric: typeof metric === "string" ? metric : "" }),
+
+  setPrefillName: (name) =>
+    set({ prefillName: typeof name === "string" ? name : "" }),
+
+  setPrefillFilters: (filters) =>
+    set({
+      prefillFilters:
+        filters && typeof filters === "object" && !Array.isArray(filters)
+          ? filters
+          : null,
+    }),
+
+  setPrefillNotices: (notices) =>
+    set({
+      prefillNotices: Array.isArray(notices)
+        ? notices.filter((item) => typeof item === "string" && item.trim())
+        : [],
+    }),
+
   handleStartCreatingAlerts: () => {
     const { selectedProject, mainPage, openSheetView } = get();
     if (mainPage && !selectedProject && !openSheetView) {
@@ -154,12 +183,19 @@ export const useAlertStore = create((set, get) => ({
     set({
       openCreateAlerts: false,
       duplicateAlertName: "",
+      prefillMetricType: "",
+      prefillMetric: "",
+      prefillName: "",
+      prefillFilters: null,
+      prefillNotices: [],
     });
   },
 
   handleOpenActionModal: (type) => {
     if (!["delete", "mute", "unmute"].includes(type)) return;
-    set({ actionModal: { state: true, type } });
+    set({ actionModal: {
+      state: true, type, rows: get().selectedRows.map((row) => ({ ...row })),
+    } });
   },
 
   handleCloseActionModal: () => {
@@ -230,22 +266,20 @@ export const useAlertStore = create((set, get) => ({
     }
   },
 
+  // The confirm dialog's X removes the ID from both the frozen batch and
+  // the live selection, without requiring a grid API. Close only when the
+  // frozen batch is empty, even if the list changed while it was open.
   handleRemoveRow: (rowId) => {
-    if (!rowId) return;
-    const { gridRef, selectedRows } = get();
-    const gridApi = gridRef?.current?.api;
-    if (!gridApi) return;
-
-    if (selectedRows?.length === 1) {
-      gridApi.deselectAll();
-      get().handleCloseActionModal();
-      get().handleClearSelection();
-    }
-
-    gridApi.forEachNode((node) => {
-      if (node.isSelected() && node.data.id === rowId) {
-        node.setSelected(false);
-      }
+    if (rowId == null) return;
+    const { gridRef, selectedRows, actionModal } = get();
+    const rows = (actionModal.rows || []).filter((row) => row.id !== rowId);
+    set({
+      selectedRows: (selectedRows ?? []).filter((row) => row?.id !== rowId),
+      actionModal: { ...actionModal, rows },
+    });
+    if (!rows.length) get().handleCloseActionModal();
+    gridRef?.current?.api?.forEachNode((node) => {
+      if (node.isSelected() && node.data.id === rowId) node.setSelected(false);
     });
   },
 
@@ -381,6 +415,11 @@ export const resetAlertStoreState = () => {
     // DATA STATE
     selectedProject: null,
     alertType: "span_response_time",
+    prefillMetricType: "",
+    prefillMetric: "",
+    prefillName: "",
+    prefillFilters: null,
+    prefillNotices: [],
     hasData: true,
     currentPageAlertList: [],
     columnDefs: initialColumnDefs,

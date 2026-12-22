@@ -9,7 +9,7 @@ import {
   extractFlows,
   renderCatalog,
 } from "./flow-catalog.mjs";
-import { flowIdsAndAreas, readFlowSpecTexts } from "./flow-ids.mjs";
+import { FLOW_ID_PATTERN, flowIdsAndAreas, readFlowSpecTexts } from "./flow-ids.mjs";
 
 const entry = (id, area = "observe") => ({
   title: `${id}: does a thing`,
@@ -209,10 +209,37 @@ test("check names the ids and areas spec text and Playwright disagree on", () =>
   });
 });
 
+test("check accepts dotted journey legs when spec text declares the base flow id", () => {
+  const flows = extractFlows([
+    entry("JRN-E2E-000.L1", "journeys"),
+    entry("JRN-E2E-000.L11", "journeys"),
+    entry("JRN-E2E-004.L1.baseline", "journeys"),
+  ]);
+  assert.deepEqual(
+    catalogDisagreements(flows, {
+      ids: ["JRN-E2E-000", "JRN-E2E-000.L11", "JRN-E2E-004"],
+      areas: ["journeys"],
+    }),
+    [],
+  );
+  const problems = catalogDisagreements(flows, {
+    ids: ["JRN-E2E-000", "JRN-E2E-000.L99", "JRN-E2E-099"],
+    areas: ["journeys"],
+  });
+  assert.deepEqual(Object.fromEntries(problems), {
+    "flow ids Playwright lists but spec text lacks": ["JRN-E2E-004.L1.baseline"],
+    "flow ids in spec text that Playwright does not list": [
+      "JRN-E2E-000.L99",
+      "JRN-E2E-099",
+    ],
+  });
+});
+
 test("spec text in e2e/flows declares ids and areas in the shape the check reads", () => {
   const { ids, areas } = flowIdsAndAreas(
     readFlowSpecTexts(fileURLToPath(new URL("..", import.meta.url))),
   );
   assert.ok(ids.length > 0 && areas.length > 0);
-  assert.ok(ids.every((id) => /^[A-Z]+-E2E-\d{3}$/.test(id)));
+  const exactFlowId = new RegExp(`^${FLOW_ID_PATTERN.source}$`);
+  assert.ok(ids.every((id) => exactFlowId.test(id)));
 });

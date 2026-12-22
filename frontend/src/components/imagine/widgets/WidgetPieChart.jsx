@@ -20,10 +20,10 @@ export default function WidgetPieChart({ config }) {
     theme: { mode: isDark ? "dark" : "light" },
     colors: config.colors || seriesColors(theme),
     labels,
-    dataLabels: { enabled: true, style: { fontSize: "12px" } },
+    dataLabels: { enabled: true, style: { fontSize: "11px" } },
     legend: {
       position: "bottom",
-      fontSize: "12px",
+      fontSize: "11px",
     },
     tooltip: { theme: isDark ? "dark" : "light" },
     stroke: { width: isDark ? 1 : 2, colors: [theme.palette.background.paper] },

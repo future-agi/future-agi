@@ -22,11 +22,25 @@ Run with:
     python -m pytest agentic_eval/core_evals/run_prompt/tests/ -v -k "openai"
 """
 
+import socket
 from unittest.mock import Mock, patch
 
 import pytest
 
 # Import test fixtures
+
+
+@pytest.fixture(autouse=True)
+def _stub_synthetic_endpoint_dns(monkeypatch):
+    real_getaddrinfo = socket.getaddrinfo
+    synthetic_hosts = {"test.openai.azure.com", "test.example.com"}
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        if isinstance(host, str) and host in synthetic_hosts:
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+        return real_getaddrinfo(host, port, *args, **kwargs)
+
+    monkeypatch.setattr("tfc.utils.ssrf_guard.socket.getaddrinfo", fake_getaddrinfo)
 
 
 # =============================================================================
@@ -571,7 +585,7 @@ class TestLiteLLMModelManager:
             LiteLLMModelManager,
         )
 
-        mock_custom_model.objects.filter.return_value.values.return_value = [
+        mock_custom_model.no_workspace_objects.filter.return_value.values.return_value = [
             {"user_model_id": "custom-gpt-4", "provider": "openai"}
         ]
 
@@ -1361,8 +1375,8 @@ class TestAvailableModels:
         )
 
         assert gpt4o["pricing"] == {
-            "input_per_1M_tokens": 5,
-            "output_per_1M_tokens": 15,
+            "input_per_1M_tokens": 2.5,
+            "output_per_1M_tokens": 10.0,
         }
 
     def test_runtime_catalog_appends_ee_only_models_when_available(self):

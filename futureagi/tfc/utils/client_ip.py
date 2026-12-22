@@ -1,4 +1,4 @@
-"""Resolve the client address of a request through configured proxies.
+"""Resolve the client address and proxy trust of a request through configured proxies.
 
 ``AUTH_TRUSTED_PROXY_CIDRS`` lists the addresses (CIDRs, comma-separated) of
 the reverse proxies in front of the API, plus every proxy that appends to
@@ -7,19 +7,30 @@ X-Forwarded-For on the way.
 - Set: the client address comes from X-Forwarded-For only on connections from
   those proxies. The header is walked from the right through listed addresses,
   and the first unlisted entry is the client. Any other connection is keyed on
-  its own address.
-- Unset or empty: resolution is unchanged. The first valid X-Forwarded-For
-  entry is used, otherwise REMOTE_ADDR.
+  its own address. ``AUTH_TRUSTED_PROXY_CIDRS`` also governs
+  ``X-Forwarded-Proto`` trust: listed proxies must overwrite
+  ``X-Forwarded-Proto``, and on connections from a listed peer the rightmost
+  non-empty ``X-Forwarded-Proto`` value ``https`` upgrades the HTTP ASGI scope
+  scheme to ``https``.
+- Unset or empty: no proxy is listed, so X-Forwarded-For and
+  X-Forwarded-Proto are ignored and every request is keyed on the address of
+  its connection (REMOTE_ADDR).
 """
 
+import contextvars
 import ipaddress
 import os
 import re
+import threading
+import time
 from functools import lru_cache
 
+import structlog
 from django.conf import settings
 
 SETTING_NAME = "AUTH_TRUSTED_PROXY_CIDRS"
+_logger = structlog.get_logger(__name__)
+_UNPARSEABLE_LOGGED = threading.Event()
 
 # Private IPv4 ranges treated as non-routable by get_client_ip.
 _PRIVATE_IPV4_NETWORKS = (
@@ -34,31 +45,31 @@ _MAX_FORWARDED_HOPS = 20
 
 _IPV4_MAPPED_NETWORK = ipaddress.IPv6Network("::ffff:0:0/96")
 
+logger = structlog.get_logger("tfc.client_ip")
 
-def _parse_client_ip(value):
-    """
-    Return ``(host, address)`` for an address-like header value, or None.
+# Per-process summary of resolved addresses, logged once a window. Counts are
+# resolver calls, not requests: one request calls the resolver several times.
+# Addresses are counted in memory only and never logged.
+_SUMMARY_WINDOW = 300.0
+_SUMMARY_MAX_DISTINCT = 4096
+# Resolver calls a window needs before its summary can be a warning. One
+# request calls the resolver about four to five times, so 1000 calls is roughly
+# 200 requests: low-traffic installs reached from a few addresses stay at info.
+_CONCENTRATED_MIN_CALLS = 1000
+# A window at the floor warns when any of these holds: at most this many
+# distinct results, one result with at least _CONCENTRATED_SHARE of the calls,
+# or proxy results (see _record_resolution) with at least that share.
+_CONCENTRATED_MAX_DISTINCT = 3
+_CONCENTRATED_SHARE = 0.8
+_summary_lock = threading.Lock()
+_monotonic = time.monotonic
 
-    Accepts a bare IPv4/IPv6 address, ``[ipv6]`` or ``[ipv6]:port``, and
-    ``ipv4:port``. ``host`` is the address text as sent (without brackets
-    or port), so valid values keep the exact string used before.
-    """
-    if not isinstance(value, str):
-        return None
-    host = value.strip()
-    candidates = [host]
-    if host.startswith("["):
-        closing = host.find("]")
-        if closing != -1:
-            candidates.append(host[1:closing])
-    elif host.count(":") == 1:
-        candidates.append(host.split(":", 1)[0])
-    for candidate in candidates:
-        try:
-            return candidate, ipaddress.ip_address(candidate)
-        except ValueError:
-            continue
-    return None
+
+def _new_window(start=None):
+    return {"start": start, "counts": {}, "calls": 0, "proxy": 0, "at_cap": False}
+
+
+_window = _new_window()
 
 
 def _is_routable(address):
@@ -67,31 +78,6 @@ def _is_routable(address):
         address.version == 4
         and any(address in network for network in _PRIVATE_IPV4_NETWORKS)
     )
-
-
-def _forwarded_first_client_ip(request):
-    """The resolution used while no proxy is configured."""
-    parsed = None
-
-    # Try to get IP from X-Forwarded-For header first
-    x_forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
-    if x_forwarded_for:
-        # X-Forwarded-For header can contain multiple IPs
-        # First IP is the client's, followed by proxy IPs
-        for entry in x_forwarded_for.split(","):
-            parsed = _parse_client_ip(entry)
-            if parsed is not None:
-                break
-
-    if parsed is None:
-        # If no usable X-Forwarded-For entry, use REMOTE_ADDR
-        remote_addr = request.META.get("REMOTE_ADDR")
-        parsed = _parse_client_ip(remote_addr)
-        if parsed is None:
-            return remote_addr or "unknown", False
-
-    ip, address = parsed
-    return ip, _is_routable(address)
 
 
 def _address(value):
@@ -133,20 +119,41 @@ def _configured_value():
     return configured
 
 
-def trusted_proxies_configured():
-    """Whether AUTH_TRUSTED_PROXY_CIDRS names at least one entry.
-
-    A value that does not parse still counts as configured: its connections
-    are then keyed on their own address, never on the header.
-    """
+def _has_raw_trusted_proxy_value():
     configured = _configured_value()
     if isinstance(configured, str):
-        # Any supplied value counts, even one with no usable entry ("," or
-        # "0"): it then trusts no proxy, and startup logs an error.
         return bool(configured.strip())
     if isinstance(configured, (list, tuple)):
         return any(not isinstance(v, str) or v.strip() for v in configured)
     return bool(configured)
+
+
+def trusted_proxies_configured():
+    """Whether AUTH_TRUSTED_PROXY_CIDRS parses to at least one usable proxy network.
+
+    An unparseable non-empty value logs once and is treated as unset so
+    callers do not mistake a broken setting for a configured proxy tier.
+    """
+    if not _has_raw_trusted_proxy_value():
+        return False
+    networks = trusted_proxy_networks()
+    usable = [
+        network
+        for network in networks
+        if not (
+            network.prefixlen == network.max_prefixlen
+            and network.network_address.is_unspecified
+        )
+    ]
+    if not usable:
+        if not _UNPARSEABLE_LOGGED.is_set():
+            _UNPARSEABLE_LOGGED.set()
+            _logger.warning(
+                "trusted_proxy_setting_unparseable_ignored",
+                setting=SETTING_NAME,
+            )
+        return False
+    return True
 
 
 def trusted_proxy_networks():
@@ -187,12 +194,79 @@ def _forwarded_address(value):
     return _address(host)
 
 
+def is_trusted_proxy_peer(peer_addr) -> bool:
+    """Whether ``peer_addr`` belongs to a configured AUTH_TRUSTED_PROXY_CIDRS network.
+
+    Used by proxy-aware middleware (including ASGI ``X-Forwarded-Proto`` scheme
+    handling, where listed proxies must overwrite ``X-Forwarded-Proto`` and the
+    rightmost value ``https`` from a listed peer upgrades the request scheme).
+    """
+    if not peer_addr:
+        return False
+    try:
+        peer = _address(peer_addr)
+    except ValueError:
+        return False
+    trusted = trusted_proxy_networks()
+    return any(peer.version == net.version and peer in net for net in trusted)
+
+
+def _record_resolution(address, is_proxy):
+    """Count one resolution; log the summary of a window that has ended.
+
+    ``is_proxy`` marks a result that is likely a proxy missing from the list:
+    the connection's own address when that peer is unlisted yet sent
+    X-Forwarded-For, or a loopback or listed address. Private client addresses
+    read through a listed proxy do not count. The summary is a warning only
+    from _CONCENTRATED_MIN_CALLS calls and when the results collapse onto a few
+    addresses, onto one address, or onto proxy addresses (a pool of any size).
+    """
+    global _window
+    now = _monotonic()
+    ended = None
+    with _summary_lock:
+        if _window["start"] is None:
+            _window["start"] = now
+        elif now - _window["start"] >= _SUMMARY_WINDOW:
+            ended, _window = _window, _new_window(now)
+        counts = _window["counts"]
+        _window["calls"] += 1
+        _window["proxy"] += is_proxy
+        if address in counts or len(counts) < _SUMMARY_MAX_DISTINCT:
+            counts[address] = counts.get(address, 0) + 1
+        else:
+            _window["at_cap"] = True
+    if ended is None:
+        return
+    calls, counts = ended["calls"], ended["counts"]
+    fields = {
+        "calls": calls,
+        "distinct": len(counts),
+        "distinct_at_cap": ended["at_cap"],
+        "top_share": round(max(counts.values(), default=0) / calls, 2),
+        "proxy_share": round(ended["proxy"] / calls, 2),
+    }
+    concentrated = (
+        fields["distinct"] <= _CONCENTRATED_MAX_DISTINCT
+        or fields["top_share"] >= _CONCENTRATED_SHARE
+        or fields["proxy_share"] >= _CONCENTRATED_SHARE
+    )
+    log, event = logger.info, "client_ip_resolution_summary"
+    if calls >= _CONCENTRATED_MIN_CALLS and concentrated:
+        log, event = logger.warning, "client_ip_resolution_concentrated"
+    # Run in an empty context so request-bound fields (ip, user_email, ...)
+    # are not merged into a per-process summary.
+    contextvars.Context().run(log, event, **fields)
+
+
 def _trusted_client_address(request):
     try:
-        peer = _address(request.META.get("REMOTE_ADDR", ""))
+        remote = peer = _address(request.META.get("REMOTE_ADDR", ""))
     except ValueError:
         return None
     trusted = trusted_proxy_networks()
+    if not trusted:
+        return peer
 
     def is_trusted(address):
         return any(address.version == net.version and address in net for net in trusted)
@@ -213,8 +287,28 @@ def _trusted_client_address(request):
                 peer = _forwarded_address(value)
         except ValueError:
             # A malformed chain cannot replace the connection's known peer.
-            peer = _address(request.META["REMOTE_ADDR"])
+            peer = remote
+    if forwarded.strip():
+        # An unlisted peer that sends X-Forwarded-For is keyed on its own
+        # address: it is likely a proxy missing from the list.
+        unlisted_peer = not is_trusted(remote)
+        is_proxy = unlisted_peer or peer.is_loopback or is_trusted(peer)
+        _record_resolution(peer, is_proxy)
     return peer
+
+
+def get_auth_peer(request):
+    """Admission trusts forwarded hops only behind configured proxies.
+
+    IPv6 addresses are aggregated to their /64 network prefix so rotating
+    interface identifiers within one allocation share the same peer key.
+    """
+    address = _trusted_client_address(request)
+    if address is None:
+        return "unknown"
+    if address.version == 6:
+        return str(ipaddress.IPv6Network((address, 64), strict=False))
+    return str(address)
 
 
 def get_client_ip(request):
@@ -222,13 +316,10 @@ def get_client_ip(request):
     Get client IP address from request object.
     Returns tuple of (ip_address, is_routable).
 
-    With AUTH_TRUSTED_PROXY_CIDRS set, X-Forwarded-For is read only through
-    the listed proxies (see the module docstring). Without it, the first
-    valid X-Forwarded-For entry is used, as before. Malformed values never
-    raise.
+    X-Forwarded-For is read only on connections from the proxies listed in
+    AUTH_TRUSTED_PROXY_CIDRS (see the module docstring). With none listed,
+    the connection's own address is used. Malformed values never raise.
     """
-    if not trusted_proxies_configured():
-        return _forwarded_first_client_ip(request)
     address = _trusted_client_address(request)
     if address is None:
         return "unknown", False
@@ -241,7 +332,7 @@ def check_trusted_proxy_setting(cloud_deployment, logger):
     Returns True when the configuration is usable. It never raises: the
     process starts either way.
     """
-    if trusted_proxies_configured():
+    if _has_raw_trusted_proxy_value():
         usable = [
             network
             for network in trusted_proxy_networks()

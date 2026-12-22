@@ -4,6 +4,7 @@ import traceback
 import uuid
 
 from accounts.models.user import User
+from django.db import Error as DjangoDBError
 from django.db import close_old_connections, models, transaction
 from django.db.models import Count, Max, OuterRef, Q, Subquery
 from django.http import Http404
@@ -79,6 +80,7 @@ from tfc.temporal.simulate import (
     start_create_script_scenario_workflow_sync,
 )
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import limit_to_readable_workspace
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 
@@ -178,9 +180,32 @@ def _request_organization(request):
     return getattr(request, "organization", None) or request.user.organization
 
 
+ENVIRONMENT_OWNED_SCENARIO_MESSAGE = (
+    "This scenario belongs to an RL environment and cannot be changed from Simulate."
+)
+
+
+def _environment_owned(scenario) -> bool:
+    """True when a live RL environment registration points at the scenario."""
+    return bool(
+        scenario.hosted_registrations.filter(deleted=False, job__deleted=False).exists()
+    )
+
+
 def _request_workspace(request):
     return getattr(request, "workspace", None) or getattr(
         request.user, "workspace", None
+    )
+
+
+def _readable_scenarios(request, organization):
+    return limit_to_readable_workspace(
+        Scenarios.objects.filter(
+            organization=organization,
+            deleted=False,
+        ),
+        request,
+        organization=organization,
     )
 
 
@@ -191,37 +216,6 @@ class ScenariosListView(APIView):
 
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
-
-    def dispatch(self, request, *args, **kwargs):
-        # Initialize request properly
-        self.args = args
-        self.kwargs = kwargs
-        request = self.initialize_request(request, *args, **kwargs)
-        self.request = request
-        self.headers = self.default_response_headers
-
-        action = kwargs.get("action")
-
-        try:
-            self.initial(request, *args, **kwargs)
-
-            action_methods = {
-                "multi-dataset": self.get_multi_datasets_column_configs,
-            }
-
-            if action in action_methods:
-                response = action_methods[action](request, *args, **kwargs)
-            else:
-                handler = getattr(
-                    self, request.method.lower(), self.http_method_not_allowed
-                )
-                response = handler(request, *args, **kwargs)
-        except Exception as exc:
-            response = self.handle_exception(exc)
-
-        # CRITICAL: This line fixes the renderer error
-        self.response = self.finalize_response(request, response, *args, **kwargs)
-        return self.response
 
     @validated_request(
         query_serializer=ScenarioFilterSerializer,
@@ -258,10 +252,7 @@ class ScenariosListView(APIView):
             agent_type = validated_query.get("agent_type", None)
 
             # Build base queryset with optimized joins
-            base_queryset = Scenarios.objects.filter(
-                organization=user_organization,
-                deleted=False,
-            )
+            base_queryset = _readable_scenarios(request, user_organization)
 
             if agent_definition_id:
                 base_queryset = base_queryset.filter(
@@ -321,6 +312,13 @@ class ScenariosListView(APIView):
                 f"Failed to retrieve scenarios: {str(e)}"
             )
 
+
+class ScenarioMultiDatasetColumnsView(APIView):
+    """Return column configurations for one or more scenarios."""
+
+    permission_classes = [IsAuthenticated]
+    _gm = GeneralMethods()
+
     @validated_request(
         query_serializer=ScenarioMultiDatasetFilterSerializer,
         tags=["Scenarios"],
@@ -332,12 +330,17 @@ class ScenariosListView(APIView):
         },
         reject_unknown_fields=True,
     )
-    def get_multi_datasets_column_configs(self, request, *args, **kwargs):
+    def get(self, request, *args, **kwargs):
         scenario_ids = request.validated_query_data["scenarios"]
 
         try:
             # Get all unique dataset IDs from the filtered scenarios
-            scenarios = Scenarios.objects.filter(id__in=scenario_ids, deleted=False)
+            # Same scope as the list branch: caller's organization, with the
+            # workspace scope applied by the default manager.
+            user_organization = getattr(request, "organization", None)
+            scenarios = _readable_scenarios(request, user_organization).filter(
+                id__in=scenario_ids,
+            )
 
             return Response(
                 ScenarioMultiDatasetResponseSerializer(
@@ -385,6 +388,22 @@ class CreateScenarioView(APIView):
         try:
             validated_data = request.validated_data
             scenario_kind = validated_data.get("kind", Scenarios.ScenarioTypes.DATASET)
+
+            scenario_name = (validated_data.get("name") or "").strip()
+            request_workspace = _request_workspace(request)
+            dup_qs = Scenarios.no_workspace_objects.filter(
+                organization=org,
+                deleted=False,
+                name__iexact=scenario_name,
+            )
+            if request_workspace is not None:
+                dup_qs = dup_qs.filter(workspace=request_workspace)
+            else:
+                dup_qs = dup_qs.filter(workspace__isnull=True)
+            if dup_qs.exists():
+                return self.gm.bad_request(
+                    "A scenario with this name already exists in your workspace."
+                )
 
             # Create a temporary scenario record with PROCESSING status
             temp_scenario = self._create_temp_scenario(request, validated_data)
@@ -558,7 +577,7 @@ class CreateScenarioView(APIView):
                 prompt=agent_prompt,
                 voice_provider=validated_data.get("voice_provider", "elevenlabs"),
                 voice_name=validated_data.get("voice_name", "marissa"),
-                model=validated_data.get("model", "gpt-4"),
+                model=validated_data.get("model", "gpt-4o"),
                 llm_temperature=validated_data.get("llm_temperature", 0.7),
                 initial_message=validated_data.get("initial_message", ""),
                 max_call_duration_in_minutes=validated_data.get(
@@ -640,10 +659,8 @@ class ScenarioDetailView(APIView):
         try:
             # Get the scenario
             scenario = get_object_or_404(
-                Scenarios,
+                _readable_scenarios(request, getattr(request, "organization", None)),
                 id=scenario_id,
-                organization=_request_organization(request),
-                deleted=False,
             )
 
             # Handle prompt-based scenarios (no agent_definition)
@@ -758,6 +775,7 @@ class DeleteScenarioView(APIView):
         operation_description="Soft-deletes a scenario by setting deleted=True.",
         responses={
             200: ScenarioDeleteResponseSerializer,
+            400: ScenarioErrorResponseSerializer,
             404: ScenarioErrorResponseSerializer,
             500: ScenarioErrorResponseSerializer,
         },
@@ -774,6 +792,9 @@ class DeleteScenarioView(APIView):
                 organization=_request_organization(request),
                 deleted=False,
             )
+
+            if _environment_owned(scenario):
+                return self._gm.bad_request(ENVIRONMENT_OWNED_SCENARIO_MESSAGE)
 
             with transaction.atomic():
                 scenario.delete()
@@ -833,6 +854,9 @@ class EditScenarioView(APIView):
                 organization=_request_organization(request),
                 deleted=False,
             )
+
+            if _environment_owned(scenario):
+                return self.gm.bad_request(ENVIRONMENT_OWNED_SCENARIO_MESSAGE)
 
             validated_data = request.validated_data
 
@@ -971,6 +995,58 @@ class EditScenarioPromptsView(APIView):
             )
 
 
+def _end_cells_after_failed_start(dataset, column_ids, row_ids=None):
+    """End the cells a view created as running when starting the workflow failed.
+
+    The workflow is what ends them (the task marks them pass or error); if it never
+    started, nothing else will. Only cells still running are touched.
+    """
+    cells = Cell.objects.filter(
+        dataset=dataset,
+        column_id__in=column_ids,
+        status=CellStatus.RUNNING.value,
+    )
+    if row_ids is not None:
+        cells = cells.filter(row_id__in=row_ids)
+    cells.update(status=CellStatus.ERROR.value)
+
+
+def _restore_column_statuses(previous_statuses):
+    """Give columns the status they had before the view set them to running.
+
+    A column that was already running keeps running: another workflow owns it. Only
+    columns still marked running are touched, so a workflow that finished in the
+    meantime keeps its Completed or Failed.
+    """
+    by_status: dict[str, list[uuid.UUID]] = {}
+    for column_id, column_status in previous_statuses:
+        if column_status != StatusType.RUNNING.value:
+            by_status.setdefault(column_status, []).append(column_id)
+    for column_status, column_ids in by_status.items():
+        Column.objects.filter(
+            id__in=column_ids, status=StatusType.RUNNING.value
+        ).update(status=column_status)
+
+
+def _fail_running_columns(column_ids):
+    """Mark new columns Failed, unless a workflow already finished them."""
+    Column.objects.filter(id__in=column_ids, status=StatusType.RUNNING.value).update(
+        status=StatusType.FAILED.value
+    )
+
+
+def _run_cleanup_step(label, step, *args):
+    """Run one cleanup step after a failed start.
+
+    A database error here is logged and does not stop the next step or replace the
+    error the caller is about to re-raise.
+    """
+    try:
+        step(*args)
+    except DjangoDBError:
+        logger.exception("Cleanup after a failed workflow start failed: %s", label)
+
+
 class AddScenarioRowsView(APIView):
     """
     API View to add rows to a scenario dataset
@@ -1064,9 +1140,15 @@ class AddScenarioRowsView(APIView):
             Row.objects.bulk_create(new_rows)
 
             # Bulk create empty cells for all columns
+            # Read the columns once: the cells, the running status and the cleanup
+            # below must all use the same set
+            columns = list(total_columns)
+            column_ids = [col.id for col in columns]
+            previous_column_statuses = [(col.id, col.status) for col in columns]
+
             new_cells = []
             for row_id in new_rows_id:
-                for col in total_columns:
+                for col in columns:
                     new_cells.append(
                         Cell(
                             id=uuid.uuid4(),
@@ -1081,17 +1163,36 @@ class AddScenarioRowsView(APIView):
             # Bulk create cells in a single query
             Cell.objects.bulk_create(new_cells)
 
-            # Update columns status to running in a single query
-            total_columns.update(status=StatusType.RUNNING.value)
+            # Update the columns to running in one query
+            Column.objects.filter(id__in=column_ids).update(
+                status=StatusType.RUNNING.value
+            )
 
             # Trigger the Temporal workflow to generate the data
-            start_add_scenario_rows_workflow_sync(
-                dataset_id=str(dataset.id),
-                scenario_id=str(scenario.id),
-                num_rows=num_rows,
-                row_ids=new_rows_id,
-                description=description,
-            )
+            try:
+                start_add_scenario_rows_workflow_sync(
+                    dataset_id=str(dataset.id),
+                    scenario_id=str(scenario.id),
+                    num_rows=num_rows,
+                    row_ids=new_rows_id,
+                    description=description,
+                )
+            except Exception:
+                # Nothing will fill the new cells: end them, and give the columns
+                # (whose data is untouched) the status they had
+                _run_cleanup_step(
+                    "end the new cells",
+                    _end_cells_after_failed_start,
+                    dataset,
+                    column_ids,
+                    new_rows_id,
+                )
+                _run_cleanup_step(
+                    "restore the column statuses",
+                    _restore_column_statuses,
+                    previous_column_statuses,
+                )
+                raise
 
             return Response(
                 ScenarioAddRowsResponseSerializer(
@@ -1259,12 +1360,25 @@ class AddScenarioColumnsView(APIView):
             Cell.objects.bulk_create(new_cells)
 
             # Trigger the Temporal workflow to generate the column data
-            start_add_columns_workflow_sync(
-                dataset_id=str(dataset.id),
-                scenario_id=str(scenario.id),
-                columns_info=columns_info,
-                column_ids=new_column_ids,
-            )
+            try:
+                start_add_columns_workflow_sync(
+                    dataset_id=str(dataset.id),
+                    scenario_id=str(scenario.id),
+                    columns_info=columns_info,
+                    column_ids=new_column_ids,
+                )
+            except Exception:
+                # Nothing will fill the new columns: they fail, and so do their cells
+                _run_cleanup_step(
+                    "end the new cells",
+                    _end_cells_after_failed_start,
+                    dataset,
+                    new_column_ids,
+                )
+                _run_cleanup_step(
+                    "fail the new columns", _fail_running_columns, new_column_ids
+                )
+                raise
 
             return Response(
                 ScenarioAddColumnsResponseSerializer(

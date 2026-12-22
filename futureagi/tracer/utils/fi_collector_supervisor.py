@@ -79,6 +79,7 @@ def start(
 
     try:
         env = os.environ.copy()
+        env.pop("SECRET_KEY", None)
         env["FI_CH_URL"] = ch_url
         env["FI_GRPC_ADDR"] = grpc_addr
         env["FI_ADMIN_ADDR"] = admin_addr

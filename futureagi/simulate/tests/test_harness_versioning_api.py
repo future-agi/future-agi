@@ -3,6 +3,7 @@ import re
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from accounts.models import Organization, Workspace
 from simulate.models import (
@@ -10,6 +11,7 @@ from simulate.models import (
     AgentVersion,
     HarnessAgentVersionRuntime,
     HarnessEnvironmentVersion,
+    HarnessLockedVersion,
     HarnessSuiteMember,
     HarnessSuiteVersion,
     HostedHarnessJob,
@@ -66,6 +68,28 @@ def _get(auth_client, path, **params):
     return auth_client.get(path, params or None)
 
 
+def _add_members(environment, rows):
+    """Adds ``(key, number, name, use_case)`` members to the default suite version."""
+    suite_id = environment.suite_version_id
+    scenario_id = (
+        HarnessSuiteMember.no_workspace_objects.filter(suite_version_id=suite_id)
+        .values_list("scenario_id", flat=True)
+        .first()
+    )
+    HarnessSuiteMember.no_workspace_objects.bulk_create(
+        [
+            HarnessSuiteMember(
+                suite_version_id=suite_id,
+                scenario_id=scenario_id,
+                scenario_key=key,
+                number=number,
+                content={"name": name, "use_case": use_case},
+            )
+            for key, number, name, use_case in rows
+        ]
+    )
+
+
 class TestVersionsList:
     def test_lists_all_three_pieces_newest_first(
         self, auth_client, user, workspace, storage
@@ -94,6 +118,46 @@ class TestVersionsList:
         assert environment_version["derived_from_agent_version_id"] == str(
             environment.agent_version_id
         )
+
+    @pytest.mark.parametrize("uploaded", [True, False])
+    def test_environment_version_provenance(
+        self, auth_client, user, workspace, storage, uploaded
+    ):
+        import json
+
+        from simulate.services.harness_versioning import archives
+
+        environment = _versioned(user, workspace, "api-provenance", storage)
+        environment.payload["metadata"]["provided_bundle"] = uploaded
+        environment.bundle_digest = "sha256:" + "b" * 64
+        environment.save(update_fields=["payload", "bundle_digest"])
+        files = archives.read_archive(
+            _authoring(contract={"agent": "changed", "tools": []})
+        )
+        files["environment-bundle/manifest.json"] = json.dumps(
+            {
+                "digest": environment.bundle_digest,
+                "metadata": {"built_at": "2026-12-01T10:00:00Z"},
+            }
+        ).encode()
+        record_authoring(
+            environment, archives.pack_archive(files), origin="authoring", user=user
+        )
+        # The response must use the version snapshot, not mutable job metadata.
+        environment.payload["metadata"]["provided_bundle"] = False
+        environment.bundle_digest = "sha256:" + "c" * 64
+        environment.save(update_fields=["payload", "bundle_digest"])
+
+        response = _get(auth_client, f"{BASE}/{environment.id}/versions/")
+        assert response.status_code == 200
+        from simulate.serializers.harness_environment import HarnessVersionsSerializer
+
+        newest, older = HarnessVersionsSerializer(response.json()).data["environment"]
+        assert newest["source_kind"] == ("bundle" if uploaded else "platform")
+        assert newest["bundle_digest"] == "sha256:" + "b" * 64
+        assert newest["built_at"] == ("2026-12-01T10:00:00Z" if uploaded else None)
+        assert older["source_kind"] == "platform"
+        assert older["bundle_digest"] is None
 
     def test_created_by_never_shows_an_email(
         self, auth_client, user, workspace, storage
@@ -455,7 +519,7 @@ class TestVersionsList:
         # flag, never the whole column.
         version_selects = [
             re.sub(
-                r"\"documents\" -> '(stage_outputs|release_checks)'"
+                r"\"documents\" -> '(stage_outputs|release_checks|bundle_provenance)'"
                 r"|\"documents\" ->> 'uncertified'"
                 # Whether a set-aside draft became a saved version: a key test, never the column.
                 r"|\"documents\" \? 'saved_version_id'",
@@ -470,6 +534,107 @@ class TestVersionsList:
             for query in many.captured_queries
             if "simulate_agent_version" in query["sql"]
         )
+
+    def test_locked_version_history_projects_only_shown_columns(
+        self, auth_client, user, workspace, storage
+    ):
+        environment = _versioned(user, workspace, "api-lock-proj", storage)
+        now = timezone.now()
+        HarnessLockedVersion.no_workspace_objects.create(
+            environment=environment,
+            environment_version_id=environment.environment_version_id,
+            suite_version_id=environment.suite_version_id,
+            agent_version_id=environment.agent_version_id,
+            label="2026.12.1",
+            locked_at=now,
+            locked_by=user,
+            unlocked_at=now,
+            unlocked_by=user,
+            train_count=3,
+            test_count=2,
+            rl_unserved={"digest": ["scenario-a"]},
+        )
+
+        with CaptureQueriesContext(connection) as captured:
+            response = _get(auth_client, f"{BASE}/{environment.id}/versions/")
+
+        assert response.status_code == 200
+        locked_items = response.json()["locked_versions"]
+        assert len(locked_items) == 1
+        assert locked_items[0]["label"] == "2026.12.1"
+        expected_actor = {"id": str(user.id), "name": user.name}
+        assert locked_items[0]["locked_by"] == expected_actor
+        assert locked_items[0]["unlocked_by"] == expected_actor
+        assert locked_items[0]["train"] == 3
+        assert locked_items[0]["test"] == 2
+
+        lock_selects = [
+            query["sql"]
+            for query in captured.captured_queries
+            if "simulate_harness_locked_version" in query["sql"]
+        ]
+        assert lock_selects
+        for column in ('"password"', '"email"', '"rl_unserved"'):
+            assert all(column not in sql for sql in lock_selects)
+
+    def test_discardable_agent_versions_stay_flat_with_more_versions(
+        self, auth_client, user, workspace, storage
+    ):
+        definition = _definition(user, workspace)
+        _agent_version(definition)
+        environment = _versioned(
+            user, workspace, "api-discard-flat", storage, definition=definition
+        )
+        sibling = _versioned(
+            user, workspace, "api-discard-sibling", storage, definition=definition
+        )
+        url = f"{BASE}/{environment.id}/versions/"
+        parent = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=environment.agent_version_id
+        )
+
+        def requested_child(index, *, creator_id=None):
+            creator = str(creator_id or environment.id)
+            more = _agent_version(definition, description=f"req {index}")
+            HarnessAgentVersionRuntime.no_workspace_objects.create(
+                agent_version=more,
+                agent_definition=definition,
+                organization=definition.organization,
+                workspace=workspace,
+                hash=f"sha256:{index:064d}",
+                source_kind="provider",
+                preflight_status="passed",
+                trigger="prompt",
+                parent=parent,
+                agent_payload={
+                    "connector": "vapi",
+                    "created_for_environment": creator,
+                    "requested_by_environments": [str(environment.id)],
+                },
+            )
+            return more
+
+        first = requested_child(99)
+        with CaptureQueriesContext(connection) as few:
+            first_resp = _get(auth_client, url)
+        assert first_resp.status_code == 200
+        first_by_id = {item["id"]: item for item in first_resp.json()["agent"]}
+        assert first_by_id[str(first.id)]["discardable"] is True
+
+        added = [requested_child(index) for index in range(4)]
+        with CaptureQueriesContext(connection) as many:
+            many_resp = _get(auth_client, url)
+        assert many_resp.status_code == 200
+        assert len(many.captured_queries) == len(few.captured_queries)
+        many_by_id = {item["id"]: item for item in many_resp.json()["agent"]}
+        for version in [first, *added]:
+            assert many_by_id[str(version.id)]["discardable"] is True
+
+        shared = requested_child(100, creator_id=sibling.id)
+        shared_resp = _get(auth_client, url)
+        assert shared_resp.status_code == 200
+        shared_by_id = {item["id"]: item for item in shared_resp.json()["agent"]}
+        assert shared_by_id[str(shared.id)]["discardable"] is False
 
 
 class TestVersionDiff:
@@ -504,6 +669,7 @@ class TestVersionDiff:
             id=environment.suite_version_id
         )
         s1 = s2.parent
+        assert s1 is not None
 
         body = _get(
             auth_client,
@@ -685,6 +851,7 @@ class TestSuiteMembers:
         s1 = HarnessSuiteVersion.no_workspace_objects.get(
             id=environment.suite_version_id
         ).parent
+        assert s1 is not None
 
         response = _get(
             auth_client, f"{BASE}/{environment.id}/versions/suite/{s1.id}/members/"
@@ -705,10 +872,16 @@ class TestSuiteMembers:
             "use_case",
             "issue_cluster_id",
             "issue_project_id",
+            "evidence_origin",
         }
         assert members[0]["name"] == NAMES[0]
-        # No Error Feed issue drafted these scenarios.
-        assert (members[0]["issue_cluster_id"], members[0]["issue_project_id"]) == (
+        # No Error Feed issue or evidence import drafted these scenarios.
+        assert (
+            members[0]["issue_cluster_id"],
+            members[0]["issue_project_id"],
+            members[0]["evidence_origin"],
+        ) == (
+            None,
             None,
             None,
         )
@@ -745,7 +918,16 @@ class TestVersioningFlags:
         settings.HARNESS_VERSIONING_NUDGES_ENABLED = nudges
         environment = _legacy(user, workspace, f"api-flags-{enabled}-{nudges}", storage)
 
-        assert serialize_job(environment)["versioning"] == expected
+        assert serialize_job(environment)["versioning"] == {
+            **expected,
+            "state": "enabling" if enabled else "off",
+            "backfill": {
+                "state": "not_started" if enabled else "off",
+                "outcome_code": None,
+                "updated_at": None,
+                "progress": None,
+            },
+        }
 
 
 class TestErrorHandling:
@@ -818,10 +1000,12 @@ class TestSecondReviewRound:
             id=environment.suite_version_id
         )
         s1_id = s2.parent_id
+        assert s1_id is not None
         HarnessSuiteVersion.no_workspace_objects.filter(id=s1_id).update(deleted=True)
         hidden = HarnessSuiteMember.no_workspace_objects.filter(
             suite_version=s2
         ).first()
+        assert hidden is not None
         HarnessSuiteMember.no_workspace_objects.filter(id=hidden.id).update(
             deleted=True
         )
@@ -1037,5 +1221,231 @@ class TestSecondReviewRound:
         assert response.json()["versioning"] == {
             "enabled": True,
             "nudges_enabled": False,
+            "state": "ready",
+            "backfill": {
+                "state": "not_started",
+                "outcome_code": None,
+                "updated_at": None,
+                "progress": None,
+            },
         }
         assert serialize_job(run)["versioning"]["enabled"] is True
+
+
+class TestSuiteMembersSearchAndPaging:
+    def _url(self, environment):
+        return (
+            f"{BASE}/{environment.id}/versions/suite/"
+            f"{environment.suite_version_id}/members/"
+        )
+
+    def _page_url(self, environment):
+        return self._url(environment) + "page/"
+
+    def _environment(self, user, workspace, storage, key):
+        environment = _versioned(user, workspace, key, storage)
+        _add_members(
+            environment,
+            [
+                ("zz-refund", 100, "Refund a LATE order", "billing"),
+                ("zz-address", 101, "Change address", "Account Settings"),
+                ("zz-pin", 102, "Explain the pin", "security"),
+                # Same number as the one before: paging must neither skip nor repeat.
+                ("zz-pin-twin", 102, "Pin twin", "security"),
+            ],
+        )
+        return environment
+
+    @pytest.mark.parametrize(
+        "params",
+        [
+            {},
+            {"search": "refund", "limit": 1, "cursor": 1, "unrelated": "x"},
+            {"split": "test"},
+        ],
+    )
+    def test_the_list_stays_the_whole_list(
+        self, auth_client, user, workspace, storage, params
+    ):
+        environment = self._environment(user, workspace, storage, "api-page-plain")
+
+        body = _get(auth_client, self._url(environment), **params).json()
+
+        assert isinstance(body, list)
+        assert len(body) == 5
+        assert set(body[0]) == {
+            "scenario_key",
+            "number",
+            "name",
+            "use_case",
+            "issue_cluster_id",
+            "issue_project_id",
+            "evidence_origin",
+        }
+
+    @pytest.mark.parametrize(
+        ("search", "expected"),
+        [
+            ("late ORDER", ["zz-refund"]),
+            ("ZZ-ADD", ["zz-address"]),
+            ("account settings", ["zz-address"]),
+            ("security", ["zz-pin", "zz-pin-twin"]),
+            ("%", []),
+            ("zz_", []),
+            ("nothing-like-this", []),
+        ],
+    )
+    def test_search_matches_key_name_and_use_case_ignoring_case(
+        self, auth_client, user, workspace, storage, search, expected
+    ):
+        environment = self._environment(user, workspace, storage, "api-page-search")
+
+        body = _get(auth_client, self._page_url(environment), search=search).json()
+
+        assert [one["scenario_key"] for one in body["items"]] == expected
+        assert body["total"] == len(expected)
+        assert body["next"] is None
+        assert all("issue_cluster_id" in one for one in body["items"])
+
+    @pytest.mark.parametrize("params", [{}, {"search": ""}])
+    def test_no_or_a_blank_search_is_the_first_unfiltered_page(
+        self, auth_client, user, workspace, storage, params
+    ):
+        environment = self._environment(user, workspace, storage, "api-page-blank")
+        every = [
+            one["scenario_key"]
+            for one in _get(auth_client, self._url(environment)).json()
+        ]
+
+        body = _get(auth_client, self._page_url(environment), **params).json()
+
+        assert set(body) == {"items", "next", "total"}
+        assert [one["scenario_key"] for one in body["items"]] == every
+        assert body["next"] is None
+        assert body["total"] == 5
+
+    def test_pages_through_every_member_once(
+        self, auth_client, user, workspace, storage
+    ):
+        environment = self._environment(user, workspace, storage, "api-page-walk")
+        every = [
+            one["scenario_key"]
+            for one in _get(auth_client, self._url(environment)).json()
+        ]
+        read, cursor, totals = [], None, set()
+
+        while True:
+            params = {"limit": 2, **({"cursor": cursor} if cursor else {})}
+            response = _get(auth_client, self._page_url(environment), **params)
+            assert response.status_code == 200, response.content
+            body = response.json()
+            assert len(body["items"]) <= 2
+            read.extend(one["scenario_key"] for one in body["items"])
+            totals.add(body["total"])
+            cursor = body["next"]
+            if cursor is None:
+                break
+
+        assert read == every
+        assert totals == {5}
+
+    def test_search_and_paging_together(self, auth_client, user, workspace, storage):
+        environment = self._environment(user, workspace, storage, "api-page-both")
+
+        first = _get(
+            auth_client, self._page_url(environment), search="zz-", limit=3
+        ).json()
+        second = _get(
+            auth_client, self._page_url(environment), search="zz-", limit=3, cursor=3
+        ).json()
+
+        assert [one["scenario_key"] for one in first["items"]] == [
+            "zz-refund",
+            "zz-address",
+            "zz-pin",
+        ]
+        assert first["next"] == "3"
+        assert [one["scenario_key"] for one in second["items"]] == ["zz-pin-twin"]
+        assert second["next"] is None
+        assert first["total"] == second["total"] == 4
+
+    def test_a_cursor_past_the_end_is_an_empty_page(
+        self, auth_client, user, workspace, storage
+    ):
+        environment = self._environment(user, workspace, storage, "api-page-end")
+
+        body = _get(auth_client, self._page_url(environment), cursor=50).json()
+
+        assert body == {"items": [], "next": None, "total": 5}
+
+    @pytest.mark.parametrize(
+        "params",
+        [
+            {"limit": 0},
+            {"limit": 201},
+            {"limit": "many"},
+            {"cursor": -1},
+            {"cursor": "abc"},
+            {"cursor": 2**31},
+            {"cursor": 10**20},
+            {"search": "x" * 201},
+            {"unrelated": "x"},
+            {"split": "validation"},
+        ],
+    )
+    def test_invalid_params_are_refused(
+        self, auth_client, user, workspace, storage, params
+    ):
+        environment = _versioned(user, workspace, "api-page-bad", storage)
+
+        response = _get(auth_client, self._page_url(environment), **params)
+
+        assert response.status_code == 400
+
+    def test_a_page_reads_in_constant_queries(
+        self, auth_client, user, workspace, storage
+    ):
+        environment = self._environment(user, workspace, storage, "api-page-queries")
+
+        def count(**params):
+            with CaptureQueriesContext(connection) as queries:
+                assert (
+                    _get(auth_client, self._page_url(environment), **params).status_code
+                    == 200
+                )
+            return len(queries.captured_queries)
+
+        small = count(limit=1)
+        _add_members(
+            environment,
+            [
+                (f"more-{index}", 200 + index, f"More {index}", "")
+                for index in range(10)
+            ],
+        )
+
+        assert count(limit=10) == small
+
+    def test_another_workspace_or_organization_is_not_found(
+        self, auth_client, user, workspace, storage
+    ):
+        environment = self._environment(user, workspace, storage, "api-page-scope")
+        other = Workspace.objects.create(
+            name="Other",
+            organization=workspace.organization,
+            is_active=True,
+            created_by=user,
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            workspace=other
+        )
+
+        moved = _get(auth_client, self._page_url(environment), search="zz", limit=2)
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            workspace=workspace,
+            organization=Organization.objects.create(name="Other org for members"),
+        )
+        foreign = _get(auth_client, self._page_url(environment), search="zz", limit=2)
+
+        assert moved.status_code == foreign.status_code == 404
+        assert "zz-refund" not in moved.content.decode() + foreign.content.decode()

@@ -22,8 +22,9 @@ test('EVAL-E2E-021: custom evaluation tags survive draft reopening and repeated 
       'repeated version saves retain the exact remaining tags without resurrecting removed pending input'],
   }),
 }, async ({ page, actor }, testInfo) => {
-  // Five UI_READY stages (300s) plus synchronous API calls and navigation headroom.
-  test.setTimeout(360_000);
+  // Eight UI_READY stages (480s) plus synchronous API calls and navigation headroom.
+  // Each page load is its own stage (e2e/README.md: UI_READY is one action's first paint).
+  test.setTimeout(540_000);
   const suffix = `${testInfo.workerIndex}${Date.now().toString(36)}`;
   const client = `client${suffix}`;
   const entered = `entered${suffix}`;
@@ -41,10 +42,20 @@ test('EVAL-E2E-021: custom evaluation tags survive draft reopening and repeated 
   const draft = await actor.api.get<Detail>(detailPath);
   expect(draft.result.tags).toEqual(['output_validation', client]);
 
-  await test.step('reopen draft and enter tags', async () => {
+  await test.step('reopen draft', async () => {
     await page.goto(`/dashboard/evaluations/create/${id}`);
     await expect(page.getByRole('button', { name: client, exact: true })).toBeVisible({ timeout: UI_READY });
-    await page.getByPlaceholder('Eg: Hallucination detector').fill(name);
+  }, { timeout: UI_READY });
+
+  await test.step('validate name and enter tags', async () => {
+    const nameField = page.getByPlaceholder('Eg: Hallucination detector');
+    const save = page.getByRole('button', { name: 'Save Evaluation', exact: true });
+    await nameField.fill(`-${name}`);
+    await expect(nameField).toHaveAccessibleDescription('Start and end the name with a letter or number.');
+    await expect(save).toBeDisabled();
+    await nameField.fill(name);
+    await expect(nameField).toHaveAttribute('aria-invalid', 'false');
+    await expect(save).toBeEnabled();
     const input = page.getByRole('textbox', { name: 'Add custom tag' });
     await input.fill(`  ${entered}  `);
     await input.press('Enter');
@@ -65,10 +76,13 @@ test('EVAL-E2E-021: custom evaluation tags survive draft reopening and repeated 
   }, { timeout: UI_READY });
 
   // EvalDetailPage humanizes extra tag labels. Assert exact labels, not CSS colors.
-  await test.step('reopen saved default version and save pending text', async () => {
+  await test.step('reopen saved default version', async () => {
     await page.goto(`/dashboard/evaluations/${id}`);
     await expect(page.getByRole('button', { name: `Client${suffix}`, exact: true })).toBeVisible({ timeout: UI_READY });
     await expect(page.getByRole('button', { name: `Entered${suffix}`, exact: true })).toBeVisible({ timeout: UI_READY });
+  }, { timeout: UI_READY });
+
+  await test.step('remove pending tag and save later as a version', async () => {
     await page.getByRole('button', { name: `Pending${suffix}`, exact: true }).press('Backspace');
     await page.getByRole('textbox', { name: 'Add custom tag' }).fill(`  ${later}  `);
     await page.getByRole('button', { name: 'Save Version', exact: true }).click();
@@ -87,9 +101,12 @@ test('EVAL-E2E-021: custom evaluation tags survive draft reopening and repeated 
     expect((await actor.api.get<Detail>(detailPath)).result.tags).toEqual(['output_validation', client, entered]);
   }, { timeout: UI_READY });
 
-  await test.step('reload and inspect remaining labels', async () => {
+  await test.step('reload saved version', async () => {
     await page.reload();
     await expect(page.getByRole('button', { name: `Client${suffix}`, exact: true })).toBeVisible({ timeout: UI_READY });
+  }, { timeout: UI_READY });
+
+  await test.step('inspect remaining labels', async () => {
     await expect(page.getByRole('button', { name: `Entered${suffix}`, exact: true })).toBeVisible({ timeout: UI_READY });
     await expect(page.getByRole('button', { name: `Pending${suffix}`, exact: true })).toHaveCount(0, { timeout: UI_READY });
     await expect(page.getByRole('button', { name: `Later${suffix}`, exact: true })).toHaveCount(0, { timeout: UI_READY });

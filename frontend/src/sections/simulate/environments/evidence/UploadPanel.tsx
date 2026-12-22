@@ -36,7 +36,7 @@ import { EVIDENCE_COPY, errorText, guessFormat } from "./evidence.constants";
 import DraftSettings from "./DraftSettings";
 import PanelFooter from "./PanelFooter";
 import PanelHeader from "./PanelHeader";
-import { UPLOAD_COPY } from "./importCopy";
+import { SETTINGS_COPY, UPLOAD_COPY } from "./importCopy";
 import type { SourcePanelProps, TranscriptInput } from "./sourcePanel";
 
 type Mode = "transcript" | "file";
@@ -82,6 +82,7 @@ const Upload = UploadJs as unknown as ComponentType<{
 export default function UploadPanel({
   env,
   preselected,
+  allowProductionScenarios = true,
   onCreated,
   onSelectSource,
   footer,
@@ -110,7 +111,12 @@ export default function UploadPanel({
         </ToggleButtonGroup>
       </PanelHeader>
       {mode === "transcript" ? (
-        <TranscriptMode env={env} onCreated={onCreated} footer={footer} />
+        <TranscriptMode
+          env={env}
+          allowProductionScenarios={allowProductionScenarios}
+          onCreated={onCreated}
+          footer={footer}
+        />
       ) : (
         <FileMode
           onDataset={(datasetId) =>
@@ -162,9 +168,13 @@ function FormatSelect({
 // Production is what the person says, for this import.
 function TranscriptMode({
   env,
+  allowProductionScenarios = true,
   onCreated,
   footer,
-}: Pick<SourcePanelProps, "env" | "onCreated" | "footer">) {
+}: Pick<
+  SourcePanelProps,
+  "env" | "allowProductionScenarios" | "onCreated" | "footer"
+>) {
   const [step, setStep] = useState<"pick" | "settings">("pick");
   const [pasted, setPasted] = useState("");
   const [name, setName] = useState(EVIDENCE_COPY.pastedName);
@@ -193,12 +203,16 @@ function TranscriptMode({
   }
 
   // Dropped or browsed files join the ones already added, up to the limit.
+  // A file of the wrong type is refused on its own: the others in the same
+  // drop are still added.
   const addFiles = async (picked: File[], rejected: Rejected[] = []) => {
-    if (rejected.length) {
-      setFileProblem(EVIDENCE_COPY.wrongType(rejected[0].file.name));
+    const refused = rejected.length
+      ? EVIDENCE_COPY.wrongType(rejected[0].file.name)
+      : "";
+    if (!picked.length) {
+      if (refused) setFileProblem(refused);
       return;
     }
-    if (!picked.length) return;
     if (files.length + picked.length > MAX_TRANSCRIPTS) {
       setFileProblem(EVIDENCE_COPY.transcriptsTooMany);
       return;
@@ -214,7 +228,7 @@ function TranscriptMode({
       setFileProblem(EVIDENCE_COPY.transcriptTooLong(long.name));
       return;
     }
-    setFileProblem("");
+    setFileProblem(refused);
     setFiles((current) => [
       ...current,
       ...read.map((one) => ({
@@ -240,12 +254,13 @@ function TranscriptMode({
     return (
       <DraftSettings
         env={env}
+        allowProductionScenarios={allowProductionScenarios}
         kind="transcript"
         picks={{
           count: transcripts.length,
           transcripts,
           names: transcripts.map((one) => one.name),
-          production,
+          production: allowProductionScenarios ? production : false,
         }}
         onCreated={onCreated}
         onBack={() => setStep("pick")}
@@ -275,7 +290,7 @@ function TranscriptMode({
               >
                 <Iconify
                   icon="solar:document-text-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.secondary", flexShrink: 0 }}
                 />
                 <Typography
@@ -294,12 +309,12 @@ function TranscriptMode({
                   aria-label={EVIDENCE_COPY.removeFile(one.name)}
                   onClick={() => removeFile(index)}
                 >
-                  <Iconify icon="solar:close-circle-linear" width={16} />
+                  <Iconify icon="solar:close-circle-linear" width={14} />
                 </IconButton>
               </Stack>
             ))}
             <Box>
-              <Button
+              <Button variant="outlined"
                 size="small"
                 color="inherit"
                 onClick={() => {
@@ -357,7 +372,7 @@ function TranscriptMode({
             uploadIcon={
               <Iconify
                 icon="solar:upload-minimalistic-linear"
-                width={24}
+                width={22}
                 sx={{ color: "primary.main" }}
               />
             }
@@ -378,14 +393,17 @@ function TranscriptMode({
           <FormControlLabel
             control={
               <Checkbox
-                checked={production}
+                checked={allowProductionScenarios ? production : false}
+                disabled={!allowProductionScenarios}
                 onChange={(event) => setProduction(event.target.checked)}
               />
             }
             label={EVIDENCE_COPY.production}
           />
           <FormHelperText sx={{ mt: 0 }}>
-            {EVIDENCE_COPY.productionHelp}
+            {allowProductionScenarios
+              ? EVIDENCE_COPY.productionHelp
+              : SETTINGS_COPY.productionDisabledHelp}
           </FormHelperText>
         </Box>
         {problem ? <Alert severity="error">{problem}</Alert> : null}
@@ -415,6 +433,7 @@ function FileMode({ onDataset }: { onDataset: (datasetId: string) => void }) {
   const datasetId = upload.data?.dataset_id ?? null;
   const progress = useDatasetCreationProgress(datasetId);
   const done = progress.data?.is_completed;
+  const partial = progress.data?.processing_status === "partial";
   const failed = progress.data?.is_failed;
 
   useEffect(() => {
@@ -437,7 +456,10 @@ function FileMode({ onDataset }: { onDataset: (datasetId: string) => void }) {
     upload.mutate(file);
   };
 
-  if (upload.isPending || (datasetId && !done && !failed && !progress.isError))
+  if (
+    upload.isPending ||
+    (datasetId && !done && !partial && !failed && !progress.isError)
+  )
     return (
       <Box sx={{ p: 2 }}>
         <ContentSkeleton variant="rows" rows={3} label={UPLOAD_COPY.reading} />
@@ -446,14 +468,18 @@ function FileMode({ onDataset }: { onDataset: (datasetId: string) => void }) {
         </Typography>
       </Box>
     );
-  if (upload.isError || failed || progress.isError)
+  if (upload.isError || partial || failed || progress.isError)
     return (
       <Box sx={{ p: 2 }}>
         <ErrorState
           title={UPLOAD_COPY.fileError}
           detail={
             progress.data?.error_message ||
-            (upload.error ? errorText(upload.error) : undefined)
+            (partial
+              ? "Dataset import completed partially. Some rows could not be saved."
+              : upload.error
+                ? errorText(upload.error)
+                : undefined)
           }
           onRetry={() => {
             upload.reset();
@@ -475,7 +501,7 @@ function FileMode({ onDataset }: { onDataset: (datasetId: string) => void }) {
         uploadIcon={
           <Iconify
             icon="solar:upload-minimalistic-linear"
-            width={24}
+            width={22}
             sx={{ color: "primary.main" }}
           />
         }

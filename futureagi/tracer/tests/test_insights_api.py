@@ -688,3 +688,233 @@ def test_draft_and_preview_name_a_licence_that_cannot_activate(
         assert body["message"] == llm._MANAGED_REFUSALS["ACTIVATION_FAILED"]
     # One call each: none retried.
     assert len(calls) == 2
+
+
+def _history_config(project, name):
+    return InsightConfig.objects.create(
+        project=project,
+        organization=project.organization,
+        workspace=project.workspace,
+        unit="sessions",
+        name=name,
+        question=name,
+        lens="failures",
+    )
+
+
+def _history_run(config, **properties):
+    return InsightRun(
+        config=config,
+        project_id=config.project_id,
+        organization_id=config.organization_id,
+        workspace_id=config.workspace_id,
+        unit=config.unit,
+        **properties,
+    )
+
+
+@pytest.mark.django_db
+def test_topics_rollout_leaves_saved_insights_reports_unchanged(
+    auth_client, observe_project, settings
+):
+    settings.CLOUD_DEPLOYMENT = ""
+    config = _history_config(observe_project, "Existing report")
+    run = _history_run(config, status="completed", analysed_count=1)
+    run.save()
+    InsightUnit.objects.create(
+        run=run, unit_id="s1", status="done", summary="Saved", content="Full text"
+    )
+
+    def read_reports(*, topics, hub):
+        settings.TOPICS_TAB = settings.TOPICS_LIVE = settings.TOPICS_EXPLORE = topics
+        settings.INSIGHTS_HUB = hub
+        responses = [
+            auth_client.get(CONFIGS, {"project_id": str(observe_project.id)}),
+            auth_client.get(f"{CONFIGS}{config.pk}/"),
+            auth_client.get(f"{RUNS}{run.pk}/"),
+            auth_client.get(f"{RUNS}{run.pk}/units/"),
+        ]
+        assert all(r.status_code == 200 for r in responses)
+        return [r.json()["result"] for r in responses]
+
+    baseline = read_reports(topics=False, hub=False)
+    listing, detail, report, page = baseline
+    [item] = listing["configs"]
+    assert item == {key: value for key, value in detail.items() if key != "runs"}
+    assert detail["runs"] == [item["latest_run"]]
+    assert item["latest_run"]["id"] == report["id"] == str(run.pk)
+    [unit] = page["units"]
+    assert unit["summary"] == "Saved" and "content" not in unit
+    assert read_reports(topics=True, hub=False) == baseline
+    assert read_reports(topics=True, hub=True) == baseline
+
+
+@pytest.mark.django_db
+def test_report_list_batches_latest_visible_runs(
+    observe_project, django_assert_num_queries, monkeypatch
+):
+    # A small batch exercises both the normal path and a final short page.
+    monkeypatch.setattr(views, "REPORT_LIST_BATCH", 4)
+    configs = [_history_config(observe_project, str(i)) for i in range(10)]
+    current = []
+    for config in configs[1:]:
+        latest = _history_run(
+            config,
+            status="failed",
+            progress={"error_code": "stopped"},
+            analysed_count=100,
+        )
+        InsightRun.objects.bulk_create(
+            [
+                _history_run(config, status="completed"),
+                latest,
+                _history_run(config, status="completed", deleted=True),
+            ]
+        )
+        current.append(latest)
+    InsightUnit.objects.bulk_create(
+        [
+            InsightUnit(run=run, unit_id=str(index), status=state, included=kept)
+            for run in current
+            for index, (state, kept) in enumerate(
+                [("done", True), ("done", False), ("failed", True), ("skipped", True)]
+            )
+        ]
+    )
+    # One config read, one run aggregation per batch, no per-config reads.
+    with django_assert_num_queries(4):
+        items = views._config_list(observe_project)
+    assert [item["id"] for item in items] == [c.id for c in reversed(configs)]
+    assert all("runs" not in item for item in items)
+    assert items[-1]["latest_run"] is None
+    for item, run in zip(items[:-1], reversed(current), strict=True):
+        summary = item["latest_run"]
+        assert summary["id"] == run.id
+        assert summary["error_code"] == "stopped"
+        assert summary["analysed_count"] == 1
+        assert summary["excluded_count"] == 1
+        assert summary["skipped_count"] == 1
+        assert summary["failed_count"] == 1
+
+
+@pytest.mark.django_db
+def test_report_history_limits_run_ids_before_aggregating_units(
+    observe_project, django_assert_num_queries
+):
+    config = _history_config(observe_project, "Deep history")
+    runs = [_history_run(config, status="completed") for _ in range(65)]
+    InsightRun.objects.bulk_create(runs)
+    # Equal timestamps must resolve the same way in the rail and the pager.
+    InsightRun.objects.filter(config=config).update(created_at=config.created_at)
+    expected = sorted([run.id for run in runs], reverse=True)[:50]
+    with django_assert_num_queries(1) as captured:
+        detail = views._config_item(config, with_runs=True)
+    assert [row["id"] for row in detail["runs"]] == expected
+    assert detail["latest_run"] == detail["runs"][0]
+    assert views._config_list(observe_project)[0]["latest_run"] == detail["latest_run"]
+    sql = captured.captured_queries[0]["sql"].upper()
+    assert "LIMIT 50" in sql
+    assert sql.index("LIMIT 50") < sql.index("GROUP BY")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "query, expected",
+    [
+        ({}, False),
+        ({"include_content": "true", "limit": 21}, False),
+        ({"include_content": "true", "limit": 1}, True),
+    ],
+)
+def test_units_only_select_content_for_small_explicit_reads(
+    auth_client, observe_project, query, expected
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    config = _history_config(observe_project, "Evidence")
+    run = _history_run(config, status="completed")
+    run.save()
+    InsightUnit.objects.create(
+        run=run, unit_id="s1", status="done", content="Evidence from s1"
+    )
+    with CaptureQueriesContext(connection) as queries:
+        response = auth_client.get(f"{RUNS}{run.id}/units/", query)
+    assert response.status_code == 200
+    [row] = response.json()["result"]["units"]
+    assert ("content" in row) is expected
+    if expected:
+        assert row["content"] == "Evidence from s1"
+    pages = [
+        entry["sql"]
+        for entry in queries
+        if 'FROM "tracer_insight_unit"' in entry["sql"] and '"unit_id"' in entry["sql"]
+    ]
+    assert len(pages) == 1
+    assert ('"content"' in pages[0]) is expected
+
+
+@pytest.mark.django_db
+def test_delete_config_stops_active_run_charges_spend_and_cancels_workflow(
+    auth_client, observe_project, user, cancelled, monkeypatch
+):
+    from decimal import Decimal
+
+    from ee.agenthub.insights import billing
+
+    charged = []
+    monkeypatch.setattr(
+        billing,
+        "charge",
+        lambda org_id, cost_usd, **kwargs: (
+            charged.append((str(org_id), float(cost_usd), kwargs)) or float(cost_usd)
+        ),
+    )
+
+    run_id = running_run(auth_client, observe_project)
+    run = InsightRun.objects.get(id=run_id)
+    run.cost_usd = Decimal("1.250000")
+    run.save(update_fields=["cost_usd"])
+    config_id = run.config_id
+
+    response = auth_client.delete(f"{CONFIGS}{config_id}/")
+    assert response.status_code == status.HTTP_200_OK
+
+    # Active run is stopped, workflow is cancelled, and accumulated spend is charged once.
+    assert cancelled == ["insight-run-wf"]
+    assert len(charged) == 1
+    assert charged[0][1] == pytest.approx(1.25)
+    assert charged[0][2]["source"] == "insights_report"
+    assert charged[0][2]["source_id"] == str(run_id)
+
+    deleted_run = InsightRun.all_objects.get(id=run_id)
+    assert deleted_run.deleted is True
+    assert deleted_run.status == "failed"
+    assert (deleted_run.progress or {}).get("error_code") == "stopped"
+
+
+@pytest.mark.django_db
+def test_delete_config_does_not_cancel_already_finished_runs(
+    auth_client, observe_project, cancelled, monkeypatch
+):
+    from ee.agenthub.insights import billing
+
+    charged = []
+    monkeypatch.setattr(
+        billing,
+        "charge",
+        lambda org_id, cost_usd, **kwargs: (
+            charged.append(float(cost_usd)) or float(cost_usd)
+        ),
+    )
+
+    run_id = running_run(auth_client, observe_project)
+    run = InsightRun.objects.get(id=run_id)
+    run.status = "completed"
+    run.save(update_fields=["status"])
+
+    response = auth_client.delete(f"{CONFIGS}{run.config_id}/")
+    assert response.status_code == status.HTTP_200_OK
+    assert cancelled == []
+    assert charged == []
+    assert InsightRun.all_objects.get(id=run_id).deleted is True

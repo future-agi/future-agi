@@ -17,7 +17,7 @@ import NodeDrawerSkeleton from "./NodeDrawerSkeleton";
 import NodeCard from "../../components/NodeCard";
 import SvgColor from "src/components/svg-color";
 import { getNodeFormSchema } from "./forms/nodeFormSchemas";
-import { NODE_TYPE_CONFIG } from "../../utils/constants";
+import useNodeTypeCard from "../../nodeKit/useNodeTypeCard";
 import {
   useAgentPlaygroundStore,
   useAgentPlaygroundStoreShallow,
@@ -55,6 +55,7 @@ export default function NodeDrawer({
 
   const isWorkflowRunning = useWorkflowRunStoreShallow((s) => s.isRunning);
   const { isReadOnly } = useCanEditAgent();
+  const typeCard = useNodeTypeCard(activeNode?.type);
 
   const {
     setSelectedNode,
@@ -402,7 +403,7 @@ export default function NodeDrawer({
               justifyContent="space-between"
               alignItems="flex-start"
             >
-              <NodeCard node={NODE_TYPE_CONFIG[activeNode?.type]} readOnly />
+              <NodeCard node={typeCard} readOnly />
               <Stack direction="row" spacing={0.25} alignItems="center">
                 {!isReadOnly && (
                   <>
@@ -416,6 +417,7 @@ export default function NodeDrawer({
                       <span>
                         <IconButton
                           size="small"
+                          aria-label="Delete node"
                           onClick={() => setShowDeleteDialog(true)}
                           disabled={isWorkflowRunning}
                           sx={{
@@ -427,7 +429,7 @@ export default function NodeDrawer({
                         >
                           <SvgColor
                             src="/assets/icons/ic_delete.svg"
-                            sx={{ height: 18, width: 18 }}
+                            sx={{ height: 16, width: 16 }}
                           />
                         </IconButton>
                       </span>
@@ -439,16 +441,25 @@ export default function NodeDrawer({
                     />
                   </>
                 )}
-                <IconButton
+                <CustomTooltip
+                  show
+                  title="Close"
                   size="small"
-                  onClick={handleClose}
-                  sx={{ color: "text.primary" }}
+                  arrow
+                  placement="bottom"
                 >
-                  <SvgColor
-                    src="/assets/icons/ic_close.svg"
-                    sx={{ height: 20, width: 20 }}
-                  />
-                </IconButton>
+                  <IconButton
+                    size="small"
+                    aria-label="Close node editor"
+                    onClick={handleClose}
+                    sx={{ color: "text.primary" }}
+                  >
+                    <SvgColor
+                      src="/assets/icons/ic_close.svg"
+                      sx={{ height: 18, width: 18 }}
+                    />
+                  </IconButton>
+                </CustomTooltip>
               </Stack>
             </Stack>
             <Divider
@@ -461,7 +472,9 @@ export default function NodeDrawer({
               sx={{
                 flex: 1,
                 overflow: "auto",
-                py: 1.5,
+                pt: 1.5,
+                display: "flex",
+                flexDirection: "column",
               }}
             >
               <PanelErrorBoundary name="NodeConfigurationForm">
@@ -474,6 +487,9 @@ export default function NodeDrawer({
                   // works because the outer Box owns the overflow.
                   <Box
                     sx={{
+                      flex: "1 0 auto",
+                      display: "flex",
+                      flexDirection: "column",
                       ...(isReadOnly && { pointerEvents: "none" }),
                     }}
                   >

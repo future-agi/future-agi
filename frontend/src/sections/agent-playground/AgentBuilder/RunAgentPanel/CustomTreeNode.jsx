@@ -4,7 +4,7 @@ import Typography from "@mui/material/Typography";
 import { Stack, IconButton } from "@mui/material";
 import PropTypes from "prop-types";
 import SvgColor from "src/components/svg-color";
-import { getNodeConfig } from "./common";
+import NodeTypeIcon from "../../nodeKit/NodeTypeIcon";
 import { formatMs } from "src/utils/utils";
 import Iconify from "src/components/iconify";
 
@@ -29,8 +29,7 @@ export const CustomTreeNode = ({
   onSelect,
   onToggle,
 }) => {
-  const { type, name, duration, cost, tokens } = node || {};
-  const config = getNodeConfig(type) || {};
+  const { type, name, duration } = node || {};
 
   return (
     <Box
@@ -74,18 +73,23 @@ export const CustomTreeNode = ({
           zIndex: 1,
         }}
       >
-        <SvgColor
-          src={config.iconSrc}
-          sx={{
-            width: 16,
-            height: 16,
-            bgcolor: config.color,
-          }}
-        />
+        <NodeTypeIcon type={type} />
       </Box>
 
       {/* Node Name and Metadata */}
-      <Stack gap={0} sx={{ flex: 1, minWidth: 0 }}>
+      <Stack
+        gap={0}
+        sx={{ flex: 1, minWidth: 0 }}
+        role="button"
+        tabIndex={0}
+        aria-current={isSelected ? "true" : undefined}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onSelect();
+          }
+        }}
+      >
         <Box
           sx={{
             display: "flex",
@@ -122,59 +126,14 @@ export const CustomTreeNode = ({
             >
               <SvgColor
                 sx={{
-                  height: 12,
-                  width: 12,
+                  height: 11,
+                  width: 11,
                   bgcolor: "text.disabled",
                 }}
                 src="/assets/icons/navbar/ic_new_clock.svg"
               />
               <Typography color="text.disabled" typography={"s3"}>
-                {formatMs(duration ?? 0)}
-              </Typography>
-            </Box>
-            {/* Tokens */}
-            <Box
-              component="span"
-              sx={{
-                display: "flex",
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 0.5,
-              }}
-            >
-              <SvgColor
-                sx={{
-                  height: 12,
-                  width: 12,
-                  bgcolor: "text.disabled",
-                }}
-                src="/assets/icons/ic_tokens.svg"
-              />
-              <Typography color="text.disabled" typography={"s3"}>
-                {(tokens ?? 0).toLocaleString()}
-              </Typography>
-            </Box>
-
-            {/* Cost */}
-            <Box
-              component="span"
-              sx={{
-                display: "flex",
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 0.5,
-              }}
-            >
-              <SvgColor
-                sx={{
-                  height: 12,
-                  width: 12,
-                  bgcolor: "text.disabled",
-                }}
-                src="/assets/icons/components/ic_cost.svg"
-              />
-              <Typography color="text.disabled" typography={"s3"}>
-                {(cost ?? 0).toFixed(4)}
+                {formatMs(duration)}
               </Typography>
             </Box>
           </Box>
@@ -185,6 +144,8 @@ export const CustomTreeNode = ({
       {hasChildren && (
         <IconButton
           size="small"
+          aria-label={isExpanded ? "Collapse steps" : "Expand steps"}
+          aria-expanded={isExpanded}
           onClick={(e) => {
             e.stopPropagation();
             onToggle(e);
@@ -197,7 +158,7 @@ export const CustomTreeNode = ({
                 ? "solar:alt-arrow-up-linear"
                 : "solar:alt-arrow-down-linear"
             }
-            width={20}
+            width={18}
             color="text.secondary"
           />
         </IconButton>

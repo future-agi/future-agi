@@ -11,18 +11,19 @@ Covers:
 """
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from simulate.temporal.types.activities import AcquireAndSignalPhoneNumbersBatchOutput
 from ee.voice.temporal.types.phone_number_dispatcher import (
     ActivePhoneNumber,
     PhoneNumberDispatcherState,
     PhoneNumberReleaseSignal,
     PhoneNumberRequest,
 )
+from simulate.temporal.constants import LONG_CALL_STALE_SLOT_THRESHOLD_SECONDS
+from simulate.temporal.types.activities import AcquireAndSignalPhoneNumbersBatchOutput
 
 # =============================================================================
 # Helpers
@@ -326,7 +327,11 @@ class TestPhoneNumberDispatcherSignals:
 
 @pytest.mark.unit
 class TestPhoneNumberDispatcherStaleReaper:
-    """Tests for the stale phone number reaper."""
+    """Tests for the stale phone number reaper.
+
+    Unless a test says otherwise, workflow.patched returns False here, so these
+    cover the 40-minute limit that older histories replay with.
+    """
 
     @pytest.mark.asyncio
     async def test_reap_stale_phone_numbers(self):
@@ -335,6 +340,7 @@ class TestPhoneNumberDispatcherStaleReaper:
             patch("temporalio.workflow.now", return_value=now),
             patch("temporalio.workflow.logger", MagicMock()),
             patch("temporalio.workflow.execute_activity", new_callable=AsyncMock),
+            patch("temporalio.workflow.patched", return_value=False),
         ):
             from ee.voice.temporal.workflows.phone_number_dispatcher_workflow import (
                 PhoneNumberDispatcherWorkflow,
@@ -374,7 +380,6 @@ class TestPhoneNumberDispatcherStaleReaper:
     @pytest.mark.asyncio
     async def test_reap_stale_releases_phone_from_db(self):
         """Stale reaper calls release_phone_number activity for acquired phones."""
-        import temporalio.workflow as wf_mod
 
         now = datetime(2026, 2, 12, 12, 0, 0, tzinfo=timezone.utc)
         with (
@@ -383,6 +388,7 @@ class TestPhoneNumberDispatcherStaleReaper:
             patch(
                 "temporalio.workflow.execute_activity", new_callable=AsyncMock
             ) as mock_exec,
+            patch("temporalio.workflow.patched", return_value=False),
         ):
             from ee.voice.temporal.workflows.phone_number_dispatcher_workflow import (
                 PhoneNumberDispatcherWorkflow,
@@ -420,6 +426,7 @@ class TestPhoneNumberDispatcherStaleReaper:
             patch(
                 "temporalio.workflow.execute_activity", new_callable=AsyncMock
             ) as mock_exec,
+            patch("temporalio.workflow.patched", return_value=False),
         ):
             from ee.voice.temporal.workflows.phone_number_dispatcher_workflow import (
                 PhoneNumberDispatcherWorkflow,
@@ -450,6 +457,7 @@ class TestPhoneNumberDispatcherStaleReaper:
             patch("temporalio.workflow.now", return_value=now),
             patch("temporalio.workflow.logger", MagicMock()),
             patch("temporalio.workflow.execute_activity", new_callable=AsyncMock),
+            patch("temporalio.workflow.patched", return_value=False),
         ):
             from ee.voice.temporal.workflows.phone_number_dispatcher_workflow import (
                 PhoneNumberDispatcherWorkflow,
@@ -484,6 +492,7 @@ class TestPhoneNumberDispatcherStaleReaper:
             patch("temporalio.workflow.now", return_value=datetime.now(timezone.utc)),
             patch("temporalio.workflow.logger", MagicMock()),
             patch("temporalio.workflow.execute_activity", new_callable=AsyncMock),
+            patch("temporalio.workflow.patched", return_value=False),
         ):
             from ee.voice.temporal.workflows.phone_number_dispatcher_workflow import (
                 PhoneNumberDispatcherWorkflow,
@@ -500,6 +509,54 @@ class TestPhoneNumberDispatcherStaleReaper:
 
             assert "bad-call" not in dispatcher._state.active_phone_numbers
             assert dispatcher._state.total_released == 1
+
+    @staticmethod
+    async def _reap_one_patched(age):
+        """Reap one acquired phone granted ``age`` ago, with the patch on."""
+        now = datetime(2026, 2, 12, 12, 0, 0, tzinfo=UTC)
+        with (
+            patch("temporalio.workflow.now", return_value=now),
+            patch("temporalio.workflow.logger", MagicMock()),
+            patch(
+                "temporalio.workflow.execute_activity", new_callable=AsyncMock
+            ) as mock_exec,
+            patch("temporalio.workflow.patched", return_value=True),
+        ):
+            from ee.voice.temporal.workflows.phone_number_dispatcher_workflow import (
+                PhoneNumberDispatcherWorkflow,
+            )
+
+            dispatcher = PhoneNumberDispatcherWorkflow()
+            dispatcher._state.app_limit = 10
+            dispatcher._state.active_phone_numbers["call"] = ActivePhoneNumber(
+                call_id="call",
+                org_id="org-1",
+                granted_at=(now - age).isoformat(),
+                phone_id="phone-1",
+            )
+            dispatcher._state.org_phone_number_counts["org-1"] = 1
+
+            await dispatcher._reap_stale_phone_numbers()
+        return dispatcher, mock_exec
+
+    @pytest.mark.asyncio
+    async def test_three_hour_call_keeps_its_phone_number(self):
+        dispatcher, mock_exec = await self._reap_one_patched(timedelta(minutes=185))
+
+        assert "call" in dispatcher._state.active_phone_numbers
+        assert dispatcher._state.total_released == 0
+        mock_exec.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_phone_past_the_long_threshold_is_released(self):
+        age = timedelta(seconds=LONG_CALL_STALE_SLOT_THRESHOLD_SECONDS + 60)
+        dispatcher, mock_exec = await self._reap_one_patched(age)
+
+        assert "call" not in dispatcher._state.active_phone_numbers
+        assert dispatcher._state.total_released == 1
+        mock_exec.assert_called_once()
+        assert mock_exec.call_args[0][0] == "release_phone_number"
+        assert mock_exec.call_args[0][1].phone_id == "phone-1"
 
 
 # =============================================================================
@@ -696,6 +753,104 @@ class TestPhoneNumberDispatcherFailurePaths:
         # phone_ids should be stored on active_phone_numbers
         assert dispatcher._state.active_phone_numbers["call-1"].phone_id == "phone-1"
         assert dispatcher._state.active_phone_numbers["call-2"].phone_id == "phone-2"
+
+    @pytest.mark.asyncio
+    async def test_release_during_batch_frees_acquired_phone(self, mock_workflow):
+        """A call released while its grant is in flight must not leak its phone."""
+        import temporalio.workflow
+
+        dispatcher = make_dispatcher(mock_workflow, app_limit=10)
+        dispatcher._state.pending_queue = [make_request(call_id="call-1")]
+        dispatcher._state.pending_count = 1
+
+        async def fake_execute_activity(name, *args, **kwargs):
+            if name == "acquire_and_signal_phone_numbers_batch":
+                await dispatcher.release_phone_number_signal(
+                    PhoneNumberReleaseSignal(call_id="call-1")
+                )
+                return AcquireAndSignalPhoneNumbersBatchOutput(
+                    success_count=1,
+                    failed_count=0,
+                    failed_call_ids=[],
+                    successful_grants={"call-1": "phone-1"},
+                )
+            return None
+
+        temporalio.workflow.execute_activity.side_effect = fake_execute_activity
+
+        dispatcher._process_pending_requests()
+        await dispatcher._signal_grants_batch()
+
+        release_calls = [
+            call
+            for call in temporalio.workflow.execute_activity.call_args_list
+            if call.args[0] == "release_phone_number"
+        ]
+        assert len(release_calls) == 1
+        assert release_calls[0].args[1].phone_id == "phone-1"
+        assert "call-1" not in dispatcher._state.active_phone_numbers
+        assert len(dispatcher._pending_grants) == 0
+
+    @pytest.mark.asyncio
+    async def test_batch_does_not_release_phone_of_active_call(self, mock_workflow):
+        import temporalio.workflow
+
+        temporalio.workflow.execute_activity.return_value = (
+            AcquireAndSignalPhoneNumbersBatchOutput(
+                success_count=1,
+                failed_count=0,
+                failed_call_ids=[],
+                successful_grants={"call-1": "phone-1"},
+            )
+        )
+        dispatcher = make_dispatcher(mock_workflow, app_limit=10)
+        dispatcher._pending_grants = [{"workflow_id": "wf-1", "call_id": "call-1"}]
+        dispatcher._state.active_phone_numbers["call-1"] = make_active(call_id="call-1")
+
+        await dispatcher._signal_grants_batch()
+
+        assert temporalio.workflow.execute_activity.call_count == 1
+
+
+@pytest.mark.unit
+class TestPhoneNumberDispatcherReload:
+    """Tests for reload deferral while a grant batch is in flight."""
+
+    @pytest.mark.asyncio
+    async def test_reload_defers_checkpoint_to_main_loop(self, mock_workflow):
+        import temporalio.workflow
+
+        dispatcher = make_dispatcher(mock_workflow, app_limit=10)
+        dispatcher._pending_grants = [
+            {"workflow_id": "wf-1", "call_id": "call-1", "org_id": "org-1"}
+        ]
+        dispatcher._state.active_phone_numbers["call-1"] = make_active(call_id="call-1")
+
+        await dispatcher.reload()
+
+        temporalio.workflow.continue_as_new.assert_not_called()
+        assert dispatcher._reload_requested is True
+        assert dispatcher._new_signal is True
+
+    @pytest.mark.asyncio
+    async def test_run_loop_checkpoints_on_reload_with_empty_grants(
+        self, mock_workflow
+    ):
+        import temporalio.workflow
+
+        dispatcher = make_dispatcher(mock_workflow, app_limit=10)
+        dispatcher._pending_grants = [
+            {"workflow_id": "wf-1", "call_id": "call-1", "org_id": "org-1"}
+        ]
+        await dispatcher.reload()
+        # Batch finishes before the loop reaches its next iteration.
+        dispatcher._pending_grants.clear()
+
+        await dispatcher.run()
+
+        temporalio.workflow.continue_as_new.assert_called_once()
+        passed_state = temporalio.workflow.continue_as_new.call_args[0][0]
+        assert not passed_state.pending_grants
 
 
 # =============================================================================

@@ -1,8 +1,19 @@
 from rest_framework import serializers
 
+from simulate.credential_validation import (
+    MAX_AGENT_ENV_NAMES,
+    MAX_CHOICE_NAMES,
+    MAX_ENV_CHOICES,
+    check_credential_values,
+    filter_user_environment_names,
+    usable_env_choices,
+)
 from simulate.serializers.harness_job import (
     BLANK_OR_SUBFOLDER_PATTERN,
-    check_credential_values,
+    SecretReferenceSerializer,
+)
+from simulate.serializers.requests.production_project import (
+    ProductionProjectFieldsMixin,
 )
 from tfc.utils.api_serializers import StrictInputSerializer
 
@@ -81,7 +92,9 @@ class AgentSourceRequestSerializer(StrictInputSerializer):
         return attrs
 
 
-class AgentConnectRequestSerializer(AgentSourceRequestSerializer):
+class AgentConnectRequestSerializer(
+    ProductionProjectFieldsMixin, AgentSourceRequestSerializer
+):
     """The agent picked from a source: its folder, the name it gets, and the
     environment values its code reads (names and values, kept as its credentials)."""
 
@@ -97,6 +110,40 @@ class AgentConnectRequestSerializer(AgentSourceRequestSerializer):
         child=serializers.CharField(max_length=65_536, trim_whitespace=False),
         required=False,
     )
+    required_env_names = serializers.ListField(
+        child=serializers.CharField(max_length=255),
+        required=False,
+        max_length=MAX_AGENT_ENV_NAMES,
+        help_text="Names the scan found the agent requires; kept on its first version.",
+    )
+    required_env_choices = serializers.ListField(
+        child=serializers.ListField(
+            child=serializers.CharField(max_length=255), max_length=MAX_CHOICE_NAMES
+        ),
+        required=False,
+        max_length=MAX_ENV_CHOICES,
+        help_text=(
+            "Groups of names the scan found the agent needs one of; kept on its"
+            " first version."
+        ),
+    )
+    files = serializers.ListField(
+        child=SecretReferenceSerializer(),
+        required=False,
+        max_length=10,
+        help_text="Credential files staged through secret-files/, by their refs.",
+    )
+
+    def validate_required_env_names(self, value):
+        usable = [
+            name
+            for name in filter_user_environment_names(value)
+            if not check_credential_values({name: ""})
+        ]
+        return list(dict.fromkeys(usable))
+
+    def validate_required_env_choices(self, value):
+        return usable_env_choices(value)
 
     def validate_name(self, value):
         if not value.strip():

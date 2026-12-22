@@ -9,8 +9,8 @@ import React, {
 } from "react";
 import MultiTrack from "wavesurfer-multitrack";
 import PropTypes from "prop-types";
-import { Icon } from "@iconify/react";
-import { Box, IconButton, Stack, Typography, useTheme } from "@mui/material";
+import { alpha, useTheme } from "@mui/material/styles";
+import { Box, IconButton, Stack, Typography } from "@mui/material";
 import { darkenColor } from "src/utils/utils";
 import AudioDownloadButton from "src/sections/test-detail/AudioDownloadButton";
 import RecordingFailure from "./RecordingFailure";
@@ -19,7 +19,7 @@ import { ShowComponent } from "../show";
 import Iconify from "../iconify";
 
 export const MemoizedBarsIcon = memo(() => (
-  <Iconify icon="svg-spinners:bars-scale" width={20} height={20} />
+  <Iconify icon="svg-spinners:bars-scale" width={18} height={18} />
 ));
 
 MemoizedBarsIcon.displayName = "MemoizedBarsIcon";
@@ -42,14 +42,19 @@ const MultiTrackAudioPlayer = ({
   onInstance,
 }) => {
   const theme = useTheme();
+  const isDarkMode = theme.palette.mode === "dark";
   const cursorColor = theme.palette.text.primary;
   const trackBackground = theme.palette.background.paper;
+  const fallbackWaveColor = theme.palette.text.secondary;
   const multiTrackAudioRef = useRef(null);
   const mtRef = useRef(null);
   const mediasRef = useRef([]);
   const onInstanceRef = useRef(onInstance);
-  const reportedInstanceRef = useRef(false);
-  const [ready, setReady] = useState(0);
+  // The instance handed to onInstance, with the dispose function it returned,
+  // so tearing that instance down can let the subscriber release it first.
+  const reportedRef = useRef(null);
+  // Set once every track of a load is ready: { load, multitrack }.
+  const [loaded, setLoaded] = useState(null);
   const [failure, setFailure] = useState(null);
   const [attempt, setAttempt] = useState(0);
   // trackUrls is always the fixed [customer, assistant] pair; either side can
@@ -59,7 +64,30 @@ const MultiTrackAudioPlayer = ({
     () => trackUrls.filter(({ url }) => url),
     [trackUrls],
   );
-  const isReady = playable.length > 0 && ready === playable.length && !failure;
+  // Everything the tracks are built from. A new object means a new load, and
+  // readiness only counts for the load that recorded it, so a rebuild shows
+  // the loader in the same render that asks for it.
+  const load = useMemo(
+    () => ({
+      playable,
+      height,
+      cursorColor,
+      trackBackground,
+      isDarkMode,
+      fallbackWaveColor,
+      attempt,
+    }),
+    [
+      playable,
+      height,
+      cursorColor,
+      trackBackground,
+      isDarkMode,
+      fallbackWaveColor,
+      attempt,
+    ],
+  );
+  const isReady = loaded?.load === load && !failure;
 
   // Keep latest onInstance in a ref so the instance callback fires with the
   // freshest handler without re-running the WaveSurfer init effect.
@@ -73,11 +101,14 @@ const MultiTrackAudioPlayer = ({
     // over a set with no URL at all: AudioPlayerCustom says "No recording
     // found" for a call without one, and StereoMultiTrackPlayer reports a
     // failed stereo split itself.
+    //
+    // A new load starts out neither ready nor playing, whatever the last one
+    // was doing, so the first click on the rebuilt tracks plays them.
+    setLoaded(null);
+    setIsPlaying(false);
     if (!multiTrackAudioRef.current || playable.length === 0) return;
     let cancelled = false;
-    setReady(0);
     setFailure(null);
-    reportedInstanceRef.current = false;
 
     // The player owns one media element per track and hands it to the track
     // below. wavesurfer-multitrack emits no error event, and when a track's
@@ -124,13 +155,22 @@ const MultiTrackAudioPlayer = ({
     };
     medias.forEach((media) => media.addEventListener("pause", onMediaPause));
 
-    const tracks = playable.map(({ url, color, name, peaks }, index) => ({
+    const tracks = playable.map(({ url, color, name, peaks }, index) => {
+      const darkBaseColor = color || fallbackWaveColor;
+      const lightBaseColor = color || "#94A3B8";
+      const waveColor = isDarkMode ? alpha(darkBaseColor, 0.42) : lightBaseColor;
+      const progressColor = isDarkMode
+        ? darkBaseColor
+        : lightBaseColor.startsWith("#")
+          ? darkenColor(lightBaseColor, 0.5, 0.5)
+          : alpha(lightBaseColor, 0.65);
+      return {
       id: `track-${index}`,
       url,
       peaks: peaks ? [peaks] : undefined,
       options: {
-        waveColor: color || "#94A3B8",
-        progressColor: darkenColor(color || "#94A3B8", 0.5, 0.5),
+        waveColor,
+        progressColor,
         height: height,
         barWidth: 2,
         barGap: 5,
@@ -143,7 +183,8 @@ const MultiTrackAudioPlayer = ({
         media: medias[index],
       },
       name: `${name}`,
-    }));
+      };
+    });
 
     const multitrack = new MultiTrack(tracks, {
       container: multiTrackAudioRef.current,
@@ -163,19 +204,31 @@ const MultiTrackAudioPlayer = ({
     //
     // Bound to `multitrack`, never `mtRef.current`: destroy() leaves its own
     // listeners attached, so a torn-down instance can still emit canplay and
-    // would otherwise subscribe a second set of "ready" handlers to whatever
-    // instance is current, pushing the count past the total and stranding the
-    // loader. In wavesurfer-multitrack 0.4.12 destroy() mid-load is a no-op —
-    // its async init chain has no cancellation and keeps resolving after
-    // teardown — so `cancelled` is checked in every handler this chain can
-    // still reach, not just here.
+    // must not subscribe "ready" handlers to whatever instance is current. In
+    // wavesurfer-multitrack 0.4.12 destroy() mid-load is a no-op — its async
+    // init chain has no cancellation and keeps resolving after teardown — so
+    // `cancelled` is checked in every handler this chain can still reach, not
+    // just here.
+    //
+    // Readiness belongs to this load alone. Each track counts once, however
+    // many times it reports ready, and the load is complete when every one of
+    // its own tracks has.
+    const readyTracks = new Set();
     multitrack.on("canplay", () => {
-      if (cancelled) return;
+      // Teardown's destroy() came too early to reach the wavesurfers a late
+      // load has just built, so this instance is destroyed again now.
+      if (cancelled) {
+        multitrack.destroy();
+        return;
+      }
       playable.forEach((_, index) => {
         const currentWave = multitrack.wavesurfers?.[index];
         currentWave?.on("ready", () => {
-          if (cancelled) return;
-          setReady((prev) => prev + 1);
+          if (cancelled || readyTracks.has(index)) return;
+          readyTracks.add(index);
+          if (readyTracks.size === playable.length) {
+            setLoaded({ load, multitrack });
+          }
         });
       });
     });
@@ -191,25 +244,61 @@ const MultiTrackAudioPlayer = ({
         media.removeEventListener("error", mediaErrorHandlers[index]);
         media.removeEventListener("pause", onMediaPause);
       });
+      // Whoever was handed this instance lets go of it while it still works.
+      const reported = reportedRef.current;
+      if (reported?.multitrack === multitrack) {
+        reportedRef.current = null;
+        if (typeof reported.dispose === "function") reported.dispose();
+      }
       multitrack.destroy();
+      // Every element this load owns stops downloading and playing: paused,
+      // its source removed, and reloaded with none so the browser drops the
+      // request. destroy() does not reach them mid-load. Done after destroy(),
+      // which sets src = "" once loaded, so each ends with no source at all.
+      medias.forEach((media) => {
+        media.pause();
+        media.removeAttribute("src");
+        media.load();
+      });
       mtRef.current = null;
     };
-    // `attempt` is the retry lever: bumping it tears the tracks down and
-    // rebuilds them from scratch.
-  }, [playable, height, cursorColor, trackBackground, attempt]);
+    // `load` changes with every input above and with `attempt`, the retry
+    // lever: bumping it tears the tracks down and rebuilds them from scratch.
+  }, [
+    load,
+    playable,
+    height,
+    cursorColor,
+    trackBackground,
+    isDarkMode,
+    fallbackWaveColor,
+  ]);
 
   useEffect(() => {
-    if (!isReady || reportedInstanceRef.current || !mtRef.current) return;
-    reportedInstanceRef.current = true;
+    if (!isReady) return;
+    const { multitrack } = loaded;
+    // Only the instance this load built, while it is still the live one, and
+    // only once. The build effect above runs first in a commit, so a rebuild
+    // has already replaced `mtRef.current` by the time this reads it.
+    if (
+      multitrack !== mtRef.current ||
+      reportedRef.current?.multitrack === multitrack
+    ) {
+      return;
+    }
 
     // Hand the instance up to parents once every track is loaded. This runs
     // after render so parents can subscribe/seek without triggering React's
-    // "setState while rendering another component" warning.
-    onInstanceRef.current?.({
-      multitrack: mtRef.current,
-      wavesurfers: playable.map((__, i) => mtRef.current?.wavesurfers?.[i]),
+    // "setState while rendering another component" warning. What the parent
+    // returns is called when this instance is torn down.
+    const dispose = onInstanceRef.current?.({
+      multitrack,
+      wavesurfers: loaded.load.playable.map(
+        (__, index) => multitrack.wavesurfers?.[index],
+      ),
     });
-  }, [isReady, playable]);
+    reportedRef.current = { multitrack, dispose };
+  }, [isReady, loaded]);
 
   const togglePlay = useCallback(() => {
     if (!mtRef.current || !isReady) return;
@@ -324,12 +413,13 @@ const MultiTrackAudioPlayer = ({
               opacity: isReady ? 1 : 0.5,
             }}
           >
-            <Icon
+            <Iconify
               icon={isPlaying ? "solar:pause-linear" : "solar:play-linear"}
-              width={20}
-              height={20}
-              color="text.primary"
-              style={{ pointerEvents: "none" }}
+              width={18}
+              sx={{
+                ...(isDarkMode ? { color: "text.primary" } : {}),
+                pointerEvents: "none",
+              }}
             />
           </IconButton>
           <ShowComponent condition={allowDownload && isReady}>

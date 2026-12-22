@@ -109,6 +109,19 @@ EVAL_COMPLETED_PREDICATE = (
     "AND ifNull(status, '') NOT IN ('pending', 'running', 'skipped', 'errored')"
 )
 
+# Schema 011 creates tracer_eval_logger_v2 without ``status`` (028 adds it only
+# where derived metrics are installed), so v2 rows are treated as completed,
+# as the v2 list readers do when they project 'completed'.
+EVAL_COMPLETED_PREDICATE_V2 = "error = 0 AND ifNull(output_str, '') != 'ERROR'"
+
+
+def eval_completed_predicate(table: str | None = None) -> str:
+    """Completed, non-errored predicate using only columns *table* always has."""
+
+    if _resolve_eval_logger_table(table).endswith("_v2"):
+        return EVAL_COMPLETED_PREDICATE_V2
+    return EVAL_COMPLETED_PREDICATE
+
 
 def count_mode_choice_array(prefix: str = "") -> str:
     """Array-valued choices for count tiles, without reclassifying scores.

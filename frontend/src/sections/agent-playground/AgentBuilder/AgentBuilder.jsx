@@ -121,10 +121,8 @@ export default function AgentBuilder() {
   }));
 
   // Poll execution detail and sync node/edge visual states
-  const { executionData, executionStatusRef } = useExecutionSync(
-    graphId,
-    executionId,
-  );
+  const { executionData, executionStatusRef, isExecutionRefused } =
+    useExecutionSync(graphId, executionId);
 
   // Called after POST creates a new draft from an active version
   const handleCreateDraft = useCallback(
@@ -292,6 +290,7 @@ export default function AgentBuilder() {
               })}
             >
               {renderCanvasContent()}
+              <BuilderActions hasNodes={hasNodes} />
             </Box>
             <NodeDrawer
               open={isDrawerOpen && !isLoadingTemplate}
@@ -307,7 +306,6 @@ export default function AgentBuilder() {
                 setGlobalVariablesDrawerOpen={setGlobalVariablesDrawerOpen}
               />
             )}
-            <BuilderActions width={SELECTION_PANEL_WIDTH} hasNodes={hasNodes} />
             {/* Run Agent Panel - Shows output after workflow run */}
             {hasNodes && showOutput && !isLoadingTemplate && (
               <RunAgentPanel
@@ -316,6 +314,7 @@ export default function AgentBuilder() {
                 onClose={handleCloseRunPanel}
                 executionId={executionId}
                 executionData={executionData}
+                runRefused={isExecutionRefused}
               />
             )}
           </Box>

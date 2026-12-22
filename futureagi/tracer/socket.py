@@ -1,10 +1,11 @@
 import json
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
 
 import numpy as np
+import structlog
 from channels.db import database_sync_to_async
 from dateutil.relativedelta import relativedelta
 from django.db import connection
@@ -12,13 +13,39 @@ from django.db import connection
 from sockets.consumer import DataConsumer
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
-from tracer.utils.filters import FilterEngine
+from tracer.utils.filters import FilterEngine, normalize_filter_item
+from tracer.utils.workspace_scope import project_for_member
 
 # from tracer.models.observation_span import ObservationSpan
+
+logger = structlog.get_logger(__name__)
+
+
+def _as_uuid(value):
+    try:
+        return uuid.UUID(str(value))
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def _format_utc_timestamp(value: datetime) -> str:
+    if value.tzinfo is not None:
+        value = value.astimezone(UTC)
+    return value.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _parse_utc_timestamp(value: str) -> datetime:
+    normalized = value[:-1] if value.endswith("Z") else value
+    parsed = datetime.fromisoformat(normalized)
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(UTC).replace(tzinfo=None)
+    return parsed
 
 
 class GraphDataConsumer(DataConsumer):
     async def receive_json(self, content):
+        if self._socket_closed():
+            return
         if not await self._guard.ensure_live(inbound=True):
             return
         self.project_id = content.get("projectId")
@@ -36,11 +63,68 @@ class GraphDataConsumer(DataConsumer):
             await self.close()
             return
 
+        eval_ids = self._requested_eval_ids(content)
+        if _as_uuid(self.project_id) is None:
+            await self._refuse_frame("project")
+            return
+        if any(_as_uuid(eval_id) is None for eval_id in eval_ids):
+            await self._refuse_frame("evaluation")
+            return
+
         if self.scope.get("auth_scope") is not None:
             if not await self._authorize_saml_frame():
                 return
 
+        # Every session, SAML or not, reads only a project it may open.
+        if not await self._authorize_frame(eval_ids):
+            return
+        if self._socket_closed():
+            return
+
         await self.send_metrics_data()
+
+    def _requested_eval_ids(self, content):
+        requested = content.get("evalIds")
+        values = requested if isinstance(requested, list) else [self.eval_id]
+        return [value for value in values if value]
+
+    async def _authorize_frame(self, eval_ids):
+        project = await self._member_project(_as_uuid(self.project_id))
+        if project is None:
+            await self._refuse_frame("project")
+            return False
+        wanted = {_as_uuid(eval_id) for eval_id in eval_ids}
+        if wanted and not await self._project_evals(project.id, wanted):
+            await self._refuse_frame("evaluation")
+            return False
+        self.project_id = str(project.id)
+        if self.eval_id:
+            self.eval_id = str(_as_uuid(self.eval_id))
+        return True
+
+    @database_sync_to_async
+    def _member_project(self, project_id):
+        return project_for_member(
+            self.user,
+            self.organization_id,
+            project_id,
+            workspace_id=self.workspace_id,
+        )
+
+    @database_sync_to_async
+    def _project_evals(self, project_id, eval_ids):
+        found = CustomEvalConfig.no_workspace_objects.filter(
+            id__in=eval_ids, project_id=project_id, deleted=False
+        ).values_list("id", flat=True)
+        return set(found) == set(eval_ids)
+
+    async def _refuse_frame(self, requested_resource):
+        logger.warning(
+            "graph_frame_refused",
+            requested_resource=requested_resource,
+            transport="websocket",
+        )
+        await self.close(code=4003)
 
     async def _authorize_saml_frame(self):
         bound_org = self.scope["auth_scope"].org_id
@@ -78,19 +162,32 @@ class GraphDataConsumer(DataConsumer):
         )
         await self.close(code=4003)
 
+    async def _send_if_open(self, payload):
+        if self._socket_closed():
+            return
+        if getattr(self, "scope", None) is not None:
+            if not await self._guard.ensure_live(inbound=False):
+                return
+            if self._socket_closed():
+                return
+        await self.send_json(payload)
+
     async def send_metrics_data(self):
+        if self._socket_closed():
+            return
         if self.graph == "trace":
             await self.send_evaluation_data()
-
-        if self.graph == "trace":
-            await self.send_evaluation_data()
-
         elif self.graph == "charts":
-            await self.send_traffic_data()
-            await self.send_latency_data()
-            await self.send_cost_data()
-            await self.send_tokens_data()
-            await self.send_evaluation_data()
+            for step in (
+                self.send_traffic_data,
+                self.send_latency_data,
+                self.send_cost_data,
+                self.send_tokens_data,
+                self.send_evaluation_data,
+            ):
+                if self._socket_closed():
+                    return
+                await step()
 
     async def generate_complete_timeline(self, data, value_key):
         # Determine the start and end range based on filters
@@ -144,9 +241,9 @@ class GraphDataConsumer(DataConsumer):
 
         # Create a dict for easy lookup, normalizing timestamps
         existing_data = {
-            datetime.strptime(entry["timestamp"], "%Y-%m-%dT%H:%M:%S")
-            .replace(minute=0, second=0)
-            .strftime("%Y-%m-%dT%H:%M:%S"): entry[value_key]
+            _parse_utc_timestamp(entry["timestamp"])
+            .replace(minute=0, second=0, microsecond=0)
+            .strftime("%Y-%m-%dT%H:%M:%SZ"): entry[value_key]
             for entry in data
         }
 
@@ -154,7 +251,7 @@ class GraphDataConsumer(DataConsumer):
         filled_data = []
         current_time = start_time
         while current_time <= end_time:
-            timestamp_str = current_time.strftime("%Y-%m-%dT%H:00:00")
+            timestamp_str = current_time.strftime("%Y-%m-%dT%H:00:00Z")
             filled_data.append(
                 {
                     "timestamp": timestamp_str,
@@ -205,7 +302,7 @@ class GraphDataConsumer(DataConsumer):
         traffic_data = await self.generate_complete_timeline(traffic_data, "traffic")
 
         # Send data as JSON
-        await self.send_json(
+        await self._send_if_open(
             {
                 "project_id": self.project_id,
                 "interval": self.interval,
@@ -225,7 +322,7 @@ class GraphDataConsumer(DataConsumer):
         )
         latency_data = await self.generate_complete_timeline(latency_data, "latency")
 
-        await self.send_json(
+        await self._send_if_open(
             {
                 "project_id": self.project_id,
                 "interval": self.interval,
@@ -243,7 +340,7 @@ class GraphDataConsumer(DataConsumer):
         cost_data = await self.fetch_data(self.interval, ["timestamp", "cost"], filters)
         cost_data = await self.generate_complete_timeline(cost_data, "cost")
 
-        await self.send_json(
+        await self._send_if_open(
             {
                 "project_id": self.project_id,
                 "interval": self.interval,
@@ -263,13 +360,33 @@ class GraphDataConsumer(DataConsumer):
         )
         tokens_data = await self.generate_complete_timeline(tokens_data, "tokens")
 
-        await self.send_json(
+        await self._send_if_open(
             {
                 "project_id": self.project_id,
                 "interval": self.interval,
                 "system_metrics": {"tokens": tokens_data},
             }
         )
+
+    def _created_at_bounds(self):
+        """Return the caller's created_at predicates and the other filters.
+
+        The predicates are built once, by the same FilterEngine code as the
+        rest of the outer WHERE, as one SQL fragment on ``os.created_at`` with
+        its parameters. Every created_at filter keeps its own operator, so
+        strict and inclusive endpoints stay as sent. The fragment is empty
+        when no created_at filter was sent.
+        """
+        created_at, other_filters = [], []
+        for filter_item in self.filters or []:
+            if normalize_filter_item(filter_item)["column_id"] == "created_at":
+                created_at.append(filter_item)
+            else:
+                other_filters.append(filter_item)
+        sql, params = FilterEngine.get_sql_filter_conditions_for_system_metrics(
+            created_at, ""
+        )
+        return sql, params, other_filters
 
     async def send_evaluation_data(self):
         trunc_map = {
@@ -278,14 +395,18 @@ class GraphDataConsumer(DataConsumer):
             "week": "DATE_TRUNC('week', os.created_at)",
             "month": "DATE_TRUNC('month', os.created_at)",
         }
+        # The CTEs read spans by project. The caller's created_at predicates
+        # are built once and added to each CTE and to the outer WHERE; the
+        # outer WHERE applied them before, so results do not change.
+        bound_sql, bound_params, other_filters = self._created_at_bounds()
         query = f"""
             WITH eval_configs AS (
             SELECT DISTINCT custom_eval_config_id
             FROM tracer_eval_logger
             WHERE observation_span_id IN (
                 SELECT id
-                FROM tracer_observation_span
-                WHERE project_id = %s
+                FROM tracer_observation_span os
+                WHERE project_id = %s{bound_sql}
             )
         ),
         eval_metrics AS (
@@ -303,8 +424,8 @@ class GraphDataConsumer(DataConsumer):
             FROM tracer_eval_logger
             WHERE observation_span_id IN (
                 SELECT id
-                FROM tracer_observation_span
-                WHERE project_id = %s
+                FROM tracer_observation_span os
+                WHERE project_id = %s{bound_sql}
             )
             AND (output_str IS NULL OR output_str != 'ERROR')
             GROUP BY observation_span_id, custom_eval_config_id
@@ -314,8 +435,8 @@ class GraphDataConsumer(DataConsumer):
             FROM tracer_eval_logger
             WHERE observation_span_id IN (
                 SELECT id
-                FROM tracer_observation_span
-                WHERE project_id = %s
+                FROM tracer_observation_span os
+                WHERE project_id = %s{bound_sql}
             )
             AND output_str_list IS NOT NULL
         ),
@@ -333,7 +454,7 @@ class GraphDataConsumer(DataConsumer):
             FROM tracer_eval_logger el
             JOIN tracer_observation_span os ON el.observation_span_id = os.id
             JOIN distinct_str_values dsv ON el.output_str_list @> jsonb_build_array(dsv.value)
-            WHERE os.project_id = %s
+            WHERE os.project_id = %s{bound_sql}
             GROUP BY el.observation_span_id, el.custom_eval_config_id, dsv.value
         ),
         str_list_scores AS (
@@ -367,29 +488,42 @@ class GraphDataConsumer(DataConsumer):
         LEFT JOIN eval_metrics em ON os.id = em.observation_span_id
         LEFT JOIN str_list_scores sls ON os.id = sls.observation_span_id
         JOIN tracer_custom_eval_config tcec ON COALESCE(em.custom_eval_config_id, sls.custom_eval_config_id) = tcec.id
-        WHERE os.project_id = %s
+        WHERE os.project_id = %s{bound_sql}
         """
 
-        query = FilterEngine.get_sql_filter_conditions_for_system_metrics(
-            self.filters, query
+        query, system_params = (
+            FilterEngine.get_sql_filter_conditions_for_system_metrics(
+                other_filters, query
+            )
         )
-        query, having = FilterEngine.get_sql_filter_conditions_for_eval_metrics(
-            self.filters, query
+        query, eval_params, having, having_params = (
+            FilterEngine.get_sql_filter_conditions_for_eval_metrics(self.filters, query)
         )
         query += f"""
         GROUP BY timestamp, config_id, tcec.name{", id_trace" if self.graph == "trace" else ""}{", id_span" if self.graph == "span" else ""}{";" if not having else " " + having}"""
 
-        params = [self.project_id for _ in range(5)]
+        # Parameters follow placeholder order in the SQL text: the project id
+        # and created_at values of each CTE and of the outer WHERE, then the
+        # other WHERE filter values, then HAVING values.
+        span_params = [self.project_id, *bound_params]
+        params = span_params * 5 + system_params + eval_params + having_params
         rows = await self.fetch_raw_data(query, params)
 
         if self.eval_id:
             # Use parameterized query to prevent SQL injection.
             # The eval_id comes from the WebSocket message and must not be
-            # interpolated directly into the SQL string.
+            # interpolated directly into the SQL string. The name is read
+            # only from this project, within the socket's organization.
             name_q = """SELECT tcec.name
                         FROM tracer_custom_eval_config tcec
-                        WHERE tcec.id = %s;"""
-            selected_name = await self.fetch_raw_data(name_q, [self.eval_id])
+                        JOIN tracer_project tp ON tp.id = tcec.project_id
+                        WHERE tcec.id = %s
+                        AND tcec.project_id = %s
+                        AND tp.organization_id = %s
+                        AND tcec.deleted = FALSE;"""
+            selected_name = await self.fetch_raw_data(
+                name_q, [self.eval_id, self.project_id, self.organization_id]
+            )
 
         evaluations = {}
 
@@ -430,7 +564,7 @@ class GraphDataConsumer(DataConsumer):
                 )
                 for choice_name, value in metric_score.items():
                     value_entry = {
-                        "timestamp": timestamp.strftime("%Y-%m-%dT%H:%M:%S"),
+                        "timestamp": _format_utc_timestamp(timestamp),
                         "value": value.get("score"),
                     }
 
@@ -524,7 +658,7 @@ class GraphDataConsumer(DataConsumer):
                         )
                         entry["primary_traffic"] = matching_traffic["value"]
 
-        await self.send_json(
+        await self._send_if_open(
             {"type": "evaluations", "project_id": self.project_id, "data": evaluations}
         )
 
@@ -591,7 +725,7 @@ class GraphDataConsumer(DataConsumer):
             timestamp, log_count = row
             formatted_traffic.append(
                 {
-                    "timestamp": timestamp.strftime("%Y-%m-%dT%H:%M:%S"),
+                    "timestamp": _format_utc_timestamp(timestamp),
                     "value": log_count,
                 }
             )
@@ -647,7 +781,7 @@ class GraphDataConsumer(DataConsumer):
         return [
             {
                 keys[i]: (
-                    row[i].strftime("%Y-%m-%dT%H:%M:%S")
+                    _format_utc_timestamp(row[i])
                     if isinstance(row[i], datetime)
                     else float(row[i])
                     if isinstance(row[i], Decimal)

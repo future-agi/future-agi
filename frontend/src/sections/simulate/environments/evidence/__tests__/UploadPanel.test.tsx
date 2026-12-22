@@ -83,7 +83,7 @@ const toSettings = (n = 1) =>
 const create = async (n = 1) =>
   fireEvent.click(
     await screen.findByRole("button", {
-      name: `Create ${n} draft${n === 1 ? "" : "s"} · reproduce the failure`,
+      name: `Create ${n} draft${n === 1 ? "" : "s"}`,
     }),
   );
 
@@ -98,7 +98,7 @@ describe("UploadPanel: transcripts", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Emails, phone and card numbers, SSNs and API keys become placeholders. Up to 60,000 characters per import.",
+        "Emails, phone numbers, card and ID numbers, IP addresses and keys become placeholders. Up to 60,000 characters per import.",
       ),
     ).toBeInTheDocument();
     expect(
@@ -204,6 +204,26 @@ describe("UploadPanel: transcripts", () => {
     expect(screen.getByText("two.txt")).toBeInTheDocument();
   });
 
+  it("refuses a wrong-type file in a mixed drop and keeps the others", async () => {
+    renderPanel();
+
+    fireEvent.change(fileInput(), {
+      target: {
+        files: [
+          file(PASTED, "chat.txt", "text/plain"),
+          file("%PDF-1.7", "notes.pdf", "application/pdf"),
+        ],
+      },
+    });
+
+    const listed = await screen.findByTestId("transcript-files");
+    expect(within(listed).getByText("chat.txt")).toBeInTheDocument();
+    expect(within(listed).queryByText("notes.pdf")).toBeNull();
+    expect(
+      screen.getByText("notes.pdf isn't a .json, .txt or .csv file."),
+    ).toBeInTheDocument();
+  });
+
   it("shows the line the backend could not read, and Back keeps the text", async () => {
     const message =
       "Transcript 1 (Pasted transcript): Line 2: Unknown speaker 'Boss': use User or Agent.";
@@ -305,6 +325,42 @@ describe("UploadPanel: CSV / JSON", () => {
     expect(
       screen.getByText("Choose a CSV or JSON file, or drag & drop it here"),
     ).toBeInTheDocument();
+    expect(onSelectSource).not.toHaveBeenCalled();
+  });
+
+  it("exits loading and surfaces an error state when processing_status is partial", async () => {
+    post.mockImplementation(async (url: string) =>
+      url === UPLOAD_URL
+        ? { data: { result: { dataset_id: "d7" } } }
+        : { data: {} },
+    );
+    get.mockImplementation(async (url: string) => {
+      if (url === PROGRESS_URL)
+        return {
+          data: {
+            result: {
+              processing_status: "partial",
+              is_processing: false,
+              is_completed: false,
+              is_failed: false,
+              error_message: "3 rows could not be parsed.",
+            },
+          },
+        };
+      throw new Error(`unexpected GET ${url}`);
+    });
+    const { onSelectSource } = renderPanel({ mode: "file" });
+
+    fireEvent.change(fileInput(), {
+      target: {
+        files: [file("message\nRefund me\n", "partial.csv", "text/csv")],
+      },
+    });
+
+    expect(
+      await screen.findByText("Couldn't read this file."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("3 rows could not be parsed.")).toBeInTheDocument();
     expect(onSelectSource).not.toHaveBeenCalled();
   });
 });

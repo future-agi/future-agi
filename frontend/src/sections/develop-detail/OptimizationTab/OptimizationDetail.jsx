@@ -5,7 +5,7 @@ import NoOptimizationSelected from "./NoOptimizationSelected";
 import TemplateAccordion from "src/sections/common/TemplateAccordion";
 import axios, { endpoints } from "src/utils/axios";
 import { useQuery } from "@tanstack/react-query";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 
@@ -64,7 +64,7 @@ const OptimizationDetail = ({ selectedOptimization }) => {
           color: "var(--text-secondary)",
           fontWeight: 400,
           fontsize: "14px",
-          lineHeight: "18px",
+          lineHeight: "16px",
           margin: 0,
         };
       },
@@ -90,7 +90,7 @@ const OptimizationDetail = ({ selectedOptimization }) => {
           color: "var(--text-secondary)",
           fontWeight: 400,
           fontsize: "14px",
-          lineHeight: "18px",
+          lineHeight: "16px",
           margin: 0,
         };
       },
@@ -166,7 +166,7 @@ const OptimizationDetail = ({ selectedOptimization }) => {
       <Box>
         <Box sx={{ display: "flex", alignItems: "center", gap: "14px" }}>
           {/* <Iconify icon="solar:card-linear" /> */}
-          <Typography fontWeight={500} fontSize="12px">
+          <Typography fontWeight={500} fontSize="11px">
             Template Score
           </Typography>
         </Box>

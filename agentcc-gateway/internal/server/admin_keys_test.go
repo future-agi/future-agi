@@ -463,7 +463,7 @@ func TestUpdateKey_Success(t *testing.T) {
 	keyID := created["id"].(string)
 
 	// Update the name and add models
-	updatePayload := `{"name":"updated-name","models":["gpt-4","claude-3"],"metadata":{"team":"backend"}}`
+	updatePayload := `{"name":"updated-name","models":["gpt-4","claude-3"],"metadata":{"service":"backend"}}`
 	updateReq := httptest.NewRequest(http.MethodPut, "/-/keys/"+keyID, strings.NewReader(updatePayload))
 	updateReq.URL.RawQuery = "key_id=" + keyID
 	updateReq.Header.Set("Content-Type", "application/json")
@@ -516,8 +516,8 @@ func TestUpdateKey_Success(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected metadata to be a map, got %T", getBody["metadata"])
 	}
-	if meta["team"] != "backend" {
-		t.Errorf("expected metadata.team=backend, got %v", meta["team"])
+	if meta["service"] != "backend" {
+		t.Errorf("expected metadata.service=backend, got %v", meta["service"])
 	}
 }
 
@@ -632,7 +632,7 @@ func TestImportKeys_RestoresKeysByHash(t *testing.T) {
 	if want := time.Date(2099, 1, 2, 3, 4, 5, 123456000, time.UTC); k.ExpiresAt == nil || !k.ExpiresAt.Equal(want) {
 		t.Errorf("ExpiresAt = %v, want %v", k.ExpiresAt, want)
 	}
-	if k := h.keyStore.Get("key_1"); k == nil || k.Name != "config-key" {
+	if k := h.keyStore.Get("cfg_1"); k == nil || k.Name != "config-key" {
 		t.Errorf("config key changed: %+v", k)
 	}
 }
@@ -678,5 +678,32 @@ func TestImportKeys_RequiresAdmin(t *testing.T) {
 	}
 	if h.keyStore.Count() != 0 {
 		t.Error("key loaded without the admin token")
+	}
+}
+
+func TestImportAuthoringKeyRequiresMeterAndRetainsInternalType(t *testing.T) {
+	h := newTestHandlers("admin-secret")
+	raw := "sk-authoring-test"
+	payload := `{"keys":[{"id":"harness_authoring_test","key_hash":"` + auth.HashKey(raw) + `","key_type":"internal","models":["gemini-3.7-flash"],"expires_at":"2030-01-01T00:00:00Z"}]}`
+	send := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/-/keys/sync", strings.NewReader(payload))
+		setAdminAuth(req, "admin-secret")
+		rec := httptest.NewRecorder()
+		h.ImportKeys(rec, req)
+		return rec
+	}
+	if got := send(); got.Code != 400 {
+		t.Fatalf("accepted without meter: %d", got.Code)
+	}
+	h.authoringMeterReady = true
+	if got := send(); got.Code != 200 {
+		t.Fatalf("import failed: %d %s", got.Code, got.Body.String())
+	}
+	key := h.keyStore.Authenticate(raw)
+	if key == nil {
+		t.Fatal("key not authenticated")
+	}
+	if key.KeyType != "internal" || len(key.AllowedModels) != 1 || key.ExpiresAt == nil {
+		t.Fatal("lost authoring key restrictions")
 	}
 }

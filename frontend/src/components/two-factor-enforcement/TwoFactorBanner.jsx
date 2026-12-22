@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
-import { Alert, Box, Button, Typography } from "@mui/material";
+import { Alert, alpha, Box, Button, Typography } from "@mui/material";
 import { useNavigate } from "react-router-dom";
 import { paths } from "src/routes/paths";
 import { useAuthContext } from "src/auth/hooks";
@@ -91,7 +91,7 @@ export default function TwoFactorBanner() {
           left: 0,
           right: 0,
           bottom: 0,
-          bgcolor: "rgba(0, 0, 0, 0.7)",
+          bgcolor: (theme) => alpha(theme.palette.common.black, 0.7),
           zIndex: 9999,
           display: "flex",
           alignItems: "center",

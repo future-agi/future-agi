@@ -33,6 +33,7 @@ describe("request log filter adapter", () => {
       "cost",
       "user_id",
       "session_id",
+      "metadata_error",
       "is_error",
       "cache_hit",
       "guardrail_triggered",
@@ -50,6 +51,32 @@ describe("request log filter adapter", () => {
     expect(options("application")).toEqual(["checkout"]);
     expect(options("service")).toEqual(["api"]);
     expect(options("tags")).toEqual(["team:search"]);
+  });
+
+  it("still takes typed values where the options are only suggestions", () => {
+    const fields = requestFilterFields(["gpt-4o"], {
+      application: ["checkout"],
+      service: ["api"],
+      tags: ["team:search"],
+    });
+    const field = (id) => fields.find((f) => f.id === id);
+    ["model", "application", "service", "tags"].forEach((id) =>
+      expect(field(id).allowCustomValue).toBe(true),
+    );
+    // Provider accepts arbitrary typed names as a text field.
+    expect(field("provider").type).toBe("text");
+    // The flags are a fixed "Yes" choice.
+    expect(field("is_error").allowCustomValue).toBeUndefined();
+  });
+
+  it("keeps typed model and provider values even when no suggestions exist", () => {
+    const fields = requestFilterFields([], {});
+    expect(fields.find((f) => f.id === "model")).toMatchObject({
+      options: [],
+      allowCustomValue: true,
+    });
+    const flat = { model: "unlisted-model", provider: "unlisted-provider" };
+    expect(fromPanelValue(toPanelValue(flat))).toEqual(flat);
   });
 
   it("round-trips application, service and tag filters", () => {
@@ -104,4 +131,14 @@ describe("request log filter adapter", () => {
       },
     ]);
   });
+});
+
+describe("metadata error filters", () => {
+  it.each(["true", "false"])(
+    "round trips %s without losing no-error selection",
+    (value) => {
+      const panel = toPanelValue({ metadataError: value });
+      expect(fromPanelValue(panel)).toEqual({ metadataError: value });
+    },
+  );
 });

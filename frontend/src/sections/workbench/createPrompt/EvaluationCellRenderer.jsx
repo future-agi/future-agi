@@ -2,7 +2,7 @@ import { Box, Button, IconButton, Typography } from "@mui/material";
 import _ from "lodash";
 import PropTypes from "prop-types";
 import React, { useEffect, useRef, useState } from "react";
-import Markdown from "react-markdown";
+import Markdown from "src/utils/safe-markdown";
 import CellRunButton from "src/components/CellActionButton/CellRunButton";
 import {
   OriginTypes,
@@ -141,7 +141,8 @@ const EvaluationCellRenderer = (params) => {
   const headerParams = column?.colDef?.headerComponentParams;
 
   const dataType = dataTypeMapping[output] ?? "text";
-  const originType = column?.colDef?.originType;
+  const originType =
+    column?.colDef?.context?.originType ?? column?.colDef?.originType;
   const handleRun = cellParams?.col?.handleClick;
   // Hide the hover rerun button while the Evaluation drawer is open —
   // the button's tooltip renders via a portal at z-index 1500 which
@@ -152,6 +153,8 @@ const EvaluationCellRenderer = (params) => {
   const evalTemplateId = cellParams?.col?.evalTemplateId;
   const choicesMap = colDef?.headerComponentParams?.col?.choices_map ?? {};
 
+  // Only actively running cells show the skeleton; NotStarted is idle and must
+  // keep rendering "NA" with the run button so users can trigger it.
   if (status === "Running") {
     return <RunningSkeletonRenderer originType={originType} />;
   }
@@ -218,6 +221,14 @@ const EvaluationCellRenderer = (params) => {
                   cellValue: shouldBeStringified
                     ? JSON.stringify(cellValue)
                     : cellValue,
+                  metadata: meta
+                    ? {
+                        ...meta,
+                        responseTimeMs:
+                          meta.responseTimeMs ?? meta.response_time_ms,
+                        tokenCount: meta.tokenCount ?? meta.token_count,
+                      }
+                    : undefined,
                 }}
                 originType={OriginTypes.EVALUATION}
                 choicesMap={choicesMap}

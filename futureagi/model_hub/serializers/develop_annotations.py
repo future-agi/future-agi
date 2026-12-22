@@ -1,12 +1,17 @@
+import uuid
 from collections import defaultdict
+from collections.abc import Mapping
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from accounts.models import User
 from accounts.utils import get_request_organization
 from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.develop_annotations import Annotations, AnnotationsLabels
-from model_hub.models.develop_dataset import Cell, Row
+from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from tfc.utils.base_model import workspace_scope_q
+from tfc.utils.base_viewset import no_workspace_q
 from tracer.models.project import Project
 from tracer.serializers.filters import StrictInputSerializer
 
@@ -167,6 +172,40 @@ class AnnotationsLabelsSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["organization"]
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if getattr(self.context.get("view"), "swagger_fake_view", False):
+            return
+        scoped_projects = self._scoped_projects_queryset()
+        project_field = self.fields.get("project")
+        if scoped_projects is not None and isinstance(
+            project_field, serializers.PrimaryKeyRelatedField
+        ):
+            project_field.queryset = scoped_projects
+
+    def _scoped_projects_queryset(self):
+        request = self.context.get("request")
+        if request is None:
+            return None
+        user = getattr(request, "user", None)
+        has_org = getattr(request, "organization", None) is not None
+        if not has_org and not getattr(user, "is_authenticated", False):
+            return Project.objects.none()
+        organization = get_request_organization(request)
+        if organization is None:
+            return Project.objects.none()
+        workspace = getattr(request, "workspace", None)
+        workspace_q = (
+            no_workspace_q(request)
+            if workspace is None
+            else workspace_scope_q(Project, workspace)
+        )
+        return Project.no_workspace_objects.filter(
+            workspace_q,
+            organization=organization,
+            deleted=False,
+        )
+
     def validate(self, attrs):
         """Ensure `name` is unique within the same project and type.
 
@@ -192,6 +231,19 @@ class AnnotationsLabelsSerializer(serializers.ModelSerializer):
         name = attrs.get("name", getattr(self.instance, "name", None))
         label_type = attrs.get("type", getattr(self.instance, "type", None))
         project = attrs.get("project", getattr(self.instance, "project", None))
+
+        if self.instance is None or "settings" in attrs:
+            settings_value = attrs.get(
+                "settings",
+                {} if self.instance is None else getattr(self.instance, "settings", {}),
+            )
+            try:
+                AnnotationsLabels(
+                    type=label_type,
+                    settings=settings_value,
+                ).validate_settings(require_non_empty=True)
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError({"settings": exc.messages}) from exc
 
         organization = attrs.get("organization")
 
@@ -268,6 +320,84 @@ class AnnotationsSerializer(serializers.ModelSerializer):
             "label_requirements",
         ]
         read_only_fields = ["organization"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if getattr(self.context.get("view"), "swagger_fake_view", False):
+            return
+
+        scoped_datasets = self._scoped_datasets_queryset()
+        dataset_field = self.fields.get("dataset")
+        if scoped_datasets is not None and isinstance(
+            dataset_field, serializers.PrimaryKeyRelatedField
+        ):
+            dataset_field.queryset = scoped_datasets
+
+        columns_field = self.fields.get("columns")
+        if isinstance(columns_field, serializers.ManyRelatedField):
+            child_relation = columns_field.child_relation
+            if isinstance(child_relation, serializers.PrimaryKeyRelatedField):
+                child_relation.queryset = self._scoped_columns_queryset(scoped_datasets)
+
+    def _scoped_datasets_queryset(self):
+        view = self.context.get("view")
+        if view is not None and hasattr(view, "_scoped_datasets"):
+            return view._scoped_datasets()
+
+        request = self.context.get("request")
+        if request is None:
+            return None
+
+        user = getattr(request, "user", None)
+        has_org = getattr(request, "organization", None) is not None
+        if not has_org and not getattr(user, "is_authenticated", False):
+            return Dataset.objects.none()
+
+        organization = get_request_organization(request)
+        if organization is None:
+            return Dataset.objects.none()
+
+        workspace = getattr(request, "workspace", None)
+        workspace_q = (
+            no_workspace_q(request)
+            if workspace is None
+            else workspace_scope_q(Dataset, workspace)
+        )
+        return Dataset.objects.filter(
+            workspace_q,
+            organization=organization,
+            deleted=False,
+        )
+
+    def _target_dataset_id(self):
+        initial_data = getattr(self, "initial_data", None)
+        if isinstance(initial_data, Mapping) and "dataset" in initial_data:
+            raw_dataset = initial_data.get("dataset")
+            if isinstance(raw_dataset, Dataset):
+                return raw_dataset.pk
+            if raw_dataset in (None, ""):
+                return None
+            try:
+                return uuid.UUID(str(raw_dataset))
+            except (TypeError, ValueError):
+                return None
+
+        if isinstance(self.instance, Annotations):
+            return self.instance.dataset_id
+        return None
+
+    def _scoped_columns_queryset(self, scoped_datasets):
+        target_dataset_id = self._target_dataset_id()
+        if target_dataset_id is None:
+            return Column.objects.none()
+
+        queryset = Column.objects.filter(
+            dataset_id=target_dataset_id,
+            deleted=False,
+        )
+        if scoped_datasets is not None:
+            queryset = queryset.filter(dataset__in=scoped_datasets)
+        return queryset
 
     def create(self, validated_data):
         labels = self.initial_data.get("labels", [])
@@ -463,3 +593,37 @@ class AnnotationProjectVersionMapperSerializer(serializers.ModelSerializer):
         model = Annotations
         fields = ["id", "name", "organization", "labels", "created_at"]
         read_only_fields = ["organization"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if getattr(self.context.get("view"), "swagger_fake_view", False):
+            return
+        labels_field = self.fields.get("labels")
+        if not isinstance(labels_field, serializers.ManyRelatedField):
+            return
+        child_relation = labels_field.child_relation
+        if not isinstance(child_relation, serializers.PrimaryKeyRelatedField):
+            return
+        request = self.context.get("request")
+        if request is None:
+            return
+        user = getattr(request, "user", None)
+        has_org = getattr(request, "organization", None) is not None
+        if not has_org and not getattr(user, "is_authenticated", False):
+            child_relation.queryset = AnnotationsLabels.objects.none()
+            return
+        organization = get_request_organization(request)
+        if organization is None:
+            child_relation.queryset = AnnotationsLabels.objects.none()
+            return
+        workspace = getattr(request, "workspace", None)
+        workspace_q = (
+            no_workspace_q(request)
+            if workspace is None
+            else workspace_scope_q(AnnotationsLabels, workspace)
+        )
+        child_relation.queryset = AnnotationsLabels.no_workspace_objects.filter(
+            workspace_q,
+            organization=organization,
+            deleted=False,
+        )

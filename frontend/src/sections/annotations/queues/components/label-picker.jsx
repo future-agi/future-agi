@@ -133,7 +133,7 @@ export default function LabelPicker({
             <InputAdornment position="start">
               <Iconify
                 icon="solar:magnifier-linear"
-                sx={{ color: "text.disabled", width: 16, height: 16 }}
+                sx={{ color: "text.disabled", width: 14, height: 14 }}
               />
             </InputAdornment>
           ),
@@ -191,7 +191,7 @@ export default function LabelPicker({
                   />
                 </Box>
               </CustomTooltip>
-              <Typography noWrap sx={{ fontSize: 12, fontWeight: 500 }}>
+              <Typography noWrap sx={{ fontSize: 11, fontWeight: 500 }}>
                 {label.name}
               </Typography>
             </Box>
@@ -213,7 +213,7 @@ export default function LabelPicker({
       <Button
         variant="outlined"
         color="primary"
-        startIcon={<Iconify icon="solar:add-linear" width={16} />}
+        startIcon={<Iconify icon="solar:add-linear" width={14} />}
         onClick={() => setCreateDrawerOpen(true)}
         sx={{ alignSelf: "flex-start" }}
       >

@@ -8,6 +8,18 @@ import { addNodeApi } from "src/api/agent-playground/agent-playground";
 import logger from "src/utils/logger";
 import { API_NODE_TYPES, NODE_TYPES } from "../../utils/constants";
 import { useSaveDraftContext } from "../saveDraftContext";
+import {
+  getPayloadOverride,
+  isGenericNodeType,
+} from "../../nodeKit/overrides/payloads";
+import { usesServerPorts } from "../../nodeKit/overrides/names";
+import {
+  buildGenericCreateFields,
+  portsFromNodeResponse,
+} from "../../nodeKit/payloads";
+import { getNodeTemplate } from "../../nodeKit/templateStore";
+import { nodeErrorText } from "../../nodeKit/errors";
+import { normalizePromptOutputPorts } from "../../utils/promptPortUtils";
 
 /**
  * Encapsulates the addNode pattern with optimistic-first approach:
@@ -29,6 +41,13 @@ export default function useAddNodeOptimistic() {
 
   const addNode = useCallback(
     async (payload) => {
+      // A generic node starts from its template's default_config.
+      const isGeneric = isGenericNodeType(payload.type);
+      const config =
+        isGeneric && payload.config === undefined
+          ? getNodeTemplate(payload.type)?.form.default_config
+          : payload.config;
+
       // Always apply optimistic edit first (regardless of active/draft)
       const result = addOptimisticNode(
         payload.type,
@@ -36,13 +55,19 @@ export default function useAddNodeOptimistic() {
         payload.sourceNodeId,
         payload.node_template_id,
         payload.name,
-        payload.config,
+        config,
       );
 
       if (!result) return null;
 
       const { nodeId, edgeId, position, ports, label } = result;
-      const config = payload.config;
+      // The store fills in the node's default config; the caller's own
+      // fields (e.g. a seeded prompt) still win.
+      const createConfig = { ...result.config, ...config };
+      const apiPorts =
+        payload.type === NODE_TYPES.LLM_PROMPT
+          ? normalizePromptOutputPorts(ports, config)
+          : ports;
 
       // Don't select the node yet — wait until ensureDraft completes
       // to avoid triggering the discard dialog if a drawer is open with dirty form.
@@ -81,33 +106,12 @@ export default function useAddNodeOptimistic() {
           position,
           source_node_id: payload.sourceNodeId,
           ...(payload.sourceNodeId && edgeId && { edge_id: edgeId }),
-          ports,
-          ...(payload.type === NODE_TYPES.LLM_PROMPT && {
-            prompt_template: {
-              prompt_template_id: config?.prompt_template_id ?? null,
-              prompt_version_id: config?.prompt_version_id ?? null,
-              messages: config?.messages?.length
-                ? config.messages.map((m) => ({
-                    id: m.id || crypto.randomUUID(),
-                    role: m.role,
-                    content: Array.isArray(m.content)
-                      ? m.content
-                      : [{ type: "text", text: m.content || "" }],
-                  }))
-                : [
-                    {
-                      id: crypto.randomUUID(),
-                      role: "system",
-                      content: [{ type: "text", text: "" }],
-                    },
-                    {
-                      id: crypto.randomUUID(),
-                      role: "user",
-                      content: [{ type: "text", text: "" }],
-                    },
-                  ],
-            },
-          }),
+          // Generic nodes send no ports: the server derives them.
+          ...(!isGeneric && { ports: apiPorts }),
+          ...getPayloadOverride(payload.type)?.buildCreateFields?.(
+            createConfig,
+          ),
+          ...(isGeneric && buildGenericCreateFields(createConfig)),
         },
       })
         .then((apiResult) => {
@@ -118,6 +122,15 @@ export default function useAddNodeOptimistic() {
               .getState()
               .updateEdgeId(edgeId, nodeConnection.id);
           }
+          // Server-derived ports (generic and conditional nodes) come back here.
+          if (usesServerPorts(payload.type)) {
+            const serverPorts = portsFromNodeResponse(apiResult);
+            if (serverPorts) {
+              useAgentPlaygroundStore
+                .getState()
+                .replaceNodePorts(nodeId, serverPorts);
+            }
+          }
           // Open drawer only after node exists on backend
           const addedNode = useAgentPlaygroundStore
             .getState()
@@ -127,7 +140,11 @@ export default function useAddNodeOptimistic() {
         .catch((error) => {
           logger.error("[useAddNodeOptimistic] addNodeApi failed", error);
           removeOptimisticNode(nodeId);
-          enqueueSnackbar("Failed to add node", { variant: "error" });
+          const reason = isGeneric ? nodeErrorText(error) : null;
+          enqueueSnackbar(
+            reason ? `Failed to add node: ${reason}` : "Failed to add node",
+            { variant: "error" },
+          );
         });
 
       return { nodeId, position };

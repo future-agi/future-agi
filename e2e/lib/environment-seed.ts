@@ -1,9 +1,4 @@
-import { randomBytes } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { resolveBackendContainer } from './simulate-seed';
+import { resolveBackendContainer, runEnvironmentScript, seedSuffix } from './simulate-seed';
 
 /**
  * Seeds a built, versioned Simulate environment in the caller's org and workspace.
@@ -38,6 +33,8 @@ export interface EnvironmentSeed {
   /** Every environment version, oldest first. */
   environmentVersionIds: string[];
   suiteVersionId: string;
+  /** The code agent that owns the environment, when seeded with `owner`; else null. */
+  owner: { agentDefinitionId: string; name: string } | null;
   /** With `agentVersion`: the agent version Epoch changes. */
   agentVersionId: string | null;
 }
@@ -45,6 +42,8 @@ export interface EnvironmentSeed {
 const SEED_SCRIPT = `
 import json
 import os
+import sys
+import traceback
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
 import django
@@ -84,8 +83,13 @@ def key(name):
     return name.replace("_", "-")
 
 
-def payload():
-    # The v1 job request; the source is never fetched: a seeded environment never builds.
+def payload(organization, workspace, suffix):
+    from fixture_github_source import fixture_github_source
+
+    source = fixture_github_source(
+        organization, workspace, suffix,
+        refuse_at_launch=os.environ.get("SEED_REFUSE_SOURCE_AT_LAUNCH") == "1",
+    )
     refs = {
         name: {"key": f"harness-{name.lower()}", "manager": "platform-vault",
                "purpose": "target_provider", "version": "1"}
@@ -93,7 +97,7 @@ def payload():
     }
     return {
         "schema_version": "futureagi.harness-job.v1",
-        "source": {"kind": "github", "repository": "acme/agent", "ref": "main", "visibility": "public"},
+        "source": source,
         "agent": {"connector": "auto", "config": {}, "secret_refs": refs},
         "scenario_count": len(SCENARIOS),
         "seed": 42,
@@ -132,6 +136,48 @@ def authoring(rules):
     return archives.pack_archive({path: text.encode() for path, text in files.items()})
 
 
+def own(environment, organization, workspace, suffix):
+    # With SEED_OWNER_PROJECT_ID, a code agent linked to that Observe project owns the
+    # environment: its stored setup says "source", and the environment's test is its
+    # (simulate/selectors/agent_environments.py::owned_by reads run_test.agent_definition).
+    project_id = os.environ.get("SEED_OWNER_PROJECT_ID")
+    if not project_id:
+        return None
+    from simulate.models import AgentDefinition, AgentVersion, RunTest
+    from simulate.models.agent_setup import AgentVersionSetup
+    from tracer.models.project import Project
+
+    project = Project.no_workspace_objects.get(id=project_id, organization=organization)
+    agent = AgentDefinition.objects.create(
+        agent_name=f"e2e-env-owner-{suffix}",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        description="e2e seed: the code agent that owns a seeded environment",
+        organization=organization,
+        workspace=workspace,
+        languages=["en"],
+        production_project=project,
+    )
+    version = AgentVersion.objects.create(
+        agent_definition=agent,
+        organization=organization,
+        workspace=workspace,
+        description=f"e2e seed owner version {suffix}",
+        commit_message="e2e seed owner",
+        status=AgentVersion.StatusChoices.ACTIVE,
+    )
+    AgentVersionSetup.all_objects.create(
+        agent_version=version, status=AgentVersionSetup.Status.STORED,
+        agent_kind="source", agent_type="chat", name=agent.agent_name,
+    )
+    run_test = RunTest.objects.create(
+        name=f"e2e-env-owner-run-{suffix}", agent_definition=agent,
+        organization=organization, workspace=workspace,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(run_test=run_test)
+    return {"agentDefinitionId": str(agent.id), "name": agent.agent_name}
+
+
 def main():
     organization = Organization.objects.get(id=os.environ["SEED_ORG_ID"])
     workspace = Workspace.objects.get(id=os.environ["SEED_WORKSPACE_ID"])
@@ -139,13 +185,15 @@ def main():
     name = os.environ["SEED_NAME"]
 
     environment, _ = create_hosted_job(
-        organization, payload(), idempotency_key=f"e2e-environment-seed-{suffix}", workspace=workspace
+        organization, payload(organization, workspace, suffix),
+        idempotency_key=f"e2e-environment-seed-{suffix}", workspace=workspace,
     )
     HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(name=name)
     attempt = register_attempt(environment.id, endpoint_base_url="https://e2e-seed.invalid").attempt
     provision_scenarios(attempt, {
         "operation": "provision",
         "name": "Suite",
+        "agent_name": os.environ.get("SEED_AGENT_NAME"),
         "modality": "voice",
         "personas": [
             {"scenario_key": key(n), "name": n, "role": "customer", "situation": "s", "outcome": "o",
@@ -156,7 +204,10 @@ def main():
     environment.refresh_from_db()
     data = dict(environment.payload)
     data["metadata"] = {**(data.get("metadata") or {}),
-                        "authoring_object_key": f"harness/environments/e2e-seed-{suffix}.tar.gz"}
+                        "authoring_object_key": (
+                            f"harness-authoring/{environment.organization_id}/{environment.id}/"
+                            f"e2e-seed-{suffix}.tar.gz"
+                        )}
     environment.payload = data
     environment.state = HostedHarnessJob.State.COMPLETED
     environment.current_stage = "completed"
@@ -197,7 +248,10 @@ def main():
         )
     HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(stage_outputs=list(pinned.values()))
 
+    owner = own(environment, organization, workspace, suffix)
+
     print(json.dumps({
+        "owner": owner,
         "environmentId": str(environment.id),
         "name": name,
         "scenarioNames": list(SCENARIOS),
@@ -209,38 +263,55 @@ def main():
     }))
 
 
-main()
+# Exit at once after the result is out, never through interpreter shutdown, as
+# e2e/lib/evidence_epoch_seed.py does: Django setup leaves gRPC's native threads
+# running, and one of them calling into Python while the interpreter finalizes can
+# abort the process after the result was printed. Every write above is committed
+# already. stdout is a pipe under docker exec: flush before os._exit, which skips it.
+try:
+    main()
+except BaseException:  # noqa: BLE001 - reported, then a failing exit status
+    traceback.print_exc()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(1)
+sys.stdout.flush()
+sys.stderr.flush()
+os._exit(0)
 `;
 
 export function seedEnvironment(opts: {
   organizationId: string;
   workspaceId: string;
   name: string;
+  agentName?: string;
   /** How many environment versions; each after the first adds the rule "rule added in v<n>". */
   environmentVersions?: number;
+  /**
+   * A code agent linked to this Observe project owns the environment, so Observe's
+   * "Create environment test" and the drawer's "From production" find it.
+   */
+  owner?: { projectId: string };
   /** Also save a version of the environment's agent, which Epoch changes. */
   agentVersion?: boolean;
+  /**
+   * Seed a source ref the run launch refuses (github_ref_invalid, stage acquiring_source)
+   * before any fetch, so a run a simulation runner launches fails at once and with no
+   * network. Otherwise the launch reads the pinned commit from workspace storage.
+   */
+  refuseSourceAtLaunch?: boolean;
 }): EnvironmentSeed {
   const container = resolveBackendContainer();
-  const suffix = `${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
-  const dir = mkdtempSync(join(tmpdir(), 'e2e-env-seed-'));
-  const scriptPath = join(dir, `seed-${suffix}.py`);
-  writeFileSync(scriptPath, SEED_SCRIPT);
-  try {
-    execFileSync('docker', ['cp', scriptPath, `${container}:/tmp/env-seed-${suffix}.py`]);
-    const stdout = execFileSync('docker', ['exec',
-      '-e', `SEED_ORG_ID=${opts.organizationId}`,
-      '-e', `SEED_WORKSPACE_ID=${opts.workspaceId}`,
-      '-e', `SEED_SUFFIX=${suffix}`,
-      '-e', `SEED_NAME=${opts.name}`,
-      '-e', `SEED_ENVIRONMENT_VERSIONS=${opts.environmentVersions ?? 1}`,
-      '-e', `SEED_AGENT_VERSION=${opts.agentVersion ? 1 : 0}`,
-      container, 'sh', '-c',
-      `cd /app/backend && PYTHONPATH=/app/backend python /tmp/env-seed-${suffix}.py`,
-    ], { encoding: 'utf-8' });
-    const lastLine = stdout.trim().split('\n').pop() ?? '';
-    return JSON.parse(lastLine) as EnvironmentSeed;
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  const suffix = seedSuffix();
+  return runEnvironmentScript(container, SEED_SCRIPT, `env-seed-${suffix}.pyz`, {
+    SEED_ORG_ID: opts.organizationId,
+    SEED_WORKSPACE_ID: opts.workspaceId,
+    SEED_SUFFIX: suffix,
+    SEED_NAME: opts.name,
+    SEED_AGENT_NAME: opts.agentName ?? '',
+    SEED_ENVIRONMENT_VERSIONS: String(opts.environmentVersions ?? 1),
+    SEED_OWNER_PROJECT_ID: opts.owner?.projectId ?? '',
+    SEED_AGENT_VERSION: opts.agentVersion ? '1' : '0',
+    SEED_REFUSE_SOURCE_AT_LAUNCH: opts.refuseSourceAtLaunch ? '1' : '0',
+  }) as EnvironmentSeed;
 }

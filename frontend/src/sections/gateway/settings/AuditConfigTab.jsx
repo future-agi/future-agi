@@ -7,15 +7,27 @@ import {
   TextField,
   Switch,
   FormControlLabel,
-  Paper,
+  Checkbox,
+  FormControl,
+  FormGroup,
+  FormLabel,
   Alert,
   MenuItem,
   Chip,
   IconButton,
   Button,
-  Divider,
 } from "@mui/material";
 import { Icon } from "@iconify/react";
+import { fieldRowSx } from "../components/frame/fieldRow";
+import { EnterpriseMark } from "src/components/capability-gate";
+import {
+  CONTACT_URL,
+  UPGRADE_CTA,
+} from "src/components/oss-upgrade-gate/constants";
+import {
+  CAPABILITY,
+  useOptionalFeatureDenied,
+} from "src/hooks/useCapabilities";
 
 const SEVERITIES = [
   { value: "info", label: "Info" },
@@ -36,6 +48,7 @@ const AuditConfigTab = ({ audit, onChange }) => {
   const config = audit || {};
   const categories = config.categories || [];
   const sinks = config.sinks || [];
+  const auditLogsDenied = useOptionalFeatureDenied(CAPABILITY.AUDIT_LOGS);
 
   const [newHeaderKey, setNewHeaderKey] = useState("");
   const [newHeaderValue, setNewHeaderValue] = useState("");
@@ -90,20 +103,48 @@ const AuditConfigTab = ({ audit, onChange }) => {
 
   return (
     <Box>
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <Icon icon="solar:pen-new-square-linear" width={24} />
-        <Typography variant="h6">Audit Logging</Typography>
+      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
+        <Typography variant="m3" component="h3">
+          Audit logging
+        </Typography>
+        {auditLogsDenied && <EnterpriseMark />}
       </Stack>
 
-      <Alert severity="info" sx={{ mb: 2 }}>
-        Configure per-organization audit logging. Control which events are
-        logged, minimum severity level, and where audit logs are sent.
-      </Alert>
+      {auditLogsDenied ? (
+        <Alert
+          severity="info"
+          sx={{ mb: 2 }}
+          action={
+            <Button
+              size="small"
+              variant="outlined"
+              href={CONTACT_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {UPGRADE_CTA}
+            </Button>
+          }
+        >
+          Audit log export sinks require Future AGI Enterprise.
+        </Alert>
+      ) : (
+        <Typography
+          variant="s1"
+          color="text.secondary"
+          component="p"
+          sx={{ mb: 2 }}
+        >
+          Choose which events are logged, the minimum severity and where audit
+          logs are sent.
+        </Typography>
+      )}
 
       <FormControlLabel
         control={
           <Switch
             checked={config.enabled || false}
+            disabled={auditLogsDenied}
             onChange={(e) => update("enabled", e.target.checked)}
           />
         }
@@ -117,10 +158,11 @@ const AuditConfigTab = ({ audit, onChange }) => {
           <TextField
             select
             size="small"
-            label="Minimum Severity"
+            label="Minimum severity"
             value={config.min_severity || config.minSeverity || "info"}
             onChange={(e) => update("min_severity", e.target.value)}
-            sx={{ width: 200 }}
+            // Width on the box, so the helper runs its full length.
+            sx={{ "& .MuiInputBase-root": { width: 200 } }}
             helperText="Only log events at or above this severity"
           >
             {SEVERITIES.map((s) => (
@@ -131,71 +173,72 @@ const AuditConfigTab = ({ audit, onChange }) => {
           </TextField>
 
           {/* ===== CATEGORIES ===== */}
-          <Paper variant="outlined" sx={{ p: 2 }}>
-            <Typography variant="subtitle1" fontWeight={400} sx={{ mb: 1 }}>
-              Event Categories
+          <FormControl component="fieldset" variant="standard">
+            <FormLabel component="legend">
+              <Typography variant="label_md" color="text.primary">
+                Event categories
+              </Typography>
+            </FormLabel>
+            <Typography variant="s3" color="text.secondary" component="p">
+              Leave all unselected to log every category.
             </Typography>
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              sx={{ mb: 1.5, display: "block" }}
-            >
-              Select which event categories to log. Leave all unselected to log
-              all categories.
-            </Typography>
-            <Stack direction="row" spacing={0.5} flexWrap="wrap">
+            <FormGroup row>
               {CATEGORIES.map((cat) => (
-                <Chip
+                <FormControlLabel
                   key={cat}
-                  label={cat}
-                  size="small"
-                  color={categories.includes(cat) ? "primary" : "default"}
-                  variant={categories.includes(cat) ? "filled" : "outlined"}
-                  onClick={() => handleToggleCategory(cat)}
-                  sx={{ cursor: "pointer" }}
+                  control={
+                    <Checkbox
+                      size="small"
+                      checked={categories.includes(cat)}
+                      onChange={() => handleToggleCategory(cat)}
+                    />
+                  }
+                  label={<Typography variant="s1">{cat}</Typography>}
                 />
               ))}
-            </Stack>
-          </Paper>
-
-          <Divider />
+            </FormGroup>
+          </FormControl>
 
           {/* ===== SINKS ===== */}
-          <Paper variant="outlined" sx={{ p: 2 }}>
+          <Box>
             <Stack
               direction="row"
               justifyContent="space-between"
               alignItems="center"
-              sx={{ mb: 2 }}
+              sx={{ mb: 1 }}
             >
-              <Typography variant="subtitle1" fontWeight="600">
-                Audit Sinks
+              <Typography variant="m3" component="h4">
+                Audit sinks
               </Typography>
               <Button
                 size="small"
                 variant="outlined"
                 onClick={handleAddSink}
-                startIcon={<Icon icon="solar:add-linear" width={16} />}
+                startIcon={<Icon icon="solar:add-linear" width={14} />}
               >
-                Add Sink
+                Add sink
               </Button>
             </Stack>
 
             {sinks.length === 0 && (
-              <Typography variant="body2" color="text.secondary">
+              <Typography variant="s1" color="text.secondary">
                 No sinks configured. Add sinks to define where audit logs are
                 sent.
               </Typography>
             )}
 
             {sinks.map((sink, idx) => (
-              <Paper key={idx} variant="outlined" sx={{ p: 1.5, mb: 1.5 }}>
+              <Box
+                key={idx}
+                sx={{ py: 1.5, borderTop: "1px solid", borderColor: "divider" }}
+              >
                 <Stack spacing={1.5}>
                   <Stack
                     direction="row"
                     spacing={1.5}
                     alignItems="center"
                     flexWrap="wrap"
+                    sx={fieldRowSx}
                   >
                     <TextField
                       select
@@ -217,7 +260,7 @@ const AuditConfigTab = ({ audit, onChange }) => {
                     {sink.type === "file" && (
                       <TextField
                         size="small"
-                        label="File Path"
+                        label="File path"
                         value={sink.path || ""}
                         onChange={(e) =>
                           handleSinkChange(idx, "path", e.target.value)
@@ -241,11 +284,11 @@ const AuditConfigTab = ({ audit, onChange }) => {
                     )}
 
                     <IconButton
-                      sx={{ color: "status.danger.fg" }}
                       size="small"
+                      aria-label={`Remove sink ${idx + 1}`}
                       onClick={() => handleRemoveSink(idx)}
                     >
-                      <Icon icon="solar:trash-bin-trash-linear" width={18} />
+                      <Icon icon="solar:trash-bin-trash-linear" width={16} />
                     </IconButton>
                   </Stack>
 
@@ -253,8 +296,8 @@ const AuditConfigTab = ({ audit, onChange }) => {
                   {sink.type === "webhook" && (
                     <Box sx={{ pl: 2 }}>
                       <Typography
-                        variant="caption"
-                        color="text.secondary"
+                        variant="label_md"
+                        color="text.primary"
                         sx={{ mb: 0.5, display: "block" }}
                       >
                         Headers
@@ -275,17 +318,22 @@ const AuditConfigTab = ({ audit, onChange }) => {
                           />
                         </Stack>
                       ))}
-                      <Stack direction="row" spacing={1} sx={{ mt: 0.5 }}>
+                      <Stack
+                        direction="row"
+                        spacing={1}
+                        alignItems="center"
+                        sx={{ ...fieldRowSx, mt: 0.5 }}
+                      >
                         <TextField
                           size="small"
-                          placeholder="Header name"
+                          label="Header name"
                           value={newHeaderKey}
                           onChange={(e) => setNewHeaderKey(e.target.value)}
                           sx={{ width: 150 }}
                         />
                         <TextField
                           size="small"
-                          placeholder="Value"
+                          label="Header value"
                           value={newHeaderValue}
                           onChange={(e) => setNewHeaderValue(e.target.value)}
                           onKeyDown={(e) => {
@@ -307,9 +355,9 @@ const AuditConfigTab = ({ audit, onChange }) => {
                     </Box>
                   )}
                 </Stack>
-              </Paper>
+              </Box>
             ))}
-          </Paper>
+          </Box>
         </Stack>
       )}
     </Box>

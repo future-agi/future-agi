@@ -8,6 +8,56 @@ logger = structlog.get_logger(__name__)
 _token_warning_logged = False
 
 
+def _error_http_status(error) -> int | None:
+    """Extract an integer HTTP status code from an upload error, if present."""
+    response = getattr(error, "response", None)
+    candidates = (
+        getattr(error, "status", None),
+        getattr(error, "status_code", None),
+        getattr(response, "status_code", None) if response is not None else None,
+    )
+    for candidate in candidates:
+        if isinstance(candidate, bool):
+            continue
+        if isinstance(candidate, int):
+            if 100 <= candidate <= 599:
+                return candidate
+            continue
+        if isinstance(candidate, str) and candidate.strip().isdigit():
+            parsed = int(candidate.strip())
+            if 100 <= parsed <= 599:
+                return parsed
+    return None
+
+
+def _log_upload_failure(error, batch=None):
+    """``on_error`` callback for the PostHog client.
+
+    The SDK calls it on its consumer thread for a batch it has dropped after
+    its own retries. Log only counts, the error class, and any integer HTTP
+    status: the batch holds event and person properties (including email), and
+    the error text can repeat request details. Never raises, so it cannot
+    disturb the consumer thread.
+    """
+    try:
+        try:
+            batch_size = len(batch) if batch is not None else 0
+        except TypeError:
+            batch_size = None
+        extra = {}
+        status_code = _error_http_status(error)
+        if status_code is not None:
+            extra["status_code"] = status_code
+        logger.warning(
+            "posthog_upload_failed",
+            error_class=type(error).__name__,
+            batch_size=batch_size,
+            **extra,
+        )
+    except Exception:  # noqa: BLE001, S110 - consumer-thread callback; must never raise
+        pass
+
+
 class PostHogTracker:
     """Server-side PostHog events. Off, with no network call, unless
     POSTHOG_API_KEY is set — self-hosted installs leave it empty."""
@@ -26,11 +76,21 @@ class PostHogTracker:
                 logger.debug("posthog_disabled", reason="POSTHOG_API_KEY not set")
                 _token_warning_logged = True
             return
-        self.client = Posthog(self.api_key, host=self.host)
+        self.client = Posthog(
+            self.api_key, host=self.host, on_error=_log_upload_failure
+        )
 
     @property
     def is_enabled(self) -> bool:
-        return self.client is not None
+        if self.client is None:
+            return False
+        from tfc.deployment_telemetry.config import (
+            is_self_hosted_deployment,
+            telemetry_is_disabled,
+        )
+
+        # A self-hosted install's analytics off switch covers this tracker too.
+        return not (telemetry_is_disabled() and is_self_hosted_deployment())
 
     # ---- User Identification (v7: use set/set_once instead of identify) ----
 
@@ -87,16 +147,24 @@ class PostHogTracker:
 
     # ---- Event Tracking (v7: event name first, distinct_id as kwarg) ----
 
-    def capture(self, user_id, event_name, properties=None, groups=None):
-        """Capture an event. groups = {"organization": org_id, "workspace": ws_id}"""
+    def capture(
+        self, user_id, event_name, properties=None, groups=None, timestamp=None
+    ):
+        """Capture an event. groups = {"organization": org_id, "workspace": ws_id}
+
+        timestamp (a timezone-aware datetime) sets the event time; without it
+        PostHog stamps the event when it is captured.
+        """
         if not self.is_enabled:
             return
         try:
+            extra = {} if timestamp is None else {"timestamp": timestamp}
             self.client.capture(
                 event_name,
                 distinct_id=str(user_id),
                 properties=properties or {},
                 groups=groups or {},
+                **extra,
             )
         except Exception as e:
             logger.exception("PostHog capture error", error=str(e))

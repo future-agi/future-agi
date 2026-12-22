@@ -6,6 +6,10 @@ from datetime import UTC, datetime
 
 from django.core.cache import cache
 
+from model_hub.services.skills_hub.errors import SkillsHubError
+from tracer.services.clickhouse.query_builders.filters import (
+    skill_load_via_denylist_fingerprint,
+)
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     UnsupportedFilterShapeError,
 )
@@ -40,6 +44,11 @@ def skill_graph_cache_key(
         "metric": metric_id,
         "split_by": "skill_version",
     }
+    # B7: a cached series must not outlive a denylist change. An empty
+    # denylist adds nothing, so the pre-B7 key stays unchanged.
+    fingerprint = skill_load_via_denylist_fingerprint()
+    if fingerprint:
+        identity["load_via_denylist"] = fingerprint
     return (
         CACHE_NAMESPACE
         + ":"
@@ -89,8 +98,22 @@ def fetch_skill_version_graph(
         analytics, deadline=ReadDeadline.start(min(timeout_ms, 3000))
     )
     sql, params = builder.build()
-    # A sentinel prevents publishing a silently truncated cohort population.
-    result = session.execute((sql + " LIMIT 10001", params))
+    # Known limit: the skill filters here compile to the one-batch replay
+    # (SKILL_REPLAY_BATCH_SIZE = 1024 load keys); this graph is not paged. Above
+    # that the session refuses with runtime_read_too_large. Raise it as the
+    # graph error the Observe graph view answers as a typed 503 ("Too many
+    # skill matches"), not as an unhandled error (500).
+    try:
+        # A sentinel prevents publishing a silently truncated cohort population.
+        result = session.execute((sql + " LIMIT 10001", params))
+    except SkillsHubError as exc:
+        if exc.code != "runtime_read_too_large":
+            raise
+        from tracer.services.clickhouse.bounded_graph_reads import (
+            BoundedGraphReadError,
+        )
+
+        raise BoundedGraphReadError("runtime_read_too_large") from exc
     if result.row_count > 10000:
         from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 

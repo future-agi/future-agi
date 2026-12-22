@@ -1,5 +1,6 @@
 import Dagre from "@dagrejs/dagre";
 import { EXECUTION_STATUS } from "src/sections/agent-playground/utils/workflowExecution";
+import { nodeTypeOfApiNode } from "src/sections/agent-playground/nodeKit/constants";
 
 const NODE_WIDTH = 220;
 const NODE_HEIGHT = 50;
@@ -19,12 +20,6 @@ const MAIN_NODE_SEP = 60;
 
 const START_ID = "__start__";
 const END_ID = "__end__";
-
-// Map API node type → frontend node type for icon/color config lookup
-const API_TYPE_MAP = {
-  atomic: "llm_prompt",
-  subgraph: "agent",
-};
 
 const GREEN_COLOR = "var(--green-500, #22c55e)";
 
@@ -177,7 +172,7 @@ function layoutSubgraph(subGraphData, parentNodeId) {
         label: node.name,
         originalId: node.id,
         apiNodeType: node.type,
-        frontendNodeType: API_TYPE_MAP[node.type] || "llm_prompt",
+        frontendNodeType: nodeTypeOfApiNode(node),
         nodeExecution: exec,
         hasSubGraph: !!node.subGraph || !!node.sub_graph,
       },
@@ -208,6 +203,20 @@ function precomputeSubgraphLayouts(apiNodes) {
   }
   return subgraphLayouts;
 }
+
+// Each row represents an execution level, so every node sits on the first row
+// after its deepest recorded parent rather than sinking toward the end sentinel.
+const rankAtEarliestLevel = (g) => {
+  Dagre.graphlib.alg.topsort(g).forEach((v) => {
+    g.node(v).rank = g
+      .inEdges(v)
+      .reduce(
+        (rank, edge) =>
+          Math.max(rank, g.node(edge.v).rank + g.edge(edge).minlen),
+        0,
+      );
+  });
+};
 
 /**
  * Run Dagre layout on the main graph and return the graph instance
@@ -242,10 +251,14 @@ function layoutMainGraph(executionData, subgraphLayouts) {
   }));
 
   const g = new Dagre.graphlib.Graph().setDefaultEdgeLabel(() => ({}));
-  g.setGraph({ rankdir: "TB", ranksep: MAIN_RANK_SEP, nodesep: MAIN_NODE_SEP });
+  g.setGraph({
+    rankdir: "TB",
+    ranksep: MAIN_RANK_SEP,
+    nodesep: MAIN_NODE_SEP,
+    ranker: rankAtEarliestLevel,
+  });
 
   g.setNode(START_ID, { width: START_END_WIDTH, height: START_END_HEIGHT });
-  g.setNode(END_ID, { width: START_END_WIDTH, height: START_END_HEIGHT });
 
   for (const node of executionData.nodes) {
     const layout = subgraphLayouts.get(node.id);
@@ -256,8 +269,11 @@ function layoutMainGraph(executionData, subgraphLayouts) {
     }
   }
 
-  const allMainEdges = [...startEdges, ...rfEdges, ...endEdges];
-  for (const edge of allMainEdges) {
+  // Lay out the recorded graph without leaf->End edges so shorter parallel
+  // branches stay on the same row as their sibling branches instead of being
+  // pulled down next to End.
+  const layoutEdges = [...startEdges, ...rfEdges];
+  for (const edge of layoutEdges) {
     if (edge.source && edge.target) {
       g.setEdge(edge.source, edge.target);
     }
@@ -265,6 +281,20 @@ function layoutMainGraph(executionData, subgraphLayouts) {
 
   Dagre.layout(g);
 
+  // Place End one rank past the deepest laid-out node, centered horizontally.
+  const laidOutIds = [START_ID, ...executionData.nodes.map((n) => n.id)];
+  const boxes = laidOutIds.map((id) => g.node(id));
+  const maxBottom = Math.max(...boxes.map((b) => b.y + b.height / 2));
+  const minLeft = Math.min(...boxes.map((b) => b.x - b.width / 2));
+  const maxRight = Math.max(...boxes.map((b) => b.x + b.width / 2));
+  g.setNode(END_ID, {
+    width: START_END_WIDTH,
+    height: START_END_HEIGHT,
+    x: (minLeft + maxRight) / 2,
+    y: maxBottom + MAIN_RANK_SEP + START_END_HEIGHT / 2,
+  });
+
+  const allMainEdges = [...startEdges, ...rfEdges, ...endEdges];
   return { g, allMainEdges };
 }
 
@@ -291,7 +321,7 @@ function assembleRFGraph(executionData, g, allMainEdges, subgraphLayouts) {
         data: {
           label: node.name,
           apiNodeType: node.type,
-          frontendNodeType: API_TYPE_MAP[node.type] || "agent",
+          frontendNodeType: nodeTypeOfApiNode(node),
           nodeExecution: exec,
         },
         style: { width: groupWidth, height: groupHeight },
@@ -307,7 +337,7 @@ function assembleRFGraph(executionData, g, allMainEdges, subgraphLayouts) {
         data: {
           label: node.name,
           apiNodeType: node.type,
-          frontendNodeType: API_TYPE_MAP[node.type] || "llm_prompt",
+          frontendNodeType: nodeTypeOfApiNode(node),
           nodeExecution: exec,
           hasSubGraph: false,
         },

@@ -70,10 +70,31 @@ describe("SIM-E2E-050's stubbed responses match the agent-fix-runs contracts", (
   });
 
   it("the launch options of the environment's newest run", () => {
+    const base = asContract(launchOptions()) as Record<string, unknown>;
     expect(() =>
-      SimulateApiAgentFixRunsLaunchOptionsResponse.parse(
-        asContract(launchOptions()),
-      ),
+      SimulateApiAgentFixRunsLaunchOptionsResponse.parse(base),
+    ).not.toThrow();
+    expect(() =>
+      SimulateApiAgentFixRunsLaunchOptionsResponse.parse({
+        ...base,
+        quotas: null,
+      }),
+    ).not.toThrow();
+    expect(() =>
+      SimulateApiAgentFixRunsLaunchOptionsResponse.parse({
+        ...base,
+        quotas: {
+          running: 0,
+          max_running: 2,
+          queued: 0,
+          max_queued: 4,
+          monthly_runs_used: 1,
+          monthly_runs_limit: -1,
+          monthly_spend_credits: 120,
+          monthly_spend_limit_credits: -1,
+          remaining_spend_credits: null,
+        },
+      }),
     ).not.toThrow();
   });
 

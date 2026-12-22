@@ -9,6 +9,7 @@ import {
   DialogContent,
   DialogTitle,
   FormControlLabel,
+  Link,
   Radio,
   RadioGroup,
   MenuItem,
@@ -19,6 +20,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 
+import { useConnectAvailability } from "src/api/agents/agentConnect";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import {
   createHarnessDesign,
@@ -35,6 +37,10 @@ import { PERSONAL_DATA } from "src/sections/simulate/environments/buildDrawer/st
 import { BUILD_FILES_ACCEPT } from "src/sections/simulate/environments/buildDrawer/forms/shared/buildFiles";
 import { suggestedNameOf } from "src/sections/simulate/environments/design/design";
 import { errorMessage } from "./harnessShared";
+import {
+  classifyErrorReason,
+  trackBuildSubmitted,
+} from "src/sections/simulate/environments/buildDrawer/buildTelemetry";
 
 const MODALITIES = [
   { value: "chat", label: "Chat" },
@@ -70,6 +76,13 @@ export default function DesignForm({
   const sources = useBuildSources();
   const [privacy, setPrivacy] = useState("synthetic_replace");
   const { canEdit } = useSimulationAccess();
+  const { data: availability } = useConnectAvailability();
+  const runnerBlockers =
+    availability && availability.hostedRunnerReady === false
+      ? availability.hostedRunnerBlockers || []
+      : [];
+  const runnerBlocked =
+    availability?.hostedRunnerReady === false && runnerBlockers.length > 0;
   const [submitting, setSubmitting] = useState(false);
   useEffect(() => {
     onBusyChange?.(submitting);
@@ -79,10 +92,39 @@ export default function DesignForm({
   const request = useRef(null);
   const ready =
     canEdit &&
+    !runnerBlocked &&
     Boolean((scratch || name.trim()) && requirements.trim()) &&
     (!chosen || Boolean(suiteId)) &&
     !sources.blocked &&
     !submitting;
+
+  const runnerBlockerAlert = runnerBlocked ? (
+    <Alert
+      severity="warning"
+      variant="outlined"
+      data-testid="design-runner-prerequisites-alert"
+    >
+      <Stack spacing={0.5}>
+        {runnerBlockers.map((blocker) => (
+          <Typography key={blocker.code} variant="body2">
+            {blocker.message}
+          </Typography>
+        ))}
+        {runnerBlockers[0]?.docs_path && (
+          <Link
+            href={`https://docs.futureagi.com${runnerBlockers[0].docs_path}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            underline="hover"
+            variant="body2"
+            data-testid="design-runner-prerequisites-docs-link"
+          >
+            Self-hosting setup documentation
+          </Link>
+        )}
+      </Stack>
+    </Alert>
+  ) : null;
 
   const choose = (release) => {
     setChosen(release);
@@ -102,7 +144,8 @@ export default function DesignForm({
           ? { personal_data_mode: privacy }
           : {}),
         requirements: requirements.trim(),
-        modality,
+        // From scratch, the builder decides the type; a template keeps the one picked here.
+        ...(scratch ? {} : { modality }),
         ...(chosen ? { template_suite_id: suiteId } : {}),
         ...(sources.selection ? { source_selection: sources.selection } : {}),
       };
@@ -114,11 +157,23 @@ export default function DesignForm({
         ...body,
         idempotency_key: request.current.key,
       });
+      trackBuildSubmitted({
+        status: "submitted",
+        envId: created.job?.job_id,
+        sourceKind: scratch ? "scratch" : "design",
+      });
       queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
       navigate(
         paths.dashboard.simulate.environments.detail(created.job.job_id),
       );
     } catch (requestError) {
+      const { failureClass, httpStatus } = classifyErrorReason(requestError);
+      trackBuildSubmitted({
+        status: "failed",
+        sourceKind: scratch ? "scratch" : "design",
+        failureClass,
+        httpStatus,
+      });
       setError(errorMessage(requestError));
       setSubmitting(false);
     }
@@ -127,6 +182,7 @@ export default function DesignForm({
   if (scratch) {
     return (
       <Stack spacing={2}>
+        {runnerBlockerAlert}
         <Typography variant="body2" color="text.secondary">
           No agent yet? Fine. Connect it later.
         </Typography>
@@ -205,6 +261,7 @@ export default function DesignForm({
 
   return (
     <Stack spacing={2}>
+      {runnerBlockerAlert}
       <TextField
         size="small"
         label="Name"

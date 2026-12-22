@@ -50,6 +50,7 @@ class CallSnapshotReferenceTests(unittest.TestCase):
         self.assertEqual(len(rows['Test']), 25)
         self.assertEqual(len(rows['Call']), 2500)
         self.assertEqual(len(rows['Snapshot']), 2500)
+        self.assertEqual(len({row['id'] for row in rows['Call']}), 2500)
         tests = {row['id']: row for row in rows['Test']}
         calls = {row['id']: row for row in rows['Call']}
         cohort_counts = collections.Counter()
@@ -92,8 +93,17 @@ class CallSnapshotReferenceTests(unittest.TestCase):
     def test_container_programs_compile_against_source_inventory(self):
         for program in (reference.PREPARE, reference.CHUNK, reference.VERIFY):
             compile(shipping.DJANGO_PREFIX + program, '<call-snapshot-product-operation>', 'exec')
+        # The released snapshot inventory includes the customer cost fields
+        # (simulate 0129), but the fixture never writes them: they stay empty.
+        self.assertLessEqual({'customer_cost_cents', 'customer_cost_breakdown'}, set(reference.SNAPSHOT_FIELDS))
+        for program in (reference.ROWS, reference.CHUNK, reference.VERIFY):
             self.assertNotIn('customer_cost_cents', program)
             self.assertNotIn('customer_cost_breakdown', program)
+        # The unreleased customer_call_id column (simulate 0204) is only in dev's
+        # reviewed shape: the fixture never seeds or reads it.
+        self.assertNotIn('customer_call_id', reference.SNAPSHOT_FIELDS)
+        for program in (reference.ROWS, reference.CHUNK, reference.VERIFY):
+            self.assertNotIn('customer_call_id', program)
         self.assertIn('mapped==columns', reference.PREPARE)
         self.assertIn('SET TRANSACTION READ ONLY', reference.VERIFY)
 
@@ -143,3 +153,13 @@ class CallSnapshotReferenceTests(unittest.TestCase):
         with self.assertRaisesRegex(rehearsal.ManualRelease, 'high_volume_reference_unavailable'):
             self.seed(driver)
         self.assertEqual(driver.calls, [])
+
+
+class CallSnapshotInventoryTests(unittest.TestCase):
+    def test_every_seedable_release_and_dev_is_a_reviewed_shape(self):
+        from deploy.tests.reference_inventory_sources import inventory_mismatches
+        models = {name: ('simulate', name) for name in reference.SNAPSHOT_INVENTORY}
+        problems = inventory_mismatches(
+            reference.SNAPSHOT_INVENTORY, models, name="SNAPSHOT_INVENTORY"
+        )
+        self.assertFalse(problems, '\n'.join(problems))

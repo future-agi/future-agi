@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 import uuid
+from decimal import Decimal
 from typing import Any
 
 from django.conf import settings
 from django.contrib.postgres.indexes import GinIndex
+from django.core.validators import MinValueValidator
 from django.db import models
+from django.db.models.fields.json import KeyTextTransform
 
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
+from simulate.models.harness_scenario_batches import ScenarioSource
 from simulate.models.harness_versioning import TaskSplit
 from tfc.utils.base_model import BaseModel
 
@@ -23,6 +27,7 @@ class HostedHarnessJob(BaseModel):
     class State(models.TextChoices):
         RECEIVED = "received", "Received"
         QUEUED = "queued", "Queued"
+        WAITING_FOR_CAPACITY = "waiting_for_capacity", "Waiting for capacity"
         ADMITTED = "admitted", "Admitted"
         PROVISIONING = "provisioning", "Provisioning"
         RUNNING = "running", "Running"
@@ -87,6 +92,9 @@ class HostedHarnessJob(BaseModel):
     )
     current_stage = models.CharField(max_length=64, default="queued")
     current_attempt_number = models.PositiveIntegerField(default=0)
+    credentials_revoked_through = models.PositiveIntegerField(
+        default=0, db_default=0, editable=False
+    )
     seed = models.BigIntegerField()
     scenario_count = models.PositiveSmallIntegerField()
     completed_count = models.PositiveSmallIntegerField(default=0)
@@ -198,19 +206,45 @@ class HostedHarnessJob(BaseModel):
         related_name="verify_runs",
         db_index=False,
     )
-    # What a fix's check run billed, in US dollars, set once its usage is sealed; until
-    # then the fix holds a worst case for it.
+    # List-rate spend in US dollars once sealed: simulation + AI credits for a fix's
+    # check run, and simulation dimensions only for an ordinary run.
     fix_cost_usd = models.DecimalField(
         max_digits=10, decimal_places=4, null=True, blank=True
     )
     # A run's capability report as it was computed when the run was created, kept so the run's view never moves.
     capability_snapshot = models.JSONField(null=True, blank=True)
-    # What the platform's evals of a fix's check run billed, in US dollars, added as each
-    # one bills. They run after the run's usage is sealed, so they are kept apart.
+    # Platform eval spend in US dollars for this run, accrued as each eval bills.
     # db_default too: a build from before this column inserts jobs without it.
     fix_eval_cost_usd = models.DecimalField(
         max_digits=10, decimal_places=4, default=0, db_default=0
     )
+    # Per-run credit limit at list rates; null means no limit.
+    max_credits = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal("0.01"))],
+    )
+    credit_unit_migrated = models.BooleanField(
+        default=True,
+        db_default=False,
+        help_text="True once max_credits is stored in $1.00 dollar-credit units (OME-1975).",
+    )
+    # First time the usage gate refused a call for this run's credit limit;
+    # cleared when the limit is raised and the run continues.
+    limit_reached_at = models.DateTimeField(null=True, blank=True)
+    # Set once every attempt is sealed and grading has settled; reset to null
+    # when a new attempt starts.
+    cost_final_at = models.DateTimeField(null=True, blank=True)
+    # Total list-rate spend in US dollars locked when cost_final_at was set;
+    # later usage moves fix_cost_usd or fix_eval_cost_usd past it and stamps cost_adjusted_at.
+    final_usd = models.DecimalField(
+        max_digits=10, decimal_places=4, null=True, blank=True
+    )
+    # Latest time late usage updated a run's cost after cost_final_at was set;
+    # reset to null when a new attempt starts.
+    cost_adjusted_at = models.DateTimeField(null=True, blank=True)
     # Set on a check run a retry read again from the failed fix it retries: the retry's
     # winner grades it, so its evals count against the retry's limit. Null: its own fix's.
     graded_for = models.ForeignKey(
@@ -225,6 +259,19 @@ class HostedHarnessJob(BaseModel):
     # again reads that grading, and its winner tops up any finished call that still lacks
     # a verdict (runs_lacking_verdicts). Whether grading finished is never stored here.
     graded_at = models.DateTimeField(null=True, blank=True)
+    # Monotonic platform-assigned counter across attempts for contiguous live-view event cursors.
+    # db_default too: older containers during rolling deploys insert jobs without this column.
+    live_event_seq = models.BigIntegerField(default=0, db_default=0)
+    run_group = models.ForeignKey(
+        "simulate.SimulationRunGroup",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="jobs",
+        db_constraint=False,
+        db_index=False,
+    )
+    run_group_position = models.PositiveSmallIntegerField(null=True, blank=True)
 
     class Meta:
         db_table = "simulate_hosted_harness_job"
@@ -258,6 +305,11 @@ class HostedHarnessJob(BaseModel):
                 fields=["state", "deadline_at"], name="idx_hjob_state_deadline"
             ),
             models.Index(fields=["locked_version"], name="idx_hjob_locked_version"),
+            models.Index(
+                fields=["run_group"],
+                condition=models.Q(run_group__isnull=False),
+                name="idx_hjob_run_group",
+            ),
         ]
 
 
@@ -298,6 +350,20 @@ class HostedHarnessAttempt(BaseModel):
     terminal_stage = models.CharField(max_length=16, null=True, blank=True)
     terminal_reason = models.CharField(max_length=32, null=True, blank=True)
     terminal_failure = models.JSONField(null=True, blank=True)
+    failure_attribution = models.CharField(
+        max_length=24,
+        choices=[
+            ("outside_scope", "Outside scope"),
+            ("user_actionable", "User actionable"),
+            ("platform_internal", "Platform internal"),
+        ],
+        null=True,
+        blank=True,
+    )
+    failure_signature = models.CharField(
+        max_length=16, null=True, blank=True, db_index=True
+    )
+    incident_ref = models.CharField(max_length=12, null=True, blank=True, unique=True)
     terminal_event_received = models.BooleanField(default=False)
     manifest_acked = models.BooleanField(default=False)
     provider_ref = models.CharField(max_length=255, null=True, blank=True)
@@ -306,6 +372,7 @@ class HostedHarnessAttempt(BaseModel):
     source_digest = models.CharField(max_length=71, null=True, blank=True)
     bundle_digest = models.CharField(max_length=71, null=True, blank=True)
     heartbeat_at = models.DateTimeField(null=True, blank=True)
+    last_guest_event_at = models.DateTimeField(null=True, blank=True)
     diagnostics_object_key = models.CharField(max_length=1024, null=True, blank=True)
     diagnostics_sha256 = models.CharField(max_length=64, null=True, blank=True)
     diagnostics_size = models.BigIntegerField(null=True, blank=True)
@@ -317,6 +384,8 @@ class HostedHarnessAttempt(BaseModel):
     authoring_usage_report = models.JSONField(null=True, blank=True)
     sandbox_runtime = models.JSONField(default=dict, blank=True)
     receipt_history = models.JSONField(default=dict, blank=True)
+    # Bytes this attempt stored; the artifact budget is per attempt. db_default: old builds insert attempts without it.
+    uploaded_artifact_bytes = models.BigIntegerField(default=0, db_default=0)
 
     class Meta:
         db_table = "simulate_hosted_harness_attempt"
@@ -332,9 +401,11 @@ class HostedHarnessAttempt(BaseModel):
 
 
 class HostedHarnessScenario(BaseModel):
-    # Set only on the unsaved rows a draft lists, never stored: the change the draft makes and what the case cites.
+    # Set only on the unsaved rows a draft lists, never stored: draft overlay metadata.
     draft_change: str | None
     draft_sources: list[Any]
+    draft_must_pass: bool
+    draft_negative_controls: list[dict[str, Any]]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     job = models.ForeignKey(
@@ -386,6 +457,10 @@ class HostedHarnessScenario(BaseModel):
     keywords = models.JSONField(null=True, blank=True)
     background_noise = models.CharField(max_length=64, blank=True, default="")
     max_turns = models.PositiveIntegerField(null=True, blank=True)
+    surface_kind = models.CharField(
+        max_length=16, blank=True, default="", db_default="", db_index=True
+    )
+    surface_task = models.JSONField(null=True, blank=True)
     # Archived: out of future selection, identity, runs and evidence kept; restore puts it back.
     archived_at = models.DateTimeField(null=True, blank=True)
     archived_by = models.ForeignKey(
@@ -402,6 +477,30 @@ class HostedHarnessScenario(BaseModel):
     archived_content = models.JSONField(null=True, blank=True)
     # The document's sources, plus each file source's stored resolution and matched digest.
     sources = models.JSONField(null=True, blank=True)
+    batch = models.ForeignKey(
+        "simulate.HarnessScenarioBatch",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="scenarios",
+        db_index=False,
+    )
+    added_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        db_index=False,
+    )
+    added_at = models.DateTimeField(null=True, blank=True)
+    provenance_source = models.CharField(
+        max_length=24,
+        choices=ScenarioSource.choices,
+        blank=True,
+        default="",
+        db_default="",
+    )
 
     class Meta:
         db_table = "simulate_hosted_harness_scenario"
@@ -415,6 +514,7 @@ class HostedHarnessScenario(BaseModel):
             models.Index(
                 fields=["job", "archived_at"], name="idx_harness_scenario_archived"
             ),
+            models.Index(fields=["batch"], name="idx_hscenario_batch"),
             GinIndex(fields=["persona"], name="idx_harness_scenario_persona"),
             GinIndex(fields=["coverage"], name="idx_harness_scenario_coverage"),
             GinIndex(fields=["keywords"], name="idx_harness_scenario_keywords"),
@@ -463,6 +563,7 @@ class HostedHarnessEvent(BaseModel):
         HostedHarnessAttempt, on_delete=models.CASCADE, related_name="events"
     )
     sequence = models.PositiveBigIntegerField()
+    live_seq = models.BigIntegerField(null=True, blank=True)
     stage = models.CharField(max_length=64)
     event_type = models.CharField(max_length=64)
     payload = models.JSONField(null=True, blank=True)
@@ -480,7 +581,24 @@ class HostedHarnessEvent(BaseModel):
             )
         ]
         indexes = [
-            models.Index(fields=["attempt", "sequence"], name="idx_hevent_attempt_seq")
+            models.Index(fields=["attempt", "sequence"], name="idx_hevent_attempt_seq"),
+            models.Index(
+                fields=["attempt", "live_seq"],
+                condition=models.Q(live_seq__isnull=False),
+                name="idx_hevent_attempt_live_seq",
+            ),
+            models.Index(
+                models.F("attempt"),
+                KeyTextTransform("scenario_key", "payload"),
+                models.F("live_seq"),
+                condition=models.Q(live_seq__isnull=False),
+                name="idx_hevent_attempt_scen_lseq",
+            ),
+            models.Index(
+                fields=["created_at", "event_id"],
+                condition=models.Q(event_type__in=("heartbeat", "scenario_turn")),
+                name="idx_hevent_prunable_created",
+            ),
         ]
 
 
@@ -595,12 +713,20 @@ class HostedHarnessSecret(BaseModel):
             )
         ]
 
-    def save(self, *args, **kwargs):
-        from agentcc.services.credential_manager import encrypt_token
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        from agentcc.services.credential_manager import mark_loaded_ciphertexts
 
-        if self.encrypted_value and not self.encrypted_value.startswith("enc::"):
-            self.encrypted_value = encrypt_token(self.encrypted_value)
-        super().save(*args, **kwargs)
+        instance = super().from_db(db, field_names, values)
+        mark_loaded_ciphertexts(instance, field_names, ("encrypted_value",))
+        return instance
+
+    def save(self, *args, **kwargs):
+        from agentcc.services.credential_manager import save_with_encrypted_fields
+
+        save_with_encrypted_fields(
+            self, ("encrypted_value",), super().save, args, kwargs
+        )
 
     def get_value(self) -> str:
         from agentcc.services.credential_manager import decrypt_token
@@ -752,7 +878,8 @@ class HostedHarnessBuilderTurnUsage(BaseModel):
 
     Such a turn runs in a chat sandbox of its own, outside any attempt, so no attempt's
     ledger covers it. One row per command: a replayed ending finds the row and bills nothing
-    new. ``report`` is frozen once written, and None when the turn could not be priced.
+    new. ``report`` is frozen once written, and None when the turn could not be priced or
+    the gateway meters it under the lease's scoped authoring key.
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -893,4 +1020,76 @@ class HostedHarnessConversationLease(BaseModel):
         db_table = "simulate_hosted_harness_conversation_lease"
         indexes = [
             models.Index(fields=["state", "expires_at"], name="idx_hconv_lease_exp")
+        ]
+
+
+class RunStopRecord(BaseModel):
+    class Status(models.TextChoices):
+        REQUESTED = "requested", "Requested"
+        CONFIRMED = "confirmed", "Confirmed"
+        UNCONFIRMED = "unconfirmed", "Unconfirmed"
+        CLEANUP_FAILED = "cleanup_failed", "Cleanup failed"
+
+    class Kind(models.TextChoices):
+        SANDBOX = "sandbox", "Sandbox"
+        PROVIDER = "provider", "Provider"
+        ENDPOINT = "endpoint", "Endpoint"
+
+    class UncheckedReason(models.TextChoices):
+        NO_KEY = "no_key", "No provider key"
+        KEY_REJECTED = "key_rejected", "Provider rejected key"
+        NO_TARGET = "no_target", "No provider agent ID"
+        NO_CALLS = "no_calls", "No provider calls listed"
+        TOO_MANY_CALLS = "too_many_calls", "More calls than one page"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    job = models.ForeignKey(
+        HostedHarnessJob,
+        on_delete=models.CASCADE,
+        related_name="stop_records",
+    )
+    stop_number = models.PositiveIntegerField(default=1)
+    attempt_number = models.PositiveIntegerField(default=0)
+    status = models.CharField(
+        max_length=32,
+        choices=Status.choices,
+        default=Status.REQUESTED,
+    )
+    kind = models.CharField(
+        max_length=16,
+        choices=Kind.choices,
+    )
+    provider = models.CharField(max_length=64, null=True, blank=True)
+    requested_at = models.DateTimeField()
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    confirmed_by = models.CharField(
+        max_length=32,
+        choices=HostedHarnessJob.CancelConfirmation.choices,
+        blank=True,
+        default="",
+    )
+    reason = models.CharField(
+        max_length=32,
+        choices=UncheckedReason.choices,
+        null=True,
+        blank=True,
+    )
+    cancel_reason = models.CharField(max_length=32, null=True, blank=True)
+    check_window_minutes = models.PositiveSmallIntegerField()
+    cleanup_grace_minutes = models.PositiveSmallIntegerField()
+
+    class Meta:
+        db_table = "simulate_run_stop_record"
+        ordering = ["-requested_at", "-stop_number", "-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["job", "stop_number"],
+                name="uniq_run_stop_job_number",
+            )
+        ]
+        indexes = [
+            models.Index(
+                fields=["job", "-requested_at", "-stop_number"],
+                name="idx_run_stop_job_requested",
+            )
         ]

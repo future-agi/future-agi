@@ -7,11 +7,63 @@ import {
   TextField,
   Switch,
   FormControlLabel,
-  Paper,
-  Divider,
   Alert,
+  Button,
+  Collapse,
 } from "@mui/material";
-import { Icon } from "@iconify/react";
+import { useGatewayContext } from "../context/useGatewayContext";
+import { useGatewayConfig } from "../providers/hooks/useGatewayConfig";
+
+// Whether this gateway applies the org's rate limits: GET /-/config's
+// org_sections_enforced (contract K2) lists rate_limiting only when the
+// gateway's own rate_limiting switch is on. Absent: unknown.
+const EnforcementState = () => {
+  const { gatewayId } = useGatewayContext();
+  const { data, isLoading } = useGatewayConfig(gatewayId);
+  if (isLoading) return null;
+
+  const sections = data?.org_sections_enforced;
+  if (!Array.isArray(sections)) {
+    return (
+      <Alert severity="info" sx={{ mb: 2 }}>
+        Enforcement unknown: this gateway does not report which org config
+        sections it enforces.
+      </Alert>
+    );
+  }
+  if (!sections.includes("rate_limiting")) {
+    return (
+      <Alert severity="error" sx={{ mb: 2 }}>
+        Not enforced on this gateway: its rate limiting is switched off, so
+        these limits are stored but no request is checked against them.
+      </Alert>
+    );
+  }
+  return (
+    <Alert severity="success" sx={{ mb: 2 }}>
+      This gateway enforces these limits.
+    </Alert>
+  );
+};
+
+// The routes whose handler applies the org's rate_limiting section; the
+// gateway's r7_limits_routes_test.go proves each, and every route the scope
+// note names as not counted (r7_limits_speech_test.go the speech relays).
+const COUNTED =
+  "chat, completions, embeddings, Responses, Messages and Gemini requests";
+
+const LimitField = ({ label, field, config, update, help }) => (
+  <TextField
+    label={label}
+    type="number"
+    size="small"
+    fullWidth
+    value={config[field] || ""}
+    onChange={(e) => update(field, Number(e.target.value) || 0)}
+    inputProps={{ min: 0 }}
+    helperText={`${help} 0 = unlimited.`}
+  />
+);
 
 const RateLimitingConfigTab = ({ rateLimiting, onChange }) => {
   const config = rateLimiting || {};
@@ -20,17 +72,16 @@ const RateLimitingConfigTab = ({ rateLimiting, onChange }) => {
     onChange({ ...config, [key]: value });
   };
 
+  const field = { config, update };
+  const [showDetails, setShowDetails] = React.useState(false);
+
   return (
     <Box>
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <Icon icon="solar:speedometer-middle-linear" width={24} />
-        <Typography variant="h6">Rate Limiting</Typography>
-      </Stack>
+      <Typography typography="m3" component="h3" sx={{ mb: 2 }}>
+        Rate limiting
+      </Typography>
 
-      <Alert severity="info" sx={{ mb: 2 }}>
-        Configure per-organization rate limits. These override the gateway-level
-        defaults for this organization&apos;s API keys.
-      </Alert>
+      <EnforcementState />
 
       <FormControlLabel
         control={
@@ -44,110 +95,142 @@ const RateLimitingConfigTab = ({ rateLimiting, onChange }) => {
       />
 
       {config.enabled && (
-        <Stack spacing={3}>
-          {/* Global Limits */}
-          <Paper variant="outlined" sx={{ p: 2 }}>
-            <Typography variant="subtitle1" fontWeight="600" gutterBottom>
-              Organization-Wide Limits
+        <Stack spacing={2}>
+          <Box>
+            <Typography typography="s1" color="text.secondary">
+              Per-minute request and token limits for this organization. 0 =
+              unlimited.
             </Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              Maximum requests/tokens per minute across all keys in this
-              organization.
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              aria-expanded={showDetails}
+              aria-controls="rate-limit-details"
+              onClick={() => setShowDetails((v) => !v)}
+              sx={{ mt: 1 }}
+            >
+              {showDetails ? "Hide counting details" : "How limits are counted"}
+            </Button>
+          </Box>
+          <Collapse in={showDetails} id="rate-limit-details">
+            <Stack spacing={1}>
+              <Typography typography="s1" color="text.secondary">
+                These limits count chat completions, completions, embeddings
+                (/v1/embeddings), Responses, Anthropic Messages and Gemini
+                (/v1beta) requests. Each relayed Deepgram or Cartesia speech
+                session counts as one request and adds no tokens. A session
+                counts per model only when its URL names the model, and a new
+                session is refused while a token limit that holds it is spent
+                for the minute. Images, audio (/v1/audio), rerank, search, OCR,
+                Assistants, video, realtime and scheduled requests are not
+                counted or limited by this section.
+              </Typography>
+              <Typography typography="s1" color="text.secondary">
+                Limits count per minute; gateway replicas share the counts when
+                the gateway runs with Redis. Before a request runs, its tokens
+                are estimated: the prompt plus its max_completion_tokens or
+                max_tokens, or, when it sets neither and output tokens assumed
+                per request is set, plus the model&apos;s maximum output capped
+                at that number (and at most 1024 for a model the gateway does
+                not know); with it unset, the prompt alone, with no output
+                tokens. Embeddings and token-count requests are estimated from
+                their input alone. A request is let through only when that
+                estimate fits in what is left of this minute&apos;s token limit.
+                When it finishes, the estimate is replaced by the tokens it
+                used, so a request that uses more than its estimate can still
+                take the minute over the limit. A refused request gets 429: on
+                chat completions, completions, embeddings and Responses it is
+                rate_limit_exceeded naming the field that refused it, with
+                Retry-After; on Anthropic Messages and Gemini it is that
+                API&apos;s own error, whose message names the field and the
+                seconds to wait. A request whose estimate alone is larger than a
+                token limit can never fit: it is refused at once, with no
+                Retry-After, and retrying it does not help. Set max_tokens on
+                such requests, or lower the output tokens assumed per request.
+                An answer served from the response cache is not counted against,
+                or refused by, any rate limit.
+              </Typography>
+            </Stack>
+          </Collapse>
+
+          <Box component="section">
+            <Typography typography="m3" component="h4" sx={{ mb: 1.5 }}>
+              Organization-wide limits
             </Typography>
-            <Stack direction="row" spacing={2}>
-              <TextField
-                label="Requests per Minute (RPM)"
-                type="number"
-                size="small"
-                fullWidth
-                value={config.global_rpm || ""}
-                onChange={(e) =>
-                  update("global_rpm", Number(e.target.value) || 0)
-                }
-                helperText="0 = unlimited"
+            <Stack spacing={2}>
+              <LimitField
+                {...field}
+                label="Requests per minute (RPM)"
+                field="global_rpm"
+                help={`This organization's ${COUNTED}, from every key, counted together.`}
               />
-              <TextField
-                label="Tokens per Minute (TPM)"
-                type="number"
-                size="small"
-                fullWidth
-                value={config.global_tpm || ""}
-                onChange={(e) =>
-                  update("global_tpm", Number(e.target.value) || 0)
-                }
-                helperText="0 = unlimited"
+              <LimitField
+                {...field}
+                label="Tokens per minute (TPM)"
+                field="global_tpm"
+                help={`Tokens (prompt and completion) of this organization's ${COUNTED}, counted together.`}
               />
             </Stack>
-          </Paper>
+          </Box>
 
-          <Divider />
-
-          {/* Per-Key Limits */}
-          <Paper variant="outlined" sx={{ p: 2 }}>
-            <Typography variant="subtitle1" fontWeight="600" gutterBottom>
-              Per-Key Limits
+          <Box component="section">
+            <Typography typography="m3" component="h4" sx={{ mb: 1.5 }}>
+              Per-key limits
             </Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              Maximum requests/tokens per minute for each individual API key.
-            </Typography>
-            <Stack direction="row" spacing={2}>
-              <TextField
-                label="RPM per Key"
-                type="number"
-                size="small"
-                fullWidth
-                value={config.per_key_rpm || ""}
-                onChange={(e) =>
-                  update("per_key_rpm", Number(e.target.value) || 0)
-                }
-                helperText="0 = unlimited"
+            <Stack spacing={2}>
+              <LimitField
+                {...field}
+                label="RPM per key"
+                field="per_key_rpm"
+                help={`Each API key's ${COUNTED}, counted separately. A limit set on the key itself is used instead.`}
               />
-              <TextField
-                label="TPM per Key"
-                type="number"
-                size="small"
-                fullWidth
-                value={config.per_key_tpm || ""}
-                onChange={(e) =>
-                  update("per_key_tpm", Number(e.target.value) || 0)
-                }
-                helperText="0 = unlimited"
+              <LimitField
+                {...field}
+                label="TPM per key"
+                field="per_key_tpm"
+                help={`Each API key's tokens on ${COUNTED}, counted separately.`}
               />
             </Stack>
-          </Paper>
+          </Box>
 
-          <Divider />
-
-          {/* Per-Model and Per-User Limits */}
-          <Paper variant="outlined" sx={{ p: 2 }}>
-            <Typography variant="subtitle1" fontWeight="600" gutterBottom>
-              Additional Limits
+          <Box component="section">
+            <Typography typography="m3" component="h4" sx={{ mb: 1.5 }}>
+              Per-model and per-user limits
             </Typography>
-            <Stack direction="row" spacing={2}>
-              <TextField
-                label="RPM per Model"
-                type="number"
-                size="small"
-                fullWidth
-                value={config.per_model_rpm || ""}
-                onChange={(e) =>
-                  update("per_model_rpm", Number(e.target.value) || 0)
-                }
-                helperText="Per-model limit across all keys"
+            <Stack spacing={2}>
+              <LimitField
+                {...field}
+                label="RPM per model"
+                field="per_model_rpm"
+                help={`Each model's ${COUNTED} from every key of the organization, counted separately by the model name the request sends.`}
               />
-              <TextField
-                label="RPM per User"
-                type="number"
-                size="small"
-                fullWidth
-                value={config.per_user_rpm || ""}
-                onChange={(e) =>
-                  update("per_user_rpm", Number(e.target.value) || 0)
-                }
-                helperText="Per x-agentcc-user-id limit"
+              <LimitField
+                {...field}
+                label="RPM per user"
+                field="per_user_rpm"
+                help="Each end user's requests from every key of the organization, counted separately. On every counted route the user is the x-agentcc-user-id or x-agentcc-user header (or metadata.agent.user_id); without one, chat completions, completions, embeddings and Responses use the body's user field. A request that names no user is not limited by this field."
               />
             </Stack>
-          </Paper>
+          </Box>
+
+          <Box component="section">
+            <Typography typography="m3" component="h4" sx={{ mb: 1.5 }}>
+              Token estimate
+            </Typography>
+            <TextField
+              label="Output tokens assumed per request"
+              type="number"
+              size="small"
+              fullWidth
+              value={config.default_output_tokens || ""}
+              onChange={(e) =>
+                update("default_output_tokens", Number(e.target.value) || 0)
+              }
+              inputProps={{ min: 0 }}
+              helperText="A request that sets neither max_completion_tokens nor max_tokens is estimated at its prompt plus the model's maximum output, capped at this many tokens. A lower value lets such requests fit under a small token limit. Empty or 0 = none: such a request is estimated at its prompt alone."
+            />
+          </Box>
         </Stack>
       )}
     </Box>

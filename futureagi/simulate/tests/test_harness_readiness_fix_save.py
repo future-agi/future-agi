@@ -28,6 +28,7 @@ from simulate.services.harness_versioning import (
     candidate_sets,
     candidates,
     drafts,
+    review,
     validation,
 )
 from simulate.services.harness_versioning.assembly import CERTIFICATE, SEALED_MANIFEST
@@ -936,6 +937,7 @@ class TestNotSaved:
         [
             ({"state": "failed", "error": {"message": "seed failed"}}, None),
             ({"state": "check_unavailable"}, "validation_unavailable"),
+            ({"state": "outdated"}, "draft_changed"),
         ],
     )
     def test_validation_outcomes_end_unsaved(
@@ -1017,6 +1019,37 @@ class TestNotSaved:
 
         _assert_unsaved(run, environment, "validation_timed_out")
 
+    def test_a_decision_recorded_during_validation_ends_draft_changed(
+        self, user, workspace, storage, tasks, django_capture_on_commit_callbacks
+    ):
+        environment, run = _validating(
+            user, workspace, storage, django_capture_on_commit_callbacks, "fs-decide"
+        )
+        _certify_set(environment, storage)
+        environment.refresh_from_db()
+        assert candidate_sets.validation_state(environment)["state"] == "ready"
+        reviewed = review.draft_review(environment)
+        assert reviewed["changes"]
+
+        # The person accepts a change while autosave's validation runs.
+        review.record_decisions(
+            environment,
+            [{"remaining": True, "decision": "accepted"}],
+            expected_revisions={
+                piece: one["revision"] for piece, one in reviewed["drafts"].items()
+            },
+            user=user,
+        )
+        environment.refresh_from_db()
+        assert candidate_sets.validation_state(environment)["state"] == "outdated"
+
+        with patch.object(candidate_promotion, "promote_candidates") as promote:
+            _check(environment)
+
+        promote.assert_not_called()
+        _assert_unsaved(run, environment, "draft_changed")
+        assert fix_runs.active_run(environment.id) is None
+
     def test_a_replaced_candidate_set_is_draft_changed(
         self, user, workspace, storage, tasks, django_capture_on_commit_callbacks
     ):
@@ -1054,6 +1087,57 @@ class TestNotSaved:
             _check(environment)
 
         validate.assert_not_called()
+        _assert_unsaved(run, environment, "draft_changed")
+
+    def test_a_turn_of_the_persons_own_in_a_runs_chat_is_not_autosaved(
+        self, user, workspace, storage, tasks, django_capture_on_commit_callbacks
+    ):
+        from simulate.models import HostedHarnessConversationMessage as Message
+
+        environment, run = _settled(
+            user, workspace, storage, django_capture_on_commit_callbacks, "fs-runchat"
+        )
+        # A run of the environment: its chat publishes into the environment's drafts.
+        run_job = HostedHarnessJob.no_workspace_objects.create(
+            organization=environment.organization,
+            workspace=environment.workspace,
+            environment=environment,
+            run_id=uuid.uuid4(),
+            idempotency_key=f"fs-runchat-{uuid.uuid4()}",
+            request_digest=f"sha256:{'0' * 64}",
+            schema_version="1.4",
+            payload={"source": {}, "metadata": {}},
+            state=HostedHarnessJob.State.COMPLETED,
+            seed=1,
+            scenario_count=1,
+            artifact_level="standard",
+            max_artifact_bytes=1,
+            deadline_at=timezone.now() + timedelta(hours=1),
+        )
+        run_chat = HostedHarnessConversation.no_workspace_objects.create(
+            job=run_job,
+            organization=environment.organization,
+            workspace=environment.workspace,
+        )
+        # The payload a queued user message carries (enqueue_message writes its kind).
+        Message.no_workspace_objects.create(
+            conversation=run_chat,
+            sequence=1,
+            role="user",
+            content="mine",
+            state="completed",
+            payload={"command_kind": "user_message"},
+        )
+
+        with (
+            patch.object(drafts, "chat_busy", return_value=False),
+            patch.object(candidates, "validate_drafts") as validate,
+            patch.object(candidate_promotion, "promote_candidates") as promote,
+        ):
+            _check(environment)
+
+        validate.assert_not_called()
+        promote.assert_not_called()
         _assert_unsaved(run, environment, "draft_changed")
 
     def test_drafts_discarded_meanwhile_fail_the_run(

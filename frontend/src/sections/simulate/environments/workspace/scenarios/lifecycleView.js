@@ -1,14 +1,25 @@
 import { LIFECYCLE_COPY } from "./scenarios.constants";
 
+export const LIFECYCLE_STATE = Object.freeze({
+  DRAFT: "draft",
+  VALIDATED: "validated",
+  ACTIVE: "active",
+  KEPT_AS_WRITTEN: "kept_as_written",
+  ARCHIVED: "archived",
+});
+
 // The same rule the backend's runnable() applies: Active and Kept as written run, and so does a
 // case on an install with no validation at all.
-const RUNNABLE = new Set(["active", "kept_as_written"]);
+const RUNNABLE = new Set([
+  LIFECYCLE_STATE.ACTIVE,
+  LIFECYCLE_STATE.KEPT_AS_WRITTEN,
+]);
 const NO_VALIDATION = "validation_unavailable";
 
 const TONES = {
-  draft: "neutral",
-  kept_as_written: "warning",
-  archived: "neutral",
+  [LIFECYCLE_STATE.DRAFT]: "neutral",
+  [LIFECYCLE_STATE.KEPT_AS_WRITTEN]: "warning",
+  [LIFECYCLE_STATE.ARCHIVED]: "neutral",
   runs_unvalidated: "neutral",
 };
 
@@ -44,12 +55,12 @@ export const markTitle = (chip) => chip.hover || chip.label;
 export const stateText = (lifecycle) => {
   const chip = lifecycleChip(lifecycle);
   if (!chip) {
-    return lifecycle.state === "validated"
+    return lifecycle.state === LIFECYCLE_STATE.VALIDATED
       ? LIFECYCLE_COPY.validatedLabel
       : LIFECYCLE_COPY.activeLabel;
   }
   // It still runs; say so first, so it doesn't read as blocked.
-  return chip.key === "kept_as_written"
+  return chip.key === LIFECYCLE_STATE.KEPT_AS_WRITTEN
     ? `${LIFECYCLE_COPY.keptRuns} ${markTitle(chip)}`
     : markTitle(chip);
 };
@@ -82,7 +93,8 @@ export const wrongWayRows = (lifecycle) => {
 // Whether a validation of the saved scenarios proves it: one only in the unsaved changes validates with them, and an
 // archived one doesn't run.
 export const isProvable = (lifecycle) =>
-  lifecycle.reason !== "in_draft" && lifecycle.state !== "archived";
+  lifecycle.reason !== "in_draft" &&
+  lifecycle.state !== LIFECYCLE_STATE.ARCHIVED;
 
 // Whether a running validation (the running-validation answer) is proving this row: the cases it names, or, when it
 // names none, every one it can prove.
@@ -110,9 +122,9 @@ export const citationState = (source, lifecycle) => {
 
 export const countsLine = (counts) => {
   if (!counts) return null;
+  const base = LIFECYCLE_COPY.counts(counts);
   const legacy = counts.legacy_without_control ?? 0;
-  return (
-    LIFECYCLE_COPY.counts(counts) +
-    (legacy > 0 ? LIFECYCLE_COPY.countsLegacy(legacy) : "")
-  );
+  if (!base && legacy <= 0) return "";
+  if (!base) return LIFECYCLE_COPY.countsLegacy(legacy).replace(/^ · /, "");
+  return base + (legacy > 0 ? LIFECYCLE_COPY.countsLegacy(legacy) : "");
 };

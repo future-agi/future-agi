@@ -124,3 +124,35 @@ the way the design doc implies. Grouped, but each row stands alone: **symptom �
 32. **`bin/e2e test` fails before Playwright starts** → `yarn install` or
     `npx playwright install chromium` was never run in `e2e/` → do both once. CI installs with
     `--frozen-lockfile`, so never bump `package.json` and the lockfile independently.
+
+## The journey
+
+1. **`journey-check` lists a `goto` in a test that only ever opens one page** → the test jumps to the
+   page under test → open `/auth/jwt/login`, sign in through the form, and click through the sidebar
+   and lists.
+2. **The step to reach the feature times out on a click** → the list the click needs is still
+   loading, or the seeded row is on a later page → wait for the list's response with `UI_READY`, and
+   search or filter for the minted name instead of paging.
+3. **`journey-check` points at a line in `e2e/lib/` the change never touched** → a touched test calls
+   that helper, and the helper jumps or runs script in the page → write or use a helper that clicks
+   through. The check follows functions called or passed by name, and methods by name in the e2e
+   files the spec imports; a value built at run time is not followed, so open those yourself.
+4. **`journey-check` says `injected session` on a test that opens the sign-in page** → the test's
+   `test` comes from `lib/fixtures` (or a fixture built on it), which injects the tokens with
+   `addInitScript`, a `storageState` (or other context-option) fixture or `test.use` value sets the
+   session, or its context comes from `scopeActors.openContext` → import `test` from
+   `lib/page-sign-in` and sign in with `signInThroughPage(page, actor)`. A multi-actor test waits for
+   KS-83.
+5. **The sign-in page redirects straight to the dashboard and the form is never filled** → the test
+   still uses the fixture that injects the tokens, so the app already sees a session → use `test`
+   from `lib/page-sign-in`.
+6. **`journey-check` says `no sign-in through the page` on a test that calls a page object's
+   `signIn`** → methods are matched by name, not type, so the check never credits one with the
+   sign-in → call `signInThroughPage` (or a function of yours, by name) in the test or its
+   `beforeEach`.
+7. **`journey-check` lists a test the change didn't touch** → the change touched a hook,
+   `test.use`, fixture or in-file helper that test runs with, or deleted a hook it ran with → the test
+   is touched; bring it onto the journey.
+8. **`journey-check` exits 2 with "no test the check recognises"** → the spec builds its test
+   function in a way the check cannot follow (a factory, a value built at run time) → import `test`
+   from a harness module, or build it with `extend` or `mergeTests` from one.

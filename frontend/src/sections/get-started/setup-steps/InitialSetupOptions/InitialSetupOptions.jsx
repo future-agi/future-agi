@@ -1,7 +1,9 @@
-import { Box } from "@mui/material";
+import { Box, Typography } from "@mui/material";
 import React, { useMemo } from "react";
 import BottomAction from "./BottomAction";
 import PropTypes from "prop-types";
+import SvgColor from "src/components/svg-color";
+import { menuesConstant } from "../../constant";
 import CreateFirstDataset from "./CreateFirstDataset";
 import CreateFirstEvaluation from "./CreateFirstEvaluation";
 import KeySection from "./KeySection";
@@ -17,11 +19,11 @@ const componentFilter = {
     componentKey: "key",
   },
   createFirstDataset: {
-    bottomAction: false,
+    bottomAction: true,
     componentKey: "dataset",
   },
   createFirstEvaluation: {
-    bottomAction: false,
+    bottomAction: true,
     componentKey: "evals",
   },
   RunFirstExperiment: {
@@ -39,13 +41,23 @@ const componentFilter = {
   complete: { bottomAction: false, componentKey: "complete" },
 };
 
-const InitialSetupOptions = ({ currentLabel, setCurrentLabel }) => {
+const InitialSetupOptions = ({
+  currentLabel,
+  setCurrentLabel,
+  data,
+  refetchChecks,
+}) => {
   const { bottomAction, componentKey } = useMemo(() => {
     if (Object.prototype.hasOwnProperty.call(componentFilter, currentLabel)) {
       return componentFilter[currentLabel];
     }
     return { bottomAction: false, componentKey: "complete" };
   }, [currentLabel]);
+  // The step list highlights the open step instead of showing its check
+  // mark, so a finished step says it is done here.
+  const stepDone =
+    componentKey !== "complete" &&
+    Boolean(data?.[menuesConstant.keySelector[currentLabel]]);
 
   return (
     <Box
@@ -54,11 +66,45 @@ const InitialSetupOptions = ({ currentLabel, setCurrentLabel }) => {
         flexDirection: "column",
         flex: 1,
         backgroundColor: `background.paper`,
-        width: "calc(100% - 290px)",
-        overflow: "hidden",
+        width: { xs: "100%", md: "calc(100% - 290px)" },
+        // Scroll, never hide, whatever does not fit, such as a step's button.
+        overflowX: "hidden",
+        overflowY: "auto",
       }}
     >
-      <Box sx={{ flex: 1, padding: "16px 16px 0px", width: "100%" }}>
+      <Box
+        sx={{
+          flex: 1,
+          // Without the bottom bar, a step's own button gets the same space
+          // below it as the step has on top.
+          padding: bottomAction ? "16px 16px 0px" : "16px",
+          width: "100%",
+        }}
+      >
+        <ShowComponent condition={stepDone}>
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              gap: "6px",
+              mb: "12px",
+              color: "status.success.fg",
+            }}
+          >
+            <SvgColor
+              aria-hidden
+              width={14}
+              src="/assets/icons/navbar/ic_evaluate.svg"
+            />
+            <Typography
+              variant="s2"
+              fontWeight={"fontWeightMedium"}
+              color="inherit"
+            >
+              This step is done.
+            </Typography>
+          </Box>
+        </ShowComponent>
         <ShowComponent condition={componentKey === "key"}>
           <KeySection setCurrentLabel={setCurrentLabel} />
         </ShowComponent>
@@ -72,13 +118,17 @@ const InitialSetupOptions = ({ currentLabel, setCurrentLabel }) => {
           <RunFirstExperiment setCurrentLabel={setCurrentLabel} />
         </ShowComponent>
         <ShowComponent condition={componentKey === "observe"}>
-          <SetupObsabilityInApplication setCurrentLabel={setCurrentLabel} />
+          <SetupObsabilityInApplication
+            setCurrentLabel={setCurrentLabel}
+            observeCompleted={Boolean(data?.observe)}
+            refetchChecks={refetchChecks}
+          />
         </ShowComponent>
         <ShowComponent condition={componentKey === "invite"}>
           <InviteTeamMembers />
         </ShowComponent>
         <ShowComponent condition={componentKey === "complete"}>
-          <CompleteSetup />
+          <CompleteSetup data={data} />
         </ShowComponent>
       </Box>
       <ShowComponent condition={bottomAction}>
@@ -94,6 +144,8 @@ const InitialSetupOptions = ({ currentLabel, setCurrentLabel }) => {
 InitialSetupOptions.propTypes = {
   currentLabel: PropTypes.string,
   setCurrentLabel: PropTypes.func,
+  data: PropTypes.object,
+  refetchChecks: PropTypes.func,
 };
 
 export default InitialSetupOptions;

@@ -114,6 +114,42 @@ def test_get_is_read_only_and_drafts_are_per_user(
     assert get_draft(skill=hub_skill, user=hub_other_user).pk == theirs.pk
 
 
+def test_stale_discard_is_rejected_and_keeps_newer_content(
+    hub_skill, user, make_skill_files
+):
+    newer = save_draft(
+        skill=hub_skill,
+        user=user,
+        files=make_skill_files(body="Newer tab"),
+        note="Newer",
+        base_version=None,
+        revision=1,
+    )
+    with pytest.raises(SkillsHubError) as exc:
+        discard_draft(skill=hub_skill, user=user, revision=1)
+    assert exc.value.code == "draft_conflict" and exc.value.status == 409
+    assert exc.value.detail == {
+        "revision": 2,
+        "updated_at": newer.updated_at.isoformat(),
+    }
+    kept = get_draft(skill=hub_skill, user=user)
+    assert kept.revision == 2 and kept.files == make_skill_files(body="Newer tab")
+    assert kept.note == "Newer" and kept.discarded_at is None
+
+
+def test_current_revision_discard_tombstones_and_repeat_is_harmless(hub_skill, user):
+    discard_draft(skill=hub_skill, user=user, revision=1)
+    tombstone = HubSkillDraft.all_objects.get(skill=hub_skill, user=user)
+    assert tombstone.discarded_at is not None and tombstone.revision == 2
+    discard_draft(skill=hub_skill, user=user, revision=0)
+    tombstone.refresh_from_db()
+    assert tombstone.revision == 2
+    # A retried or stale discard has no live content to erase, so it is a no-op.
+    discard_draft(skill=hub_skill, user=user, revision=1)
+    tombstone.refresh_from_db()
+    assert tombstone.revision == 2 and tombstone.discarded_at is not None
+
+
 @pytest.mark.parametrize(
     "files,note",
     [

@@ -1,5 +1,6 @@
 eval_id: 226
 name: citation_quality
+display_name: "Citation Quality"
 description: Checks whether each inline citation supports its claim and whether source-dependent claims are cited.
 criteria: &rubric |-
   Evaluate the citations in the answer, not whether you could find the same answer somewhere else.

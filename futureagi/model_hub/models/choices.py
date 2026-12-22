@@ -176,6 +176,7 @@ class ScoreSource(Enum):
     API = "api"
     AUTO = "auto"
     IMPORTED = "imported"
+    END_USER = "end_user"
 
     @classmethod
     def get_choices(cls):
@@ -294,6 +295,19 @@ class SourceChoices(Enum):
     @classmethod
     def get_choices(cls):
         return [(tag.value, tag.name.replace("_", " ").title()) for tag in cls]
+
+
+# Excluded column sources when listing or copying dataset columns for scenarios.
+EXCLUDED_SCENARIO_SOURCES: tuple[str, ...] = (
+    SourceChoices.EXPERIMENT.value,
+    SourceChoices.EXPERIMENT_EVALUATION.value,
+    SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
+    SourceChoices.EVALUATION.value,
+    SourceChoices.EVALUATION_TAGS.value,
+    SourceChoices.EVALUATION_REASON.value,
+    SourceChoices.OPTIMISATION_EVALUATION.value,
+    SourceChoices.OPTIMISATION_EVALUATION_TAGS.value,
+)
 
 
 class DatasetSourceChoices(Enum):
@@ -559,7 +573,7 @@ def is_document_url(url):
             return False
 
         # Check for data URLs
-        if url.startswith("data:application/") or url.startswith("data:text/"):
+        if _is_document_data_url(url):
             return True
 
         # Check for HTTP/HTTPS URLs
@@ -1145,6 +1159,13 @@ def _check_media_strings(str_values, media_type):
     return True
 
 
+def _is_document_data_url(val):
+    """Return True for document data URLs (no network call)."""
+    return isinstance(val, str) and val.lower().startswith(
+        ("data:application/", "data:text/")
+    )
+
+
 # is_document_url is the only network-bound check below; cap how many values it ever runs against so a big column can't cost hundreds of blocking HEAD requests (TH-5648 follow-up).
 _MAX_DOCUMENT_CHECK_SAMPLES = 20
 
@@ -1236,6 +1257,8 @@ def determine_data_type(column_values):
         return DataTypeChoices.IMAGE.value
     if _check_media_strings(non_null_strs, "audio"):
         return DataTypeChoices.AUDIO.value
+    if non_null_strs and all(_is_document_data_url(v) for v in non_null_strs):
+        return DataTypeChoices.DOCUMENT.value
 
     # 7. Check for document/image/audio URLs
     if non_null_strs and all(
@@ -1287,6 +1310,12 @@ def determine_cell_type(value):
     # Convert to string for further checks
     str_value = str(value)
 
+    # Data URLs contain commas, so detect them before the datetime/JSON/array checks
+    if _is_document_data_url(str_value):
+        return DataTypeChoices.DOCUMENT.value
+    if str_value.startswith(("data:image", "iVBORw0KGgo")):
+        return DataTypeChoices.IMAGE.value
+
     # Check if string is a date
     try:
         pd.to_datetime(str_value)
@@ -1304,10 +1333,6 @@ def determine_cell_type(value):
     # Check if value is array (assuming comma-separated values)
     if "," in str_value:
         return DataTypeChoices.ARRAY.value
-
-    # Check if value is image bytes (assuming base64 encoded)
-    if str_value.startswith(("data:image", "iVBORw0KGgo")):
-        return DataTypeChoices.IMAGE.value
 
     # Check if value is image URL
     url_pattern = re.compile(
@@ -1476,6 +1501,7 @@ class DatasetStatus(Enum):
     COMPLETED = "Completed"
     PARTIAL_UPLOAD = "PartialUploadProgress"
     RUNNING = "Running"
+    FAILED = "Failed"
 
     @classmethod
     def get_choices(cls):
@@ -1542,6 +1568,26 @@ class EvalTemplateType(Enum):
     LLM = "Llm"
     FUTUREAGI = "Futureagi"
     FUNCTION = "Function"
+
+    @classmethod
+    def get_choices(cls):
+        return [(tag.value, tag.name.replace("_", " ").title()) for tag in cls]
+
+
+class AnnotationExportJobStatus(Enum):
+    PENDING = "pending"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+    @classmethod
+    def get_choices(cls):
+        return [(tag.value, tag.name.replace("_", " ").title()) for tag in cls]
+
+
+class AnnotationExportFormat(Enum):
+    JSON = "json"
+    CSV = "csv"
 
     @classmethod
     def get_choices(cls):

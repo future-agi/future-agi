@@ -14,7 +14,12 @@ import {
 import Iconify from "src/components/iconify";
 import { formatFileSize } from "src/utils/utils";
 import { BTN_SX, ROW_BOX_SX, T12, T13 } from "../../drawerStyles";
-import { BUILD_FILES_ACCEPT, extOf, readAsOf } from "./buildFiles";
+import {
+  BUILD_FILES_ACCEPT,
+  BUILD_FILES_KINDS,
+  extOf,
+  readAsOf,
+} from "./buildFiles";
 import { RETRYABLE_UPLOADS } from "./useFileUploads";
 
 function iconForFile(name) {
@@ -30,7 +35,7 @@ function iconForFile(name) {
 function uploadErrorText({ error, name }) {
   if (error === "too_large") return "Too large. Files can be up to 25 MB.";
   if (error === "unsupported")
-    return `Can't read .${extOf(name)} files. Use PDF, Excel, CSV, JSON or text.`;
+    return `Can't read .${extOf(name)} files. Use ${BUILD_FILES_KINDS}.`;
   if (error === "duplicate_name")
     return "Another file here has this name. Rename one, or remove the other and retry.";
   return "The upload didn't finish. Retry it, or remove it.";
@@ -69,7 +74,7 @@ function FileRow({ file, accept, onRetry, onRemove, timeout, preparing }) {
                 ? "solar:danger-circle-linear"
                 : iconForFile(file.name)
             }
-            width={16}
+            width={14}
             sx={{
               color:
                 status === "failed" ? "status.danger.fg" : "text.secondary",
@@ -113,7 +118,7 @@ function FileRow({ file, accept, onRetry, onRemove, timeout, preparing }) {
         {status === "failed" &&
           onRetry &&
           RETRYABLE_UPLOADS.includes(file.error) && (
-            <Button
+            <Button variant="outlined"
               size="small"
               aria-label={`Retry ${file.name}`}
               onClick={() => onRetry(file.id)}
@@ -129,7 +134,7 @@ function FileRow({ file, accept, onRetry, onRemove, timeout, preparing }) {
             onClick={() => onRemove(file.id)}
             sx={{ p: 0.5, color: "text.secondary", flexShrink: 0 }}
           >
-            <Iconify icon="solar:close-linear" width={14} />
+            <Iconify icon="solar:close-linear" width={13} />
           </IconButton>
         )}
       </Stack>

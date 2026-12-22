@@ -1,8 +1,17 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { compareRunsKeyPrefix } from "./runEvals";
 import { buildTraceColumns, mapCallRow, mapGroupAggregates } from "./runCalls";
+import {
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 /**
  * Two to eight finished runs of one environment, scenario by scenario. The
@@ -88,6 +97,7 @@ export function mapCompareRun(raw) {
   return {
     id: ex.id,
     ordinal: ex.ordinal ?? null,
+    checkLabel: ex.fix_run ? ex.fix_run.label || "check" : null,
     isBaseline: !!raw?.is_baseline,
     agentType: ex.agent_type ?? null,
     agentLabel: ex.pinned_agent_version?.label ?? ex.agent_version ?? null,
@@ -101,6 +111,19 @@ export function mapCompareRun(raw) {
       wholeRun.pass_rate == null ? null : Math.round(wholeRun.pass_rate),
     measured: wholeRun.measured ?? 0,
     passed: wholeRun.outcomes?.passed ?? 0,
+    // Scenarios that passed every trial, over the scenarios compared: the run
+    // page's number. Null from a server that only counts calls.
+    scenarioPassRate:
+      raw?.scenario_pass_rate == null
+        ? null
+        : Math.round(raw.scenario_pass_rate),
+    scenarioCounts: raw?.scenario_result_counts ?? null,
+    // Must-pass cases this run failed; a failure blocks a release.
+    mustPassFailed: Array.isArray(ex.must_pass_failed)
+      ? ex.must_pass_failed
+      : [],
+    // Trials per scenario this run asked for.
+    trials: ex.trials ?? null,
     statusCounts: raw?.status_counts ?? {},
     histograms: raw?.histograms ?? {},
   };
@@ -141,9 +164,19 @@ export function mapCallDiff(diff) {
  * the run detail's `mapCallRow`, so a call reads the same on both pages.
  * @param {Object} data
  */
-export function mapCompareResponse(data) {
+export function mapCompareResponse(data, { liveViewEnabled = false } = {}) {
   const evalColumns = data?.evaluation_columns ?? [];
   const runs = (data?.runs ?? []).map(mapCompareRun);
+  const mapCalls = (calls) =>
+    Object.fromEntries(
+      runs.map((run) => [
+        run.id,
+        (calls?.[run.id] ?? []).map((call) => ({
+          ...mapCallRow(call, evalColumns, { liveViewEnabled }),
+          diff: mapCallDiff(call.diff),
+        })),
+      ]),
+    );
   const rows = (data?.rows ?? []).map((row) => ({
     rowId: row.row_id,
     trialIndex: row.trial_index ?? null,
@@ -157,15 +190,30 @@ export function mapCompareResponse(data) {
     editedRunIds: row.edited_run_ids ?? [],
     // Runs pinned to a scenario version unlike the baseline: not checkable.
     unverifiedRunIds: row.unverified_run_ids ?? [],
-    calls: Object.fromEntries(
-      runs.map((run) => [
-        run.id,
-        (row.calls?.[run.id] ?? []).map((call) => ({
-          ...mapCallRow(call, evalColumns),
-          diff: mapCallDiff(call.diff),
-        })),
-      ]),
-    ),
+    // A scenario row's lines are its first trial's calls; a trial row's are
+    // its own.
+    calls: mapCalls(row.calls ?? row.trials?.[0]?.calls),
+    // On a scenario row: each run's result across its trials, and the trials
+    // in order with each run's call. Null on a trial row.
+    results: row.results
+      ? Object.fromEntries(
+          Object.entries(row.results).map(([id, result]) => [
+            id,
+            {
+              result: result.result,
+              trialsPassed: result.trials_passed ?? null,
+              trialsRun: result.trials_run ?? null,
+              cause: result.cause ?? null,
+            },
+          ]),
+        )
+      : null,
+    trials: row.trials
+      ? row.trials.map((trial) => ({
+          trialIndex: trial.trial_index,
+          calls: mapCalls(trial.calls),
+        }))
+      : null,
   }));
   const groups = (data?.groups ?? []).map((g) => ({
     key: g.key,
@@ -188,6 +236,8 @@ export function mapCompareResponse(data) {
     facets: data?.facets ?? {},
     levelLabels: data?.level_labels ?? {},
     changedCount: data?.changed_count ?? 0,
+    // Scenarios by result for the chips; null while the server counts calls.
+    scenarioStatusCounts: data?.scenario_status_counts ?? null,
     count: data?.count ?? 0,
     page: data?.page ?? 1,
     pageSize: data?.page_size ?? COMPARE_PAGE_SIZE,
@@ -209,14 +259,17 @@ const retryServerFailures = (failureCount, error) => {
  * @param {{ page?: number, pageSize?: number, search?: string, filters?: Object, groupBy?: string, ordering?: string }} [opts]
  */
 export function compareRunsQueryOptions(envId, runIds, opts) {
+  const { liveViewEnabled = false, ...queryOpts } = opts ?? {};
   return {
-    queryKey: compareRunsKey(envId, runIds, opts),
-    queryFn: () => getRunComparison(envId, runIds, opts),
-    select: mapCompareResponse,
+    queryKey: compareRunsKey(envId, runIds, queryOpts),
+    queryFn: () => getRunComparison(envId, runIds, queryOpts),
+    select: (data) => mapCompareResponse(data, { liveViewEnabled }),
     enabled: Boolean(envId) && runIds.length >= 2,
     placeholderData: keepPreviousData,
     retry: retryServerFailures,
     staleTime: 1000 * 60 * 5,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     // A completed run can still have calls scoring (an eval added later, a
     // re-grade), so poll until none has any pending. A failed refetch stops
     // it: the last data would keep it pending.
@@ -225,12 +278,39 @@ export function compareRunsQueryOptions(envId, runIds, opts) {
       (query.state.data?.runs ?? []).some(
         (run) => run?.summary?.scoring?.pending > 0,
       )
-        ? 3000
+        ? MIN_FALLBACK_POLL_MS
         : false,
     meta: { errorHandled: true },
   };
 }
 
 export function useCompareRuns(envId, runIds, opts) {
-  return useQuery(compareRunsQueryOptions(envId, runIds, opts));
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(envId) && runIds.length >= 2;
+  const runIdSet = new Set(runIds.map(String));
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
+      Boolean(event.test_execution_id) &&
+      runIdSet.has(String(event.test_execution_id)),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({
+        queryKey: [...compareRunsKeyPrefix, envId],
+      });
+    },
+  });
+
+  return useQuery({
+    ...compareRunsQueryOptions(envId, runIds, opts),
+    refetchInterval: (queryState) =>
+      fallbackRefetchInterval(queryState, {
+        active:
+          queryState.state.status !== "error" &&
+          (queryState.state.data?.runs ?? []).some(
+            (run) => run?.summary?.scoring?.pending > 0,
+          ),
+        baseMs: MIN_FALLBACK_POLL_MS,
+      }),
+  });
 }

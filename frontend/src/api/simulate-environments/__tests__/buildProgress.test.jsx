@@ -69,7 +69,7 @@ describe("jobToBuildProgress", () => {
     expect(out.failure.retryable).toBe(false);
   });
 
-  it("maps a failure stage to its milestone's first pipeline step", () => {
+  it("maps a failure stage to its exact pipeline step", () => {
     const out = jobToBuildProgress(
       jobAt("failed", {
         failure: {
@@ -83,7 +83,7 @@ describe("jobToBuildProgress", () => {
     expect(out.running).toBe(false);
     expect(out.done).toEqual(["understand"]);
     expect(out.failure).toMatchObject({
-      stepId: "generate-env",
+      stepId: "build-env",
       retryable: true,
     });
     expect(out.failure.detail).toBe("Server wording for this failed build.");
@@ -106,6 +106,21 @@ describe("jobToBuildProgress", () => {
     expect(out.failure.detail).toBe(
       "the build asked for folder 'agents/support' but the harness read the repository root",
     );
+    expect(out.failure.retryable).toBe(false);
+  });
+
+  it("honors explicit retryable: true even when domain is not infrastructure", () => {
+    const out = jobToBuildProgress(
+      jobAt("failed", {
+        failure: {
+          stage: "building_environment",
+          domain: "environment",
+          retryable: true,
+          message: "Temporary upstream failure.",
+        },
+      }),
+    );
+    expect(out.failure.retryable).toBe(true);
   });
 
   it("leaves a failure with no cause outside our infrastructure as recorded", () => {

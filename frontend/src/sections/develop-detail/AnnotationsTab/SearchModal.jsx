@@ -28,7 +28,7 @@ const SearchModal = ({ peopleAssigned, onItemClick, isCheckable }) => {
       </StyledBox>
       <Typography
         color="text.secondary"
-        fontSize={12}
+        fontSize={11}
         fontWeight={600}
         padding={0.5}
         paddingTop={1}
@@ -59,7 +59,7 @@ const SearchModal = ({ peopleAssigned, onItemClick, isCheckable }) => {
             <Box display="flex" alignItems="center" gap={1}>
               {isCheckable && <Checkbox />}
               <img
-                src={"https://cdn-icons-png.flaticon.com/512/149/149071.png"}
+                src={"/assets/icons/navbar/ic_user.svg"}
                 alt={i.name}
                 onClick={onItemClick}
                 style={{
@@ -72,7 +72,7 @@ const SearchModal = ({ peopleAssigned, onItemClick, isCheckable }) => {
               <Typography
                 onClick={onItemClick}
                 color="text.primary"
-                fontSize={12}
+                fontSize={11}
               >
                 {i.name}
               </Typography>

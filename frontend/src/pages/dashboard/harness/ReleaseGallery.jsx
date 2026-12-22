@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Autocomplete,
@@ -22,6 +22,7 @@ import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
 import { useConnectedAgents } from "src/api/agents/connectedAgents";
 import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
+import { benchmarkReleaseFromApi } from "src/api/harness/publicBenchmarks.adapters";
 import {
   createHarnessAdaptation,
   createHarnessHostedAgent,
@@ -34,6 +35,16 @@ import { errorMessage, shortDigest } from "./harnessShared";
 
 // The agents an adaptation takes, as the agents list filters them.
 const PLATFORMS = [
+  {
+    value: "chat_endpoint",
+    label: "Chat endpoint (HTTP / OpenAI-compatible)",
+    filters: { source: ["others"], agent_type: ["text"] },
+  },
+  {
+    value: "playground",
+    label: "Playground chat agent",
+    filters: { source: ["playground"], agent_type: ["text"] },
+  },
   {
     value: "retell_chat",
     label: "Retell chat",
@@ -52,10 +63,12 @@ const PLATFORMS = [
 ];
 const AGENTS_LIMIT = 100;
 
-// Gateway names: the `vertex_ai/` prefix keeps the call on Vertex (the platform's own key).
+// Curated gateway model presets; self-hosted deployments can also enter any gateway model ID.
 const HOSTED_AGENT_MODELS = [
   { value: "vertex_ai/gemini-3.7-flash", label: "Gemini 3.7 Flash" },
   { value: "vertex_ai/gemini-3.8-flash", label: "Gemini 3.8 Flash" },
+  { value: "openai/gpt-4o-mini", label: "OpenAI GPT-4o mini" },
+  { value: "anthropic/claude-sonnet-4-5", label: "Claude Sonnet 4.5" },
 ];
 
 const originSummary = (origins = {}) =>
@@ -142,14 +155,21 @@ export function UseReleaseDialog({ release, open, onClose }) {
   const [version, setVersion] = useState(null);
   const [name, setName] = useState(release?.name || "");
   const [submitting, setSubmitting] = useState(false);
+  const inFlightRef = useRef(false);
   const [error, setError] = useState("");
   // One key per dialog, so a retried click cannot start a second adaptation. A key already spent
   // on another choice is replaced.
   const [idempotencyKey, setIdempotencyKey] = useState(harnessIdempotencyKey);
 
+  useEffect(() => {
+    if (!open) inFlightRef.current = false;
+  }, [open]);
+
   const ready = Boolean(suiteId && version?.id && name.trim());
 
   const submit = async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setSubmitting(true);
     setError("");
     try {
@@ -167,6 +187,7 @@ export function UseReleaseDialog({ release, open, onClose }) {
       if (requestError?.error === "idempotency_conflict")
         setIdempotencyKey(harnessIdempotencyKey());
       setError(errorMessage(requestError));
+      inFlightRef.current = false;
       setSubmitting(false);
     }
   };
@@ -257,11 +278,19 @@ export function HostedAgentDialog({ release, open, onClose }) {
   const [instructions, setInstructions] = useState("");
   const [model, setModel] = useState(HOSTED_AGENT_MODELS[0].value);
   const [submitting, setSubmitting] = useState(false);
+  const inFlightRef = useRef(false);
   const [error, setError] = useState("");
   const [idempotencyKey, setIdempotencyKey] = useState(harnessIdempotencyKey);
-  const ready = Boolean(suiteId && name.trim() && instructions.trim());
+  useEffect(() => {
+    if (!open) inFlightRef.current = false;
+  }, [open]);
+  const ready = Boolean(
+    suiteId && name.trim() && instructions.trim() && model.trim(),
+  );
 
   const submit = async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setSubmitting(true);
     setError("");
     try {
@@ -269,7 +298,7 @@ export function HostedAgentDialog({ release, open, onClose }) {
         suite_id: suiteId,
         name: name.trim(),
         instructions: instructions.trim(),
-        model,
+        model: model.trim(),
         idempotency_key: idempotencyKey,
       });
       queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
@@ -278,6 +307,7 @@ export function HostedAgentDialog({ release, open, onClose }) {
       if (requestError?.error === "idempotency_conflict")
         setIdempotencyKey(harnessIdempotencyKey());
       setError(errorMessage(requestError));
+      inFlightRef.current = false;
       setSubmitting(false);
     }
   };
@@ -315,19 +345,23 @@ export function HostedAgentDialog({ release, open, onClose }) {
           value={instructions}
           onChange={(event) => setInstructions(event.target.value)}
         />
-        <TextField
-          select
+        <Autocomplete
+          freeSolo
           size="small"
-          label="Model"
+          options={HOSTED_AGENT_MODELS.map((item) => item.value)}
           value={model}
-          onChange={(event) => setModel(event.target.value)}
-        >
-          {HOSTED_AGENT_MODELS.map((item) => (
-            <MenuItem key={item.value} value={item.value}>
-              {item.label}
-            </MenuItem>
-          ))}
-        </TextField>
+          inputValue={model}
+          onChange={(_event, next) => setModel(next || "")}
+          onInputChange={(_event, next) => setModel(next || "")}
+          renderInput={(params) => (
+            <TextField
+              {...params}
+              label="Model"
+              placeholder="e.g. openai/gpt-4o-mini or vertex_ai/gemini-3.8-flash"
+              helperText="Pick a preset or enter any model ID configured in your AI Gateway."
+            />
+          )}
+        />
         <TextField
           size="small"
           label="Environment name"
@@ -359,14 +393,26 @@ function ReleaseCard({ release, onUse, onHosted, onCustomize }) {
   const tools = release.tools || [];
   const parameters = release.policy?.parameters || [];
   const rules = release.policy?.agent_rules || [];
+  const benchmarkRelease = benchmarkReleaseFromApi(release.benchmark_release);
+  const isPublicBenchmark = Boolean(
+    benchmarkRelease || release.source === "public_benchmark",
+  );
   return (
     <Paper variant="outlined" sx={{ p: 2 }}>
       <Stack spacing={1}>
-        <Stack direction="row" alignItems="center" spacing={1}>
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          flexWrap="wrap"
+          useFlexGap
+        >
           <Typography variant="subtitle1" sx={{ flex: 1 }} noWrap>
             {release.name}
           </Typography>
-          {release.system ? (
+          {isPublicBenchmark ? (
+            <Chip size="small" variant="outlined" label="Public benchmark" />
+          ) : release.system ? (
             <Chip size="small" label="Future AGI" />
           ) : (
             <Chip
@@ -374,6 +420,14 @@ function ReleaseCard({ release, onUse, onHosted, onCustomize }) {
               color="primary"
               variant="outlined"
               label="Yours"
+            />
+          )}
+          {benchmarkRelease?.isSubset && benchmarkRelease.subsetLabel && (
+            <Chip
+              size="small"
+              color="warning"
+              variant="outlined"
+              label={benchmarkRelease.subsetLabel}
             />
           )}
           {release.parent && (
@@ -414,7 +468,7 @@ function ReleaseCard({ release, onUse, onHosted, onCustomize }) {
             variant="contained"
             disabled={!release.suites?.length}
             onClick={() => onUse(release)}
-            startIcon={<Iconify icon="solar:link-circle-linear" width={16} />}
+            startIcon={<Iconify icon="solar:link-circle-linear" width={14} />}
           >
             Use with my agent
           </Button>
@@ -423,7 +477,7 @@ function ReleaseCard({ release, onUse, onHosted, onCustomize }) {
             variant="outlined"
             disabled={!release.suites?.length}
             onClick={() => onHosted(release)}
-            startIcon={<Iconify icon="solar:cpu-bolt-linear" width={16} />}
+            startIcon={<Iconify icon="solar:cpu-bolt-linear" width={14} />}
           >
             Run our agent
           </Button>
@@ -435,7 +489,7 @@ function ReleaseCard({ release, onUse, onHosted, onCustomize }) {
               disabled={!release.suites?.length}
               onClick={() => onCustomize(release)}
               startIcon={
-                <Iconify icon="solar:pen-new-square-linear" width={16} />
+                <Iconify icon="solar:pen-new-square-linear" width={14} />
               }
             >
               Customize

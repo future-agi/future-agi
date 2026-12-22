@@ -77,14 +77,41 @@ vi.mock("../versions/VersionsPanel", () => ({
 vi.mock("../improvements/ImprovementsPanel", () => ({
   default: () => <div>improvements-body</div>,
 }));
+vi.mock("../settings/SettingsPanel", () => ({
+  default: () => <div>settings-body</div>,
+}));
 
 // No fixes unless an Improvements case says otherwise.
+vi.mock("../rl/RlTrainingView", () => ({
+  default: () => <div>rl-training-body</div>,
+}));
+vi.mock("../rl/RlTrainingTabBar", () => ({
+  default: () => <div>rl-tab-bar</div>,
+}));
+const rlAccess = vi.hoisted(() => ({ value: {} }));
+vi.mock("src/api/rl-training/rlAccess", () => ({
+  useRlAccess: () => rlAccess.value,
+}));
+const trainingRuns = vi.hoisted(() =>
+  vi.fn(() => ({ data: { count: 6, namedCount: 5 } })),
+);
+vi.mock("src/api/rl-training/trainingRuns", () => ({
+  useTrainingRuns: trainingRuns,
+  RUNS_PAGE_SIZE: 10,
+}));
+const earlierLocks = vi.hoisted(() => ({ value: {} }));
+vi.mock("src/api/rl-training/support", () => ({
+  useEarlierLocks: () => earlierLocks.value,
+}));
+
 const NO_FIXES = { fixes: [], count: 0, isLoading: false };
 const fixRuns = vi.hoisted(() => ({ value: null }));
 vi.mock("src/api/simulate-environments/fixRuns", () => ({
   useEnvironmentFixRuns: () => fixRuns.value,
 }));
 beforeEach(() => {
+  rlAccess.value = {};
+  earlierLocks.value = {};
   fixRuns.value = NO_FIXES;
 });
 
@@ -154,21 +181,132 @@ describe("WorkspacePanels", () => {
     expect(screen.getByText(/^overview-body/)).toBeInTheDocument();
   });
 
-  it("renders all workspace tabs with Overview first and Settings last once a run exists", () => {
+  it("groups the rail as Overview, World, Scenarios, Evaluations and Runs once a run exists, with Settings as a gear", () => {
     renderPanels({ envState: baseEnvState({ runs: [{ id: "r1" }] }) });
-    [
-      "Overview",
-      "World & tools",
+    expect(
+      screen
+        .getAllByRole("tab")
+        .map((tab) => tab.textContent.replace(/\d+/g, "")),
+    ).toEqual(["Overview", "World", "Scenarios", "Evaluations", "Runs"]);
+    expect(
+      screen.getByRole("button", { name: "Settings" }),
+    ).toBeInTheDocument();
+  });
+
+  it("lists a group's views in a second row, and only for the open group", () => {
+    renderPanels({ tab: "contract" });
+    expect(screen.getByRole("tab", { name: "World" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    const views = within(screen.getByRole("tablist", { name: "World views" }));
+    expect(views.getAllByRole("tab").map((t) => t.textContent)).toEqual([
+      "Tools & data",
       "Contract",
-      "Scenarios",
-      "Evaluations",
-      "Runs",
-      "Settings",
-    ].forEach((label) => {
-      expect(
-        screen.getByRole("tab", { name: new RegExp(label) }),
-      ).toBeInTheDocument();
+    ]);
+    expect(views.getByRole("tab", { name: "Contract" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  it("shows no second row on a group with one view", () => {
+    renderPanels({ tab: "scenarios" });
+    expect(screen.queryByRole("tablist", { name: /views$/ })).toBeNull();
+  });
+
+  it("opens Settings in a drawer over the open tab, without changing the tab", async () => {
+    const user = userEvent.setup();
+    const onTabChange = vi.fn();
+    renderPanels({ onTabChange, tab: "scenarios" });
+    expect(screen.queryByText("settings-body")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    expect(await screen.findByText("settings-body")).toBeInTheDocument();
+    expect(screen.getByText("scenarios-body")).toBeInTheDocument();
+    expect(onTabChange).not.toHaveBeenCalled();
+    // The open drawer is modal, so the page behind it is hidden from queries.
+    expect(
+      screen.getByRole("button", { name: "Settings", hidden: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("opens an old ?tab=settings link as the drawer over the Overview, and drops it on close", async () => {
+    const user = userEvent.setup();
+    const onTabChange = vi.fn();
+    renderPanels({ onTabChange, tab: "settings" });
+    expect(screen.getByText("settings-body")).toBeInTheDocument();
+    expect(screen.getByText(/^overview-body:/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("tab", { name: "Overview", hidden: true }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByTestId("tab-unavailable")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    // Replaces the history entry, so Back doesn't land on ?tab=settings again.
+    expect(onTabChange).toHaveBeenCalledWith("overview", {}, { replace: true });
+  });
+
+  it("names the Settings drawer as a dialog", async () => {
+    const user = userEvent.setup();
+    renderPanels();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    expect(
+      await screen.findByRole("dialog", { name: "Settings" }),
+    ).toBeInTheDocument();
+  });
+
+  it("names a waiting view by its second-row label", () => {
+    renderPanels({
+      tab: "world",
+      tabWaits: { world: { phase: "Writing the world", now: true } },
     });
+    expect(
+      screen.getByText(/Tools & data opens once it's written/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/World & tools opens/)).toBeNull();
+  });
+
+  it("keeps the waiting Scenarios search placeholder single-line and clipped so it cannot overlap the build status", () => {
+    renderPanels({
+      tab: "scenarios",
+      tabWaits: {
+        scenarios: { phase: "Writing and checking scenarios", now: true },
+      },
+    });
+    expect(
+      screen.getByText(
+        "Writing and checking scenarios… Scenarios opens once it's written.",
+      ),
+    ).toBeInTheDocument();
+    const placeholder = screen.getByText(
+      "Search scenarios by name, task or use case…",
+    );
+    expect(placeholder).toHaveClass("MuiTypography-noWrap");
+    const searchBox = placeholder.parentElement;
+    expect(getComputedStyle(searchBox).overflow).toBe("hidden");
+    expect(getComputedStyle(searchBox).minWidth).toMatch(/^0(px)?$/);
+  });
+
+  it("opens a group on its first view the build has written", async () => {
+    const user = userEvent.setup();
+    const onTabChange = vi.fn();
+    const { unmount } = renderPanels({
+      onTabChange,
+      tabWaits: { world: { phase: "Writing the world", now: true } },
+    });
+    await user.click(screen.getByRole("tab", { name: "World" }));
+    expect(onTabChange).toHaveBeenLastCalledWith("contract");
+    unmount();
+
+    // While every view in the group waits, it opens the first one.
+    renderPanels({
+      onTabChange,
+      tabWaits: {
+        world: { phase: "Writing the world", now: true },
+        contract: { phase: "Reading your agent", now: false },
+      },
+    });
+    await user.click(screen.getByRole("tab", { name: "World" }));
+    expect(onTabChange).toHaveBeenLastCalledWith("world");
   });
 
   it.each([
@@ -191,13 +329,11 @@ describe("WorkspacePanels", () => {
   it("hides the Runs tab until the environment has a run", () => {
     renderPanels();
     expect(screen.queryByRole("tab", { name: /Runs/ })).toBeNull();
-    ["Overview", "Contract", "Scenarios", "Evaluations", "Settings"].forEach(
-      (label) => {
-        expect(
-          screen.getByRole("tab", { name: new RegExp(label) }),
-        ).toBeInTheDocument();
-      },
-    );
+    ["Overview", "World", "Scenarios", "Evaluations"].forEach((label) => {
+      expect(
+        screen.getByRole("tab", { name: new RegExp(label) }),
+      ).toBeInTheDocument();
+    });
   });
 
   it("falls back to the Overview for ?tab=runs while there are no runs, and says why", () => {
@@ -207,6 +343,76 @@ describe("WorkspacePanels", () => {
     expect(screen.getByTestId("tab-unavailable")).toHaveTextContent(
       "Runs opens once this environment has a run. Showing the Overview.",
     );
+  });
+
+  describe("Training runs", () => {
+    const RL_ENV = { ...ENV, surface: "chat", buildStatus: "ready" };
+    const locked = { data: { locked: true, sessions: [] } };
+
+    it("joins Simulations under Runs once RL is in use, with its own line and a live dot", () => {
+      rlAccess.value = {
+        data: { locked: true, sessions: [{ status: "running" }] },
+      };
+      runsApi.useEnvironmentRuns.mockReturnValue({ runs: [{}], count: 2 });
+      renderPanels({
+        env: RL_ENV,
+        rlTraining: true,
+        tab: "rl-training",
+        counts: { scenarios: 0, evals: 0 },
+      });
+      const views = screen.getByRole("tablist", { name: "Runs views" });
+      expect(
+        within(views)
+          .getAllByRole("tab")
+          .map((tab) => tab.textContent),
+      ).toEqual(["Simulations2", "Training runs5"]);
+      // The group leaves the counting to its views.
+      expect(screen.getByRole("tab", { name: "Runs" })).toBeInTheDocument();
+      expect(
+        within(views).getByRole("img", { name: "Training run live" }),
+      ).toBeInTheDocument();
+      expect(screen.getByText("rl-training-body")).toBeInTheDocument();
+      expect(screen.getByText("rl-tab-bar")).toBeInTheDocument();
+    });
+
+    it("keeps Training runs after Unlock while earlier locks hold runs", () => {
+      rlAccess.value = { data: { locked: false, sessions: [] } };
+      earlierLocks.value = { data: [{ id: "lock-1" }] };
+      renderPanels({ env: RL_ENV, rlTraining: true, tab: "rl-training" });
+      expect(screen.getByText("rl-training-body")).toBeInTheDocument();
+    });
+
+    it("reads training runs only while the Runs group is open", () => {
+      rlAccess.value = locked;
+      renderPanels({ env: RL_ENV, rlTraining: true, tab: "overview" });
+      expect(trainingRuns).toHaveBeenLastCalledWith(RL_ENV.id, {
+        enabled: false,
+      });
+    });
+
+    it("keeps the Simulations row as it was", () => {
+      rlAccess.value = locked;
+      runsApi.useEnvironmentRuns.mockReturnValue({ runs: [{}], count: 2 });
+      renderPanels({ env: RL_ENV, rlTraining: true, tab: "runs" });
+      expect(screen.getByText("runs-body")).toBeInTheDocument();
+      expect(screen.queryByText("rl-tab-bar")).toBeNull();
+    });
+
+    it("stays hidden until rl-access says locked or has sessions, or where RL is off", () => {
+      rlAccess.value = { data: { locked: false, sessions: [] } };
+      const { unmount } = renderPanels({
+        env: RL_ENV,
+        rlTraining: true,
+        tab: "rl-training",
+      });
+      expect(screen.getByTestId("tab-unavailable")).toHaveTextContent(
+        "Training runs opens once RL training is set up here.",
+      );
+      unmount();
+      rlAccess.value = locked;
+      renderPanels({ env: RL_ENV, tab: "rl-training" });
+      expect(screen.queryByText("rl-training-body")).toBeNull();
+    });
   });
 
   it("shows no notice on a tab that is there", () => {
@@ -227,12 +433,23 @@ describe("WorkspacePanels", () => {
     expect(screen.queryByText(/^overview-body:/)).toBeNull();
   });
 
-  it.each([undefined, { runs: 4 }])("keeps the requested Runs tab after a cold history failure (%j)", (overviewCounts) => {
-    runsApi.useEnvironmentRuns.mockReturnValue({ runs: [], count: null, error: new Error("offline"), isLoading: false });
-    renderPanels({ tab: "runs", overviewCounts });
-    expect(screen.getByRole("tab", { name: /Runs/ })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText("runs-body")).toBeInTheDocument();
-  });
+  it.each([undefined, { runs: 4 }])(
+    "keeps the requested Runs tab after a cold history failure (%j)",
+    (overviewCounts) => {
+      runsApi.useEnvironmentRuns.mockReturnValue({
+        runs: [],
+        count: null,
+        error: new Error("offline"),
+        isLoading: false,
+      });
+      renderPanels({ tab: "runs", overviewCounts });
+      expect(screen.getByRole("tab", { name: /Runs/ })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(screen.getByText("runs-body")).toBeInTheDocument();
+    },
+  );
 
   it("does not show the Runs tab on other tabs while the runs are loading", () => {
     runsApi.useEnvironmentRuns.mockReturnValue({ runs: [], isLoading: true });
@@ -353,13 +570,12 @@ describe("WorkspacePanels", () => {
     );
   });
 
-  it("puts World & tools between Overview and Contract", () => {
-    renderPanels();
-    const names = screen
+  it("puts Tools & data before Contract in World", () => {
+    renderPanels({ tab: "world" });
+    const names = within(screen.getByRole("tablist", { name: "World views" }))
       .getAllByRole("tab")
-      .map((tab) => tab.textContent)
-      .slice(0, 3);
-    expect(names).toEqual(["Overview", "World & tools", "Contract"]);
+      .map((tab) => tab.textContent);
+    expect(names.slice(0, 2)).toEqual(["Tools & data", "Contract"]);
   });
 
   it("renders the World & tools body on its tab", () => {
@@ -367,15 +583,14 @@ describe("WorkspacePanels", () => {
     expect(screen.getByText("world-body")).toBeInTheDocument();
   });
 
-  it("explains the World & tools tab on hover", async () => {
+  // Hover hints fired on every pass of the cursor across the rail.
+  it("shows no hover hint on the rail or the second row", async () => {
     const user = userEvent.setup();
-    renderPanels();
-    await user.hover(screen.getByText("World & tools"));
-    expect(
-      await screen.findByText(
-        "What your agent talks to during a run: the data and the tools that answer its calls.",
-      ),
-    ).toBeInTheDocument();
+    renderPanels({ tab: "world" });
+    await user.hover(screen.getByRole("tab", { name: "World" }));
+    await user.hover(screen.getByRole("tab", { name: "Tools & data" }));
+    await act(() => new Promise((r) => setTimeout(r, 700)));
+    expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
   it("hands the Contract tab the builder chat it was given, and none otherwise", () => {
@@ -411,11 +626,16 @@ describe("WorkspacePanels", () => {
     expect(screen.queryByText(/^overview-body:/)).toBeNull();
   });
 
-  it("fires onTabChange when a tab is clicked", async () => {
+  it("fires onTabChange with a group's first view, and with a view picked in the second row", async () => {
     const user = userEvent.setup();
     const onTabChange = vi.fn();
-    renderPanels({ onTabChange });
+    const { unmount } = renderPanels({ onTabChange });
 
+    await user.click(screen.getByRole("tab", { name: "World" }));
+    expect(onTabChange).toHaveBeenCalledWith("world");
+    unmount();
+
+    renderPanels({ onTabChange, tab: "world" });
     await user.click(screen.getByRole("tab", { name: /Contract/ }));
     expect(onTabChange).toHaveBeenCalledWith("contract");
   });
@@ -589,12 +809,18 @@ describe("Versions tab", () => {
     expect(screen.queryByRole("tab", { name: /History/ })).toBeNull();
   });
 
-  it("is shown and renders the versions body when versioning is on", () => {
+  // History covers environment, agent and scenario versions, so it keeps a
+  // rail tab of its own, with no second row.
+  it("is shown as its own rail tab and renders the versions body when versioning is on", () => {
     renderPanels({
       env: { ...ENV, versioning: { enabled: true, nudges_enabled: false } },
       tab: "versions",
     });
-    expect(screen.getByRole("tab", { name: /History/ })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /History/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.queryByRole("tablist", { name: /views$/ })).toBeNull();
     expect(screen.getByText("versions-body")).toBeInTheDocument();
   });
 
@@ -644,5 +870,15 @@ describe("Improvements tab", () => {
       "true",
     );
     expect(screen.getByText("improvements-body")).toBeInTheDocument();
+  });
+});
+
+describe("WorkspacePanels scroll clearance", () => {
+  it("reserves bottom padding on the scrollable body so trailing content clears the fixed bottom-right assistant", () => {
+    renderPanels({ tab: "overview" });
+    const scrollContainer = screen.getByTestId("workspace-panel-scroll");
+    const styles = window.getComputedStyle(scrollContainer);
+    expect(styles.overflow).toBe("auto");
+    expect(parseInt(styles.paddingBottom, 10)).toBeGreaterThanOrEqual(124);
   });
 });

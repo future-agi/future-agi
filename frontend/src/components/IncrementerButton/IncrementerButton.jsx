@@ -44,6 +44,7 @@ const IncrementerButton = forwardRef(
     >
       <IconButton
         size="small"
+        aria-label="Decrease"
         onClick={onDecrease}
         disabled={disabledDecrease}
         sx={{ flex: 1 }}
@@ -53,7 +54,7 @@ const IncrementerButton = forwardRef(
             color: "text.disabled",
           }}
           icon="solar:minus-linear"
-          width={16}
+          width={14}
         />
       </IconButton>
 
@@ -71,6 +72,7 @@ const IncrementerButton = forwardRef(
 
       <IconButton
         size="small"
+        aria-label="Increase"
         onClick={onIncrease}
         disabled={disabledIncrease}
         sx={{ flex: 1 }}
@@ -80,7 +82,7 @@ const IncrementerButton = forwardRef(
             color: "text.disabled",
           }}
           icon="solar:add-linear"
-          width={16}
+          width={14}
         />
       </IconButton>
     </Stack>

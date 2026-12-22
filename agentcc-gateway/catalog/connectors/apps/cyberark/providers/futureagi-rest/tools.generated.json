@@ -1,0 +1,667 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.cyberark.com/privilege-cloud-standard/latest/en/content/webservices/implementing%20privileged%20account%20security%20web%20services%20.htm",
+    "sha256": "ca35a52c48028f8e48d5d0f32d44cc079b556f27806654c77173cfda996e80b8"
+  },
+  "tools": [
+    {
+      "name": "list_cyberark_safes",
+      "title": "List CyberArk PAM cyberark safes",
+      "description": "Retrieve a paginated list of cyberark safes from CyberArk PAM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/safes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "managing_cpm": {
+            "type": "string",
+            "description": "Filter by CPM name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cyberark safes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyberark.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cyberark_safe",
+      "title": "Get CyberArk PAM cyberark safe",
+      "description": "Fetch full details for one CyberArk PAM cyberark safe by cyberark_safe_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/safes/{cyberark_safe_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "managing_cpm": {
+            "type": "string",
+            "description": "Filter by CPM name"
+          },
+          "cyberark_safe_id": {
+            "type": "string",
+            "description": "CyberArk PAM cyberark safe identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyberark.com",
+        "required": [
+          "cyberark_safe_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cyberark_safe",
+      "title": "Create CyberArk PAM cyberark safe",
+      "description": "Create a new cyberark safe record in CyberArk PAM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/safes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "managing_cpm": {
+            "type": "string",
+            "description": "Filter by CPM name"
+          },
+          "safe_name": {
+            "type": "string",
+            "description": "Unique safe name"
+          },
+          "retention_days": {
+            "type": "integer",
+            "description": "Activity retention days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyberark.com",
+        "required": [
+          "safe_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cyberark_safe",
+      "title": "Delete CyberArk PAM cyberark safe",
+      "description": "Permanently delete a cyberark safe from CyberArk PAM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/safes/{cyberark_safe_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "managing_cpm": {
+            "type": "string",
+            "description": "Filter by CPM name"
+          },
+          "cyberark_safe_id": {
+            "type": "string",
+            "description": "CyberArk PAM cyberark safe identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyberark.com",
+        "required": [
+          "cyberark_safe_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_privileged_accounts",
+      "title": "List CyberArk PAM privileged accounts",
+      "description": "Retrieve a paginated list of privileged accounts from CyberArk PAM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum privileged accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyberark.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_privileged_account",
+      "title": "Get CyberArk PAM privileged account",
+      "description": "Fetch full details for one CyberArk PAM privileged account by privileged_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/accounts/{privileged_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "privileged_account_id": {
+            "type": "string",
+            "description": "CyberArk PAM privileged account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyberark.com",
+        "required": [
+          "privileged_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_privileged_accounts",
+      "title": "Search CyberArk PAM privileged accounts",
+      "description": "Search and filter CyberArk PAM privileged accounts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/accounts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for privileged accounts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyberark.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_privileged_account",
+      "title": "Create CyberArk PAM privileged account",
+      "description": "Create a new privileged account record in CyberArk PAM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Target host address"
+          },
+          "platform_id": {
+            "type": "string",
+            "description": "CyberArk platform ID"
+          },
+          "safe_name": {
+            "type": "string",
+            "description": "Containing safe name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyberark.com",
+        "required": [
+          "address",
+          "platform_id",
+          "safe_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_privileged_account",
+      "title": "Update CyberArk PAM privileged account",
+      "description": "Update fields on an existing CyberArk PAM privileged account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/accounts/{privileged_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "privileged_account_id": {
+            "type": "string",
+            "description": "CyberArk PAM privileged account identifier"
+          },
+          "address": {
+            "type": "string",
+            "description": "Target host address"
+          },
+          "platform_id": {
+            "type": "string",
+            "description": "CyberArk platform ID"
+          },
+          "safe_name": {
+            "type": "string",
+            "description": "Containing safe name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyberark.com",
+        "required": [
+          "privileged_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_safe_members",
+      "title": "List CyberArk PAM safe members",
+      "description": "Retrieve a paginated list of safe members from CyberArk PAM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/safe-members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum safe members per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyberark.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_safe_member",
+      "title": "Get CyberArk PAM safe member",
+      "description": "Fetch full details for one CyberArk PAM safe member by safe_member_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/safe-members/{safe_member_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "safe_member_id": {
+            "type": "string",
+            "description": "CyberArk PAM safe member identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyberark.com",
+        "required": [
+          "safe_member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_safe_member",
+      "title": "Create CyberArk PAM safe member",
+      "description": "Create a new safe member record in CyberArk PAM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/safe-members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "member_name": {
+            "type": "string",
+            "description": "Directory user or group"
+          },
+          "safe_name": {
+            "type": "string",
+            "description": "Target safe name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyberark.com",
+        "required": [
+          "member_name",
+          "safe_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_safe_member",
+      "title": "Delete CyberArk PAM safe member",
+      "description": "Permanently delete a safe member from CyberArk PAM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/safe-members/{safe_member_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "safe_member_id": {
+            "type": "string",
+            "description": "CyberArk PAM safe member identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyberark.com",
+        "required": [
+          "safe_member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_epv_platforms",
+      "title": "List CyberArk PAM epv platforms",
+      "description": "Retrieve a paginated list of epv platforms from CyberArk PAM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/platforms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "system_type": {
+            "type": "string",
+            "description": "Filter by target OS"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum epv platforms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyberark.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_epv_platform",
+      "title": "Get CyberArk PAM epv platform",
+      "description": "Fetch full details for one CyberArk PAM epv platform by epv_platform_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/platforms/{epv_platform_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "system_type": {
+            "type": "string",
+            "description": "Filter by target OS"
+          },
+          "epv_platform_id": {
+            "type": "string",
+            "description": "CyberArk PAM epv platform identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyberark.com",
+        "required": [
+          "epv_platform_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_epv_platforms",
+      "title": "Search CyberArk PAM epv platforms",
+      "description": "Search and filter CyberArk PAM epv platforms by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/platforms/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "system_type": {
+            "type": "string",
+            "description": "Filter by target OS"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for epv platforms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyberark.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "checkout_cyberark_secret",
+      "title": "Checkout CyberArk Secret",
+      "description": "Retrieve an audited privileged credential from a CyberArk safe.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/accounts/{account_id}/password/retrieve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Privileged account ID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Audit justification"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyberark.com",
+        "required": [
+          "account_id",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "rotate_cyberark_credential",
+      "title": "Rotate CyberArk Credential",
+      "description": "Trigger immediate CPM password rotation on a privileged account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/accounts/{account_id}/change"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Privileged account ID"
+          },
+          "change_entire_group": {
+            "type": "boolean",
+            "description": "Rotate linked group"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyberark.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

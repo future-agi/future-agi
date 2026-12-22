@@ -6,6 +6,12 @@ export const Events = {
   resetPasswordRequest: "Password Reset Requested",
   passwordChangeEvents: "Password Change Events",
   newUserSignUp: "Signup_details_submitted",
+  // A sign-up submit that did not go through, with a constant reason only.
+  signupSubmitFailed: "Signup_submit_failed",
+  // No reCAPTCHA token for an auth request, with a constant reason and action.
+  recaptchaTokenFailed: "Recaptcha_token_failed",
+  // A refused social sign-in shown on the login page, with reason_code and provider only.
+  authDeniedShown: "auth_denied_shown",
   signInPageVisited: "Sign In Page Visited", //
   forgotPassPageVisited: "Forgot Password Initial Page Visited", //
   changePassPageVisitied: "Forgot Password (Change Password Page)", //
@@ -501,6 +507,24 @@ export const Events = {
   agixSpanClicked: "agix_span_clicked",
   agixMetricChipClicked: "agix_metric_chip_clicked",
 
+  // Insights hub (sections/insights-hub). Properties: project_id (null on the
+  // "pick a project" page), tab; a tab change sends from_tab and to_tab.
+  insightsHubViewed: "insights_hub_viewed",
+  insightsHubTabChanged: "insights_hub_tab_changed",
+  // Topics (sections/topics/explore). Properties: project_id, lens. A
+  // topic page sends topics_topic_opened however it opens; a hand-off also
+  // sends `to` (ask or reports).
+  topicsTopicOpened: "topics_topic_opened",
+  topicsBridgeClicked: "topics_bridge_clicked",
+  // The change explainer (sections/topics/why). Ids and fixed words
+  // only, never the explanation's text: viewed sends project_id,
+  // explanation_id, verdict_kind, family and confidence; a chip opened sends
+  // project_id, explanation_id, source (the lane) and state; the verdict's
+  // action clicked sends project_id, explanation_id, action and verdict_kind.
+  whyExplainerViewed: "why_explainer_viewed",
+  whyChipOpened: "why_chip_opened",
+  whyActionClicked: "why_action_clicked",
+
   // Sessions
   observeSessionidClicked: "Observe_sessionid_clicked",
 
@@ -667,4 +691,22 @@ export const Events = {
   workspaceCreateRequestSubmitted:
     "Workspace_create_workspaces_request_submitted",
   workspaceNewWorkspaceSelected: "Workspace_new_workspace_selected",
+
+  //launch waitlist
+  waitlistViewed: "waitlist_viewed",
+  waitlistPostClicked: "waitlist_post_clicked",
+  waitlistPostSubmitted: "waitlist_post_submitted",
+  waitlistCallClicked: "waitlist_call_clicked",
+
+  // Simulate environment build funnel
+  simulateBuildDrawerOpened: "simulate_build_drawer_opened",
+  simulateBuildPathSelected: "simulate_build_path_selected",
+  simulateBuildSourcePrepared: "simulate_build_source_prepared",
+  simulateBuildPreflightCompleted: "simulate_build_preflight_completed",
+  simulateBuildSubmitted: "simulate_build_submitted",
+
+  // Onboarding API key & first trace
+  onboardingStartHereClicked: "onboarding_start_here_clicked",
+  onboardingApiKeyCreated: "onboarding_api_key_created",
+  onboardingNextStepClicked: "onboarding_next_step_clicked",
 };

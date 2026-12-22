@@ -14,11 +14,12 @@ import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Any, Literal, NotRequired, Required, TypedDict
 
 import jsonpatch
 
-from simulate.services.harness_versioning import archives, hashing
+from simulate.services.harness_versioning import archives, hashing, world_sqlite
 from simulate.services.harness_versioning.diffs import _CONTRACT_IGNORED_FIELDS
 
 # Kinds in the order a review lists them.
@@ -146,6 +147,8 @@ class SavedChange(TypedDict):
     affects: list[str] | str
     graded: bool
     revalidate: list[str]
+    # The member keys `revalidate` named when the version was saved, kept because a key survives a rename.
+    revalidate_keys: NotRequired[list[str]]
 
 
 def saved_changes(documents: Any) -> list[SavedChange]:
@@ -164,21 +167,22 @@ def saved_changes(documents: Any) -> list[SavedChange]:
         ):
             continue
         affects = one.get("affects")
-        changes.append(
-            SavedChange(
-                id=str(one.get("id") or ""),
-                kind=str(one.get("kind") or ""),
-                key=str(one.get("key") or ""),
-                action=str(one.get("action") or ""),
-                summary=str(one.get("summary") or ""),
-                decision=one["decision"],
-                affects=affects
-                if isinstance(affects, str)
-                else [str(key) for key in affects or []],
-                graded=one.get("graded") is True,
-                revalidate=[str(key) for key in one.get("revalidate") or []],
-            )
+        change = SavedChange(
+            id=str(one.get("id") or ""),
+            kind=str(one.get("kind") or ""),
+            key=str(one.get("key") or ""),
+            action=str(one.get("action") or ""),
+            summary=str(one.get("summary") or ""),
+            decision=one["decision"],
+            affects=affects
+            if isinstance(affects, str)
+            else [str(key) for key in affects or []],
+            graded=one.get("graded") is True,
+            revalidate=[str(key) for key in one.get("revalidate") or []],
         )
+        if one.get("revalidate_keys"):
+            change["revalidate_keys"] = [str(key) for key in one["revalidate_keys"]]
+        changes.append(change)
     return changes
 
 
@@ -265,8 +269,9 @@ def whole_documents(
 ) -> set[str]:
     """The keyed documents that cannot be split into items without losing content: not JSON of the expected shape,
     an entry without its key, or two entries with one key; with ``other`` (the tree it is compared with), also a
-    listed document whose data next to its entries differs between the two. Such a document is reviewed as one
-    file, so nothing in it can change unseen."""
+    listed document whose data next to its entries differs between the two. An empty value there (`limits: {}`)
+    reads as unset, as the actors writer leaves it out. Such a document is reviewed as one file, so nothing in it
+    can change unseen."""
     whole = _malformed(files)
     if other is not None:
         whole |= _malformed(other)
@@ -275,7 +280,11 @@ def whole_documents(
                 continue
             sides = [read_json(tree[document]) for tree in (files, other)]
             rest = [
-                {name: one for name, one in side.items() if name != field}
+                {
+                    name: one
+                    for name, one in side.items()
+                    if name != field and one not in (None, {}, [])
+                }
                 if isinstance(side, dict)
                 else {}
                 for side in sides
@@ -344,11 +353,29 @@ def _shared_keys(files: Mapping[str, bytes]) -> set[str]:
 INDEX_ENTRY = "_index"
 
 
+def _folder_key(folder: Any) -> str:
+    if not isinstance(folder, str):
+        return ""
+    parts = [
+        part
+        for part in PurePosixPath(folder.strip()).parts
+        if part not in ("", ".", "/")
+    ]
+    if not parts or ".." in parts:
+        return ""
+    if parts[0] in hashing.SCENARIO_ROOTS:
+        return parts[1] if len(parts) >= 2 else ""
+    return parts[-1]
+
+
 def index_key(entry: Any) -> str:
-    """The scenario folder a suite index entry stands for: its name, else its scenario key; empty when neither."""
+    """The scenario folder a suite index entry stands for: its folder name when
+    present, else its name, else its scenario key; empty when none."""
     if not isinstance(entry, dict):
         return ""
-    return str(entry.get("name") or entry.get("scenario_key") or "")
+    return _folder_key(entry.get("folder")) or str(
+        entry.get("name") or entry.get("scenario_key") or ""
+    )
 
 
 def _scenario_items(files: Mapping[str, bytes], whole: set[str]) -> list[Item]:
@@ -506,27 +533,15 @@ def _world_tables(path: str, data: bytes | None) -> dict[str, dict[str, str]] | 
             handle.write(data)
             handle.flush()
             try:
-                connection = sqlite3.connect(f"file:{handle.name}?mode=ro", uri=True)
-                try:
-                    names = [
-                        row[0]
-                        for row in connection.execute(
-                            "select name from sqlite_master where type = 'table' and name not like 'sqlite_%'"
-                        )
-                    ]
+                with world_sqlite.open_world(handle.name) as connection:
                     tables = {}
-                    for name in names:
-                        quoted = '"' + name.replace('"', '""') + '"'
-                        keys = [
-                            row[1]
-                            for row in connection.execute(
-                                "select * from pragma_table_info(?)", (name,)
-                            )
-                            if row[5]
-                        ]
+                    for name in world_sqlite.table_names(connection):
+                        info = world_sqlite.table_columns(connection, name)
+                        keys = [row[1] for row in info if row[5]]
                         tables[name] = {}
                         # A table name cannot be a parameter: it is quoted, and read from the
-                        # file's own sqlite_master, never from a request.
+                        # file's own sqlite_schema, never from a request.
+                        quoted = world_sqlite.quoted(name)
                         rows = connection.execute(f"select * from {quoted}")  # noqa: S608
                         columns = [one[0] for one in rows.description]
                         for index, row in enumerate(rows):
@@ -540,8 +555,6 @@ def _world_tables(path: str, data: bytes | None) -> dict[str, dict[str, str]] | 
                                 repr(sorted(record.items())).encode()
                             ).hexdigest()
                     return tables
-                finally:
-                    connection.close()
             except sqlite3.DatabaseError:
                 return None
     return None

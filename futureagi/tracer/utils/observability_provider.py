@@ -1,12 +1,17 @@
 import copy
+import hashlib
 import json
 import random
+import re
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import requests
 import structlog
+from django.db import DatabaseError
 from django.db.models import Q
 from django.utils import timezone
 
@@ -14,7 +19,7 @@ from accounts.models.organization import Organization
 from tfc.temporal import temporal_activity
 from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
 from tracer.models.observation_span import ObservationSpan
-from tracer.models.project import ProjectSourceChoices
+from tracer.models.project import Project, ProjectSourceChoices
 from tracer.models.trace import Trace
 from tracer.serializers.observability_provider import ObservabilityProviderSerializer
 from tracer.services.observability_providers import (
@@ -22,11 +27,35 @@ from tracer.services.observability_providers import (
     ObservabilityService,
     RetellConfigurationError,
     RetellCursorRejected,
+    VapiConfigurationError,
 )
+from tracer.services.simulation_visibility import (
+    RESOURCE_MARK_KEY,
+    SIMULATION_MARK_KEY,
+    SIMULATION_ORIGIN_VALUE,
+    classify_provider_call_simulation,
+    is_marked_span_attributes,
+)
+from tracer.services.simulator_phones import (
+    SIMULATOR_PHONE_NUMBERS,
+    all_simulator_phone_numbers,
+)
+from tracer.utils import pii_scrubber
 from tracer.utils.bland import normalize_bland_data
 from tracer.utils.eleven_labs import normalize_eleven_labs_data
-from tracer.utils.otel import ResourceLimitError, get_or_create_project
-from tracer.utils.retell import normalize_retell_data
+from tracer.utils.otel import (
+    CallAttributes,
+    ConversationAttributes,
+    ResourceLimitError,
+    get_or_create_project,
+)
+from tracer.utils.pii_scrubber import (
+    PIIScrubError,
+    scrub_pii_in_value,
+    scrub_span_attributes,
+)
+from tracer.utils.pii_settings import get_pii_settings_for_projects, project_workspace
+from tracer.utils.retell import PROVIDER_LOG_ISSUE_MESSAGES, normalize_retell_data
 from tracer.utils.twilio_calls import normalize_twilio_data
 from tracer.utils.usage_emit import emit_span_ingestion_usage
 from tracer.utils.vapi import normalize_vapi_data
@@ -46,6 +75,9 @@ RETELL_BEHIND_WARN = timedelta(minutes=20)
 RETELL_BEHIND_ERROR = timedelta(hours=6)
 RETELL_BACKOFF_BASE = timedelta(minutes=10)
 RETELL_BACKOFF_MAX = timedelta(hours=6)
+PROVIDER_ERROR_BACKOFF_THRESHOLD = 3
+PROVIDER_ERROR_BACKOFF_BASE = timedelta(minutes=10)
+PROVIDER_ERROR_BACKOFF_MAX = timedelta(hours=6)
 RETELL_MAX_BACKOFF_EXPONENT = 6
 RETELL_MAX_FAILED_RUNS = 3
 RETELL_MAX_WINDOW_RESTARTS = 3
@@ -81,6 +113,15 @@ def fetch_observability_logs(
     ``provider_id`` when one is given. Any bound given makes this a manual,
     single-provider run that requires ``provider_id`` and ignores ``enabled``.
     """
+    from tracer.services.collector_ingest import provider_import_poll_enabled
+
+    if not provider_import_poll_enabled():
+        logger.info(
+            "provider_observability_poll_disabled",
+            provider_id=str(provider_id) if provider_id is not None else None,
+        )
+        return
+
     scheduled = start_time is None and end_time is None
 
     start_dt = None
@@ -100,17 +141,45 @@ def fetch_observability_logs(
     activity_started = timezone.now()
     deadline = activity_started + RETELL_ACTIVITY_BUDGET
 
+    provider_ids: list[Any]
     if scheduled:
         if provider_id is not None:
             provider_ids = [
                 provider_id
             ]  # single-provider dispatch: unchanged, no shuffle
         else:
-            provider_ids = list(
-                ObservabilityProvider.objects.filter(enabled=True).values_list(
-                    "id", flat=True
-                )
+            # Primary, not a replica: a lagging copy can miss a committed reset
+            # and raise a false stale alert below.
+            enabled = ObservabilityProvider.objects.using("default").filter(
+                enabled=True
             )
+            rows = enabled.values_list(
+                "id",
+                "provider",
+                "last_fetched_at",
+                "created_at",
+                "poll_state__retell_started_at",
+                "poll_state__retell__last_terminal_error",
+            )
+            provider_ids = []
+            for (
+                pid,
+                kind,
+                watermark,
+                created_at,
+                started_at,
+                terminal_error,
+            ) in rows.iterator():
+                provider_ids.append(pid)
+                if kind == ProviderChoices.RETELL:
+                    _log_watermark_age(
+                        pid,
+                        timezone.now(),
+                        watermark,
+                        created_at,
+                        started_at,
+                        terminal_error=terminal_error,
+                    )
             random.shuffle(
                 provider_ids
             )  # F1: a starved tail rotates between firings instead of always being last
@@ -176,6 +245,14 @@ def fetch_logs_for_provider(
     end_time: datetime | None,
     deadline: datetime | None = None,
 ) -> StoreOutcome | None:
+    from tracer.services.collector_ingest import provider_import_poll_enabled
+
+    if not provider_import_poll_enabled():
+        logger.info(
+            "provider_observability_poll_disabled",
+            provider_id=str(provider_id),
+        )
+        return None
     try:
         provider = ObservabilityProvider.objects.get(id=provider_id)
     except ObservabilityProvider.DoesNotExist:
@@ -192,25 +269,55 @@ def fetch_logs_for_provider(
                 reason="not_found",
             )
         return None
+    if scheduled and _is_sync_health_in_backoff(provider, now=timezone.now()):
+        logger.info(
+            "provider_poll_skipped_backoff",
+            provider_id=str(provider_id),
+            provider_type=provider.provider,
+        )
+        return None
+    provider.__dict__["_retell_backoff_skipped"] = False
+    provider.__dict__["_retell_window_restarted"] = False
+    provider.__dict__["_last_key_validation_error"] = None
     try:
         if provider.provider == ProviderChoices.RETELL:
-            return (
+            outcome = (
                 _poll_retell_provider(provider, deadline=deadline)
                 if scheduled
                 else _manual_retell_run(
                     provider, start_time=start_time, end_time=end_time
                 )
             )
-        # F1: the activity deadline only bounds Retell's own page loop; other
-        # providers' single-request polls ignore it.
-        return _poll_other_provider(provider, start_time=start_time, end_time=end_time)
+        else:
+            # F1: the activity deadline only bounds Retell's own page loop; other
+            # providers' single-request polls ignore it.
+            outcome = _poll_other_provider(
+                provider, start_time=start_time, end_time=end_time
+            )
+        key_error = getattr(provider, "_last_key_validation_error", None)
+        if isinstance(key_error, str) and key_error:
+            _record_provider_sync_error(provider, key_error)
+        elif getattr(provider, "_retell_backoff_skipped", False) or getattr(
+            provider, "_retell_window_restarted", False
+        ):
+            pass
+        elif outcome is not None:
+            _record_provider_sync_success(provider)
+        elif scheduled and provider.provider == ProviderChoices.RETELL:
+            _record_provider_sync_error(provider, "sync_failed")
+        return outcome
     except requests.HTTPError as exc:
         status = getattr(getattr(exc, "response", None), "status_code", None)
         if provider.provider == ProviderChoices.RETELL and status in (401, 403):
+            if scheduled:
+                _record_retell_terminal_error(provider, "auth_failed")
+                _record_provider_sync_error(provider, "auth_failed")
             logger.error(
                 "retell_auth_failed", provider_id=str(provider_id), status_code=status
             )
         elif provider.provider != ProviderChoices.RETELL and status in (401, 403):
+            if scheduled:
+                _record_provider_sync_error(provider, "auth_failed")
             logger.error(
                 "authentication_failed_for_provider",
                 provider_type=provider.provider,
@@ -226,8 +333,20 @@ def fetch_logs_for_provider(
             )
         return None
     except RetellConfigurationError as exc:
+        if scheduled and provider.provider == ProviderChoices.RETELL:
+            _record_retell_terminal_error(provider, "configuration_error")
+            _record_provider_sync_error(provider, "configuration_error")
         logger.error(
             "retell_configuration_error",
+            provider_id=str(provider_id),
+            error_type=type(exc).__name__,
+        )
+        return None
+    except VapiConfigurationError as exc:
+        if scheduled and "refused:" not in str(exc):
+            _record_provider_sync_error(provider, "configuration_error")
+        logger.error(
+            "vapi_configuration_error",
             provider_id=str(provider_id),
             error_type=type(exc).__name__,
         )
@@ -272,6 +391,231 @@ def _write_retell_state(provider_id, retell_state: dict) -> bool:
     return False
 
 
+def _record_retell_terminal_error(provider, reason: str) -> None:
+    """Persist a non-transient Retell auth/config failure so repeated cycles do not
+    re-emit retell_watermark_stale errors until a poll succeeds again."""
+    state = _read_retell_state(provider)
+    if state.get("last_terminal_error") == reason:
+        return
+    state["last_terminal_error"] = reason
+    _write_retell_state(provider.id, state)
+
+
+def _read_sync_health(provider) -> dict[str, Any]:
+    raw = provider.poll_state if isinstance(provider.poll_state, dict) else {}
+    health = raw.get("sync_health")
+    return copy.deepcopy(health) if isinstance(health, dict) else {}
+
+
+def _update_sync_health(provider_id, build_health) -> dict[str, Any] | None:
+    rows = ObservabilityProvider.all_objects.using("default").filter(id=provider_id)
+    for _attempt in range(RETELL_CHECKPOINT_WRITE_ATTEMPTS):
+        row = rows.values_list("poll_state").first()
+        if row is None:
+            logger.error(
+                "provider_sync_health_write_skipped", provider_id=str(provider_id)
+            )
+            return None
+        (observed,) = row
+        root = observed if isinstance(observed, dict) else {}
+        existing = root.get("sync_health")
+        current_health = copy.deepcopy(existing) if isinstance(existing, dict) else {}
+        updated: dict[str, Any] = dict(build_health(current_health))
+        merged = {**root, "sync_health": updated}
+        if rows.filter(poll_state=observed).update(poll_state=merged):
+            return updated
+
+    logger.warning("provider_sync_health_write_conflict", provider_id=str(provider_id))
+    return None
+
+
+def _write_sync_health(provider_id, sync_health: dict[str, Any]) -> bool:
+    return _update_sync_health(provider_id, lambda _current: sync_health) is not None
+
+
+def _credential_fingerprint(provider) -> str:
+    agent = ObservabilityService._get_agent_definition(provider)
+    if agent is None:
+        material = {
+            "agent_id": None,
+            "provider": getattr(provider, "provider", None),
+            "metadata": getattr(provider, "metadata", None),
+        }
+    else:
+        updated_at = getattr(agent, "updated_at", None)
+        version = None
+        try:
+            version = getattr(agent, "active_version", None) or getattr(
+                agent, "latest_version", None
+            )
+        except Exception:  # noqa: BLE001 - best-effort fingerprint lookup
+            version = None
+        version_updated_at = (
+            getattr(version, "updated_at", None) if version is not None else None
+        )
+        version_id = getattr(version, "id", None) if version is not None else None
+        agent_id = getattr(agent, "id", None)
+        credential_rows: list[tuple[str, str, str, str, str]] = []
+        if agent_id is not None or version_id is not None:
+            try:
+                from django.db.models import Q
+
+                from simulate.models.agent_definition import ProviderCredentials
+
+                row_filter = Q()
+                if agent_id is not None:
+                    row_filter |= Q(agent_definition_id=agent_id)
+                if version_id is not None:
+                    row_filter |= Q(agent_version_id=version_id)
+                for row_id, p_type, r_key, r_secret, r_updated in (
+                    ProviderCredentials._base_manager.filter(row_filter, deleted=False)
+                    .order_by("id")
+                    .values_list(
+                        "id", "provider_type", "api_key", "api_secret", "updated_at"
+                    )
+                ):
+                    credential_rows.append(
+                        (
+                            str(row_id),
+                            str(p_type or ""),
+                            str(r_key or ""),
+                            str(r_secret or ""),
+                            (
+                                r_updated.isoformat()
+                                if r_updated is not None
+                                and hasattr(r_updated, "isoformat")
+                                else ""
+                            ),
+                        )
+                    )
+            except Exception:  # noqa: BLE001 - best-effort fingerprint lookup
+                credential_rows = []
+        material = {
+            "agent_id": str(agent_id or ""),
+            "api_key": getattr(agent, "api_key", None),
+            "agent_provider": getattr(agent, "provider", None),
+            "deleted": bool(getattr(agent, "deleted", False)),
+            "updated_at": (
+                updated_at.isoformat()
+                if updated_at is not None and hasattr(updated_at, "isoformat")
+                else ""
+            ),
+            "active_version_id": str(version_id or ""),
+            "active_version_updated_at": (
+                version_updated_at.isoformat()
+                if version_updated_at is not None
+                and hasattr(version_updated_at, "isoformat")
+                else ""
+            ),
+            "provider_credentials": credential_rows,
+            "metadata": getattr(provider, "metadata", None),
+        }
+    encoded = json.dumps(material, sort_keys=True, default=str).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()[:16]
+
+
+def _is_sync_health_in_backoff(provider, *, now: datetime | None = None) -> bool:
+    health = _read_sync_health(provider)
+    next_retry_raw = health.get("next_retry_at")
+    if not isinstance(next_retry_raw, str) or not next_retry_raw:
+        return False
+    try:
+        next_retry = datetime.fromisoformat(next_retry_raw)
+    except ValueError:
+        return False
+    if next_retry.tzinfo is None:
+        next_retry = next_retry.replace(tzinfo=UTC)
+    current = now if now is not None else timezone.now()
+    if current >= next_retry:
+        return False
+    stored_fp = health.get("credential_fingerprint")
+    if isinstance(stored_fp, str) and stored_fp:
+        current_fp = _credential_fingerprint(provider)
+        if current_fp != stored_fp:
+
+            def _clear(existing: dict[str, Any]) -> dict[str, Any]:
+                return {
+                    **existing,
+                    "consecutive_failures": 0,
+                    "next_retry_at": None,
+                    "credential_fingerprint": current_fp,
+                }
+
+            persisted = _update_sync_health(provider.id, _clear)
+            updated = persisted if persisted is not None else _clear(health)
+            raw = provider.poll_state if isinstance(provider.poll_state, dict) else {}
+            provider.poll_state = {**raw, "sync_health": updated}
+            return False
+    return True
+
+
+def _record_provider_sync_error(
+    provider, error_code: str, *, now: datetime | None = None
+) -> dict[str, Any]:
+    current = now if now is not None else timezone.now()
+    fingerprint = _credential_fingerprint(provider)
+
+    def _build_error(health: dict[str, Any]) -> dict[str, Any]:
+        previous_failures = health.get("consecutive_failures")
+        consecutive = (
+            previous_failures if isinstance(previous_failures, int) else 0
+        ) + 1
+        next_retry_at: str | None = None
+        if consecutive >= PROVIDER_ERROR_BACKOFF_THRESHOLD:
+            exponent = min(
+                consecutive - PROVIDER_ERROR_BACKOFF_THRESHOLD,
+                RETELL_MAX_BACKOFF_EXPONENT,
+            )
+            delay = min(
+                PROVIDER_ERROR_BACKOFF_BASE * (2**exponent),
+                PROVIDER_ERROR_BACKOFF_MAX,
+            )
+            next_retry_at = (current + delay).isoformat()
+        return {
+            "status": "error",
+            "last_error_code": error_code,
+            "last_error_at": current.isoformat(),
+            "last_success_at": health.get("last_success_at"),
+            "consecutive_failures": consecutive,
+            "next_retry_at": next_retry_at,
+            "credential_fingerprint": fingerprint,
+        }
+
+    persisted = _update_sync_health(provider.id, _build_error)
+    updated = (
+        persisted
+        if persisted is not None
+        else _build_error(_read_sync_health(provider))
+    )
+    raw = provider.poll_state if isinstance(provider.poll_state, dict) else {}
+    provider.poll_state = {**raw, "sync_health": updated}
+    return updated
+
+
+def _record_provider_sync_success(
+    provider, *, now: datetime | None = None
+) -> dict[str, Any]:
+    current = now if now is not None else timezone.now()
+    fingerprint = _credential_fingerprint(provider)
+
+    def _build_success(_health: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "last_error_code": None,
+            "last_error_at": None,
+            "last_success_at": current.isoformat(),
+            "consecutive_failures": 0,
+            "next_retry_at": None,
+            "credential_fingerprint": fingerprint,
+        }
+
+    persisted = _update_sync_health(provider.id, _build_success)
+    updated = persisted if persisted is not None else _build_success({})
+    raw = provider.poll_state if isinstance(provider.poll_state, dict) else {}
+    provider.poll_state = {**raw, "sync_health": updated}
+    return updated
+
+
 def _advance_watermark(provider_id, new: datetime) -> int:  # monotonic
     n = ObservabilityProvider.all_objects.filter(
         Q(last_fetched_at__lt=new) | Q(last_fetched_at__isnull=True), id=provider_id
@@ -311,6 +655,39 @@ def _backoff_delay(total_failures: int) -> timedelta:
         RETELL_BACKOFF_BASE
         * (2 ** min(total_failures - 1, RETELL_MAX_BACKOFF_EXPONENT)),
         RETELL_BACKOFF_MAX,
+    )
+
+
+def _backoff_counter(state) -> tuple[str, int]:
+    if state.get("total_page_failures"):
+        return "total_page_failures", state["total_page_failures"]
+    # A bootstrap stall clears page_changed, but an unstable page can retain
+    # an older bootstrap_stuck count. Prefer the active cause.
+    if state.get("page_changed", 0) >= RETELL_MAX_FAILED_RUNS:
+        cause = "page_changed"
+    elif state.get("bootstrap_stuck"):
+        cause = "bootstrap_stuck"
+    else:
+        cause = None
+    if "total_page_failures" not in state and state.get("total_failures"):
+        # Legacy checkpoints counted unstable pages and failed stores in one
+        # total. It proves repeated failure, never which kind, so it stays
+        # generic (even after a restart drops page_changed) until reset.
+        known = state[cause] if cause else 0
+        return "backoff_failures", max(known, state["total_failures"])
+    if cause is None:
+        return "total_page_failures", 0
+    return cause, state[cause]
+
+
+def _log_backoff(provider_id, state):
+    counter, failed_runs = _backoff_counter(state)
+    log = logger.error if failed_runs >= RETELL_MAX_FAILED_RUNS else logger.warning
+    log(
+        "retell_poll_backoff",
+        provider_id=str(provider_id),
+        until=state["backoff_until"],
+        **{counter: failed_runs},
     )
 
 
@@ -441,11 +818,8 @@ def _poll_retell_provider(
     except ValueError:
         backoff_until = None
     if backoff_until is not None and backoff_until > now:
-        logger.warning(
-            "retell_poll_backoff",
-            provider_id=str(provider_id),
-            until=state["backoff_until"],
-        )
+        _log_backoff(provider_id, state)
+        provider.__dict__["_retell_backoff_skipped"] = True
         return StoreOutcome(0, 0, 0)
 
     if not state.get(
@@ -496,6 +870,9 @@ def _poll_retell_provider(
     window_end = _parse(window["end"])
 
     while True:
+        # An old checkpoint with progress but no identity cannot safely resume.
+        resumed = any(window[k] for k in ("key", "skip", "progress", "pages_stored"))
+        expected = window.get("listing_id") or ("" if resumed else None)
         try:
             page = ObservabilityService.fetch_retell_page(
                 provider,
@@ -506,9 +883,16 @@ def _poll_retell_provider(
                 resume_from=window["progress"],
                 resume_digest=window["page_digest"],
                 deadline=run_deadline,
+                expected_listing_id=expected,
             )
         except RetellCursorRejected as exc:
-            return _restart_window(provider_id, state, cause=exc.cause)
+            return _restart_window(
+                provider_id, state, cause=exc.cause, provider=provider
+            )
+        # Reaching Retell cleanly proves credentials and config are valid again.
+        state.pop("last_terminal_error", None)
+        if page.listing_id:
+            window["listing_id"] = page.listing_id
         # An empty listing is a paging fault, not page instability: judge it
         # before the digest comparison so it is never scored as a mismatch. A
         # resumed first page has no completed page yet but does have progress;
@@ -518,7 +902,9 @@ def _poll_retell_provider(
             and page.has_more
             and page.digest is None
         ):
-            return _restart_window(provider_id, state, cause="empty_page")
+            return _restart_window(
+                provider_id, state, cause="empty_page", provider=provider
+            )
         # v1.15 B3: a resumed page that no longer hashes the same is a
         # different page — the fetcher already re-hydrated it from 0, so drop
         # the progress and re-store it (re-emits are idempotent: deterministic
@@ -535,6 +921,7 @@ def _poll_retell_provider(
                 # completed page clears it), so the third mismatch on one page
                 # is treated like an outage — stop spinning the provider, and
                 # say so where an operator is already listening.
+                state["total_page_failures"] = 0
                 state["total_failures"] = state.get("total_failures", 0) + 1
                 state["backoff_until"] = (
                     timezone.now() + _backoff_delay(state["total_failures"])
@@ -555,13 +942,17 @@ def _poll_retell_provider(
             )
             _reset_page_progress(window)
         if page.digest is not None and page.digest in window["digests"]:
-            return _restart_window(provider_id, state, cause="page_repeated")
+            return _restart_window(
+                provider_id, state, cause="page_repeated", provider=provider
+            )
         if (
             not bootstrap
             and page.has_more
             and window["pages_stored"] + 1 >= RETELL_MAX_PAGES_PER_WINDOW
         ):  # a window that needs more than 50 pages is not being paged honestly: restart → narrow
-            return _restart_window(provider_id, state, cause="page_cap")
+            return _restart_window(
+                provider_id, state, cause="page_cap", provider=provider
+            )
 
         # v1.15 B5: store call by call so the deadline can be honoured INSIDE a
         # page. `counts` accumulates the page's whole fate in the window across
@@ -572,7 +963,19 @@ def _poll_retell_provider(
         counts = window["page_counts"]
         checkpoint = False
         for index, call in zip(page.indices, page.calls, strict=True):
-            o = process_and_store_logs([call], provider)
+            try:
+                o = process_and_store_logs([call], provider)
+            except PIIScrubError as exc:
+                # Nothing of this call was exported. It counts as a retryable
+                # failure like a call the collector did not take: a partial page
+                # is retried and then abandoned, but a page _classify reads as a
+                # total failure (no call stored) backs off and is never abandoned.
+                logger.warning(
+                    "provider_pii_scrub_failed",
+                    provider_id=str(provider_id),
+                    error_type=type(exc).__name__,
+                )
+                o = StoreOutcome(0, 0, 1)
             counts[0] += o.stored
             counts[1] += o.malformed
             counts[2] += o.export_failed
@@ -651,6 +1054,7 @@ def _poll_retell_provider(
             _reset_page_progress(window)  # rebinds, so `counts` keeps the totals
             return _on_total_failure(provider_id, state, counts)
         state.pop("total_failures", None)
+        state.pop("total_page_failures", None)
         state.pop("backoff_until", None)
         if verdict == "partial":
             state["failed_runs"] = state.get("failed_runs", 0) + 1
@@ -789,6 +1193,32 @@ def _log_counts(provider_id, mode, pages_stored, page, counts):
     )
 
 
+def _log_watermark_age(
+    provider_id, now, watermark, created_at, started_at, terminal_error=None
+):
+    if terminal_error:
+        return
+    baseline = created_at
+    if isinstance(started_at, str):
+        try:
+            started = _parse(started_at)
+        except ValueError:
+            pass
+        else:
+            if timezone.is_aware(started) and created_at <= started <= now:
+                baseline = started
+    if now - baseline <= RETELL_BEHIND_ERROR:
+        return
+    age = now - (watermark or baseline)
+    if age > RETELL_BEHIND_ERROR:
+        logger.error(
+            "retell_watermark_stale",
+            provider_id=str(provider_id),
+            age_seconds=int(age.total_seconds()),
+            watermark_missing=watermark is None,
+        )
+
+
 def _log_behind(provider_id, now, window_end, pages_stored):
     age = int((now - window_end).total_seconds())
     if age > RETELL_BEHIND_ERROR.total_seconds():
@@ -808,7 +1238,8 @@ def _log_behind(provider_id, now, window_end, pages_stored):
 
 
 def _log_incomplete(provider_id, counts, failed_runs):
-    logger.warning(
+    log = logger.error if failed_runs >= RETELL_MAX_FAILED_RUNS else logger.warning
+    log(
         "retell_store_incomplete",
         provider_id=str(provider_id),
         stored=counts[0],
@@ -822,11 +1253,18 @@ def _log_incomplete(provider_id, counts, failed_runs):
 def _on_total_failure(
     provider_id, state, counts
 ) -> None:  # outage / misconfiguration: wait with backoff, never abandon
+    counter, previous = _backoff_counter(state)
     state["total_failures"] = state.get("total_failures", 0) + 1
     state["backoff_until"] = (
         timezone.now() + _backoff_delay(state["total_failures"])
     ).isoformat()  # fresh clock: the page may have taken minutes
-    _log_incomplete(provider_id, counts, state.get("failed_runs", 0))
+    if counter == "backoff_failures":
+        # Keep the legacy streak generic until progress or a known cause resets it.
+        _log_backoff(provider_id, state)
+    else:
+        failed_runs = previous + 1 if counter == "total_page_failures" else 1
+        state["total_page_failures"] = failed_runs
+        _log_incomplete(provider_id, counts, failed_runs)
     _write_retell_state(
         provider_id, state
     )  # a skipped write is logged by the helper; this run ends without progress either way
@@ -850,7 +1288,8 @@ def _complete_bootstrap(provider_id, state, end: datetime) -> bool:
     return _write_retell_state(provider_id, state)
 
 
-def _restart_window(provider_id, state, *, cause) -> None:
+def _restart_window(provider_id, state, *, cause, provider=None) -> None:
+    routine_restart = False
     window = state["window"]
     window["restarts"] += 1
     logger.warning(
@@ -861,6 +1300,7 @@ def _restart_window(provider_id, state, *, cause) -> None:
         pages_stored=window["pages_stored"],
     )
     window["key"] = None
+    window.pop("listing_id", None)
     window["pages_stored"] = 0
     window["digests"] = []
     _reset_page_progress(window)  # v1.15 B1: a restart re-lists from page 1
@@ -871,6 +1311,7 @@ def _restart_window(provider_id, state, *, cause) -> None:
         if (
             not bootstrap and width > RETELL_MIN_WINDOW
         ):  # paging is not working: halve this window and remember the size for new windows
+            routine_restart = True
             window_start = _parse(window["start"])
             new_end = window_start + width / 2
             window["end"] = new_end.isoformat()
@@ -887,6 +1328,7 @@ def _restart_window(provider_id, state, *, cause) -> None:
         elif (
             window["skip"] is None
         ):  # bootstrap, or ≤ 1 s and still > RETELL_LIST_PAGE_LIMIT calls: last resort, offset paging (D15)
+            routine_restart = True
             window["skip"] = 0
             window["restarts"] = 0
             logger.error("retell_window_offset_mode", provider_id=str(provider_id))
@@ -896,6 +1338,7 @@ def _restart_window(provider_id, state, *, cause) -> None:
             # covered and exclude those calls from every later window. Keep the
             # window (frozen `end` and all), back off with escalation, and try
             # the whole attempt again in cursor mode when the backoff expires.
+            state["total_page_failures"] = 0
             state["bootstrap_stuck"] = state.get("bootstrap_stuck", 0) + 1
             state["backoff_until"] = (
                 timezone.now() + _backoff_delay(state["bootstrap_stuck"])
@@ -915,9 +1358,12 @@ def _restart_window(provider_id, state, *, cause) -> None:
             window["skip"] = 0
             window["restarts"] = 0
     else:
+        routine_restart = True
         window["skip"] = (
             0 if window["skip"] is not None else None
         )  # stay in the current mode, from its first page
+    if routine_restart and provider is not None:
+        provider.__dict__["_retell_window_restarted"] = True
     _write_retell_state(provider_id, state)
     return None
 
@@ -942,10 +1388,16 @@ def _manual_retell_run(
         )
         return None
     key, pages, calls, has_more, outcome = None, 0, 0, False, StoreOutcome(0, 0, 0)
+    listing_id = None
     while pages < RETELL_MANUAL_RUN_MAX_PAGES:
         page = ObservabilityService.fetch_retell_page(
-            provider, start_time, end, pagination_key=key
+            provider,
+            start_time,
+            end,
+            pagination_key=key,
+            expected_listing_id=listing_id,
         )  # RetellCursorRejected propagates: the run fails
+        listing_id = page.listing_id
         outcome = process_and_store_logs(page.calls, provider)
         # A manual run has no window to accumulate in: one response IS the
         # whole page, so its own drop counters are the page's.
@@ -983,6 +1435,11 @@ def _poll_other_provider(
     provider, *, start_time: datetime | None, end_time: datetime | None
 ) -> StoreOutcome:
     provider_id = provider.id
+    vapi = (
+        ObservabilityService.resolve_vapi_configuration(provider)
+        if provider.provider == ProviderChoices.VAPI
+        else None
+    )
     now = timezone.now()
     end = min(end_time or now, now)
     if provider.last_fetched_at is not None and provider.last_fetched_at > now:
@@ -1002,10 +1459,12 @@ def _poll_other_provider(
         end_time=str(end),
     )
     logs = ObservabilityService.get_call_logs(
-        provider=provider, start_time=start, end_time=end
+        provider=provider, start_time=start, end_time=end, vapi_configuration=vapi
     )  # HTTPError propagates to fetch_logs_for_provider
     try:
-        outcome = process_and_store_logs(logs, provider)
+        outcome = process_and_store_logs(
+            logs, provider, api_key=vapi.api_key if vapi else None
+        )
     except Exception as exc:
         logger.error(
             "provider_log_processing_failed",
@@ -1138,6 +1597,17 @@ def _export_provider_call_to_collector(
     return or exception). Never raises.
     """
     try:
+        from tracer.services.collector_ingest import (
+            emit_spans_to_collector,
+            provider_import_poll_enabled,
+        )
+
+        if not provider_import_poll_enabled():
+            logger.info(
+                "provider_collector_export_disabled",
+                provider=provider,
+            )
+            return 0
         project = span.project
         organization_id = str(getattr(project, "organization_id", "") or "")
         if not organization_id:
@@ -1201,15 +1671,35 @@ def _export_provider_call_to_collector(
             "cancelled",
         ):
             span_dict["status_code"] = "ERROR"
-        from tracer.services.collector_ingest import emit_spans_to_collector
 
+        resource_attributes = (
+            {RESOURCE_MARK_KEY: SIMULATION_ORIGIN_VALUE}
+            if is_marked_span_attributes(attrs)
+            else None
+        )
+        workspace_id = str(project.workspace_id) if project.workspace_id else None
+        # Send with the project's own workspace key: the org's system key
+        # can name another workspace, where the collector would file the
+        # call under (or create) a project of the same name.
+        if resource_attributes:
+            return emit_spans_to_collector(
+                [span_dict],
+                project_name=project.name,
+                project_type=project.trace_type,
+                organization_id=organization_id,
+                workspace_id=workspace_id,
+                service_name="fi-provider",
+                workspace_key=True,
+                resource_attributes=resource_attributes,
+            )
         return emit_spans_to_collector(
             [span_dict],
             project_name=project.name,
             project_type=project.trace_type,
             organization_id=organization_id,
-            workspace_id=str(project.workspace_id) if project.workspace_id else None,
+            workspace_id=workspace_id,
             service_name="fi-provider",
+            workspace_key=True,
         )
         # collectTrace is sole `traces` writer (derives it from this root span); no app-side mirror, a second row would never merge.
     except Exception as exc:
@@ -1252,6 +1742,503 @@ def flatten_provider_call_attributes(provider_key: str, payload: dict) -> dict:
         return {}
 
 
+# ---------------------------------------------------------------------------
+# PII redaction of pulled calls. A project that turns redaction on gets the
+# batch ingest path's scrubber (strict) on every value a pulled call exports.
+# ---------------------------------------------------------------------------
+
+# The batch ingest path's message for the same failure (scrub_pii_in_span_batch).
+_PII_ENGINES_UNAVAILABLE = (
+    "PII redaction is enabled, but its engines are unavailable. "
+    "Rebuild the backend image with EXTRAS=pii."
+)
+# The scrubber's token for a phone number.
+_PHONE_TOKEN = "<PHONE_NUMBER>"
+# Span attributes that carry call content but that the scrubber's content-key
+# rule skips (raw_log has its own step, _scrub_raw_log; ``metadata`` is
+# scrubbed by ``scrub_span_attributes`` via ``_scrub_metadata`` so call links
+# survive).
+_VOICE_PII_KEYS = frozenset(
+    {
+        "provider_transcript",
+        "call_logs",  # Vapi
+        ConversationAttributes.PROVIDER_LOG_ISSUES,
+    }
+)
+_VOICE_PII_KEY_SUFFIXES = (".function.arguments",)
+# VapiRecordingService._normalise_call_log_entry cuts a call-log body to this.
+_CALL_LOG_BODY_CHARS = 1024
+# tracer.utils.retell cuts a provider-log issue message to this.
+_PROVIDER_LOG_MESSAGE_CHARS = 200
+
+_RawLogPath = tuple[str | int, ...]
+
+# What a provider's raw call payload keeps through redaction: the paths that
+# readers of the stored raw_log use to find, filter, cost, play and replay a
+# call. Readers: voice_filter_expressions.py (call-id, status, call-type,
+# ended-reason and cost filters), observability_providers.py _process_*_logs/_raw
+# (call list and detail), replay_session.py (replay agent config),
+# conversation_evidence.py (Retell dossier) and eval_playground_span_context.py
+# (eval recording fields). Ids no reader uses are kept as ids. A URL is kept only
+# at a provider-defined path that one of these readers takes it from; any other
+# URL, such as one in customer data, is redacted like any other value. Phone
+# numbers are masked (_RAW_LOG_PHONE_PATHS).
+_VAPI_RAW_LOG_KEEP: tuple[_RawLogPath, ...] = (
+    ("id",),  # call-id filter; detail call_id
+    ("assistantId",),  # replay assistant_id; detail assistant_id
+    ("assistant", "id"),  # replay assistant_id fallback
+    ("assistant", "model", "model"),  # replay model
+    ("workflowId",),
+    ("squadId",),
+    ("customerId",),
+    ("phoneNumberId",),
+    ("status",),  # status filter; detail status
+    ("type",),  # call-type filter; replay inbound; detail call_type
+    ("endedReason",),  # ended-reason filter; detail ended_reason
+    ("createdAt",),  # detail created_at and duration
+    ("startedAt",),  # detail started_at and duration
+    ("endedAt",),  # detail ended_at and duration
+    ("updatedAt",),
+    ("cost",),  # cost filter; detail cost_cents
+    ("costBreakdown",),  # detail cost_breakdown
+    ("costs",),  # replay model fallback
+    ("phoneCallProvider",),  # replay provider
+    # The tenant's own line, not the caller's: replay writes it to the agent
+    # definition's contact number, and the detail shows it as the agent phone.
+    # Only the two fields they read; the rest of the object is scrubbed.
+    ("phoneNumber", "id"),
+    ("phoneNumber", "number"),
+    ("phoneNumber", "twilioPhoneNumber"),
+    # Recordings: detail recording_url (_process_vapi_logs); eval recording_url
+    # (eval_playground_span_context.py).
+    ("artifact", "recording", "mono", "combinedUrl"),
+    ("recordingUrl",),
+    # Stereo recordings: detail stereo_recording_url (_process_vapi_logs); eval
+    # stereo_recording_url (eval_playground_span_context.py).
+    ("artifact", "recording", "stereoUrl"),
+    ("artifact", "stereoRecordingUrl"),  # _process_vapi_logs
+    ("stereoRecordingUrl",),  # eval_playground_span_context.py
+)
+_RETELL_RAW_LOG_KEEP: tuple[_RawLogPath, ...] = (
+    ("call_id",),  # call-id filter; detail call_id
+    ("agent_id",),  # detail assistant_id; dossier agent
+    ("agent_version",),  # dossier agent
+    ("call_status",),  # status filter; detail status; dossier
+    ("direction",),  # call-type filter; detail call_type; dossier
+    ("disconnection_reason",),  # ended-reason filter; detail; dossier
+    ("start_timestamp",),  # detail started_at
+    ("end_timestamp",),  # detail ended_at
+    ("duration_ms",),  # detail duration; dossier
+    ("call_cost",),  # cost filter (combined_cost); detail cost_breakdown
+    # Detail recording_url (_process_retell_logs); eval recording_url
+    # (eval_playground_span_context.py).
+    ("recording_url",),
+    ("recording_multi_channel_url",),  # detail stereo_recording_url
+)
+_ELEVEN_LABS_RAW_LOG_KEEP: tuple[_RawLogPath, ...] = (
+    ("conversation_id",),  # call-id filter; detail call_id
+    ("agent_id",),  # detail call_metadata
+    ("status",),  # status filter; detail status
+    ("metadata", "start_time_unix_secs"),  # detail started_at
+    ("metadata", "call_duration_secs"),  # detail duration
+    ("metadata", "cost"),  # cost filter; detail cost_cents
+)
+_BLAND_RAW_LOG_KEEP: tuple[_RawLogPath, ...] = (
+    ("call_id",),  # call-id filter; detail call_id
+    ("c_id",),
+    ("status",),  # status filter; detail status
+    ("created_at",),  # detail created_at
+    ("started_at",),  # detail started_at
+    ("end_at",),
+    ("call_length",),  # detail duration
+    ("price",),  # cost filter; detail cost_cents
+    # Detail recording_url (_process_bland_raw); eval recording_url
+    # (eval_playground_span_context.py).
+    ("recording_url",),
+)
+_TWILIO_RAW_LOG_KEEP: tuple[_RawLogPath, ...] = (
+    ("sid",),  # call-id filter; detail call_id
+    ("status",),  # status filter; detail status
+    ("direction",),  # detail call_metadata
+    ("start_time",),  # detail started_at
+    ("end_time",),
+    ("date_created",),  # detail created_at
+    ("date_updated",),
+    ("duration",),  # detail duration
+    ("price",),  # cost filter; detail cost_cents
+    ("price_unit",),
+)
+_RAW_LOG_KEEP: dict[str, tuple[_RawLogPath, ...]] = {
+    ProviderChoices.VAPI.value: _VAPI_RAW_LOG_KEEP,
+    ProviderChoices.RETELL.value: _RETELL_RAW_LOG_KEEP,
+    ProviderChoices.ELEVEN_LABS.value: _ELEVEN_LABS_RAW_LOG_KEEP,
+    ProviderChoices.BLAND.value: _BLAND_RAW_LOG_KEEP,
+    ProviderChoices.TWILIO.value: _TWILIO_RAW_LOG_KEEP,
+}
+# The caller's number in a provider's raw call payload, always masked: the
+# scrubber may not recognise a bare number. A simulator number is kept, as the
+# Voice list's "exclude simulator calls" filter matches Vapi customer.number and
+# Retell from_number against SIMULATOR_PHONE_NUMBERS.
+_RAW_LOG_PHONE_PATHS: dict[str, tuple[_RawLogPath, ...]] = {
+    ProviderChoices.VAPI.value: (("customer", "number"),),
+    ProviderChoices.RETELL.value: (("from_number",), ("to_number",)),
+    ProviderChoices.BLAND.value: (("to",), ("from",)),
+    ProviderChoices.TWILIO.value: (("to",), ("from",)),
+}
+# What a keypad press (Retell ``role: dtmf``) holds in place of its digit.
+_DTMF_TOKEN = "<DTMF>"
+_MISSING = object()
+
+
+class _PulledCallScrubFailed(PIIScrubError):
+    """An unexpected error while redacting one pulled call. A retry would fail
+    the same way, so only that call is skipped; the message carries no value."""
+
+    def __init__(self, error_type: str) -> None:
+        super().__init__(
+            f"PII redaction failed ({error_type}); the value is not stored."
+        )
+        self.error_type = error_type
+
+
+def _pii_redaction_enabled(project) -> bool:
+    """Whether the pulled calls of *project* are redacted before export.
+
+    On when the project's own flag says so, or when the lookup the batch ingest
+    path uses says so. A lookup that fails, including its cache, redacts.
+    """
+    metadata = project.metadata
+    if metadata is not None and not isinstance(metadata, dict):
+        return True  # the flag cannot be read: redact
+    if metadata and metadata.get("pii_redaction_enabled"):
+        return True
+    try:
+        # The project's name in its workspace, of any trace type. A project
+        # without a workspace is read among the other projects without one.
+        enabled = get_pii_settings_for_projects(
+            {(project.name, project.trace_type)},
+            str(project.organization_id),
+            project_workspace(project),
+        )
+    except Exception as exc:  # noqa: BLE001 - any lookup failure redacts
+        logger.warning(
+            "provider_pii_settings_lookup_failed", error_type=type(exc).__name__
+        )
+        return True
+    return enabled.get(project.name, True) is True
+
+
+def _masked_phone(number: str) -> str:
+    return (
+        number
+        if number in all_simulator_phone_numbers(SIMULATOR_PHONE_NUMBERS)
+        else _PHONE_TOKEN
+    )
+
+
+def _path_value(tree, path: _RawLogPath):
+    node = tree
+    for key in path:
+        if isinstance(key, str) and isinstance(node, dict) and key in node:
+            node = node[key]
+        elif isinstance(key, int) and isinstance(node, list) and key < len(node):
+            node = node[key]
+        else:
+            return _MISSING
+    return node
+
+
+def _set_path(tree, path: _RawLogPath, value) -> None:
+    parent = _path_value(tree, path[:-1])
+    key = path[-1]
+    if isinstance(key, str) and isinstance(parent, dict):
+        parent[key] = value
+    elif isinstance(key, int) and isinstance(parent, list) and key < len(parent):
+        parent[key] = value
+
+
+def _mask_keypad_digits(node) -> None:
+    """Mask the digit of every keypad press (Retell ``role: dtmf``), keeping its
+    role and time.
+
+    Each press is its own item holding one digit, so a card or phone number
+    typed on the keypad would never be recognised digit by digit.
+    """
+    if isinstance(node, dict):
+        if node.get("role") == "dtmf" and "digit" in node:
+            node["digit"] = _DTMF_TOKEN
+        for value in node.values():
+            _mask_keypad_digits(value)
+    elif isinstance(node, list):
+        for item in node:
+            _mask_keypad_digits(item)
+
+
+def _blank_words(node) -> None:
+    """Blank the text of word-timing items (Retell ``words``), keeping start/end.
+
+    Each word is scanned alone, so a number spoken across several words would
+    never be recognised; the readers use only the timings.
+    """
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "words" and isinstance(value, list):
+                for item in value:
+                    if isinstance(item, dict) and "word" in item:
+                        item["word"] = ""
+            else:
+                _blank_words(value)
+    elif isinstance(node, list):
+        for item in node:
+            _blank_words(item)
+
+
+def _mask_numbers(node, numbers: frozenset[str]):
+    """*node* with every string value equal to one of *numbers* masked."""
+    if isinstance(node, str):
+        return _PHONE_TOKEN if node in numbers else node
+    if isinstance(node, dict):
+        return {key: _mask_numbers(value, numbers) for key, value in node.items()}
+    if isinstance(node, list):
+        return [_mask_numbers(item, numbers) for item in node]
+    return node
+
+
+def _scrub_raw_log(raw_log, provider: str):
+    """A redacted copy of a provider's raw call payload; *raw_log* is the
+    caller's own object and is left as it is."""
+    if not isinstance(raw_log, dict):
+        return scrub_pii_in_value(raw_log, strict=True)
+    work = copy.deepcopy(raw_log)
+    restore: list[tuple[_RawLogPath, object]] = []
+    for path in _RAW_LOG_KEEP.get(provider, ()):
+        value = _path_value(work, path)
+        if value is not _MISSING:
+            restore.append((path, copy.deepcopy(value)))
+    numbers: set[str] = set()
+    for path in _RAW_LOG_PHONE_PATHS.get(provider, ()):
+        number = _path_value(work, path)
+        if isinstance(number, str) and number:
+            _set_path(work, path, _PHONE_TOKEN)
+            restore.append((path, _masked_phone(number)))
+            if number not in all_simulator_phone_numbers(SIMULATOR_PHONE_NUMBERS):
+                numbers.add(number)
+    if numbers:
+        # Other copies of the same numbers (dynamic variables, variable values)
+        # are masked too, as the scrubber may not recognise a bare number.
+        work = _mask_numbers(work, frozenset(numbers))
+    _blank_words(work)
+    _mask_keypad_digits(work)
+    scrubbed = scrub_pii_in_value(work, strict=True)
+    for path, value in restore:
+        _set_path(scrubbed, path, value)
+    return scrubbed
+
+
+_CALL_LOG_KEPT_FIELDS = ("id", "logged_at", "level", "severity_text", "category")
+_CALL_LOG_PAYLOAD_KEPT_FIELDS = ("level", "severityText", "timestamp", "time")
+
+
+def _masked_keypad_call_logs(entries: list) -> list:
+    """The Vapi call log with every keypad event masked whole.
+
+    Vapi logs one keypad event (``call.dtmfReceived`` / ``call.dtmfSent``) per
+    key, so the scrubber, which reads each entry alone, would let a number typed
+    on the keypad through in order. Any entry that mentions DTMF keeps only its
+    id, time, level and category; its body is the keypad token. Matching on the
+    text of the entry can only mask more than the keypad events, never less.
+    """
+    masked = []
+    for entry in entries:
+        text = json.dumps(entry, default=str) if isinstance(entry, dict) else ""
+        if "dtmf" not in text.lower():
+            masked.append(entry)
+            continue
+        payload = entry.get("payload")
+        kept_payload = {
+            key: payload[key]
+            for key in _CALL_LOG_PAYLOAD_KEPT_FIELDS
+            if isinstance(payload, dict) and key in payload
+        }
+        kept_payload["body"] = _DTMF_TOKEN
+        kept = {key: entry[key] for key in _CALL_LOG_KEPT_FIELDS if key in entry}
+        kept.update({"body": _DTMF_TOKEN, "attributes": {}, "payload": kept_payload})
+        masked.append(kept)
+    return masked
+
+
+# Vapi adds the keys pressed to the conversation as "User's Keypad Entry: 1234",
+# one message per pause, so a number typed in groups reaches the scrubber as
+# short runs it cannot recognise. Everything after the marker, up to the end
+# of the line or of an embedded JSON string, is masked.
+_KEYPAD_ENTRY = re.compile(r'(keypad entry:[ \t]*)[^\n"\\]*', re.IGNORECASE)
+
+
+def _masked_keypad_entries(value):
+    """*value* with the keys of every keypad entry message masked."""
+    if isinstance(value, str):
+        return _KEYPAD_ENTRY.sub(lambda match: match.group(1) + _DTMF_TOKEN, value)
+    if isinstance(value, dict):
+        return {key: _masked_keypad_entries(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_masked_keypad_entries(item) for item in value]
+    return value
+
+
+def _rebuild_call_log_bodies(entries: list) -> None:
+    """Re-cut each Vapi call-log ``body`` from its scrubbed ``payload`` body, so
+    no fragment the first cut split (and the scrubber could not recognise)
+    survives."""
+    for entry in entries:
+        if not isinstance(entry, dict) or "body" not in entry:
+            continue
+        payload = entry.get("payload")
+        body = payload.get("body") if isinstance(payload, dict) else None
+        entry["body"] = str(body or "")[:_CALL_LOG_BODY_CHARS]
+
+
+def scrub_call_logs(value: object) -> object:
+    """Scrub Vapi ``call_logs`` entries with the pulled-call redaction rules.
+
+    Masks DTMF keypad events whole, redacts remaining text strictly, re-cuts
+    each entry's ``body`` from its scrubbed ``payload`` body so no split PII
+    fragment survives, and masks keypad-entry text markers.
+    """
+    if isinstance(value, list):
+        masked = _masked_keypad_call_logs(value)
+        scrubbed = scrub_pii_in_value(masked, strict=True)
+        if isinstance(scrubbed, list):
+            _rebuild_call_log_bodies(scrubbed)
+        return _masked_keypad_entries(scrubbed)
+    return _masked_keypad_entries(scrub_pii_in_value(value, strict=True))
+
+
+def _rebuilt_provider_log_issues(issues_json, messages) -> str:
+    """The Retell provider-log issues with each message cut again from its
+    whole message, scrubbed, so no fragment the first cut split (and the
+    scrubber could not recognise) survives. *issues_json* is the normaliser's
+    own value: ``at`` is a number and ``level`` is "warn" or "error"."""
+    issues = json.loads(issues_json)
+    if (
+        not isinstance(messages, list)
+        or not isinstance(issues, list)
+        or len(issues) != len(messages)
+        or not all(isinstance(issue, dict) for issue in issues)
+    ):
+        # Not the issues the messages were read with: export none of them
+        # rather than text that may hold a split value.
+        raise ValueError("provider log issues do not match their messages")
+    rebuilt: list[dict[str, object]] = []
+    for issue, message in zip(issues, messages, strict=True):
+        scrubbed = str(scrub_pii_in_value(str(message), strict=True))
+        rebuilt.append(
+            {
+                "at": issue.get("at"),
+                "level": issue.get("level"),
+                "message": scrubbed[:_PROVIDER_LOG_MESSAGE_CHARS],
+            }
+        )
+    return json.dumps(rebuilt)
+
+
+def _scrub_pulled_call(normalized_data: dict, provider: str) -> None:
+    """Redact one normalised call in place, before its span is built.
+
+    Raises ``PIIScrubError``: the scrubber's own for a failure a retry may
+    clear, ``_PulledCallScrubFailed`` for anything else. Neither carries a value.
+    """
+    try:
+        # Whole provider-log messages (Retell): read here, never exported.
+        issue_messages = normalized_data.pop(PROVIDER_LOG_ISSUE_MESSAGES, None)
+        attrs = normalized_data.get("span_attributes")
+        if attrs:
+            issues_key = ConversationAttributes.PROVIDER_LOG_ISSUES
+            issues_json = attrs.get(issues_key)
+            # The batch path's rule. It returns a new dict; the steps below
+            # work on that one.
+            attrs = scrub_span_attributes(attrs, strict=True)
+            for key, value in list(attrs.items()):
+                if key == "raw_log":
+                    attrs[key] = _scrub_raw_log(value, provider)
+                elif key == "call_logs":
+                    attrs[key] = scrub_call_logs(value)
+                elif key in _VOICE_PII_KEYS or key.endswith(_VOICE_PII_KEY_SUFFIXES):
+                    attrs[key] = scrub_pii_in_value(value, strict=True)
+            if issue_messages is not None and issues_json is not None:
+                attrs[issues_key] = _rebuilt_provider_log_issues(
+                    issues_json, issue_messages
+                )
+            phone = attrs.get(CallAttributes.PARTICIPANT_PHONE_NUMBER)
+            if isinstance(phone, str) and phone:
+                attrs[CallAttributes.PARTICIPANT_PHONE_NUMBER] = _masked_phone(phone)
+            normalized_data["span_attributes"] = _masked_keypad_entries(attrs)
+        for key in ("input", "output"):
+            value = normalized_data.get(key)
+            if value not in (None, "", [], {}):
+                normalized_data[key] = _masked_keypad_entries(
+                    scrub_pii_in_value(value, strict=True)
+                )
+    except PIIScrubError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a call that fails stays unexported
+        raise _PulledCallScrubFailed(type(exc).__name__) from None
+
+
+def _extract_candidate_provider_call_ids(logs: list) -> list[str]:
+    """Collect distinct provider call identifiers from a raw provider poll batch."""
+    ids: list[str] = []
+    for log in logs:
+        if not isinstance(log, dict):
+            continue
+        for key in ("id", "call_id", "c_id", "conversation_id", "sid"):
+            raw = log.get(key)
+            if isinstance(raw, str) and raw.strip():
+                ids.append(raw.strip())
+    return list(dict.fromkeys(ids))
+
+
+def _lookup_simulated_call_executions(project, logs: list) -> dict[str, str]:
+    """Return ``{provider_call_id: call_execution_id}`` for simulated calls in one query."""
+    if getattr(getattr(project, "_state", None), "adding", False):
+        return {}
+    organization_id = str(getattr(project, "organization_id", "") or "")
+    candidate_ids = _extract_candidate_provider_call_ids(logs)
+    if not organization_id or not candidate_ids:
+        return {}
+    try:
+        org_uuid = uuid.UUID(organization_id)
+    except (ValueError, TypeError, AttributeError):
+        return {}
+    try:
+        from simulate.models.test_execution import CallExecution
+
+        rows = (
+            CallExecution.objects.filter(
+                test_execution__run_test__organization_id=org_uuid,
+            )
+            .filter(
+                Q(customer_call_id__in=candidate_ids)
+                | Q(service_provider_call_id__in=candidate_ids)
+            )
+            .values_list("id", "customer_call_id", "service_provider_call_id")
+        )
+        matched: dict[str, str] = {}
+        for exec_id, customer_call_id, service_provider_call_id in rows:
+            exec_id_str = str(exec_id)
+            if customer_call_id:
+                matched[str(customer_call_id)] = exec_id_str
+            if service_provider_call_id:
+                matched[str(service_provider_call_id)] = exec_id_str
+        return matched
+    except DatabaseError as exc:
+        logger.warning(
+            "provider_call_execution_lookup_failed",
+            organization_id=organization_id,
+            error_type=type(exc).__name__,
+        )
+        return {}
+
+
 def process_and_store_logs(
     logs: list,
     provider: ObservabilityProvider,
@@ -1263,36 +2250,53 @@ def process_and_store_logs(
 
     For Vapi providers, ``api_key`` is threaded through to
     :func:`normalize_vapi_data` so the call-log download can use the
-    authenticated endpoint. When ``api_key`` is None it is resolved
-    via the Selector; when no key is available the pipeline falls back
-    to the legacy unauthenticated fetch.
+    authenticated endpoint. Without a listing key, resolve this connection only.
     """
     project = provider.project
 
-    if provider.provider == ProviderChoices.VAPI and api_key is None:
-        try:
-            from tracer.selectors import get_agent_api_key
+    if provider.provider == ProviderChoices.VAPI:
+        if api_key is None:
+            api_key = ObservabilityService.resolve_vapi_configuration(provider).api_key
+        if not api_key.strip():
+            raise ValueError("Vapi API key is not configured")
+    elif api_key is None and provider.provider in (
+        ProviderChoices.ELEVEN_LABS,
+        ProviderChoices.TWILIO,
+    ):
+        provider_label = (
+            "ElevenLabs"
+            if provider.provider == ProviderChoices.ELEVEN_LABS
+            else "Twilio"
+        )
+        agent = ObservabilityService._get_agent_definition(provider)
+        api_key = ObservabilityService._validate_agent_api_key(
+            agent, provider, provider_label
+        )
 
-            api_key = get_agent_api_key(project.id, provider.provider)
-        except Exception as exc:
-            logger.error(
-                "process_and_store_logs: vapi api_key resolution failed",
-                provider_id=str(provider.id),
-                error_type=type(exc).__name__,
-            )
+    raw_org_id = getattr(project, "organization_id", None)
+    if not raw_org_id:
+        raw_org_id = getattr(provider, "organization_id", None)
+    mirror_organization_id = str(raw_org_id) if raw_org_id else None
 
-    normalization_functions = {
+    normalization_functions: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
         ProviderChoices.VAPI: lambda log: normalize_vapi_data(
-            log, api_key=api_key, project_id=str(project.id)
+            log,
+            api_key=api_key,
+            project_id=str(project.id),
+            organization_id=mirror_organization_id,
         ),
         ProviderChoices.RETELL: lambda log: normalize_retell_data(
             log, project_id=str(project.id)
         ),
-        ProviderChoices.ELEVEN_LABS: normalize_eleven_labs_data,
+        ProviderChoices.ELEVEN_LABS: lambda log: normalize_eleven_labs_data(
+            log, project_id=str(project.id), api_key=api_key
+        ),
         ProviderChoices.BLAND: lambda log: normalize_bland_data(
             log, project_id=str(project.id)
         ),
-        ProviderChoices.TWILIO: normalize_twilio_data,
+        ProviderChoices.TWILIO: lambda log: normalize_twilio_data(
+            log, project_id=str(project.id), api_key=api_key
+        ),
     }
 
     if provider.provider not in normalization_functions:
@@ -1307,9 +2311,16 @@ def process_and_store_logs(
         )
         return StoreOutcome(0, 0, 0)
 
+    # Decided once, before any normaliser runs: without its engines a redacting
+    # project stores nothing, so nothing is rehosted or fetched for it either.
+    redact = bool(logs) and _pii_redaction_enabled(project)
+    if redact and not pii_scrubber._ensure_engines():
+        raise PIIScrubError(_PII_ENGINES_UNAVAILABLE)
+
     stored = 0
     malformed = 0
     export_failed = 0
+    sim_call_executions = _lookup_simulated_call_executions(project, list(logs))
 
     for log in logs:
         provider_log_id = None
@@ -1332,6 +2343,44 @@ def process_and_store_logs(
             )
             malformed += 1
             continue
+
+        # Classify simulation calls BEFORE PII redaction so phone numbers,
+        # provider metadata, and CallExecution IDs are inspected intact.
+        raw_log_for_sim = (
+            log
+            if isinstance(log, dict)
+            else (normalized_data.get("span_attributes") or {}).get("raw_log")
+        )
+        is_simulated, matched_call_exec_id = classify_provider_call_simulation(
+            raw_log_for_sim,
+            provider.provider,
+            matched_call_execution_id=sim_call_executions.get(str(provider_log_id)),
+            simulator_phones=SIMULATOR_PHONE_NUMBERS,
+        )
+
+        if redact:
+            try:
+                _scrub_pulled_call(normalized_data, provider.provider)
+            except _PulledCallScrubFailed as exc:
+                # A retry would fail the same way: skip this call like one that
+                # cannot be normalised. Nothing of it is exported. The
+                # scrubber's own PIIScrubError propagates to the caller.
+                logger.error(
+                    "provider_pii_scrub_failed",
+                    provider_type=provider.provider,
+                    error_type=exc.error_type,
+                )
+                malformed += 1
+                continue
+
+        if is_simulated:
+            span_attrs = normalized_data.get("span_attributes")
+            if not isinstance(span_attrs, dict):
+                span_attrs = {}
+                normalized_data["span_attributes"] = span_attrs
+            span_attrs[RESOURCE_MARK_KEY] = SIMULATION_ORIGIN_VALUE
+            if matched_call_exec_id:
+                span_attrs[SIMULATION_MARK_KEY] = matched_call_exec_id
 
         metadata = {
             "provider": provider.provider,
@@ -1396,6 +2445,7 @@ def create_observability_provider(
     workspace: str,
     project_name: str,
     provider: str,
+    project: Project | None = None,
 ):
     try:
         if not enabled:
@@ -1415,14 +2465,15 @@ def create_observability_provider(
             workspace_instance = None
             workspace_id = None
 
-        project = get_or_create_project(
-            project_name=project_name,
-            organization_id=organization.id,
-            project_type="observe",
-            user_id=user_id,
-            workspace_id=workspace_id,
-            source=ProjectSourceChoices.SIMULATOR.value,
-        )
+        if project is None:
+            project = get_or_create_project(
+                project_name=project_name,
+                organization_id=organization.id,
+                project_type="observe",
+                user_id=user_id,
+                workspace_id=workspace_id,
+                source=ProjectSourceChoices.SIMULATOR.value,
+            )
 
         serializer = ObservabilityProviderSerializer(
             data={

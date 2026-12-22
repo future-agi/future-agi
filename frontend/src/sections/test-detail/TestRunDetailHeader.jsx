@@ -92,8 +92,16 @@ const TestRunDetailHeader = () => {
       },
     });
   };
+  // This run's own start; the run test's creation is when the test was made, so it stands in only while the KPI
+  // payload does not carry `started_at` at all. A run that has not started (`started_at: null`) shows no start, and
+  // nothing shows before the KPIs load.
+  let runStartedAt;
+  if (kpis) {
+    runStartedAt =
+      "started_at" in kpis ? kpis.started_at : testData?.created_at;
+  }
   const formattedStartTime = formatStartTimeByRequiredFormat(
-    testData?.created_at,
+    runStartedAt,
     "dd-MM-yyyy HH:mm:ss",
   );
 
@@ -150,7 +158,7 @@ const TestRunDetailHeader = () => {
                 onClick={() => exportLogs()}
                 startIcon={
                   <SvgColor
-                    width={16}
+                    width={14}
                     src="/assets/icons/action_buttons/ic_download.svg"
                     sx={{
                       color: "text.primary",
@@ -172,8 +180,8 @@ const TestRunDetailHeader = () => {
                   startIcon={
                     <Iconify
                       icon="solar:stop-circle-linear"
-                      width="14px"
-                      height="14px"
+                      width="13px"
+                      height="13px"
                       sx={{
                         cursor: "pointer",
                         marginRight: "-2px",
@@ -322,8 +330,9 @@ const TestRunDetailHeader = () => {
                   },
                   {
                     id: "scenarios",
-                    condition: testData?.scenarios?.length > 0,
-                    value: `Scenarios: ${testData?.scenarios?.length || 0}`,
+                    condition:
+                      (kpis?.scenario_count ?? testData?.scenarios?.length) > 0,
+                    value: `Scenarios: ${kpis?.scenario_count ?? testData?.scenarios?.length ?? 0}`,
                   },
                   {
                     id: "phone",
@@ -338,7 +347,7 @@ const TestRunDetailHeader = () => {
                   },
                   {
                     id: "time",
-                    condition: testData?.created_at && !!formattedStartTime,
+                    condition: !!runStartedAt && !!formattedStartTime,
                     value: `Run Start: ${formattedStartTime}`,
                   },
                   {

@@ -7,6 +7,7 @@ ID, or a tombstone must still participate in FINAL before membership is tested.
 """
 
 from tracer.services.clickhouse.query_builders.trace_usage import (
+    deterministic_sum_sql,
     source_summary_sql,
     usage_aggregate_sql,
     usage_coverage_sql,
@@ -26,7 +27,7 @@ _TRACES_SPAN_COLUMNS = (
 
 _TRACES_SPAN_COLUMNS_WITH_TRAJ = (
     _TRACES_SPAN_COLUMNS + ", input_item_hashes, output_item_hashes, tool_def_hashes, "
-    "item_scope_id, payload_encoding, payload_envelope"
+    "item_scope_id, payload_encoding, payload_envelope, created_at"
 )
 
 
@@ -103,7 +104,7 @@ def build_session_detail_aggregate_query(project_id, session_group_ids):
             min(trace_start) AS session_start,
             max(trace_end) AS session_end,
             if(countIf(isNull(usage_cost)) > 0,
-               CAST(NULL, 'Nullable(Float64)'), sum(usage_cost)) AS total_cost,
+               CAST(NULL, 'Nullable(Float64)'), {deterministic_sum_sql("usage_cost")}) AS total_cost,
             sum(usage_total_tokens) AS total_tokens,
             count() AS total_traces,
             toString(argMaxIfMerge(user_state)) AS end_user_id,
@@ -159,10 +160,10 @@ def build_session_detail_traces_query(
             "Session detail pagination must be positive limit/nonnegative offset"
         )
     from tracer.services.clickhouse.v2.trajectory_hydration import (
-        is_trajectory_store_read_enabled,
+        trajectory_read_state,
     )
 
-    include_traj = is_trajectory_store_read_enabled()
+    include_traj = trajectory_read_state().projects_pointers
     traj_outer = (
         """,
             trace_messages.3 AS input_item_hashes,
@@ -170,13 +171,15 @@ def build_session_detail_traces_query(
             trace_messages.5 AS tool_def_hashes,
             trace_messages.6 AS item_scope_id,
             trace_messages.7 AS payload_encoding,
-            trace_messages.8 AS payload_envelope"""
+            trace_messages.8 AS payload_envelope,
+            trace_messages.9 AS created_at"""
         if include_traj
         else ""
     )
     msg_tuple = (
         "tuple(input, output, input_item_hashes, output_item_hashes, "
-        "tool_def_hashes, item_scope_id, payload_encoding, payload_envelope)"
+        "tool_def_hashes, item_scope_id, payload_encoding, payload_envelope, "
+        "created_at)"
         if include_traj
         else "tuple(input, output)"
     )

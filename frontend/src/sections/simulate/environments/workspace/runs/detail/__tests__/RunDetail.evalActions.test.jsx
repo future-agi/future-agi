@@ -11,12 +11,36 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 // real column menu, the real confirm and the real re-run request, so the two
 // ways in can be seen sharing (or not sharing) one request.
 
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useFeatureAllowed: () => ({
+    allowed: false,
+    isLoading: false,
+    isError: false,
+  }),
+}));
+
 const useRunDetail = vi.fn();
 vi.mock("src/api/simulate-environments/runDetail", async (importOriginal) => ({
   ...(await importOriginal()),
   useRunDetail: (...args) => useRunDetail(...args),
   useOptimizationRuns: () => ({ runs: [], isLoading: false }),
 }));
+vi.mock(
+  "src/api/simulate-environments/debugAnalysis",
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    useDebugAnalysis: () => ({
+      analysis: {
+        status: "not_requested",
+        isWorking: false,
+        cost: null,
+        scoringWarning: null,
+      },
+      isLoading: false,
+    }),
+  }),
+);
 
 // Left hanging, so the page can be looked at while the re-run is on its way.
 const runEvaluationsAgain = vi.fn();

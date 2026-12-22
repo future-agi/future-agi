@@ -1,0 +1,692 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://humanloop.com/docs",
+    "sha256": "2dd56d6b964771d1290934a5b0c07092e1ac5272142a5561d6cc3e2f9dc89650"
+  },
+  "tools": [
+    {
+      "name": "list_hl_prompts",
+      "title": "List Humanloop hl prompts",
+      "description": "Retrieve a paginated list of hl prompts from Humanloop.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v5/prompts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hl prompts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanloop.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hl_prompt",
+      "title": "Get Humanloop hl prompt",
+      "description": "Fetch full details for one Humanloop hl prompt by hl_prompt_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v5/prompts/{hl_prompt_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hl_prompt_id": {
+            "type": "string",
+            "description": "Humanloop hl prompt identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanloop.com",
+        "required": [
+          "hl_prompt_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hl_prompt",
+      "title": "Create Humanloop hl prompt",
+      "description": "Create a new hl prompt record in Humanloop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v5/prompts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Prompt directory path"
+          },
+          "model": {
+            "type": "string",
+            "description": "Target LLM model"
+          },
+          "template": {
+            "type": "array",
+            "description": "Chat template messages",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanloop.com",
+        "required": [
+          "path",
+          "model",
+          "template"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hl_prompt",
+      "title": "Update Humanloop hl prompt",
+      "description": "Update fields on an existing Humanloop hl prompt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v5/prompts/{hl_prompt_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hl_prompt_id": {
+            "type": "string",
+            "description": "Humanloop hl prompt identifier"
+          },
+          "path": {
+            "type": "string",
+            "description": "Prompt directory path"
+          },
+          "model": {
+            "type": "string",
+            "description": "Target LLM model"
+          },
+          "template": {
+            "type": "array",
+            "description": "Chat template messages",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanloop.com",
+        "required": [
+          "hl_prompt_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hl_prompt",
+      "title": "Delete Humanloop hl prompt",
+      "description": "Permanently delete a hl prompt from Humanloop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v5/prompts/{hl_prompt_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hl_prompt_id": {
+            "type": "string",
+            "description": "Humanloop hl prompt identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanloop.com",
+        "required": [
+          "hl_prompt_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hl_evaluators",
+      "title": "List Humanloop hl evaluators",
+      "description": "Retrieve a paginated list of hl evaluators from Humanloop.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v5/evaluators"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hl evaluators per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanloop.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hl_evaluator",
+      "title": "Get Humanloop hl evaluator",
+      "description": "Fetch full details for one Humanloop hl evaluator by hl_evaluator_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v5/evaluators/{hl_evaluator_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hl_evaluator_id": {
+            "type": "string",
+            "description": "Humanloop hl evaluator identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanloop.com",
+        "required": [
+          "hl_evaluator_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hl_evaluator",
+      "title": "Create Humanloop hl evaluator",
+      "description": "Create a new hl evaluator record in Humanloop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v5/evaluators"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Evaluator path"
+          },
+          "evaluator_type": {
+            "type": "string",
+            "description": "llm, python, or human"
+          },
+          "spec": {
+            "type": "object",
+            "description": "Rubric or code spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanloop.com",
+        "required": [
+          "path",
+          "evaluator_type",
+          "spec"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hl_evaluator",
+      "title": "Update Humanloop hl evaluator",
+      "description": "Update fields on an existing Humanloop hl evaluator.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v5/evaluators/{hl_evaluator_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hl_evaluator_id": {
+            "type": "string",
+            "description": "Humanloop hl evaluator identifier"
+          },
+          "path": {
+            "type": "string",
+            "description": "Evaluator path"
+          },
+          "evaluator_type": {
+            "type": "string",
+            "description": "llm, python, or human"
+          },
+          "spec": {
+            "type": "object",
+            "description": "Rubric or code spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanloop.com",
+        "required": [
+          "hl_evaluator_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hl_datasets",
+      "title": "List Humanloop hl datasets",
+      "description": "Retrieve a paginated list of hl datasets from Humanloop.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v5/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hl datasets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanloop.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hl_dataset",
+      "title": "Get Humanloop hl dataset",
+      "description": "Fetch full details for one Humanloop hl dataset by hl_dataset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v5/datasets/{hl_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hl_dataset_id": {
+            "type": "string",
+            "description": "Humanloop hl dataset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanloop.com",
+        "required": [
+          "hl_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hl_dataset",
+      "title": "Create Humanloop hl dataset",
+      "description": "Create a new hl dataset record in Humanloop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v5/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Dataset path"
+          },
+          "datapoints": {
+            "type": "array",
+            "description": "Input-target eval rows",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanloop.com",
+        "required": [
+          "path",
+          "datapoints"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hl_dataset",
+      "title": "Update Humanloop hl dataset",
+      "description": "Update fields on an existing Humanloop hl dataset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v5/datasets/{hl_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hl_dataset_id": {
+            "type": "string",
+            "description": "Humanloop hl dataset identifier"
+          },
+          "path": {
+            "type": "string",
+            "description": "Dataset path"
+          },
+          "datapoints": {
+            "type": "array",
+            "description": "Input-target eval rows",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanloop.com",
+        "required": [
+          "hl_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hl_evaluations",
+      "title": "List Humanloop hl evaluations",
+      "description": "Retrieve a paginated list of hl evaluations from Humanloop.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v5/evaluations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hl evaluations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanloop.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hl_evaluation",
+      "title": "Get Humanloop hl evaluation",
+      "description": "Fetch full details for one Humanloop hl evaluation by hl_evaluation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v5/evaluations/{hl_evaluation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hl_evaluation_id": {
+            "type": "string",
+            "description": "Humanloop hl evaluation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanloop.com",
+        "required": [
+          "hl_evaluation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hl_evaluation",
+      "title": "Create Humanloop hl evaluation",
+      "description": "Create a new hl evaluation record in Humanloop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v5/evaluations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Evaluation run name"
+          },
+          "file_id": {
+            "type": "string",
+            "description": "Prompt or flow ID"
+          },
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanloop.com",
+        "required": [
+          "name",
+          "file_id",
+          "dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "call_humanloop_prompt",
+      "title": "Call Humanloop versioned prompt",
+      "description": "Invoke a deployed prompt version and automatically log the trace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v5/prompts/call"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Prompt path"
+          },
+          "inputs": {
+            "type": "object",
+            "description": "Template variables"
+          },
+          "environment": {
+            "type": "string",
+            "description": "production or staging"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanloop.com",
+        "required": [
+          "path",
+          "inputs"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "log_humanloop_trace",
+      "title": "Log Humanloop model trace",
+      "description": "Record an external LLM call input, output, and latency to Humanloop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v5/prompts/log"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Prompt path"
+          },
+          "output": {
+            "type": "string",
+            "description": "Model completion text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanloop.com",
+        "required": [
+          "path",
+          "output"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

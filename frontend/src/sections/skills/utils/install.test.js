@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { INSTALL_CLIENTS } from '../constants';
 import {
-  buildCurlInstall, buildCurlResolve, buildInstallCommand, buildMcpSnippet, buildPythonSnippet, buildSkillPlan, buildSkillUpdate, buildTypeScriptSnippet,
+  buildCurlInstall, buildCurlResolve, defaultSkillSelector, installerOptions, buildMcpSnippet, buildPythonSnippet, buildSkillPlan, buildSkillUpdate, buildTypeScriptSnippet,
   cliApplyCommand, cliPlanLines, installerPreview, registryScope, selector,
 } from './install';
 
@@ -52,7 +52,12 @@ describe('skill plan commands', () => {
   it.each(['file:///tmp/api', 'http://example.invalid', 'https://user:password@example.invalid', 'https://example.invalid/?secret=x', 'not a url'])('rejects unsafe API origin %s', (origin) => {
     expect(() => buildSkillPlan({ ...plan, origin })).toThrow('HTTPS origin');
   });
-  it('rejects a missing workspace identity', () => expect(() => buildSkillPlan({ ...plan, workspaceId: undefined })).toThrow('explicit workspace identity'));
+  it('exports an API path prefix with the origin, without a trailing slash', () => {
+    expect(buildSkillPlan({ ...plan, origin: 'https://app.example.invalid/api' }).split('\n')[0]).toBe("export FI_CONTEXT_ORIGIN='https://app.example.invalid/api'");
+    expect(buildSkillUpdate({ ...scope, origin: 'https://app.example.invalid/api/', name: 'support-policy', project: '.' }).split('\n')[0]).toBe("export FI_CONTEXT_ORIGIN='https://app.example.invalid/api'");
+    expect(buildSkillPlan({ ...plan, origin: 'https://api.example.invalid/' }).split('\n')[0]).toBe(env[0]);
+  });
+  it('rejects a missing workspace identity',() => expect(() => buildSkillPlan({ ...plan, workspaceId: undefined })).toThrow('explicit workspace identity'));
   it('quotes user-supplied project locations', () => expect(buildSkillPlan({ ...plan, project: "folder with ' quotes" })).toContain("--project 'folder with '\"'\"' quotes'"));
   it('applies the skill plan under its own plan file', () => expect(cliApplyCommand('skill')).toBe("python -m fi.skills apply --plan 'skill-plan.json' --quiescent"));
   it('checks for an update and then writes a plan to review', () => {
@@ -117,7 +122,14 @@ describe('fallback without Python', () => {
     expect(script).toMatch(/\n\(\nset -eu\n/);
     expect(script.trimEnd().endsWith('\n)')).toBe(true);
   });
-  it('refuses paths that leave the install folder', () => expect(buildCurlInstall(input)).toContain('/*|..|../*|*/..|*/../*) echo "Refusing unsafe path'));
+  it('keeps an API path prefix in the origin the curl requests use', () => {
+    const prefixed = { ...input, origin: 'https://app.example.invalid/api/' };
+    const lines = buildCurlResolve(prefixed).split('\n');
+    expect(lines[0]).toBe("export FI_CONTEXT_ORIGIN='https://app.example.invalid/api'");
+    expect(lines.at(-1)).toContain('"$FI_CONTEXT_ORIGIN/model-hub/skills/consumption/resolve/"');
+    expect(buildCurlInstall(prefixed).split('\n')[0]).toBe("export FI_CONTEXT_ORIGIN='https://app.example.invalid/api'");
+  });
+  it('refuses paths that leave the install folder',() => expect(buildCurlInstall(input)).toContain('/*|..|../*|*/..|*/../*) echo "Refusing unsafe path'));
   it('quotes a folder with spaces and quotes', () => expect(buildCurlInstall({ ...input, dir: "my skills/it's" })).toContain(`dir='my skills/it'"'"'s/support-policy'`));
   it('rejects a folder that could be read as an option, and mixed selectors', () => {
     expect(() => buildCurlInstall({ ...input, dir: '-rf' })).toThrow('install folder');
@@ -177,15 +189,14 @@ describe('no generated text needs the full API keys', () => {
   ])('%s', (_name, build) => expect(build()).not.toMatch(FULL_KEYS));
 });
 
-// The ZIP command is kept only for the two header-menu copy actions in other lanes' files.
-describe('deprecated ZIP command', () => {
-  const auth = '-H "X-Api-Key: $FI_API_KEY" -H "X-Secret-Key: $FI_SECRET_KEY"';
-  it.each(INSTALL_CLIENTS.flatMap((client) => [client.projectDir, client.personalDir]))('still builds the unchanged command for %s', (dir) => {
-    expect(buildInstallCommand({ hostApi: 'https://example.invalid/api/', names: ['support-policy'], label: 'production', dir })).toBe(`mkdir -p ${dir} && curl -fsSL ${auth} "https://example.invalid/api/model-hub/skills/download/?names=support-policy&label=production" -o /tmp/futureagi-skills.zip && unzip -oq /tmp/futureagi-skills.zip -d ${dir} && rm /tmp/futureagi-skills.zip`);
-  });
-  it('keeps its selector rules', () => {
-    expect(buildInstallCommand({ hostApi: 'https://example.invalid/api/', names: ['a'], version: 4 })).toContain('names=a&version=4');
-    expect(() => buildInstallCommand({ hostApi: 'https://example.invalid/api/', names: ['a'], label: 'x', version: 2 })).toThrow('not both');
-    expect(() => buildInstallCommand({ hostApi: 'https://example.invalid/api/' })).toThrow('Choose skills');
+describe('default skill install', () => {
+  it('pins the package only for a released and verified default profile', () => {
+    const profile = { id: 'claude-code', state: 'verified', version: 'p1' };
+    const qualification = { released: true, profiles: [profile], packageVersion: '1.2.3' };
+    const skill = { name: 'support-policy', labels: [], latestVersion: 4 };
+    const command = buildSkillPlan({ ...scope, ...installerOptions(qualification), name: skill.name, ...defaultSkillSelector(skill) });
+    expect(command).toContain("python -m pip install 'futureagi==1.2.3'");
+    expect(command).toContain("--version 4 --client 'claude-code' --project '.' --allow-preview");
+    expect(command).not.toMatch(FULL_KEYS);
   });
 });

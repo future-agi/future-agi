@@ -33,7 +33,7 @@ func TestParseLiteLLM_BasicChat(t *testing.T) {
 		}
 	}`)
 
-	models, err := parseLiteLLM(data, false)
+	models, err := parseLiteLLM(data)
 	if err != nil {
 		t.Fatalf("parseLiteLLM error: %v", err)
 	}
@@ -145,7 +145,7 @@ func TestParseLiteLLM_SkipsSampleSpec(t *testing.T) {
 		}
 	}`)
 
-	models, err := parseLiteLLM(data, false)
+	models, err := parseLiteLLM(data)
 	if err != nil {
 		t.Fatalf("parseLiteLLM error: %v", err)
 	}
@@ -173,7 +173,7 @@ func TestParseLiteLLM_ImageModel(t *testing.T) {
 		}
 	}`)
 
-	models, err := parseLiteLLM(data, false)
+	models, err := parseLiteLLM(data)
 	if err != nil {
 		t.Fatalf("parseLiteLLM error: %v", err)
 	}
@@ -221,7 +221,7 @@ func TestParseLiteLLM_ModeMapping(t *testing.T) {
 				}
 			}`)
 
-			models, err := parseLiteLLM(data, false)
+			models, err := parseLiteLLM(data)
 			if err != nil {
 				t.Fatalf("parseLiteLLM error: %v", err)
 			}
@@ -250,7 +250,7 @@ func TestParseLiteLLM_ProviderPrefixStripped(t *testing.T) {
 		}
 	}`)
 
-	models, err := parseLiteLLM(data, false)
+	models, err := parseLiteLLM(data)
 	if err != nil {
 		t.Fatalf("parseLiteLLM error: %v", err)
 	}
@@ -288,7 +288,7 @@ func TestParseLiteLLM_SkipsZeroPricingChat(t *testing.T) {
 		}
 	}`)
 
-	models, err := parseLiteLLM(data, false)
+	models, err := parseLiteLLM(data)
 	if err != nil {
 		t.Fatalf("parseLiteLLM error: %v", err)
 	}
@@ -332,7 +332,7 @@ func TestParseLiteLLM_ProviderNormalization(t *testing.T) {
 		}
 	}`)
 
-	models, err := parseLiteLLM(data, false)
+	models, err := parseLiteLLM(data)
 	if err != nil {
 		t.Fatalf("parseLiteLLM error: %v", err)
 	}
@@ -361,7 +361,7 @@ func TestParseLiteLLM_MaxTokensFallback(t *testing.T) {
 		}
 	}`)
 
-	models, err := parseLiteLLM(data, false)
+	models, err := parseLiteLLM(data)
 	if err != nil {
 		t.Fatalf("parseLiteLLM error: %v", err)
 	}
@@ -373,7 +373,7 @@ func TestParseLiteLLM_MaxTokensFallback(t *testing.T) {
 }
 
 func TestParseLiteLLM_ActualFile(t *testing.T) {
-	models, err := parseLiteLLM(liteLLMData, false)
+	models, err := parseLiteLLM(liteLLMData)
 	if err != nil {
 		t.Fatalf("parseLiteLLM on actual file: %v", err)
 	}
@@ -449,6 +449,44 @@ func TestBundledModels_PriceModelsDevEntries(t *testing.T) {
 		}
 		if math.Abs(p.InputPerToken-c.input) > 1e-15 || math.Abs(p.OutputPerToken-c.output) > 1e-15 || math.Abs(p.CachedInputPerToken-c.hit) > 1e-15 {
 			t.Errorf("%s pricing = %g/%g/%g, want %g/%g/%g", c.model, p.InputPerToken, p.OutputPerToken, p.CachedInputPerToken, c.input, c.output, c.hit)
+		}
+	}
+}
+
+func TestBundledModels_SafetyClassifiersMappedToModeration(t *testing.T) {
+	db := New(BundledModels, nil)
+	classifiers := []string{
+		"groq/meta-llama/llama-prompt-guard-2-22m",
+		"groq/meta-llama/llama-prompt-guard-2-86m",
+		"groq/meta-llama/llama-guard-4-12b",
+		"groq/llama-guard-3-8b",
+		"groq/openai/gpt-oss-safeguard-20b",
+		"watsonx/ibm/granite-guardian-3-2-2b",
+		"openrouter/nvidia/nemotron-3.5-content-safety",
+	}
+	for _, id := range classifiers {
+		info, ok := db.Get(id)
+		if !ok {
+			t.Errorf("%s missing from bundled modeldb", id)
+			continue
+		}
+		if info.Mode != ModeModeration {
+			t.Errorf("%s Mode = %q, want %q", id, info.Mode, ModeModeration)
+		}
+	}
+
+	chatModels := []string{
+		"groq/llama-3.3-70b-versatile",
+		"gpt-4o",
+	}
+	for _, id := range chatModels {
+		info, ok := db.Get(id)
+		if !ok {
+			t.Errorf("%s missing from bundled modeldb", id)
+			continue
+		}
+		if info.Mode != ModeChat {
+			t.Errorf("%s Mode = %q, want %q", id, info.Mode, ModeChat)
 		}
 	}
 }

@@ -2,6 +2,7 @@ import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent } from "src/utils/test-utils";
 import RequestDetailDrawer from "./RequestDetailDrawer";
+import { ruleLabel } from "../guardrails/catalog/rule-model";
 
 vi.mock("./hooks/useRequestDetail", () => ({
   default: () => ({
@@ -41,12 +42,16 @@ describe("guardrail attribution", () => {
   it("labels the source, mode and monitor outcomes without claiming a block", async () => {
     render(<RequestDetailDrawer logId="log-id" open onClose={vi.fn()} />);
     await userEvent.click(screen.getByRole("tab", { name: "Guardrails" }));
+    expect(screen.queryByText(/Request was blocked/i)).toBeNull();
+    // Each check reads its rule's name, with its ID one copy away.
+    expect(screen.getByText(ruleLabel("secret-detection"))).toBeInTheDocument();
+    expect(screen.getByText(ruleLabel("pii-detection"))).toBeInTheDocument();
     expect(
-      screen.getByText("Monitor only, request not changed"),
-    ).toBeInTheDocument();
-    expect(screen.getAllByText(/Staging rollout · Key/)).toHaveLength(2);
+      screen.getAllByRole("button", { name: "Copy rule ID" }),
+    ).toHaveLength(2);
     expect(screen.getAllByText("Monitor")).toHaveLength(2);
     expect(screen.getByText("Would block")).toBeInTheDocument();
     expect(screen.getByText("Would redact")).toBeInTheDocument();
+    expect(screen.getAllByText(/Staging rollout · key/)).toHaveLength(2);
   });
 });

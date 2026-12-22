@@ -152,7 +152,7 @@ function Gap({ gap, onExpand }) {
         "&:hover": { color: "text.primary" },
       }}
     >
-      <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+      <Iconify icon="solar:alt-arrow-down-linear" width={13} />
       {count == null
         ? "Show the rest of the file"
         : `Show ${count} unchanged line${count === 1 ? "" : "s"}`}
@@ -353,7 +353,7 @@ export default function FileDiffBlock({
                 ? "solar:alt-arrow-down-linear"
                 : "solar:alt-arrow-right-linear"
             }
-            width={14}
+            width={13}
           />
         </IconButton>
         {file.additions != null && (
@@ -412,7 +412,7 @@ export default function FileDiffBlock({
             aria-label="View this file's changes on GitHub"
             data-testid="file-on-github"
           >
-            <Iconify icon="simple-icons:github" width={14} />
+            <Iconify icon="simple-icons:github" width={13} />
           </IconButton>
         )}
       </Stack>

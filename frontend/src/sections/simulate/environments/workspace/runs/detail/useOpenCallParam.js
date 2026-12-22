@@ -34,23 +34,36 @@ const detailOptions = {
  *   page is worth waiting for.
  * @returns {{ openCall: ?{ task: Object, source: string, page: ?number },
  *   showCall: (next: ?{ task: Object, source: string, page: ?number }) => void,
- *   openById: (id: string, stepKey?: ?number) => void }}
+ *   openById: (id: string, stepKey?: ?number) => void,
+ *   openingId: ?string }}  `openingId` is a call asked for by id while another is still shown.
  */
 export default function useOpenCallParam({
   executionId,
   tableQuery,
   tableShown,
+  liveViewEnabled = false,
 }) {
   const [openCall, setOpenCall] = useState(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const rowId = searchParams.get(ROW_PARAM);
   // The id this page last wrote: any other value came from outside (a link).
   const written = useRef(undefined);
+  // Under React Router v7, setSearchParams transitions asynchronously while
+  // setOpenCall commits immediately; ignore the pre-transition rowId until
+  // searchParams catches up so we do not bounce back to the previous call.
+  const staleRowId = useRef(null);
   const reported = useRef(null);
   const previousRowId = useRef(rowId);
 
+  if (staleRowId.current && rowId !== staleRowId.current) {
+    staleRowId.current = null;
+  }
+
   const writeRowId = useCallback(
     (id) => {
+      if (rowId && rowId !== id) {
+        staleRowId.current = rowId;
+      }
       written.current = id;
       setSearchParams(
         (prev) => {
@@ -64,7 +77,7 @@ export default function useOpenCallParam({
         { replace: true },
       );
     },
-    [setSearchParams],
+    [rowId, setSearchParams],
   );
 
   const showCall = useCallback(
@@ -91,15 +104,26 @@ export default function useOpenCallParam({
     [setSearchParams],
   );
 
-  const pending = rowId && rowId !== written.current ? rowId : null;
+  const pending =
+    rowId && rowId !== written.current && rowId !== staleRowId.current
+      ? rowId
+      : null;
 
   const page = useRunCalls(executionId, {
     ...(tableQuery ?? {}),
     enabled: !!pending && !!tableQuery,
+    ...(liveViewEnabled ? { liveViewEnabled: true } : {}),
   });
   const pageRow =
     pending && tableQuery
       ? page.tasks.find((task) => task.id === pending)
+      : undefined;
+  // A scenario row lists its trials; a trial of a row on the page steps with the table.
+  const pageOwner =
+    pending && tableQuery && !pageRow
+      ? page.tasks.find((task) =>
+          task.trials?.some((trial) => trial.callId === pending),
+        )
       : undefined;
   const pageSettled = !tableShown || (!!tableQuery && !page.isLoading);
 
@@ -116,8 +140,8 @@ export default function useOpenCallParam({
       showCall({ task: pageRow, source: "table", page: null });
     } else if (detailWanted && detail.data) {
       showCall({
-        task: taskFromCallDetail(detail.data),
-        source: "link",
+        task: taskFromCallDetail(detail.data, { liveViewEnabled }),
+        source: pageOwner ? "table" : "link",
         page: null,
       });
     } else if (detailWanted && detail.error && reported.current !== pending) {
@@ -137,6 +161,8 @@ export default function useOpenCallParam({
     detailWanted,
     detail.data,
     detail.error,
+    pageOwner,
+    liveViewEnabled,
     showCall,
     writeRowId,
     openCall,
@@ -152,5 +178,5 @@ export default function useOpenCallParam({
     }
   }, [rowId]);
 
-  return { openCall, showCall, openById };
+  return { openCall, showCall, openById, openingId: openCall ? pending : null };
 }

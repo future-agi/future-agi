@@ -9,8 +9,10 @@ import { homedir } from 'node:os';
 // digests, not free-form manifest fields or failed-driver messages.
 function evidence(name, { status, provenance }) {
   validateProvenance(provenance);
-  if (provenance.environment !== 'blacksmith' || provenance.run_id !== process.env.GITHUB_RUN_ID
-    || provenance.runner !== process.env.RUNNER_LABEL) throw new Error('Expected this run\'s Blacksmith registration');
+  // The job env names this runner: 'github' (hosted, the default) or 'blacksmith'.
+  if (!['github', 'blacksmith'].includes(process.env.JOURNEY_ENVIRONMENT)
+    || provenance.environment !== process.env.JOURNEY_ENVIRONMENT || provenance.run_id !== process.env.GITHUB_RUN_ID
+    || provenance.runner !== process.env.RUNNER_LABEL) throw new Error('Expected this run\'s CI runner registration');
   const { environment, runner, run_id, product_base, product_head, product_tree, sdk_commit, runtime_digest, fixture_hash, package_hashes, lockfile_hashes, dirty } = provenance;
   return { name, status, environment, runner, run_id, product_base, product_head, product_tree, sdk_commit, runtime_digest, fixture_hash, package_hashes, lockfile_hashes, dirty };
 }

@@ -38,7 +38,7 @@ function GroupCard({ group, count, lead, action, note, children }) {
             {lead ?? (
               <Iconify
                 icon={GROUP_ICON[group]}
-                width={16}
+                width={14}
                 sx={{ color: "text.secondary" }}
               />
             )}
@@ -130,16 +130,20 @@ export default function FixGroups({
   else if (held) heldText = COPY.fixRefused[held] ?? COPY.fixRefused.default;
 
   const sending = useRef(false);
-  const send = (lines) => {
+  // Which button sent the fix in flight: "group", or the row id of a line's own button. It shows the spinner.
+  const [sentBy, setSentBy] = useState(null);
+  const send = (lines, from) => {
     // A second click before the first POST lands would send it twice.
     if (sending.current) return;
     sending.current = true;
+    setSentBy(from);
     start.mutate(
       { group: "builder", rows: lines.map((line) => line.rowId), picks },
       {
         onSuccess: () => setTicks(new Map()),
         onSettled: () => {
           sending.current = false;
+          setSentBy(null);
         },
       },
     );
@@ -158,8 +162,10 @@ export default function FixGroups({
       onSelect: takes
         ? (on) => setTicks((all) => new Map(all).set(line.rowId, on))
         : undefined,
-      onFixOne: takes && !heldText ? () => send([line]) : undefined,
+      onFixOne: takes && !heldText ? () => send([line], line.rowId) : undefined,
       fixOneLabel: active ? COPY.addOne : COPY.fixOne,
+      busy: start.isPending,
+      sending: start.isPending && sentBy === line.rowId,
     });
   };
   const showHeld = takeable.length > 0 && heldText && !fixUnknown;
@@ -222,7 +228,10 @@ export default function FixGroups({
                     Boolean(heldText)
                   }
                   aria-describedby={showHeld ? "fix-chat-held" : undefined}
-                  onClick={() => send(chosen)}
+                  startIcon={
+                    start.isPending && sentBy === "group" ? <Spinner /> : null
+                  }
+                  onClick={() => send(chosen, "group")}
                   sx={{ py: 0.25, flexShrink: 0 }}
                 >
                   {active ? COPY.addSelected(chosen.length) : COPY.sendSelected}
@@ -277,7 +286,12 @@ export default function FixGroups({
                 {!onGoToChat && ` · ${COPY.chatFollow}`}
               </Typography>
               {onGoToChat && (
-                <Button size="small" color="inherit" onClick={onGoToChat}>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  color="inherit"
+                  onClick={onGoToChat}
+                >
                   {COPY.goToChat}
                 </Button>
               )}

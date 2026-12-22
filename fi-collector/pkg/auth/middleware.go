@@ -16,7 +16,13 @@ func (a *Authenticator) HTTPMiddleware(next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		apiKey, secretKey := extractCredentials(r)
+		hasProject := ProjectNameHTTPValues(r.Header).Present()
 		if apiKey == "" || secretKey == "" {
+			// Recover a lone X-Api-Key for fingerprinting, not authentication.
+			if apiKey == "" {
+				apiKey = firstNonEmpty(r.Header.Values("X-Api-Key"))
+			}
+			a.refuseMissing(transportHTTP, apiKey, hasProject)
 			http.Error(w, `{"error":"missing credentials: provide X-Api-Key/X-Secret-Key or Authorization: Basic"}`, http.StatusUnauthorized)
 			return
 		}
@@ -24,12 +30,12 @@ func (a *Authenticator) HTTPMiddleware(next http.Handler) http.Handler {
 		result, err := a.Authenticate(r.Context(), apiKey, secretKey)
 		if err != nil {
 			if errors.Is(err, ErrKeyExpired) {
-				a.log.Warn("http auth failed", "err", err)
+				a.refuseKey(transportHTTP, refusedExpiredKey, err, apiKey, hasProject)
 				http.Error(w, `{"error":"`+ExpiredKeyMessage+`","code":"`+ExpiredKeyCode+`"}`, http.StatusUnauthorized)
 				return
 			}
 			if errors.Is(err, ErrUnauthenticated) {
-				a.log.Warn("http auth failed", "err", err)
+				a.refuseKey(transportHTTP, refusedInvalidKey, err, apiKey, hasProject)
 				http.Error(w, `{"error":"authentication failed"}`, http.StatusUnauthorized)
 				return
 			}
@@ -48,24 +54,26 @@ func (a *Authenticator) HTTPMiddleware(next http.Handler) http.Handler {
 //   - X-Api-Key / X-Secret-Key headers (native)
 //   - Authorization: Basic base64(api_key:secret_key) (Langfuse SDK compat)
 func extractCredentials(r *http.Request) (apiKey, secretKey string) {
-	apiKey = r.Header.Get("X-Api-Key")
-	secretKey = r.Header.Get("X-Secret-Key")
+	apiKey = firstNonEmpty(r.Header.Values("X-Api-Key"))
+	secretKey = firstNonEmpty(r.Header.Values("X-Secret-Key"))
 	if apiKey != "" && secretKey != "" {
 		return
 	}
 
 	// Fallback: Basic auth (RFC 7235 — scheme is case-insensitive)
-	authHeader := r.Header.Get("Authorization")
-	if len(authHeader) < 6 || !strings.EqualFold(authHeader[:6], "basic ") {
-		return "", ""
+	for _, authHeader := range r.Header.Values("Authorization") {
+		if len(authHeader) < 6 || !strings.EqualFold(authHeader[:6], "basic ") {
+			continue
+		}
+		decoded, err := base64.StdEncoding.DecodeString(authHeader[6:])
+		if err != nil {
+			continue
+		}
+		parts := strings.SplitN(string(decoded), ":", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		return parts[0], parts[1]
 	}
-	decoded, err := base64.StdEncoding.DecodeString(authHeader[6:])
-	if err != nil {
-		return "", ""
-	}
-	parts := strings.SplitN(string(decoded), ":", 2)
-	if len(parts) != 2 {
-		return "", ""
-	}
-	return parts[0], parts[1]
+	return "", ""
 }

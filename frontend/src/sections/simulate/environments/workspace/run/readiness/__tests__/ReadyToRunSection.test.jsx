@@ -1,11 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import PropTypes from "prop-types";
-import { render, screen, waitFor } from "src/utils/test-utils";
+import { render, screen, waitFor, within } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
+import { enqueueSnackbar } from "notistack";
 
 // The report the server answered, and what the buttons asked for.
 let report;
 let recheckResult = {};
+let fixPending = false;
 let cases = [];
 const recheck = vi.fn();
 const reset = vi.fn();
@@ -17,8 +19,18 @@ let canEdit = true;
 const resetFix = vi.fn();
 const startFix = vi.fn();
 
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
+
 vi.mock("src/api/simulate-environments/readiness", () => ({
   useRecheck: () => ({ mutate: recheck, reset, ...recheckResult }),
+  usePatchRunPlanBlocker: () => ({
+    mutate: vi.fn(),
+    isPending: false,
+    reset: vi.fn(),
+  }),
   useReadinessCases: (envId, { enabled }) => ({
     data: enabled
       ? cases.map((name, at) => ({ key: `k${at}`, name }))
@@ -49,7 +61,7 @@ vi.mock("src/api/simulate-environments/readinessFix", () => ({
   useFixRun: () => ({ data: fixRun }),
   useStartGroupFix: () => ({
     mutate: startFix,
-    isPending: false,
+    isPending: fixPending,
     reset: resetFix,
   }),
 }));
@@ -144,6 +156,7 @@ const picks = { agent: "agent-v2" };
 
 beforeEach(() => {
   recheckResult = {};
+  fixPending = false;
   cases = [];
   agentVersions = [];
   fixRun = null;
@@ -160,6 +173,38 @@ describe("ReadyToRunSection", () => {
     expect(screen.queryByText(/Couldn't check/)).toBeNull();
   });
 
+  it("shows nothing for a ready release, which was proved when it was sealed", () => {
+    render(
+      <Section
+        error={{ statusCode: 404, error: "readiness_not_applicable" }}
+      />,
+    );
+    expect(screen.queryByTestId("ready-to-run-no-versions")).toBeNull();
+    expect(screen.queryByText(/Couldn't check/)).toBeNull();
+  });
+
+  it("says in its row that it couldn't check, with Try again", async () => {
+    const user = userEvent.setup();
+    const refetch = vi.fn();
+    render(<Section error={{ statusCode: 500 }} refetch={refetch} />);
+    expect(screen.getByText("Couldn't check")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetch).toHaveBeenCalled();
+  });
+
+  it("asks for picked scenarios when none is picked", () => {
+    render(
+      <ReadyToRunSection
+        envId="env-1"
+        picks={{}}
+        readiness={{ isLoading: false, isError: false }}
+        view={null}
+        nothingPicked
+      />,
+    );
+    expect(screen.getByText("Pick scenarios to check")).toBeInTheDocument();
+  });
+
   it("shows a re-check as running from the click, with nothing to press on the last results", () => {
     report = blockedReport("pair");
     recheckResult = { isPending: true };
@@ -173,15 +218,37 @@ describe("ReadyToRunSection", () => {
     expect(onSendingChange).toHaveBeenLastCalledWith(true);
   });
 
-  it("closes an open fix when other versions are picked", async () => {
+  it("opens the first blocker by itself, and again for other versions once closed", async () => {
     report = blockedReport("pair");
     const { rerender } = render(<Section picks={picks} />);
-    await userEvent.click(screen.getByRole("button", { name: /^Details for/ }));
+    expect(details()).toHaveAttribute("aria-expanded", "true");
+    await userEvent.click(details());
+    expect(details()).toHaveAttribute("aria-expanded", "false");
     rerender(<Section picks={{ agent: "agent-v3" }} />);
     await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: /^Details for/ }),
-      ).toHaveAttribute("aria-expanded", "false"),
+      expect(details()).toHaveAttribute("aria-expanded", "true"),
+    );
+  });
+
+  it("makes the first fix the primary button only while nothing can run", () => {
+    report = blockedReport("pair");
+    const { rerender } = render(<Section picks={picks} />);
+    const fix = () =>
+      screen.getByRole("button", { name: "Re-check this pair" });
+    expect(fix()).toHaveClass("MuiButton-outlined");
+    rerender(<Section picks={picks} runHeld />);
+    expect(fix()).toHaveClass("MuiButton-contained");
+  });
+
+  it("says in a toast when a check of these picks ends failed", () => {
+    report = { ...blockedReport("pair"), validation: { state: "validating" } };
+    const { rerender } = render(<Section picks={picks} />);
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+    report = { ...report, validation: { state: "failed", error: null } };
+    rerender(<Section picks={picks} />);
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "The check failed. The fix is in Ready to run.",
+      { variant: "error" },
     );
   });
 
@@ -219,7 +286,7 @@ describe("ReadyToRunSection", () => {
     const [first, second] = screen.getAllByRole("button", {
       name: /^Details for/,
     });
-    await userEvent.click(first);
+    expect(first).toHaveAttribute("aria-expanded", "true");
     await userEvent.click(second);
     expect(
       screen.getByText("Make the world return to its seeded state"),
@@ -249,7 +316,9 @@ describe("ReadyToRunSection", () => {
       },
     };
     render(<Section picks={picks} />);
-    expect(screen.getByText(/Not checked yet/)).toBeVisible();
+    expect(screen.getByTestId("readiness-summary")).toHaveTextContent(
+      "Not checked yet",
+    );
     expect(screen.queryByText(/ready: /i)).toBeNull();
   });
 
@@ -265,7 +334,6 @@ describe("ReadyToRunSection", () => {
     report.rows[0].checked_at = new Date().toISOString();
     render(<Section picks={picks} />);
 
-    await userEvent.click(screen.getByRole("button", { name: /^Details for/ }));
     expect(screen.getByText("Last check")).toBeVisible();
     expect(
       screen.getByText("Check again before trusting these cases"),
@@ -282,7 +350,6 @@ describe("ReadyToRunSection", () => {
     render(<Section picks={picks} />);
     expect(screen.getByText("· 1 blocker to fix")).toBeVisible();
 
-    await userEvent.click(screen.getByRole("button", { name: /^Details for/ }));
     expect(
       screen.getByText("Point issue_refund at the test world"),
     ).toBeVisible();
@@ -320,7 +387,7 @@ describe("ReadyToRunSection", () => {
     ).toBeVisible();
     expect(screen.getByText("10 blocked")).toBeVisible();
 
-    await userEvent.click(details("Details for Versions work together"));
+    // The only blocker starts open.
     expect(
       screen.getByText("Re-check these versions. If it fails again, rebuild."),
     ).toBeVisible();
@@ -348,7 +415,6 @@ describe("ReadyToRunSection", () => {
       />,
     );
 
-    await userEvent.click(screen.getByRole("button", { name: /^Details for/ }));
     await userEvent.click(
       screen.getByRole("button", { name: "Retry the agent's start" }),
     );
@@ -386,7 +452,6 @@ describe("ReadyToRunSection", () => {
       <Section onOpenAgentVersions={onOpenAgentVersions} />,
     );
 
-    await userEvent.click(details());
     expect(
       screen.queryByRole("button", { name: "Open agent versions" }),
     ).toBeNull();
@@ -438,6 +503,24 @@ describe("ReadyToRunSection", () => {
       { group: "builder", rows: ["tool_routing"], picks: {} },
       expect.anything(),
     );
+  });
+
+  it("spins the button that sent the fix and holds the line's own until it lands", async () => {
+    report = groupedReport();
+    const { rerender } = render(<Section />);
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: "Details for Tools wired to the test world",
+      }),
+    );
+    const send = screen.getByRole("button", { name: "Fix with builder chat" });
+    await userEvent.click(send);
+    fixPending = true;
+    rerender(<Section />);
+    expect(send).toContainElement(screen.getByRole("progressbar"));
+    expect(
+      screen.getByRole("button", { name: "Fix just this one" }),
+    ).toBeDisabled();
   });
 
   it("says where a fix saved from these versions put its changes", () => {
@@ -579,5 +662,253 @@ describe("ReadyToRunSection", () => {
     render(<Section picks={picks} />);
     expect(screen.getByText(text)).toBeVisible();
     if (message) expect(screen.getByText(message)).toBeVisible();
+  });
+
+  it("dedupes Starts and replies (even with preflight fix) and Tools wired to the test world and renders Can't start when blocked", () => {
+    report = {
+      computed_at: "2026-12-05T00:00:00Z",
+      validation: { state: "ready" },
+      pairing: { evidence: "pair_certificate", agent_version: { id: "a1" } },
+      answer: { kind: "blocked" },
+      selection: {
+        requested: 4,
+        running: 0,
+        held_back: { count: 4, keys: [] },
+      },
+      areas: [
+        { id: "start_and_message", status: "blocked", rows: ["start"] },
+        {
+          id: "tool_binding",
+          status: "untested",
+          rows: ["tool_discovery", "tool_routing"],
+        },
+      ],
+      rows: [
+        {
+          id: "start",
+          area: "start_and_message",
+          status: "blocked",
+          measured: true,
+          reason: "Agent start-up check failed: Packaging",
+          affected: { count: 4 },
+          fix: { type: "preflight", action: "Fix packaging" },
+        },
+        {
+          id: "tool_discovery",
+          area: "tool_binding",
+          status: "untested",
+          measured: true,
+          reason: "Waits on start",
+          affected: { count: 4 },
+        },
+      ],
+    };
+
+    render(
+      <Section
+        planBlockers={[
+          {
+            code: "runtime_native_command_missing",
+            field: "start_command",
+            message: "No start command configured for this agent.",
+            fix: "Add the command that starts your agent server, then save and re-check.",
+          },
+        ]}
+        planReadinessLines={[
+          {
+            check: "start",
+            status: "blocked",
+            detail: "Missing start command",
+          },
+          {
+            check: "tool_routing",
+            status: "untested",
+            detail: "Waits on tool_discovery",
+          },
+          { check: "message", status: "untested", detail: "Waits on start" },
+        ]}
+      />,
+    );
+
+    const readyCard = screen.getByTestId("ready-to-run");
+    expect(readyCard).toHaveTextContent("Can't start");
+    expect(readyCard).toHaveTextContent("1 blocker to fix");
+    expect(readyCard).not.toHaveTextContent("Ready to run");
+    expect(screen.getAllByText("Starts and replies")).toHaveLength(1);
+    expect(
+      screen.queryByText(/Agent start-up check failed/i),
+    ).not.toBeInTheDocument();
+    expect(screen.getAllByText(/Tools wired to the test world/)).toHaveLength(
+      1,
+    );
+    expect(screen.getByText(/One-turn messages: Untested/)).toBeInTheDocument();
+  });
+
+  it("never renders Ready to run while validating when selection.running is 0 or blockers exist", () => {
+    report = {
+      computed_at: "2026-12-05T00:00:00Z",
+      validation: { state: "validating" },
+      areas: [],
+      rows: [],
+      grading: { total: 4, gradable: 4, not_gradable: 0 },
+    };
+
+    const { rerender } = render(
+      <Section
+        selection={{
+          running: 0,
+          requested: 4,
+          held_back: { count: 4 },
+        }}
+      />,
+    );
+
+    const readyCard = screen.getByTestId("ready-to-run");
+    expect(readyCard).toHaveTextContent("Can't start");
+    expect(readyCard).toHaveTextContent("Checking these versions together…");
+    expect(readyCard).not.toHaveTextContent("Ready to run");
+
+    report = {
+      ...blockedReport("pair"),
+      validation: { state: "validating" },
+    };
+    rerender(<Section selection={{ running: 2, requested: 4 }} />);
+    expect(readyCard).toHaveTextContent("Can't start");
+    expect(readyCard).not.toHaveTextContent("Ready to run");
+  });
+
+  it("shows the held reason instead of No blocker when blocked from starting with 0 blockers", () => {
+    report = {
+      computed_at: "2026-12-05T00:00:00Z",
+      validation: { state: "checked" },
+      areas: [{ id: "tool_binding", rows: ["r-limit"] }],
+      rows: [
+        {
+          id: "r-limit",
+          area: "tool_binding",
+          status: "partial",
+          measured: true,
+          reason:
+            "Not yet shown reaching the test world: issue_refund (no call observed yet)",
+        },
+      ],
+      grading: { total: 4, gradable: 4, not_gradable: 0 },
+    };
+
+    const { rerender } = render(
+      <Section
+        selection={{
+          running: 0,
+          requested: 4,
+          held_back: { count: 4 },
+        }}
+      />,
+    );
+
+    const readyCard = screen.getByTestId("ready-to-run");
+    expect(readyCard).toHaveTextContent(
+      "Can't start · All 4 picked scenarios are held back",
+    );
+    expect(readyCard).not.toHaveTextContent("No blocker");
+
+    const limitRow = screen.getByTestId("known-limit");
+    const reasonText = within(limitRow).getByText(
+      /Not yet shown reaching the test world: issue_refund/,
+    );
+    expect(reasonText).not.toHaveStyle({ whiteSpace: "nowrap" });
+
+    report = {
+      ...report,
+      validation: { state: "failed", error: { reason: "agent crashed" } },
+    };
+    rerender(<Section selection={{ running: 0, requested: 4 }} />);
+    expect(readyCard).toHaveTextContent("Can't start · The last check failed");
+    expect(readyCard).not.toHaveTextContent("No blocker");
+  });
+
+  it("says Run will validate first instead of Can't start when selection.next is validate_first", () => {
+    report = {
+      ...blockedReport("pair"),
+      pairing: {
+        evidence: "none",
+        agent_version: { id: "agent-v2", label: "v2" },
+      },
+    };
+    const { rerender } = render(
+      <Section
+        picks={picks}
+        selection={{ running: 0, requested: 3, next: "validate_first" }}
+      />,
+    );
+    const summary = screen.getByTestId("readiness-summary");
+    expect(summary).toHaveTextContent("Run will validate first");
+    expect(summary).toHaveTextContent("not checked for these versions yet");
+    expect(summary).not.toHaveTextContent("Can't start");
+
+    report = blockedReport("pair");
+    rerender(
+      <Section
+        picks={picks}
+        selection={{ running: 0, requested: 3, next: "validate_first" }}
+      />,
+    );
+    expect(screen.getByTestId("readiness-summary")).toHaveTextContent(
+      "Run will validate first",
+    );
+    expect(screen.getByTestId("readiness-summary")).not.toHaveTextContent(
+      "Can't start",
+    );
+  });
+
+  it("says Will run unvalidated instead of Can't start when selection.next is run_unvalidated", () => {
+    report = {
+      ...blockedReport("pair"),
+      validation: { state: "check_unavailable", error: null },
+    };
+    render(
+      <Section
+        picks={picks}
+        selection={{ running: 0, requested: 3, next: "run_unvalidated" }}
+      />,
+    );
+    const summary = screen.getByTestId("readiness-summary");
+    expect(summary).toHaveTextContent("Will run unvalidated");
+    expect(summary).toHaveTextContent(
+      "the check couldn't run on our side, so nothing is held",
+    );
+    expect(summary).not.toHaveTextContent("Can't start");
+  });
+
+  it("still says Can't start when running is 0 and selection.next is absent, or when the check failed", () => {
+    report = blockedReport("pair");
+    const { rerender } = render(
+      <Section
+        picks={picks}
+        selection={{ running: 0, requested: 3, next: null }}
+      />,
+    );
+    expect(screen.getByTestId("readiness-summary")).toHaveTextContent(
+      "Can't start",
+    );
+    expect(screen.getByTestId("readiness-summary")).toHaveTextContent(
+      "all 3 picked scenarios are held back",
+    );
+
+    report = {
+      ...blockedReport("pair"),
+      validation: { state: "failed", error: null },
+    };
+    rerender(
+      <Section
+        picks={picks}
+        selection={{ running: 0, requested: 3, next: "validate_first" }}
+      />,
+    );
+    expect(screen.getByTestId("readiness-summary")).toHaveTextContent(
+      "Can't start",
+    );
+    expect(screen.getByTestId("readiness-summary")).toHaveTextContent(
+      "the last check failed",
+    );
   });
 });

@@ -18,6 +18,9 @@ import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import { useUpdateMCPGuardrails } from "./hooks/useMCPConfig";
 import { getMCPServerId } from "./utils";
+import { GATEWAY_MONO } from "../utils/fonts";
+import { fieldRowSx } from "../components/frame/fieldRow";
+import SectionTitle from "./components/SectionTitle";
 
 const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
   const updateMutation = useUpdateMCPGuardrails();
@@ -65,7 +68,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
     JSON.stringify(guardrailsConfig.tool_rate_limits),
   ]);
 
-  const connectedServers = useMemo(() => {
+  const configuredServers = useMemo(() => {
     const statusServers = mcpStatus?.servers || [];
     return statusServers.map((s) => getMCPServerId(s)).filter(Boolean);
   }, [mcpStatus]);
@@ -129,20 +132,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
   return (
     <Box>
       {isDirty && (
-        <Alert
-          severity="warning"
-          sx={{ mb: 2 }}
-          action={
-            <Button
-              size="small"
-              variant="contained"
-              onClick={handleSave}
-              disabled={updateMutation.isPending}
-            >
-              {updateMutation.isPending ? "Saving..." : "Save Changes"}
-            </Button>
-          }
-        >
+        <Alert severity="warning" sx={{ mb: 2 }}>
           You have unsaved changes.
         </Alert>
       )}
@@ -153,11 +143,20 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
         </Alert>
       )}
 
+      <Alert
+        severity="info"
+        sx={{ mb: 2 }}
+        data-testid="mcp-guardrails-enforcement-notice"
+      >
+        These settings are saved to your organization config. Tool blocking and
+        server allow-lists are enforced by gateway policy and key scopes.
+      </Alert>
+
       <Stack spacing={3}>
         <Section variant="panel">
-          <Typography variant="subtitle1" fontWeight={600} gutterBottom>
-            General Settings
-          </Typography>
+          <Box sx={{ mb: 1 }}>
+            <SectionTitle title="General settings" />
+          </Box>
           <Stack spacing={1}>
             <FormControlLabel
               control={
@@ -166,7 +165,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
                   onChange={handleToggle("enabled")}
                 />
               }
-              label="Enable MCP Guardrails"
+              label="Enable MCP guardrails"
             />
             <FormControlLabel
               control={
@@ -192,12 +191,12 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
         </Section>
 
         <Section variant="panel">
-          <Typography variant="subtitle1" fontWeight={600} gutterBottom>
-            Blocked Tools
-          </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Tools in this list will be blocked from execution. Use the
-            namespaced format (e.g., &quot;server_toolname&quot;).
+          <Box sx={{ mb: 1 }}>
+            <SectionTitle title="Blocked tools" />
+          </Box>
+          <Typography typography="s2" color="text.secondary" sx={{ mb: 2 }}>
+            Tools listed here are blocked. Use the namespaced format, like
+            &quot;server_toolname&quot;.
           </Typography>
           <Autocomplete
             multiple
@@ -214,7 +213,6 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
                 <Chip
                   label={option}
                   size="small"
-                  color="error"
                   variant="outlined"
                   {...getTagProps({ index })}
                   key={option}
@@ -225,24 +223,25 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
               <TextField
                 {...params}
                 size="small"
-                placeholder="Type a tool name and press Enter..."
+                label="Blocked tools"
+                placeholder="Type a tool name and press Enter…"
               />
             )}
           />
         </Section>
 
         <Section variant="panel">
-          <Typography variant="subtitle1" fontWeight={600} gutterBottom>
-            Allowed Servers
-          </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          <Box sx={{ mb: 1 }}>
+            <SectionTitle title="Allowed servers" />
+          </Box>
+          <Typography typography="s2" color="text.secondary" sx={{ mb: 2 }}>
             If set, only tools from these servers will be accessible. Leave
             empty to allow all connected servers.
           </Typography>
           <Autocomplete
             multiple
             freeSolo
-            options={connectedServers}
+            options={configuredServers}
             value={form.allowedServers}
             onChange={(_, newValue) => {
               setForm((prev) => ({ ...prev, allowedServers: newValue }));
@@ -254,7 +253,6 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
                 <Chip
                   label={option}
                   size="small"
-                  color="primary"
                   variant="outlined"
                   {...getTagProps({ index })}
                   key={option}
@@ -265,17 +263,18 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
               <TextField
                 {...params}
                 size="small"
-                placeholder="Type a server ID or select from connected..."
+                label="Allowed servers"
+                placeholder="Type or select a configured server ID"
               />
             )}
           />
         </Section>
 
         <Section variant="panel">
-          <Typography variant="subtitle1" fontWeight={600} gutterBottom>
-            Per-Tool Rate Limits
-          </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          <Box sx={{ mb: 1 }}>
+            <SectionTitle title="Per-tool rate limits" />
+          </Box>
+          <Typography typography="s2" color="text.secondary" sx={{ mb: 2 }}>
             Limit how many times a specific tool can be called per minute.
           </Typography>
 
@@ -295,34 +294,38 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
                   }}
                 >
                   <Typography
-                    variant="body2"
-                    fontWeight={600}
-                    sx={{ fontFamily: "monospace", fontSize: 12, flex: 1 }}
+                    typography="s1"
+                    sx={{ fontFamily: GATEWAY_MONO, flex: 1 }}
                   >
                     {tool}
                   </Typography>
                   <Chip
                     label={`${limit}/min`}
                     size="small"
-                    color="info"
                     variant="outlined"
                   />
                   <IconButton
                     size="small"
+                    aria-label={`Remove rate limit for ${tool}`}
                     onClick={() => handleRemoveRateLimit(tool)}
                     disabled={!form.enabled}
                   >
-                    <Iconify icon="solar:close-linear" width={16} />
+                    <Iconify icon="solar:close-linear" width={14} />
                   </IconButton>
                 </Stack>
               ))}
             </Stack>
           )}
 
-          <Stack direction="row" spacing={1} alignItems="flex-start">
+          <Stack
+            direction="row"
+            spacing={1}
+            alignItems="center"
+            sx={fieldRowSx}
+          >
             <TextField
               size="small"
-              label="Tool Name"
+              label="Tool name"
               value={newRateTool}
               onChange={(e) => setNewRateTool(e.target.value)}
               disabled={!form.enabled}
@@ -346,7 +349,6 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
               disabled={
                 !form.enabled || !newRateTool.trim() || !newRateLimit.trim()
               }
-              sx={{ mt: 0.5 }}
             >
               Add
             </Button>
@@ -354,18 +356,17 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
         </Section>
       </Stack>
 
-      {!isDirty && (
-        <Box sx={{ mt: 3, display: "flex", justifyContent: "flex-end" }}>
-          <Button
-            variant="contained"
-            startIcon={<Iconify icon="solar:diskette-linear" width={20} />}
-            onClick={handleSave}
-            disabled={updateMutation.isPending}
-          >
-            {updateMutation.isPending ? "Saving..." : "Save Guardrails"}
-          </Button>
-        </Box>
-      )}
+      <Box sx={{ mt: 3, display: "flex", justifyContent: "flex-end" }}>
+        <Button
+          variant="contained"
+          color="primary"
+          startIcon={<Iconify icon="solar:diskette-linear" width={18} />}
+          onClick={handleSave}
+          disabled={!isDirty || updateMutation.isPending}
+        >
+          {updateMutation.isPending ? "Saving…" : "Save guardrails"}
+        </Button>
+      </Box>
     </Box>
   );
 };

@@ -36,7 +36,34 @@ function statusPalette(theme) {
   };
 }
 
-export function chip(theme) {
+// Chip sizes per density. "compact" is the app-wide 90% scale; "classic" is
+// the pre-density size that <ClassicDensity> (projects list, loaders) keeps.
+function chipSize([height, padX]) {
+  return {
+    height,
+    [`& .${chipClasses.label}`]: { paddingLeft: padX, paddingRight: padX },
+  };
+}
+
+const SIZES = {
+  compact: {
+    small: [18, 4],
+    medium: [22, 6],
+    font: [10, "14px"],
+    icon: [11, 4],
+    deleteIcon: 13,
+  },
+  classic: {
+    small: [20, 6],
+    medium: [24, 8],
+    font: [11, "16px"],
+    icon: [12, 6],
+    deleteIcon: 14,
+  },
+};
+
+export function chip(theme, density = "compact") {
+  const sizes = SIZES[density];
   const palette = statusPalette(theme);
   const borderDefault = theme.palette.border?.default || theme.palette.divider;
   const muted = theme.palette.background.muted || theme.palette.action.selected;
@@ -46,6 +73,14 @@ export function chip(theme) {
     const role = STATUS[ownerState.color];
     const status = role ? palette[role] : palette.neutral;
     const isNeutral = !role;
+    // A clickable neutral chip goes one step darker on hover (action.selected).
+    // Themes built without the design-system palette use action.selected as the
+    // resting fill (statusPalette above), so they use action.hover instead and
+    // the hover is never the same colour as the resting chip.
+    const neutralHover =
+      status.bg === theme.palette.action.selected
+        ? theme.palette.action.hover
+        : theme.palette.action.selected;
 
     const tone = {
       color: isNeutral ? theme.palette.text.secondary : status.fg,
@@ -56,9 +91,7 @@ export function chip(theme) {
           : "1px solid transparent",
       ...(ownerState.clickable && {
         "&:hover": {
-          backgroundColor: isNeutral
-            ? theme.palette.action.selected
-            : alpha(status.solid, 0.18),
+          backgroundColor: isNeutral ? neutralHover : alpha(status.solid, 0.18),
         },
       }),
       [`& .${chipClasses.icon}`]: {
@@ -72,30 +105,24 @@ export function chip(theme) {
 
     const size =
       ownerState.size === "small"
-        ? {
-            height: 20,
-            [`& .${chipClasses.label}`]: { paddingLeft: 6, paddingRight: 6 },
-          }
-        : {
-            height: 24,
-            [`& .${chipClasses.label}`]: { paddingLeft: 8, paddingRight: 8 },
-          };
+        ? chipSize(sizes.small)
+        : chipSize(sizes.medium);
 
     return [
       {
-        fontSize: 11,
-        lineHeight: "16px",
+        fontSize: sizes.font[0],
+        lineHeight: sizes.font[1],
         fontWeight: 500,
         borderRadius: 4,
         [`& .${chipClasses.icon}`]: {
-          width: 12,
-          height: 12,
-          marginLeft: 6,
+          width: sizes.icon[0],
+          height: sizes.icon[0],
+          marginLeft: sizes.icon[1],
           marginRight: -2,
         },
         [`& .${chipClasses.deleteIcon}`]: {
-          width: 14,
-          height: 14,
+          width: sizes.deleteIcon,
+          height: sizes.deleteIcon,
           marginRight: 4,
           opacity: 0.6,
           color: "currentColor",

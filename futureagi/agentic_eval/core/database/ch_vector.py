@@ -272,7 +272,11 @@ class ClickHouseVectorDB:
     def __init__(
         self,
     ):
-        self.client = clickhouse_driver.Client(**get_clickhouse_client_kwargs())
+        from tracer.services.background_transport import guard_native_client
+
+        self.client = guard_native_client(
+            clickhouse_driver.Client(**get_clickhouse_client_kwargs())
+        )
 
     @staticmethod
     def _execute_native_read_with_deadline(
@@ -672,6 +676,29 @@ class ClickHouseVectorDB:
             elapsed_sec=round(elapsed_time, 3),
         )
 
+    def mark_file_chunks_deleted(
+        self,
+        table_name: str,
+        kb_id: str,
+        file_id: str,
+        organization_id: str,
+    ) -> None:
+        """
+        Tombstone (``deleted = 1``) every live chunk of one knowledge-base file.
+
+        Used by ``EmbeddingManager.soft_delete_file_chunks``. Scopes by
+        ``eval_id`` (the KB id) plus the ``file_id`` and ``organization_id``
+        metadata entries. All three scopes are required so the mutation can
+        never widen to a whole KB or another tenant.
+        """
+        if not kb_id or not file_id or not organization_id:
+            raise ValueError("kb_id, file_id and organization_id are required")
+        self.mark_deleted_by_metadata(
+            table_name,
+            {"file_id": str(file_id), "organization_id": str(organization_id)},
+            eval_id=str(kb_id),
+        )
+
     def fetch_vector_by_id(
         self, table_name: str, id: str
     ) -> dict[str, str | list[float] | dict[str, str]] | None:
@@ -930,7 +957,9 @@ class ClickHouseVectorDB:
     def get_num_vectors(self, doc_ids, table_name):
         ids_sql = ", ".join(f"'{u}'" for u in doc_ids)
 
-        query = f"SELECT COUNT(*) FROM {table_name} WHERE id IN ({ids_sql})"
+        query = (
+            f"SELECT COUNT(*) FROM {table_name} WHERE id IN ({ids_sql}) AND deleted = 0"
+        )
         return self.execute_read(query)
 
     def get_random_examples(
@@ -948,7 +977,7 @@ class ClickHouseVectorDB:
         query = f"""
         SELECT *
         FROM {table_name}
-        WHERE id IN ({ids_sql})
+        WHERE id IN ({ids_sql}) AND deleted = 0
         ORDER BY rand()
         LIMIT {limit}
         """
@@ -962,6 +991,8 @@ class ClickHouseVectorDB:
         metadata_list: list[dict[str, str]],
         unique_keys: list[str],
         exclude_keys: list[str] | None = None,
+        *,
+        before_write=None,
     ) -> list[str]:
         """
         Bulk upserts multiple vectors into the specified table in a single query.
@@ -1027,6 +1058,8 @@ class ClickHouseVectorDB:
 
         # Execute the update query
         start_time = datetime.now()
+        if before_write is not None:
+            before_write()
         self.client.execute(update_query)
         end_time = datetime.now()
         elapsed_time = (end_time - start_time).total_seconds()
@@ -1048,6 +1081,8 @@ class ClickHouseVectorDB:
 
         # Execute the bulk insert
         start_time = datetime.now()
+        if before_write is not None:
+            before_write()
         self.client.execute(insert_query, insert_data, types_check=True)
         end_time = datetime.now()
         elapsed_time = (end_time - start_time).total_seconds()

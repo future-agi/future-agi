@@ -9,14 +9,34 @@ import {
   Skeleton,
 } from "@mui/material";
 import PropTypes from "prop-types";
-import React, { useMemo, useState, useCallback, useRef } from "react";
-import { AgGridReact } from "ag-grid-react";
+import React, {
+  useMemo,
+  useState,
+  useCallback,
+  useEffect,
+  useRef,
+} from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { useGetNodeExecutionDetail } from "src/api/agent-playground/agent-playground";
 import CustomJsonViewer from "src/components/custom-json-viewer/CustomJsonViewer";
 import { formatDuration } from "src/utils/format-time";
+import { IMAGE_URL_RE } from "../../utils/constants";
 import SvgColor from "src/components/svg-color";
+import {
+  EXECUTION_STATUS,
+  isNotRefusedQuery,
+  isRefusedRead,
+} from "../../utils/workflowExecution";
+import useRunOutputSpec from "../../nodeKit/useRunOutputSpec";
+import {
+  portRendererName,
+  resolvePortRenderer,
+  resolveSummaryRenderer,
+} from "../../nodeKit/renderers";
+import NodeErrorAlert from "./NodeErrorAlert";
 
 const tryParseJson = (str) => {
   if (typeof str !== "string") return null;
@@ -74,6 +94,37 @@ const PayloadContent = ({ value }) => {
     );
   }
 
+  // Render image URLs inline with click-to-expand
+  if (typeof value === "string" && IMAGE_URL_RE.test(value.trim())) {
+    return (
+      <Box
+        sx={{
+          height: "100%",
+          padding: "4px 8px",
+          display: "flex",
+          alignItems: "flex-start",
+          overflowY: "auto",
+        }}
+      >
+        <Box
+          component="img"
+          src={value.trim()}
+          alt="node output"
+          sx={{
+            maxWidth: "100%",
+            maxHeight: 480,
+            objectFit: "contain",
+            borderRadius: 1,
+            cursor: "pointer",
+          }}
+          onClick={() =>
+            window.open(value.trim(), "_blank", "noopener,noreferrer")
+          }
+        />
+      </Box>
+    );
+  }
+
   const parsedJson = tryParseJson(value);
   if (parsedJson) {
     return (
@@ -115,15 +166,40 @@ PayloadContent.propTypes = {
   value: PropTypes.any,
 };
 
+// An output port through the template's run_output renderer (json default).
+const RunOutputValue = ({ value, port, runOutput }) => {
+  const Renderer = resolvePortRenderer(
+    portRendererName(runOutput, port?.port_display_name),
+  );
+  return <Renderer value={value} port={port} Default={PayloadContent} />;
+};
+
+RunOutputValue.propTypes = {
+  value: PropTypes.any,
+  port: PropTypes.object,
+  runOutput: PropTypes.object.isRequired,
+};
+
 // Used in paired mode (equal input/output counts) — renders a single payload string
-const TextCellRendererWrapper = ({ value }) => <PayloadContent value={value} />;
+const TextCellRendererWrapper = ({ value, data, runOutput }) =>
+  runOutput && data?.outputPort ? (
+    <RunOutputValue
+      value={value}
+      port={data.outputPort}
+      runOutput={runOutput}
+    />
+  ) : (
+    <PayloadContent value={value} />
+  );
 
 TextCellRendererWrapper.propTypes = {
   value: PropTypes.string,
+  data: PropTypes.object,
+  runOutput: PropTypes.object,
 };
 
 // Used in stacked mode (unequal counts) — renders array of ports vertically
-const PortListCellRenderer = ({ value }) => {
+const PortListCellRenderer = ({ value, runOutput }) => {
   const ports = value || [];
 
   if (ports.length === 0) {
@@ -156,7 +232,15 @@ const PortListCellRenderer = ({ value }) => {
         <Box key={port.portId || i}>
           {i > 0 && <Divider />}
           <Box sx={{ p: "4px 8px" }}>
-            <PayloadContent value={port.payload ?? ""} />
+            {runOutput ? (
+              <RunOutputValue
+                value={port.payload ?? ""}
+                port={port}
+                runOutput={runOutput}
+              />
+            ) : (
+              <PayloadContent value={port.payload ?? ""} />
+            )}
           </Box>
         </Box>
       ))}
@@ -166,7 +250,22 @@ const PortListCellRenderer = ({ value }) => {
 
 PortListCellRenderer.propTypes = {
   value: PropTypes.array,
+  runOutput: PropTypes.object,
 };
+
+// Columns layout: one port per column, through its run_output renderer.
+const PortCellRenderer = ({ value, port, runOutput }) => (
+  <RunOutputValue value={value ?? ""} port={port} runOutput={runOutput} />
+);
+
+PortCellRenderer.propTypes = {
+  value: PropTypes.any,
+  port: PropTypes.object.isRequired,
+  runOutput: PropTypes.object.isRequired,
+};
+
+// A port the "columns" layout leaves out (e.g. one that repeats the inputs).
+const HIDDEN_PORT = "hidden";
 
 const SkeletonCellRenderer = () => (
   <Box
@@ -213,36 +312,143 @@ const NODE_OUTPUT_THEME_PARAMS = {
   headerColumnBorder: { width: 0 },
 };
 
-export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
+// Only these statuses count as "still in progress", for the run and the step.
+// Anything else (terminal, unknown or missing) is treated as settled.
+const IN_PROGRESS_STATUSES = ["pending", "running"];
+const STEP_POLL_INTERVAL_MS = 2000;
+
+const isInProgress = (status) =>
+  IN_PROGRESS_STATUSES.includes(
+    typeof status === "string" ? status.toLowerCase() : status,
+  );
+
+// Query data is the raw axios response (before `select`). A refused read
+// (access denied, step gone) keeps the last data but stops the polling.
+const pollWhileStepInProgress = (query) =>
+  !isRefusedRead(query?.state?.error) &&
+  isInProgress(query?.state?.data?.data?.result?.status)
+    ? STEP_POLL_INTERVAL_MS
+    : false;
+
+// A transient failure gets one automatic retry. A refused read is final: it
+// is not retried, and the error view below offers no Retry for it either.
+const MAX_AUTO_RETRIES = 1;
+const retryUnlessRefused = (failureCount, readError) =>
+  !isRefusedRead(readError) && failureCount < MAX_AUTO_RETRIES;
+
+export default function NodeOutputDetail({
+  executionId,
+  nodeExecutionId,
+  runStatus,
+}) {
   const agTheme = useAgThemeWith(NODE_OUTPUT_THEME_PARAMS);
   const gridApiRef = useRef(null);
   const [showInputs, setShowInputs] = useState(false);
+
+  // Poll the selected step only while the run itself is live; a finished run
+  // never polls, even if its step row was left pending/running.
+  const isRunLive = isInProgress(runStatus);
 
   const {
     data: nodeDetail,
     isLoading,
     isError,
-  } = useGetNodeExecutionDetail(executionId, nodeExecutionId);
+    isFetching,
+    error,
+    refetch,
+  } = useGetNodeExecutionDetail(executionId, nodeExecutionId, {
+    retry: retryUnlessRefused,
+    refetchInterval: isRunLive ? pollWhileStepInProgress : false,
+  });
+  const nodeStatus = nodeDetail?.status?.toLowerCase();
+
+  // When the run finishes, mark every cached step detail stale (sub-agent
+  // steps included) and refetch the shown one, so no step keeps a mid-run
+  // snapshot after the run is over. A finished run's step can still show
+  // one: cached before this view mounted, or answered by a request sent
+  // before the run ended. Such a step is read once more when no request for
+  // it is in flight; once per step, so a row the run left in progress is
+  // not polled. A step whose read was refused is never read again here.
+  const queryClient = useQueryClient();
+  const wasRunLiveRef = useRef(isRunLive);
+  const rereadStepsRef = useRef(new Set());
+  useEffect(() => {
+    const runJustFinished = wasRunLiveRef.current && !isRunLive;
+    wasRunLiveRef.current = isRunLive;
+    if (runJustFinished) {
+      queryClient.invalidateQueries({
+        queryKey: ["agent-playground", "node-execution-detail"],
+        predicate: isNotRefusedQuery,
+      });
+      return;
+    }
+    if (isRunLive || isFetching || isError || !isInProgress(nodeStatus)) {
+      return;
+    }
+    const stepKey = `${executionId}/${nodeExecutionId}`;
+    if (rereadStepsRef.current.has(stepKey)) return;
+    rereadStepsRef.current.add(stepKey);
+    queryClient.invalidateQueries({
+      queryKey: [
+        "agent-playground",
+        "node-execution-detail",
+        executionId,
+        nodeExecutionId,
+      ],
+      exact: true,
+    });
+  }, [
+    isRunLive,
+    isFetching,
+    isError,
+    nodeStatus,
+    executionId,
+    nodeExecutionId,
+    queryClient,
+  ]);
 
   const handleToggleInputs = useCallback((event) => {
     setShowInputs(event.target.checked);
   }, []);
 
-  const nodeStatus = nodeDetail?.status?.toLowerCase();
-  const isNodeRunning = nodeStatus === "running" || nodeStatus === "pending";
+  const isNodeRunning = isRunLive && isInProgress(nodeStatus);
+  const isNodeSuccess =
+    nodeStatus === EXECUTION_STATUS.SUCCESS || nodeStatus === "completed";
+  const isNodeSkipped = nodeStatus === EXECUTION_STATUS.SKIPPED;
   const nodeExecutionIdentifier =
     nodeDetail?.nodeExecutionId ||
     nodeDetail?.node_execution_id ||
     nodeExecutionId;
-  const errorMessage = nodeDetail?.errorMessage ?? nodeDetail?.error_message;
+  const errorMessage =
+    nodeDetail?.errorMessage ??
+    nodeDetail?.error_message ??
+    nodeDetail?.error ??
+    null;
 
   const inputs = useMemo(() => nodeDetail?.inputs || [], [nodeDetail?.inputs]);
   const outputs = useMemo(
     () => nodeDetail?.outputs || [],
     [nodeDetail?.outputs],
   );
-  const hasErrorMessage = !!errorMessage && outputs.length === 0;
+  const hasOutputs = outputs.length > 0;
+  const hasErrorMessage =
+    Boolean(errorMessage) && !isNodeRunning && !isNodeSuccess;
+  const shouldShowErrorRow = hasErrorMessage && !hasOutputs;
   const isPairedMode = inputs.length > 0 && inputs.length === outputs.length;
+
+  // Template-driven nodes may name a renderer per output port.
+  const runOutput = useRunOutputSpec(nodeDetail?.node_template_name);
+  const SummaryRenderer = resolveSummaryRenderer(runOutput);
+  // One row with a column per input value and per shown output port.
+  const columnsLayout =
+    runOutput?.layout === "columns" &&
+    !isNodeRunning &&
+    !shouldShowErrorRow &&
+    hasOutputs;
+  const outputCellParams = useMemo(
+    () => (runOutput ? { runOutput } : undefined),
+    [runOutput],
+  );
 
   const seconds = nodeDetail?.duration_seconds;
   let formattedDuration = null;
@@ -274,7 +480,7 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
       return [{ id: nodeExecutionIdentifier, _running: true }];
     }
 
-    if (hasErrorMessage) {
+    if (shouldShowErrorRow) {
       if (inputs.length > 0) {
         // Has inputs but output errored — one row per input
         return inputs.map((inp, i) => ({
@@ -294,12 +500,24 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
       ];
     }
 
+    if (columnsLayout) {
+      const row = { id: nodeExecutionIdentifier };
+      inputs.forEach((inp, i) => {
+        row[`input_${i}`] = inp?.payload ?? "";
+      });
+      outputs.forEach((out, i) => {
+        row[`output_${i}`] = out?.payload ?? "";
+      });
+      return [row];
+    }
+
     if (isPairedMode) {
       // Equal counts — one row per input/output pair
       return inputs.map((inp, i) => ({
         id: `${nodeExecutionIdentifier}-${i}`,
         input: inp?.payload ?? "",
         output: outputs[i]?.payload ?? "",
+        ...(runOutput && { outputPort: outputs[i] }),
       }));
     }
 
@@ -315,11 +533,13 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
     nodeDetail,
     nodeExecutionIdentifier,
     errorMessage,
-    hasErrorMessage,
+    shouldShowErrorRow,
     isPairedMode,
     isNodeRunning,
     inputs,
     outputs,
+    runOutput,
+    columnsLayout,
   ]);
 
   // Column definitions
@@ -348,8 +568,35 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
       return cols;
     }
 
+    if (columnsLayout) {
+      const inputCols = inputs.map((inp, i) => ({
+        field: `input_${i}`,
+        headerName: inp?.port_display_name || "Input",
+        minWidth: 300,
+        flex: 2,
+        autoHeight: true,
+        cellRenderer: TextCellRendererWrapper,
+      }));
+      const outputCols = outputs.flatMap((out, i) =>
+        portRendererName(runOutput, out?.port_display_name) === HIDDEN_PORT
+          ? []
+          : [
+              {
+                field: `output_${i}`,
+                headerName: out?.port_display_name || "Output",
+                minWidth: 140,
+                flex: 1,
+                autoHeight: true,
+                cellRenderer: PortCellRenderer,
+                cellRendererParams: { port: out, runOutput },
+              },
+            ],
+      );
+      return [...inputCols, ...outputCols];
+    }
+
     const usePairedInput =
-      isPairedMode || (hasErrorMessage && inputs.length > 0);
+      isPairedMode || (shouldShowErrorRow && inputs.length > 0);
     const cols = [];
 
     if (showInputs) {
@@ -372,7 +619,7 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
       );
     }
 
-    if (hasErrorMessage) {
+    if (shouldShowErrorRow) {
       cols.push({
         field: "output",
         headerName: "Output",
@@ -389,6 +636,7 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
               minWidth: 400,
               flex: 2,
               cellRenderer: TextCellRendererWrapper,
+              ...(outputCellParams && { cellRendererParams: outputCellParams }),
             }
           : {
               field: "outputs",
@@ -396,17 +644,29 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
               minWidth: 400,
               flex: 2,
               cellRenderer: PortListCellRenderer,
+              ...(outputCellParams && { cellRendererParams: outputCellParams }),
             },
       );
     }
 
     return cols;
-  }, [showInputs, hasErrorMessage, isPairedMode, isNodeRunning, inputs.length]);
+  }, [
+    showInputs,
+    shouldShowErrorRow,
+    isPairedMode,
+    isNodeRunning,
+    inputs,
+    outputs,
+    runOutput,
+    columnsLayout,
+    outputCellParams,
+  ]);
 
   const PORT_ROW_HEIGHT = 120;
 
   const getRowHeight = useCallback(
     (params) => {
+      if (columnsLayout) return undefined;
       if (isPairedMode) return 500;
       const maxPorts = Math.max(
         params.data.inputs?.length || 0,
@@ -414,7 +674,7 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
       );
       return Math.max(500, maxPorts * PORT_ROW_HEIGHT);
     },
-    [isPairedMode],
+    [isPairedMode, columnsLayout],
   );
 
   const defaultColDef = useMemo(
@@ -476,7 +736,14 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
   }
 
   if (isError) {
-    return <ErrorState title="Failed to load node details" sx={{ flex: 1 }} />;
+    // A refused read (access denied, step gone) is not offered again.
+    return (
+      <ErrorState
+        title="Failed to load node details"
+        onRetry={isRefusedRead(error) ? undefined : () => refetch()}
+        sx={{ flex: 1 }}
+      />
+    );
   }
 
   if (!nodeDetail) {
@@ -536,7 +803,7 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
             >
               <SvgColor
                 src="/assets/icons/navbar/ic_new_clock.svg"
-                sx={{ width: 14, height: 14, bgcolor: "text.disabled" }}
+                sx={{ width: 13, height: 13, bgcolor: "text.disabled" }}
               />
               <Typography
                 typography="s2"
@@ -549,21 +816,37 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
           )}
         </Box>
 
-        <FormControlLabel
-          control={
-            <Switch
-              checked={showInputs}
-              onChange={handleToggleInputs}
-              size="small"
-            />
-          }
-          label={
-            <Typography typography="s2" color="text.secondary">
-              Show inputs
-            </Typography>
-          }
-        />
+        {!columnsLayout && (
+          <FormControlLabel
+            control={
+              <Switch
+                checked={showInputs}
+                onChange={handleToggleInputs}
+                size="small"
+              />
+            }
+            label={
+              <Typography typography="s2" color="text.secondary">
+                Show inputs
+              </Typography>
+            }
+          />
+        )}
       </Box>
+
+      {SummaryRenderer && !isNodeRunning && (
+        <Box sx={{ px: 1.5, py: 1 }} data-testid="run-output-summary">
+          <SummaryRenderer
+            outputs={outputs}
+            inputs={inputs}
+            detail={nodeDetail}
+          />
+        </Box>
+      )}
+
+      {hasErrorMessage && hasOutputs && (
+        <NodeErrorAlert errorMessage={errorMessage} isSkipped={isNodeSkipped} />
+      )}
 
       {/* AG Grid Table */}
       <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
@@ -585,4 +868,5 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
 NodeOutputDetail.propTypes = {
   executionId: PropTypes.string,
   nodeExecutionId: PropTypes.string,
+  runStatus: PropTypes.string,
 };

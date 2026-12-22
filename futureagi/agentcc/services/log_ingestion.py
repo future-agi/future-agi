@@ -1,17 +1,132 @@
+import calendar
 import json
 import math
+import re
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from typing import Any
 
 import structlog
+from django.db import DataError, connection, models, transaction
+from django.utils import timezone
 
-from agentcc.models import AgentccAPIKey, AgentccRequestLog, AgentccSession
+from agentcc.models import (
+    AgentccAPIKey,
+    AgentccRequestLog,
+    AgentccRequestOutcome,
+    AgentccSession,
+)
+from agentcc.services.key_metadata import (
+    KEY_BILLING_METADATA,
+    PLATFORM_FUNDED_BILLING,
+    RL_SESSION_METERING_PURPOSE,
+)
+from agentcc.services.notification_filters import entry_is_error as _entry_is_error
 
 logger = structlog.get_logger(__name__)
 
+
 # The codes the gateway sets on a request a budget refused.
 BUDGET_ERROR_CODES = frozenset({"budget_exceeded", "org_budget_exceeded"})
+# The refusal metadata the gateway's budget plugin stamps (stampRefusal): the
+# level that refused, its period and the period's start.
+_BUDGET_PERIODS = ("daily", "weekly", "monthly", "total")
+# key: is the legacy display-name bucket; key_id: is the stable-key bucket.
+# agent: names the administrative binding, never a caller-supplied run scope.
+_BUDGET_LEVEL_PREFIXES = ("team:", "user:", "key:", "tag:", "agent:", "key_id:")
+MAX_BUDGET_LEVEL_LEN = 256
+# A period start later than the request itself (beyond clock skew) is not the
+# request's period; the entry falls back to the per-day key.
+_BUDGET_PERIOD_SKEW = timedelta(days=1)
+
+# Internal retention/control metadata keys that callers must never be able to
+# inject via x-agentcc-metadata or request body metadata.
+RESERVED_LOG_METADATA_KEYS = frozenset({"gateway_log_storage_mode"})
+
+# Gateway key ids made from a per-process counter: config-file keys (key_N
+# today, cfg_N once config keys get their own namespace) and keys minted by
+# gateways before random ids.
+COUNTER_KEY_ID = re.compile(r"(?:key|cfg)_[0-9]{1,12}")
+
+# A batch record with this kind is an outcome event (outcome-event-v1), not a
+# request log entry. It names its org at the top level.
+OUTCOME_EVENT_KIND = "outcome"
+# outcome-event-v1's outcome and source values.
+_EVENT_OUTCOMES = frozenset({"ok", "bad", "empty", "verify_failed", "retried"})
+_EVENT_SOURCES = frozenset(
+    {AgentccRequestOutcome.Source.FEEDBACK, AgentccRequestOutcome.Source.PREV_OUTCOME}
+)
+
+# Top-level keys only a log entry v2 carries.
+_V2_KEYS = frozenset(
+    {
+        "generation_id",
+        "attempts",
+        "attempt_count",
+        "cached_tokens",
+        "cache_write_tokens",
+        "reasoning_tokens",
+        "billing_mode",
+        "credential_type",
+        "cost_upstream",
+        "cost_markup",
+        "cost_markup_bps",
+        "cost_source",
+        "usage_estimated",
+        "cost_landed",
+        "served_upstream_provider",
+        "upstream_key_id",
+        "content_mode",
+        "agent",
+        "routing",
+        "app",
+        "tags",
+        "end_user",
+        "guardrail",
+        "evidence",
+        "eval_export",
+    }
+)
+# Column: key in the entry's agent{} and routing{} objects.
+_AGENT_COLUMNS = {
+    "agent_framework": "framework",
+    "agent_id": "agent_id",
+    "agent_version": "agent_version",
+    "agent_run_id": "run_id",
+    "agent_parent_run_id": "parent_run_id",
+    "agent_root_run_id": "root_run_id",
+    "agent_task_id": "task_id",
+    "agent_workflow": "workflow",
+    "agent_step": "step",
+    "agent_step_source": "step_source",
+    "agent_env": "env",
+    "agent_identity_source": "identity_source",
+    "budget_scope": "budget_scope",
+}
+_ROUTING_COLUMNS = {
+    "policy_version": "policy_version",
+    "policy_variant": "policy_variant",
+    "catalog_snapshot_id": "catalog_snapshot_id",
+}
+# The values of a log entry's error_source and, for request entries,
+# error_category (the gateway's plugins/logging/record.go). Only MCP tool-call
+# ingestion stores the "denied" category.
+_ERROR_SOURCES = frozenset({"gateway", "provider", "client"})
+_REQUEST_ERROR_CATEGORIES = frozenset({"budget", "rate_limit", "provider"})
+# The most attempts a request makes; a longer attempts[] is cut to this.
+MAX_ATTEMPTS = 16
+
+
+def _sanitize_entry_metadata(metadata):
+    """Return a copy of entry metadata with reserved control keys stripped."""
+    if not isinstance(metadata, dict):
+        return {}
+    return {
+        k: v
+        for k, v in metadata.items()
+        if str(k).strip().lower() not in RESERVED_LOG_METADATA_KEYS
+    }
 
 
 def _monitor_only(entry):
@@ -47,8 +162,183 @@ def _event_types(entry):
     return events
 
 
-def _dispatch_webhook_events(org, logs):
+def _metadata_text(metadata, name):
+    value = metadata.get(name)
+    if value is None or isinstance(value, bool | dict | list):
+        return None
+    return str(value) or None
+
+
+def _entry_time(entry):
+    """The entry's own time in UTC (its timestamp, else its start, else now)."""
+    return _entry_priced_at(entry) or timezone.now().astimezone(UTC)
+
+
+def _utc_text(dt):
+    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _budget_refusal(entry):
+    """The refusal's level and period, or None when absent or malformed.
+
+    Returns {level, period, period_start (datetime, UTC)}.
+    """
+    metadata = entry.get("metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    level = _metadata_text(metadata, "budget_exceeded_level")
+    start = _parse_datetime(_metadata_text(metadata, "budget_period_start"))
+    if not level or len(level) > MAX_BUDGET_LEVEL_LEN:
+        return None
+    if not isinstance(start, datetime):
+        return None
+    if level != "org" and not (
+        level.startswith(_BUDGET_LEVEL_PREFIXES) and level.split(":", 1)[1]
+    ):
+        return None
+    start = (start if start.tzinfo else start.replace(tzinfo=UTC)).astimezone(UTC)
+    if start > _entry_time(entry) + _BUDGET_PERIOD_SKEW:
+        return None
+    period = _metadata_text(metadata, "budget_period")
+    return {
+        "level": level,
+        "period": period if period in _BUDGET_PERIODS else None,
+        "period_start": start,
+    }
+
+
+def _budget_dedupe_key(entry):
+    """What a budget.exceeded is sent once per, within a webhook.
+
+    The refused level and its period start when the refusal carries them,
+    else the error code and the entry's UTC day.
+    """
+    refusal = _budget_refusal(entry)
+    if refusal is not None:
+        return "|".join(("level", refusal["level"], _utc_text(refusal["period_start"])))
+    return "|".join(
+        (
+            "code",
+            str(entry.get("error_code") or ""),
+            _entry_time(entry).date().isoformat(),
+        )
+    )
+
+
+def _budget_key_expiry(entry):
+    """When the key's budget period is over (None: it never ends)."""
+    refusal = _budget_refusal(entry)
+    if refusal is None:
+        day = _entry_time(entry).replace(hour=0, minute=0, second=0, microsecond=0)
+        return day + timedelta(days=1)
+    start = refusal["period_start"]
+    if refusal["period"] == "total":
+        return None
+    if refusal["period"] == "daily":
+        return start + timedelta(days=1)
+    if refusal["period"] == "weekly":
+        return start + timedelta(days=7)
+    if refusal["period"] == "monthly":
+        year, month = divmod(start.month, 12)
+        year, month = start.year + year, month + 1
+        return start.replace(
+            year=year,
+            month=month,
+            day=min(start.day, calendar.monthrange(year, month)[1]),
+        )
+    # No period named: kept for the longest calendar period, a month.
+    return start + timedelta(days=31)
+
+
+def _claim_webhook_budget_keys(candidates):
+    """The ids (``id()``) of the budget.exceeded events to write.
+
+    ``candidates``: (webhook, entry, event) for each budget refusal a
+    webhook's filters route to it, in batch order. Each webhook receives one
+    budget.exceeded per budget level and period; the keys it already received
+    are kept on its row (budget_event_keys) until their period is over, so a
+    burst of refused requests, in one batch or across batches, sends one
+    event, not one per request. Runs inside the caller's transaction: the
+    webhook rows stay locked until the events are written, so concurrent
+    ingests of one org never both claim a key.
+
+    The lock is FOR NO KEY UPDATE. Every event insert checks its foreign key
+    with FOR KEY SHARE on the webhook row, in its batch's own order; a plain
+    FOR UPDATE conflicts with that, so it would block, and deadlock with, the
+    batches that claim nothing and take no lock here.
+    """
+    from agentcc.models.webhook import AgentccWebhook
+    from agentcc.services.alert_dispatcher import claim_budget_key
+
+    by_webhook: dict = {}
+    for webhook, entry, event in candidates:
+        by_webhook.setdefault(webhook.id, []).append((entry, event))
+
+    now = timezone.now()
+    claimed: set[int] = set()
+    locked = (
+        AgentccWebhook.no_workspace_objects.select_for_update(no_key=True)
+        .filter(id__in=list(by_webhook))
+        .order_by("id")
+    )
+    for webhook in locked:
+        budget_keys = webhook.budget_event_keys
+        changed = False
+        for entry, event in by_webhook[webhook.id]:
+            budget_keys, new = claim_budget_key(
+                budget_keys,
+                _budget_dedupe_key(entry),
+                _budget_key_expiry(entry),
+                now,
+            )
+            if new:
+                claimed.add(id(event))
+                changed = True
+        if changed:
+            AgentccWebhook.no_workspace_objects.filter(id=webhook.id).update(
+                budget_event_keys=budget_keys
+            )
+    return claimed
+
+
+class _EntryKeys:
+    """The gateway key of each entry of one ingested batch, as (id, name).
+
+    The id is the gateway key id (the log's ``auth_key_id``), the identity the
+    gateway itself has when it evaluates an alert rule, so a filter's key
+    means the same in both runtimes. The names are read in one query, on
+    first use, and shared by the batch's webhooks and email alerts. A key the
+    platform does not know (a config-file key) has only its id.
+    """
+
+    def __init__(self, org, logs):
+        self._org = org
+        self._logs = logs
+        self._names = None
+
+    def _read(self):
+        key_ids = {
+            key_id
+            for entry in self._logs
+            if isinstance(entry, dict) and (key_id := _entry_key_id(entry))
+        }
+        if not key_ids:
+            return {}
+        return dict(
+            AgentccAPIKey.no_workspace_objects.filter(
+                organization=self._org, gateway_key_id__in=key_ids
+            ).values_list("gateway_key_id", "name")
+        )
+
+    def of(self, entry):
+        if self._names is None:
+            self._names = self._read()
+        key_id = _entry_key_id(entry) or ""
+        return key_id, self._names.get(key_id, "")
+
+
+def _dispatch_webhook_events(org, logs, keys=None):
     from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
+    from agentcc.services.notification_filters import matches, route_fields
 
     webhooks = list(
         AgentccWebhook.no_workspace_objects.filter(
@@ -68,15 +358,17 @@ def _dispatch_webhook_events(org, logs):
     if not webhooks_by_event:
         return
 
+    keys = keys or _EntryKeys(org, logs)
     events_to_create = []
+    # (webhook, entry, event) for each budget.exceeded built below; only the
+    # ones whose budget key is new to their webhook are written.
+    budget_candidates = []
     for entry in logs:
         if not isinstance(entry, dict):
             continue
 
-        is_error = (
-            bool(entry.get("is_error", False))
-            or int(entry.get("status_code", 0)) >= 400
-        )
+        is_error = _entry_is_error(entry)
+        key = keys.of(entry)
 
         base_payload = {
             "request_id": entry.get("request_id", ""),
@@ -101,25 +393,52 @@ def _dispatch_webhook_events(org, logs):
             # says separately whether the match was Monitor-only.
             "guardrail_triggered": bool(entry.get("guardrail_triggered", False)),
             "guardrail_monitored": _monitor_only(entry),
-            "cost": float(entry.get("cost", 0) or 0),
+            "cost": 0.0
+            if bool(entry.get("cache_hit", False))
+            else float(entry.get("cost", 0) or 0),
         }
 
         for event_type in _event_types(entry):
             for webhook in webhooks_by_event.get(event_type, []):
+                # A webhook hears only the keys, metadata and
+                # status classes its filters name, and its payload says whose
+                # request it was.
+                if not matches(webhook.filters, entry, event_type, key):
+                    continue
                 events_to_create.append(
                     AgentccWebhookEvent(
                         organization=org,
                         webhook=webhook,
                         event_type=event_type,
-                        payload={**base_payload, "event": event_type},
+                        payload={
+                            **base_payload,
+                            **route_fields(entry, webhook.filters, *key),
+                            "event": event_type,
+                        },
                         status=AgentccWebhookEvent.PENDING,
                     )
                 )
+                if event_type == "budget.exceeded":
+                    budget_candidates.append((webhook, entry, events_to_create[-1]))
+
+    # A webhook's budget keys are claimed and its events written in one
+    # transaction, so a failed write never spends a key without an event.
+    # Delivery runs outside it, never under the webhook row locks.
+    if events_to_create:
+        with transaction.atomic():
+            if budget_candidates:
+                claimed = _claim_webhook_budget_keys(budget_candidates)
+                events_to_create = [
+                    event
+                    for event in events_to_create
+                    if event.event_type != "budget.exceeded" or id(event) in claimed
+                ]
+            if events_to_create:
+                AgentccWebhookEvent.no_workspace_objects.bulk_create(
+                    events_to_create, ignore_conflicts=True
+                )
 
     if events_to_create:
-        AgentccWebhookEvent.no_workspace_objects.bulk_create(
-            events_to_create, ignore_conflicts=True
-        )
         logger.info(
             "webhook_events_enqueued",
             org_id=str(org.id),
@@ -134,14 +453,17 @@ def _dispatch_webhook_events(org, logs):
             logger.exception("webhook_immediate_delivery_failed", org_id=str(org.id))
 
 
-def _send_email_alerts(org, logs):
+def _send_email_alerts(org, logs, keys=None):
     """Start an email for each active alert of the org whose events a log
     entry raises, at most once per the alert's cooldown.
 
     The cooldown starts here, when the alert fires: a conditional update claims
     it, so two ingests cannot both send, and a provider that keeps failing is
     not retried on every batch. The send runs as a background activity, so
-    ingestion never waits on a mail provider.
+    ingestion never waits on a mail provider. If that activity cannot be
+    started (no Temporal), the claim is handed back so the cooldown is not
+    spent on an email that was never sent, and the failure is kept on the
+    alert as its last delivery error.
 
     The events that need a threshold (error.rate_spike, latency.spike,
     cost.threshold) are not sent: an alert has no threshold to compare with.
@@ -149,14 +471,24 @@ def _send_email_alerts(org, logs):
     from django.db.models import Q
 
     from agentcc.models import AgentccEmailAlert
-    from agentcc.services.email_sender import send_alert_email_activity
-
-    now = datetime.now(timezone.utc)
-    alerts = AgentccEmailAlert.no_workspace_objects.filter(
-        organization=org, is_active=True, deleted=False
+    from agentcc.services.email_sender import (
+        dispatch_error_message,
+        record_delivery_error,
+        send_alert_email_activity,
     )
+    from agentcc.services.notification_filters import matches, route_fields
+
+    now = datetime.now(UTC)
+    alerts = list(
+        AgentccEmailAlert.no_workspace_objects.filter(
+            organization=org, is_active=True, deleted=False
+        )
+    )
+    keys = keys or _EntryKeys(org, logs)
     for alert in alerts:
         wanted = set(alert.events or [])
+        # An alert emails only about the keys, metadata and status
+        # classes its filters name.
         fired = next(
             (
                 (event_type, entry)
@@ -164,6 +496,7 @@ def _send_email_alerts(org, logs):
                 if isinstance(entry, dict)
                 for event_type in _event_types(entry)
                 if event_type in wanted
+                and matches(alert.filters, entry, event_type, keys.of(entry))
             ),
             None,
         )
@@ -180,6 +513,7 @@ def _send_email_alerts(org, logs):
         )
         if not claimed:
             continue
+        routed = route_fields(entry, alert.filters, *keys.of(entry))
         try:
             send_alert_email_activity.apply_async(
                 args=(
@@ -192,16 +526,34 @@ def _send_email_alerts(org, logs):
                         "status_code": entry.get("status_code", ""),
                         "error_code": entry.get("error_code", ""),
                         "error_message": entry.get("error_message", ""),
+                        # Whose request it was, where known.
+                        **{
+                            field: routed[field]
+                            for field in (
+                                "api_key_id",
+                                "api_key_name",
+                                "application",
+                                "service",
+                                "status_class",
+                            )
+                            if routed[field]
+                        },
                     },
                 ),
                 dispatch_timeout_seconds=5,
             )
-        except Exception:
+        except Exception as exc:
             logger.exception(
                 "email_alert_dispatch_failed",
                 alert_id=str(alert.id),
                 event_type=event_type,
             )
+            # Only while the claim is still ours: a later ingest that claimed
+            # the alert again keeps its own timestamp.
+            AgentccEmailAlert.no_workspace_objects.filter(
+                id=alert.id, last_triggered_at=now
+            ).update(last_triggered_at=alert.last_triggered_at)
+            record_delivery_error(alert.id, dispatch_error_message(exc))
 
 
 MAX_BODY_SIZE = 65536  # 64KB
@@ -217,6 +569,23 @@ def _parse_datetime(value):
         return datetime.fromisoformat(value.replace("Z", "+00:00"))
     except (ValueError, AttributeError):
         return None
+
+
+def _entry_priced_at(entry):
+    """The entry's own UTC timestamp (else its start), the instant its catalogue
+    price is read at.
+
+    The gateway writes UTC, so a timestamp without an offset is read as UTC.
+    None (price at the clock) when the entry has neither as a usable time.
+    """
+    for value in (entry.get("timestamp"), entry.get("started_at")):
+        parsed = _parse_datetime(value) if value else None
+        if not isinstance(parsed, datetime):
+            continue
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            return parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(UTC)
+    return None
 
 
 def _truncate_json(value, max_size=MAX_BODY_SIZE):
@@ -255,11 +624,19 @@ def _compute_cost(entry):
     if not isinstance(metadata, dict):
         metadata = {}
 
-    # The gateway recorded what the provider itself said the request cost.
-    # That is the cost even when it is 0 (free tiers exist), so it is never
-    # re-priced from the catalogue below.
+    # Gateway cache hits made no upstream call, so incurred cost is always 0
+    # and must never be re-priced from the cached response's token usage.
     if (
-        metadata.get("cost_source") == "provider_reported"
+        bool(entry.get("cache_hit", False))
+        or metadata.get("cost_source") == "cache_hit"
+    ):
+        return 0
+
+    # The gateway recorded an authoritative cost from org custom pricing or the
+    # provider's own response. That is the cost even when it is 0 (custom zero
+    # rates and free tiers exist), so it is never re-priced from the catalogue.
+    if (
+        metadata.get("cost_source") in {"org_custom", "provider_reported"}
         and isinstance(gateway_cost, (int, float))
         and not isinstance(gateway_cost, bool)
         and math.isfinite(gateway_cost)
@@ -268,7 +645,8 @@ def _compute_cost(entry):
         return gateway_cost
 
     try:
-        if gateway_cost and Decimal(str(gateway_cost)) > 0:
+        parsed_cost = Decimal(str(gateway_cost))
+        if parsed_cost.is_finite() and parsed_cost > 0:
             return gateway_cost
     except (InvalidOperation, TypeError):
         pass
@@ -287,28 +665,21 @@ def _compute_cost(entry):
     except (TypeError, ValueError):
         completion_tokens = 0
 
-    try:
-        input_characters = int(metadata.get("input_characters") or 0)
-    except (TypeError, ValueError):
-        input_characters = 0
-
-    try:
-        audio_seconds = float(metadata.get("audio_seconds") or 0)
-    except (TypeError, ValueError):
-        audio_seconds = 0.0
-
-    raw_images_generated = metadata.get("images_generated")
-    try:
-        images_generated = (
-            int(raw_images_generated) if raw_images_generated is not None else None
-        )
-    except (TypeError, ValueError):
-        images_generated = 0
-
-    quality = metadata.get("quality") or "standard"
-
-    from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
+    from agentic_eval.core_evals.fi_utils.token_count_helper import (
+        calculate_total_cost,
+        cost_is_unknown,
+        optional_audio_seconds,
+        optional_usage_count,
+    )
     from agentic_eval.core_evals.run_prompt.model_pricing import get_model_info
+
+    priced_at = _entry_priced_at(entry)
+    input_characters = optional_usage_count(metadata.get("input_characters"))
+    output_characters = optional_usage_count(metadata.get("output_characters"))
+    audio_seconds = optional_audio_seconds(metadata.get("audio_seconds"))
+    images_generated = optional_usage_count(metadata.get("images_generated"))
+    num_images = optional_usage_count(metadata.get("num_images"))
+    quality = metadata.get("quality") or "standard"
 
     for model in [entry.get("resolved_model"), entry.get("model")]:
         if not model:
@@ -319,33 +690,62 @@ def _compute_cost(entry):
             model_info and model_info.get("mode") == "image_generation"
         )
 
-        if (
-            not prompt_tokens
-            and not completion_tokens
-            and not input_characters
-            and not audio_seconds
-            and not (images_generated or 0)
-            and not is_image_model
+        if not any(
+            (
+                prompt_tokens,
+                completion_tokens,
+                input_characters,
+                output_characters,
+                audio_seconds,
+                images_generated,
+                num_images,
+                is_image_model,
+            )
         ):
             continue
 
-        token_usage = {
+        token_usage: dict[str, int | float | str] = {
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
-            "input_characters": input_characters,
-            "audio_seconds": audio_seconds,
         }
+        # Only include optional unit fields when reported so token-only requests
+        # do not fabricate character or audio usage for fallback selection.
+        if input_characters is not None:
+            token_usage["input_characters"] = input_characters
+        if output_characters is not None:
+            token_usage["output_characters"] = output_characters
+        if audio_seconds is not None:
+            token_usage["audio_seconds"] = audio_seconds
+        if num_images is not None:
+            token_usage["num_images"] = num_images
 
-        if images_generated is not None or is_image_model:
+        if "images_generated" in metadata or is_image_model:
             token_usage["images_generated"] = (
-                images_generated if images_generated is not None else 1
+                images_generated
+                if images_generated is not None
+                else (
+                    0
+                    if "images_generated" in metadata
+                    and metadata.get("images_generated") is not None
+                    else 1
+                )
             )
             token_usage["quality"] = quality
 
         try:
-            result = calculate_total_cost(model, token_usage)
-            total = result.get("total_cost", 0)
-            if total:
+            result = calculate_total_cost(model, token_usage, at=priced_at) or {}
+            # Do not store generic default fallback estimates (such as the
+            # $15/1M character TTS default) as a known request cost; leave
+            # unpriced requests at 0 so they stay marked unpriced.
+            if result.get("pricing_source") == "default":
+                continue
+            total = result.get("total_cost")
+            if cost_is_unknown(result):
+                logger.warning(
+                    "gateway_unknown_model_pricing model=%s pricing_source=unknown",
+                    model,
+                )
+            elif total:
                 return total
         except Exception:
             pass
@@ -357,19 +757,446 @@ def ingest_request_logs(logs):
     if not logs:
         return 0
 
-    # One gateway batch holds the requests of every org the gateway served,
-    # so each entry is stored, metered and alerted on under its own org.
-    batches, unresolved = _group_by_org(logs)
-    if unresolved:
-        logger.warning("log_ingestion_skipped_no_org", log_count=unresolved)
-    return sum(_ingest_org_logs(org, entries) for org, entries in batches)
+    from agentcc.services.gateway_extensions import claim_logs
+
+    tool_calls = []
+    mcp_usage_events = []
+    outcome_events = []
+    request_logs = []
+    for entry in logs:
+        if isinstance(entry, dict) and entry.get("kind") == "tool_call":
+            tool_calls.append(entry)
+        elif isinstance(entry, dict) and entry.get("kind") == OUTCOME_EVENT_KIND:
+            # An outcome event is not a request: it is stored on its own and
+            # never metered, alerted on or counted as a request log.
+            outcome_events.append(entry)
+        elif isinstance(entry, dict) and entry.get("kind") == "mcp_call":
+            mcp_usage_events.append(entry)
+        else:
+            request_logs.append(entry)
+
+    # Request entries another app owns (for example metered hosted authoring) leave the
+    # batch here; tool-call and MCP usage entries keep their own ingestion paths.
+    request_logs, claimed_count = claim_logs(request_logs)
+    ingested = claimed_count
+    if request_logs:
+        # Process request logs first so a failure on the tool-call path cannot
+        # drop request logs delivered in the same mixed webhook batch.
+        # One gateway batch holds the requests of every org the gateway served,
+        # so each entry is stored, metered and alerted on under its own org.
+        batches, unresolved, quarantined, key_only = _group_by_org(request_logs)
+        if unresolved:
+            logger.warning("log_ingestion_skipped_no_org", log_count=unresolved)
+        if quarantined:
+            logger.warning("log_ingestion_quarantined", log_count=quarantined)
+        if key_only:
+            logger.warning("log_ingestion_key_only_batch", log_count=key_only)
+        ingested += sum(_ingest_org_logs(org, entries) for org, entries in batches)
+
+    if tool_calls:
+        from agentcc.services.mcp_tool_call_ingestion import ingest as ingest_tool_calls
+
+        ingested += ingest_tool_calls(tool_calls)
+
+    if mcp_usage_events:
+        from agentcc.services.mcp_usage_ingestion import ingest_mcp_call_usage
+
+        ingested += ingest_mcp_call_usage(mcp_usage_events)
+
+    if outcome_events:
+        try:
+            _ingest_outcome_events(outcome_events)
+        except Exception:  # noqa: BLE001 - an outcome failure must not fail the request logs
+            logger.exception(
+                "outcome_event_ingestion_failed", event_count=len(outcome_events)
+            )
+
+    return ingested
+
+
+def _save_request_logs(org, objects: list[AgentccRequestLog]) -> None:
+    """Save a batch of request logs; a row the database refuses drops alone.
+
+    The batch is saved in one insert. If the database refuses a value in it
+    (a field longer than its column, a number out of range, an unsupported
+    character in JSON), the rows are saved one at a time instead, and only the
+    refused rows are left out. The log names the database error by its class
+    and SQLSTATE code, never the values. Callers read back which rows were
+    saved.
+    """
+    try:
+        with transaction.atomic():
+            AgentccRequestLog.no_workspace_objects.bulk_create(
+                objects, ignore_conflicts=True
+            )
+        return
+    except DataError as exc:
+        logger.warning(
+            "request_log_batch_refused_saving_rows_one_by_one",
+            org_id=str(org.id),
+            rows=len(objects),
+            **_database_error_fields(exc),
+        )
+
+    for obj in objects:
+        try:
+            with transaction.atomic():
+                AgentccRequestLog.no_workspace_objects.bulk_create(
+                    [obj], ignore_conflicts=True
+                )
+        except DataError as exc:
+            logger.warning(
+                "request_log_row_refused",
+                org_id=str(org.id),
+                **_database_error_fields(exc),
+            )
+
+
+def _database_error_fields(exc: Exception) -> dict[str, str | None]:
+    """The driver's error class and SQLSTATE code (for example
+    StringDataRightTruncation and 22001). The error text is left out: for some
+    types Postgres quotes the refused value in it."""
+    cause = exc.__cause__ or exc
+    return {
+        "error_class": type(cause).__name__,
+        "sqlstate": getattr(cause, "sqlstate", None),
+    }
+
+
+STORED_LOG_MODES = frozenset({"raw_050", "observe_100"})
+_VALID_LOG_STORAGE_MODES = frozenset({"off"}) | STORED_LOG_MODES
+_ENTITLEMENT_LOG_STORAGE_FEATURES = (
+    "gateway_log_storage_mode",
+    "gateway_logs_storage_mode",
+    "gateway_log_storage_enabled",
+)
+
+
+def _normalize_storage_mode(mode: Any) -> str:
+    normalized = str(mode or "").strip().lower()
+    if normalized == "zdr":
+        return "off"
+    if normalized in _VALID_LOG_STORAGE_MODES:
+        return normalized
+    return "off"
+
+
+def _default_log_storage_mode() -> str:
+    """The mode for an organization that never chose one.
+
+    On Future AGI Cloud, stored gateway logs are billed per GB, so an
+    organization stores nothing until it turns storage on: ``"off"``. A
+    self-hosted install (no ``ee.usage``, or a deployment that is not Cloud)
+    never bills storage, keeps the logs on the operator's own database and has
+    no screen to change the mode, so it keeps storing them as it did before
+    modes existed. Any error while detecting the deployment answers ``"off"``.
+    """
+    try:
+        from ee.usage.deployment import DeploymentMode
+    except ImportError:
+        return "raw_050"
+    try:
+        return "off" if DeploymentMode.is_cloud() else "raw_050"
+    except Exception:
+        logger.warning("gateway_log_storage_default_detection_failed", exc_info=True)
+        return "off"
+
+
+def _gateway_log_storage_mode(org) -> str:
+    """Resolve the organization's Gateway Log Storage mode ('off', 'raw_050', 'observe_100').
+
+    Resolution order:
+    1. ``OrganizationRetentionPolicy`` (when the retention model is installed).
+    2. ``PlanEntitlement`` per-org override on the dev line
+       (``gateway_log_storage_mode``: 0 = off, 1 = raw_050, 2 = observe_100;
+       or boolean ``gateway_log_storage_enabled``).
+    3. Active ``AgentccOrgConfig.privacy['gateway_log_storage_mode']``.
+    4. No explicit choice: ``_default_log_storage_mode()`` (``"off"`` on Cloud).
+    5. Fails closed to ``"off"`` on any unexpected lookup error so a DB/lookup
+       fault never persists ZDR payloads.
+    """
+    if org is None:
+        return "off"
+    try:
+        retention_policy_cls: Any = None
+        try:
+            from ee.usage.models.retention_policy import OrganizationRetentionPolicy
+
+            retention_policy_cls = OrganizationRetentionPolicy
+        except ImportError:
+            retention_policy_cls = None
+
+        if retention_policy_cls is not None:
+            mode = (
+                retention_policy_cls.objects.filter(
+                    organization=org,
+                    data_type="gateway_logs",
+                    deleted=False,
+                )
+                .values_list("gateway_log_storage_mode", flat=True)
+                .first()
+            )
+            if mode is not None:
+                return _normalize_storage_mode(mode)
+
+        entitlement_model: Any = None
+        try:
+            from ee.usage.models.usage import PlanEntitlement
+
+            entitlement_model = PlanEntitlement
+        except ImportError:
+            entitlement_model = None
+
+        if entitlement_model is not None:
+            ent = (
+                entitlement_model.objects.filter(
+                    organization=org,
+                    feature="gateway_log_storage_mode",
+                    deleted=False,
+                )
+                .only("value_int", "value_bool")
+                .first()
+            )
+            if ent is None:
+                ent = (
+                    entitlement_model.objects.filter(
+                        organization=org,
+                        feature__in=_ENTITLEMENT_LOG_STORAGE_FEATURES,
+                        deleted=False,
+                    )
+                    .only("value_int", "value_bool")
+                    .first()
+                )
+            if ent is not None:
+                if ent.value_bool is False or ent.value_int == 0:
+                    return "off"
+                if ent.value_int == 2:
+                    return "observe_100"
+                if ent.value_int == 1 or (
+                    ent.value_int is None and ent.value_bool is True
+                ):
+                    return "raw_050"
+                return "off"
+
+        from agentcc.models.org_config import AgentccOrgConfig
+
+        active_privacy = (
+            AgentccOrgConfig.no_workspace_objects.filter(
+                organization=org,
+                is_active=True,
+                deleted=False,
+            )
+            .values_list("privacy", flat=True)
+            .first()
+        )
+        if isinstance(active_privacy, dict):
+            raw_mode = active_privacy.get(
+                "gateway_log_storage_mode"
+            ) or active_privacy.get("gatewayLogStorageMode")
+            if raw_mode is not None:
+                return _normalize_storage_mode(raw_mode)
+
+        return _default_log_storage_mode()
+    except Exception:  # noqa: BLE001 - fail closed to off so ZDR is never bypassed on lookup fault
+        logger.exception(
+            "gateway_log_storage_mode_lookup_failed",
+            org_id=str(getattr(org, "id", "")),
+        )
+        return "off"
+
+
+def _entry_marked_zdr_off(entry) -> bool:
+    """Deprecated untrusted metadata flag check — always returns False.
+
+    Log storage suppression is controlled strictly by the organization's
+    authoritative policy (``_gateway_log_storage_mode(org) == "off"``), never
+    by caller-supplied request metadata.
+    """
+    return False
+
+
+def _classify_cache_hit(entry) -> str:
+    """Classify a gateway log entry's cache status.
+
+    Returns one of: ``'hit_semantic'``, ``'hit_exact'``, ``'hit_conditional'``,
+    or ``'miss'``. Reads ``metadata.cache_status`` first (matching the gateway's
+    cache plugin and flusher), falling back to ``cache_type`` / ``cache_tier``.
+    """
+    if not isinstance(entry, dict):
+        return "miss"
+    raw_meta = entry.get("metadata")
+    metadata: dict = raw_meta if isinstance(raw_meta, dict) else {}
+    cache_status = (
+        str(entry.get("cache_status") or metadata.get("cache_status") or "")
+        .strip()
+        .lower()
+    )
+    if cache_status in ("hit_semantic", "semantic", "l2", "vector", "semantic_vector"):
+        return "hit_semantic"
+    if cache_status in ("hit_conditional", "conditional", "304"):
+        return "hit_conditional"
+    if cache_status in ("hit_exact", "exact", "l1", "prompt", "provider_prompt"):
+        return "hit_exact"
+    if cache_status == "miss":
+        return "miss"
+
+    if not entry.get("cache_hit"):
+        return "miss"
+    try:
+        if int(entry.get("status_code") or 0) == 304:
+            return "hit_conditional"
+    except (TypeError, ValueError):
+        pass
+    cache_kind = (
+        str(
+            entry.get("cache_type")
+            or entry.get("cache_tier")
+            or metadata.get("cache_type")
+            or metadata.get("cache_tier")
+            or ""
+        )
+        .strip()
+        .lower()
+    )
+    if cache_kind in ("semantic", "l2", "vector", "semantic_vector"):
+        return "hit_semantic"
+    if cache_kind in ("conditional", "304"):
+        return "hit_conditional"
+    # Conservative default: exact-match (L1) is the gateway default and costs $0.
+    return "hit_exact"
+
+
+def _is_semantic_cache_hit(entry) -> bool:
+    """Return True only for billable semantic (L2) cache hits."""
+    return _classify_cache_hit(entry) == "hit_semantic"
+
+
+def _json_bytes(value: Any) -> int:
+    if value is None or value == "" or value == {}:
+        return 0
+    return len(
+        json.dumps(
+            value, separators=(",", ":"), ensure_ascii=False, default=str
+        ).encode("utf-8")
+    )
+
+
+def _stored_payload_bytes(obj: AgentccRequestLog) -> int:
+    """The bytes a stored row's payload columns hold.
+
+    Measured after truncation and header masking, as the row is saved: the
+    request and response bodies, headers, metadata, guardrail results and
+    error message. The fixed-size columns are not counted.
+    """
+    return (
+        _json_bytes(obj.request_body)
+        + _json_bytes(obj.response_body)
+        + _json_bytes(obj.request_headers)
+        + _json_bytes(obj.response_headers)
+        + _json_bytes(obj.metadata)
+        + _json_bytes(obj.guardrail_results)
+        + len((obj.error_message or "").encode("utf-8"))
+    )
+
+
+def _non_billed_platform_key_ids(key_ids) -> set[str]:
+    """Return gateway key ids whose traffic must not emit GATEWAY_REQUEST billing.
+
+    Includes both RL session metering keys (charged on the RL episode) and
+    org-bound platform gateway keys (already billed at the platform activity
+    level for Run prompt, eval judges, experiments, and Playground). Their
+    request logs, guardrails, and org budgets still apply normally.
+    """
+    ids = {key_id for key_id in key_ids if key_id}
+    if not ids:
+        return set()
+    platform_ids = set(
+        AgentccAPIKey.no_workspace_objects.filter(
+            gateway_key_id__in=ids, is_platform_key=True
+        ).values_list("gateway_key_id", flat=True)
+    )
+    return platform_ids | _rl_metering_key_ids(ids)
+
+
+def _rl_metering_key_ids(key_ids) -> set[str]:
+    """Return gateway key ids bound to RL sessions as platform metering keys.
+
+    ``purpose`` is caller metadata, so it alone never exempts a key; only keys
+    that a platform ``RlSession`` is explicitly bound to are excluded from
+    gateway request and log-storage billing (charged on the RL episode instead).
+    """
+    from simulate.models import RlSession
+
+    ids = {key_id for key_id in key_ids if key_id}
+    if not ids:
+        return set()
+    return set(
+        AgentccAPIKey.no_workspace_objects.filter(
+            gateway_key_id__in=ids, metadata__purpose=RL_SESSION_METERING_PURPOSE
+        )
+        .filter(
+            gateway_key_id__in=RlSession.no_workspace_objects.filter(
+                metering_gateway_key_id__in=ids
+            ).values("metering_gateway_key_id")
+        )
+        .values_list("gateway_key_id", flat=True)
+    )
+
+
+_KEY_BILLING_LOG_METADATA = f"key_{KEY_BILLING_METADATA}"
+
+
+def _is_platform_funded_entry(entry: Any) -> bool:
+    """True when the gateway stamped ``key_billing=platform_funded`` from a key."""
+    metadata = entry.get("metadata") if isinstance(entry, dict) else None
+    if not isinstance(metadata, dict):
+        return False
+    return metadata.get(_KEY_BILLING_LOG_METADATA) == PLATFORM_FUNDED_BILLING
+
+
+def emit_gateway_log_bytes(
+    *, org_id: str, stored_bytes: int, storage_mode: str, rows: int
+) -> Any:
+    """Unified ``gateway_logs_gb`` producer for stored gateway request log bytes."""
+    if stored_bytes <= 0 or storage_mode not in STORED_LOG_MODES:
+        return None
+    from ee.usage.schemas.event_types import BillingEventType
+    from ee.usage.schemas.events import UsageEvent
+    from ee.usage.services.emitter import emit
+
+    event = UsageEvent(
+        org_id=str(org_id),
+        event_type=BillingEventType.GATEWAY_LOG_BYTES,
+        amount=int(stored_bytes),
+        properties={
+            "gateway_log_storage_mode": storage_mode,
+            "rows": int(rows),
+            "bytes": int(stored_bytes),
+        },
+    )
+    emit(event)
+    return event
 
 
 def _ingest_org_logs(org, logs):
+    storage_mode = _gateway_log_storage_mode(org)
+    if storage_mode == "off":
+        return _ingest_unstored_logs(org, logs)
+
     objects = []
     entries = []
     for entry in logs:
         try:
+            is_cache_hit = bool(entry.get("cache_hit", False))
+            raw_metadata = entry.get("metadata")
+            metadata = dict(raw_metadata) if isinstance(raw_metadata, dict) else {}
+            if is_cache_hit and not metadata.get("cost_source"):
+                metadata["cost_source"] = "cache_hit"
+            # The gateway sends the refusal code top level; the daily cap
+            # reader counts refusals by metadata.error_code.
+            if entry.get("error_code") in BUDGET_ERROR_CODES:
+                metadata["error_code"] = entry["error_code"]
+
             obj = AgentccRequestLog(
                 organization=org,
                 request_id=entry.get("request_id", ""),
@@ -390,26 +1217,32 @@ def _ingest_org_logs(org, logs):
                 cost=_compute_cost(entry),
                 status_code=int(entry.get("status_code", 0)),
                 is_stream=bool(entry.get("is_stream", False)),
-                is_error=bool(entry.get("is_error", False))
-                or int(entry.get("status_code", 0)) >= 400,
+                is_error=_entry_is_error(entry),
                 error_message=entry.get("error_message", ""),
-                cache_hit=bool(entry.get("cache_hit", False)),
+                error_code=_text(entry.get("error_code")),
+                error_source=_error_source(entry),
+                error_category=_error_category(entry),
+                cache_hit=is_cache_hit,
                 fallback_used=bool(entry.get("fallback_used", False)),
                 guardrail_triggered=bool(entry.get("guardrail_triggered", False)),
-                api_key_id=entry.get("auth_key_id") or entry.get("api_key_id") or "",
+                api_key_id=_entry_key_id(entry) or "",
                 user_id=entry.get("user_id", ""),
                 session_id=_sanitize_session_id(entry.get("session_id", "")),
                 routing_strategy=entry.get("routing_strategy", ""),
-                metadata=entry.get("metadata") or {},
+                metadata=_sanitize_entry_metadata(metadata),
                 request_body=_truncate_json(entry.get("request_body")),
                 response_body=_truncate_json(entry.get("response_body")),
                 request_headers=_sanitize_headers(entry.get("request_headers")),
                 response_headers=entry.get("response_headers"),
                 guardrail_results=entry.get("guardrail_results"),
+                **_v2_columns(entry, metadata),
             )
+            # A v2 value that does not fit its column is shortened or left
+            # out, so it never drops the row (and its metering) as a whole.
+            _fit_to_columns(obj, _V2_FIT_FIELDS)
             objects.append(obj)
             entries.append(entry)
-        except Exception:
+        except Exception:  # noqa: BLE001 - isolate malformed log entries so valid batch rows save
             logger.exception(
                 "failed_to_parse_log_entry",
                 request_id=(
@@ -419,9 +1252,7 @@ def _ingest_org_logs(org, logs):
             )
 
     if objects:
-        AgentccRequestLog.no_workspace_objects.bulk_create(
-            objects, ignore_conflicts=True
-        )
+        _save_request_logs(org, objects)
         # The gateway resends a batch whose response it did not get in time, so a
         # batch can hold rows saved already. The unique request ID skips those;
         # only the rows saved now go on to webhooks and metering.
@@ -430,80 +1261,173 @@ def _ingest_org_logs(org, logs):
                 id__in=[obj.id for obj in objects]
             ).values_list("id", flat=True)
         )
-        entries = [e for o, e in zip(objects, entries) if o.id in saved_ids]
+        entries = [
+            e for o, e in zip(objects, entries, strict=True) if o.id in saved_ids
+        ]
         objects = [o for o in objects if o.id in saved_ids]
 
-    try:
-        _dispatch_webhook_events(org, entries)
-    except Exception:
-        logger.exception("webhook_dispatch_failed", org_id=str(org.id))
+    if entries:
+        # One read of the batch's key names, shared by webhooks and alerts.
+        keys = _EntryKeys(org, entries)
+        try:
+            _dispatch_webhook_events(org, entries, keys)
+        except Exception:  # noqa: BLE001 - webhook delivery failure must not break ingestion
+            logger.exception("webhook_dispatch_failed", org_id=str(org.id))
 
-    try:
-        _send_email_alerts(org, entries)
-    except Exception:
-        logger.exception("email_alert_dispatch_failed", org_id=str(org.id))
+        try:
+            _send_email_alerts(org, entries, keys)
+        except Exception:  # noqa: BLE001 - email alert failure must not break ingestion
+            logger.exception("email_alert_dispatch_failed", org_id=str(org.id))
 
+    # RL metering keys, org platform BYOK keys, and gateway-stamped
+    # platform-funded keys are platform traffic: never billed as gateway
+    # requests or stored log bytes.
+    metering_keys = _non_billed_platform_key_ids(o.api_key_id for o in objects)
+    billed_pairs = [
+        (o, e)
+        for o, e in zip(objects, entries, strict=True)
+        if o.api_key_id not in metering_keys and not _is_platform_funded_entry(e)
+    ]
+    billed_objects = [o for o, _ in billed_pairs]
+    billed_entries = [e for _, e in billed_pairs]
+    stored_bytes = (
+        sum(_stored_payload_bytes(o) for o in billed_objects)
+        if storage_mode in STORED_LOG_MODES
+        else 0
+    )
+    _meter_requests(
+        org,
+        entries=billed_entries,
+        stored_bytes=stored_bytes,
+        storage_mode=storage_mode,
+    )
+
+    if entries:
+        try:
+            _ensure_sessions_exist(org, entries)
+        except Exception:  # noqa: BLE001 - session auto-creation failure must not break ingestion
+            logger.exception("ensure_sessions_failed", org_id=str(org.id))
+
+    api_key_ids = {obj.api_key_id for obj in objects if obj.api_key_id}
+    if api_key_ids:
+        AgentccAPIKey.no_workspace_objects.filter(
+            organization=org,
+            gateway_key_id__in=api_key_ids,
+            status=AgentccAPIKey.ACTIVE,
+        ).update(last_used_at=timezone.now())
+
+    return len(objects)
+
+
+def _ingest_unstored_logs(org, logs):
+    """Gateway log storage is off: keep no row, only the per-minute request counters.
+
+    Nothing is stored, sent to webhooks or alerted on, and no session is
+    created. The requests are still metered (without log-storage bytes) and
+    counted in the analytics aggregates, and their keys are still marked used.
+    A resent batch is counted once.
+    """
+    from agentcc.services import request_metrics
+
+    entries = request_metrics.first_sighting(
+        org, [e for e in logs if isinstance(e, dict)]
+    )
+    request_metrics.record_unstored_requests(
+        org,
+        entries,
+        parse_datetime=_parse_datetime,
+        compute_cost=_compute_cost,
+        key_id_of=lambda e: _entry_key_id(e) or "",
+    )
+    metering_keys = _non_billed_platform_key_ids(
+        _entry_key_id(e) or "" for e in entries
+    )
+    billed_entries = [
+        e
+        for e in entries
+        if (_entry_key_id(e) or "") not in metering_keys
+        and not _is_platform_funded_entry(e)
+    ]
+    _meter_requests(
+        org,
+        entries=billed_entries,
+        stored_bytes=0,
+        storage_mode="off",
+    )
+    api_key_ids = {
+        key_id
+        for entry in entries
+        if isinstance((key_id := _entry_key_id(entry)), str) and key_id
+    }
+    if api_key_ids:
+        AgentccAPIKey.no_workspace_objects.filter(
+            organization=org,
+            gateway_key_id__in=api_key_ids,
+            status=AgentccAPIKey.ACTIVE,
+        ).update(last_used_at=timezone.now())
+    return 0
+
+
+def _meter_requests(org, *, entries, stored_bytes, storage_mode):
+    """Emit usage events for gateway requests, semantic cache hits, and stored payload bytes."""
+    if not entries and stored_bytes <= 0:
+        return
     try:
         try:
             from ee.usage.deployment import DeploymentMode
         except ImportError:
-            DeploymentMode = None
+            return
 
-        if not DeploymentMode.is_oss():
-            try:
-                from ee.usage.schemas.event_types import BillingEventType
-            except ImportError:
-                BillingEventType = None
-            try:
-                from ee.usage.schemas.events import UsageEvent
-            except ImportError:
-                UsageEvent = None
-            try:
-                from ee.usage.services.emitter import emit
-            except ImportError:
-                emit = None
+        if DeploymentMode.is_oss():
+            return
 
-            cache_hits = sum(1 for o in objects if o.cache_hit)
-            regular_requests = len(objects) - cache_hits
+        from ee.usage.schemas.event_types import BillingEventType
+        from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services.emitter import emit
 
-            if regular_requests > 0:
-                emit(
-                    UsageEvent(
-                        org_id=str(org.id),
-                        event_type=BillingEventType.GATEWAY_REQUEST,
-                        amount=regular_requests,
-                        properties={"batch_size": len(objects)},
-                    )
+        semantic_hits = sum(1 for e in entries if _is_semantic_cache_hit(e))
+        exact_or_cond_hits = sum(
+            1
+            for e in entries
+            if _classify_cache_hit(e) in ("hit_exact", "hit_conditional")
+        )
+        regular_requests = len(entries) - semantic_hits
+
+        if regular_requests > 0:
+            props: dict[str, Any] = {"batch_size": len(entries)}
+            if exact_or_cond_hits > 0:
+                props["exact_or_conditional_cache_hits"] = exact_or_cond_hits
+            if stored_bytes > 0:
+                props["stored_payload_bytes"] = stored_bytes
+            emit(
+                UsageEvent(
+                    org_id=str(org.id),
+                    event_type=BillingEventType.GATEWAY_REQUEST,
+                    amount=regular_requests,
+                    properties=props,
                 )
-            if cache_hits > 0:
-                emit(
-                    UsageEvent(
-                        org_id=str(org.id),
-                        event_type=BillingEventType.GATEWAY_CACHE_HIT,
-                        amount=cache_hits,
-                    )
+            )
+        if semantic_hits > 0:
+            emit(
+                UsageEvent(
+                    org_id=str(org.id),
+                    event_type=BillingEventType.GATEWAY_CACHE_HIT,
+                    amount=semantic_hits,
+                    properties={"cache_status": "hit_semantic"},
                 )
-    except Exception:
-        pass  # Metering failure must not break log ingestion
-
-    try:
-        _ensure_sessions_exist(org, entries)
-    except Exception:
-        logger.exception("ensure_sessions_failed", org_id=str(org.id))
-
-    api_key_ids = {
-        entry.get("api_key_id") or entry.get("auth_key_id")
-        for entry in entries
-        if isinstance(entry, dict)
-        and (entry.get("api_key_id") or entry.get("auth_key_id"))
-    }
-    if api_key_ids:
-        now = datetime.now(timezone.utc)
-        AgentccAPIKey.no_workspace_objects.filter(
-            gateway_key_id__in=api_key_ids,
-        ).update(last_used_at=now)
-
-    return len(objects)
+            )
+        emit_gateway_log_bytes(
+            org_id=str(org.id),
+            stored_bytes=stored_bytes,
+            storage_mode=storage_mode,
+            rows=len(entries),
+        )
+    except Exception:  # noqa: BLE001 - metering failure must not break log ingestion
+        logger.warning(
+            "gateway_usage_metering_failed",
+            org_id=str(getattr(org, "id", "")),
+            exc_info=True,
+        )
 
 
 def _ensure_sessions_exist(org, logs):
@@ -551,27 +1475,42 @@ def _group_by_org(logs):
     """
     Split a batch into (org, entries) groups in first-seen order. An entry's
     org is its API key's org, else the org the gateway stamped in its
-    metadata. Returns the groups and the number of entries with no org.
+    metadata; an entry whose key's org differs from that stamp, whose key id
+    is live in more than one org, or whose counter-style key id has no stamp,
+    is quarantined. Returns the groups and
+    the numbers of entries with no org, quarantined, and stored on their
+    key's org alone (no org stamp to confirm it).
     """
     from accounts.models import Organization
 
-    entries = [entry for entry in logs if isinstance(entry, dict)]
-    key_ids = {
-        entry.get("auth_key_id") or entry.get("api_key_id") for entry in entries
-    } - {None, ""}
-    key_orgs = {}
-    # Default ordering (newest first), so a reissued key id resolves to the
-    # same key that .first() picked.
-    for api_key in AgentccAPIKey.no_workspace_objects.filter(
-        gateway_key_id__in=key_ids
-    ).select_related("organization"):
-        if api_key.organization and api_key.gateway_key_id not in key_orgs:
-            key_orgs[api_key.gateway_key_id] = api_key.organization
+    dict_entries = [entry for entry in logs if isinstance(entry, dict)]
+    # An entry whose key id is not text is left out on its own: it is never
+    # placed by its metadata instead, and the rest of the batch is kept.
+    entries = [entry for entry in dict_entries if _entry_key_id(entry) is not None]
+    if len(entries) < len(dict_entries):
+        logger.warning(
+            "log_ingestion_skipped_malformed_key_id",
+            log_count=len(dict_entries) - len(entries),
+        )
+    key_ids = {_entry_key_id(entry) for entry in entries} - {""}
+    key_orgs: dict[str, dict[str, Organization]] = {}
+    # The orgs of every live active (non-revoked, non-expired, non-deleted) key
+    # with each id. Live ids are unique, so more than one org for an id is
+    # ambiguous and never used.
+    if key_ids:
+        for api_key in AgentccAPIKey.no_workspace_objects.filter(
+            gateway_key_id__in=key_ids,
+            status=AgentccAPIKey.ACTIVE,
+        ).select_related("organization"):
+            if api_key.organization:
+                key_orgs.setdefault(api_key.gateway_key_id, {})[
+                    str(api_key.organization_id)
+                ] = api_key.organization
 
     metadata_org_ids = {
         _metadata_org_id(entry)
         for entry in entries
-        if not key_orgs.get(entry.get("auth_key_id") or entry.get("api_key_id"))
+        if not key_orgs.get(_entry_key_id(entry))
     } - {""}
     metadata_orgs = {}
     if metadata_org_ids:
@@ -586,16 +1525,67 @@ def _group_by_org(logs):
         }
 
     groups = {}
-    unresolved = len(logs) - len(entries)
+    unresolved = len(logs) - len(dict_entries)
+    quarantined = key_only = 0
     for entry in entries:
-        org = key_orgs.get(entry.get("auth_key_id") or entry.get("api_key_id"))
-        if org is None:
+        key_id = _entry_key_id(entry)
+        owners, claims = key_orgs.get(key_id), _org_claims(entry)
+        reason = None
+        if owners and len(owners) > 1:
+            reason = "ambiguous_key"
+        elif owners and not claims:
+            # Every gateway entry for a live key must stamp the key's org.
+            reason = "missing_org_claim"
+        elif owners and claims - set(owners):
+            reason = "key_org_mismatch"
+        elif not owners and len(claims) > 1:
+            reason = "conflicting_org_claims"
+        if reason:
+            # The key's org is not provably the entry's own: store nothing.
+            quarantined += 1
+            logger.warning(
+                "log_ingestion_owner_conflict",
+                request_id=str(entry.get("request_id") or ""),
+                gateway_key_id=str(key_id or ""),
+                reason=reason,
+            )
+            continue
+        if owners:
+            org: Organization | None = next(iter(owners.values()))
+        else:
             org = metadata_orgs.get(_metadata_org_id(entry))
         if org is None:
             unresolved += 1
             continue
         groups.setdefault(org.id, (org, []))[1].append(entry)
-    return list(groups.values()), unresolved
+    return list(groups.values()), unresolved, quarantined, key_only
+
+
+def _org_claims(entry):
+    """The orgs an entry claims: the gateway stamps its key's org as both."""
+    metadata = entry.get("metadata")
+    if not isinstance(metadata, dict):
+        return set()
+    return {
+        str(metadata.get(name) or "").strip() for name in ("org_id", "key_org_id")
+    } - {""}
+
+
+def _entry_key_id(entry):
+    """The gateway key an entry was served with: "" for none, None if malformed.
+
+    The key the gateway authenticated (``auth_key_id``) comes first, then
+    ``api_key_id``; a field that is absent or empty text is passed over. Only
+    NUL-free text is a key id: any non-string or NUL-containing value in the
+    first field set, even 0 or an empty list, marks the entry malformed rather
+    than falling through.
+    """
+    for field in ("auth_key_id", "api_key_id"):
+        key_id = entry.get(field)
+        if key_id is None or key_id == "":
+            continue
+        return key_id if isinstance(key_id, str) and "\x00" not in key_id else None
+    return ""
 
 
 def _metadata_org_id(entry):
@@ -603,3 +1593,363 @@ def _metadata_org_id(entry):
     if not isinstance(metadata, dict):
         return ""
     return str(metadata.get("org_id") or "")
+
+
+_SHORTENED_COLUMNS = frozenset(
+    {
+        "model",
+        "provider",
+        "resolved_model",
+        "routing_strategy",
+        "app_title",
+        "app_referer",
+        "end_user",
+        "endpoint_id",
+        "upstream_provider",
+        "error_message",
+    }
+)
+
+
+def _retention_cutoff(org, now=None):
+    """Return the request-log retention cutoff for ``org``, or ``None``."""
+    from agentcc.models.org_config import AgentccOrgConfig
+
+    config = (
+        AgentccOrgConfig.no_workspace_objects.filter(
+            organization=org, is_active=True, deleted=False
+        )
+        .only("privacy")
+        .first()
+    )
+    if config is None or not isinstance(config.privacy, dict):
+        return None
+    retention = config.privacy.get("retention")
+    if not isinstance(retention, dict):
+        return None
+    days = retention.get("request_log_days")
+    if isinstance(days, float) and days.is_integer():
+        days = int(days)
+    if isinstance(days, bool) or not isinstance(days, int) or days < 1:
+        return None
+    return (now or timezone.now()) - timedelta(days=days)
+
+
+def _fit_to_columns(row, names=None):
+    """Make every value fit its column so one oversized field never drops a batch.
+
+    With ``names``, only those fields are fitted.
+    """
+    for field in row._meta.concrete_fields:
+        if names is not None and field.name not in names:
+            continue
+        value = getattr(row, field.attname)
+        if value is None or _fits(field, value):
+            continue
+        logger.warning(
+            "log_value_does_not_fit_column",
+            table=row._meta.db_table,
+            column=field.name,
+        )
+        if isinstance(field, models.CharField) and field.name in _SHORTENED_COLUMNS:
+            max_len = field.max_length or 0
+            setattr(row, field.attname, value[:max_len])
+        else:
+            setattr(row, field.attname, None if field.null else field.get_default())
+
+
+def _fits(field, value):
+    if isinstance(field, models.CharField):
+        return (
+            not isinstance(value, str)
+            or field.max_length is None
+            or len(value) <= field.max_length
+        )
+    if isinstance(field, models.IntegerField):
+        if not isinstance(value, int):
+            return True
+        low, high = connection.ops.integer_field_range(field.get_internal_type())
+        return (low is None or value >= low) and (high is None or value <= high)
+    if isinstance(field, models.DecimalField):
+        try:
+            return abs(Decimal(str(value))) < Decimal(10) ** (
+                field.max_digits - field.decimal_places
+            )
+        except InvalidOperation:
+            return False
+    return True
+
+
+# The request log fields that ingestion fits to their columns: the error and
+# log entry v2 columns. The other fields keep their earlier handling.
+_V2_FIT_FIELDS = frozenset(
+    {
+        "error_code",
+        "error_source",
+        "error_category",
+        "billing_mode",
+        "credential_type",
+        "cost_source",
+        "served_upstream_provider",
+        "content_mode",
+        "cached_tokens",
+        "cache_write_tokens",
+        "reasoning_tokens",
+        "attempt_count",
+        "generation_id",
+        "agent_turn",
+        "app_title",
+        "app_referer",
+        "end_user",
+        *_AGENT_COLUMNS,
+        *_ROUTING_COLUMNS,
+    }
+)
+
+
+def _storable(text):
+    """Whether Postgres can store the text: it refuses a NUL character and an
+    unpaired surrogate, and one refused value would drop the whole row."""
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        return False
+    return "\x00" not in text
+
+
+def _text(value):
+    """A text value, or None when it is absent, empty, not a scalar or not
+    storable."""
+    if value is None or isinstance(value, bool | dict | list):
+        return None
+    text = str(value)
+    return text if text and _storable(text) else None
+
+
+def _dict(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _non_negative_int(value):
+    """A non-negative integer, or None."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if number >= 0 else None
+
+
+def _bool_or_none(value):
+    return value if isinstance(value, bool) else None
+
+
+def _tags(value):
+    if not isinstance(value, list):
+        return None
+    return [
+        tag for tag in value if isinstance(tag, str) and tag and _storable(tag)
+    ] or None
+
+
+def _score(value):
+    """A finite number, or None."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    try:
+        score = float(value)
+    except OverflowError:
+        return None
+    return score if math.isfinite(score) else None
+
+
+def _is_v2(entry):
+    return not _V2_KEYS.isdisjoint(entry)
+
+
+def _error_source(entry):
+    """Whose words the entry's error message is, or None: an unknown value is
+    not stored, since it is an enum and never cut to fit."""
+    source = _text(entry.get("error_source"))
+    return source if source in _ERROR_SOURCES else None
+
+
+def _error_category(entry):
+    """The entry's error category, or None. Nothing is inferred for an entry
+    that did not send one."""
+    category = _text(entry.get("error_category"))
+    return category if category in _REQUEST_ERROR_CATEGORIES else None
+
+
+def _v2_columns(entry, metadata):
+    """The log entry v2 columns of an entry.
+
+    Top-level fields win, and an entry without them falls back to the
+    gateway's earlier metadata keys (billing_mode, cost_source, auto_decision,
+    usage_estimated). A v2 entry omits a false usage_estimated or
+    routing.auto, so an omitted one is stored as False; an older entry's
+    stays NULL (not reported). Never raises on a malformed value.
+    """
+    agent = _dict(entry.get("agent"))
+    routing = _dict(entry.get("routing"))
+    app = _dict(entry.get("app"))
+    columns = {
+        "billing_mode": _text(entry.get("billing_mode")),
+        "credential_type": _text(entry.get("credential_type")),
+        "cost_source": _text(entry.get("cost_source")),
+        "usage_estimated": _bool_or_none(entry.get("usage_estimated")),
+        "served_upstream_provider": _text(entry.get("served_upstream_provider")),
+        "content_mode": _text(entry.get("content_mode")),
+        "cached_tokens": _non_negative_int(entry.get("cached_tokens")),
+        "cache_write_tokens": _non_negative_int(entry.get("cache_write_tokens")),
+        "reasoning_tokens": _non_negative_int(entry.get("reasoning_tokens")),
+        "generation_id": _text(entry.get("generation_id")),
+        "agent_turn": _non_negative_int(agent.get("turn")),
+        "auto_routed": _bool_or_none(routing.get("auto")),
+        "app_title": _text(app.get("title")),
+        "app_referer": _text(app.get("referer")),
+        "end_user": _text(entry.get("end_user")),
+        "tags": _tags(entry.get("tags")),
+    }
+    for column, key in _AGENT_COLUMNS.items():
+        columns[column] = _text(agent.get(key))
+    for column, key in _ROUTING_COLUMNS.items():
+        columns[column] = _text(routing.get(key))
+    for column, value in _legacy_billing_columns(metadata).items():
+        if columns[column] is None:
+            columns[column] = value
+    if _is_v2(entry):
+        for column in ("usage_estimated", "auto_routed"):
+            if columns[column] is None:
+                columns[column] = False
+    attempt_count = _attempt_count(entry)
+    if attempt_count is not None:
+        columns["attempt_count"] = attempt_count
+    return columns
+
+
+def _legacy_billing_columns(metadata):
+    """The v2 columns an older entry carries only as gateway metadata keys."""
+    if not isinstance(metadata, dict):
+        return {}
+    columns = {}
+    for key in ("billing_mode", "cost_source"):
+        value = _text(metadata.get(key))
+        if value:
+            columns[key] = value
+    if metadata.get("auto_decision"):
+        columns["auto_routed"] = True
+    if metadata.get("usage_estimated") == "true":
+        columns["usage_estimated"] = True
+    return columns
+
+
+def _attempt_count(entry):
+    """How many upstream attempts the request made; None keeps the default (1).
+
+    The gateway omits attempt_count when a request made no attempt, so a v2
+    cache hit without attempts[] made none and is stored as 0. An older entry
+    never reports attempts and keeps the default.
+    """
+    count = _non_negative_int(entry.get("attempt_count"))
+    if count is not None:
+        return count
+    attempts = entry.get("attempts")
+    if isinstance(attempts, list) and attempts:
+        return min(len(attempts), MAX_ATTEMPTS)
+    if _is_v2(entry) and bool(entry.get("cache_hit")):
+        return 0
+    return None
+
+
+def _ingest_outcome_events(events):
+    """Store outcome events (outcome-event-v1), once per event_id.
+
+    Each event names its org at the top level (org_id); it carries no API key
+    and no metadata. An event is kept even when its request has not arrived
+    yet: readers join on (organization, request_id). An org that stores no
+    gateway logs stores none of its outcome events either. An event off the
+    contract is rejected and logged by its id and the reason, never by its
+    content. Returns how many rows were offered for insert.
+    """
+    orgs: dict[str, Any] = {}
+    storage_off: dict[str, bool] = {}
+    rows: list[AgentccRequestOutcome] = []
+    for event in events:
+        row, reason = _outcome_event_row(event, orgs)
+        if row is None:
+            logger.warning(
+                "outcome_event_rejected",
+                reason=reason,
+                event_id=(_text(event.get("event_id")) or "")[:64],
+            )
+            continue
+        org_key = str(row.organization_id)
+        if org_key not in storage_off:
+            storage_off[org_key] = _gateway_log_storage_mode(row.organization) == "off"
+        if storage_off[org_key]:
+            continue
+        rows.append(row)
+    if rows:
+        AgentccRequestOutcome.objects.bulk_create(rows, ignore_conflicts=True)
+    return len(rows)
+
+
+def _outcome_event_row(event, orgs):
+    """The AgentccRequestOutcome row of one event, or None and why not."""
+    event_id = _text(event.get("event_id"))
+    if not event_id:
+        return None, "missing_event_id"
+    if not _fits(AgentccRequestOutcome._meta.get_field("event_id"), event_id):
+        return None, "event_id_too_long"  # cutting it could merge two events
+    request_id = _text(event.get("generation_id"))
+    if not request_id:
+        return None, "missing_generation_id"
+    if not _fits(AgentccRequestOutcome._meta.get_field("request_id"), request_id):
+        return None, "generation_id_too_long"  # a cut id joins the wrong request
+    outcome, source = _text(event.get("outcome")), _text(event.get("source"))
+    if outcome not in _EVENT_OUTCOMES:
+        return None, "invalid_outcome"
+    if source not in _EVENT_SOURCES:
+        return None, "invalid_source"
+    ts_ms = _non_negative_int(event.get("ts_ms"))
+    if ts_ms is None:
+        return None, "invalid_ts_ms"
+    try:
+        occurred_at = datetime.fromtimestamp(ts_ms / 1000, UTC)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None, "invalid_ts_ms"
+    org = _org_by_id(event.get("org_id"), orgs)
+    if org is None:
+        return None, "unknown_org"
+    row = AgentccRequestOutcome(
+        organization=org,
+        request_id=request_id,
+        event_id=event_id,
+        outcome=outcome,
+        source=source,
+        score=_score(event.get("score")),
+        agent_run_id=_text(event.get("agent_run_id")),
+        agent_id=_text(event.get("agent_id")),
+        agent_step=_text(event.get("agent_step")),
+        model=_text(event.get("model")) or "",
+        occurred_at=occurred_at,
+    )
+    _fit_to_columns(row)
+    return row, None
+
+
+def _org_by_id(org_id, cache):
+    """The org with this id, or None; cache memoises lookups across a batch."""
+    from accounts.models import Organization
+
+    org_id = _text(org_id)
+    if not org_id:
+        return None
+    if org_id not in cache:
+        try:
+            cache[org_id] = Organization.objects.filter(id=uuid.UUID(org_id)).first()
+        except (TypeError, ValueError, AttributeError):
+            cache[org_id] = None  # not an org id at all
+    return cache[org_id]

@@ -1,4 +1,9 @@
-import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+} from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { paramsSerializer } from "src/utils/utils";
 
@@ -43,13 +48,19 @@ export const mapConnectedAgent = (raw) => ({
         ? "inbound"
         : "outbound"
       : null,
+  agentKind: raw.agent_kind ?? null,
+  provider: raw.provider ?? null,
   source: raw.source ?? null,
   latestLabel: raw.latest_version != null ? `v${raw.latest_version}` : null,
   versionCount: raw.version_count,
+  observeProject: raw.observe_project
+    ? { id: raw.observe_project.id, name: raw.observe_project.name }
+    : null,
   environments: raw.environments,
   environmentCount: raw.environment_count,
   // Whether anything still tests it, listed here or not: the server keeps it if so.
   testedByEnvironment: !!raw.tested_by_environment,
+  managedByEnvironment: !!raw.managed_by_environment,
   createdAt: raw.created_at ?? null,
   updatedAt: raw.updated_at ?? null,
 });
@@ -64,17 +75,80 @@ const fetchConnectedAgents = async (args) => {
   return res.data;
 };
 
+export const MAX_CONNECTED_AGENT_PAGES = 100;
+
+export const fetchAllConnectedAgents = async ({
+  pageSize = 100,
+  search,
+  filters,
+} = {}) => {
+  const results = [];
+  const seen = new Set();
+  let total = 0;
+
+  const loadPage = async (page) => {
+    if (page >= MAX_CONNECTED_AGENT_PAGES) return;
+    const data = await fetchConnectedAgents({
+      page,
+      pageSize,
+      search,
+      filters,
+    });
+    if (page === 0) {
+      total = data?.count ?? 0;
+    }
+    const pageResults = data?.results ?? [];
+    pageResults.forEach((item) => {
+      if (item?.id != null && seen.has(item.id)) return;
+      if (item?.id != null) seen.add(item.id);
+      results.push(item);
+    });
+    if (data?.next && pageResults.length > 0) {
+      await loadPage(page + 1);
+    }
+  };
+
+  await loadPage(0);
+  return { results, count: total || results.length };
+};
+
 export function useConnectedAgents(
   { page, pageSize, search, filters },
-  { refetchOnWindowFocus } = {},
+  { refetchOnWindowFocus, enabled } = {},
 ) {
   return useQuery({
-    ...(refetchOnWindowFocus !== undefined && { refetchOnWindowFocus }),
+    // ConnectedAgentsView shows a failed read as its own inline error, so it
+    // raises no toast.
+    meta: { errorHandled: true },
     queryKey: connectedAgentsQueryKey({ page, pageSize, search, filters }),
-    queryFn: () => fetchConnectedAgents({ page, pageSize, search, filters }),
+    queryFn: () =>
+      page === "all"
+        ? fetchAllConnectedAgents({ pageSize, search, filters })
+        : fetchConnectedAgents({ page, pageSize, search, filters }),
     select: (d) => ({
       items: (d.results ?? []).map(mapConnectedAgent),
       total: d.count ?? 0,
+    }),
+    placeholderData: keepPreviousData,
+    ...(refetchOnWindowFocus !== undefined && { refetchOnWindowFocus }),
+    ...(enabled !== undefined && { enabled }),
+  });
+}
+
+// The same list a page at a time, for a list that loads more as it scrolls.
+export function useConnectedAgentsInfinite({ pageSize, search, filters }) {
+  return useInfiniteQuery({
+    queryKey: [
+      ...connectedAgentsQueryKey({ page: "all", pageSize, search, filters }),
+      "infinite",
+    ],
+    queryFn: ({ pageParam }) =>
+      fetchConnectedAgents({ page: pageParam, pageSize, search, filters }),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => (last?.next ? pages.length : undefined),
+    select: (d) => ({
+      items: d.pages.flatMap((p) => (p.results ?? []).map(mapConnectedAgent)),
+      total: d.pages[0]?.count ?? 0,
     }),
     placeholderData: keepPreviousData,
   });

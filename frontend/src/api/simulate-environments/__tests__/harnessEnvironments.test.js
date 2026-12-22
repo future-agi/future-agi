@@ -15,6 +15,8 @@ import {
   deleteHarnessEnvironment,
   getHarnessEnvironment,
   runHarnessEnvironment,
+  getRunByIdempotencyKey,
+  patchHarnessEnvironmentBlockerField,
   renameHarnessEnvironment,
   deleteAppliedEvaluation,
   updateAppliedEvaluation,
@@ -152,6 +154,41 @@ describe("runHarnessEnvironment", () => {
     expect(body).not.toHaveProperty("scenario_ids");
   });
 
+  it("re-runs a run's flaky scenarios by naming the run, not the scenarios", async () => {
+    await runHarnessEnvironment(
+      "env-6",
+      ["scenario-a", "scenario-b"],
+      5,
+      "request-5",
+      undefined,
+      undefined,
+      undefined,
+      null,
+      null,
+      { sourceRunId: "ex-1", only: "flaky" },
+    );
+    expect(axios.post.mock.calls.at(-1)[1]).toStrictEqual({
+      trials: 5,
+      source_run_id: "ex-1",
+      only: "flaky",
+    });
+  });
+
+  it("runs the whole suite but the left-out ones, naming only those", async () => {
+    await runHarnessEnvironment(
+      "env-6",
+      undefined,
+      1,
+      "request-5",
+      {},
+      null,
+      null,
+      ["scenario-b"],
+    );
+    const [, body] = axios.post.mock.calls.at(-1);
+    expect(body).toEqual({ trials: 1, exclude_scenario_ids: ["scenario-b"] });
+  });
+
   it("sends the selected scenarios with their split", async () => {
     await runHarnessEnvironment(
       "env-6",
@@ -224,5 +261,53 @@ describe("addRunEvaluation", () => {
       `${BASE}env-1/runs/ex-1/evaluations/`,
       { name: "no_misselling" },
     );
+  });
+});
+
+describe("getRunByIdempotencyKey", () => {
+  beforeEach(() => axios.get.mockClear());
+
+  it("GETs the submitted run by idempotency key query parameter", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        run_test_id: "rt-1",
+        test_execution_id: "ex-1",
+        status: "running",
+      },
+    });
+    const result = await getRunByIdempotencyKey("env-1", "idem-123");
+    expect(axios.get).toHaveBeenCalledWith(
+      `${BASE}env-1/runs/by-idempotency-key/`,
+      { params: { key: "idem-123" } },
+    );
+    expect(result).toEqual({
+      run_test_id: "rt-1",
+      test_execution_id: "ex-1",
+      status: "running",
+    });
+  });
+});
+
+describe("patchHarnessEnvironmentBlockerField", () => {
+  beforeEach(() => axios.patch.mockClear());
+
+  it("PATCHes only the single blocker field onto the environment endpoint", async () => {
+    await patchHarnessEnvironmentBlockerField(
+      "env-1",
+      "start_command",
+      "python -m agent.server",
+    );
+    expect(axios.patch).toHaveBeenCalledWith(`${BASE}env-1/`, {
+      start_command: "python -m agent.server",
+    });
+
+    await patchHarnessEnvironmentBlockerField(
+      "env-1",
+      "session_id",
+      "session_id",
+    );
+    expect(axios.patch).toHaveBeenCalledWith(`${BASE}env-1/`, {
+      session_id: "session_id",
+    });
   });
 });

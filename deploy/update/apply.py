@@ -55,15 +55,16 @@ from pathlib import Path, PurePosixPath
 from typing import (Any, Callable, Collection, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, TextIO,
                     Tuple)
 
-from . import envfile
+from . import envfile, executor_token, host_binds, mcp_state_keys, pepper
 from .contracts import AutomationGuard, GuardBoundary, LockedContext, ReasonCode
+from .floating import ALLOW_VARIABLE, floating_allowed, floating_images
 from .install import COMPONENT_VARIABLES, PRODUCTION_ENV, Installation, component_for
 from .manifest import (DEPLOYMENT_FILE_LIST, ManifestError, _skipped_in_directory_hash, component_tag, hash_path,
                        is_version, parse_image_ref, parse_version, read_deployment_file_list)
 from .plan import (BLOCKED, UP_TO_DATE, _manifest_of, cd_prefix, classify_strays, command_prefix, install_command,
                    jobs_text, on_release, plan_text, selected_keys, stray_states, unfinished)
 from .readiness import NotReady, Readiness, standalone_settings
-from .receipt import IDENTITY_FIELDS, StateDir, StateError, scrub
+from .receipt import IDENTITY_FIELDS, StateDir, StateError, scrub, secret_values
 from .settings import Settings
 
 STAGES_BEFORE_ROLLOUT = ("prepare", "env_written", "pulled")
@@ -74,7 +75,16 @@ ROLLBACKABLE = ("succeeded",) + RESUMABLE_STATUSES + (STAGED,)
 # The receipt of a run that finished: any other status records a run that stopped (or was recovered).
 FINISHED_STATUSES = ("succeeded", STAGED, "rolled_back")
 JOURNAL_NOTE = "an interrupted bin/update run will be recovered by the next apply or rollback"
+# What a target release without `seal_org_api_keys --status --check` answers: its
+# mutation-free startup guard refuses the unknown command (every release so far),
+# or Django finds no such command.
+SEAL_CHECK_MISSING = (
+    "seal_org_api_keys is disabled during mutation-free startup",
+    "Unknown command: 'seal_org_api_keys'",
+)
 BACKUP_SETTING = "FUTURE_AGI_UPDATE_BACKUP_COMMAND"
+BACKUP_ATTEMPT = "FUTURE_AGI_UPDATE_BACKUP_ATTEMPT_ID"
+BACKUP_ATTESTATION = "FUTURE_AGI_UPDATE_BACKUP_ATTESTATION_FILE"
 # How long a stopped backup hook's process group gets between SIGTERM and SIGKILL.
 HOOK_STOP_GRACE_SECONDS = 5.0
 # How long Popen gets to collect the stopped hook before it is reaped directly (see _reap).
@@ -90,6 +100,14 @@ GIT_TIMEOUT_SECONDS = 120
 RELEASE_COMPOSE_FILES = ("docker-compose.yml", "docker-compose.distributed.yml", "deploy/docker-compose.production.yml")
 # ${VAR:-default} and ${VAR-default}: Compose reads the default with the variable unset.
 _COMPOSE_DEFAULT_RE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?-([^}]*)\}")
+# Standalone's bundled object store: releases up to v1.68 ran MinIO on the app-data volume's /data/objects, later
+# ones VersityGW, which does not serve MinIO's tree until this script (in the checkout) has moved it. The copier
+# it runs ships in the standalone image; its read-only `preflight` says whether a volume still needs that.
+OBJECT_MIGRATION_SCRIPT = "deploy/standalone/migrate-object-store"
+OBJECT_MIGRATION_COPIER = "/opt/futureagi/bin/migrate_objects.py"
+# What preflight answers when the volume holds no MinIO tree, or one already moved.
+OBJECT_MIGRATION_SETTLED = ("nothing", "done")
+_VOLUME_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
 
 
 class UpdateError(RuntimeError):
@@ -551,6 +569,21 @@ def preview_recovery(installation: Installation, journal: Mapping[str, Any],
     return dict(journal, status=status), notes
 
 
+
+def production_pepper_refusal(installation: Installation) -> Optional[str]:
+    """Why bin/update --production refuses before planning (None: it does not).
+
+    The production overlay requires a pepper of the install's own,
+    and bin/update never writes a production env file: deploy/setup.sh sets
+    one, by the same rule (pepper.py).
+    """
+
+    if not installation.production or not pepper.replaced(installation.env.get(pepper.PEPPER)):
+        return None
+    env_name = installation.relative(installation.env_file)
+    command = f"{cd_prefix(installation)}./deploy/setup.sh --skip-up" if env_name == PRODUCTION_ENV else None
+    return pepper.production_text(env_name, command)
+
 class Updater:
     def __init__(self, installation: Installation, settings: Settings, state: StateDir, *,
                  out: TextIO = sys.stderr, readiness: Optional[Readiness] = None,
@@ -577,6 +610,10 @@ class Updater:
         self.guard_context = guard_context
         self._automation_context: Optional[LockedContext] = None
         self.active_record: Optional[Dict[str, Any]] = None
+        self._pending_pepper_changes: Optional[Dict[str, envfile.Literal]] = None
+        self._pending_pepper_found: Optional[Dict[str, Optional[str]]] = None
+        self._pending_executor_token_changes: Optional[Dict[str, envfile.Literal]] = None
+        self._pending_executor_token_found: Optional[Dict[str, Optional[str]]] = None
         self.active_plan: Optional[Dict[str, Any]] = None
         self.automatic_ledger = None
         self.automatic_outcome = None
@@ -836,6 +873,9 @@ class Updater:
         timeout = self.settings.integer("FUTURE_AGI_UPDATE_BACKUP_TIMEOUT_SECONDS", 1, 86400)
         self.say(f"Running the backup hook: {argv[0]}")
         env = dict(os.environ) if self.automation_guard is None else dict(self.installation.environ)
+        # These capabilities belong only to the current manual stage, never its caller.
+        env.pop(BACKUP_ATTEMPT, None)
+        env.pop(BACKUP_ATTESTATION, None)
         env.update(context)
         if self.automation_guard is not None:
             env.update(getattr(self._automation_context, 'backup_environment', {}))
@@ -850,6 +890,22 @@ class Updater:
             raise FailedBeforeRollout(
                 f"the backup hook exited with code {result.returncode} (output above); nothing was changed")
         return {"ran": True, "command": argv[0], "seconds": round(time.monotonic() - started, 1)}
+
+    def _manual_stage_backup(self, command: Optional[str], allow_no_backup: bool,
+                             context: Dict[str, str], attempt: str) -> Tuple[Dict[str, Any], Optional[str]]:
+        """Offer a fresh return channel; timestamp only the hook's explicit response."""
+        with tempfile.TemporaryDirectory(prefix='update-backup-') as directory:
+            with tempfile.NamedTemporaryFile(dir=directory, delete=False) as response:
+                context.update({BACKUP_ATTEMPT: attempt, BACKUP_ATTESTATION: response.name})
+                backup = self._backup(command, allow_no_backup, context)
+                expected = (attempt + '\n').encode('ascii')
+                # Read the original file, not a replacement path or arbitrary hook output.
+                data = response.read(len(expected) + 1)
+                if not data:
+                    return backup, None
+                if data != expected or not backup['ran']:
+                    raise FailedBeforeRollout('invalid backup hook attestation; nothing was changed')
+                return backup, _now()
 
     # --------------------------------------------------------- shared steps --
     @staticmethod
@@ -887,7 +943,34 @@ class Updater:
                 raise UpdateError(
                     f"after the env change, service {service['service']} resolves to {service['image']}, "
                     f"not tag {want}. Something else (a compose override, or an exported variable) sets its image")
+        self._check_floating(inst, config, services)
         return config, services
+
+    def _check_floating(self, inst: Installation, config: Mapping[str, Any], services: List[Dict[str, Any]]) -> None:
+        """Refuse an apply while another service would run a `latest` or untagged image (floating.py).
+
+        FI_ALLOW_FLOATING_IMAGES=1 (shell or env file) turns the refusal into a
+        warning. A rollback and an automatic run only warn: a rollback restores
+        a release that already ran, and releases up to v1.66.0 ship an untagged
+        temporalio/admin-tools, so refusing would strand the stack mid-way.
+        """
+
+        floating = floating_images(config, skip={s["service"] for s in services})
+        if not floating:
+            return
+        listed = ", ".join(f"{name} ({image})" for name, image in floating)
+        record = self.active_record or {}
+        allowed = floating_allowed(getattr(inst, "environ", None), getattr(inst, "env", None))
+        if allowed or record.get("kind") != "apply" or record.get("automatic_transaction"):
+            reason = (f"{ALLOW_VARIABLE} is set" if allowed else "an automatic update only warns"
+                      if record.get("automatic_transaction") else f"a {record.get('kind') or 'rollback'} only warns")
+            self.say(f"Warning: these services run a latest or untagged image, so the registry decides what they "
+                     f"run: {listed}. {reason}")
+            return
+        raise UpdateError(
+            f"these services run a latest or untagged image, so the registry decides what they run: {listed}. "
+            f"Pin each to a release tag in your compose override or env file, or set {ALLOW_VARIABLE}=1 in the "
+            "shell or the env file to update anyway")
 
     def _pull_missing(self, config: Mapping[str, Any], services: List[Dict[str, Any]]) -> None:
         """Pull the other services' images (postgres, clickhouse, ...) that are not on this host yet.
@@ -999,6 +1082,69 @@ class Updater:
             return None
         return getattr(self.automation_guard, "approved_env_sha256", None)
 
+    def _verify_org_api_key_sealing(
+        self,
+        record: Dict[str, Any],
+        services: Sequence[Mapping[str, Any]],
+    ) -> None:
+        """Fail closed after a forward rollout on incomplete OrgApiKey sealing/hashing.
+
+        A target release without the command skips the check and records that
+        in the receipt's note.
+        """
+
+        if record.get("kind") != "apply":
+            return
+        if self.installation.production:
+            self.say(
+                "Deferring API key sealing verification to the production post-rollout step "
+                "(run `reconcile_oss_upgrade_data --phase post-rollout` after rollout)"
+            )
+            return
+        names = {s["service"] for s in services}
+        if self.installation.mode == "standalone":
+            if "app" not in names:
+                return
+            command: Sequence[str] = (
+                "exec",
+                "-T",
+                "-w",
+                "/app/backend",
+                "app",
+                "sh",
+                "-c",
+                'if [ -z "${INTEGRATION_ENCRYPTION_KEY:-}" ] && [ -r /data/.integration-encryption-key ]; then '
+                'export INTEGRATION_ENCRYPTION_KEY="$(cat /data/.integration-encryption-key)"; fi; '
+                "exec python manage.py seal_org_api_keys --status --check",
+            )
+        elif "backend" in names:
+            command = (
+                "exec",
+                "-T",
+                "backend",
+                "python",
+                "manage.py",
+                "seal_org_api_keys",
+                "--status",
+                "--check",
+            )
+        else:
+            return
+        self.say("Verifying API key sealing status")
+        result = self.installation.compose_run(*command, check=False)
+        if result.returncode == 0:
+            return
+        # A release from before the command has no sealing gate to run: the
+        # check is skipped and the receipt says so. Any other failure stops
+        # the run.
+        if any(marker in result.stderr for marker in SEAL_CHECK_MISSING):
+            note = (f"Skipped the API key sealing check: {record['target_version']} "
+                    "has no `manage.py seal_org_api_keys --status --check`")
+            record["note"] = note
+            self.say(note)
+            return
+        raise UpdateError(self.installation.explain_failure(result))
+
     def _dependencies_unchanged(self) -> None:
         """Automatic runs only: after the restart every dependency container still runs the image id the guard certified.
 
@@ -1020,6 +1166,82 @@ class Updater:
         if replaced:
             raise DependencyImageChanged(
                 f"dependency containers are missing or run an uncertified image: {', '.join(replaced)}")
+
+    def _check_legacy_object_store(self, record: Mapping[str, Any], config: Mapping[str, Any],
+                                   services: List[Dict[str, Any]], image_ids: Mapping[str, str]) -> None:
+        """Stop a manual Standalone apply before the restart while the app-data volume holds MinIO's files.
+
+        The bundled object store of the release being applied (VersityGW, deploy/standalone/bin/objects-store)
+        refuses a /data/objects that the MinIO of earlier releases wrote: started on it, uploads and every stored
+        file stay unavailable until OBJECT_MIGRATION_SCRIPT has moved them. That script stops the app and may
+        need the operator's choice (--latest-only), so the updater does not run it. It asks the verified app
+        image's copier instead (`preflight`, which only reads, on the volume mounted read-only) and raises,
+        before anything restarts, unless the answer is nothing to move or a migration that is done; the caller
+        then puts the env file back and the previous release keeps serving the files. Only an apply of a
+        Standalone install on the bundled store whose checkout has the script is checked: rollbacks,
+        Distributed and production installs, external storage and automatic runs are not.
+        """
+
+        inst = self.installation
+        if (record.get("kind") != "apply" or inst.mode != "standalone" or self.automation_guard is not None
+                or not (inst.root / OBJECT_MIGRATION_SCRIPT).is_file()):
+            return
+        app = (config.get("services") or {}).get("app") or {}
+        environment = app.get("environment") if isinstance(app, Mapping) else None
+        if not isinstance(environment, Mapping):
+            return
+        backend = str(environment.get("STORAGE_BACKEND") or "").strip().lower()
+        bundled = str(environment.get("STORAGE_BUNDLED") or "").strip().lower() == "true"
+        if backend != "minio" or not bundled:
+            return
+        image = next((s["image"] for s in services if s["service"] == "app"), "")
+        image_id = image_ids.get("app", "")
+        # As migrate_objects.py compose-facts names it: Compose's resolved name, else <project>_app-data.
+        project = config.get("name") or ""
+        volume = (((config.get("volumes") or {}).get("app-data") or {}).get("name")
+                  or (f"{project}_app-data" if project else ""))
+        migrate = (f"{cd_prefix(inst)}{OBJECT_MIGRATION_SCRIPT} --to-image "
+                   f"{shlex.quote(image or 'futureagi/standalone:<release>')}")
+        then = (f"This run changed nothing on the volume and restarted nothing. "
+                f"Move them with `{migrate}` (it stops the app container while it copies and keeps MinIO's "
+                f"files; add --latest-only if it reports a bucket with versioning; INSTALLATION.md › Upgrading), "
+                f"then run `{self._command('apply')}` again")
+        if not image_id or not isinstance(volume, str) or not _VOLUME_NAME_RE.fullmatch(volume):
+            raise UpdateError(f"cannot check the app-data volume for files of the earlier bundled object store "
+                              f"(MinIO): the Compose configuration names no app image or app-data volume. {then}")
+        found = inst.docker_run("volume", "inspect", "--format", "{{.Name}}", volume, check=False)
+        if found.returncode != 0:
+            if "no such volume" in found.stderr.lower():
+                return  # No app-data volume yet: nothing was ever stored.
+            raise UpdateError(f"cannot check the app-data volume for files of the earlier bundled object store "
+                              f"(MinIO): {inst.describe_failure(found)}. {then}")
+        self.say(f"Checking the app-data volume ({volume}) for files of the earlier bundled object store (MinIO)")
+        probe = inst.docker_run(
+            "run", "--rm", "--pull", "never", "--network", "none", "--read-only", "--user", "0:0",
+            "--label", "ai.futureagi.object-migration=probe",
+            "--mount", f"type=volume,src={volume},dst=/data,readonly,volume-nocopy",
+            "--entrypoint", "python", image_id, "-I", "-B", OBJECT_MIGRATION_COPIER, "preflight", "--data", "/data",
+            check=False)
+        status = ""
+        for line in probe.stdout.splitlines():
+            key, _, value = line.partition("=")
+            if key == "status":
+                status = value.strip()
+        if probe.returncode == 0 and status in OBJECT_MIGRATION_SETTLED:
+            return
+        if probe.returncode == 0 and status in ("copy", "swap"):
+            what = ("a migration of them stopped part way through its swap; the same command finishes it"
+                    if status == "swap" else "this release's object store does not serve them")
+            raise UpdateError(f"the app-data volume ({volume}) still holds the files of the object store earlier "
+                              f"releases bundled (MinIO), and {what}: started now, uploads and every stored file "
+                              f"(dataset images and audio, knowledge base documents, attachments, exports) would "
+                              f"stay unavailable. {then}")
+        lines = [line.strip() for line in probe.stderr.splitlines() if line.strip()]
+        detail = (f"exit code {probe.returncode}" + (f": {lines[-1]}" if lines else "")
+                  if probe.returncode != 0 else f"unexpected answer {status or 'none'!r}")
+        raise UpdateError(f"checking the app-data volume ({volume}) for files of the earlier bundled object store "
+                          f"(MinIO) did not answer ({detail}); this release's object store stays off while they "
+                          f"are there. {then}")
 
     def _execute(self, record: Dict[str, Any], expected_tags: Mapping[str, str],
                  verify_image: Callable[[Dict[str, Any], Dict[str, Any]], Optional[str]],
@@ -1055,15 +1277,20 @@ class Updater:
         if self.automation_guard is not None:
             record['automation'] = self._automation_metadata()
         installation.check_ownership()
+        commit_changes: Dict[str, Any] = dict(record["env_changes"])
+        if self._pending_pepper_changes:
+            commit_changes.update(self._pending_pepper_changes)
+        if self._pending_executor_token_changes:
+            commit_changes.update(self._pending_executor_token_changes)
         approved = self._approved_env_sha256()
         if approved is None:
-            env_recovery = envfile.recovery_record(self._env_path(), record["env_changes"])
+            env_recovery = envfile.recovery_record(self._env_path(), commit_changes)
         else:
             # Automatic runs: the baseline of this transaction is exactly the env the guard approved. An operator
             # edit that landed after that approval is a typed conflict, never adopted (nothing is journaled).
             from .orchestrator import GuardRefused
             try:
-                env_recovery = envfile.recovery_record(self._env_path(), record["env_changes"],
+                env_recovery = envfile.recovery_record(self._env_path(), commit_changes,
                                                        expected_before_sha256=approved)
             except envfile.EnvPreimageError:
                 raise GuardRefused(ReasonCode.ENV_CONFLICT) from None
@@ -1086,8 +1313,10 @@ class Updater:
 
         try:
             with signals_as_interrupt():
-                envfile.write_changes(self._env_path(), record["env_changes"], recovery=record["env_recovery"])
+                envfile.write_changes(self._env_path(), commit_changes, recovery=record["env_recovery"])
                 installation.reload_env()
+                if self._pending_pepper_changes or self._pending_executor_token_changes:
+                    self.state.secrets = secret_values(installation.env)
                 advance("env_written")
                 config, services = self._check_config(expected_tags)
                 names: List[str] = []
@@ -1131,6 +1360,7 @@ class Updater:
                     image_ids[service["service"]] = info["id"]
                 record["target_image_ids"] = image_ids
                 if not stage_only:
+                    self._check_legacy_object_store(record, config, services, image_ids)
                     # Only the images just verified may start: `up` must not pull again (a pull_policy in an
                     # override would otherwise fetch whatever the tag points at by now).
                     up = ["up", "-d", "--no-build"]
@@ -1154,6 +1384,7 @@ class Updater:
                     else:
                         self._stale(config, services, image_ids, strays, set(strays))
                     self._dependencies_unchanged()
+                    self._verify_org_api_key_sealing(record, services)
         except envfile.EnvCommitError as exc:
             # Exchange may already have captured an operator entry. Never swap
             # back, write a completion receipt, or let tags alone authorize retry.
@@ -1469,6 +1700,208 @@ class Updater:
             f"verifies the release; restarts nothing), run the release's initialization jobs with "
             f"{self._init_jobs()}, then {self._command('apply')}. Nothing was changed")
 
+    def _executor_token_refusal(self, *, stage: bool = False) -> None:
+        """Refuse a blank or conflicting shell export of CODE_EXECUTOR_API_TOKEN before the plan."""
+
+        if stage:
+            return
+        if self.automation_guard is not None:
+            from .orchestrator import GuardRefused
+            try:
+                executor_token.decide(self.installation.env, self.installation.environ)
+            except executor_token.ExecutorTokenRefused:
+                raise GuardRefused(ReasonCode.REQUIRED_ENV_MISSING) from None
+            return
+        try:
+            executor_token.decide(self.installation.env, self.installation.environ)
+        except executor_token.ExecutorTokenRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+
+    def _prepare_automatic_executor_token(self) -> None:
+        """Compute an in-memory CODE_EXECUTOR_API_TOKEN fill for an unattended run (never persisted to receipts)."""
+
+        self._pending_executor_token_changes = None
+        self._pending_executor_token_found = None
+        decision = executor_token.decide(self.installation.env, self.installation.environ)
+        if decision == executor_token.SHELL:
+            self.say(executor_token.shell_text(self._env_name()))
+        if decision != executor_token.GENERATE:
+            return
+        value = executor_token.new_token()
+        self._pending_executor_token_changes = {
+            executor_token.NAME: envfile.Literal(value)
+        }
+        self._pending_executor_token_found = {
+            executor_token.NAME: self.installation.env.get(executor_token.NAME)
+        }
+        self.say(f"Generated {executor_token.NAME} in the update env commit before the rollout")
+
+    def _set_executor_token(self) -> bool:
+        """Generate CODE_EXECUTOR_API_TOKEN when absent/empty, after refusal and backup (standard and production)."""
+
+        if self.automation_guard is not None:
+            return False
+        try:
+            decision = executor_token.decide(self.installation.env, self.installation.environ)
+            if decision == executor_token.SHELL:
+                self.say(executor_token.shell_text(self._env_name()))
+            if decision != executor_token.GENERATE:
+                return False
+            value = executor_token.new_token()
+        except executor_token.ExecutorTokenRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+        path = self._env_path()
+        literal = {executor_token.NAME: envfile.Literal(value)}
+        recovery = envfile.recovery_record(path, literal)
+        try:
+            with signals_as_interrupt():
+                envfile.write_changes(path, literal, recovery=recovery)
+        except envfile.EnvCommitError as exc:
+            raise UpdateError(f"{exc}. Setting {executor_token.NAME} stopped before the rollout") from exc
+        self.installation.reload_env()
+        self.state.secrets = secret_values(self.installation.env)
+        self.say(f"Generated {executor_token.NAME} in its own env commit before the rollout")
+        return True
+
+    def _mcp_state_keys_refusal(self) -> None:
+        """Validate manual fills only; unattended paths retain their existing policy."""
+        if self.automation_guard is not None:
+            return
+        try:
+            mcp_state_keys.read_value(self.installation.env_file, self.installation.environ)
+        except mcp_state_keys.StateKeysRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+
+    def _set_mcp_state_keys(self) -> bool:
+        """One manual env commit after the backup, including production; never rotate lists."""
+        if self.automation_guard is not None:
+            return False
+        try:
+            current = mcp_state_keys.read_value(self.installation.env_file, self.installation.environ)
+            if current:
+                return False
+            value = mcp_state_keys.new_key()
+        except mcp_state_keys.StateKeysRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+        path = self._env_path()
+        literal = {mcp_state_keys.NAME: envfile.Literal(value)}
+        recovery = envfile.recovery_record(path, literal)
+        try:
+            with signals_as_interrupt():
+                envfile.write_changes(path, literal, recovery=recovery)
+        except envfile.EnvCommitError as exc:
+            raise UpdateError(f"{exc}. Setting {mcp_state_keys.NAME} stopped before the rollout") from exc
+        self.installation.reload_env()
+        self.state.secrets = secret_values(self.installation.env)
+        self.say(f"Set {mcp_state_keys.NAME} in its own env commit before the rollout")
+        return True
+
+    def _set_host_binds(self, containers: List[Dict[str, Any]]) -> bool:
+        """One manual env commit before the rollout: keep the UI and gateway on every interface (host_binds)."""
+
+        changes = host_binds.changes(self.installation.env, self.installation.environ, containers,
+                                     lambda: self.installation.config(refresh=True))
+        if not changes:
+            return False
+        path = self._env_path()
+        recovery = envfile.recovery_record(path, changes)
+        try:
+            with signals_as_interrupt():
+                envfile.write_changes(path, changes, recovery=recovery)
+        except envfile.EnvCommitError as exc:
+            raise UpdateError(f"{exc}. Setting {', '.join(sorted(changes))} stopped before the rollout") from exc
+        self.installation.reload_env()
+        self.say(host_binds.kept_text(self._env_name(), changes))
+        return True
+
+    def _pepper_refusal(self, *, stage: bool = False) -> None:
+        """Refuse what the API secret pepper step must not do here (Blocked; GuardRefused when unattended).
+
+        Production installs were sent to deploy/setup.sh before planning, and
+        `--stage` neither rotates the pepper nor restarts containers. Both
+        manual and unattended runs rotate a valid unset, empty, published or
+        CHANGEME- pepper safely; both refuse a shell export of either name
+        (which Compose would prefer to the env file) and env file syntax the
+        step cannot safely decode or rewrite.
+        """
+
+        if self.installation.production or stage:
+            return
+        if self.automation_guard is not None:
+            from .orchestrator import GuardRefused
+            if pepper.exported(self.installation.environ):
+                raise GuardRefused(ReasonCode.REQUIRED_ENV_MISSING)
+            try:
+                current, retired = pepper.read_values(self.installation.env_file)
+                if pepper.replaced(current):
+                    pepper.retired_list(current, retired)
+            except (pepper.PepperRefused, envfile.EnvFileError):
+                raise GuardRefused(ReasonCode.REQUIRED_ENV_MISSING) from None
+            return
+        names = pepper.exported(self.installation.environ)
+        if names:
+            raise Blocked(pepper.exported_text(names, self._env_name()))
+        try:
+            current, retired = pepper.read_values(self.installation.env_file)
+            if pepper.replaced(current):
+                pepper.retired_list(current, retired)
+        except pepper.PepperRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+
+    def _prepare_automatic_pepper(self) -> None:
+        """Compute one in-memory pepper rotation for an automatic run (never persisted to receipts)."""
+
+        self._pending_pepper_changes = None
+        self._pending_pepper_found = None
+        if self.installation.production:
+            return
+        current, retired = pepper.read_values(self.installation.env_file)
+        changes = pepper.rotation(current, retired)
+        if changes is None:
+            return
+        self._pending_pepper_changes = {
+            key: envfile.Literal(value) for key, value in changes.items()
+        }
+        self._pending_pepper_found = {
+            key: self.installation.env.get(key) for key in changes
+        }
+
+    def _set_pepper(self) -> bool:
+        """Give an install still on a published API secret pepper its own, in an env commit of its own.
+
+        pepper.py's rule (bin/install's): an unset, empty, published or
+        CHANGEME- FI_API_SECRET_PEPPER gets a new value, and the previous one
+        joins FI_API_SECRET_PEPPERS_RETIRED, both in ONE commit through the
+        primitives the update's own commit uses. It runs after the refusals and
+        after the backup succeeds, before the update's env snapshot and rollout,
+        so a failed/interrupted backup leaves .env untouched while a rollback of
+        the version snapshot keeps the rotated pepper. Returns whether it wrote
+        anything. Unattended and production runs handle this elsewhere.
+        """
+
+        if self.installation.production or self.automation_guard is not None:
+            return False
+        try:
+            current, retired = pepper.read_values(self.installation.env_file)
+            changes = pepper.rotation(current, retired)
+        except pepper.PepperRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+        if changes is None:
+            return False
+        path = self._env_path()
+        literal = {key: envfile.Literal(value) for key, value in changes.items()}
+        recovery = envfile.recovery_record(path, literal)
+        try:
+            with signals_as_interrupt():
+                envfile.write_changes(path, literal, recovery=recovery)
+        except envfile.EnvCommitError as exc:
+            raise UpdateError(f"{exc}. Setting {pepper.PEPPER} stopped before the rollout") from exc
+        self.installation.reload_env()
+        # A later failure's text may quote the new values: receipts scrub them too.
+        self.state.secrets = secret_values(self.installation.env)
+        self.say(pepper.set_text(self._env_name()))
+        return True
+
     def _refusal(self, plan: Mapping[str, Any], manifest: Mapping[str, Any], resumed: Optional[Mapping[str, Any]],
                  staged: Optional[Mapping[str, Any]], *, stage: bool, dry_run: bool, backup_command: Optional[str],
                  allow_no_backup: bool) -> Optional[Blocked]:
@@ -1500,6 +1933,10 @@ class Updater:
                         raise GuardRefused(ReasonCode.BACKUP_REQUIRED) from None
                 else:
                     self._backup_preflight(backup_command, allow_no_backup)
+            self._pepper_refusal(stage=stage)
+            self._executor_token_refusal(stage=stage)
+            if not dry_run:
+                self._mcp_state_keys_refusal()
         except Blocked as exc:
             return exc
         return None
@@ -1614,16 +2051,20 @@ class Updater:
         refreshes backup freshness/proof: it cannot restart or authorize rollout.
         """
         from datetime import datetime, timezone
-        from .orchestrator import GuardRefused
+        from .orchestrator import GuardRefused, StageConfigurationChanged
         saved = self.state.read_private('stage', staged['run_id']) if staged.get('run_id') else None
         if saved is None:
             if stage_only or not acknowledge:
                 raise GuardRefused(ReasonCode.STALE_STAGE)
             return
-        keys = ('manifest_hash', 'manifest_sha256', 'bundle_sha256', 'installation_fingerprint',
-                'config_fingerprint', 'profile_fingerprint', 'trust_fingerprint')
-        if any(not saved.get(key) or saved[key] != binding.get(key) for key in keys):
-            raise GuardRefused(ReasonCode.IMMUTABLE_RELEASE_CHANGED)
+        # Check release bytes first: configuration recovery does not explain a
+        # mismatched manifest or bundle, even if host settings changed too.
+        for key in ('manifest_hash', 'manifest_sha256', 'bundle_sha256'):
+            if not saved.get(key) or saved[key] != binding.get(key):
+                raise GuardRefused(ReasonCode.IMMUTABLE_RELEASE_CHANGED)
+        for key in ('installation_fingerprint', 'config_fingerprint', 'profile_fingerprint', 'trust_fingerprint'):
+            if not saved.get(key) or saved[key] != binding.get(key):
+                raise StageConfigurationChanged()
         if stage_only:
             return
         try:
@@ -1631,7 +2072,7 @@ class Updater:
             age = (datetime.now(timezone.utc) - created).total_seconds()
             # A manual hook without the attempt-bound attestation is explicitly
             # legacy/absent, not automatically upgraded by another successful hook.
-            proof_time = saved.get('backup_completed_at')
+            proof_time = saved.get('backup_completed_at') if saved.get('backup_proof_state') == 'verified' else None
             proof_age = None if proof_time is None else (datetime.now(timezone.utc) - datetime.strptime(
                 proof_time, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)).total_seconds()
             stale = age < 0 or age > 86400 or proof_age is None or not 0 <= proof_age <= 3600
@@ -1792,7 +2233,7 @@ class Updater:
                 roster = runtime.create(dict(backup.b['images']), previous=True)
         else:
             roster = doc.get('previous_roster')
-            require(isinstance(roster, dict) and set(roster) == {'app', 'postgres', 'clickhouse'},
+            require(isinstance(roster, dict) and set(roster) == set(backup.b['images']),
                     ReasonCode.RECOVERY_REQUIRED)
         # Restore I/O and previous-container creation may outlast discovery's
         # short verification window. Reverify the retained signed source under
@@ -1835,7 +2276,7 @@ class Updater:
                 started_at=doc['expectation']['reserved_at'], finished_at=utc(observation.facts.now).strftime('%Y-%m-%dT%H:%M:%SZ'),
                 from_version=expected.source_version, target_version=lifecycle.target.version,
                 manifest_hash=expected.target_manifest_hash, **self._identity(),
-                target_image_ids={'app': doc['previous_roster']['app']['Image']})
+                target_image_ids={s: doc['previous_roster'][s]['Image'] for s in ('app', 'code-executor') if s in doc['previous_roster']})
             ledger.checkpoint(restore_record=saved)
         path = self._automatic_receipt_locked(saved, ledger, 'restore_receipt')
         if self.state.read_journal() is not None:
@@ -1905,6 +2346,10 @@ class Updater:
             from .orchestrator import GuardRefused
             raise GuardRefused(ReasonCode.RECOVERY_REQUIRED) from exc
         finally:
+            self._pending_pepper_changes = None
+            self._pending_pepper_found = None
+            self._pending_executor_token_changes = None
+            self._pending_executor_token_found = None
             supervisor.deadline = original_deadline
 
     @contextmanager
@@ -1938,8 +2383,13 @@ class Updater:
                 and ledger.backup_seal is not None and ledger.direction == 'forward_pending'
                 and ledger.snapshot['pending'] is None, ReasonCode.RECOVERY_REQUIRED)
         lifecycle, policy = guard.automatic, self.settings.automation_policy
+        commit_changes: Dict[str, Any] = dict(record['env_changes'])
+        if self._pending_pepper_changes:
+            commit_changes.update(self._pending_pepper_changes)
+        if self._pending_executor_token_changes:
+            commit_changes.update(self._pending_executor_token_changes)
         try:
-            inverse = envfile.recovery_record(self._env_path(), record['env_changes'],
+            inverse = envfile.recovery_record(self._env_path(), commit_changes,
                 expected_before_sha256=guard.approved_env_sha256)
         except envfile.EnvPreimageError:
             raise GuardRefused(ReasonCode.ENV_CONFLICT) from None
@@ -1949,8 +2399,10 @@ class Updater:
         op = ledger.begin('env_commit', identity={'run_id': record['run_id']},
             preconditions={'env_sha256': record['env_recovery']['before_sha256']},
             postconditions={'env_sha256': record['env_recovery']['after_sha256']})
-        envfile.write_changes(self._env_path(), record['env_changes'], recovery=record['env_recovery'])
+        envfile.write_changes(self._env_path(), commit_changes, recovery=record['env_recovery'])
         self.installation.reload_env()
+        if self._pending_pepper_changes or self._pending_executor_token_changes:
+            self.state.secrets = secret_values(self.installation.env)
         record['stage'] = 'env_written'
         self.state.write_journal(record)
         actual = hashlib.sha256(self._env_path().read_bytes()).hexdigest()
@@ -2014,8 +2466,10 @@ class Updater:
                 components=self._component_records(plan['components'], None), env_changes=changes,
                 found_values={k: self.installation.env.get(k) for k in changes},
                 previous_values={k: self.installation.env.get(k) for k in changes},
-                previous_images=self._snapshot_images(['app'], containers),
+                previous_images=self._snapshot_images(['app', 'code-executor'], containers),
                 automatic_transaction=True, stage='prepare', status='running')
+            self._prepare_automatic_pepper()
+            self._prepare_automatic_executor_token()
             self.active_record = record
             self._guard('before_backup')  # reserves attempt + run + ledger BEFORE any stop
             ledger = self.automatic_ledger
@@ -2125,6 +2579,10 @@ class Updater:
                 require(not stage and not dry_run and not allow_no_backup and backup_command is None,
                         ReasonCode.CONTROL_INVALID)
                 return self._apply_automatic_scope_locked(make_plan, manifest)
+            if self.installation.production and self.automation_guard is None:
+                refused = production_pepper_refusal(self.installation)
+                if refused is not None:
+                    raise Blocked(refused)
             notes: List[str] = []
             if not dry_run:
                 self._guard('before_recovery')
@@ -2170,32 +2628,49 @@ class Updater:
             if dry_run:
                 self.say(self._dry_run_text(plan, resumed, stage))
                 return None
+            if self.automation_guard is not None and not stage:
+                self._prepare_automatic_pepper()
+                self._prepare_automatic_executor_token()
             self._guard('before_backup')
             target = plan["target_version"]
             items = plan["components"]
             services = sorted({s for item in items for s in item["services"]})
+            run_id = _run_id()
+            backup_completed_at = None
             if resumed:
                 backup = self._skip_backup(resumed, target, history)
             else:
-                backup = self._backup(backup_command, allow_no_backup, {
+                context = {
                     "FUTURE_AGI_UPDATE_ROOT": str(self.installation.root),
                     "FUTURE_AGI_UPDATE_MODE": self.installation.mode,
                     "FUTURE_AGI_UPDATE_PROJECT": self.installation.project,
                     "FUTURE_AGI_UPDATE_ENV_FILE": str(self.installation.env_file),
                     "FUTURE_AGI_UPDATE_FROM_VERSION": ",".join(plan["current_versions"]),
                     "FUTURE_AGI_UPDATE_TO_VERSION": target,
-                })
+                }
+                if stage and release_binding and self.automation_guard is None:
+                    backup, backup_completed_at = self._manual_stage_backup(backup_command, allow_no_backup, context, run_id)
+                else:
+                    backup = self._backup(backup_command, allow_no_backup, context)
             self._guard('after_backup')
+            wrote_secrets = self._set_mcp_state_keys()
+            if not stage and self.automation_guard is None:
+                self._set_pepper()
+                self._set_executor_token()
             env_changes = dict(plan["env_changes"])
             found_values = {var: self.installation.env.get(var) for var in env_changes}
             # A key the stopped update did not change was, before it, what this run found.
             previous_values = dict(found_values, **((resumed or {}).get("previous_values") or {}))
             containers = self.installation.containers()
+            # Finishing a staged update never changes the env file the stage's binding fingerprinted: the
+            # stage run (with this updater) wrote the bind variables already.
+            wrote_binds = (self.automation_guard is None and staged is None
+                           and self._set_host_binds(containers))
             identity = self._identity()
             record: Dict[str, Any] = {
                 "kind": "apply",
                 "started_at": _now(),
-                "run_id": _run_id(),
+                "run_id": run_id,
                 **{field: identity[field] for field in IDENTITY_FIELDS},
                 "target_version": target,
                 "from_versions": plan["current_versions"],
@@ -2216,11 +2691,20 @@ class Updater:
             }
             # An empty mapping is the host adapter's "nothing to bind" (an ordinary apply): it writes no metadata,
             # while the staged-resume check above still ran for any non-None binding.
+            if release_binding and (wrote_secrets or wrote_binds) and not resumed:
+                from .install import VERSION_VARIABLES
+                from .orchestrator import fingerprints
+                fresh = self.installation.fresh()
+                fresh.overlay_env({key: 'stage-binding-pin' for key in VERSION_VARIABLES})
+                config_fp, profile_fp, _ = fingerprints(fresh)
+                release_binding = dict(release_binding, config_fingerprint=config_fp, profile_fingerprint=profile_fp)
             if release_binding:
                 saved_binding = (self.state.read_private('stage', resumed['run_id'])
                                  if resumed and resumed.get('run_id') else None)
                 record['stage_binding'] = (saved_binding if saved_binding is not None else
                                            dict(release_binding, created_at=_now(), backup_proof_state='legacy_absent'))
+                if backup_completed_at is not None:
+                    record['stage_binding'].update(backup_completed_at=backup_completed_at, backup_proof_state='verified')
             if resumed:
                 record["resumes"] = resumed.get("_path")
             digests = {item["component"]: item["target_digest"] for item in items}
@@ -2244,13 +2728,84 @@ class Updater:
 
             # An image on the host already carrying the signed digest (pulled by the staging run, or the run that
             # stopped) is not pulled again.
-            path = self._execute(record, expected, verify, pull=lambda s: True, app_ids=self._app_ids(containers),
-                                 on_host=lambda s, info: verify(s, info) is None, stage_only=stage, resumed=resumed)
+            try:
+                path = self._execute(record, expected, verify, pull=lambda s: True, app_ids=self._app_ids(containers),
+                                     on_host=lambda s, info: verify(s, info) is None, stage_only=stage, resumed=resumed)
+            finally:
+                self._pending_pepper_changes = None
+                self._pending_pepper_found = None
+                self._pending_executor_token_changes = None
+                self._pending_executor_token_found = None
             if stage:
                 self.say(self._staged_text(target, expected, path))
+                if release_binding and record['stage_binding'].get('backup_proof_state') != 'verified':
+                    self.say(f"Notice: no verified backup completion was recorded for this stage. "
+                             f"Plain `{self._command('apply')}` will refuse this stage as stale. "
+                             f"To finish with backup proof, drop this stage and run "
+                             f"`{self._command('apply --stage')}` with a backup hook that attests completion. "
+                             f"To finish this stage without proof, run "
+                             f"`{self._command('apply --acknowledge-stale-stage')}`.")
             else:
                 self.say(f"Updated to {target}. Receipt: {path}")
+                self._harness_versions_backfill()
             return path
+
+    def _harness_versions_backfill(self) -> None:
+        """Run the harness versions backfill once, after a manual apply restarted the stack.
+
+        The one-shot operator command ./bin/install runs (SERVICE_TYPE=bootstrap,
+        STARTUP_DB_MUTATION_MODE=operator) in the app service: `app` on Standalone,
+        `backend` on Distributed and production (install.py's markers of each
+        stack). Only the state and counts of its last result line are printed. It
+        reports and never fails: the apply's result, receipt and journal stay as
+        they are, and the message names the command to run it again. A run under
+        an automation guard (scheduled) never starts it: an unattended database
+        change needs its own qualification.
+        """
+
+        if self.automation_guard is not None:
+            return
+        from .install import DISTRIBUTED_ONLY_SERVICES, STANDALONE_ONLY_SERVICES
+        service = (STANDALONE_ONLY_SERVICES[0] if self.installation.mode == "standalone"
+                   else DISTRIBUTED_ONLY_SERVICES[0])
+        words = ["exec", "-T", "-e", "SERVICE_TYPE=bootstrap", "-e", "STARTUP_DB_MUTATION_MODE=operator", service,
+                 "python", "manage.py", "harness_versions_backfill", "--auto"]
+        compose = self.installation.compose_hint()
+        again = f"Run it again with: {compose} {' '.join(words)}"
+        try:
+            result = self.installation.compose_run(*words, check=False)
+        except Exception as exc:  # noqa: BLE001 - cannot start it, or ownership changed: report, the update stands
+            # The error's type only: its text could carry a command line.
+            self.say(f"Warning: the harness versions backfill could not run ({type(exc).__name__}). "
+                     f"The update is done. {again}")
+            return
+        line = ""
+        for text in result.stdout.splitlines():
+            if text.startswith("Harness versions backfill: state="):
+                line = text
+        found = re.match(r"Harness versions backfill: state=([a-z_]+)", line)
+        state = found.group(1) if found else ""
+        numbers = {}
+        for key in ("total", "processed", "succeeded", "failed", "skipped", "busy_organizations"):
+            count = re.search(rf"(?:^|\s){key}=(\d+)(?=\s|$)", line)
+            if count:
+                numbers[key] = count.group(1)
+        counts = "".join(f" {key}={value}" for key, value in numbers.items())
+        if result.returncode == 0 and state == "complete":
+            self.say(f"Harness versions backfilled ({numbers.get('processed', '0')} environments)")
+        elif result.returncode == 0 and state == "off":
+            self.say("Harness versioning is off (HARNESS_VERSIONING_ENABLED=false); no backfill")
+        elif result.returncode == 0 and state == "already_running":
+            self.say("A backfill is already running; check versioning status for progress.")
+        elif result.returncode == 0 and not state:
+            self.say(f"Warning: the harness versions backfill printed no result. {again}")
+        elif result.returncode == 0:
+            self.say(f"Warning: the harness versions backfill ended with state={state}{counts}. {again}")
+        else:
+            shown = f", state={state}{counts}" if state else ""
+            self.say(f"Warning: harness versions backfill failed (exit {result.returncode}{shown}). The update is "
+                     f"done. It is a one-shot command in the {service} service; its service log: "
+                     f"{compose} logs {service}. {again}")
 
     @staticmethod
     def _component_record(item: Mapping[str, Any]) -> Dict[str, Any]:

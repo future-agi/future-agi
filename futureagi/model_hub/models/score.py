@@ -110,6 +110,7 @@ class Score(BaseModel):
     )
     value = models.JSONField()
     value_history = models.JSONField(default=list, blank=True)
+    value_updated_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     # ── Who scored it ────────────────────────────────────────────────────
     annotator = models.ForeignKey(
@@ -171,6 +172,21 @@ class Score(BaseModel):
                 fields=["tracer_project_id", "label"],
                 name="idx_score_tracer_project_label",
             ),
+            # The public scores listing: one project's live scores in a
+            # creation-time window, paged by (created_at, id).
+            models.Index(
+                fields=["tracer_project_id", "created_at", "id"],
+                name="score_proj_created_live_idx",
+                condition=Q(deleted=False),
+            ),
+            # The same listing by update time (window_on=updated_at): one
+            # project's scores, deleted ones included, paged by (updated_at, id).
+            # A score with no project is never listed, so it stays out.
+            models.Index(
+                fields=["tracer_project_id", "updated_at", "id"],
+                name="score_proj_updated_idx",
+                condition=Q(tracer_project_id__isnull=False),
+            ),
         ]
         constraints = [
             # One score per (source, label, annotator, queue_item). Including
@@ -215,14 +231,17 @@ class Score(BaseModel):
             # NULL in Postgres uniqueness — so a (source, label, queue_item)
             # constraint would silently allow duplicate auto-scores. Keep
             # the strict (source, label) uniqueness for programmatic scores
-            # and accept that they aren't per-queue.
+            # and accept that they aren't per-queue. End-user trace/span feedback
+            # is instead one row per signed capability (the Score primary key),
+            # so independent respondents must not collide on this constraint.
             models.UniqueConstraint(
                 fields=["trace", "label"],
                 condition=Q(
                     deleted=False,
                     trace__isnull=False,
                     annotator__isnull=True,
-                ),
+                )
+                & ~Q(score_source=ScoreSource.END_USER.value),
                 name="unique_score_trace_label_null_annotator",
             ),
             models.UniqueConstraint(
@@ -231,7 +250,8 @@ class Score(BaseModel):
                     deleted=False,
                     observation_span__isnull=False,
                     annotator__isnull=True,
-                ),
+                )
+                & ~Q(score_source=ScoreSource.END_USER.value),
                 name="unique_score_span_label_null_annotator",
             ),
             models.UniqueConstraint(

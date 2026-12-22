@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 
 import { taskFromCallDetail } from "../runCalls";
+import { isCallNotStarted } from "../../../sections/simulate/environments/workspace/runs/detail/trace/traceTable.constants";
 
 // A trimmed `GET /simulate/v3/call-executions/{id}/` payload: the detail
 // serializer's fields plus the `build_call_rows` fields the view merges in.
@@ -46,6 +47,7 @@ describe("taskFromCallDetail", () => {
       status: "failed",
       executionStatus: "completed",
       scenario: "refund-late · Trial 2",
+      sourceScenarioKey: "refund-late",
       persona: "Impatient Ian",
       goal: "Get a refund",
       subGoalResults: [{ name: "Verify order", passed: true }],
@@ -55,6 +57,15 @@ describe("taskFromCallDetail", () => {
       tokens: 1200,
       latencyMs: 850,
       csat: 3.5,
+    });
+  });
+
+  it("prefers the human scenario title when liveViewEnabled is true", () => {
+    const task = taskFromCallDetail(CHAT_DETAIL, { liveViewEnabled: true });
+
+    expect(task).toMatchObject({
+      scenario: "Refund request · Trial 2",
+      sourceScenarioKey: "refund-late",
     });
   });
 
@@ -85,5 +96,26 @@ describe("taskFromCallDetail", () => {
       status: "passed",
       scenario: "Billing",
     });
+  });
+
+  it("carries failure_code, failure_domain, and outcome_reason so credit-refused links read as not started", () => {
+    const task = taskFromCallDetail({
+      id: "call-refused-1",
+      status: "failed",
+      simulation_call_type: "text",
+      outcome: "errored",
+      scenario: "Billing",
+      failure_code: "usage_exhausted",
+      failure_domain: "platform_sync",
+      outcome_reason: "Stopped before it started: credit limit reached.",
+    });
+
+    expect(task).toMatchObject({
+      id: "call-refused-1",
+      failureCode: "usage_exhausted",
+      failureDomain: "platform_sync",
+      outcomeReason: "Stopped before it started: credit limit reached.",
+    });
+    expect(isCallNotStarted(task)).toBe(true);
   });
 });

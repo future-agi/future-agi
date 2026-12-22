@@ -1,5 +1,5 @@
-import { Box, Button, Divider, Stack, Typography } from "@mui/material";
-import React, { useCallback, useEffect, useMemo, useRef } from "react";
+import { Alert, Box, Button, Divider, Stack, Typography } from "@mui/material";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import {
@@ -35,6 +35,7 @@ import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { LoadingButton } from "@mui/lab";
 import {
   alertEventFields,
+  applyAlertServerError,
   useCreateAlertMutation,
 } from "../useCreateAlertMutation";
 import PropTypes from "prop-types";
@@ -44,6 +45,74 @@ import { useAlertSheetView } from "../store/useAlertSheetView";
 import { useOrganization } from "src/contexts/OrganizationContext";
 
 const isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+
+export function matchPrefillEvaluation(evaluations, prefillMetric) {
+  if (!Array.isArray(evaluations) || !prefillMetric) return null;
+  const target = String(prefillMetric).trim();
+  if (!target) return null;
+  const byId = evaluations.find(
+    (evaluation) => evaluation?.id && String(evaluation.id) === target,
+  );
+  if (byId) return byId;
+  const lower = target.toLowerCase();
+  return (
+    evaluations.find((evaluation) => {
+      const candidates = [
+        evaluation?.name,
+        evaluation?.eval_template_name,
+        evaluation?.template_name,
+      ];
+      return candidates.some(
+        (val) => typeof val === "string" && val.trim().toLowerCase() === lower,
+      );
+    }) || null
+  );
+}
+
+export function buildAlertPreviewPayload({
+  name,
+  observeId,
+  metricType,
+  thresholdOperator,
+  thresholdType,
+  criticalThresholdValue,
+  warningThresholdValue,
+  alertFrequency,
+  filters,
+  metric,
+  thresholdMetricValue,
+  selectedEval,
+}) {
+  const { observation_type, span_attributes_filters } =
+    convertFiltersToPayload(filters);
+  const payload = {
+    name,
+    project: observeId,
+    metric_type: metricType,
+    threshold_operator: thresholdOperator,
+    threshold_type: thresholdType,
+    ...(thresholdType !== "anomaly_detection" && {
+      critical_threshold_value: criticalThresholdValue,
+      warning_threshold_value: warningThresholdValue,
+    }),
+    alert_frequency: alertFrequency,
+    filters: {
+      ...(observation_type.length > 0 && { observation_type }),
+      ...(!isSpanAttrFilterValid(span_attributes_filters)
+        ? {}
+        : { span_attributes_filters }),
+    },
+  };
+
+  if (metricType === "evaluation_metrics") {
+    payload.metric = metric;
+    if (thresholdMetricValue && evalUsesChoiceThreshold(selectedEval)) {
+      payload.threshold_metric_value = thresholdMetricValue;
+    }
+  }
+
+  return payload;
+}
 
 export default function AlertSettingsForm({
   onThresholdTypeChange,
@@ -56,6 +125,11 @@ export default function AlertSettingsForm({
   const {
     selectedProject,
     alertType,
+    prefillMetric,
+    setPrefillMetric,
+    prefillName,
+    prefillFilters,
+    prefillNotices,
     handleChangeAlertType,
     handleCloseCreateAlert,
     openSheetView,
@@ -78,15 +152,26 @@ export default function AlertSettingsForm({
           ...(openSheetView && alertRuleDetails),
           name: openSheetView
             ? duplicateAlertName || alertRuleDetails?.name || ""
-            : "",
+            : prefillName || "",
           ...(alertType &&
             !openSheetView && {
               metricType: alertType,
             }),
+          ...(prefillFilters &&
+            !openSheetView && {
+              filters: prefillFilters,
+            }),
         }),
         Boolean(openSheetView && !duplicateAlertName),
       ),
-    [openSheetView, alertRuleDetails, duplicateAlertName, alertType],
+    [
+      openSheetView,
+      alertRuleDetails,
+      duplicateAlertName,
+      alertType,
+      prefillName,
+      prefillFilters,
+    ],
   );
 
   const {
@@ -165,6 +250,32 @@ export default function AlertSettingsForm({
     enabled: Boolean(observeId && metricType === "evaluation_metrics"),
   });
 
+  useEffect(() => {
+    if (
+      openSheetView ||
+      metricType !== "evaluation_metrics" ||
+      !prefillMetric ||
+      metric ||
+      !Array.isArray(expandedEvaluations) ||
+      expandedEvaluations.length === 0
+    ) {
+      return;
+    }
+    const matched = matchPrefillEvaluation(expandedEvaluations, prefillMetric);
+    if (matched?.id) {
+      setValue("metric", matched.id, { shouldValidate: true });
+      setPrefillMetric?.("");
+    }
+  }, [
+    openSheetView,
+    metricType,
+    prefillMetric,
+    setPrefillMetric,
+    metric,
+    expandedEvaluations,
+    setValue,
+  ]);
+
   const selectedEval = useMemo(
     () => expandedEvaluations?.find((evaluation) => evaluation?.id === metric),
     [expandedEvaluations, metric],
@@ -205,39 +316,24 @@ export default function AlertSettingsForm({
     return [];
   }, [expandedEvaluations, metric, selectedEval]);
 
-  const queryPayload = useMemo(() => {
-    const { observation_type, span_attributes_filters } =
-      convertFiltersToPayload(debounceWatchedFilters);
-    const payload = {
-      name: debouncedName,
-      project: observeId,
-      metric_type: debouncedMetricType,
-      threshold_operator: debouncedOperator,
-      threshold_type: debouncedType,
-      critical_threshold_value: debouncedCritical,
-      warning_threshold_value: debouncedWarning,
-      alert_frequency: debouncedFrequency,
-      filters: {
-        ...(observation_type.length > 0 && { observation_type }),
-        ...(!isSpanAttrFilterValid(span_attributes_filters)
-          ? {}
-          : { span_attributes_filters }),
-      },
-    };
-
-    if (debouncedMetricType === "evaluation_metrics") {
-      payload.metric = debouncedMetric;
-      if (
-        debouncedThresHoldMetricValue &&
-        evalUsesChoiceThreshold(debouncedSelectedEval)
-      ) {
-        payload.threshold_metric_value = debouncedThresHoldMetricValue;
-      }
-    }
-
-    return payload;
+  const queryPayload = useMemo(
+    () =>
+      buildAlertPreviewPayload({
+        name: debouncedName,
+        observeId,
+        metricType: debouncedMetricType,
+        thresholdOperator: debouncedOperator,
+        thresholdType: debouncedType,
+        criticalThresholdValue: debouncedCritical,
+        warningThresholdValue: debouncedWarning,
+        alertFrequency: debouncedFrequency,
+        filters: debounceWatchedFilters,
+        metric: debouncedMetric,
+        thresholdMetricValue: debouncedThresHoldMetricValue,
+        selectedEval: debouncedSelectedEval,
+      }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
+    [
     observeId,
     debouncedMetricType,
     debouncedOperator,
@@ -254,6 +350,11 @@ export default function AlertSettingsForm({
 
   // Validation logic
   const isQueryEnabled = useMemo(() => {
+    // Anomaly detection bands are learned from history after save; the backend
+    // preview explicitly returns anomaly_not_supported rather than replaying.
+    if (debouncedType === "anomaly_detection") {
+      return false;
+    }
     const relevantFields = [
       "metric_type",
       "threshold_operator",
@@ -340,12 +441,15 @@ export default function AlertSettingsForm({
     }
   }, [queryPayload, setThresholdOperator, setWarningValue, setCriticalValue]);
 
+  const [submitError, setSubmitError] = useState(null);
+
   const { mutate: createAlert, isPending: isCreating } = useCreateAlertMutation(
     {
       metricType,
       reset: () => reset(getDefaultAlertConfigValues()),
       handleClose: handleCloseCreateAlert,
       onSuccessCallback: () => {
+        setSubmitError(null);
         trackEvent(Events.alertHomepageLoaded, {
           [PropertyName.source]: "redirection_after_alert_confirmation",
         });
@@ -354,6 +458,12 @@ export default function AlertSettingsForm({
         if (duplicateAlertName) {
           handleCloseSheetView();
         }
+      },
+      onErrorCallback: (error) => {
+        applyAlertServerError(error, {
+          setError,
+          setServerError: setSubmitError,
+        });
       },
     },
   );
@@ -366,6 +476,7 @@ export default function AlertSettingsForm({
       );
     },
     onSuccess: (data, variables) => {
+      setSubmitError(null);
       enqueueSnackbar("Alert updated successfully", {
         variant: "success",
       });
@@ -380,9 +491,16 @@ export default function AlertSettingsForm({
       // poll happens to refetch. Invalidate it so the saved graph updates now.
       queryClient.invalidateQueries({ queryKey: ["alert-graph"] });
     },
+    onError: (error) => {
+      applyAlertServerError(error, {
+        setError,
+        setServerError: setSubmitError,
+      });
+    },
   });
 
   const handleCreateAlert = (data) => {
+    setSubmitError(null);
     const { observation_type, span_attributes_filters } =
       convertFiltersToPayload(data?.filters);
 
@@ -495,6 +613,25 @@ export default function AlertSettingsForm({
           Create alert to get notification
         </Typography>
       </Stack>
+      {!openSheetView && prefillNotices?.length > 0 && (
+        <Alert
+          severity="info"
+          data-testid="alert-prefill-notice"
+          sx={{ mt: 2 }}
+        >
+          <Typography variant="caption" fontWeight="fontWeightSemiBold">
+            Some chart settings could not be carried over — review before
+            saving:
+          </Typography>
+          <Box component="ul" sx={{ m: 0, pl: 2, mt: 0.5 }}>
+            {prefillNotices.map((notice) => (
+              <li key={notice}>
+                <Typography variant="caption">{notice}</Typography>
+              </li>
+            ))}
+          </Box>
+        </Alert>
+      )}
       <form noValidate onSubmit={handleSubmit(handleCreateAlert)}>
         <Box
           sx={{
@@ -1179,6 +1316,16 @@ export default function AlertSettingsForm({
               </ShowComponent>
             </Box>
           </CardWrapper>
+          {submitError && (
+            <Alert
+              severity="error"
+              role="alert"
+              data-testid="alert-form-server-error"
+              onClose={() => setSubmitError(null)}
+            >
+              {submitError}
+            </Alert>
+          )}
           <Stack direction={"row"} gap={1} justifyContent={"flex-end"}>
             <Button
               disabled={isCreating || isUpdating}

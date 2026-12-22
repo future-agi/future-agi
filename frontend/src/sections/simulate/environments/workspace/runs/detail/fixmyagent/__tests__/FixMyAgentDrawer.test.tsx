@@ -13,10 +13,11 @@ vi.mock("src/api/simulate-environments/runDetail", async (importOriginal) => ({
   ...(await importOriginal()),
   useRunCalls: () => ({ tasks: [], groups: [], isLoading: false }),
 }));
+const featureState = vi.hoisted(() => ({ allowed: false }));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
   useFeatureAllowed: () => ({
-    allowed: false,
+    allowed: featureState.allowed,
     isLoading: false,
     isError: false,
   }),
@@ -29,7 +30,9 @@ const { default: FixMyAgentDrawer } = await import("../FixMyAgentDrawer");
 
 const TOO_FEW = "You need at least 15 connected calls to debug failures.";
 
-const renderDrawer = () => {
+const renderDrawer = (
+  overrides: { diagnosisOnly?: boolean; blockedReason?: string | null } = {},
+) => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -40,7 +43,8 @@ const renderDrawer = () => {
         onClose={() => {}}
         executionId="ex1"
         stats={{ failed: 1 }}
-        blockedReason={null}
+        blockedReason={overrides.blockedReason ?? null}
+        diagnosisOnly={overrides.diagnosisOnly ?? false}
         onLaunch={() => {}}
         onViewCalls={() => {}}
       />
@@ -51,11 +55,82 @@ const renderDrawer = () => {
 };
 
 beforeEach(() => {
+  featureState.allowed = false;
   axios.get.mockReset();
   axios.post.mockReset();
 });
 
 describe("FixMyAgentDrawer request errors", () => {
+  it("allows retrying the read when loading an existing diagnosis fails", async () => {
+    axios.get
+      .mockRejectedValueOnce(new Error("Network Error"))
+      .mockResolvedValueOnce({
+        data: {
+          status: "completed",
+          summary: {
+            measured_call_count: 15,
+            broken_goal_count: 0,
+            broken_call_count: 0,
+          },
+          goals: [],
+          one_offs: [],
+        },
+      });
+    const user = userEvent.setup();
+    renderDrawer();
+
+    expect(
+      await screen.findByText("Couldn't read this run. Try again."),
+    ).toBeVisible();
+    expect(axios.post).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  it("does not auto-POST when blockedReason is set after a read retry returns not_requested", async () => {
+    axios.get
+      .mockRejectedValueOnce(new Error("Network Error"))
+      .mockResolvedValueOnce({ data: { status: "not_requested" } });
+    const user = userEvent.setup();
+    renderDrawer({ blockedReason: TOO_FEW });
+
+    expect(
+      await screen.findByText("Couldn't read this run. Try again."),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByText(TOO_FEW)).toBeVisible();
+    expect(axios.get).toHaveBeenCalledTimes(2);
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  it("retries POST in one click when cached diagnosis failed and a refetch fails", async () => {
+    axios.get
+      .mockResolvedValueOnce({
+        data: { status: "failed", error_message: "Debug analysis failed" },
+      })
+      .mockRejectedValueOnce(new Error("Network Error"));
+    axios.post.mockResolvedValue({ data: { status: "running" } });
+    const user = userEvent.setup();
+    const { setOpen } = renderDrawer();
+
+    expect(await screen.findByText(/Debug analysis failed/)).toBeVisible();
+
+    setOpen(false);
+    setOpen(true);
+
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.getByText(/Debug analysis failed/)).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+  });
+
   it("says so when a retry of a failed diagnosis fails too", async () => {
     axios.get.mockResolvedValue({
       data: { status: "failed", error_message: "Debug analysis failed" },
@@ -127,5 +202,123 @@ describe("FixMyAgentDrawer request errors", () => {
 
     await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByText(TOO_FEW)).toBeNull());
+  });
+
+  it("surfaces the tool-call scoring warning above Run Epoch", async () => {
+    featureState.allowed = true;
+    axios.get.mockResolvedValue({
+      data: {
+        status: "completed",
+        summary: {
+          measured_call_count: 10,
+          broken_goal_count: 1,
+          broken_call_count: 2,
+          one_off_count: 0,
+        },
+        goals: [
+          {
+            goal: "issue_refund",
+            label: "Issues refund",
+            criteria: "Pass when: refund is issued.",
+            broken_call_ids: ["c3", "c4"],
+            tested_call_count: 10,
+            ways: [
+              {
+                id: "w1",
+                title: "Skipped refund",
+                phrase: "skips issuing the refund",
+                call_ids: ["c3", "c4"],
+              },
+            ],
+            unexplained_call_ids: [],
+          },
+        ],
+        one_offs: [],
+        scoring_warning: {
+          kind: "tool_evaluation_disabled",
+          affected_call_ids: ["c1", "c2"],
+          affected_call_count: 2,
+          affected_goals: ["issue_refund"],
+          message:
+            "2 calls passed their checks, but may not have done the work. Tool-call checks are off — turning them on and re-grading may catch failures transcript checks missed.",
+          estimated_regrade_credits: 12,
+          regrade_call_count: 10,
+        },
+      },
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <FixMyAgentDrawer
+          open
+          onClose={() => {}}
+          envId="env-1"
+          executionId="ex1"
+          stats={{ failed: 2 }}
+          blockedReason={null}
+          canRegrade
+          onLaunch={() => {}}
+          onViewCalls={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+
+    const warningEl = await screen.findByTestId("tool-check-scoring-warning");
+    expect(warningEl).toBeVisible();
+    const epochBtn = screen.getByRole("button", { name: /run epoch/i });
+    expect(
+      Boolean(
+        warningEl.compareDocumentPosition(epochBtn) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("FixMyAgentDrawer diagnosis-only gating (A7)", () => {
+  const completedAnalysis = {
+    status: "completed",
+    summary: {
+      measured_call_count: 20,
+      broken_goal_count: 1,
+      broken_call_count: 3,
+    },
+    goals: [
+      {
+        goal: "g1",
+        label: "Verify caller",
+        criteria: "Pass when: caller is verified",
+        broken_call_ids: ["c1", "c2", "c3"],
+        tested_call_count: 20,
+        ways: [],
+      },
+    ],
+    one_offs: [],
+  };
+
+  it("hides Run Epoch and shows diagnosis-only note for hosted/non-code agents", async () => {
+    featureState.allowed = true;
+    axios.get.mockResolvedValue({ data: completedAnalysis });
+    renderDrawer({ diagnosisOnly: true });
+
+    expect(await screen.findByTestId("diagnosis-only-note")).toHaveTextContent(
+      "Diagnosis only — this agent runs outside Future AGI. Apply changes where it is hosted.",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Run Epoch" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows Run Epoch when diagnosisOnly is false and feature is allowed", async () => {
+    featureState.allowed = true;
+    axios.get.mockResolvedValue({ data: completedAnalysis });
+    renderDrawer({ diagnosisOnly: false });
+
+    expect(
+      await screen.findByRole("button", { name: "Run Epoch" }),
+    ).toBeVisible();
+    expect(screen.queryByTestId("diagnosis-only-note")).not.toBeInTheDocument();
   });
 });

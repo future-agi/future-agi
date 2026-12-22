@@ -157,7 +157,7 @@ test('EVAL-E2E-020: sample whole contacts, retain late spans, and explicitly rer
     const chosen = ranked[0].contact;
 
     await mockModel.assertReady();
-    await page.getByRole('button', { name: 'Add Evaluation', exact: true }).click();
+    await page.getByRole('button', { name: 'Add evaluation', exact: true }).click();
     await page.getByPlaceholder('Search evaluations...').fill(evalName);
     await page.getByRole('row').filter({ hasText: evalName }).getByRole('button', { name: 'Add', exact: true }).click();
     await page.getByPlaceholder('Search or type a path (e.g. attributes.input.value)').fill(INPUT);
@@ -235,10 +235,12 @@ test('EVAL-E2E-020: sample whole contacts, retain late spans, and explicitly rer
     expect((await editedResponse.json() as Preview).result.strata[0]).toMatchObject({ eligible_units: 2, selected_units: 2, selected_rows: 12 });
     await testInfo.attach('ui-edited-preview', { contentType: 'image/png', body: await page.screenshot({ fullPage: true }) });
     await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(page.getByText('Delete Past Data & Start Fresh', { exact: true })).toBeVisible({ timeout: UI_READY });
+    const saveDialog = page.getByRole('dialog');
+    await expect(saveDialog.getByText('Delete Past Data & Start Fresh', { exact: true })).toBeVisible({ timeout: UI_READY });
+    await saveDialog.getByText('Delete Past Data & Start Fresh', { exact: true }).click();
     await mockModel.assertReady();
     const edited = page.waitForResponse(r => r.url().endsWith(UPDATE) && r.request().method() === 'PATCH', { timeout: UI_READY });
-    await page.getByRole('button', { name: 'Run task', exact: true }).click();
+    await saveDialog.getByRole('button', { name: 'Run task', exact: true }).click();
     const editedTask = await edited;
     expect(editedTask.ok()).toBe(true);
     expect(editedTask.request().postDataJSON()).toMatchObject({ edit_type: 'fresh_run', sampling_policy: { default: { target_n: 2 } } });

@@ -17,6 +17,7 @@ from ee.evals.localizer.agentcc_transport import (
 )
 from ee.evals.localizer.error_localizer import (
     ErrorLocalizer,
+    LocalizerCost,
     LocalizerResult,
     _attach_whole_org,
     _chunk,
@@ -188,6 +189,7 @@ class LocalizationCase:
             modality, data = self._source(key)
             if not _is_chunkable(modality, data):
                 raise ValueError(f"Input type {modality!r} cannot be localized")
+            org_id = getattr(self.localizer, "organization_id", None)
             if modality == "audio" and self.localizer.simulation_audio is not None:
                 from ee.evals.localizer.conversation_audio import (
                     create_utterance_segments,
@@ -197,10 +199,11 @@ class LocalizationCase:
                     create_utterance_segments,
                     data,
                     self.localizer.simulation_audio.get(key, []),
+                    organization_id=org_id,
                 )
             else:
                 units, blocks, dims = await asyncio.to_thread(
-                    _chunk, modality, data, "claude_localizer"
+                    _chunk, modality, data, "claude_localizer", organization_id=org_id
                 )
             if not units:
                 raise ValueError("Input could not be chunked")
@@ -560,12 +563,16 @@ class ClaudeAgentLocalizer(ErrorLocalizer):
                 calculate_total_cost,
             )
 
-            self.cost = {
-                **calculate_total_cost(MODEL, transport.usage),
-                "model": MODEL,
-                "token_usage": transport.usage,
-                "requests": transport.request_count,
-            }
+            priced = calculate_total_cost(MODEL, transport.usage)
+            self.cost = LocalizerCost(
+                total_cost=priced.get("total_cost"),
+                prompt_cost=priced.get("prompt_cost"),
+                completion_cost=priced.get("completion_cost"),
+                pricing_source=priced.get("pricing_source", ""),
+                model=MODEL,
+                token_usage=transport.usage,
+                requests=transport.request_count,
+            )
         return replace(case.result, cost=self.cost)
 
 

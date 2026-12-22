@@ -22,6 +22,10 @@ const environmentPath = (id) =>
   apiPath("/simulate/api/harness-environments/{id}/", { id });
 const environmentRunPath = (id) =>
   apiPath("/simulate/api/harness-environments/{id}/run/", { id });
+const environmentRunByIdempotencyKeyPath = (id) =>
+  apiPath("/simulate/api/harness-environments/{id}/runs/by-idempotency-key/", {
+    id,
+  });
 const environmentEvaluationsPath = (id) =>
   apiPath("/simulate/api/harness-environments/{id}/evaluations/", { id });
 const environmentEvaluationRequirementPath = (id, evalConfigId) =>
@@ -35,6 +39,17 @@ const environmentEvaluationPath = (id, evalConfigId) =>
     { id, eval_config_id: evalConfigId },
   );
 
+/**
+ * Every filter is optional; one left out is not sent.
+ * @param {{
+ *   page?: number | null,
+ *   limit?: number | null,
+ *   search?: string | null,
+ *   status?: string | null,
+ *   agentType?: string | null,
+ *   agentDefinitionId?: string | null,
+ * }} [filters]
+ */
 export const listHarnessEnvironments = async ({
   page,
   limit,
@@ -64,7 +79,9 @@ export const getHarnessEnvironment = async (id) =>
 
 // `picks` ({agent, environment, suite} → version id) carries only the pieces
 // the user changed; the rest run the environment's defaults. A `split` of the
-// locked version with no scenarioIds runs every scenario of that split.
+// locked version with no scenarioIds runs every scenario of that split. A
+// `rerun` ({ sourceRunId, only }) marks a re-run of that run's failed or flaky
+// scenarios; named scenarios still win over the server's pick.
 export const runHarnessEnvironment = async (
   id,
   scenarioIds,
@@ -73,18 +90,33 @@ export const runHarnessEnvironment = async (
   picks,
   seed,
   split,
+  excludeIds = null,
+  maxCredits = null,
+  rerun = null,
+  personaId = null,
 ) =>
   (
     await axios.post(
       environmentRunPath(id),
       {
-        // None for a run of them all: the server runs the whole suite, or the split.
-        ...(scenarioIds ? { scenario_ids: scenarioIds } : {}),
+        // None for a run of them all: the server runs the whole suite (less excludeIds), or the split.
+        // A failed/flaky re-run names the run and lets the server pick, since ids sent would win over its pick.
+        ...(scenarioIds && !rerun ? { scenario_ids: scenarioIds } : {}),
+        ...(!scenarioIds && !rerun && excludeIds?.length
+          ? { exclude_scenario_ids: excludeIds }
+          : {}),
         trials,
         ...(split ? { split } : {}),
         ...versionPickFields(picks),
         // Omitted so the run keeps the environment's seed.
         ...(seed != null ? { seed } : {}),
+        ...(rerun
+          ? { source_run_id: rerun.sourceRunId, only: rerun.only }
+          : {}),
+        // Omitted so the server applies the workspace policy ceiling if configured.
+        ...(maxCredits != null ? { max_credits: maxCredits } : {}),
+        // Omitted so each scenario uses its own default persona.
+        ...(personaId ? { persona_id: personaId } : {}),
       },
       { headers: { "Idempotency-Key": idempotencyKey } },
     )
@@ -93,6 +125,16 @@ export const runHarnessEnvironment = async (
 // §8 rename: `name` is the only editable field. The response is the full §6
 // detail body with `overview.name` updated, so callers can seed the detail
 // cache from it rather than refetching.
+export const getRunByIdempotencyKey = async (id, key) =>
+  (
+    await axios.get(environmentRunByIdempotencyKeyPath(id), {
+      params: { key },
+    })
+  ).data;
+
+export const patchHarnessEnvironmentBlockerField = async (id, field, value) =>
+  (await axios.patch(environmentPath(id), { [field]: value })).data;
+
 export const renameHarnessEnvironment = async (id, name) =>
   (await axios.patch(environmentPath(id), { name })).data;
 
@@ -173,9 +215,20 @@ const runEvaluationsAgainPath = (id, executionId) =>
 // without rerunning the calls. The 202 body is `{ call_execution_count }`.
 // A refusal carries its sentence under `detail`; a 503 means the grading job
 // could not be queued and every score is as it was.
-export const runEvaluationsAgain = async (id, executionId, evalConfigIds) =>
+export const runEvaluationsAgain = async (
+  id,
+  executionId,
+  evalConfigIds,
+  options,
+) =>
   (
     await axios.post(runEvaluationsAgainPath(id, executionId), {
       eval_config_ids: evalConfigIds,
+      ...(options?.enableToolEvaluation !== undefined && {
+        enable_tool_evaluation: options.enableToolEvaluation,
+      }),
     })
   ).data;
+
+export const updateHarnessEnvironmentSurfaceSites = async (id, body) =>
+  (await axios.patch(`${environmentPath(id)}surface-sites/`, body)).data;

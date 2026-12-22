@@ -1,0 +1,68 @@
+# Typesense Cloud's hosted MCP server (streamable HTTP), signed in through its authorization server with dynamic client registration and PKCE. Only the read-only cluster, metrics, backup and data scopes are requested; the vendor documents the write, billing and terminate scopes separately, so a client must ask for them explicitly. Pages cited (saved under /tmp/b19pages/typesense/):
+#   https://typesense.org/docs/guide/typesense-cloud/mcp-server.md
+#     sha256 a00e39df4f37370ab816ece5a7ea97980eb7b674e7f93f0083a9de183f3e3986  (2026-11-21)
+#   https://cloud.typesense.org/.well-known/oauth-protected-resource/mcp/v1
+#     sha256 3607da828d128058344f2da2867c304ad55582ff3c5d85f4c9a5e773cbdf6e09  (2026-11-21)
+#   https://cloud.typesense.org/.well-known/oauth-authorization-server
+#     sha256 10a0082396d0d13f0f9e1e44aeaa0d7506388622a2fbf8f745831775b931d169  (2026-11-21)
+# EE reads a pre-registered client from its environment and cannot register one, so it gets none.
+schema: "connector-manifest/v1#provider"
+app: typesense
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://cloud.typesense.org/mcp/v1
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://cloud.typesense.org/oauth/authorize
+    tokenUrl: https://cloud.typesense.org/oauth/token
+    scopes: [clusters:read, metrics:read, backups:read, search_insights:read, data:view, data:search]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://typesense.org/docs/guide/typesense-cloud/mcp-server.md
+    fetchedAt: 2026-11-21
+  - fact: transport.url
+    url: https://cloud.typesense.org/.well-known/oauth-protected-resource/mcp/v1
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://typesense.org/docs/guide/typesense-cloud/mcp-server.md
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://cloud.typesense.org/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.authorizeUrl
+    url: https://cloud.typesense.org/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.tokenUrl
+    url: https://cloud.typesense.org/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.pkce
+    url: https://cloud.typesense.org/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.clientAuth
+    url: https://cloud.typesense.org/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.registration
+    url: https://cloud.typesense.org/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.scopes
+    url: https://cloud.typesense.org/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+x-omega: { ee: exclude }

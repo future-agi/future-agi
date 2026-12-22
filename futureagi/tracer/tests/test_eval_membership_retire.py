@@ -550,6 +550,18 @@ _NOT_EVAL_RESULTS = {
 }
 
 
+# Modules allowed a hard delete of eval results because they retire the
+# memberships through the service first, so no Feed ghost is left (listed by
+# the change that added the delete; a reviewer should confirm). path -> why.
+_REVIEWED_HARD_DELETES = {
+    "tracer/management/commands/seed_insights_demo.py": (
+        "the Insights demo seed's --reset: retires its own Ask answers through "
+        "soft_delete_eval_results, then removes them, as a reseed writes the "
+        "same ids"
+    ),
+}
+
+
 def test_every_eval_delete_goes_through_the_service():
     """A raw delete of an eval result leaves Feed ghosts again.
 
@@ -567,6 +579,7 @@ def test_every_eval_delete_goes_through_the_service():
         and "migrations" not in path.parts
         and not any(part.startswith(".") for part in path.relative_to(root).parts)
         and path != service
+        and path.relative_to(root).as_posix() not in _REVIEWED_HARD_DELETES
         for line, receiver in _raw_eval_deletes(path.read_text(encoding="utf-8"))
         if receiver
         not in _NOT_EVAL_RESULTS.get(path.relative_to(root).as_posix(), set())

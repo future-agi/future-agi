@@ -19,6 +19,14 @@ SIGNING_ALGORITHM = "RS256"
 CLOCK_SKEW_SECONDS = 10
 
 
+class UnverifiedEmailError(jwt.InvalidTokenError):
+    """The Google account's email address is not verified.
+
+    Still a refused token. It has its own type so the callback can tell the
+    account's state apart from a token, key or configuration fault.
+    """
+
+
 def _fetch_keys(url, cache_key):
     response = requests.get(url, timeout=10, allow_redirects=False)
     response.raise_for_status()
@@ -115,5 +123,5 @@ def verify_google_id_token(id_token, client_id, access_token):
     # may sign in or create one.
     verified = claims.get("email_verified")
     if str(verified).lower() != "true":
-        raise jwt.InvalidTokenError("Google email is not verified")
+        raise UnverifiedEmailError("Google email is not verified")
     return claims

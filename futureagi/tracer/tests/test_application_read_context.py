@@ -145,6 +145,81 @@ def test_a_server_timeout_under_an_explicit_cap_is_the_callers_deadline(monkeypa
     client._read_admission.release()
 
 
+def test_an_explicit_row_cap_reaches_the_native_driver(monkeypatch):
+    """A caller's opt-in row cap is sent; the next statement is uncapped again.
+
+    A row cap in the settings dict is still dropped: only the keyword opts in.
+    """
+    client, native = _client(monkeypatch)
+    service = AnalyticsQueryService(ch_client=client)
+    assert service.supports_server_rows_to_read_cap is True
+
+    service.execute_ch_query(
+        "SELECT 1",
+        timeout_ms=8_000,
+        settings={"max_rows_to_read": 1},
+        server_execution_cap_ms=8_000,
+        server_rows_to_read_cap=2_000_000_000,
+    )
+    capped = native.execute.call_args.kwargs["settings"]
+    assert capped["max_rows_to_read"] == 2_000_000_000
+    assert capped["max_execution_time"] == 8.0
+    assert capped["read_overflow_mode"] == "throw"
+    assert capped["max_bytes_to_read"] == capped["max_result_rows"] == 0
+    assert not is_application_read()
+
+    service.execute_ch_query("SELECT 1", timeout_ms=8_000)
+    uncapped = native.execute.call_args.kwargs["settings"]
+    assert uncapped["max_rows_to_read"] == uncapped["max_execution_time"] == 0
+
+
+def test_the_wall_capped_wrapper_passes_a_row_cap_only_when_given():
+    from tracer.services.clickhouse.read_budget import (
+        ReadDeadline,
+        WallCappedAnalytics,
+    )
+
+    class _Strict:
+        def __init__(self):
+            self.calls = []
+
+        def execute_ch_query(
+            self, query, params, *, timeout_ms, settings, server_execution_cap_ms
+        ):
+            self.calls.append(server_execution_cap_ms)
+
+    class _Capable(_Strict):
+        supports_server_rows_to_read_cap = True
+
+        def execute_ch_query(self, query, params, **kwargs):
+            self.calls.append(kwargs)
+
+    strict = _Strict()
+    wrapped = WallCappedAnalytics(strict, ReadDeadline.start(5_000), floor_ms=1)
+    assert wrapped.supports_server_rows_to_read_cap is False
+    wrapped.execute_ch_query("SELECT 1", {}, timeout_ms=10, settings={})
+    assert 0 < strict.calls[0] <= 5_000
+
+    capable = _Capable()
+    wrapped = WallCappedAnalytics(capable, ReadDeadline.start(5_000), floor_ms=1)
+    assert wrapped.supports_server_rows_to_read_cap is True
+    wrapped.execute_ch_query(
+        "SELECT 1", {}, timeout_ms=10, settings={}, server_rows_to_read_cap=77
+    )
+    assert capable.calls[0]["server_rows_to_read_cap"] == 77
+    assert 0 < capable.calls[0]["server_execution_cap_ms"] <= 5_000
+
+
+@pytest.mark.parametrize("cap", [0, -1, 1.5, True])
+def test_a_row_cap_must_be_a_positive_int(cap):
+    with pytest.raises(ValueError, match="row cap"):
+        with application_read_context(rows_to_read_cap=cap):
+            pass
+    with pytest.raises(ValueError, match="row cap"):
+        with application_read_context(False, rows_to_read_cap=100):
+            pass
+
+
 @pytest.mark.parametrize("cap", [0, -1, 1.5, True])
 def test_an_execution_cap_must_be_a_positive_int(cap):
     with pytest.raises(ValueError, match="execution cap"):

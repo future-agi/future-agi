@@ -32,26 +32,24 @@ beforeEach(() => {
   caps.codingAgent = true;
 });
 
-describe("Codex in Connect Your IDE", () => {
+describe("Codex in Connect your IDE", () => {
+  it("uses sentence case in the Connect your IDE heading", () => {
+    render(<ClientSetupGuide config={{ mcp_url: MCP_URL }} />);
+    expect(screen.getByText("Connect your IDE")).toBeInTheDocument();
+    expect(screen.queryByText("Connect Your IDE")).not.toBeInTheDocument();
+  });
+
   it("has a Codex tab with its config.toml table and the OAuth login", async () => {
     const user = userEvent.setup();
     render(<ClientSetupGuide config={{ mcp_url: MCP_URL }} />);
     await user.click(screen.getByRole("tab", { name: /Codex/ }));
     expect(screen.getByText("~/.codex/config.toml")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        (_, el) =>
-          el?.textContent === `[mcp_servers.futureagi]\nurl = "${MCP_URL}"` &&
-          el.children.length === 1,
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        (_, el) =>
-          el?.textContent === "codex mcp login futureagi" &&
-          el.children.length === 1,
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Codex setup").textContent).toBe(
+      `[mcp_servers.futureagi]\nurl = "${MCP_URL}"`,
+    );
+    expect(screen.getByLabelText("Codex login command").textContent).toBe(
+      "codex mcp login futureagi",
+    );
   });
 
   it("keeps the Claude Code and Cursor tabs", () => {
@@ -74,6 +72,8 @@ describe("IDE & coding agents", () => {
     render(<CodingAgentSetup />);
     const section = screen.getByTestId("coding-agent-setup");
     expect(section).toHaveTextContent("IDE & coding agents");
+    expect(section).toHaveTextContent("submit_epoch_attempt");
+    expect(section).toHaveTextContent("up to 4");
     expect(section).toHaveTextContent("npm install -g @future-agi/cli");
     expect(section).toHaveTextContent("npx @future-agi/cli");
     expect(section).toHaveTextContent("fagi auth login");

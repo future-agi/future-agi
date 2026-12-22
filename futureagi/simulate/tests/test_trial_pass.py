@@ -1,4 +1,5 @@
-"""A run's pass is one server value: the runs list, the run's header and its analytics read the same trial counts."""
+"""A run's trial reliability is one server value: the runs list payload, the run's header and its analytics carry the
+same trial counts. The lists show the run page's pass rate as the run's pass rate (test_graded_pass_rate.py)."""
 
 from __future__ import annotations
 
@@ -81,8 +82,9 @@ def test_a_run_with_an_inconclusive_trial_reads_the_same_on_the_list_the_header_
         served["trials_inconclusive"],
     ) == (3, 4, 1)
     tiles = {metric["key"]: metric for metric in analytics["dashboard"]["metrics"]}
+    # The trial pass is the run's reliability, labelled as such beside the pass rate.
     assert (tiles["trial_pass"]["label"], tiles["trial_pass"]["value"]) == (
-        "Trials passed",
+        "Reliability (errors excluded)",
         served["trial_pass_rate"],
     )
     assert tiles["pass_rate"]["label"] == "Calls passed"
@@ -134,3 +136,56 @@ def test_listing_more_runs_reads_their_trial_pass_in_the_same_number_of_queries(
     assert four == one
     assert passes[first.id]["trial_pass_rate"] == 50
     assert [passes[other.id]["trials_inconclusive"] for other in others] == [1, 1, 1]
+
+
+@pytest.mark.django_db
+def test_runs_of_different_run_tests_read_the_trial_pass_each_reads_alone(
+    run, organization, workspace
+):
+    from model_hub.models.evals_metric import EvalTemplate
+    from simulate.models import SimulateEvalConfig
+    from simulate.services.run_reliability_v3 import trial_pass
+
+    harness = _trials(run, ["passed", "failed", "inconclusive"])
+    graded_test = RunTest.objects.create(
+        name="Graded run", organization=organization, workspace=workspace
+    )
+    graded = TestExecution.objects.create(
+        run_test=graded_test, status=TestExecution.ExecutionStatus.COMPLETED
+    )
+    config = SimulateEvalConfig.objects.create(
+        name="Resolved",
+        run_test=graded_test,
+        eval_template=EvalTemplate.objects.create(
+            name="Resolved",
+            organization=organization,
+            output_type_normalized="deterministic",
+            pass_threshold=0.7,
+            choice_scores={"safe": 1.0},
+        ),
+        config={},
+    )
+    for output in ("Passed", "Failed", "Failed"):
+        CallExecution.objects.create(
+            test_execution=graded,
+            scenario=run[1],
+            phone_number="+1230001111",
+            status="completed",
+            eval_outputs={
+                str(config.id): {
+                    "status": "completed",
+                    "output_type": "Pass/Fail",
+                    "output": output,
+                }
+            },
+        )
+
+    one, _ = _queries_for([harness])
+    both, passes = _queries_for([harness, graded])
+
+    assert both == one
+    assert passes == {harness.id: trial_pass(harness), graded.id: trial_pass(graded)}
+    assert (
+        passes[graded.id]["trials_passed"],
+        passes[graded.id]["trials_evaluated"],
+    ) == (1, 3)

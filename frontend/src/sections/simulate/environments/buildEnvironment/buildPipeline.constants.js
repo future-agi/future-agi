@@ -119,6 +119,54 @@ export const BUILD_PIPELINE = [
 
 export const STAGE_ORDER = ["understand", "build", "scenarios"];
 
+export const URL_GYM_CAPTURE_STAGES = [
+  {
+    id: "capturing_site",
+    stage: "capturing_site",
+    milestone: MILESTONE.UNDERSTAND,
+    label: "Capturing website",
+    detail:
+      "Crawling authorized pages, interactions, and network traffic in an isolated browser",
+  },
+  {
+    id: "classifying_site",
+    stage: "classifying_site",
+    milestone: MILESTONE.UNDERSTAND,
+    label: "Classifying capture",
+    detail:
+      "Analyzing site architecture to select offline replay, hybrid, or full clone",
+  },
+  {
+    id: "compiling_replay",
+    stage: "compiling_replay",
+    milestone: MILESTONE.UNDERSTAND,
+    label: "Compiling offline replay",
+    detail:
+      "Sealing captured assets, routes, and stateful handlers into an offline environment",
+  },
+];
+
+export const CAPTURE_FAILURE_COPY = {
+  capture_mfa_required: {
+    title: "Multi-factor authentication required",
+    detail:
+      "The website requested an MFA, OTP, or 2FA verification step during capture. Use a test account or sandbox tenant without interactive MFA.",
+    retryable: false,
+  },
+  capture_bot_wall: {
+    title: "Blocked by bot protection",
+    detail:
+      "The website returned a CAPTCHA or anti-bot challenge during capture. Retry from an authorized test environment or allowlist the capture browser.",
+    retryable: true,
+  },
+  capture_unsupported_auth: {
+    title: "Unsupported sign-in flow",
+    detail:
+      "The website redirected to an external SSO/OAuth provider or used an unsupported authentication challenge. Provide a test-tenant credential or session cookie bundle.",
+    retryable: false,
+  },
+};
+
 export const PIPELINE_PHASES = [
   { id: "setup", label: "Setup: building the environment" },
   { id: "run", label: "First run: putting the agent through it" },
@@ -133,10 +181,13 @@ export const PIPELINE_PHASES = [
 // and every step after it stays pending — a failure halts the pipeline.
 export const pipelineStatus = (done = [], running = false, currentPhase = "setup", failure = null) => {
   const doneSet = new Set(done);
+  const failedIndex = failure?.stepId
+    ? BUILD_PIPELINE.findIndex((s) => s.id === failure.stepId)
+    : -1;
   let seenPending = false;
   let halted = false;
 
-  return BUILD_PIPELINE.map((step) => {
+  return BUILD_PIPELINE.map((step, index) => {
     if (failure && failure.stepId === step.id) {
       halted = true;
       return { ...step, status: "failed", failure };
@@ -144,7 +195,9 @@ export const pipelineStatus = (done = [], running = false, currentPhase = "setup
     // Steps in the "run" phase only start once we actually kick off a run;
     // until then they stay pending regardless of milestone completion.
     const skip = step.phase === "run" && currentPhase !== "run";
-    const complete = !skip && doneSet.has(step.milestone);
+    const completedBeforeFailure =
+      failedIndex > 0 && index < failedIndex && step.phase === "setup";
+    const complete = !skip && (doneSet.has(step.milestone) || completedBeforeFailure);
     let status = complete ? "done" : "pending";
 
     if (halted) return { ...step, status: "pending" };
@@ -159,10 +212,78 @@ export const pipelineStatus = (done = [], running = false, currentPhase = "setup
   });
 };
 
+// Maps each backend build stage to its exact step id in BUILD_PIPELINE.
+const STAGE_TO_STEP_ID = {
+  acquiring_source: "understand",
+  understanding_agent: "understand",
+  capturing_site: "understand",
+  classifying_site: "understand",
+  compiling_replay: "understand",
+  generating_environment: "generate-env",
+  building_environment: "build-env",
+  validating_environment: "validate-env",
+  generating_data: "generate-data",
+  generating_scenarios: "generate-scenarios",
+  validating_scenarios: "validate-scenarios",
+};
+
+const BARE_ERROR_CLASS_RE = /^[A-Z][A-Za-z0-9_]*(?:Error|Exception):?\s*$/;
+const TRAILING_BARE_ERROR_CLASS_RE = /\s+[A-Z][A-Za-z0-9_]*(?:Error|Exception):\s*$/;
+
+const sanitizeFailureDetail = (raw) => {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (!trimmed || BARE_ERROR_CLASS_RE.test(trimmed)) return "";
+  return trimmed.replace(TRAILING_BARE_ERROR_CLASS_RE, "").trim();
+};
+
+export const formatBuildFailureDetail = (
+  rawFailure,
+  stageLabel = "",
+  { retryable = true } = {},
+) => {
+  const candidates = [
+    rawFailure?.person_message,
+    rawFailure?.public_failure?.message,
+    rawFailure?.message,
+  ];
+  for (const candidate of candidates) {
+    const cleaned = sanitizeFailureDetail(candidate);
+    if (cleaned) return cleaned;
+  }
+  const nextStep = retryable
+    ? "Retry the build or review your agent configuration."
+    : "Review your agent configuration.";
+  const normalizedStage = String(stageLabel || "").trim();
+  if (normalizedStage && normalizedStage.toLowerCase() !== "build") {
+    return `Stopped during ${normalizedStage.toLowerCase()}. ${nextStep}`;
+  }
+  return `The build stopped before finishing. ${nextStep}`;
+};
+
+export const buildFailureHeadline = (failure, timeline = [], fallbackLabel = "") => {
+  if (!failure) return "";
+  if (failure.canceled) return "";
+  if (!failure.stageKnown) return fallbackLabel;
+  const failedStep =
+    timeline.find((s) => s.status === "failed") ||
+    (failure.stepId ? BUILD_PIPELINE.find((s) => s.id === failure.stepId) : null);
+  if (failedStep?.label) {
+    return `Build failed during ${failedStep.label.toLowerCase()}`;
+  }
+  return fallbackLabel;
+};
+
 // The backend stages that make up each build milestone — the same grouping as
 // harnessShared's EVENT_STAGE_GROUPS.
 const MILESTONE_STAGES = {
-  understand: ["acquiring_source", "understanding_agent"],
+  understand: [
+    "acquiring_source",
+    "understanding_agent",
+    "capturing_site",
+    "classifying_site",
+    "compiling_replay",
+  ],
   build: ["generating_environment", "building_environment", "generating_data"],
   scenarios: ["generating_scenarios", "validating_environment", "validating_scenarios"],
 };
@@ -207,22 +328,57 @@ export const jobToBuildProgress = (job) => {
     };
   } else if (stage === "failed") {
     const failStage = status.failure?.stage;
+    const failCode = status.failure?.code;
+    const captureCopy = failCode ? CAPTURE_FAILURE_COPY[failCode] : null;
+    const directStepId = failStage ? STAGE_TO_STEP_ID[failStage] : null;
+    const milestoneFromStage = failStage
+      ? Object.keys(MILESTONE_STAGES).find((m) =>
+          MILESTONE_STAGES[m].includes(failStage),
+        )
+      : null;
+    const stageKnown = Boolean(directStepId || milestoneFromStage);
     const milestone =
-      Object.keys(MILESTONE_STAGES).find((m) =>
-        MILESTONE_STAGES[m].includes(failStage),
-      ) || BUILD_PIPELINE.find((s) => !done.includes(s.milestone))?.milestone;
-    const step = BUILD_PIPELINE.find((s) => s.milestone === milestone);
-    failure = {
-      stepId: step?.id || BUILD_PIPELINE[0].id,
-      title: readable(failStage || "build"),
-      // A named cause, or our infrastructure, reads in plain words; a person also reads what
-      // their agent printed. Any other failure reads as recorded.
-      detail:
-        status.failure?.person_message ||
-        status.failure?.message ||
-        readable(failStage || ""),
-      retryable: status.failure?.domain === "infrastructure",
-    };
+      milestoneFromStage ||
+      BUILD_PIPELINE.find((s) => !done.includes(s.milestone))?.milestone;
+    const step =
+      (directStepId && BUILD_PIPELINE.find((s) => s.id === directStepId)) ||
+      BUILD_PIPELINE.find((s) => s.milestone === milestone);
+    const stageLabel = stageKnown
+      ? step?.label || readable(failStage || "build")
+      : readable(failStage || "build");
+    const retryable =
+      typeof status.failure?.retryable === "boolean"
+        ? status.failure.retryable
+        : status.failure?.domain === "infrastructure";
+    const failureDetailInput =
+      status.failure || status.public_failure
+        ? {
+            ...(status.failure || {}),
+            public_failure: status.public_failure || status.failure?.public_failure,
+          }
+        : null;
+    failure = captureCopy
+      ? {
+          stepId: step?.id || BUILD_PIPELINE[0].id,
+          stageKnown,
+          code: failCode,
+          title: captureCopy.title,
+          detail: captureCopy.detail,
+          retryable: captureCopy.retryable,
+        }
+      : {
+          stepId: step?.id || BUILD_PIPELINE[0].id,
+          stageKnown,
+          title: stageLabel,
+          // A named cause, or our infrastructure, reads in plain words; never
+          // surface a bare exception class name without an explanation.
+          detail: formatBuildFailureDetail(
+            failureDetailInput,
+            stageKnown ? stageLabel : "",
+            { retryable },
+          ),
+          retryable,
+        };
   }
 
   return { done, running, failure };

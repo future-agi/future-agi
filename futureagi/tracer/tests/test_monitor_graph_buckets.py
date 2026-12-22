@@ -1,0 +1,278 @@
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
+from django.utils import timezone
+
+from tracer.models.monitor import (
+    ComparisonOperatorChoices,
+    MonitorMetricTypeChoices,
+    ThresholdCalculationMethodChoices,
+)
+from tracer.utils.monitor_graphs import (
+    _get_frequency_seconds,
+    _get_graph_bucket_seconds,
+    get_graph_data,
+    get_percentage_change_metric_graph_data,
+    get_static_metric_graph_data,
+)
+
+# Metrics whose graph point is a sum/count over the bucket: one bucket must
+# stay one alert window so the value is comparable with the thresholds.
+ADDITIVE_METRICS = (
+    MonitorMetricTypeChoices.COUNT_OF_ERRORS,
+    MonitorMetricTypeChoices.TOKEN_USAGE,
+)
+
+
+def _make_monitor(
+    *,
+    alert_frequency=5,
+    metric_type=MonitorMetricTypeChoices.COUNT_OF_ERRORS,
+    threshold_type=ThresholdCalculationMethodChoices.STATIC,
+    auto_threshold_time_window=60,
+):
+    return SimpleNamespace(
+        alert_frequency=alert_frequency,
+        metric_type=metric_type,
+        threshold_type=threshold_type,
+        threshold_operator=ComparisonOperatorChoices.GREATER_THAN,
+        critical_threshold_value=10.0,
+        warning_threshold_value=5.0,
+        auto_threshold_time_window=auto_threshold_time_window,
+    )
+
+
+def _patched_graph_reads(fake_builder, fake_analytics, band=(10.0, 2.0)):
+    return (
+        patch(
+            "tracer.utils.monitor_graphs._build_monitor_graph_ch_builder",
+            return_value=fake_builder,
+        ),
+        patch(
+            "tracer.utils.monitor_graphs.AnalyticsQueryService",
+            return_value=fake_analytics,
+        ),
+        patch(
+            "tracer.utils.monitor_graphs._evaluator_percentage_band",
+            return_value=band,
+        ),
+    )
+
+
+def _fake_reads(first_ts):
+    fake_builder = MagicMock()
+    fake_builder.build_time_series_query.return_value = ("SELECT 1", {})
+    fake_analytics = MagicMock()
+    fake_analytics.execute_ch_query.return_value = SimpleNamespace(
+        data=[{"timestamp": first_ts, "value": 42}]
+    )
+    return fake_builder, fake_analytics
+
+
+def test_graph_bucket_adapts_for_today_7d_30d_and_90d_while_keeping_eval_frequency():
+    monitor = _make_monitor(
+        alert_frequency=5, metric_type=MonitorMetricTypeChoices.SPAN_RESPONSE_TIME
+    )
+    end = datetime(2026, 8, 30, 0, 0, tzinfo=UTC)
+
+    # Alert evaluation frequency stays at 5m (300s).
+    assert _get_frequency_seconds(monitor) == 300
+
+    # Short 2h window keeps 5m buckets.
+    assert _get_graph_bucket_seconds(monitor, end - timedelta(hours=2), end) == 300
+    # Today (24h) adapts to 15m buckets.
+    assert _get_graph_bucket_seconds(monitor, end - timedelta(days=1), end) == 900
+    # 7D adapts to 2h buckets (does not collapse into 5m buckets).
+    assert _get_graph_bucket_seconds(monitor, end - timedelta(days=7), end) == 7200
+    # 30D adapts to 12h buckets.
+    assert _get_graph_bucket_seconds(monitor, end - timedelta(days=30), end) == 43200
+    # 90D adapts to 1d buckets.
+    assert _get_graph_bucket_seconds(monitor, end - timedelta(days=90), end) == 86400
+
+
+def test_graph_bucket_never_shrinks_below_monitor_base_frequency():
+    hourly_monitor = _make_monitor(
+        alert_frequency=60, metric_type=MonitorMetricTypeChoices.LLM_RESPONSE_TIME
+    )
+    daily_monitor = _make_monitor(
+        alert_frequency=5,
+        metric_type=MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
+    )
+    end = datetime(2026, 8, 10, 0, 0, tzinfo=UTC)
+
+    # 24h range for a 60m monitor stays at 3600s, not 900s.
+    assert (
+        _get_graph_bucket_seconds(hourly_monitor, end - timedelta(days=1), end) == 3600
+    )
+    # 7D range for a 60m monitor scales up to 7200s.
+    assert (
+        _get_graph_bucket_seconds(hourly_monitor, end - timedelta(days=7), end) == 7200
+    )
+    # Daily token monitor keeps 1-day floor on 7D range.
+    assert (
+        _get_graph_bucket_seconds(daily_monitor, end - timedelta(days=7), end) == 86400
+    )
+
+
+@pytest.mark.parametrize("metric_type", ADDITIVE_METRICS)
+@pytest.mark.parametrize("days", [1, 7, 30, 90])
+def test_additive_metric_graph_bucket_stays_one_alert_window(metric_type, days):
+    # A 5-min count/token monitor: each point must be one 5-min window's
+    # sum, not the sum of 24 windows (7D) drawn against a 5-min threshold.
+    monitor = _make_monitor(alert_frequency=5, metric_type=metric_type)
+    end = datetime(2026, 8, 30, 0, 0, tzinfo=UTC)
+    start = end - timedelta(days=days)
+
+    assert _get_graph_bucket_seconds(monitor, start, end) == 300
+    # The UI's range-derived bucket_seconds (7200 for 7D) must not widen it.
+    assert (
+        _get_graph_bucket_seconds(monitor, start, end, requested_bucket_seconds=7200)
+        == 300
+    )
+
+
+@pytest.mark.parametrize("days", [1, 7, 90])
+@pytest.mark.parametrize(
+    "metric_type",
+    [
+        MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
+        MonitorMetricTypeChoices.DAILY_COST,
+    ],
+)
+def test_daily_spend_metrics_graph_one_day_per_point(metric_type, days):
+    # DAILY_* monitors compare a trailing-day sum with their threshold, so a
+    # 5-min DAILY_COST monitor graphs daily sums, not 5-min (or 2h) sums.
+    monitor = _make_monitor(alert_frequency=5, metric_type=metric_type)
+    end = datetime(2026, 8, 30, 0, 0, tzinfo=UTC)
+    start = end - timedelta(days=days)
+
+    assert _get_frequency_seconds(monitor) == 86400
+    assert _get_graph_bucket_seconds(monitor, start, end) == 86400
+    assert (
+        _get_graph_bucket_seconds(monitor, start, end, requested_bucket_seconds=7200)
+        == 86400
+    )
+
+
+def test_monthly_spend_metric_keeps_its_trailing_window_bucket():
+    end = datetime(2026, 8, 30, 0, 0, tzinfo=UTC)
+    monthly = _make_monitor(metric_type=MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT)
+
+    assert (
+        _get_graph_bucket_seconds(monthly, end - timedelta(days=400), end) == 30 * 86400
+    )
+
+
+def test_static_and_percentage_change_graph_queries_pass_adapted_bucket_size():
+    end = datetime(2026, 8, 8, 0, 0, tzinfo=UTC)
+    start_7d = end - timedelta(days=7)
+    fake_builder, fake_analytics = _fake_reads(start_7d)
+
+    static_monitor = _make_monitor(
+        alert_frequency=5, metric_type=MonitorMetricTypeChoices.SPAN_RESPONSE_TIME
+    )
+    builder_patch, analytics_patch, _ = _patched_graph_reads(
+        fake_builder, fake_analytics
+    )
+    with builder_patch, analytics_patch:
+        rows = get_static_metric_graph_data(static_monitor, start_7d, end)
+
+    assert len(rows) == 1
+    assert fake_builder.build_time_series_query.call_args.args[3] == 7200
+
+    pct_monitor = _make_monitor(
+        alert_frequency=5,
+        metric_type=MonitorMetricTypeChoices.SPAN_RESPONSE_TIME,
+        threshold_type=ThresholdCalculationMethodChoices.PERCENTAGE_CHANGE,
+    )
+    fake_builder.build_time_series_query.reset_mock()
+    builder_patch, analytics_patch, band_patch = _patched_graph_reads(
+        fake_builder, fake_analytics
+    )
+    with builder_patch, analytics_patch, band_patch:
+        result = get_percentage_change_metric_graph_data(pct_monitor, start_7d, end)
+
+    assert fake_builder.build_time_series_query.call_args.args[3] == 7200
+    assert (
+        result["alert_bar_data"][0]["end_timestamp"]
+        == (start_7d + timedelta(seconds=7200)).isoformat()
+    )
+
+
+def test_additive_static_and_percentage_graph_queries_use_alert_window_bucket():
+    end = datetime(2026, 8, 8, 0, 0, tzinfo=UTC)
+    start_7d = end - timedelta(days=7)
+    fake_builder, fake_analytics = _fake_reads(start_7d)
+
+    static_monitor = _make_monitor(alert_frequency=5)
+    builder_patch, analytics_patch, _ = _patched_graph_reads(
+        fake_builder, fake_analytics
+    )
+    with builder_patch, analytics_patch:
+        get_static_metric_graph_data(static_monitor, start_7d, end, bucket_seconds=7200)
+
+    assert fake_builder.build_time_series_query.call_args.args[3] == 300
+
+    pct_monitor = _make_monitor(
+        alert_frequency=5,
+        threshold_type=ThresholdCalculationMethodChoices.PERCENTAGE_CHANGE,
+    )
+    fake_builder.build_time_series_query.reset_mock()
+    builder_patch, analytics_patch, band_patch = _patched_graph_reads(
+        fake_builder, fake_analytics
+    )
+    with builder_patch, analytics_patch, band_patch:
+        result = get_percentage_change_metric_graph_data(
+            pct_monitor, start_7d, end, bucket_seconds=7200
+        )
+
+    assert fake_builder.build_time_series_query.call_args.args[3] == 300
+    assert (
+        result["alert_bar_data"][0]["end_timestamp"]
+        == (start_7d + timedelta(seconds=300)).isoformat()
+    )
+
+
+@pytest.mark.parametrize(
+    "start,end",
+    [
+        # Naive start (``...T00:00:00`` from the API) with an aware end.
+        (datetime(2026, 8, 1, 0, 0), datetime(2026, 8, 8, 0, 0, tzinfo=UTC)),
+        # Aware start with a naive end.
+        (datetime(2026, 8, 1, 0, 0, tzinfo=UTC), datetime(2026, 8, 8, 0, 0)),
+    ],
+)
+def test_graph_bucket_accepts_mixed_naive_and_aware_bounds(start, end):
+    monitor = _make_monitor(
+        alert_frequency=5, metric_type=MonitorMetricTypeChoices.SPAN_RESPONSE_TIME
+    )
+
+    assert _get_graph_bucket_seconds(monitor, start, end) == 7200
+
+
+def test_static_graph_with_naive_start_and_no_end_reads_data():
+    # graph_data/preview_graph with ``start_date`` lacking a timezone and no
+    # ``end_date``: the end defaults to the aware timezone.now().
+    naive_start = (timezone.now() - timedelta(days=7)).replace(tzinfo=None)
+    fake_builder, fake_analytics = _fake_reads(timezone.now())
+    monitor = _make_monitor(
+        alert_frequency=5, metric_type=MonitorMetricTypeChoices.SPAN_RESPONSE_TIME
+    )
+    builder_patch, analytics_patch, _ = _patched_graph_reads(
+        fake_builder, fake_analytics
+    )
+    with builder_patch, analytics_patch:
+        rows = get_static_metric_graph_data(monitor, naive_start, None)
+
+    assert len(rows) == 1
+    assert fake_builder.build_time_series_query.call_args.args[3] == 7200
+
+
+def test_get_graph_data_returns_anomaly_not_supported_for_anomaly_monitors():
+    anomaly_monitor = _make_monitor(
+        threshold_type=ThresholdCalculationMethodChoices.ANOMALY_DETECTION
+    )
+    result = get_graph_data(anomaly_monitor)
+    assert result == {"graph_data": [], "reason": "anomaly_not_supported"}

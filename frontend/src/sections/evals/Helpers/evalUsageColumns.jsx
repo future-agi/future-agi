@@ -247,8 +247,8 @@ const renderResult = ({ getValue, row: tableRow }) => {
       >
         <Iconify
           icon="solar:danger-triangle-linear"
-          width="14px"
-          height="14px"
+          width="13px"
+          height="13px"
         />
       </Box>
     </CustomTooltip>
@@ -325,8 +325,19 @@ const renderSource = ({ getValue }) => {
   );
 };
 
-const renderVersion = ({ getValue }) => {
+const renderVersion = ({ getValue, row: tableRow }) => {
   const v = getValue();
+  if (tableRow?.original?.detail?.working_copy || v === "Working copy") {
+    return (
+      <Typography
+        variant="s3"
+        noWrap
+        sx={{ color: "status.warning.fg", fontWeight: 500 }}
+      >
+        Working copy
+      </Typography>
+    );
+  }
   if (v == null || v === "")
     return (
       <Typography variant="s2" color="text.disabled">
@@ -362,7 +373,7 @@ const renderFeedback = ({ row: tableRow }) => {
             color: "text.tertiary",
           }}
         >
-          <Iconify icon="solar:widget-4-linear" width={12} />
+          <Iconify icon="solar:widget-4-linear" width={11} />
           <Typography
             variant="s3"
             sx={{ fontVariantNumeric: "tabular-nums", color: "inherit" }}
@@ -380,7 +391,7 @@ const renderFeedback = ({ row: tableRow }) => {
     <Tooltip title={`Feedback: ${fb.value}`}>
       <Iconify
         icon={fb.value === "passed" ? "solar:like-bold" : "solar:dislike-bold"}
-        width={14}
+        width={13}
         sx={{
           color:
             fb.value === "passed" ? "status.success.fg" : "status.danger.fg",
@@ -427,7 +438,7 @@ const COLUMN_DEFS = {
   input: { meta: { flex: 2 }, minSize: 200, cell: renderInput },
   reason: { meta: { flex: 1.5 }, minSize: 150, cell: renderReason },
   source: { size: 100, cell: renderSource },
-  version: { size: 80, cell: renderVersion },
+  version: { size: 105, cell: renderVersion },
   feedback: {
     header: "",
     size: 50,

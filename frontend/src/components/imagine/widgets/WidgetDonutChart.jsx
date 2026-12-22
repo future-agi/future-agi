@@ -30,7 +30,7 @@ export default function WidgetDonutChart({ config }) {
               ? {
                   show: true,
                   label: config.centerLabel,
-                  fontSize: "12px",
+                  fontSize: "11px",
                   fontWeight: 600,
                 }
               : { show: false },
@@ -39,7 +39,7 @@ export default function WidgetDonutChart({ config }) {
       },
     },
     dataLabels: { enabled: false },
-    legend: { position: "bottom", fontSize: "12px" },
+    legend: { position: "bottom", fontSize: "11px" },
     tooltip: { theme: isDark ? "dark" : "light" },
     stroke: { width: isDark ? 1 : 2, colors: [theme.palette.background.paper] },
   };

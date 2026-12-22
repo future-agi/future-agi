@@ -44,6 +44,7 @@ SPAN_METRICS = [
     "token_usage",
     "daily_tokens_spent",
     "monthly_tokens_spent",
+    "daily_cost",
 ]
 
 # (eval_output_type, threshold_metric_value)
@@ -65,13 +66,15 @@ EXPECTED_VALUE: dict[str, Any] = {
     "count_of_errors": 2,
     "error_rates_for_function_calling": pytest.approx(1.0),
     "error_free_session_rates": pytest.approx(0.5),
-    "service_provider_error_rates": pytest.approx(0.0),
+    # openai (s2) and anthropic (s5) each had an ERROR span: 2 of 2 providers.
+    "service_provider_error_rates": pytest.approx(1.0),
     "llm_api_failure_rates": pytest.approx(1 / 3),
     "span_response_time": pytest.approx(172.0),
     "llm_response_time": pytest.approx(800 / 3),
     "token_usage": 350,
     "daily_tokens_spent": 350,
     "monthly_tokens_spent": 350,
+    "daily_cost": pytest.approx(0.75),
 }
 EXPECTED_EVAL_VALUE = {
     "SCORE": pytest.approx(0.75),
@@ -125,6 +128,7 @@ def _span(
     total_tokens: int,
     provider: str,
     trace_session_id: str | None,
+    cost: float = 0.0,
 ) -> dict[str, Any]:
     return {
         "id": span_id,
@@ -140,6 +144,7 @@ def _span(
         "created_at": start_time,
         "latency_ms": latency_ms,
         "total_tokens": total_tokens,
+        "cost": cost,
         "provider": provider,
         "trace_session_id": trace_session_id,
     }
@@ -173,7 +178,7 @@ def _delete_sync(client: Any, table: str, where: str, params: dict[str, Any]) ->
 
 
 @pytest.fixture(scope="module")
-def seeded():
+def seeded(request):
     """Seed the tiny dataset; SKIPs when CH is down (either interface)."""
     import clickhouse_connect
 
@@ -196,6 +201,7 @@ def seeded():
         _execute("SELECT 1", {})
     except Exception as exc:  # pragma: no cover - env-dependent
         pytest.skip(f"CH native (query-service) interface not reachable ({exc!r})")
+    request.getfixturevalue("ch_eval_logger_table")
 
     sess_a = str(uuid.uuid4())
     strad_old = str(uuid.uuid4())
@@ -215,6 +221,7 @@ def seeded():
             total_tokens=100,
             provider="openai",
             trace_session_id=sess_a,
+            cost=0.25,
         ),
         _span(
             s2,
@@ -235,6 +242,7 @@ def seeded():
             total_tokens=200,
             provider="anthropic",
             trace_session_id=strad_old,
+            cost=0.5,
         ),
         _span(
             s4,
@@ -431,7 +439,9 @@ class TestMonitorMetricsExecutionSmoke:
         value = _execute(sql, params).data[0]["value"]
         assert value == pytest.approx(0.5)
 
-    @pytest.mark.parametrize("metric_type", ["token_usage", "span_response_time"])
+    @pytest.mark.parametrize(
+        "metric_type", ["token_usage", "span_response_time", "daily_cost"]
+    )
     def test_empty_window_value_is_null(self, seeded, metric_type: str):
         """No data must read as NULL (never 0, never NaN) — a 0/NaN would
         falsely fire LESS_THAN monitors."""

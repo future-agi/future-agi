@@ -1,0 +1,632 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.uberfreight.com/",
+    "sha256": "1b29ce5c56937378650481f9394e8afd3d51b81404815d8951ff0e55f835b133"
+  },
+  "tools": [
+    {
+      "name": "list_ftl_quotes",
+      "title": "List Uber Freight ftl quotes",
+      "description": "Retrieve a paginated list of ftl quotes from Uber Freight.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/quotes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ftl quotes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uberfreight.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ftl_quote",
+      "title": "Get Uber Freight ftl quote",
+      "description": "Fetch full details for one Uber Freight ftl quote by quote_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/quotes/{quote_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quote_id": {
+            "type": "string",
+            "description": "Uber Freight ftl quote identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uberfreight.com",
+        "required": [
+          "quote_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ftl_quote",
+      "title": "Create Uber Freight ftl quote",
+      "description": "Create a new ftl quote record in Uber Freight.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/quotes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "origin_zip": {
+            "type": "string",
+            "description": "Pickup 5-digit ZIP"
+          },
+          "dest_zip": {
+            "type": "string",
+            "description": "Delivery ZIP"
+          },
+          "equipment_type": {
+            "type": "string",
+            "description": "DRY_VAN or REEFER"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uberfreight.com",
+        "required": [
+          "origin_zip",
+          "dest_zip",
+          "equipment_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_freight_loads",
+      "title": "List Uber Freight freight loads",
+      "description": "Retrieve a paginated list of freight loads from Uber Freight.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/loads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum freight loads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uberfreight.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_freight_load",
+      "title": "Get Uber Freight freight load",
+      "description": "Fetch full details for one Uber Freight freight load by load_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/loads/{load_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "load_id": {
+            "type": "string",
+            "description": "Uber Freight freight load identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uberfreight.com",
+        "required": [
+          "load_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_freight_load",
+      "title": "Create Uber Freight freight load",
+      "description": "Create a new freight load record in Uber Freight.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/loads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quote_id": {
+            "type": "string",
+            "description": "Accepted FTL quote ID"
+          },
+          "pickup_facility": {
+            "type": "object",
+            "description": "Origin dock contact info"
+          },
+          "delivery_facility": {
+            "type": "object",
+            "description": "Consignee dock info"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uberfreight.com",
+        "required": [
+          "quote_id",
+          "pickup_facility",
+          "delivery_facility"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_freight_load",
+      "title": "Update Uber Freight freight load",
+      "description": "Update fields on an existing Uber Freight freight load.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/loads/{load_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "load_id": {
+            "type": "string",
+            "description": "Uber Freight freight load identifier"
+          },
+          "quote_id": {
+            "type": "string",
+            "description": "Accepted FTL quote ID"
+          },
+          "pickup_facility": {
+            "type": "object",
+            "description": "Origin dock contact info"
+          },
+          "delivery_facility": {
+            "type": "object",
+            "description": "Consignee dock info"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uberfreight.com",
+        "required": [
+          "load_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_freight_load",
+      "title": "Delete Uber Freight freight load",
+      "description": "Permanently delete a freight load from Uber Freight.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/loads/{load_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "load_id": {
+            "type": "string",
+            "description": "Uber Freight freight load identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uberfreight.com",
+        "required": [
+          "load_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_load_documents",
+      "title": "List Uber Freight load documents",
+      "description": "Retrieve a paginated list of load documents from Uber Freight.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/loads/{load_id}/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "load_id": {
+            "type": "string",
+            "description": "Uber Freight load UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum load documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uberfreight.com",
+        "required": [
+          "load_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_load_document",
+      "title": "Get Uber Freight load document",
+      "description": "Fetch full details for one Uber Freight load document by doc_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/loads/{load_id}/documents/{doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "load_id": {
+            "type": "string",
+            "description": "Uber Freight load UUID"
+          },
+          "doc_id": {
+            "type": "string",
+            "description": "Uber Freight load document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uberfreight.com",
+        "required": [
+          "load_id",
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_load_document",
+      "title": "Create Uber Freight load document",
+      "description": "Create a new load document record in Uber Freight.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/loads/{load_id}/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "load_id": {
+            "type": "string",
+            "description": "Uber Freight load UUID"
+          },
+          "doc_type": {
+            "type": "string",
+            "description": "BOL, POD, or LUMPER_RECEIPT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uberfreight.com",
+        "required": [
+          "load_id",
+          "doc_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_freight_facilities",
+      "title": "List Uber Freight freight facilities",
+      "description": "Retrieve a paginated list of freight facilities from Uber Freight.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/facilities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum freight facilities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uberfreight.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_freight_facility",
+      "title": "Get Uber Freight freight facility",
+      "description": "Fetch full details for one Uber Freight freight facility by facility_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/facilities/{facility_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "facility_id": {
+            "type": "string",
+            "description": "Uber Freight freight facility identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uberfreight.com",
+        "required": [
+          "facility_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_freight_facility",
+      "title": "Create Uber Freight freight facility",
+      "description": "Create a new freight facility record in Uber Freight.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/facilities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Shipper warehouse name"
+          },
+          "address": {
+            "type": "object",
+            "description": "Facility street address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uberfreight.com",
+        "required": [
+          "name",
+          "address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_freight_facility",
+      "title": "Update Uber Freight freight facility",
+      "description": "Update fields on an existing Uber Freight freight facility.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/facilities/{facility_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "facility_id": {
+            "type": "string",
+            "description": "Uber Freight freight facility identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Shipper warehouse name"
+          },
+          "address": {
+            "type": "object",
+            "description": "Facility street address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uberfreight.com",
+        "required": [
+          "facility_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "book_spot_load",
+      "title": "Book Uber Freight spot quote",
+      "description": "Instantly lock guaranteed capacity and rate on an active spot quote.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/quotes/{quote_id}/book"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quote_id": {
+            "type": "string",
+            "description": "Uber Freight quote UUID"
+          },
+          "reference_number": {
+            "type": "string",
+            "description": "Shipper PO reference"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uberfreight.com",
+        "required": [
+          "quote_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "track_ftl_milestones",
+      "title": "Track Uber Freight GPS milestones",
+      "description": "Retrieve live truck GPS coordinates and facility arrival/departure times.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/loads/{load_id}/tracking"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "load_id": {
+            "type": "string",
+            "description": "Uber Freight load UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uberfreight.com",
+        "required": [
+          "load_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

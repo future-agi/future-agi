@@ -484,6 +484,13 @@ def legacy_source(payload: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
                 "subfolder": source.get("subfolder"),
             }
         )
+    if kind == "bundle":
+        return Kind.BUNDLE, _clean(
+            {
+                "archive_artifact_id": str(source.get("archive_artifact_id") or ""),
+                "bundle_artifact_id": str(source.get("bundle_artifact_id") or ""),
+            }
+        )
     if kind == "archive":
         return Kind.ARCHIVE, _clean(
             {"archive_artifact_id": str(source.get("archive_artifact_id") or "")}
@@ -785,8 +792,8 @@ def _note_unverified(version: Any, revision: str, key: str) -> None:
 
 
 def _unchanged(models: Models, job: Any, revision: str) -> bool:
-    """An already versioned environment whose archive is still its default's."""
-    if job.environment_version_id is None:
+    """An environment with both pins whose archive is still its default's."""
+    if job.environment_version_id is None or job.suite_version_id is None:
         return False
     default = (
         _live(models.HarnessEnvironmentVersion)
@@ -1177,7 +1184,7 @@ def _backfill_once(models: Models, job: Any, result: BackfillResult) -> bool:
             if update_fields:
                 locked.save(update_fields=[*update_fields, "updated_at"])
             return True
-        update_fields: list[str] = []
+        update_fields = []
         if record:
             first = locked.environment_version_id is None
             defaults = (locked.environment_version_id, locked.suite_version_id)
@@ -1290,7 +1297,12 @@ def backfill_environment(
         if job.environment_id is not None:
             result.outcome = "not_environment"
             return result
-        if not str(_metadata(job).get("authoring_object_key") or "").strip():
+        # A key not written for this environment is no archive of its own.
+        if not archives.own_key(
+            job,
+            _metadata(job).get("authoring_object_key"),
+            archives.AUTHORING_KEY_ROOTS,
+        ):
             result.outcome = "no_archive"
             return result
         if _backfill_once(models, job, result):

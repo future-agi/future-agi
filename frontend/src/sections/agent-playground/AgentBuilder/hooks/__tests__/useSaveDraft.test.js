@@ -105,6 +105,18 @@ describe("useSaveDraft", () => {
     expect(mockSaveDraftMutation).not.toHaveBeenCalled();
   });
 
+  it("sends the edited version as the draft's base_version_id", () => {
+    setStoreState({
+      currentAgent: { id: "g1", version_id: "v1", is_draft: false },
+    });
+    const { result } = renderHook(() => useSaveDraft());
+
+    act(() => result.current.saveDraft());
+
+    const { payload } = mockCreateVersionMutation.mock.calls[0][0];
+    expect(payload.base_version_id).toBe("v1");
+  });
+
   it("calls onCreateDraft callback on successful POST", () => {
     setStoreState({
       currentAgent: { id: "g1", version_id: "v1", is_draft: false },
@@ -531,6 +543,10 @@ describe("useSaveDraft – ensureDraft", () => {
 
     // Single POST fired
     expect(mockCreateVersionMutation).toHaveBeenCalledTimes(1);
+    // The draft is based on the version being edited
+    expect(
+      mockCreateVersionMutation.mock.calls[0][0].payload.base_version_id,
+    ).toBe("v1");
 
     let firstResult;
     let secondResult;
@@ -638,5 +654,89 @@ describe("useSaveDraft – ensureDraft", () => {
     expect(edges[0].id).toBe("backend-edge-snake");
     expect(edges[0].source).toBe(remappedSource);
     expect(edges[0].target).toBe(remappedTarget);
+  });
+
+  it("rejoins the pending draft creation across concurrent ensureDraft callers after confirmation", async () => {
+    setStoreState({
+      currentAgent: { id: "g1", version_id: "v1", is_draft: false },
+      _isNodeFormDirty: true,
+    });
+    const { result } = renderHook(() => useSaveDraft());
+
+    let firstPromise;
+    let secondPromise;
+    await act(async () => {
+      firstPromise = result.current.ensureDraft();
+      secondPromise = result.current.ensureDraft();
+    });
+
+    const { draftConfirmDialog } = useAgentPlaygroundStore.getState();
+    expect(draftConfirmDialog.open).toBe(true);
+    expect(draftConfirmDialog.pending).toHaveLength(2);
+    expect(mockCreateVersionMutation).not.toHaveBeenCalled();
+
+    await act(async () => {
+      useAgentPlaygroundStore.getState().confirmDraftDialog();
+    });
+
+    await act(async () => {
+      vi.advanceTimersByTime(200);
+    });
+
+    expect(mockCreateVersionMutation).toHaveBeenCalledTimes(1);
+
+    let firstResult;
+    let secondResult;
+    await act(async () => {
+      const mutationCall = mockCreateVersionMutation.mock.calls[0];
+      mutationCall[1].onSuccess({ data: { result: { version_id: "v-new" } } });
+      [firstResult, secondResult] = await Promise.all([
+        firstPromise,
+        secondPromise,
+      ]);
+    });
+
+    expect(firstResult).toBe("created");
+    expect(secondResult).toBe("created");
+  });
+
+  it("resolves concurrent ensureDraft callers to false when the shared confirmation dialog is cancelled", async () => {
+    setStoreState({
+      currentAgent: { id: "g1", version_id: "v1", is_draft: false },
+      _isNodeFormDirty: true,
+    });
+    const { result } = renderHook(() => useSaveDraft());
+
+    let firstPromise;
+    let secondPromise;
+    await act(async () => {
+      firstPromise = result.current.ensureDraft();
+      secondPromise = result.current.ensureDraft();
+    });
+
+    const { draftConfirmDialog } = useAgentPlaygroundStore.getState();
+    expect(draftConfirmDialog.open).toBe(true);
+    expect(draftConfirmDialog.pending).toHaveLength(2);
+
+    let firstResult;
+    let secondResult;
+    await act(async () => {
+      useAgentPlaygroundStore.getState().closeDraftConfirmDialog();
+      [firstResult, secondResult] = await Promise.all([
+        firstPromise,
+        secondPromise,
+      ]);
+    });
+
+    await act(async () => {
+      vi.advanceTimersByTime(200);
+    });
+
+    expect(firstResult).toBe(false);
+    expect(secondResult).toBe(false);
+    expect(mockCreateVersionMutation).not.toHaveBeenCalled();
+    expect(useAgentPlaygroundStore.getState().currentAgent.is_draft).toBe(
+      false,
+    );
   });
 });

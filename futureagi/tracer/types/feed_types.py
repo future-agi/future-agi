@@ -62,7 +62,7 @@ class FeedListRow:
     cluster_id: str
     source: str  # "scanner" | "eval"
     error: ErrorName
-    status: str  # escalating | for_review | acknowledged | resolved
+    status: str  # escalating | for_review | reopened | acknowledged | resolved
     severity: str  # critical | high | medium | low (mapped from Priority)
     occurrences: int  # error_count
     trace_count: int  # unique_traces
@@ -76,6 +76,7 @@ class FeedListRow:
     # "voice" | "text" — inherited from the project (voice simulator agent),
     # decides the per-trace surface (call player vs text evidence) in the FE.
     modality: str = "text"
+    voice_provider: str | None = None
     model: str | None = None
     model_version: str | None = None
     project: str | None = None
@@ -90,6 +91,7 @@ class FeedListRow:
     severity_reason: str = ""
     status_origin: str = "legacy_unknown"
     status_revision: int = 0
+    status_changed_at: datetime | None = None
     escalation: FeedEscalation | None = None
     escalation_error: str | None = None
 
@@ -119,6 +121,7 @@ class FeedStats:
     for_review: int
     resolved: int
     affected_users: int
+    reopened: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -152,9 +155,8 @@ class RcaSummary:
     evidence_trace_ids: list[str] = field(default_factory=list)
     analyzed_at: datetime | None = None
     failures_at_run: int | None = None
-    # Investigation trail (reasoning + tool events), not an observability trace.
-    # The Analyze tab replays the full run, not just the synthesis.
-    trace: list[dict] = field(default_factory=list)
+    # Investigation trail is loaded lazily via /rca-trace/; stays None on core detail.
+    trace: list[dict] | None = None
 
 
 @dataclass
@@ -209,6 +211,8 @@ class KeyMoment:
 
     kevinified: str
     verbatim: str
+    # The trace the moment is read from, for the recording gate; not serialized.
+    trace_id: str | None = None
 
 
 @dataclass
@@ -304,6 +308,7 @@ class OverviewResponse:
     # Total members in the cluster — representative_traces is capped by
     # rep_limit, so the FE needs this to render "showing N of M".
     representative_total: int = 0
+    voice_provider: str | None = None
 
 
 # ---------------------------------------------------------------------------

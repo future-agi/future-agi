@@ -29,6 +29,7 @@ func buildAttrs() pcommon.Map {
 	m.PutEmptyMap("nested").PutStr("k", "v")
 	m.PutStr("llm.prompt.0.role", "user")      // overflow prefix
 	m.PutStr("input.value", "Hi")              // overflow prefix
+	m.PutStr("raw_log", `{"id":"call_1"}`)     // overflow prefix (voice blob, string-typed)
 	return m
 }
 
@@ -82,6 +83,70 @@ func TestSplit(t *testing.T) {
 	if _, ok := of["input.value"]; !ok {
 		t.Errorf("input.value must overflow (caller reads from overflow to fill `input`)")
 	}
+	if _, ok := of["raw_log"]; !ok {
+		t.Errorf("raw_log must overflow (heavy voice blob kept off hot attrs_string reads)")
+	}
+	if _, ok := str["raw_log"]; ok {
+		t.Errorf("raw_log must NOT land in attrs_string")
+	}
+}
+
+func TestSplitRawLogRouting(t *testing.T) {
+	t.Run("map-typed raw_log keeps object shape in overflow", func(t *testing.T) {
+		a := pcommon.NewMap()
+		raw := a.PutEmptyMap("raw_log")
+		raw.PutStr("id", "call_2")
+		raw.PutStr("status", "ended")
+
+		str := map[string]string{}
+		num := map[string]float64{}
+		bl := map[string]uint8{}
+		of := map[string]any{}
+		Split(a, str, num, bl, of)
+
+		if _, ok := str["raw_log"]; ok {
+			t.Fatalf("map-typed raw_log must NOT land in attrs_string")
+		}
+		got, ok := of["raw_log"].(map[string]any)
+		if !ok {
+			t.Fatalf("map-typed raw_log expected map[string]any in overflow, got %T", of["raw_log"])
+		}
+		if got["id"] != "call_2" || got["status"] != "ended" {
+			t.Errorf("unexpected raw_log object in overflow: %#v", got)
+		}
+	})
+
+	t.Run("raw_log matches exact or dotted key without catching sibling names", func(t *testing.T) {
+		a := pcommon.NewMap()
+		a.PutStr("raw_log.summary", "short")
+		a.PutStr("raw_logs", "keep-in-string")
+		a.PutStr("raw_log_url", "https://example.test/log")
+
+		str := map[string]string{}
+		num := map[string]float64{}
+		bl := map[string]uint8{}
+		of := map[string]any{}
+		Split(a, str, num, bl, of)
+
+		if _, ok := of["raw_log.summary"]; !ok {
+			t.Errorf("raw_log.summary should route to overflow")
+		}
+		if _, ok := str["raw_log.summary"]; ok {
+			t.Errorf("raw_log.summary must NOT land in attrs_string")
+		}
+		if str["raw_logs"] != "keep-in-string" {
+			t.Errorf("raw_logs should stay in attrs_string, got %q", str["raw_logs"])
+		}
+		if _, ok := of["raw_logs"]; ok {
+			t.Errorf("raw_logs must NOT route to overflow")
+		}
+		if str["raw_log_url"] != "https://example.test/log" {
+			t.Errorf("raw_log_url should stay in attrs_string, got %q", str["raw_log_url"])
+		}
+		if _, ok := of["raw_log_url"]; ok {
+			t.Errorf("raw_log_url must NOT route to overflow")
+		}
+	})
 }
 
 func TestOverflowToJSON(t *testing.T) {
@@ -350,5 +415,34 @@ func TestDeriveHotKeys_UserCost(t *testing.T) {
 	hk = DeriveHotKeys(nil, map[string]float64{"gen_ai.usage.input_tokens": 10})
 	if hk.CostUserSet {
 		t.Fatalf("CostUserSet must be false without cost attrs")
+	}
+}
+
+// The Postgres copy drops NUL characters from jsonb keys, so a key split by
+// them is stored inside the file-read namespace and is matched as stored.
+func TestIsFileReadKeyMatchesAKeyAsStored(t *testing.T) {
+	for _, key := range []string{
+		"fi.skill.files_read",
+		"fi.skill.files\x00_read.path",
+		"\x00fi.skill.files_read.ordinal",
+		"fi.skill.files_read\x00",
+	} {
+		if !IsFileReadKey(key) {
+			t.Errorf("IsFileReadKey(%q) = false, want true", key)
+		}
+	}
+	if IsFileReadKey("fi.skill.load.root_file") {
+		t.Error("IsFileReadKey matched a key outside the namespace")
+	}
+}
+
+func TestSplitDropsAFileReadKeySplitByNUL(t *testing.T) {
+	attrs := pcommon.NewMap()
+	attrs.PutStr("fi.skill.files\x00_read.path", "private-value")
+	attrsString := map[string]string{}
+	overflow := map[string]any{}
+	Split(attrs, attrsString, map[string]float64{}, map[string]uint8{}, overflow)
+	if len(attrsString) != 0 || len(overflow) != 0 {
+		t.Fatalf("a NUL-split file-read key was kept: %v %v", attrsString, overflow)
 	}
 }
