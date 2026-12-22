@@ -1934,16 +1934,33 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     cred = providers.select_for_update().get()
                 except AgentccProviderCredential.DoesNotExist:
                     cred = None
-                if create_only and cred is not None:
-                    if not cred.is_active:
-                        return self._gm.bad_request(
-                            "A provider with this name already exists but is turned "
-                            "off. Re-enable or remove it before adding it again."
+                if create_only:
+                    existing_match = cred
+                    if existing_match is None:
+                        ci_org_rows = (
+                            AgentccProviderCredential.no_workspace_objects.filter(
+                                organization=org,
+                                provider_name__iexact=provider_name,
+                                deleted=False,
+                            )
                         )
-                    return self._gm.bad_request(
-                        "A provider with this name already exists. "
-                        "Edit that provider instead."
-                    )
+                        ci_in_scope = _providers_in_scope(request, ci_org_rows)
+                        existing_match = ci_in_scope.select_for_update().first()
+                        if existing_match is None and ci_org_rows.exists():
+                            return self._gm.not_found(
+                                f"Provider '{provider_name}' not found"
+                            )
+                    if existing_match is not None:
+                        if not existing_match.is_active:
+                            return self._gm.bad_request(
+                                "A provider with this name already exists but is "
+                                "turned off. Re-enable or remove it before adding "
+                                "it again."
+                            )
+                        return self._gm.bad_request(
+                            "A provider with this name already exists. "
+                            "Edit that provider instead."
+                        )
                 # Recheck against the row we will actually update, not the earlier read.
                 if errors := limit_errors(provider_config, cred):
                     return self._gm.bad_request(errors)
