@@ -57,7 +57,6 @@ vi.mock("src/utils/logger", () => ({
 vi.mock("src/components/RegionSelect", () => ({ default: () => null }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("src/components/svg-color", () => ({ default: () => null }));
-vi.mock("../RightSectionAuth", () => ({ default: () => null }));
 vi.mock("../password-sent-view", () => ({ default: () => null }));
 
 async function fillAndSubmit() {
