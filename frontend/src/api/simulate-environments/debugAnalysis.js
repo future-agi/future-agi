@@ -52,6 +52,7 @@ export function mapDebugAnalysis(raw) {
     status,
     isWorking: DEBUG_ANALYSIS_WORKING_STATES.includes(status),
     groupingPending: groupingIsLive(report),
+    recordedAt: report?.recorded_at ?? null,
     errorMessage: raw?.error_message ?? null,
     cost: cost && {
       status: cost.status,
@@ -167,10 +168,14 @@ export function useDebugAnalysis(executionId, { poll = true } = {}) {
   });
 
   const requestMutation = useMutation({
-    mutationFn: () =>
+    mutationFn: ({ force = false } = {}) =>
       axios
         // The route's contract is an explicit empty object, not a missing body.
-        .post(endpoints.testExecutions.debugAnalysis(executionId), {})
+        .post(
+          endpoints.testExecutions.debugAnalysis(executionId),
+          {},
+          force ? { params: { force: "true" } } : undefined,
+        )
         .then((res) => res.data),
     // A read still on its way (a reopen re-enables the query) was sent before
     // this request; if it landed after, it would overwrite the new status.
@@ -193,7 +198,8 @@ export function useDebugAnalysis(executionId, { poll = true } = {}) {
     isLoading: !!executionId && query.isPending,
     loadError: query.error,
     refetch: query.refetch,
-    request: requestMutation.mutate,
+    request: () => requestMutation.mutate({ force: false }),
+    rerun: () => requestMutation.mutate({ force: true }),
     isRequesting: requestMutation.isPending,
     requestError: requestMutation.error,
   };

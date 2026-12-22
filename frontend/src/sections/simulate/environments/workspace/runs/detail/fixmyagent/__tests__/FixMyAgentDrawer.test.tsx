@@ -31,7 +31,11 @@ const { default: FixMyAgentDrawer } = await import("../FixMyAgentDrawer");
 const TOO_FEW = "You need at least 15 connected calls to debug failures.";
 
 const renderDrawer = (
-  overrides: { diagnosisOnly?: boolean; blockedReason?: string | null } = {},
+  overrides: {
+    diagnosisOnly?: boolean;
+    blockedReason?: string | null;
+    evalsUpdatedAt?: string | null;
+  } = {},
 ) => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -45,6 +49,7 @@ const renderDrawer = (
         stats={{ failed: 1 }}
         blockedReason={overrides.blockedReason ?? null}
         diagnosisOnly={overrides.diagnosisOnly ?? false}
+        evalsUpdatedAt={overrides.evalsUpdatedAt ?? null}
         onLaunch={() => {}}
         onViewCalls={() => {}}
       />
@@ -320,5 +325,73 @@ describe("FixMyAgentDrawer diagnosis-only gating (A7)", () => {
       await screen.findByRole("button", { name: "Run Epoch" }),
     ).toBeVisible();
     expect(screen.queryByTestId("diagnosis-only-note")).not.toBeInTheDocument();
+  });
+});
+
+describe("FixMyAgentDrawer re-run after eval changes", () => {
+  it("shows stale notice when evals updated after recorded_at and triggers force rerun", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        status: "completed",
+        report: { recorded_at: "2026-12-20T10:00:00Z", grouping_status: "completed" },
+        summary: {
+          measured_call_count: 15,
+          broken_goal_count: 1,
+          broken_call_count: 2,
+        },
+        goals: [],
+        one_offs: [],
+      },
+    });
+    axios.post.mockResolvedValueOnce({
+      data: {
+        status: "pending",
+        report: null,
+        summary: null,
+        goals: [],
+        one_offs: [],
+      },
+    });
+
+    const user = userEvent.setup();
+    renderDrawer({ evalsUpdatedAt: "2026-12-20T11:00:00Z" });
+
+    expect(
+      await screen.findByText("Evals changed since this diagnosis ran."),
+    ).toBeVisible();
+
+    const rerunBtn = screen.getByRole("button", { name: "Re-run analysis" });
+    expect(rerunBtn).toBeEnabled();
+    await user.click(rerunBtn);
+
+    await waitFor(() => {
+      expect(axios.post).toHaveBeenCalledWith(
+        expect.stringContaining("/debug-analysis/"),
+        {},
+        { params: { force: "true" } },
+      );
+    });
+    expect(
+      screen.getByRole("button", { name: "Re-run analysis" }),
+    ).toBeDisabled();
+  });
+
+  it("disables re-run button while analysis is already running", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        status: "running",
+        report: null,
+        summary: null,
+        goals: [],
+        one_offs: [],
+      },
+    });
+
+    renderDrawer();
+
+    const rerunBtn = await screen.findByRole("button", {
+      name: "Re-run analysis",
+    });
+    expect(rerunBtn).toBeDisabled();
   });
 });

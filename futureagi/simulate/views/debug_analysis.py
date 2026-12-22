@@ -72,8 +72,13 @@ class TestExecutionDebugAnalysisView(APIView):
     )
     def post(self, request, test_execution_id):
         execution = self._execution(request, test_execution_id)
+        force = str(request.query_params.get("force", "")).strip().lower() in (
+            "1",
+            "true",
+            "yes",
+        )
         try:
-            ensure_simulation_investigation(execution)
+            ensure_simulation_investigation(execution, force=force)
         except SimulationInvestigationUsageDenied as exc:
             return Response(
                 build_error_envelope(

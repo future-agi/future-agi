@@ -47,6 +47,7 @@ export default function FixMyAgentDrawer({
   stats,
   blockedReason,
   diagnosisOnly = false,
+  evalsUpdatedAt = null,
   onLaunch,
   onViewCalls,
 }) {
@@ -57,6 +58,7 @@ export default function FixMyAgentDrawer({
     loadError,
     refetch,
     request,
+    rerun,
     isRequesting,
     requestError,
   } = useDebugAnalysis(open ? executionId : null, { poll: open });
@@ -185,6 +187,14 @@ export default function FixMyAgentDrawer({
     Boolean(view.scoringWarning);
   const showDiagnosisOnlyNote =
     diagnosisOnly && tab === "diagnosis" && view.status === "completed";
+  const isStaleAfterEvalChanges = Boolean(
+    view.status === "completed" &&
+      evalsUpdatedAt &&
+      view.recordedAt &&
+      Date.parse(evalsUpdatedAt) > Date.parse(view.recordedAt),
+  );
+  const showRerunAction =
+    tab === "diagnosis" && (view.status === "completed" || view.isWorking);
 
   return (
     <SideDrawer open={open} onClose={onClose} width={{ xs: "100%", sm: 570 }}>
@@ -251,6 +261,55 @@ export default function FixMyAgentDrawer({
             iconPosition="start"
           />
         </CustomTabs>
+
+        {showRerunAction && (
+          <Stack
+            direction="row"
+            alignItems="center"
+            justifyContent="space-between"
+            spacing={1.25}
+            sx={{
+              px: 2.5,
+              py: 1.25,
+              borderBottom: "1px solid",
+              borderColor: "divider",
+              bgcolor: isStaleAfterEvalChanges
+                ? "status.warning.bg"
+                : "background.paper",
+              flexShrink: 0,
+            }}
+          >
+            <Stack direction="row" alignItems="center" spacing={0.75}>
+              {isStaleAfterEvalChanges && (
+                <Iconify
+                  icon="solar:danger-triangle-linear"
+                  width={15}
+                  sx={{ color: "status.warning.fg", flexShrink: 0 }}
+                />
+              )}
+              <Typography
+                sx={{
+                  typography: "s3",
+                  color: isStaleAfterEvalChanges
+                    ? "status.warning.fg"
+                    : "text.secondary",
+                }}
+              >
+                {isStaleAfterEvalChanges
+                  ? "Evals changed since this diagnosis ran."
+                  : "Using current run eval verdicts."}
+              </Typography>
+            </Stack>
+            <Button
+              variant="outlined"
+              size="small"
+              disabled={view.isWorking || isRequesting || Boolean(blockedReason)}
+              onClick={rerun}
+            >
+              Re-run analysis
+            </Button>
+          </Stack>
+        )}
 
         {tab === "diagnosis" ? (
           <DiagnosisPane
@@ -337,6 +396,7 @@ FixMyAgentDrawer.propTypes = {
   blockedReason: PropTypes.string,
   // Hosted/non-code agents (Vapi, Retell, endpoint) show diagnosis only, never Run Epoch.
   diagnosisOnly: PropTypes.bool,
+  evalsUpdatedAt: PropTypes.string,
   onLaunch: PropTypes.func,
   onViewCalls: PropTypes.func,
 };

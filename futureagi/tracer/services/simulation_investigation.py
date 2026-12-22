@@ -269,6 +269,8 @@ def _simulation_jobs(execution):
 
 def ensure_simulation_investigation(
     execution: TestExecution,
+    *,
+    force: bool = False,
 ) -> list[TraceInvestigationJob]:
     """Create one durable job per readable call of a finished execution; re-arm
     failed ones.
@@ -322,6 +324,15 @@ def ensure_simulation_investigation(
                 ):
                     return list(existing.values())
                 raise SimulationInvestigationConflict(PROJECT_DELETED)
+            if force and any(
+                job.state
+                in (
+                    TraceInvestigationJobState.WAITING,
+                    TraceInvestigationJobState.RUNNING,
+                )
+                for job in existing.values()
+            ):
+                return list(existing.values())
             readable = _readable_calls_queryset(execution).filter(id__in=live_call_ids)
             call_ids = list(
                 readable.order_by("created_at", "id").values_list("id", flat=True)
@@ -329,7 +340,8 @@ def ensure_simulation_investigation(
             pending_count = sum(
                 1
                 for call_id in call_ids
-                if call_id not in existing
+                if force
+                or call_id not in existing
                 or existing[call_id].replaced
                 or _unread(existing[call_id])
             )
@@ -351,8 +363,8 @@ def ensure_simulation_investigation(
                         workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
                         not_before=now,
                     )
-                elif job.replaced or _unread(job):
-                    if job.replaced and job.current_report_id:
+                elif force or job.replaced or _unread(job):
+                    if (force or job.replaced) and job.current_report_id:
                         _retire_reports([job.current_report_id])
                         job.current_report = None
                     _rearm(job, now)
