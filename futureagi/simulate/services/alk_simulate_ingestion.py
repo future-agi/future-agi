@@ -1419,6 +1419,7 @@ def create_alk_sim_test_execution(
     result_sink: str | None = None,
     idempotency_key: str | None = None,
     admit: Callable[[], None] | None = None,
+    notify_after_commit: bool = False,
 ) -> TestExecution:
     """Create a TestExecution shell for an ALK-owned run.
 
@@ -1581,22 +1582,29 @@ def create_alk_sim_test_execution(
                     },
                 },
             )
+
     # A repository rerun creates a new execution while the user may still be
     # viewing the previous one. Publish its identity immediately rather than
     # waiting for the first call result.
-    try:
-        notify_simulation_update(
-            organization_id=str(run_test.organization_id),
-            run_test_id=str(run_test.id),
-            test_execution_id=str(test_execution.id),
-            workspace_id=run_test.workspace_id,
-            status=str(test_execution.status),
-            publish_environment=True,
-        )
-    except Exception:
-        logger.exception(
-            "alk_sim_start_notify_failed", test_execution_id=str(test_execution.id)
-        )
+    def notify() -> None:
+        try:
+            notify_simulation_update(
+                organization_id=str(run_test.organization_id),
+                run_test_id=str(run_test.id),
+                test_execution_id=str(test_execution.id),
+                workspace_id=run_test.workspace_id,
+                status=str(test_execution.status),
+                publish_environment=True,
+            )
+        except Exception:  # noqa: BLE001 - notification is best effort
+            logger.exception(
+                "alk_sim_start_notify_failed", test_execution_id=str(test_execution.id)
+            )
+
+    if notify_after_commit:
+        transaction.on_commit(notify)
+    else:
+        notify()
     return test_execution
 
 
@@ -3820,19 +3828,19 @@ def _get_or_create_harness_eval_config(
     return config
 
 
-def _dispatch_csat_once(call_execution: CallExecution) -> None:
-    call_metadata = call_execution.call_metadata or {}
+def _dispatch_csat_once(
+    call_execution: CallExecution, *, expected_reset: str | None = None
+) -> None:
     existing_csat = (call_execution.conversation_metrics_data or {}).get("csat_score")
-    if existing_csat is not None:
-        if call_metadata.get("csat_status") != "completed":
-            call_metadata["csat_status"] = "completed"
-            call_metadata.pop("csat_error", None)
-            call_execution.call_metadata = call_metadata
-            call_execution.save(update_fields=["call_metadata"])
-        return
     now = timezone.now()
 
-    def _mark_pending(metadata: dict) -> bool:
+    def _mark(metadata: dict) -> bool:
+        if existing_csat is not None:
+            if metadata.get("csat_status") == "completed":
+                return False
+            metadata["csat_status"] = "completed"
+            metadata.pop("csat_error", None)
+            return True
         if metadata.get("csat_dispatched") and metadata.get("csat_status") not in {
             "failed"
         }:
@@ -3845,26 +3853,41 @@ def _dispatch_csat_once(call_execution: CallExecution) -> None:
 
     # One locked write, so a re-ingest holding an older copy cannot dispatch
     # twice; the caller's copy is rebound so its own later save keeps it.
-    written = locked_call_metadata_update(call_execution.id, _mark_pending)
+    written = locked_call_metadata_update(
+        call_execution.id, _mark, expected_reset=expected_reset
+    )
     if written is None:
         return
-    call_metadata = written
-    call_execution.call_metadata = call_metadata
+    call_execution.call_metadata = written
+    if existing_csat is not None:
+        return
     try:
         from simulate.tasks.alk_sim import calculate_alk_voice_csat_score
 
-        calculate_alk_voice_csat_score.apply_async(args=(str(call_execution.id),))
-    except Exception as dispatch_error:
+        args = (
+            (str(call_execution.id),)
+            if expected_reset is None
+            else (str(call_execution.id), expected_reset)
+        )
+        calculate_alk_voice_csat_score.apply_async(args=args)
+    except Exception as dispatch_error:  # noqa: BLE001 - record broker failures on the call
         logger.exception(
             "alk_csat_dispatch_failed",
             call_execution_id=str(call_execution.id),
         )
-        call_metadata["csat_dispatched"] = False
-        call_metadata["csat_status"] = "failed"
-        call_metadata["csat_error"] = str(dispatch_error)[:2000]
-        call_metadata["csat_dispatch_failed"] = str(dispatch_error)
-        call_execution.call_metadata = call_metadata
-        call_execution.save(update_fields=["call_metadata"])
+        error_text = str(dispatch_error)
+
+        def _release(metadata: dict) -> None:
+            metadata["csat_dispatched"] = False
+            metadata["csat_status"] = "failed"
+            metadata["csat_error"] = error_text[:2000]
+            metadata["csat_dispatch_failed"] = error_text
+
+        written = locked_call_metadata_update(
+            call_execution.id, _release, expected_reset=expected_reset
+        )
+        if written is not None:
+            call_execution.call_metadata = written
 
 
 def _selected_eval_config_ids(call_execution: CallExecution) -> list[str]:
@@ -3878,7 +3901,10 @@ def _selected_eval_config_ids(call_execution: CallExecution) -> list[str]:
 
 
 def _dispatch_evaluations_once(
-    call_execution: CallExecution, eval_config_ids: list[str] | None = None
+    call_execution: CallExecution,
+    eval_config_ids: list[str] | None = None,
+    *,
+    expected_reset: str | None = None,
 ) -> bool:
     from simulate.services.harness_workers import current_reset_token
 
@@ -3889,7 +3915,11 @@ def _dispatch_evaluations_once(
         nonlocal claimed_reset
         if metadata.get("eval_started"):
             return False
-        claimed_reset = current_reset_token(call_execution.id)
+        claimed_reset = (
+            current_reset_token(call_execution.id)
+            if expected_reset is None
+            else expected_reset
+        )
         metadata["eval_started"] = True
         if eval_config_ids is not None:
             stamp_eval_queued(metadata, eval_config_ids, now=now)
@@ -3898,7 +3928,9 @@ def _dispatch_evaluations_once(
     # The latch and the dispatch stamps are one locked write, so a redelivered
     # result holding an older copy of the row cannot dispatch a second job,
     # and the scoring clock starts from this dispatch.
-    call_metadata = locked_call_metadata_update(call_execution.id, _claim)
+    call_metadata = locked_call_metadata_update(
+        call_execution.id, _claim, expected_reset=expected_reset
+    )
     if call_metadata is None:
         return False
     call_execution.call_metadata = call_metadata

@@ -307,11 +307,76 @@ class HelmLaunchHardeningTests(unittest.TestCase):
         gw_cm = _by_kind_and_suffix(docs, "ConfigMap", "-agentcc-gateway")
         gw_cfg = yaml.safe_load(gw_cm["data"]["config.yaml"])
         self.assertEqual(gw_cfg["server"]["max_in_flight"], 1024)
+        self.assertEqual(gw_cfg["provider_defaults"]["queue_timeout"], "5s")
         self.assertEqual(gw_cfg["providers"]["openai"]["max_concurrent"], 1024)
         self.assertIs(gw_cfg["rate_limiting"]["enabled"], True)
+        self.assertEqual(gw_cfg["rate_limiting"]["global_rpm"], 600)
+        self.assertEqual(gw_cfg["rate_limiting"]["fair_share_rpm"], 10000)
+        self.assertNotIn("default_rpm", gw_cfg["rate_limiting"])
 
         # NetworkPolicies are enabled in the large profile.
         self.assertTrue(any(doc.get("kind") == "NetworkPolicy" for doc in docs))
+
+    def test_medium_and_default_gateway_rate_limit_and_queue_timeout_defaults(
+        self,
+    ) -> None:
+        default_docs = _render("-f", str(CHART / "examples" / "external.yaml"))
+        default_gw_cm = _by_kind_and_suffix(
+            default_docs, "ConfigMap", "-agentcc-gateway"
+        )
+        default_gw_cfg = yaml.safe_load(default_gw_cm["data"]["config.yaml"])
+        self.assertEqual(default_gw_cfg["provider_defaults"]["queue_timeout"], "5s")
+        self.assertIs(default_gw_cfg["rate_limiting"]["enabled"], True)
+        self.assertEqual(default_gw_cfg["rate_limiting"]["global_rpm"], 0)
+        self.assertEqual(default_gw_cfg["rate_limiting"]["fair_share_rpm"], 0)
+
+        medium_docs = _render(
+            "-f",
+            str(CHART / "examples" / "external.yaml"),
+            "-f",
+            str(CHART / "examples" / "sizes" / "medium.yaml"),
+        )
+        medium_gw_cm = _by_kind_and_suffix(medium_docs, "ConfigMap", "-agentcc-gateway")
+        medium_gw_cfg = yaml.safe_load(medium_gw_cm["data"]["config.yaml"])
+        self.assertEqual(medium_gw_cfg["server"]["max_in_flight"], 1024)
+        self.assertEqual(medium_gw_cfg["provider_defaults"]["queue_timeout"], "5s")
+        self.assertIs(medium_gw_cfg["rate_limiting"]["enabled"], True)
+        self.assertEqual(medium_gw_cfg["rate_limiting"]["global_rpm"], 300)
+        self.assertEqual(medium_gw_cfg["rate_limiting"]["fair_share_rpm"], 5000)
+        self.assertNotIn("default_rpm", medium_gw_cfg["rate_limiting"])
+
+        medium_gw_deploy = _by_kind_and_suffix(
+            medium_docs, "Deployment", "-agentcc-gateway"
+        )
+        medium_gw_container = medium_gw_deploy["spec"]["template"]["spec"][
+            "containers"
+        ][0]
+        self.assertEqual(str(medium_gw_container["resources"]["limits"]["cpu"]), "2")
+
+    def test_public_networkpolicy_excludes_code_executor_when_ingress_from_set(
+        self,
+    ) -> None:
+        docs = _render(
+            "-f",
+            str(CHART / "examples" / "external.yaml"),
+            "--set",
+            "codeExecutor.enabled=true",
+            "--set",
+            "networkPolicy.enabled=true",
+            "--set",
+            "networkPolicy.ingressFrom[0].namespaceSelector.matchLabels.kubernetes\\.io/metadata\\.name=ingress-nginx",
+        )
+        public_np = _by_kind_and_suffix(docs, "NetworkPolicy", "-public")
+        pod_peer = public_np["spec"]["ingress"][0]["from"][0]["podSelector"]
+        exprs = pod_peer.get("matchExpressions", [])
+        self.assertTrue(
+            any(
+                e["key"] == "app.kubernetes.io/component"
+                and e["operator"] == "NotIn"
+                and "code-executor" in e["values"]
+                for e in exprs
+            )
+        )
 
     def test_notes_warn_builtin_code_evals_disabled_by_default(self) -> None:
         notes_template = (CHART / "templates" / "NOTES.txt").read_text(encoding="utf-8")
@@ -423,6 +488,71 @@ class HelmLaunchHardeningTests(unittest.TestCase):
         self.assertEqual(
             data["notification_policy_route"]["object_matchers"],
             [["alert_group", "=", "gateway-logs"]],
+        )
+
+    def test_clickhouse_and_platform_slo_grafana_alert_rules(self) -> None:
+        import json
+
+        ch_path = (
+            REPO
+            / "deploy"
+            / "grafana"
+            / "alerts"
+            / "clickhouse-health-and-backups.json"
+        )
+        ch_data = json.loads(ch_path.read_text(encoding="utf-8"))
+        ch_rules = {rule["uid"]: rule for rule in ch_data["rules"]}
+        self.assertEqual(
+            set(ch_rules),
+            {
+                "clickhouse-memory-saturation",
+                "clickhouse-cpu-throttling",
+                "clickhouse-disk-saturation",
+                "clickhouse-backup-failed",
+                "clickhouse-backup-stale",
+            },
+        )
+        self.assertEqual(ch_rules["clickhouse-backup-stale"]["noDataState"], "Alerting")
+        self.assertIn(
+            "container_memory_working_set_bytes",
+            ch_rules["clickhouse-memory-saturation"]["data"][0]["model"]["expr"],
+        )
+        self.assertIn(
+            "kube_cronjob_status_last_successful_time",
+            ch_rules["clickhouse-backup-stale"]["data"][0]["model"]["expr"],
+        )
+        self.assertEqual(
+            ch_data["notification_policy_route"]["object_matchers"],
+            [["alert_group", "=", "clickhouse-health"]],
+        )
+
+        slo_path = REPO / "deploy" / "grafana" / "alerts" / "platform-slos.json"
+        slo_data = json.loads(slo_path.read_text(encoding="utf-8"))
+        slo_rules = {rule["uid"]: rule for rule in slo_data["rules"]}
+        self.assertEqual(
+            set(slo_rules),
+            {
+                "collector-span-rows-lost",
+                "collector-usage-events-dropped",
+                "gateway-5xx-error-rate",
+                "redis-memory-saturation",
+            },
+        )
+        self.assertIn(
+            "fi_collector_writer_rows_lost_total",
+            slo_rules["collector-span-rows-lost"]["data"][0]["model"]["expr"],
+        )
+        self.assertIn(
+            "fi_collector_usage_events_dropped_total",
+            slo_rules["collector-usage-events-dropped"]["data"][0]["model"]["expr"],
+        )
+        self.assertIn(
+            "agentcc_requests_total",
+            slo_rules["gateway-5xx-error-rate"]["data"][0]["model"]["expr"],
+        )
+        self.assertEqual(
+            slo_data["notification_policy_route"]["object_matchers"],
+            [["alert_group", "=", "platform-slos"]],
         )
 
 
