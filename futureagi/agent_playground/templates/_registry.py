@@ -30,6 +30,7 @@ def get_all_templates() -> dict[str, TemplateDefinition]:
     # Import template modules to trigger registration
     import agent_playground.templates.code_execution  # noqa: F401
     import agent_playground.templates.conditional  # noqa: F401
+    import agent_playground.templates.deterministic_text  # noqa: F401
     import agent_playground.templates.eval_node  # noqa: F401
     import agent_playground.templates.http_request  # noqa: F401
     import agent_playground.templates.llm_prompt  # noqa: F401

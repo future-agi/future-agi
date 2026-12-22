@@ -1,6 +1,7 @@
 import { getGatewayAuthenticationErrorMessage } from "src/utils/errorUtils";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Alert from "@mui/material/Alert";
+import AlertTitle from "@mui/material/AlertTitle";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import PropTypes from "prop-types";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -34,7 +35,8 @@ import {
 import ConfigHistoryDrawer from "./ConfigHistoryDrawer";
 import OrgConfigEditor from "./OrgConfigEditor";
 import { orgConfigSections } from "./orgConfigSections";
-import { Figure, SettingsPanel } from "./ui";
+import MetricStrip from "src/components/metric-strip";
+import { SettingsPanel } from "./ui";
 import { EMPTY } from "../utils/formatters";
 import { guardrailsAreOff } from "../utils/guardrailPipeline";
 import {
@@ -102,7 +104,7 @@ function WhyCell({ value }) {
   return (
     <Box sx={{ display: "flex", alignItems: "center", minHeight: 40, py: 1 }}>
       <Typography
-        typography="s2"
+        typography="s1"
         color={text ? "text.primary" : "text.disabled"}
         sx={{ whiteSpace: "normal", lineHeight: 1.5 }}
       >
@@ -241,19 +243,26 @@ export default function OrgConfigSection() {
 
   if (error && !hasLoaded) {
     return (
-      <GatewayEmptyState
-        icon="alertCircle"
-        title="Organization config could not be loaded"
-        description={
-          getGatewayAuthenticationErrorMessage(error) ||
+      <Alert
+        severity="error"
+        action={
+          <Button
+            variant="outlined"
+            color="inherit"
+            size="small"
+            onClick={() => refetch()}
+          >
+            Try again
+          </Button>
+        }
+      >
+        <AlertTitle>Organization config could not be loaded</AlertTitle>
+        {getGatewayAuthenticationErrorMessage(error) ||
           getErrorMessage(
             error,
             "Try again to check which configuration is active.",
-          )
-        }
-        actionLabel="Try again"
-        onAction={() => refetch()}
-      />
+          )}
+      </Alert>
     );
   }
 
@@ -294,17 +303,18 @@ export default function OrgConfigSection() {
           stale; your editor draft is unchanged.
         </Alert>
       )}
-      {receipt && (
+      {/* The open editor shows the same receipt; say it in one place. */}
+      {receipt && openedTab === null && (
         <Alert
           severity={receipt.applyState === "applied" ? "success" : "warning"}
         >
-          <Typography variant="subtitle2">
+          <AlertTitle>
             {receipt.applyState === "applied"
-              ? "Saved · Applied to gateway"
+              ? "Saved and applied to the gateway"
               : receipt.applyState === "not_applied"
-                ? "Saved · Not applied"
+                ? "Saved, not applied"
                 : "Saved, application not confirmed"}
-          </Typography>
+          </AlertTitle>
           <Typography variant="body2">
             {receipt.version == null
               ? "Last save: version not reported."
@@ -318,7 +328,6 @@ export default function OrgConfigSection() {
         </Alert>
       )}
       <SettingsPanel
-        sx={{ borderRadius: "8px" }}
         title="Organization config"
         description={
           canEdit
@@ -391,55 +400,48 @@ export default function OrgConfigSection() {
         )}
 
         {hasConfig && (
-          <Box
-            sx={{
-              display: "grid",
-              gridTemplateColumns: {
-                xs: "1fr 1fr",
-                md: "repeat(4, minmax(0, 1fr))",
+          <MetricStrip
+            wrap
+            items={[
+              {
+                key: "providers",
+                label: "Providers",
+                value: String(providerCount),
+                hint: providerCount === 0 ? "None configured" : undefined,
               },
-              gap: 2,
-            }}
-          >
-            <Figure
-              label="Providers"
-              value={String(providerCount)}
-              caption={
-                providerCount === 0
-                  ? "No configured providers"
-                  : `${providerCount} configured`
-              }
-            />
-            <Figure
-              label="Guardrail checks"
-              value={String(checkCount)}
-              caption={
-                guardrailsAreOff(gatewayConfigQuery)
+              {
+                key: "checks",
+                label: "Guardrail checks",
+                value: String(checkCount),
+                hint: guardrailsAreOff(gatewayConfigQuery)
                   ? "Not enforced: guardrails are off on this gateway"
                   : checkCount === 0
                     ? "Using defaults"
-                    : `${checkCount} overrides`
-              }
-            />
-            <Figure
-              label="Routing strategy"
-              value={(routing.strategy || "default").replace(/[_-]/g, " ")}
-              caption={routing.strategy ? "Custom" : "System default"}
-            />
-            <Figure
-              label="Cache"
-              value={cache.value}
-              caption={cache.caption}
-              testId="org-config-cache"
-            />
-          </Box>
+                    : undefined,
+                testId: "org-config-checks",
+              },
+              {
+                key: "routing",
+                label: "Routing strategy",
+                value: (routing.strategy || "default").replace(/[_-]/g, " "),
+                hint: routing.strategy ? "Custom" : "System default",
+              },
+              {
+                key: "cache",
+                label: "Cache",
+                value: cache.value,
+                hint: cache.caption,
+                testId: "org-config-cache",
+              },
+            ]}
+          />
         )}
       </SettingsPanel>
 
       <SettingsPanel
-        sx={{ borderRadius: "8px" }}
+        flat
         title="Sections"
-        description="What each section holds, and where this gateway does not apply it. Select a section to open it in the editor; MCP opens its own page."
+        description="What each section holds and where this gateway doesn't apply it; MCP opens its own page."
       >
         {rows.length && stacked ? (
           <StackedRowCards

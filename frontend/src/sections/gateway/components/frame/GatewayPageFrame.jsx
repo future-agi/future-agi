@@ -102,6 +102,7 @@ export default function GatewayPageFrame({
     >
       {skipLink && (
         <Link
+          color="text.link"
           href="#"
           underline="none"
           onClick={(event) => {
@@ -146,7 +147,6 @@ export default function GatewayPageFrame({
           titleProps={{
             tabIndex: -1,
             "data-gateway-page-path": navigationPath || undefined,
-            sx: { fontSize: "0.9375rem" },
           }}
           sx={{ mb: 0 }}
         />

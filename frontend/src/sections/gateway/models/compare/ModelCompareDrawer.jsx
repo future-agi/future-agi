@@ -5,7 +5,9 @@ import {
   Alert,
   Box,
   Button,
+  IconButton,
   Link,
+  Skeleton,
   Stack,
   Table,
   TableBody,
@@ -16,7 +18,9 @@ import {
   Typography,
 } from "@mui/material";
 import SideDrawer from "src/components/side-drawer";
+import Iconify from "src/components/iconify";
 import { RouterLink } from "src/routes/components";
+import { InfoHint } from "../../components/frame";
 import { catalogBrowseState } from "../catalog/queryState";
 import { copyText } from "../copyText";
 import { modelPath } from "../modelLinks";
@@ -32,6 +36,22 @@ export default function ModelCompareDrawer({ data }) {
     const row = rows?.find((item) => item.id === id);
     return { id, row, facts: comparisonFacts(row) };
   });
+  const staleNotes = [
+    !rows && (catalog.error || status.error)
+      ? "Could not load comparison facts."
+      : null,
+    rows && (catalog.error || status.error)
+      ? "Catalog or model status may be stale; check before relying on access or prices."
+      : null,
+    providerAccessState !== "ready" ? "Own-key access is not verified." : null,
+  ].filter(Boolean);
+  const retrying =
+    catalog.isFetching || status.isFetching || data.providers?.isFetching;
+  const retry = () => {
+    if (catalog.error) catalog.refetch();
+    if (status.error) status.refetch();
+    if (providerAccessState !== "ready") data.providers?.refetch?.();
+  };
   const browseState = { gatewayModelBrowse: catalogBrowseState(location) };
   const share = () =>
     copyText(
@@ -52,7 +72,7 @@ export default function ModelCompareDrawer({ data }) {
         "aria-modal": true,
         "aria-labelledby": titleId,
         sx: {
-          width: { xs: "100%", md: 1120 },
+          width: { xs: "100%", md: 960 },
           maxWidth: "100%",
           bgcolor: "background.paper",
         },
@@ -68,42 +88,57 @@ export default function ModelCompareDrawer({ data }) {
           justifyContent="space-between"
           gap={2}
         >
-          <Typography id={titleId} component="h2" typography="h6">
+          <Typography id={titleId} component="h2" typography="m1">
             Compare models
           </Typography>
-          <Button size="small" onClick={close}>
-            Close comparison
-          </Button>
+          <IconButton size="small" aria-label="Close" onClick={close}>
+            <Iconify icon="solar:close-linear" width={18} />
+          </IconButton>
         </Stack>
         <Typography typography="s2" color="text.secondary">
-          Catalog facts, side by side. Prices are provider list prices in USD
-          (not proof of a configured route). With your own key, your provider
-          bills you directly. No test requests are sent.
+          Catalog facts side by side, at provider list prices in USD; no test
+          requests are sent.
+          <InfoHint
+            label="About these prices"
+            title="List prices are not proof of a configured route. With your own key, your provider bills you directly."
+          />
         </Typography>
-        {ids.length < 2 && (
-          <Alert severity="info">
-            Select at least two models to compare. Close this panel to add
-            another.
+        {staleNotes.length > 0 ? (
+          <Alert
+            severity="warning"
+            action={
+              <Button
+                variant="outlined"
+                color="inherit"
+                size="small"
+                disabled={retrying}
+                onClick={retry}
+              >
+                Try again
+              </Button>
+            }
+          >
+            {staleNotes.join(" ")}
           </Alert>
-        )}
-        {(catalog.error || status.error) && (
-          <Alert severity="warning">
-            Catalog or model status may be stale. Close this panel and try the
-            failed read again before relying on access or prices.
-          </Alert>
-        )}
-        {providerAccessState !== "ready" && (
-          <Alert severity="warning">
-            Own-key access is not verified. Close this panel and try provider
-            access again in the catalog.
-          </Alert>
+        ) : (
+          ids.length < 2 && (
+            <Alert severity="info">
+              Select at least two models to compare. Close this panel to add
+              another.
+            </Alert>
+          )
         )}
         {!rows ? (
-          <Typography role="status" typography="s1">
-            {catalog.error || status.error
-              ? "Could not load comparison facts. Close this panel to try the catalog again."
-              : "Loading comparison facts…"}
-          </Typography>
+          <Box role="status" aria-label="Loading comparison facts">
+            {Array.from({ length: 6 }, (_, i) => (
+              <Skeleton
+                key={i}
+                variant="rectangular"
+                height={36}
+                sx={{ mb: 0.5 }}
+              />
+            ))}
+          </Box>
         ) : (
           <TableContainer
             tabIndex={0}
@@ -113,9 +148,6 @@ export default function ModelCompareDrawer({ data }) {
               flex: 1,
               minHeight: 0,
               overflow: "auto",
-              border: 1,
-              borderColor: "divider",
-              borderRadius: 1,
             }}
           >
             <Table
@@ -147,6 +179,8 @@ export default function ModelCompareDrawer({ data }) {
                       <Stack spacing={0.75}>
                         {row && modelPath(id) ? (
                           <Link
+                            color="text.link"
+                            underline="hover"
                             component={RouterLink}
                             href={modelPath(id)}
                             state={browseState}
@@ -172,6 +206,7 @@ export default function ModelCompareDrawer({ data }) {
                                   href={modelPath(id, "try")}
                                   state={browseState}
                                   size="small"
+                                  variant="outlined"
                                   aria-label={`Try ${row.name}`}
                                 >
                                   Try
@@ -182,6 +217,7 @@ export default function ModelCompareDrawer({ data }) {
                                 href={modelPath(id, "api")}
                                 state={browseState}
                                 size="small"
+                                variant="outlined"
                                 aria-label={`API ${row.name}`}
                               >
                                 API
@@ -190,6 +226,7 @@ export default function ModelCompareDrawer({ data }) {
                           )}
                           <Button
                             size="small"
+                            variant="outlined"
                             aria-label={`Remove ${id}`}
                             onClick={() => toggle(id)}
                           >

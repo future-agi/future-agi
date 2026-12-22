@@ -41,10 +41,12 @@ from agentcc.serializers.org_config import (
     AgentccOrgConfigWriteSerializer,
     InvalidKeyPolicy,
     MissingEvalId,
+    MissingGuardrailCredentials,
     futureagi_checks,
     mcp_server_id_error,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
+    validate_guardrail_credentials,
     validate_inline_key_policies,
 )
 from agentcc.services.config_push import (
@@ -77,6 +79,7 @@ from agentcc.services.org_config_secrets import (
     credentials_changed,
     mask_mcp_diff_pair,
     mask_org_config_secrets,
+    refuse_ciphertext,
     refuse_control_characters,
     restore_mcp_secrets,
     restore_org_config_secrets,
@@ -279,6 +282,7 @@ class AgentccOrgConfigViewSet(
             # Checked as sent, before stored credentials are put back in.
             for section in MASKED_SECTIONS:
                 refuse_control_characters(section, data.get(section))
+                refuse_ciphertext(section, data.get(section))
 
             # Route guardrail credentials through AgentccGuardrailPolicy for encryption.
             # Keep only the policy links the active config already holds.
@@ -381,6 +385,12 @@ class AgentccOrgConfigViewSet(
                     futureagi_checks(guardrails, attaching_policy=policy is not None),
                 )
                 prepare_inline_policy_eval_ids(previous, guardrails)
+                validate_guardrail_credentials(
+                    previous,
+                    guardrails,
+                    organization_id=org.id,
+                    attaching_policy=policy is not None,
+                )
 
                 if policy is not None and (checks_map or not checks_list_input):
                     policy_id = str(policy.id)
@@ -595,7 +605,7 @@ class AgentccOrgConfigViewSet(
             return self._gm.success_response(data)
         except FeatureUnavailable:
             raise
-        except MissingEvalId as e:
+        except (MissingEvalId, MissingGuardrailCredentials) as e:
             return self._gm.bad_request(e.detail)
         except (MCPCredentialNotKept, MCPTextRefused, GuardrailSecretNotKept) as e:
             return self._gm.bad_request(str(e))
@@ -689,6 +699,11 @@ class AgentccOrgConfigViewSet(
                     rewrite=False,
                 )
                 prepare_inline_policy_eval_ids(previous, selected, rewrite=False)
+                validate_guardrail_credentials(
+                    previous,
+                    selected,
+                    organization_id=org.id,
+                )
 
                 # Deactivate current active config
                 org_config_versions(org).filter(is_active=True).update(is_active=False)
@@ -707,7 +722,7 @@ class AgentccOrgConfigViewSet(
             return self._gm.success_response(data)
         except Http404:
             return self._gm.not_found("Org config not found")
-        except MissingEvalId as e:
+        except (MissingEvalId, MissingGuardrailCredentials) as e:
             return self._gm.bad_request(e.detail)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("org_config_activate_error", e)

@@ -7,7 +7,10 @@ import structlog
 
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
-from agentic_eval.core_evals.fi_utils.token_count_helper import known_total_cost
+from agentic_eval.core_evals.fi_utils.token_count_helper import (
+    cost_is_unknown,
+    known_total_cost,
+)
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
@@ -857,11 +860,8 @@ def run_billed_eval(
         if billing_config is not None and should_charge:
             eval_cost = result.cost or {}
             token_usage = result.token_usage or {}
-            raw_llm_cost = eval_cost.get("total_cost")
             llm_cost = known_total_cost(eval_cost, model=model, source="standalone_v2")
-            cost_unknown = (
-                raw_llm_cost is None and eval_cost.get("pricing_source") == "unknown"
-            )
+            cost_unknown = cost_is_unknown(eval_cost)
             per_run_fee = billing_config.get_eval_per_run_fee()
             actual_cost = llm_cost + per_run_fee
             credits = billing_config.calculate_ai_credits(actual_cost)
@@ -1464,10 +1464,7 @@ def _run_protect(
                 cost_info = calculate_total_cost(protect_model, token_usage) or {}
                 raw_llm_cost = cost_info.get("total_cost")
                 llm_cost = raw_llm_cost or 0
-                cost_unknown = (
-                    raw_llm_cost is None
-                    and cost_info.get("pricing_source") == "unknown"
-                )
+                cost_unknown = cost_is_unknown(cost_info)
                 if cost_unknown:
                     logger.warning(
                         "protect_unknown_model_pricing",

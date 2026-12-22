@@ -17,6 +17,7 @@ from rest_framework.exceptions import (
 )
 from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from accounts.models.user import User
@@ -27,6 +28,7 @@ from tfc.middleware.query_timeout import monitor_query_performance
 from tfc.permissions.utils import is_workspace_admin
 from tfc.routers import uses_db
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
+from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixinWithUserOrg,
@@ -106,7 +108,10 @@ from tracer.services.filter_principal_context import (
     FilterPrincipalContextError,
     bind_request_my_annotations_principal,
 )
-from tracer.services.project_deletion import soft_delete_projects
+from tracer.services.project_deletion import (
+    ProjectManagedByEnvironmentError,
+    soft_delete_projects,
+)
 from tracer.services.project_kind import ProjectKind, project_kinds
 from tracer.services.simulation_project import (
     RESERVED_PROJECT_NAME_MESSAGE,
@@ -686,6 +691,15 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             else:
                 return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
 
+        except ProjectManagedByEnvironmentError as exc:
+            return Response(
+                build_error_envelope(
+                    str(exc),
+                    status_code=status.HTTP_409_CONFLICT,
+                    code=exc.code,
+                ),
+                status=status.HTTP_409_CONFLICT,
+            )
         except PermissionDenied:
             raise
         except Exception as e:
@@ -705,7 +719,17 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         project = self.get_object()
         projects = self._project_scope_queryset().filter(id=project.id)
         self._ensure_can_delete(projects)
-        self._soft_delete_projects(projects, project.trace_type)
+        try:
+            self._soft_delete_projects(projects, project.trace_type)
+        except ProjectManagedByEnvironmentError as exc:
+            return Response(
+                build_error_envelope(
+                    str(exc),
+                    status_code=status.HTTP_409_CONFLICT,
+                    code=exc.code,
+                ),
+                status=status.HTTP_409_CONFLICT,
+            )
         return self._gm.success_response("Successfully deleted the project")
 
     @action(detail=False, methods=["post"])
@@ -1030,7 +1054,9 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                         # Publish all three activity fields atomically only
                         # after the single bounded rollup read parses cleanly.
                         pending_volume_map = dict.fromkeys(project_ids, 0)
-                        pending_daily_map_raw = {pid: {} for pid in project_ids}
+                        pending_daily_map_raw: dict[str, dict[str, int]] = {
+                            pid: {} for pid in project_ids
+                        }
                         pending_last_active_values = dict.fromkeys(project_ids)
                         activity_result = service.execute_ch_query(
                             activity_query,

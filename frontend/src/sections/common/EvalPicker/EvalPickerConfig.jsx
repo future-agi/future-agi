@@ -10,7 +10,7 @@ import {
   Typography,
 } from "@mui/material";
 import PropTypes from "prop-types";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Iconify from "src/components/iconify";
 import { LoadingButton } from "@mui/lab";
 import { format } from "date-fns";
@@ -210,27 +210,35 @@ const EvalPickerConfig = ({ evalData, onBack, onSave, isSaving }) => {
   useEffect(() => {
     if (fagiModelsDenied && FAGI_MODEL_VALUES.has(model)) setModel("");
   }, [fagiModelsDenied, model]);
+  const touchedVariablesRef = useRef(new Set());
   const [mapping, setMapping] = useState(() =>
     autoMapVariables(variables, sourceColumns),
   );
 
-  // Re-run auto-mapping when source columns change
+  // Fill in unmapped, untouched variables when source columns load or refresh
   useEffect(() => {
     if (sourceColumns?.length > 0 && variables.length > 0) {
       setMapping((prev) => {
         const auto = autoMapVariables(variables, sourceColumns);
-        // Preserve any user-set mappings, only fill in unmapped variables
-        const merged = { ...auto };
-        for (const [key, val] of Object.entries(prev)) {
-          if (val) merged[key] = val;
+        let changed = false;
+        const next = { ...prev };
+        for (const variable of variables) {
+          if (touchedVariablesRef.current.has(variable)) continue;
+          if (!next[variable] && auto[variable]) {
+            next[variable] = auto[variable];
+            changed = true;
+          }
         }
-        return merged;
+        return changed ? next : prev;
       });
     }
   }, [sourceColumns, variables]);
 
   const handleMappingChange = useCallback((variable, value) => {
-    setMapping((prev) => ({ ...prev, [variable]: value }));
+    touchedVariablesRef.current.add(variable);
+    setMapping((prev) =>
+      prev[variable] === value ? prev : { ...prev, [variable]: value },
+    );
   }, []);
 
   const unmappedCount = variables.filter((v) => !mapping[v]).length;
