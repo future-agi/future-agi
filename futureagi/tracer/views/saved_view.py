@@ -66,6 +66,7 @@ DEFAULT_TABS = [
 
 class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
     _gm = GeneralMethods()
+    _workspace_roles: dict[object, object]
     permission_classes = [IsAuthenticated]
     serializer_class = SavedViewListSerializer
     lookup_value_regex = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
@@ -114,8 +115,11 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
         if not hasattr(self, "_workspace_roles"):
             self._workspace_roles = {}
         if instance.workspace_id not in self._workspace_roles:
+            get_workspace_role = getattr(self.request.user, "get_workspace_role", None)
             self._workspace_roles[instance.workspace_id] = (
-                self.request.user.get_workspace_role(instance.workspace)
+                get_workspace_role(instance.workspace)
+                if callable(get_workspace_role)
+                else None
             )
         owner = (
             instance.created_by_id is not None
@@ -529,7 +533,7 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
             # rejected (same contract as create/update); the auto-generated
             # copy name is uniquified so repeat duplicates keep working.
             existing_names = set(scope_qs.values_list("name", flat=True))
-            max_len = SavedView._meta.get_field("name").max_length
+            max_len = SavedView._meta.get_field("name").max_length or 255
             requested_name = request.data.get("name")
             if requested_name is not None and not isinstance(requested_name, str):
                 return self._gm.bad_request("View name must be a string.")

@@ -26,7 +26,12 @@ class SavedViewListSerializer(serializers.ModelSerializer):
     def _policy(self, instance) -> dict[str, bool]:
         policy_fn = self.context.get("policy")
         if policy_fn is not None:
-            return policy_fn(instance)
+            resolved = policy_fn(instance)
+            return {
+                "is_owner": bool(resolved["is_owner"]),
+                "can_edit": bool(resolved["can_edit"]),
+                "can_delete": bool(resolved["can_delete"]),
+            }
         return {"is_owner": False, "can_edit": False, "can_delete": False}
 
     def get_is_owner(self, instance) -> bool:
@@ -400,7 +405,7 @@ class SavedViewConflictResultSerializer(serializers.Serializer):
 
 
 class SavedViewConflictResponseSerializer(ApiTextErrorResponseSerializer):
-    result = SavedViewConflictResultSerializer()
+    result = SavedViewConflictResultSerializer()  # type: ignore[assignment]  # DRF nested serializer narrows base result field
 
 
 class SavedViewOrderConflictResultSerializer(serializers.Serializer):
@@ -409,7 +414,7 @@ class SavedViewOrderConflictResultSerializer(serializers.Serializer):
 
 
 class SavedViewOrderConflictResponseSerializer(ApiTextErrorResponseSerializer):
-    result = SavedViewOrderConflictResultSerializer()
+    result = SavedViewOrderConflictResultSerializer()  # type: ignore[assignment]  # DRF nested serializer narrows base result field
 
 
 class SavedViewPreconditionResponseSerializer(ApiTextErrorResponseSerializer):
