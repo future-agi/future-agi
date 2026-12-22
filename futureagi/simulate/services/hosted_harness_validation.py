@@ -29,7 +29,9 @@ def validate_jsonb_strings(value: object, *, field: str) -> None:
                     f"{field} contains U+0000; encode binary output before sending",
                     status_code=400,
                 )
-            if any("\ud800" <= char <= "\udfff" for char in item):
+            if not item.isascii() and any(
+                "\ud800" <= char <= "\udfff" for char in item
+            ):
                 raise HostedHarnessError(
                     "invalid_jsonb_string",
                     f"{field} contains an invalid Unicode surrogate",
@@ -60,7 +62,11 @@ def jsonb_keys_storable(value: object) -> bool:
         if isinstance(item, dict):
             for key in item:
                 if isinstance(key, str) and (
-                    "\x00" in key or any("\ud800" <= char <= "\udfff" for char in key)
+                    "\x00" in key
+                    or (
+                        not key.isascii()
+                        and any("\ud800" <= char <= "\udfff" for char in key)
+                    )
                 ):
                     return False
             pending.extend(item.values())
@@ -79,8 +85,9 @@ def storable_jsonb_strings(value: object) -> object:
     """
 
     def storable(text: str) -> str:
-        text = text.replace("\x00", "")
-        if any("\ud800" <= char <= "\udfff" for char in text):
+        if "\x00" in text:
+            text = text.replace("\x00", "")
+        if not text.isascii() and any("\ud800" <= char <= "\udfff" for char in text):
             text = "".join(
                 "\N{REPLACEMENT CHARACTER}" if "\ud800" <= char <= "\udfff" else char
                 for char in text

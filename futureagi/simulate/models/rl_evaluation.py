@@ -118,6 +118,8 @@ class RlEvaluation(BaseModel):
         related_name="source_evaluations",
     )
     auto_started = models.BooleanField(default=False, db_default=False)
+    # Ordered CLI harness names evaluated on this run; [] means the environment's own agent.
+    harnesses = models.JSONField(default=list, db_default=[], blank=True)
     started_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,

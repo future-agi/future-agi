@@ -2338,6 +2338,15 @@
           "filters": {
             "$ref": "#/definitions/EvalListFilters"
           },
+          "filter_combinator": {
+            "title": "Filter combinator",
+            "type": "string",
+            "enum": [
+              "and",
+              "or"
+            ],
+            "default": "and"
+          },
           "sort_by": {
             "title": "Sort by",
             "type": "string",
@@ -2502,6 +2511,7 @@
             "search",
             "owner_filter",
             "filters",
+            "filter_combinator",
             "sort_by",
             "sort_order"
           ]
@@ -15185,7 +15195,7 @@
             "default": 1,
             "minimum": 1,
             "maximum": 20,
-            "description": "Trials per scenario."
+            "description": "Repeat trials per scenario used to calculate total conversations and credit estimate (1..20, default 1)."
           }
         },
         "additionalProperties": false,
@@ -20137,6 +20147,9 @@
           "policy": {
             "$ref": "#/definitions/RlPolicy"
           },
+          "harness": {
+            "$ref": "#/definitions/RlHarness"
+          },
           "training_run": {
             "anyOf": [
               {
@@ -20199,6 +20212,54 @@
           "idempotency_key"
         ],
         "definitions": {
+          "RlHarness": {
+            "anyOf": [
+              {
+                "required": [
+                  "names"
+                ],
+                "type": "object",
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "opencode",
+                        "claude-code",
+                        "codex",
+                        "mini-swe-agent"
+                      ]
+                    }
+                  },
+                  "max_calls": {
+                    "title": "Max calls",
+                    "type": "integer",
+                    "default": 17,
+                    "maximum": 100,
+                    "minimum": 1
+                  },
+                  "timeout_seconds": {
+                    "title": "Timeout seconds",
+                    "type": "integer",
+                    "default": 600,
+                    "maximum": 1800,
+                    "minimum": 60
+                  },
+                  "context_tokens": {
+                    "title": "Context tokens",
+                    "type": "integer",
+                    "default": 131072,
+                    "maximum": 1048576,
+                    "minimum": 8192
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "RlPolicy": {
             "required": [
               "base_url",
@@ -20255,6 +20316,7 @@
             "release_digest",
             "parallelism",
             "policy",
+            "harness",
             "training_run",
             "round",
             "checkpoint",
