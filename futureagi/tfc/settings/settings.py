@@ -2844,6 +2844,14 @@ USAGE_EVENTS_ENABLED = (
 )
 USAGE_EVENTS_MAX_LEN = env_int("USAGE_EVENTS_MAX_LEN", 1_000_000, minimum=1)
 
+# Outbound gateway webhook event housekeeping limits (0 disables a limit).
+AGENTCC_WEBHOOK_PENDING_MAX_AGE_HOURS = env_int(
+    "AGENTCC_WEBHOOK_PENDING_MAX_AGE_HOURS", 24, minimum=0
+)
+AGENTCC_WEBHOOK_MAX_PENDING_PER_WEBHOOK = env_int(
+    "AGENTCC_WEBHOOK_MAX_PENDING_PER_WEBHOOK", 10_000, minimum=0
+)
+
 # Orgs created at or after this instant see only Environments in Simulate. Set it
 # to the start of the deploy that introduces the restriction, in UTC, the same
 # value in every region. Unset means 2026-10-28T00:00:00Z, the day v1.56.0 (the
