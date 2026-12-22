@@ -2370,6 +2370,15 @@ def certify_command(*, prove: bool = False, deadline_at: float | None = None) ->
 # --- fill ------------------------------------------------------------------------------
 
 
+def _attempt_is_displaced(attempt_number: int, locked_job: HostedHarnessJob) -> bool:
+    """Return True when ``attempt_number`` is behind the job's current or revoked cutoff."""
+    if attempt_number <= 0:
+        return False
+    current = int(getattr(locked_job, "current_attempt_number", 0) or 0)
+    revoked = int(getattr(locked_job, "credentials_revoked_through", 0) or 0)
+    return attempt_number < current or attempt_number <= revoked
+
+
 def _set_fill_attempt(
     job: HostedHarnessJob, attempt_number: int, *, claim: bool
 ) -> bool:
@@ -2378,6 +2387,8 @@ def _set_fill_attempt(
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=job.id
         )
+        if claim and _attempt_is_displaced(attempt_number, locked):
+            return False
         payload = dict(locked.payload or {})
         metadata = dict(payload.get("metadata") or {})
         assembly = dict(metadata.get("assembly") or {})
@@ -2542,12 +2553,17 @@ def fill_bundle(
             id=job.assembled_bundle_id
         ).first()
         if bundle is None or bundle.state == HarnessAssembledBundle.State.READY:
-            # The run still records the bundle it certified.
+            # The run still records the bundle it certified unless this attempt
+            # has been displaced by a rerun, retry, or continuation.
             digest = manifest.get("digest")
             if isinstance(digest, str) and _BUNDLE_DIGEST.fullmatch(digest):
-                HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
-                    bundle_digest=digest
-                )
+                job_qs = HostedHarnessJob.no_workspace_objects.filter(id=job.id)
+                if attempt_number > 0:
+                    job_qs = job_qs.filter(
+                        current_attempt_number__lte=attempt_number,
+                        credentials_revoked_through__lt=attempt_number,
+                    )
+                job_qs.update(bundle_digest=digest)
             logger.info("harness_bundle_cache", outcome="fill_skipped", **log)
             return
         paths = bundle_paths(manifest)
@@ -2601,13 +2617,26 @@ def fill_bundle(
             )
             return
         digest, _ = manifest_facts(sealed)
-        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
-            bundle_digest=digest
-        )
         body = archives.pack_archive(sealed)
         object_key = bundle_object_key(
             job.organization_id, bundle.job_id, bundle.assembly_key, body
         )
+        # Check displacement before uploading archive bytes so a displaced
+        # attempt does not stage an unneeded object.
+        if attempt_number > 0:
+            current_job = HostedHarnessJob.no_workspace_objects.filter(
+                id=job.id
+            ).first()
+            if current_job is not None and _attempt_is_displaced(
+                attempt_number, current_job
+            ):
+                logger.info(
+                    "harness_bundle_cache",
+                    outcome="fill_skipped",
+                    reason="attempt_displaced",
+                    **log,
+                )
+                return
         archives.put_archive(object_key, body)
         # What a row was certified again for stays on it, stamped with the harness that built it.
         # If this heal restored all kept provider target records, mark the row whole and settle the stamp.
@@ -2629,24 +2658,44 @@ def fill_bundle(
                     **heal_tried,
                     "harness": str(produced_harness),
                 }
-        filled = (
-            HarnessAssembledBundle._base_manager.filter(id=bundle.id)
-            .exclude(state=HarnessAssembledBundle.State.READY)
-            .update(
-                state=HarnessAssembledBundle.State.READY,
-                object_key=object_key,
-                sha256=archives.sha256_hex(body),
-                size=len(body),
-                bundle_digest=digest,
-                certificate={**certificate, **again},
-                certification_files=certification_files(sealed, object_key),
-                rl_certify_data=_sealed_rl_data(sealed, expected_bundle_digest=digest),
-                warnings=certify_warnings(sandbox),
-                built_by_attempt_id=attempt.id,
-                error=None,
-                updated_at=timezone.now(),
+        warnings = certify_warnings(sandbox)
+        # Guard post-I/O publication under the job lock so a displaced attempt
+        # never writes bundle_digest or marks the shared bundle READY.
+        with transaction.atomic():
+            locked_job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                id=job.id
             )
-        )
+            if _attempt_is_displaced(attempt_number, locked_job):
+                logger.info(
+                    "harness_bundle_cache",
+                    outcome="fill_skipped",
+                    reason="attempt_displaced",
+                    **log,
+                )
+                return
+            HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+                bundle_digest=digest
+            )
+            filled = (
+                HarnessAssembledBundle._base_manager.filter(id=bundle.id)
+                .exclude(state=HarnessAssembledBundle.State.READY)
+                .update(
+                    state=HarnessAssembledBundle.State.READY,
+                    object_key=object_key,
+                    sha256=archives.sha256_hex(body),
+                    size=len(body),
+                    bundle_digest=digest,
+                    certificate={**certificate, **again},
+                    certification_files=certification_files(sealed, object_key),
+                    rl_certify_data=_sealed_rl_data(
+                        sealed, expected_bundle_digest=digest
+                    ),
+                    warnings=warnings,
+                    built_by_attempt_id=attempt.id,
+                    error=None,
+                    updated_at=timezone.now(),
+                )
+            )
         if filled:
             if (certificate.get("runtime") or {}).get("harness_version"):
                 cache.delete(f"harness-current-version:{job.organization_id}")
@@ -2679,6 +2728,7 @@ def mark_failed(
     failure: dict[str, Any],
     *,
     failed_actions: list[dict[str, str]] | None = None,
+    attempt: Any = None,
 ) -> None:
     """A rejected certify leaves its row failed with the actions it failed, so the next
     run rebuilds; a validation job's failure is marked as the validation's. A hit whose
@@ -2694,6 +2744,15 @@ def mark_failed(
     assembly = _assembly(job)
     if assembly is None or job.assembled_bundle_id is None:
         return
+    attempt_number = (
+        int(getattr(attempt, "attempt_number", 0) or 0) if attempt is not None else 0
+    )
+    if attempt_number > 0:
+        current_job = HostedHarnessJob.no_workspace_objects.filter(id=job.id).first()
+        if current_job is not None and _attempt_is_displaced(
+            attempt_number, current_job
+        ):
+            return
     rows = HarnessAssembledBundle._base_manager.filter(id=job.assembled_bundle_id)
     if assembly.get("outcome") == "hit":
         # Only the object this run replayed; a newer fill stays.
