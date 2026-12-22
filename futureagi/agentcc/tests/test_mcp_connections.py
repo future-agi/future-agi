@@ -12,10 +12,12 @@ then fails on what it asserts.
 """
 
 import json
+from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
 from django.test import Client
+from django.utils import timezone
 
 from accounts.models import Organization as _Organization
 from accounts.models import User as _User
@@ -24,6 +26,7 @@ from accounts.models.organization_membership import (
 )
 from accounts.models.workspace import Workspace as _Workspace
 from accounts.models.workspace import WorkspaceMembership as _WsMembership
+from agentcc.models import AgentccEndUser, AgentccEndUserConnectLink
 from agentcc.models.mcp_credential import AgentccMCPCredential
 from agentcc.models.mcp_upstream_oauth import AgentccMCPConnectState
 from agentcc.models.org_config import AgentccOrgConfig
@@ -358,6 +361,59 @@ def test_a_connected_catalogue_app_reads_its_real_readiness(
 
     assert row["connected"] is True
     assert (row["start"]["state"], row["start"]["reason"]) == start
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        # A provider that the catalogue does not hold.
+        "slate-mail/slate-oauth@1.0.0",
+        # An app of the shipped catalogue that the gateway does not serve.
+        "google-meet/futureagi-rest@1.0.1",
+    ],
+)
+@pytest.mark.parametrize(
+    "way", ["person", "connect link", "shared account", "end user"]
+)
+def test_no_sign_in_starts_for_an_app_that_is_held_back(
+    organization, user, vendor, monkeypatch, way, ref
+):
+    monkeypatch.delenv("AGENTCC_MCP_CATALOG_ENABLED", raising=False)
+    credential = {"mode": "per_user"}
+    if way == "shared account":
+        credential = {"mode": "shared", "kind": "oauth"}
+    entry = {"url": SERVER_URL, "transport": "http", "credential": credential}
+    _seed(organization, {SERVER_ID: {**entry, "catalog_ref": ref}})
+    link = AgentccEndUserConnectLink.objects.create(
+        organization=organization,
+        end_user=AgentccEndUser.objects.create(
+            organization=organization, external_user_id="eu-1"
+        ),
+        server_id=SERVER_ID,
+        expires_at=timezone.now() + timedelta(minutes=10),
+    )
+
+    with pytest.raises(connect.ConnectRefused) as refused:
+        if way == "end user":
+            connect.start_end_user(organization, link)
+        else:
+            binding = None
+            if way == "connect link":
+                binding = connect.seal_binding(
+                    str(organization.pk), SERVER_ID, str(user.pk)
+                )
+            connect.start(
+                organization,
+                user,
+                SERVER_ID,
+                binding,
+                "shared" if way == "shared account" else "user",
+                individual_authenticated=True,
+            )
+
+    assert (refused.value.code, refused.value.status) == ("sign_in_not_served", 409)
+    assert vendor.requests == []
+    assert not AgentccMCPConnectState.objects.exists()
 
 
 def test_a_server_id_names_one_row(auth_client, organization, config):
