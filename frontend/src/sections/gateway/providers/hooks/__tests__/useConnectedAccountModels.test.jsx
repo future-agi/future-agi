@@ -144,7 +144,12 @@ describe("useConnectedAccountModels", () => {
     const { result } = renderHook(() => useConnectedAccountModels(), {
       wrapper,
     });
-    await waitFor(() => expect(result.current.connectedModels).toHaveLength(2));
+    await waitFor(() => expect(result.current.connectedModels).toHaveLength(3));
+    expect(result.current.connectedModels.map((m) => m.id)).toEqual([
+      "pool:openai/gpt-5",
+      "pool:openai/gpt-5-mini",
+      "pool:xai/grok-4",
+    ]);
     expect(result.current.hasConnectedAccounts).toBe(true);
     expect(result.current.strategy).toBe("least_utilized");
     expect(result.current.groupedByProvider[0].providerLabel).toBe("OpenAI");
