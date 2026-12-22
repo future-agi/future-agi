@@ -2,7 +2,7 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "src/utils/test-utils";
 import OverviewTab, { isHostedVoiceProvider } from "../OverviewTab";
-import { SharedIssueProvider } from "../sharedIssueContext";
+import { SharedIssueContext } from "../../sharedIssueContext";
 
 const { mockOverview } = vi.hoisted(() => ({
   mockOverview: vi.fn(),
@@ -124,7 +124,7 @@ describe("OverviewTab hosted voice graph visibility", () => {
 
   it("hides Graph and Path in shared-link mode for hosted voice clusters", () => {
     render(
-      <SharedIssueProvider
+      <SharedIssueContext.Provider
         value={{
           token: "tok-1",
           overview: { ...BASE_OVERVIEW_DATA, voice_provider: "retell" },
@@ -139,7 +139,7 @@ describe("OverviewTab hosted voice graph visibility", () => {
             voice_provider: "retell",
           }}
         />
-      </SharedIssueProvider>,
+      </SharedIssueContext.Provider>,
     );
 
     expect(screen.queryByRole("tab", { name: /^Graph$/i })).not.toBeInTheDocument();

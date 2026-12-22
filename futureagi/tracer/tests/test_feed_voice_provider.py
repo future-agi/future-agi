@@ -109,9 +109,7 @@ def test_non_voice_project_has_null_voice_provider(observe_project):
         patch.object(feed, "_fetch_latest_trace_id_batch", return_value={}),
     ):
         listed = feed.list_clusters([str(observe_project.id)])
-        detail = feed.get_cluster_detail(
-            cluster.cluster_id, [str(observe_project.id)]
-        )
+        detail = feed.get_cluster_detail(cluster.cluster_id, [str(observe_project.id)])
 
     assert len(listed.data) == 1
     assert listed.data[0].modality == "text"
@@ -133,12 +131,13 @@ def test_overview_exposes_project_voice_provider(
 
     with (
         patch.object(feed, "_fetch_events_over_time", return_value=[]),
-        patch.object(feed, "_fetch_pattern_summary", return_value=feed.PatternSummary()),
         patch.object(
-            feed,
-            "_fetch_representative_traces",
-            return_value=([], 0, feed._RepresentativeSources()),
+            feed, "_fetch_pattern_summary", return_value=feed.PatternSummary()
         ),
+        patch.object(feed, "_fetch_success_trace_pass_reel", return_value=[]),
+        patch.object(feed, "_cluster_highlight_terms", return_value=[]),
+        patch.object(feed, "_fetch_representative_traces", return_value=[]),
+        patch.object(feed, "_feed_recording_gate"),
     ):
         overview = feed.get_overview(cluster.cluster_id, [str(project.id)])
 
