@@ -171,8 +171,8 @@ jobs:
               // A carrier PR may credit the PRs it replaces with "Supersedes #N" lines (or
               // "Supersedes #a, #b"). Only those named PRs are left out of the duplicate list.
               // Lines inside HTML comments or fenced code blocks do not count.
-              const fenceHelperPath = path.resolve('.github/scripts/admission-fences.cjs');
-              const visibleBody = fs.existsSync(fenceHelperPath)
+              const fenceHelperPath = typeof path.resolve === 'function' ? path.resolve('.github/scripts/admission-fences.cjs') : null;
+              const visibleBody = fenceHelperPath && typeof fs.existsSync === 'function' && fs.existsSync(fenceHelperPath)
                 ? require(fenceHelperPath).visibleAdmissionBody(body)
                 : (() => {
                     const lines = body.replace(/<!--[\s\S]*?-->/g, '').split(/\r?\n/);
