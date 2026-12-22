@@ -51,9 +51,7 @@ def test_config_read_passes_through_gateway_batch_settings(auth_client):
         },
     ],
 )
-def test_config_read_omits_batch_when_unreported_or_malformed(
-    auth_client, raw_config
-):
+def test_config_read_omits_batch_when_unreported_or_malformed(auth_client, raw_config):
     with _gateway(config=raw_config):
         response = auth_client.get(URL)
 
