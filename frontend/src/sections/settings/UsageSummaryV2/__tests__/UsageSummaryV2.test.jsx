@@ -474,12 +474,14 @@ describe("UsageSummaryV2", () => {
         {
           key: "sandbox_vcpu_hours",
           display_name: "Sandbox Compute",
-          display_unit: "vCPU-hours",
+          display_unit: "vcpu_hour",
           current_usage: 0,
           projected_usage: 0,
           free_allowance: 10,
           estimated_cost: 0,
-          tier_breakdown: [],
+          tier_breakdown: [
+            { range: "Above 10 vcpu_hour", rate: "$0.05", cost: 0 },
+          ],
         },
         {
           key: "observe_ingest_gb",
@@ -510,7 +512,8 @@ describe("UsageSummaryV2", () => {
     expect(screen.getByText(/of 1 GB free/)).toBeInTheDocument();
     expect(screen.getByText("1 call")).toBeInTheDocument();
     expect(screen.getByText("0 vCPU-hr total")).toBeInTheDocument();
-    expect(screen.queryByText(/vCPU-hours/)).not.toBeInTheDocument();
+    expect(screen.getByText("Above 10 vCPU-hr")).toBeInTheDocument();
+    expect(screen.queryByText(/vcpu_hour/)).not.toBeInTheDocument();
   });
 
   it("assigns fitting icons to current dimensions and uses primary contrast tokens for selected chips", async () => {

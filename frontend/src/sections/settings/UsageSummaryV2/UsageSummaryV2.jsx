@@ -343,6 +343,13 @@ const dimensionColor = (theme, config) =>
     ? undefined
     : seriesColor(theme, config.colorIndex);
 
+function readableTierRange(range, unit) {
+  return String(range ?? "")
+    .split(" ")
+    .map((word) => (word === unit ? formatUsageUnit(unit) : word))
+    .join(" ");
+}
+
 function getSingularUnit(unit) {
   if (!unit) return "unit";
   return formatUsageUnit(unit, 1) || "unit";
@@ -760,7 +767,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
                   }}
                 >
                   <Typography variant="overline" color="text.secondary">
-                    {`Range${dim.display_unit ? ` (${dim.display_unit})` : ""}`}
+                  {`Range${dim.display_unit ? ` (${formatUsageUnit(dim.display_unit)})` : ""}`}
                   </Typography>
                   <Typography
                     variant="overline"
@@ -800,7 +807,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
                     }}
                   >
                     <Typography variant="caption" color="text.secondary">
-                      {tier.range}
+                    {readableTierRange(tier.range, dim.display_unit)}
                     </Typography>
                     <Typography
                       variant="caption"
