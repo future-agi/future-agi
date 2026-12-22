@@ -10,8 +10,8 @@ import pytest
 from agentic_eval.synthesizer.sources import (
     PROMPTS_DIR,
     SynthConversationalMultiturn,
-    SynthesizedRow,
     SynthesisSourceError,
+    SynthesizedRow,
     SynthFromContexts,
     SynthFromDocs,
     SynthFromGoldens,
