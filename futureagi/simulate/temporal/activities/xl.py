@@ -66,6 +66,7 @@ from simulate.services.livekit_tool_evaluation import (
 from simulate.services.scoring_status import (
     REASON_EVAL_GRADING_FAILED,
     REASON_EVAL_RESULT_NOT_SAVED,
+    update_eval_config_status_if_changed,
 )
 from simulate.temporal.types.activities import (
     RunSimulateEvaluationsInput,
@@ -1497,9 +1498,9 @@ def _run_single_evaluation(
                     ):
                         call_execution.save(update_fields=["eval_outputs"])
 
-                if getattr(eval_config, "status", None) != StatusType.FAILED.value:
-                    eval_config.status = StatusType.FAILED.value
-                    eval_config.save(update_fields=["status", "updated_at"])
+                update_eval_config_status_if_changed(
+                    eval_config, StatusType.FAILED.value
+                )
 
                 raise EvalConfigError(error_message)
 
@@ -1691,9 +1692,9 @@ def _run_single_evaluation(
                         error=str(e),
                     )
 
-            if getattr(eval_config, "status", None) != StatusType.COMPLETED.value:
-                eval_config.status = StatusType.COMPLETED.value
-                eval_config.save(update_fields=["status", "updated_at"])
+            update_eval_config_status_if_changed(
+                eval_config, StatusType.COMPLETED.value
+            )
 
     except EvaluationDenied as denial:
         record_evaluation_denial(
@@ -1769,9 +1770,7 @@ def _run_single_evaluation(
             ):
                 call_execution.save(update_fields=["eval_outputs"])
 
-        if getattr(eval_config, "status", None) != StatusType.FAILED.value:
-            eval_config.status = StatusType.FAILED.value
-            eval_config.save(update_fields=["status", "updated_at"])
+        update_eval_config_status_if_changed(eval_config, StatusType.FAILED.value)
 
         raise
 
