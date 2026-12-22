@@ -718,11 +718,10 @@ def _has_valid_env_package_contrast_proof(
         and parity_proof.get("engine") == ENV_PACKAGE_PROOF_ENGINE
     ):
         fixture_digest = str(parity_proof.get("fixture_digest") or "")
-        digest_ok = bool(_DIGEST.fullmatch(fixture_digest)) if fixture_digest else True
         return (
             parity_proof.get("parity_matched") is True
             and parity_proof.get("known_failure_matched") is True
-            and digest_ok
+            and bool(_DIGEST.fullmatch(fixture_digest))
         )
     runtime = proofs_doc.get("runtime")
     if (

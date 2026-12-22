@@ -6,14 +6,12 @@ import json
 import os
 import re
 import shlex
-import tarfile
 import tempfile
 import urllib.parse
 import uuid
-import zlib
 from collections.abc import Mapping
 from enum import IntEnum, StrEnum
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 import structlog
@@ -98,9 +96,7 @@ _PUBLIC_SUITE_ARCHIVE_NAMES: tuple[str, ...] = (
     "public_suite_release.tar.gz",
     "public-suite.tar.gz",
 )
-_MAX_RELEASE_MEMBERS = 20_000
 _DISALLOWED_CERTIFIED_CHECK_STATUSES = frozenset({"failed", "unmeasured", "error"})
-_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 _SHA256_RE = re.compile(r"^sha256:[0-9a-f]{64}\Z")
 
@@ -874,106 +870,6 @@ def _apply_unmeasured_retry(
     return CertificationOutcome.FAILED, current_retries, False, failure
 
 
-def _extract_tarball_safely(archive_path: Path, target_dir: Path) -> None:
-    """Safely unpack a sealed release tarball into ``target_dir`` without symlinks or traversal."""
-    if archive_path.is_symlink():
-        raise HostedHarnessError(
-            CertificationErrorCode.RESULT_INVALID.value,
-            f"Release archive {archive_path.name!r} cannot be a symlink.",
-            status_code=422,
-        )
-    if archive_path.stat().st_size > ENV_HUB_RESULT_MAX_BYTES:
-        raise HostedHarnessError(
-            CertificationErrorCode.RESULT_INVALID.value,
-            f"Release archive {archive_path.name!r} exceeds size limit.",
-            status_code=422,
-        )
-    target_dir.mkdir(parents=True, exist_ok=True)
-    resolved_target = target_dir.resolve()
-    total_bytes = 0
-    try:
-        with tarfile.open(archive_path, mode="r:gz") as archive:
-            for member_index, member in enumerate(archive.getmembers(), start=1):
-                if member_index > _MAX_RELEASE_MEMBERS:
-                    raise HostedHarnessError(
-                        CertificationErrorCode.RESULT_INVALID.value,
-                        f"Release archive {archive_path.name!r} exceeds member limit.",
-                        status_code=422,
-                    )
-                if member.issym() or member.islnk() or not (
-                    member.isfile() or member.isdir()
-                ):
-                    raise HostedHarnessError(
-                        CertificationErrorCode.RESULT_INVALID.value,
-                        f"Release archive {archive_path.name!r} contains disallowed entry {member.name!r}.",
-                        status_code=422,
-                    )
-                raw_name = member.name
-                if "\\" in raw_name or _CONTROL_CHAR_RE.search(raw_name):
-                    raise HostedHarnessError(
-                        CertificationErrorCode.RESULT_INVALID.value,
-                        f"Release archive {archive_path.name!r} has unsafe path {raw_name!r}.",
-                        status_code=422,
-                    )
-                posix = PurePosixPath(raw_name)
-                if posix.is_absolute() or ".." in posix.parts:
-                    raise HostedHarnessError(
-                        CertificationErrorCode.RESULT_INVALID.value,
-                        f"Release archive {archive_path.name!r} has path traversal {raw_name!r}.",
-                        status_code=422,
-                    )
-                normalized_parts = [part for part in posix.parts if part not in {"", "."}]
-                if not normalized_parts:
-                    if member.isdir():
-                        continue
-                    raise HostedHarnessError(
-                        CertificationErrorCode.RESULT_INVALID.value,
-                        f"Release archive {archive_path.name!r} has empty file path.",
-                        status_code=422,
-                    )
-                destination = target_dir.joinpath(*normalized_parts)
-                if not destination.resolve().is_relative_to(resolved_target):
-                    raise HostedHarnessError(
-                        CertificationErrorCode.RESULT_INVALID.value,
-                        f"Release archive {archive_path.name!r} escapes target directory.",
-                        status_code=422,
-                    )
-                if member.isdir():
-                    destination.mkdir(parents=True, exist_ok=True)
-                    continue
-                if member.size < 0 or total_bytes + int(member.size) > ENV_HUB_RESULT_MAX_BYTES:
-                    raise HostedHarnessError(
-                        CertificationErrorCode.RESULT_INVALID.value,
-                        f"Release archive {archive_path.name!r} exceeds unpacked byte limit.",
-                        status_code=422,
-                    )
-                extracted = archive.extractfile(member)
-                if extracted is None:
-                    raise HostedHarnessError(
-                        CertificationErrorCode.RESULT_INVALID.value,
-                        f"Could not read regular file {raw_name!r} from {archive_path.name!r}.",
-                        status_code=422,
-                    )
-                body = extracted.read(ENV_HUB_RESULT_MAX_BYTES - total_bytes + 1)
-                total_bytes += len(body)
-                if total_bytes > ENV_HUB_RESULT_MAX_BYTES:
-                    raise HostedHarnessError(
-                        CertificationErrorCode.RESULT_INVALID.value,
-                        f"Release archive {archive_path.name!r} exceeds unpacked byte limit.",
-                        status_code=422,
-                    )
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                destination.write_bytes(body)
-    except HostedHarnessError:
-        raise
-    except (tarfile.TarError, OSError, EOFError, zlib.error) as exc:
-        raise HostedHarnessError(
-            CertificationErrorCode.RESULT_INVALID.value,
-            f"Could not unpack release archive {archive_path.name!r}: {exc}",
-            status_code=422,
-        ) from exc
-
-
 def _materialize_release_dir(
     output_dir: Path,
     scratch_root: Path,
@@ -1031,11 +927,39 @@ def _materialize_release_dir(
             )
         return path, None
 
-    target = scratch_root / label
+    if path.is_symlink() or not path.resolve().is_relative_to(resolved_output):
+        return None, _failure_envelope(
+            CertificationErrorCode.RESULT_INVALID.value,
+            f"Release archive {path.name!r} escapes certification output.",
+            domain="platform_sync",
+        )
     try:
-        _extract_tarball_safely(path, target)
-    except HostedHarnessError as exc:
-        return None, _failure_envelope(exc.code, exc.message, domain="platform_sync")
+        if path.stat().st_size > ENV_HUB_RESULT_MAX_BYTES:
+            return None, _failure_envelope(
+                CertificationErrorCode.RESULT_INVALID.value,
+                f"Release archive {path.name!r} exceeds size limit.",
+                domain="platform_sync",
+            )
+        body = path.read_bytes()
+    except OSError as exc:
+        return None, _failure_envelope(
+            CertificationErrorCode.RESULT_INVALID.value,
+            f"Could not read release archive {path.name!r}: {exc}",
+            domain="platform_sync",
+        )
+
+    from simulate.services import hosted_harness_gateway as gateway_mod
+
+    target = scratch_root / label
+    target.mkdir(parents=True, exist_ok=True)
+    if not gateway_mod._extract_adaptation(
+        body, str(target), max_bytes=ENV_HUB_RESULT_MAX_BYTES
+    ):
+        return None, _failure_envelope(
+            CertificationErrorCode.RESULT_INVALID.value,
+            f"Could not safely unpack release archive {path.name!r}.",
+            domain="platform_sync",
+        )
     return target, None
 
 
