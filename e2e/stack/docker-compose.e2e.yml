@@ -51,6 +51,10 @@ services:
       -c full_page_writes=off
       -c checkpoint_timeout=1h
       -c max_wal_size=2GB
+    # Parallel queries share memory through /dev/shm, which Docker caps at
+    # 64 MB: a few large grouped reads at once (the Topics pages read their
+    # parts at once) then fail with "could not resize shared memory segment".
+    shm_size: 1gb
     healthcheck:
       interval: 5s
       start_period: 30s
@@ -241,6 +245,10 @@ services:
       WHY_EXPLAINER: "on"
       TOPICS_EXPLORE: "on"
       TOPICS_LIVE: ${TOPICS_LIVE:-off}
+      # The server's Insights hub switch follows the web app's (settings.py:
+      # "set both"), so the reads only the hub makes (Ask's recent questions
+      # across projects) answer where the hub shows.
+      INSIGHTS_HUB: ${VITE_INSIGHTS_HUB:-}
       # Test-only: lets `manage.py topics_fault` fail a Topics read to record
       # its error states (e2e/demo/insights/README.md). Off unless set to 1;
       # only tfc.settings.e2e reads it.
@@ -302,6 +310,8 @@ services:
       WHY_EXPLAINER: "on"
       TOPICS_EXPLORE: "on"
       TOPICS_LIVE: ${TOPICS_LIVE:-off}
+      # As the backend: the server's Insights hub switch follows the web app's.
+      INSIGHTS_HUB: ${VITE_INSIGHTS_HUB:-}
       # Route unlicensed agent evaluator calls through the mock gateway instead of live providers.
       FALCON_AI_LLM_URL: http://agentcc-gateway:8080
       FALCON_AI_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}

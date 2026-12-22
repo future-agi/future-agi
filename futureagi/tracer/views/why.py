@@ -39,7 +39,7 @@ from typing import NamedTuple
 import structlog
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
-from django.db.models import TextField
+from django.db.models import Case, TextField, When
 from django.db.models.fields.json import KT
 from django.db.models.functions import Cast
 from rest_framework import serializers, status
@@ -109,11 +109,13 @@ from tracer.services.why import (
     events,
     explanations,
     gate,
+    groups,
     pairs,
     prompt_restore,
     series,
     topic_series,
 )
+from tracer.services.why.explain import MEASUREMENT, NOISE
 from tracer.services.why.lanes import LANES, STATES, utc
 from tracer.utils.attribute_suggestion_contract import ATTRIBUTE_KEY_MAX_UTF8_BYTES
 from tracer.utils.helper import eval_output_type_for_config
@@ -598,16 +600,31 @@ class WhyChangePointsView(InsightsLicenseRequired, APIView):
         result = change_points.detect(
             data["points"], data["min_effect"], data["max_breaks"]
         )
+        # A series that never reads below zero (a rate, a cost, a latency)
+        # has no normal range below zero either. The band is held at zero
+        # where it is shown, as explanations show theirs (``explain.bounded``).
+        band = result["normal_band"]
+        never_negative = all(float(p["value"]) >= 0 for p in data["points"])
+        if never_negative and band.get("lo") is not None and band["lo"] < 0:
+            result = {**result, "normal_band": {**band, "lo": 0.0}}
         return self._gm.success_response(result)
 
 
+# The agent lane's name for a release: a candidate of this kind is compared
+# as the release its spans name, as explanations compare one.
+AGENT_RELEASE = "agent"
+
+
 class WhyCandidateSerializer(serializers.Serializer):
-    kind = serializers.ChoiceField(choices=why_compare.KINDS)
-    # A prompt version id, or a model as the model lane names it
-    # ("provider/model").
+    kind = serializers.ChoiceField(choices=(*why_compare.KINDS, AGENT_RELEASE))
+    # A prompt version id, a model as the model lane names it
+    # ("provider/model"), or a release by the name its spans carry
+    # ("service.version").
     value = serializers.CharField(max_length=200)
 
     def validate(self, data):
+        if data["kind"] == AGENT_RELEASE:
+            data["kind"] = why_compare.RELEASE
         if data["kind"] == why_compare.PROMPT:
             version = serializers.UUIDField().to_internal_value(data["value"])
             data["value"] = str(version)
@@ -843,13 +860,50 @@ class WhyDecomposeCandidateSerializer(serializers.Serializer):
         return _segment_key(value)
 
 
+TOPIC_SPLIT_ONLY = "Splitting by topic works only for a measure over all topics."
+ALL_TOPICS_SPLIT = "A measure over all topics splits only by topic."
+ONE_TOPIC_SPLIT = (
+    "Splitting by topic works only for a measure over all topics, not one topic."
+)
+
+
+class WhyDecomposeMetricSerializer(WhyMetricSerializer):
+    """A span or eval metric, or a topic measure over every topic of a lens
+    (All topics: a lens and no topic), which splits by topic."""
+
+    type = serializers.ChoiceField(choices=(*series.METRIC_TYPES, topic_series.TYPE))
+    lens = serializers.CharField(max_length=64, required=False)
+
+    def to_internal_value(self, data):
+        # One topic's measure has no topics to split by. Its topic is not a
+        # field here, so it is looked for before it would be dropped and the
+        # measure read as All topics.
+        if (
+            isinstance(data, dict)
+            and data.get("type") == topic_series.TYPE
+            and data.get("topic_id")
+        ):
+            raise serializers.ValidationError(ONE_TOPIC_SPLIT)
+        return super().to_internal_value(data)
+
+    def validate(self, data):
+        if data["type"] != topic_series.TYPE:
+            if "lens" in data:
+                raise serializers.ValidationError("Choose a topic measure first.")
+            return super().validate(data)
+        if not data.get("id") or not data.get("lens"):
+            raise serializers.ValidationError("A lens and a measure are required.")
+        return {"type": topic_series.TYPE, "id": data["id"], "lens": data["lens"]}
+
+
 class WhyDecomposeRequestSerializer(serializers.Serializer):
     project_id = serializers.UUIDField()
-    metric = WhyMetricSerializer()
+    metric = WhyDecomposeMetricSerializer()
     before = WhyWindowSerializer()
     after = WhyWindowSerializer()
-    # "service_name" or "attr:<key>"; keys are opaque, so never trimmed.
-    # Cost splits into factors, not segments, so it needs none.
+    # "service_name", "attr:<key>", or "topic" for a topic measure over every
+    # topic; keys are opaque, so never trimmed. Cost splits into factors, not
+    # segments, so it needs none.
     segment_key = serializers.CharField(
         required=False, trim_whitespace=False, max_length=MAX_SEGMENT_KEY
     )
@@ -857,6 +911,8 @@ class WhyDecomposeRequestSerializer(serializers.Serializer):
     top = serializers.IntegerField(min_value=1, max_value=10, default=decompose.TOP)
 
     def validate_metric(self, value):
+        if value["type"] == topic_series.TYPE:
+            return value
         if value["type"] == series.ASK_ANSWER:
             raise serializers.ValidationError(
                 "An Ask answer does not split into segments."
@@ -869,7 +925,8 @@ class WhyDecomposeRequestSerializer(serializers.Serializer):
         return value
 
     def validate_segment_key(self, value):
-        return _segment_key(value)
+        # A split by topic is checked against the metric below.
+        return value if value == decompose.TOPIC else _segment_key(value)
 
     def validate(self, data):
         before, after = data["before"], data["after"]
@@ -880,6 +937,13 @@ class WhyDecomposeRequestSerializer(serializers.Serializer):
         if after["end"] - before["start"] > MAX_SERIES_WINDOW:
             raise serializers.ValidationError({"before": "The windows are too long."})
         metric = data["metric"]
+        topic = metric["type"] == topic_series.TYPE
+        if topic or data.get("segment_key") == decompose.TOPIC:
+            if not topic:
+                raise serializers.ValidationError({"segment_key": TOPIC_SPLIT_ONLY})
+            if data.get("segment_key") != decompose.TOPIC:
+                raise serializers.ValidationError({"segment_key": ALL_TOPICS_SPLIT})
+            return data
         if metric["type"] == series.SYSTEM_METRIC and metric["id"] == COST_METRIC:
             # Cost reads no segment, so its key, if sent, is ignored.
             data["segment_key"] = None
@@ -976,6 +1040,12 @@ class WhyDecomposeResultSerializer(serializers.Serializer):
     # Cost only: the traces read on each side, so cost per trace times traces
     # gives each side's total cost. Null for other metrics.
     traces = WhyDecomposeTracesSerializer(allow_null=True)
+    # A split by topic only: ``{before, after, delta, new_part, same_part,
+    # counterfactual, new_topics, shares, steps, rest, rest_display,
+    # delta_display}``, what topics new after the change and the topics
+    # already asked carry (``topic_mix``). Its rows also carry ``topic_id``
+    # and ``new``. Absent for every other split.
+    mix = serializers.JSONField(required=False, allow_null=True)
 
 
 class WhyDecomposeResponseSerializer(serializers.Serializer):
@@ -1022,12 +1092,14 @@ class WhyDecomposeView(InsightsLicenseRequired, APIView):
             return self._gm.custom_error_response(
                 status.HTTP_404_NOT_FOUND, "Project not found", code="project_not_found"
             )
+        before, after = data["before"], data["after"]
+        if data["metric"]["type"] == topic_series.TYPE:
+            return self._by_topic(request, project, data["metric"], before, after)
         metric, refused = _with_eval_output(
             self._gm, project, data["metric"], missing_code="eval_not_found"
         )
         if refused is not None:
             return refused
-        before, after = data["before"], data["after"]
         try:
             return _read(
                 self._gm,
@@ -1042,6 +1114,36 @@ class WhyDecomposeView(InsightsLicenseRequired, APIView):
             )
         except decompose.TooManySegments as exc:
             return self._gm.bad_request(str(exc))
+
+    def _by_topic(self, request, project, asked, before, after):
+        """A topic measure over every topic of a lens, split by its topics
+        (``topic_mix``): the split as every split reads, with ``mix``, what
+        new topics and the topics already asked carry. Topics' own Postgres
+        rows; no span is read."""
+        from tracer.services.topics.gate import topics_enabled
+        from tracer.services.why import topic_mix
+
+        if not topics_enabled(request):
+            return self._gm.not_found("Topic not found")
+        metric = topic_series.resolve(project, asked)
+        if metric is None:
+            return self._gm.not_found("Topic or measure not found")
+        try:
+            found = topic_mix.split(
+                project,
+                metric,
+                (before["start"], before["end"]),
+                (after["start"], after["end"]),
+            )
+        except decompose.TooManySegments as exc:
+            return self._gm.bad_request(str(exc))
+        split = found["split"] or {
+            **decompose._empty(),
+            "unit": topic_series.unit_of(metric),
+        }
+        return self._gm.success_response(
+            {**split, "factors": None, "traces": None, "mix": found["mix"]}
+        )
 
 
 class WhyBehaviourCandidateSerializer(serializers.Serializer):
@@ -1244,10 +1346,34 @@ def _start(explanation: WhyExplanation) -> None:
         explanation.refresh_from_db(fields=["status", "stage", "error"])
 
 
+def _read_result(explanation: WhyExplanation) -> dict:
+    """A completed snapshot as it reads now. A run saved before a window with
+    nothing measured was told apart from a steady number said the number
+    stayed within its normal ups and downs; it reads as a run answers it now,
+    "No data in this window" (``explanations._no_data``), on the page and in
+    the list alike. Only the whole project's number with no point saved at
+    all, and not one counted as zero when nothing arrives (cost, span
+    count), reads so, as the run decides it. Nothing is written back."""
+    result: dict = explanation.result or {}
+    asked: dict = explanation.request or {}
+    metric = asked.get("metric") or {}
+    kept = result.get("series")
+    if (
+        result.get("family") != NOISE
+        or not isinstance(kept, dict)
+        or kept.get("points") != []
+        or metric.get("type") == topic_series.TYPE
+        or metric.get("id") in series.ZERO_WHEN_EMPTY
+        or explanations.scope_filters(asked)
+    ):
+        return result
+    return {**result, **explanations._no_data(result)}
+
+
 def _summary(explanation: WhyExplanation) -> dict:
     """What a list row shows; the snapshot's numbers only once completed."""
     asked = explanation.request or {}
-    result = (explanation.result or {}) if explanation.status == COMPLETED else {}
+    result = _read_result(explanation) if explanation.status == COMPLETED else {}
     verdict = result.get("verdict") or {}
     return {
         "id": explanation.id,
@@ -1303,7 +1429,7 @@ def _detail(explanation: WhyExplanation) -> dict:
         **_summary(explanation),
         "progress": progress,
         "request": asked,
-        "result": _served(explanation.result or {}) if done else {},
+        "result": _served(_read_result(explanation)) if done else {},
         "error": explanation.error,
         "error_code": code,
     }
@@ -1363,6 +1489,39 @@ class WhyScopeSerializer(serializers.Serializer):
         return value
 
 
+class WhyGroupSplitSerializer(serializers.Serializer):
+    # The attribute the two groups differ by: "attr:<key>", or for a system
+    # metric "service_name"; the key is kept exactly as sent.
+    key = serializers.CharField(trim_whitespace=False)
+    # The group asked about ("Spanish"), and the group it is held against
+    # ("English"), compared as text.
+    a = serializers.CharField(max_length=MAX_SCOPE_VALUE, trim_whitespace=False)
+    b = serializers.CharField(max_length=MAX_SCOPE_VALUE, trim_whitespace=False)
+
+    def to_internal_value(self, data):
+        # The values are compared as text, so they must arrive as text.
+        errors = _unknown_fields(self, data)
+        if isinstance(data, dict):
+            for name in ("a", "b"):
+                if not isinstance(data.get(name, ""), str):
+                    errors[name] = ["Use text."]
+        if errors:
+            raise serializers.ValidationError(errors)
+        return super().to_internal_value(data)
+
+    def validate_key(self, value):
+        try:
+            scope_attribute(value)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+        return value
+
+    def validate(self, data):
+        if data["a"].lower() == data["b"].lower():
+            raise serializers.ValidationError("Choose two different groups.")
+        return data
+
+
 class WhyExplanationMetricSerializer(WhyMetricSerializer):
     """Topic measures belong only to saved explanations. Other metric
     endpoints cannot accidentally interpret them as whole-project reads."""
@@ -1377,6 +1536,15 @@ class WhyExplanationMetricSerializer(WhyMetricSerializer):
             if any(key in data for key in ("topic_id", "run_id", "lens")):
                 raise serializers.ValidationError("Choose a topic measure first.")
             return super().validate(data)
+        # A lens with no topic asks about every topic of it (All topics).
+        every = not data.get("topic_id") and not data.get("run_id")
+        if every and data.get("lens") and data.get("id"):
+            if any(key in data for key in ASK_FIELDS):
+                raise serializers.ValidationError(
+                    "A topic cannot use Ask answer fields."
+                )
+            data.pop("topic_id", None)
+            return data
         if not data.get("topic_id") or not data.get("id"):
             raise serializers.ValidationError("A topic and measure are required.")
         if any(key in data for key in ASK_FIELDS):
@@ -1400,10 +1568,13 @@ class WhyExplanationRequestSerializer(serializers.Serializer):
     bucket = serializers.ChoiceField(choices=list(BUCKETS), default="hour")
     # "before_marker" reads the days either side of the release ``marker_id``
     # names instead: each side as long as the window above, at most 21 days.
+    # "groups" reads one group of sessions against another over the window,
+    # the two groups ``split`` names.
     compare = serializers.ChoiceField(
         choices=list(explanations.COMPARE_MODES), default=explanations.AUTO
     )
     marker_id = serializers.UUIDField(required=False)
+    split = WhyGroupSplitSerializer(required=False)
     # Explain the change inside these filters only; system metrics only.
     scope = WhyScopeSerializer(required=False)
     topic_filters = SessionFilterListField(required=False, allow_empty=False)
@@ -1411,8 +1582,9 @@ class WhyExplanationRequestSerializer(serializers.Serializer):
     # server copies that explanation's topic filters, so their values never
     # reach the page. Not sent together with topic_filters.
     filters_from = serializers.UUIDField(required=False)
-    # For an Ask answer only: when the Ask page saw its share step, inside
-    # the window. The change is read across it rather than searched for.
+    # A time inside the window to read the change across rather than search
+    # for one: when an Ask page saw its share step, or the start of the last
+    # days compared with the days before them (Compare's "Previous 7 days").
     split_at = serializers.DateTimeField(required=False)
 
     def validate(self, data):
@@ -1447,10 +1619,6 @@ class WhyExplanationRequestSerializer(serializers.Serializer):
                 {"filters_from": "Choose a live topic first."}
             )
         if "split_at" in data:
-            if data["metric"]["type"] != series.ASK_ANSWER:
-                raise serializers.ValidationError(
-                    {"split_at": "Only used for an Ask answer."}
-                )
             if data["compare"] != explanations.AUTO:
                 raise serializers.ValidationError(
                     {"split_at": "Not used to compare before a release."}
@@ -1468,7 +1636,43 @@ class WhyExplanationRequestSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {"marker_id": "Only used to compare before a release."}
             )
+        if data["compare"] == explanations.GROUPS:
+            _check_groups(data, filters)
+        elif "split" in data:
+            raise serializers.ValidationError(
+                {"split": "Only used to compare two groups."}
+            )
         return _check_window(data, MAX_SERIES_WINDOW)
+
+
+def _check_groups(data, filters) -> None:
+    """A group comparison names its two groups, and compares a system metric
+    by a span attribute or a live topic's measure by a session attribute. A
+    scope filter cannot also be the split's key, and the split's filter
+    counts toward the scope's limit."""
+    split = data.get("split")
+    if split is None:
+        raise serializers.ValidationError(
+            {"split": "Choose the two groups to compare."}
+        )
+    metric = data["metric"]
+    topic = metric["type"] == topic_series.TYPE
+    if not topic and metric["type"] != series.SYSTEM_METRIC:
+        raise serializers.ValidationError(
+            {"compare": "Compare groups on a system metric or a topic."}
+        )
+    if topic and (metric.get("run_id") or scope_attribute(split["key"]) is None):
+        raise serializers.ValidationError(
+            {"split": "Compare a live topic's groups by a session attribute."}
+        )
+    if any(item["key"] == split["key"] for item in filters):
+        raise serializers.ValidationError(
+            {"split": "The scope already holds this key at one value."}
+        )
+    if len(filters) >= MAX_SCOPE_FILTERS:
+        raise serializers.ValidationError(
+            {"scope": f"Use at most {MAX_SCOPE_FILTERS - 1} filters with groups."}
+        )
 
 
 class WhyExplanationsQuerySerializer(serializers.Serializer):
@@ -1564,6 +1768,10 @@ class WhyExplanationDetailSerializer(WhyExplanationSummarySerializer):
     # prompt version Prompts knows; null without one. Only sent while the
     # explainer is on.
     prompt_restore = WhyPromptRestoreSerializer(required=False, allow_null=True)
+    # Read live, not part of the snapshot: the newest re-score of a change
+    # in how the number is measured (rescore_results.read), or null without
+    # one. Only sent while the explainer is on.
+    rescore = serializers.JSONField(required=False, allow_null=True)
 
 
 class WhyExplanationDetailResponseSerializer(serializers.Serializer):
@@ -1723,6 +1931,8 @@ class WhyExplanationsView(InsightsLicenseRequired, APIView):
             start, end = compare["before"]["start"], compare["after"]["end"]
             if end - start > MAX_SERIES_WINDOW:
                 return self._gm.bad_request("The window is too long.")
+        elif data["compare"] == explanations.GROUPS:
+            compare = groups.compare_part()
         filters = (data.get("scope") or {}).get("filters")
         asked = explanations.request_for(
             metric,
@@ -1733,6 +1943,7 @@ class WhyExplanationsView(InsightsLicenseRequired, APIView):
             compare,
             filters,
             data.get("split_at"),
+            data.get("split"),
         )
         if topic_filters:
             from tracer.services.topics.scope import bound_filters
@@ -1750,15 +1961,24 @@ class WhyExplanationsView(InsightsLicenseRequired, APIView):
             status__in=OPEN,
             created_at__gte=datetime.now(UTC) - explanations.ACTIVE_RUN_WINDOW,
         )
-        if compare is None:
+        if compare is None or compare.get("mode") != explanations.BEFORE_MARKER:
             running = recent.filter(request=asked).first()
         else:
             # The after side's end moves with the hour, so a run around the
-            # same release is matched on everything else.
+            # same release is matched on everything else. A run around it
+            # that finished within the same window is that answer too: a
+            # second click on a chart's release label opens it again rather
+            # than asking a new one. An open run is joined first.
             key = explanations.question_key(asked)
-            same_release = recent.filter(
-                request__compare__marker_id=asked["compare"]["marker_id"]
-            ).order_by("created_at")
+            same_release = WhyExplanation.no_workspace_objects.filter(
+                project=project,
+                status__in=[*OPEN, COMPLETED],
+                created_at__gte=datetime.now(UTC) - explanations.ACTIVE_RUN_WINDOW,
+                request__compare__marker_id=asked["compare"]["marker_id"],
+            ).order_by(
+                Case(When(status__in=OPEN, then=0), default=1),
+                "-created_at",
+            )
             running = next(
                 (
                     row
@@ -1825,6 +2045,11 @@ class WhyExplanationDetailView(InsightsLicenseRequired, APIView):
         detail = _detail(explanation)
         if explanation.status == COMPLETED and gate.why_enabled(request):
             detail["prompt_restore"] = prompt_restore.plan(explanation)
+            if (explanation.result or {}).get("family") == MEASUREMENT:
+                # Loaded here: the re-score reads Instant eval's services.
+                from tracer.services.why import rescore_results
+
+                detail["rescore"] = rescore_results.latest(explanation)
             recorded = detail["result"].get("change_journey") or {}
             transitions = (recorded.get("transitions") or [])[:2]
             if explanation.recovery_evidence:
@@ -1952,11 +2177,21 @@ def _available_marker_name(project_id, change):
     return name
 
 
+def _sent_marker_name(value) -> None:
+    """``validate_marker_name`` for a name sent to the API, whose field says
+    its own length limit: a name too long is refused once, not twice."""
+    if isinstance(value, str) and len(value) > MARKER_NAME_MAX:
+        return
+    validate_marker_name(value)
+
+
 class WhyMarkerRequestSerializer(serializers.Serializer):
     project_id = serializers.UUIDField()
     # The label shown on the timeline; spaces around it are trimmed.
     name = serializers.CharField(
-        max_length=MARKER_NAME_MAX, validators=[validate_marker_name]
+        max_length=MARKER_NAME_MAX,
+        validators=[_sent_marker_name],
+        error_messages={"max_length": f"Must be at most {MARKER_NAME_MAX} characters."},
     )
     # When the release went out, in ISO-8601: at most 5 minutes ahead and 30
     # days back. A retry sends the same time and gets the same marker back.
@@ -1981,14 +2216,16 @@ class WhyMarkersQuerySerializer(serializers.Serializer):
     start = serializers.DateTimeField(required=False)
     end = serializers.DateTimeField(required=False)
     # The kinds listed, comma separated, or "all" for every kind a person can
-    # record; releases only by default, as Compare reads them.
+    # record; releases only by default, as Compare reads them. The changes
+    # marked as expected, which charts draw as breaks, are listed only when
+    # asked for by name: "all" is what the Mark a change list can remove.
     kinds = serializers.CharField(required=False, default=RELEASE, max_length=200)
 
     def validate_kinds(self, value):
         if str(value).strip().lower() == "all":
             return list(SENT_KINDS)
         kinds = [kind.strip() for kind in str(value).split(",") if kind.strip()]
-        if not kinds or set(kinds) - set(SENT_KINDS):
+        if not kinds or set(kinds) - {*SENT_KINDS, EXPECTED}:
             raise serializers.ValidationError("Unknown kind.")
         return list(dict.fromkeys(kinds))
 
@@ -2002,7 +2239,9 @@ class WhyMarkersQuerySerializer(serializers.Serializer):
 class WhyMarkerSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     project_id = serializers.UUIDField()
-    kind = serializers.ChoiceField(choices=list(SENT_KINDS))
+    # What was sent, or "expected" for a change marked as expected, which
+    # only a list reads.
+    kind = serializers.ChoiceField(choices=[*SENT_KINDS, EXPECTED])
     name = serializers.CharField()
     at = serializers.DateTimeField()
     # "api" when recorded with an API key, "ui" when signed in.
@@ -2050,6 +2289,17 @@ def _marker(marker: ChangeMarker) -> dict:
         "metadata": metadata,
         "created_at": marker.created_at,
     }
+
+
+def _recheck_saved(project, at) -> None:
+    """Reads the recorded lanes of the project's saved explanations whose
+    window holds ``at`` again, so they show a change recorded or removed
+    there (``explanations.recheck_recorded``). A read that fails never fails
+    the request: the change is recorded either way."""
+    try:
+        explanations.recheck_recorded(project, at)
+    except Exception:  # noqa: BLE001 - the marker stands without the recheck
+        logger.exception("why_marker_recheck_failed", project_id=str(project.id))
 
 
 # Not read-only: recording a release writes, so Viewers get the workspace
@@ -2111,6 +2361,7 @@ class WhyMarkersView(InsightsLicenseRequired, APIView):
             if found is None:
                 raise
             return self._gm.success_response(_marker(found))
+        _recheck_saved(project, marker.at)
         return self._gm.create_response(_marker(marker))
 
     @why_gated
@@ -2162,9 +2413,12 @@ class WhyMarkerDetailView(InsightsLicenseRequired, APIView):
         marker = ChangeMarker.no_workspace_objects.filter(
             id=marker_id, project__in=project_queryset_for_request(request)
         ).first()
-        if marker is None or _project(request, marker.project_id) is None:
+        project = None if marker is None else _project(request, marker.project_id)
+        if marker is None or project is None:
             return self._gm.not_found("Marker not found")
         marker.delete()
+        if marker.kind != EXPECTED:
+            _recheck_saved(project, marker.at)
         return self._gm.success_response({"id": marker.id})
 
 

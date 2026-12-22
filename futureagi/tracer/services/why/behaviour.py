@@ -17,7 +17,9 @@ side b minus side a over the pooled per-run spread, as a balance check's
 standardised mean difference.
 
 The path is each side's most common sequence of the root span's direct
-children, with its share of that side's runs; past the builder's ``MAX_STEPS``
+children and the tool calls under them (a tool an LLM call ran is a step too,
+so a tool one side stopped calling shows as a ghost), with its share of that
+side's runs; past the builder's ``MAX_STEPS``
 steps it is cut and marked truncated, and its share is of the runs that begin
 with those steps and go on. Both paths are aligned on their longest common
 steps; in a block where they differ, a step one side's path does not have
@@ -73,7 +75,8 @@ REASONS = (NO_SAME_DAYS, TOO_FEW_TRACES, PATH_BUDGET_EXCEEDED)
 PER_RUN = "per run"
 PERCENT = "%"
 TOKENS = "tokens"
-OTHERS = {PROMPT: "Other versions", MODEL: "Other models"}
+# The side without the change, as the Why page names it everywhere else.
+OTHERS = {PROMPT: "Earlier versions", MODEL: "Other models"}
 UNNAMED_TOOL = "Unnamed tool"
 UNNAMED_STEP = "Unnamed step"
 SIDES = (False, True)

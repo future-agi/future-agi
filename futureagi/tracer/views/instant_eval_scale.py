@@ -96,11 +96,13 @@ from tracer.services.instant_eval_run import (
     compute_summary,
     credits_per_answer,
     max_rows,
+    run_stamp,
     summary_finished,
     with_primary_evals,
 )
 from tracer.services.instant_eval_topic_scope import (
     TopicScopeError,
+    counted_unit,
     resolve_topic_scope,
 )
 from tracer.services.user_filter_capabilities import (
@@ -272,7 +274,8 @@ class InstantEvalScopeSerializer(serializers.Serializer):
     date_preset = serializers.ChoiceField(
         choices=DATE_PRESETS, required=False, allow_null=True
     )
-    label = serializers.CharField(
+    # The API field is named label, as Field's own.
+    label = serializers.CharField(  # type: ignore[assignment]
         max_length=300, required=False, allow_blank=True, allow_null=True
     )
     # The Users view's search text: a user question reads only the users it
@@ -304,8 +307,8 @@ class InstantEvalScopeSerializer(serializers.Serializer):
 
     @staticmethod
     def _validate_topic(attrs) -> None:
-        """A topic is read whole in a date window: no rows handed over, no
-        search and no filter but the window, as Topics counts it."""
+        """A topic is read in a date window, narrowed by the view's filters
+        when it has any: no rows handed over and no search."""
         if attrs.get("ids"):
             raise serializers.ValidationError(
                 {"ids": "Ask about a topic or about rows handed over, not both."}
@@ -317,10 +320,6 @@ class InstantEvalScopeSerializer(serializers.Serializer):
         if attrs["unit"] not in TOPIC_UNITS:
             raise serializers.ValidationError(
                 {"unit": "A topic is asked about by sessions or traces."}
-            )
-        if not all(_is_window_filter(item) for item in attrs.get("filters") or []):
-            raise serializers.ValidationError(
-                {"filters": "A topic's sessions are read by date only."}
             )
 
 
@@ -399,6 +398,87 @@ class InstantEvalEstimateResponseSerializer(serializers.Serializer):
     result = InstantEvalEstimateSerializer()
 
 
+ORIGIN_KINDS = ("why", "topic", "view", "ask")
+# What the question checks, when it is one Topics also measures: a "did it
+# resolve?" question is compared with Topics' resolution rate.
+ORIGIN_CHECKS = ("resolution",)
+
+
+class InstantEvalOriginSplitSerializer(serializers.Serializer):
+    # The split a change explanation's question asks for, as the summary's
+    # ``split`` parameter reads it.
+    by = serializers.ChoiceField(choices=summary_service.SPLIT_BY)
+    value = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    at = serializers.CharField(max_length=64, required=False, allow_blank=True)
+    # How the split's newer side is named ("Prompt v2.4"). The API field is
+    # named label, as Field's own.
+    label = serializers.CharField(max_length=200, required=False, allow_blank=True)  # type: ignore[assignment]
+
+
+class InstantEvalOriginSerializer(serializers.Serializer):
+    """Where a question came from, kept with its run so the run can lead back
+    there and ask what its origin asked: a change explanation (its split by
+    version), a topic, an Observe view, or another run."""
+
+    kind = serializers.ChoiceField(choices=ORIGIN_KINDS)
+    # The way back's words ("The explanation", the topic's name, "Sessions").
+    # The API field is named label, as Field's own.
+    label = serializers.CharField(max_length=200, required=False, allow_blank=True)  # type: ignore[assignment]
+    # The way back: a path in this app.
+    href = serializers.CharField(max_length=2000, required=False, allow_blank=True)
+    split = InstantEvalOriginSplitSerializer(required=False, allow_null=True)
+    check = serializers.ChoiceField(
+        choices=ORIGIN_CHECKS, required=False, allow_null=True
+    )
+    # The answer that means something went wrong ("Yes" to "Did this trace
+    # fail?"); "No" when left out.
+    problem = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    # A topic's question: the names Track as topic gives its Yes and its No
+    # conversations ("said done while pending", "status reported correctly").
+    track = serializers.ListField(
+        child=serializers.CharField(max_length=60),
+        min_length=2,
+        max_length=2,
+        required=False,
+    )
+
+    def validate_href(self, value):
+        value = (value or "").strip()
+        # Browsers read "\" as "/" and drop tabs and line breaks, so "/\host"
+        # or "/<tab>/host" would leave the app just as "//host" does.
+        if value and (
+            not value.startswith("/")
+            or value.startswith("//")
+            or any(char == "\\" or char < " " for char in value)
+        ):
+            raise serializers.ValidationError("The way back is a path in this app.")
+        return value
+
+    def validate_split(self, value):
+        if not value:
+            return None
+        raw = {key: value[key] for key in ("by", "value", "at") if value.get(key)}
+        try:
+            summary_service.parse_split(raw)
+        except summary_service.BadFilter as exc:
+            raise serializers.ValidationError(str(exc)) from None
+        return value
+
+
+def clean_origin(origin) -> dict | None:
+    """The origin as a run keeps it: only the parts it said, blanks dropped."""
+    if not origin:
+        return None
+    kept = {"kind": origin["kind"]}
+    for key in ("label", "href", "check", "problem", "track"):
+        if origin.get(key):
+            kept[key] = origin[key]
+    split = origin.get("split")
+    if split:
+        kept["split"] = {key: split[key] for key in split if split.get(key)}
+    return kept
+
+
 class InstantEvalStartRequestSerializer(InstantEvalScopeSerializer):
     config_ids = serializers.ListField(
         child=serializers.UUIDField(), min_length=1, max_length=MAX_QUESTIONS
@@ -408,6 +488,9 @@ class InstantEvalStartRequestSerializer(InstantEvalScopeSerializer):
     # read more than that asks again with the server's numbers, so a confirm
     # never covers more than it said.
     confirmed_rows = serializers.IntegerField(min_value=0, required=False)
+    # Where the question came from (a change explanation, a topic, a view):
+    # the run's way back, its split by version and what it checks.
+    origin = InstantEvalOriginSerializer(required=False, allow_null=True)
 
 
 class InstantEvalStartSerializer(serializers.Serializer):
@@ -418,7 +501,8 @@ class InstantEvalStartSerializer(serializers.Serializer):
     is_sample = serializers.BooleanField()
     credits_estimate = serializers.FloatField(allow_null=True)
     date_preset = serializers.CharField(allow_null=True)
-    label = serializers.CharField(allow_null=True, allow_blank=True)
+    # The API field is named label, as Field's own.
+    label = serializers.CharField(allow_null=True, allow_blank=True)  # type: ignore[assignment]
 
 
 class InstantEvalStartResponseSerializer(serializers.Serializer):
@@ -967,6 +1051,85 @@ class ResolvedScope(NamedTuple):
     topic: dict[str, str] | None
 
 
+# A topic narrowed by the view's filters reads at most this many of its units,
+# as the Sessions and Trace lists narrow to a topic (their newest 10,000).
+TOPIC_VIEW_IDS = 10_000
+# An empty topic matches nothing rather than everything.
+_NO_UNIT = "00000000-0000-0000-0000-000000000000"
+
+
+def _topic_view(data, project) -> bool:
+    """Whether a topic is read as a view: the question has filters besides
+    its window, or asks about the traces of a topic of sessions (the Trace
+    list narrowed to a topic). Otherwise Topics counts it alone."""
+    if not all(_is_window_filter(item) for item in data.get("filters") or []):
+        return True
+    return data["unit"] == "traces" and counted_unit(project) == "sessions"
+
+
+def _resolve_topic_view(
+    request, data, project, *, window, pinned, topic_ids: bool
+) -> ResolvedScope:
+    """A topic narrowed by the view's filters: the view's rows among the
+    topic's units in the window (up to TOPIC_VIEW_IDS of them, the newest
+    when it holds more, which makes the count a lower bound; a longer window
+    keeps every unit a shorter one does, so it never counts fewer). The
+    traces of a topic of sessions are those of its sessions. The rows that
+    match are handed over by id when a run starts, so a run reads exactly
+    what was counted."""
+    from tracer.services.filter_principal_context import (
+        bind_request_my_annotations_principal,
+    )
+
+    unit = data["unit"]
+    topic = data["topic"]
+    counted = counted_unit(project)
+    # The traces of a topic of sessions are read through their sessions. Any
+    # other unit Topics doesn't count is refused, in Topics' own words.
+    read_as = counted if unit == "traces" and counted == "sessions" else unit
+    scope = resolve_topic_scope(
+        request,
+        project,
+        read_as,
+        lens=topic["lens"],
+        topic_id=str(topic["topic_id"]),
+        window=window,
+        limit=TOPIC_VIEW_IDS,
+        newest=True,
+    )
+    id_filter = {
+        "column_id": "session_id" if read_as == "sessions" else "trace_id",
+        "filter_config": {
+            "filter_type": "text",
+            "filter_op": "in",
+            "filter_value": list(scope.unit_ids) or [_NO_UNIT],
+        },
+    }
+    filters = bind_request_my_annotations_principal(
+        request, list(data.get("filters") or [])
+    )
+    project_id = str(data["project_id"])
+    matched = users_service.count_view(project_id, unit, [*filters, id_filter])
+    ids: list[str] = []
+    if topic_ids and matched.count:
+        picked = users_service.pick_view(
+            project_id, unit, matched.filters, n=max_rows(), after=None
+        )
+        ids = [str(rid) for rid, _ in picked]
+    truncated = scope.count > len(scope.unit_ids)
+    return ResolvedScope(
+        rows_service.Population(
+            matched.count,
+            bool(matched.lower_bound or truncated),
+            window[0],
+            window[1],
+            pinned,
+        ),
+        ids,
+        scope.ref(),
+    )
+
+
 def _resolve_scope(
     request, data, project, *, finish: bool = False, topic_ids: bool = True
 ) -> ResolvedScope:
@@ -984,6 +1147,15 @@ def _resolve_scope(
         window, since, until = rows_service._frozen_filters(
             list(data.get("filters") or []), rows_service.ROW_TYPE[unit]
         )
+        if _topic_view(data, project):
+            return _resolve_topic_view(
+                request,
+                data,
+                project,
+                window=(since, until),
+                pinned=window,
+                topic_ids=topic_ids,
+            )
         scope = resolve_topic_scope(
             request,
             project,
@@ -1253,6 +1425,9 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
             # The run reads the topic as it stands now; it is named for it.
             filters["instant_topic"] = topic
             label = topic["name"]
+        if origin := clean_origin(data.get("origin")):
+            # Where it came from: its way back, its split and what it checks.
+            filters["instant_origin"] = origin
         with transaction.atomic():
             # Two starts at once both passed the check above. The organization's
             # row lock serializes them, and the count is taken again under it.
@@ -1479,10 +1654,16 @@ SPLIT_COUNTS_PER_MINUTE = 12
 def _split_key(task, run, view, split, versions: bool) -> str:
     at = split.at.isoformat() if split.at else ""
     raw = (
-        f"{task.id}:{run.answers_version}:{view.unit}:{','.join(view.config_ids)}:"
-        f"{view.tz.key}:{split.by}:{split.value or ''}:{at}:{int(versions)}"
+        f"{task.id}:{run.answers_version}:{run_stamp(run)}:{view.unit}:"
+        f"{','.join(view.config_ids)}:{view.tz.key}:{split.by}:"
+        f"{split.value or ''}:{at}:{int(versions)}"
     )
     return "ie-split:v3:" + hashlib.sha1(raw.encode()).hexdigest()
+
+
+def _split_index(task, run) -> str:
+    """Where the keys of a run's kept splits are listed."""
+    return f"ie-split-keys:{task.id}:{run.answers_version}:{run_stamp(run)}"
 
 
 def _kept_split(run, key: str, *, fresh: bool) -> dict | None:
@@ -1508,7 +1689,7 @@ def _keep_split(task, run, key: str, entry: dict) -> None:
     """Keep a split with the summary it was counted with, up to
     ``SPLITS_KEPT_MAX`` of them per run; a split no longer kept frees its
     place. Called while holding the run's count slot."""
-    index = f"ie-split-keys:{task.id}:{run.answers_version}"
+    index = _split_index(task, run)
     keys = cache.get(index) or []
     if key not in keys:
         if len(keys) >= SPLITS_KEPT_MAX:

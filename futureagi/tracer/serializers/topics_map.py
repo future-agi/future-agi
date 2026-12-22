@@ -60,6 +60,8 @@ class TopicMapPointSerializer(serializers.Serializer):
     outcome = serializers.CharField()
     feeling = serializers.CharField(allow_blank=True)
     day = serializers.IntegerField()
+    # The unit's own start date (ISO, UTC); its day of the 14 can hold two.
+    date = serializers.CharField(allow_null=True, required=False)
     placed = serializers.BooleanField()
     attrs = serializers.JSONField()
     summary = serializers.CharField(allow_blank=True)
@@ -82,6 +84,8 @@ class TopicMapLobeSerializer(serializers.Serializer):
     outcome_mix = serializers.JSONField(required=False)
     top_attrs = serializers.JSONField(required=False)
     since_day = serializers.IntegerField(allow_null=True, required=False)
+    # The first unit's own date (ISO) on since_day: what "since" names.
+    since_date = serializers.CharField(allow_null=True, required=False)
     why = serializers.CharField(allow_blank=True, allow_null=True, required=False)
     # Additive (map-4): a part that is most of its group, a scattered part,
     # and the rule that found it.
@@ -192,6 +196,10 @@ class TopicMapMetaSerializer(serializers.Serializer):
     lens_label = serializers.CharField()
     unit = serializers.CharField()
     unit_label = TopicMapUnitLabelSerializer()
+    # Additive: the outcome buckets in the project's words.
+    outcome_labels = serializers.DictField(
+        child=serializers.CharField(), required=False
+    )
     sessions_per_point = serializers.IntegerField()
     min_dots = serializers.IntegerField()
     total = serializers.IntegerField()
@@ -204,6 +212,10 @@ class TopicMapMetaSerializer(serializers.Serializer):
     caption = serializers.CharField(allow_null=True)
     attr_keys = serializers.ListField(child=serializers.CharField())
     story_key = serializers.CharField(allow_null=True)
+    # Additive: every story attribute, first first, and the value each one
+    # tells the story in (keys are attribute keys).
+    story_keys = serializers.ListField(child=serializers.CharField(), required=False)
+    story_values = serializers.JSONField(required=False)
     filter_note = serializers.CharField(allow_null=True)
     matched = serializers.IntegerField(allow_null=True)
     state = serializers.ChoiceField(choices=["ok", "sorting", "no_layout"])

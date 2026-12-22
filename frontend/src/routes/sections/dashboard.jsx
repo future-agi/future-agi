@@ -34,6 +34,7 @@ import DatasetTabGate from "./DatasetTabGate";
 import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
 import InsightsHubLanding from "src/sections/insights-hub/InsightsHubLanding";
 import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
+import ObserveToHub from "src/sections/insights-hub/ObserveToHub";
 
 const DashboardLayout = lazyWithRetry(() => import("src/layouts/dashboard"));
 const EmptyContent = lazyWithRetry(
@@ -1599,7 +1600,12 @@ export const dashboardRoutes = (
     },
     {
       path: "observe/:observeId",
-      element: <ObserverWrapper />,
+      // With the Insights hub on, its Ask and Insights pages open the hub.
+      element: (
+        <ObserveToHub>
+          <ObserverWrapper />
+        </ObserveToHub>
+      ),
       children: [
         {
           index: true,
@@ -1635,6 +1641,8 @@ export const dashboardRoutes = (
         },
         // Insights and Instant eval are Enterprise: without the capability
         // (e.g. open source) the route shows the upgrade gate, as Error Feed.
+        // With the Insights hub on, both open the project's hub tab instead
+        // (ObserveToHub, around this project's routes).
         {
           path: "insights",
           element: (
@@ -2023,7 +2031,7 @@ export const dashboardRoutes = (
             {
               path: HUB_TABS.TOPICS,
               element: (
-                <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                <CapabilityGate feature={CAPABILITY.INSIGHTS} preview="topics">
                   <TopicsOverview />
                 </CapabilityGate>
               ),
@@ -2031,7 +2039,7 @@ export const dashboardRoutes = (
             {
               path: `${HUB_TABS.TOPICS}/:lens/:topicId`,
               element: (
-                <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                <CapabilityGate feature={CAPABILITY.INSIGHTS} preview="topics">
                   <TopicPage />
                 </CapabilityGate>
               ),

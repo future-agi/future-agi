@@ -998,13 +998,14 @@ func parseCatalogTruthFast(data []byte) map[string]catalogTruth {
 	appCount := 0
 	type providerTruthRow struct {
 		app             string
+		id              string
 		kind            string
 		status          string
 		tier            string
 		authKind        string
+		specURL         string
 		hasHostSelector bool
 		hasBlockedOrig  bool
-		hasBadSpecURL   bool
 		hasDoubledWord  bool
 	}
 	var provs []providerTruthRow
@@ -1042,6 +1043,10 @@ func parseCatalogTruthFast(data []byte) map[string]catalogTruth {
 					case "app":
 						s, err := p.readStringValue()
 						row.app = s
+						return err
+					case "id":
+						s, err := p.readStringValue()
+						row.id = s
 						return err
 					case "kind":
 						s, err := p.readStringValue()
@@ -1100,8 +1105,8 @@ func parseCatalogTruthFast(data []byte) map[string]catalogTruth {
 							return p.forEachObjectField(func(sk []byte) error {
 								if string(sk) == "url" {
 									s, err := p.readStringValue()
-									if err == nil && manifest.IsLikelyHTMLDocsURL(s) {
-										row.hasBadSpecURL = true
+									if err == nil {
+										row.specURL = s
 									}
 									return err
 								}
@@ -1184,7 +1189,8 @@ func parseCatalogTruthFast(data []byte) map[string]catalogTruth {
 		if row.kind == "rest" && row.status != "sunset" {
 			authServed := row.authKind == "api_key" || row.authKind == "oauth2" || row.authKind == "managed_vendor" || row.authKind == "none"
 			originClean := row.hasHostSelector || !row.hasBlockedOrig
-			specClean := row.tier == "verified" || row.tier == "optimized" || (!row.hasBadSpecURL && !row.hasDoubledWord)
+			hasBadSpecURL := manifest.HasDisallowedHTMLDocsSpecURL(row.app, row.id, row.specURL)
+			specClean := row.tier == "verified" || row.tier == "optimized" || (!hasBadSpecURL && !row.hasDoubledWord)
 			if authServed && originClean && specClean {
 				truth.hasRestRuntime = true
 			}
