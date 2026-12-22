@@ -23,6 +23,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
+from collections.abc import Mapping
 from datetime import timedelta
 
 import structlog
@@ -68,6 +69,9 @@ CACHE_SECONDS = 300
 CACHE_PREFIX = "topics-measures"
 SAMPLE_DAYS = 30
 SAMPLE_SIZE = 2000
+# The newest units looked through for thumbs-down votes when the sample holds
+# none: as many as a split reads (``split.SPLIT_MAX_UNITS``).
+VOTES_MAX_UNITS = 200_000
 MAX_EVALS = 30
 MAX_ATTRIBUTES = 40
 MAX_KEY_LENGTH = 200
@@ -641,15 +645,22 @@ def thumbs_key(attrs_rows) -> str | None:
         if not isinstance(attrs, dict):
             continue
         for key, value in attrs.items():
-            if not isinstance(value, bool) or not isinstance(key, str):
-                continue
-            if reserved_value_key(key):
-                continue
-            lowered = key.lower()
-            if _THUMBS_DOWN.search(key) or (
-                lowered.startswith("annotation.") and "thumb" in lowered
-            ):
+            if isinstance(value, bool) and isinstance(key, str) and _votes(key):
                 seen[key] += 1
+    return _most_held(seen)
+
+
+def _votes(key: str) -> bool:
+    """Whether an attribute key names thumbs-down votes, and may be read."""
+    if reserved_value_key(key):
+        return False
+    lowered = key.lower()
+    return bool(_THUMBS_DOWN.search(key)) or (
+        lowered.startswith("annotation.") and "thumb" in lowered
+    )
+
+
+def _most_held(seen: Mapping[str, int]) -> str | None:
     if not seen:
         return None
     return sorted(seen.items(), key=lambda pair: (-pair[1], pair[0]))[0][0]
@@ -657,12 +668,40 @@ def thumbs_key(attrs_rows) -> str | None:
 
 def resolve_thumbs(measure_id: str, facts_qs) -> str | None:
     """``thumbs_down_rate`` as the ``attr:`` id it reads (None when the
-    project has no thumbs-down attribute); any other id unchanged."""
+    project has no thumbs-down attribute); any other id unchanged. It is
+    found in the newest facts, as the catalog that offers the measure finds
+    it: rows taken in no order come in the table's, which puts a session
+    written again since it was read, as a voted one is, after every other.
+    When few sessions vote, and none of those does, it is looked for in the
+    newest VOTES_MAX_UNITS."""
     if measure_id != "thumbs_down_rate":
         return measure_id
-    rows = facts_qs.order_by().values_list("attrs", flat=True)[:SAMPLE_SIZE]
-    key = thumbs_key(rows)
+    newest = facts_qs.order_by("-started_at")
+    key = thumbs_key(newest.values_list("attrs", flat=True)[:SAMPLE_SIZE])
+    if key is None:
+        key = _voted_key(newest)
     return f"{ATTR_PREFIX}{key}" if key and _ATTR_KEY.match(key) else None
+
+
+def _voted_key(newest) -> str | None:
+    """``thumbs_key`` of the first VOTES_MAX_UNITS facts of ``newest``, their
+    keys counted in the database (about 3 s for all of them, measured)."""
+    from django.db import connections
+
+    from tracer.services.topics import store
+
+    sql, params = store.sql_of(newest.values(v_attrs=F("attrs"))[:VOTES_MAX_UNITS])
+    with connections[newest.db].cursor() as cursor:
+        cursor.execute(
+            f"SELECT e.key, COUNT(*) FROM ({sql}) AS u CROSS JOIN LATERAL "
+            """jsonb_each(CASE WHEN jsonb_typeof(u."v_attrs") = 'object' """
+            """THEN u."v_attrs" ELSE '{}'::jsonb END) AS e """
+            "WHERE jsonb_typeof(e.value) = 'boolean' AND e.key ILIKE %s "
+            "GROUP BY 1",
+            (*params, "%thumb%"),
+        )
+        found = cursor.fetchall()
+    return _most_held({key: int(n) for key, n in found if _votes(key)})
 
 
 # ── One number ──────────────────────────────────────────────────────────────

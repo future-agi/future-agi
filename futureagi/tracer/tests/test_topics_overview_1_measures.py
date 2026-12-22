@@ -201,6 +201,51 @@ def test_attribute_rate_and_mean(observe_project):
     assert measures.value("thumbs_down_rate", facts) == pytest.approx(2 / 3)
 
 
+@pytest.fixture
+def voted(observe_project):
+    """Nine sessions, an hour apart; every third voted, the 2nd newest first.
+    A vote is written after the session was read, so its row is the table's
+    last: a sample in the table's own order would not hold it."""
+    hours = range(1, 10)
+    made = {
+        h: fact(observe_project, started_at=NOW - timedelta(hours=h)) for h in hours
+    }
+    for h in (2, 5, 8):
+        row = made[h]
+        row.attrs = {"thumbs_down": h != 5, "thumbs_up": False, "beta": True}
+        row.save(update_fields=["attrs"])
+    return all_facts(observe_project)
+
+
+def test_the_thumbs_down_attribute_is_found_in_the_newest_facts(voted, monkeypatch):
+    monkeypatch.setattr(measures, "SAMPLE_SIZE", 2)
+    monkeypatch.setattr(measures, "_voted_key", lambda newest: None)
+    assert measures.resolve_thumbs("thumbs_down_rate", voted) == "attr:thumbs_down"
+    assert measures.value("thumbs_down_rate", voted) == pytest.approx(2 / 3)
+
+
+def test_a_rare_thumbs_down_vote_is_looked_for_past_the_sample(voted, monkeypatch):
+    monkeypatch.setattr(measures, "SAMPLE_SIZE", 1)
+    assert measures.resolve_thumbs("thumbs_down_rate", voted) == "attr:thumbs_down"
+    # No further than the newest VOTES_MAX_UNITS.
+    monkeypatch.setattr(measures, "VOTES_MAX_UNITS", 1)
+    assert measures.resolve_thumbs("thumbs_down_rate", voted) is None
+
+
+def test_only_yes_no_votes_under_a_readable_key_are_thumbs_down(observe_project):
+    """Found in the database or in the sample, a key counts the same."""
+    fact(observe_project, attrs={"thumbs_down": "maybe", "thumbs_up": True})
+    fact(observe_project, attrs={"fi.skill.files_read.thumbs_down": True})
+    facts = all_facts(observe_project)
+    assert measures.resolve_thumbs("thumbs_down_rate", facts) is None
+    fact(observe_project, attrs={"annotation.Thumbs": False})
+    assert measures._voted_key(facts.order_by("-started_at")) == "annotation.Thumbs"
+    fact(observe_project, attrs={"user.thumbs-down": True})
+    fact(observe_project, attrs={"user.thumbs-down": False})
+    # The one most sessions hold.
+    assert measures._voted_key(facts.order_by("-started_at")) == "user.thumbs-down"
+
+
 # ── Ids ─────────────────────────────────────────────────────────────────────
 @pytest.mark.parametrize(
     "junk",
