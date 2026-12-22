@@ -21668,6 +21668,7 @@ export const McpConfigListResponse = zod.object({
     id: zod.guid().optional(),
     connection_mode: zod.enum(["remote", "stdio"]).optional(),
     is_active: zod.boolean().optional(),
+    reconnect_required: zod.boolean().optional(),
     client_name: zod
       .string()
       .max(mcpConfigListResponseResultClientNameMax)
@@ -21708,6 +21709,7 @@ export const McpConfigUpdateResponse = zod.object({
     id: zod.guid().optional(),
     connection_mode: zod.enum(["remote", "stdio"]).optional(),
     is_active: zod.boolean().optional(),
+    reconnect_required: zod.boolean().optional(),
     client_name: zod
       .string()
       .max(mcpConfigUpdateResponseResultClientNameMax)
