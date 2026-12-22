@@ -376,6 +376,9 @@ class UpdateCiAdmission(unittest.TestCase):
         for path in (
             "bin/update",
             "deploy/update/apply.py",
+            # Raising the floor retires and stales seed shapes; the PR that
+            # does it must run the seed shape comparison.
+            "deploy/update/upgrade-floor",
             "deploy/tests/test_update_plan.py",
             "scripts/check_update_safety.py",
             "scripts/update_rehearsal_spool.py",
