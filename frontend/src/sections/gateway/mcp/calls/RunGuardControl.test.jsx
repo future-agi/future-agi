@@ -247,12 +247,12 @@ describe("RunGuardControl for an Owner or Admin", () => {
         status: false,
         result: "Gateway request failed. (upstream_5xx)",
       },
-      "It is not known whether the run was resumed: the answer did not arrive. The run's state is read again below; check it before trying again.",
+      "It is not known whether the run was resumed: no answer arrived. Check its state below before trying again.",
     ],
     [
       502,
       {},
-      "It is not known whether the run was resumed: the answer did not arrive. The run's state is read again below; check it before trying again.",
+      "It is not known whether the run was resumed: no answer arrived. Check its state below before trying again.",
     ],
   ])("a %s on resume reads as text", async (status, data, text) => {
     routeGuard(guard({ calls: 10, paused: true }));
@@ -275,7 +275,7 @@ describe("RunGuardControl for an Owner or Admin", () => {
     });
     fireEvent.click(within(dialog).getByRole("button", { name: "Stop run" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "It is not known whether the run was stopped: the answer did not arrive. The run's state is read again below; check it before trying again.",
+      "It is not known whether the run was stopped: no answer arrived. Check its state below before trying again.",
     );
     expect(screen.getByText("Running")).toBeInTheDocument();
   });

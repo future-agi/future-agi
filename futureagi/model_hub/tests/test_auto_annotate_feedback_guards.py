@@ -1,6 +1,7 @@
 """API and column-allocation regressions that isolate feedback scope guards."""
 
 from contextlib import nullcontext
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -9,6 +10,7 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.http import Http404
 from rest_framework.exceptions import NotFound
 
+from model_hub.models.choices import DataTypeChoices, SourceChoices
 from model_hub.models.develop_annotations import Annotations, AnnotationsLabels
 from model_hub.models.develop_dataset import Cell, Column
 from model_hub.tests import test_auto_annotate_tenant_scope as scope_tests
@@ -475,3 +477,52 @@ def test_create_rejects_input_column_from_foreign_dataset(tenants):
     dispatch.assert_not_called()
     clear_workspace_context()
     assert not Annotations.objects.exists()
+
+
+@pytest.mark.parametrize(
+    "source, keeps_its_time",
+    [
+        (SourceChoices.RUN_PROMPT.value, True),
+        (SourceChoices.OTHERS.value, False),
+    ],
+    ids=["run_prompt", "other"],
+)
+def test_editing_a_response_field_keeps_a_run_prompt_cells_run_time(
+    tenants, source, keeps_its_time
+):
+    # A run-prompt cell is priced at the rates in force at its updated_at, the
+    # time of its last run; an annotator's edit of its text is not a run.
+    own, _, _ = tenants
+    annotation, _ = _annotation(own)
+    annotation.assigned_users.add(own.user)
+    column = Column.objects.create(
+        name="Model response",
+        dataset=own.dataset,
+        source=source,
+        data_type=DataTypeChoices.TEXT.value,
+    )
+    cell = Cell.objects.create(
+        dataset=own.dataset, row=own.row, column=column, value="As run"
+    )
+    last_run = datetime(2026, 12, 31, 23, 0, tzinfo=UTC)
+    Cell.objects.filter(pk=cell.pk).update(updated_at=last_run)
+
+    response = own.client.post(
+        f"/model-hub/annotations/{annotation.id}/update_cells/",
+        {
+            "response_field_values": [
+                {
+                    "row_id": str(own.row.id),
+                    "column_id": str(column.id),
+                    "value": "Edited",
+                }
+            ]
+        },
+        format="json",
+    )
+
+    assert response.status_code == 200, response.content
+    clear_workspace_context()
+    cell.refresh_from_db()
+    assert cell.value == "Edited"
+    assert (cell.updated_at == last_run) is keeps_its_time

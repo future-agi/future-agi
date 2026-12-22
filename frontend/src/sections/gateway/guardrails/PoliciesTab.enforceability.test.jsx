@@ -34,13 +34,10 @@ vi.mock("./hooks/useGuardrailPolicies", () => ({
 vi.mock("./PolicyDialog", () => ({ default: () => null }));
 
 describe("PoliciesTab route enforceability indicator", () => {
-  it("shows Not enforceable on pass-through routes for Enforce policies", () => {
+  it("says the pass-through limit once, in the dialog, not on every row", () => {
     render(<PoliciesTab gatewayId="gateway" />);
     expect(
-      screen.getByTestId("guardrail-policy-route-scope-p-enforce"),
-    ).toHaveTextContent("Not enforceable on pass-through routes");
-    expect(
-      screen.queryByTestId("guardrail-policy-route-scope-p-monitor"),
+      screen.queryByText("Not enforceable on pass-through routes"),
     ).not.toBeInTheDocument();
   });
 });

@@ -954,6 +954,13 @@ and earlier releases cannot read the result. It prints one JSON summary and is
 idempotent, so running it again changes nothing. Before a later rollback, see
 [update/README.md](update/README.md#roll-back).
 
+The step also encrypts gateway webhook headers and signing secrets that earlier
+releases kept only in plaintext. v1.68.0 and earlier read and write only the
+plaintext columns: once this release has created a webhook or changed its
+headers or secret, an earlier release sends that webhook without them. After a
+rollback to such a release, enter the headers and secret of those webhooks
+again.
+
 The step also encrypts Model Hub provider and BYOK credentials that earlier
 releases stored in the reversible legacy encoding, and new and edited
 credentials are written encrypted by default. Both need a persistent, valid

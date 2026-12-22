@@ -15,8 +15,10 @@ import {
   FormControlLabel,
   FormHelperText,
   FormLabel,
+  IconButton,
   MenuItem,
   Stack,
+  Tooltip,
   TextField,
   Typography,
 } from "@mui/material";
@@ -34,6 +36,10 @@ import {
   useTestEmailAlert,
 } from "./hooks/useEmailAlerts";
 import { EVENT_OPTIONS } from "./emailAlertEvents";
+
+// Full timing detail behind the info tip under the event checkboxes.
+const EVENT_TIMING_DETAIL =
+  "Error occurred, Guardrail triggered and Budget exceeded are sent when the gateway logs the request; Budget exceeded is sent once per budget level per budget period, or, when the gateway does not name the level, once per error code per UTC day. Error rate spike, Latency spike and Cost threshold are checked every minute against your gateway's request logs, and sent again after each cooldown while the threshold is still crossed.";
 
 // Request events are sent when the gateway's request log arrives; threshold
 // events are evaluated every minute from the org's request logs (R7-ALERTS).
@@ -417,7 +423,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
             name="name"
             label="Alert name"
             required
-            placeholder="e.g. Production Error Alerts"
+            placeholder="e.g. Production error alerts"
           />
 
           <Controller
@@ -516,21 +522,25 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
                     {fieldError.message}
                   </FormHelperText>
                 )}
-                <Typography
-                  sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  gap={0.5}
+                  sx={{ mt: 0.5 }}
                 >
-                  Error occurred, Guardrail triggered and Budget exceeded are
-                  sent when the gateway logs the request; Budget exceeded is
-                  sent once per budget level per budget period, or, when the
-                  gateway does not name the level, once per error code per UTC
-                  day.
-                </Typography>
-                <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                  Error rate spike, Latency spike and Cost threshold are checked
-                  every minute against your gateway&apos;s request logs, and
-                  sent again after each cooldown while the threshold is still
-                  crossed.
-                </Typography>
+                  <Typography typography="s3" color="text.secondary">
+                    Request events send when the request is logged; spikes and
+                    cost are checked every minute.
+                  </Typography>
+                  <Tooltip title={EVENT_TIMING_DETAIL}>
+                    <IconButton
+                      size="small"
+                      aria-label="When alert events send"
+                    >
+                      <Iconify icon="solar:info-circle-linear" width={14} />
+                    </IconButton>
+                  </Tooltip>
+                </Stack>
               </FormControl>
             )}
           />
@@ -597,14 +607,14 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
               <FormField
                 control={control}
                 name="smtpHost"
-                label="SMTP Host"
+                label="SMTP host"
                 required
                 placeholder="smtp.gmail.com"
               />
               <FormField
                 control={control}
                 name="smtpPort"
-                label="SMTP Port"
+                label="SMTP port"
                 required
                 type="number"
               />
@@ -631,7 +641,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
             <FormField
               control={control}
               name="apiKey"
-              label="API Key"
+              label="API key"
               type="password"
               required={!keepsSecret("api_key")}
               placeholder={

@@ -3,7 +3,8 @@ import PropTypes from "prop-types";
 import IconButton from "@mui/material/IconButton";
 import Tooltip from "@mui/material/Tooltip";
 
-import SvgColor from "src/components/svg-color";
+import { enqueueSnackbar } from "notistack";
+import Iconify from "src/components/iconify";
 
 // Copies `text`; the icon turns into a check for two seconds.
 export default function CopyButton({ text, label = "Copy", onCopied }) {
@@ -21,17 +22,16 @@ export default function CopyButton({ text, label = "Copy", onCopied }) {
       onCopied?.();
     } catch {
       setCopied(false);
+      enqueueSnackbar("Couldn't copy. Copy it manually.", { variant: "error" });
     }
   };
 
   return (
     <Tooltip title={copied ? "Copied" : label}>
       <IconButton size="small" aria-label={label} onClick={copy}>
-        <SvgColor
-          src={
-            copied ? "/assets/icons/ic_check.svg" : "/assets/icons/ic_copy.svg"
-          }
-          sx={{ width: 14, height: 14 }}
+        <Iconify
+          icon={copied ? "solar:check-circle-linear" : "solar:copy-linear"}
+          width={14}
         />
       </IconButton>
     </Tooltip>

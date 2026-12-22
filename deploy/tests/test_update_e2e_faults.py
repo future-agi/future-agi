@@ -1076,10 +1076,20 @@ class FaultE2EBase(unittest.TestCase):
             self.assertEqual([r["status"] for r in new], ["staged" if spec.stage_only else
                                                           "rolled_back" if spec.kind == "rollback" else "succeeded"],
                              message)
+            if phase == "post_receipt":
+                self.assertIn("Warning:", result.stderr, message)
+                self.assertIn("harness versions backfill", result.stderr, message)
             return f"done: exit 0 ({'not reached' if action == 'none' else 'the failure was survived'})"
         if action.startswith("sigkill"):
             self.assertEqual(result.code, faults.KILLED, message)
             journal = co.journal()
+            if phase == "post_receipt":
+                # Killed during post-receipt backfill: the update already
+                # succeeded, wrote its receipt and deleted its journal.
+                self.assertIsNone(journal, message)
+                self.assertEqual(co.env_bytes(), spec.env_after, message)
+                self.assertEqual([r["status"] for r in new], ["succeeded"], message)
+                return "done: killed during post-receipt backfill (update applied)"
             if phase == "plan":
                 # Killed before the env file was touched: nothing to recover.
                 self.assertIsNone(journal, message)
@@ -1120,6 +1130,10 @@ class FaultE2EBase(unittest.TestCase):
         if action.startswith("sigterm"):
             self.assertEqual(result.code, 130, message)
             self.assertIsNone(co.journal(), message)
+            if phase == "post_receipt":
+                self.assertEqual(co.env_bytes(), spec.env_after, message)
+                self.assertEqual([r["status"] for r in new], ["succeeded"], message)
+                return "done: interrupted during post-receipt backfill (update applied)"
             if phase == "plan":
                 self.assertIn("bin/update: interrupted before anything was changed", result.stderr, message)
                 self.assertEqual(self.snapshot(co), before, message)
@@ -1593,7 +1607,15 @@ class ScenariosE2E(FaultE2EBase):
             stages.append((call.kind, held, (journal or {}).get("stage")))
             with self.subTest(call=str(call)):
                 if journal is None:
-                    self.assertEqual(co.env_bytes(), original)
+                    if refused:
+                        # Post-receipt backfill runs after the journal was deleted:
+                        # the lock stays held, the env selects V52 and the
+                        # succeeded receipt is already on disk.
+                        self.assertTrue(held, "post-receipt backfill ran without holding the lock")
+                        self.assertEqual(co.env_bytes(), with_version(original, V52))
+                        self.assertEqual(co.receipts()[-1]["status"], "succeeded")
+                    else:
+                        self.assertEqual(co.env_bytes(), original)
                 else:
                     self.assertTrue(held, "a journal without the lock while the run is alive")
                     self.assertEqual(co.env_bytes(), with_version(original, V52))
@@ -2369,6 +2391,87 @@ class FaultOracleSuccessTests(unittest.TestCase):
                 self.assertEqual(phase, "rollout")
                 self.assertIsNone(faults.prefix_matches(calls, faulted))
                 self.assertFalse(faults.restarted(faulted[:call.index]))
+
+    def backfill_suffix(self):
+        exec_words = (
+            "compose", "exec", "-T", "-e", "SERVICE_TYPE=bootstrap",
+            "-e", "STARTUP_DB_MUTATION_MODE=operator", "app",
+            "python", "manage.py", "harness_versions_backfill", "--auto",
+        )
+        return [
+            faults.Call(0, "docker", "run", "1", words, ("absent", "absent", "absent"))
+            for words in (*self.OWNERSHIP, exec_words)
+        ]
+
+    def test_post_receipt_backfill_stage_and_failed_or_killed_outcomes_leave_update_applied(self):
+        from unittest.mock import Mock
+
+        base = self.reference("apply")
+        full = self.renumber(base + self.backfill_suffix())
+        faults.validate_transactions(full, "apply")
+        self.assertEqual(faults.phase_of(full), ("none", None))
+
+        # Rollback never runs post-receipt backfill; arbitrary exec after rollout is refused.
+        with self.assertRaises(AssertionError):
+            faults.validate_transactions(self.renumber(self.reference("rollback") + self.backfill_suffix()), "rollback")
+        bad_exec = self.renumber(base + [
+            faults.Call(0, "docker", "run", "1", ("compose", "exec", "app", "sh"), ("absent", "absent", "absent"))
+        ])
+        with self.assertRaises(AssertionError):
+            faults.validate_transactions(bad_exec, "apply")
+
+        # Each of the 5 post-receipt backfill calls failed or killed leaves the update applied.
+        post_start = len(base)
+        for offset in range(5):
+            pos = post_start + offset
+            for action in ("fail", "fail-after"):
+                calls = self.renumber(full[:pos] + [replace(full[pos], action=action)])
+                faults.validate_transactions(calls, "apply")
+                phase, faulted = faults.phase_of(calls)
+                self.assertEqual((phase, faulted.index), ("post_receipt", pos + 1))
+                co = Mock()
+                co.env_bytes.return_value = b"new"
+                co.receipts.return_value = [{"_path": "/receipt.json", "status": "succeeded"}]
+                co.journal.return_value = None
+                co.containers.return_value = []
+                spec = Spec("post-receipt", co, [], [], "apply", V52, env_before=b"old", env_after=b"new", recorded=full)
+                point = faults.FaultPoint(faulted.index, faulted.kind, faulted.glob, 1, action)
+                warn = "Warning: the harness versions backfill could not run (InstallError). The update is done."
+                outcome = FaultE2EBase().judge(
+                    spec, point, Mock(code=0, stderr=warn), calls, phase, faulted,
+                    {"receipts": [], "containers": []}, "post-receipt fail"
+                )
+                self.assertTrue(outcome.startswith("done:"), outcome)
+                # Missing warning or wrong receipt fails the oracle.
+                with self.assertRaises(AssertionError):
+                    FaultE2EBase().judge(
+                        spec, point, Mock(code=0, stderr=""), calls, phase, faulted,
+                        {"receipts": [], "containers": []}, "post-receipt missing warning"
+                    )
+            for action, code in (("sigkill", faults.KILLED), ("sigterm", 130)):
+                calls = self.renumber(full[:pos] + [replace(full[pos], action=action)])
+                faults.validate_transactions(calls, "apply")
+                phase, faulted = faults.phase_of(calls)
+                self.assertEqual((phase, faulted.index), ("post_receipt", pos + 1))
+                co = Mock()
+                co.env_bytes.return_value = b"new"
+                co.receipts.return_value = [{"_path": "/receipt.json", "status": "succeeded"}]
+                co.journal.return_value = None
+                co.containers.return_value = []
+                spec = Spec("post-receipt", co, [], [], "apply", V52, env_before=b"old", env_after=b"new", recorded=full)
+                point = faults.FaultPoint(faulted.index, faulted.kind, faulted.glob, 1, action)
+                outcome = FaultE2EBase().judge(
+                    spec, point, Mock(code=code, stderr=""), calls, phase, faulted,
+                    {"receipts": [], "containers": []}, "post-receipt signal"
+                )
+                self.assertTrue(outcome.startswith("done:"), outcome)
+                # Killed backfill must never have rolled back env or left a journal.
+                co.env_bytes.return_value = b"old"
+                with self.assertRaises(AssertionError):
+                    FaultE2EBase().judge(
+                        spec, point, Mock(code=code, stderr=""), calls, phase, faulted,
+                        {"receipts": [], "containers": []}, "post-receipt wrong env"
+                    )
 
 
 class FaultOracleEdgeTests(unittest.TestCase):
