@@ -163,8 +163,9 @@ describe("TracingTestMode task variable mapping UX", () => {
     const inputs = within(section).getAllByPlaceholderText(
       "Search or type a path (e.g. attributes.input.value)",
     );
+    // Autocomplete uses openOnFocus; a follow-up mouseDown on an already-focused
+    // input toggles the popup back closed and fires onClose.
     fireEvent.focus(inputs[0]);
-    fireEvent.mouseDown(inputs[0]);
 
     // Only the actively edited row renders the attribute-search spinner.
     await waitFor(() => {
