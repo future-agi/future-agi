@@ -21,6 +21,15 @@ from model_hub.serializers.contracts import (
 from model_hub.serializers.develop_dataset_contracts import (
     DatasetRowsImportMessageResponseSerializer,
 )
+from model_hub.services.huggingface_access import HubAccessTokenNeeded
+from model_hub.services.huggingface_capability import (
+    HUGGINGFACE_IMPORT_UNAVAILABLE,
+    huggingface_import_available,
+)
+from model_hub.services.huggingface_revision import (
+    RevisionImportError,
+    import_revision,
+)
 from model_hub.utils.utils import (
     get_data_type_huggingface,
     load_hf_dataset_with_retries,
@@ -93,6 +102,7 @@ class AddRowsFromHuggingFaceView(APIView):
             dataset_name = data.get("huggingface_dataset_name")
             config_name = data.get("huggingface_dataset_config")
             split = data.get("huggingface_dataset_split")
+            revision = data.get("revision")
 
             # Validate required fields (matching UI Zod schema)
             if not config_name or not str(config_name).strip():
@@ -105,6 +115,23 @@ class AddRowsFromHuggingFaceView(APIView):
                 return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
             organization = _request_organization(request)
 
+            if revision:
+                # Check the subset and split, and size the import, at the
+                # commit the configuration answer pinned.
+                if not huggingface_import_available():
+                    return self._gm.bad_request(HUGGINGFACE_IMPORT_UNAVAILABLE)
+                try:
+                    revision, config_name, num_rows = import_revision(
+                        dataset_name,
+                        config_name,
+                        split,
+                        organization.id,
+                        revision,
+                        num_rows,
+                    )
+                except RevisionImportError as e:
+                    return self._gm.bad_request(str(e))
+
             try:
                 first_row = load_hf_dataset_with_retries(
                     dataset_name,
@@ -112,11 +139,14 @@ class AddRowsFromHuggingFaceView(APIView):
                     split,
                     str(organization.id),
                     streaming=False,
+                    **({"revision": revision} if revision else {}),
                 )
                 if not first_row:
                     return self._gm.bad_request(
                         get_error_message("FAILED_TO_PREVIEW_DATASET")
                     )
+            except HubAccessTokenNeeded as e:
+                return self._gm.bad_request(str(e))
             except Exception as e:
                 logger.exception(
                     f"huggingface: Error in previewing the dataset: {str(e)}"
@@ -142,7 +172,7 @@ class AddRowsFromHuggingFaceView(APIView):
                 if num_rows
                 else int(
                     CreateDatasetFromHuggingFaceView()
-                    .get_huggingface_dataset_info(dataset_name, split)
+                    .get_huggingface_dataset_info(dataset_name, split, organization.id)
                     .get("num_rows", 0)
                 )
             )
@@ -260,6 +290,7 @@ class AddRowsFromHuggingFaceView(APIView):
                     new_rows_count,
                     column_order,
                     rows,
+                    *([revision] if revision else []),
                 ),
                 queue="tasks_l",
             )
@@ -288,6 +319,8 @@ class AddRowsFromHuggingFaceView(APIView):
                 {"message": f"{new_rows_count} Row(s) imported Succesfully"}
             )
 
+        except HubAccessTokenNeeded as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             traceback.print_exc()
             logger.exception(
