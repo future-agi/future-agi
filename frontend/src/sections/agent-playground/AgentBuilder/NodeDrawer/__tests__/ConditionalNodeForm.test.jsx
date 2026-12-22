@@ -272,3 +272,77 @@ describe("ConditionalNodeForm", () => {
     });
   });
 });
+
+describe("ConditionalNodeForm branch template format selector", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockEnsureDraft.mockResolvedValue(true);
+    mockPartialUpdate.mockResolvedValue({ ports: [] });
+  });
+
+  it("blocks a multi-reference left when Plain, saves template_format after choosing Mustache, drops it after choosing Plain", async () => {
+    const user = userEvent.setup();
+    renderConditionalForm({
+      branches: [
+        {
+          id: "if",
+          label: "Full",
+          logical_operator: "and",
+          conditions: [
+            { left: "{{A.first}} {{A.last}}", operator: "==", right: "x" },
+          ],
+        },
+      ],
+    });
+
+    const selectInput = screen.getByLabelText("Branch 1 template format");
+    expect(selectInput).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+    expect(
+      await screen.findByText(
+        "Left operand must be a variable reference like {{node.output}}",
+      ),
+    ).toBeInTheDocument();
+    expect(mockPartialUpdate).not.toHaveBeenCalled();
+
+    fireEvent.mouseDown(selectInput);
+    await user.click(await screen.findByRole("option", { name: "Mustache" }));
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+    await waitFor(() => expect(mockPartialUpdate).toHaveBeenCalledTimes(1));
+    const saved = mockPartialUpdate.mock.calls[0][1].config.branches[0];
+    expect(saved.template_format).toBe("mustache");
+    expect(saved.conditions[0].left).toBe("{{A.first}} {{A.last}}");
+
+    fireEvent.mouseDown(selectInput);
+    await user.click(await screen.findByRole("option", { name: "Jinja2" }));
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+    await waitFor(() => expect(mockPartialUpdate).toHaveBeenCalledTimes(2));
+    expect(
+      mockPartialUpdate.mock.calls[1][1].config.branches[0].template_format,
+    ).toBe("jinja2");
+  });
+
+  it("Plain on a single-reference left saves without template_format", async () => {
+    const user = userEvent.setup();
+    renderConditionalForm({
+      branches: [
+        {
+          id: "if",
+          label: "S",
+          logical_operator: "and",
+          template_format: "mustache",
+          conditions: [{ left: "{{A.x}}", operator: "==", right: "y" }],
+        },
+      ],
+    });
+    const selectInput = screen.getByLabelText("Branch 1 template format");
+    fireEvent.mouseDown(selectInput);
+    await user.click(await screen.findByRole("option", { name: "Plain variable" }));
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+    await waitFor(() => expect(mockPartialUpdate).toHaveBeenCalledTimes(1));
+    const saved = mockPartialUpdate.mock.calls[0][1].config.branches[0];
+    expect("template_format" in saved).toBe(false);
+  });
+});
+
