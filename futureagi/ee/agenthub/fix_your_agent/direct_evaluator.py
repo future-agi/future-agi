@@ -165,6 +165,8 @@ class DirectEvaluator:
     5. Return aggregated score
     """
 
+    actor_user_id: str | None = None
+
     def __init__(
         self,
         user_eval_configs: List[Any],  # List of SimulateEvalConfig or similar
@@ -720,7 +722,7 @@ class DirectEvaluator:
                 model=model,
                 workspace=self.workspace,
                 source=self.eval_source,
-                actor_user_id=self.actor_user_id,
+                actor_user_id=getattr(self, "actor_user_id", None),
                 on_evaluator=evaluators_run.append,
                 **run_kwargs,
             )

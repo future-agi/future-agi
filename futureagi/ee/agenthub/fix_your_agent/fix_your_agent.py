@@ -111,6 +111,8 @@ class SimulationEvaluator(Evaluator):
     2. Eval-config-based: Run configured evaluations in batch
     """
 
+    actor_user_id: str | None = None
+
     def __init__(
         self,
         user_eval_configs: Optional[List[Any]] = None,
@@ -617,7 +619,7 @@ class SimulationEvaluator(Evaluator):
             organization=self.organization,
             workspace=self.workspace,
             eval_source=self.eval_source,
-            actor_user_id=self.actor_user_id,
+            actor_user_id=getattr(self, "actor_user_id", None),
         )
 
         # Serialize scenarios
@@ -923,7 +925,7 @@ class SimulationEvaluator(Evaluator):
                         error_localizer=error_localizer,
                         workspace=self.workspace,
                         source=self.eval_source,
-                        actor_user_id=self.actor_user_id,
+                        actor_user_id=getattr(self, "actor_user_id", None),
                         on_evaluator=evaluators_run.append,
                         **run_kwargs,
                     )
@@ -1019,12 +1021,15 @@ class SimulationEvaluator(Evaluator):
             for identity_key in ("user_id", "organization_id", "workspace_id"):
                 config.pop(identity_key, None)
             if eval_type_id == "AgentEvaluator":
-                if self.organization is not None:
-                    config["organization_id"] = str(self.organization.id)
-                if self.workspace is not None:
-                    config["workspace_id"] = str(self.workspace.id)
-                if self.actor_user_id is not None:
-                    config["user_id"] = self.actor_user_id
+                organization = getattr(self, "organization", None)
+                workspace = getattr(self, "workspace", None)
+                actor_user_id = getattr(self, "actor_user_id", None)
+                if organization is not None:
+                    config["organization_id"] = str(organization.id)
+                if workspace is not None:
+                    config["workspace_id"] = str(workspace.id)
+                if actor_user_id is not None:
+                    config["user_id"] = actor_user_id
 
             # Some evals expect specific config keys
             try:

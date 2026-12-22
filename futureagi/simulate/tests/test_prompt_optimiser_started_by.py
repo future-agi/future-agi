@@ -125,8 +125,12 @@ def test_simulation_and_direct_evaluators_forward_actor_user_id(monkeypatch):
         return {"output": 1.0, "reason": "ok"}
 
     monkeypatch.setattr(
+        "ee.agenthub.fix_your_agent.fix_your_agent.run_eval_func", _fake_run_eval_func
+    )
+    monkeypatch.setattr(
         "model_hub.views.utils.evals.run_eval_func", _fake_run_eval_func
     )
+    monkeypatch.setattr("django.db.close_old_connections", lambda: None)
 
     org = SimpleNamespace(id="org-1")
     ws = SimpleNamespace(id="ws-1")
@@ -134,6 +138,7 @@ def test_simulation_and_direct_evaluators_forward_actor_user_id(monkeypatch):
         id="tpl-1",
         name="agent_eval",
         model="gpt-4o",
+        organization=org,
         config={
             "output": "score",
             "eval_type_id": "AgentEvaluator",
@@ -171,6 +176,7 @@ def test_simulation_and_direct_evaluators_forward_actor_user_id(monkeypatch):
         agent_prompt="prompt",
         scenario={},
     )
+    assert len(captured) == 1
     assert captured[-1]["actor_user_id"] == "starter-user-99"
 
     direct_eval = DirectEvaluator(
@@ -186,4 +192,10 @@ def test_simulation_and_direct_evaluators_forward_actor_user_id(monkeypatch):
         output="hello",
         prompt="prompt",
     )
+    assert len(captured) == 2
     assert captured[-1]["actor_user_id"] == "starter-user-99"
+
+    bare_sim = SimulationEvaluator.__new__(SimulationEvaluator)
+    bare_direct = DirectEvaluator.__new__(DirectEvaluator)
+    assert bare_sim.actor_user_id is None
+    assert bare_direct.actor_user_id is None
