@@ -420,6 +420,8 @@ def test_global_role_direct_read_keeps_org_and_key_filters(
         "inactive-membership",
         "anonymous",
         "workspace-bound-key",
+        "mcp-oauth-token",
+        "mcp-oauth-token-without-groups",
     ],
 )
 def test_global_role_widening_respects_request_scope_guards(
@@ -455,6 +457,11 @@ def test_global_role_widening_respects_request_scope_guards(
         # A key limited to one workspace acts only there, whatever its
         # owner's role.
         request.org_api_key = SimpleNamespace(type="user", workspace_id=scope.empty.pk)
+    elif boundary == "mcp-oauth-token":
+        request.mcp_oauth_scopes = frozenset({"gateway"})
+    elif boundary == "mcp-oauth-token-without-groups":
+        # An empty grant is still an OAuth token.
+        request.mcp_oauth_scopes = frozenset()
     try:
         assert not reads_organization_request_logs(request)
         assert _request_ids(view_class, request) == []

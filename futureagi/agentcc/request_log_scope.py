@@ -29,10 +29,11 @@ def reads_organization_request_logs(request) -> bool:
     True only for an active Owner or Admin of the request's organization who
     selected a workspace of that same organization, through a session or an
     organization-wide key. Everything else keeps the shared mixin's scope:
-    a workspace-scoped member, a workspace-bound API key (it acts only in its
-    own workspace, whatever its owner's role), a request authentication marked
-    as reading no workspace rows, a request with no organization or no
-    workspace, an inactive membership and an anonymous caller.
+    a workspace-scoped member, a workspace-bound API key or an MCP OAuth token
+    (each acts only in its own workspace, whatever its owner's role), a request
+    authentication marked as reading no workspace rows, a request with no
+    organization or no workspace, an inactive membership and an anonymous
+    caller.
     """
     if request is None or withholds_workspace_rows(request):
         return False
@@ -44,6 +45,10 @@ def reads_organization_request_logs(request) -> bool:
     if organization_id is None or workspace.organization_id != organization_id:
         return False
     if is_workspace_bound_org_key(getattr(request, "org_api_key", None)):
+        return False
+    # An MCP OAuth token is granted for one workspace. It carries no API key;
+    # the MCP executor sets its tool groups, possibly none, on the request.
+    if getattr(request, "mcp_oauth_scopes", None) is not None:
         return False
     user = getattr(request, "user", None)
     if user is None or getattr(user, "is_authenticated", False) is not True:
