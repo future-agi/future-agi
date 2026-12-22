@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import re
+import uuid
 from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any, get_args
@@ -166,6 +167,27 @@ class SecretReferenceSerializer(serializers.Serializer):
             "target_site_login",
         )
     )
+
+
+class HarnessAgentSecretReferenceSerializer(SecretReferenceSerializer):
+    manager = serializers.ChoiceField(
+        choices=("platform-vault", "platform-config", "harness_environment_file")
+    )
+
+    def validate(self, attrs):
+        if attrs.get("manager") == "harness_environment_file":
+            try:
+                uuid.UUID(str(attrs["key"]))
+            except (TypeError, ValueError):
+                raise serializers.ValidationError(
+                    {
+                        "key": (
+                            "uploaded credential file reference key must be a valid"
+                            " UUID"
+                        )
+                    }
+                ) from None
+        return attrs
 
 
 class WebsiteSourceSerializer(StrictInputSerializer):
@@ -605,7 +627,7 @@ class HarnessAgentSerializer(serializers.Serializer):
     # still requires an object and rejects secrets.
     config = serializers.JSONField(default=dict)
     secret_refs = serializers.DictField(
-        child=SecretReferenceSerializer(), required=False, default=dict
+        child=HarnessAgentSecretReferenceSerializer(), required=False, default=dict
     )
 
     def validate_config(self, value):
@@ -668,9 +690,13 @@ class HarnessAgentSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     f"runner-reserved environment-variable alias: {alias!r}"
                 )
-            if reference["manager"] != "platform-vault":
+            if reference["manager"] not in (
+                "platform-vault",
+                "harness_environment_file",
+            ):
                 raise serializers.ValidationError(
-                    "agent secret_refs only accept manager platform-vault"
+                    "agent secret_refs only accept manager platform-vault or "
+                    "harness_environment_file"
                 )
             if reference["purpose"] not in (
                 "target_provider",

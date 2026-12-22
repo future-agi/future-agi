@@ -147,9 +147,9 @@ what breaks.
 
     [[part.section.row]]
     keys = ["SECRET_KEY"]
-    default = "`local-dev-only-not-for-production-replace-me`"
+    default = "generated on `secrets-data` volume in Distributed (`SECRET_KEY_FILE`), `local-dev-only-not-for-production-replace-me` in Standalone"
     setups = ["S", "D", "H"]
-    text = "Signs logins, tokens and password-reset links. Changing it signs everyone out. With `ENV_TYPE` other than `local`, the app refuses to start on Django's built-in default."
+    text = "Signs logins, tokens and password-reset links. Changing it signs everyone out. In Distributed Compose, when unset, bootstrap generates a persistent 32-byte key on the shared `secrets-data` volume and Django reads it via `SECRET_KEY_FILE`; an explicit `SECRET_KEY` always overrides it. With `ENV_TYPE` other than `local`, the app refuses to start on Django's built-in default."
 
     [[part.section.row]]
     keys = ["PG_PASSWORD"]

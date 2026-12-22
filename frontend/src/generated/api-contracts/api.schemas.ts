@@ -23012,6 +23012,14 @@ export const EvalListRequestApiOwnerFilter = {
   system: "system",
 } as const;
 
+export type EvalListRequestApiFilterCombinator =
+  (typeof EvalListRequestApiFilterCombinator)[keyof typeof EvalListRequestApiFilterCombinator];
+
+export const EvalListRequestApiFilterCombinator = {
+  and: "and",
+  or: "or",
+} as const;
+
 export type EvalListRequestApiSortBy =
   (typeof EvalListRequestApiSortBy)[keyof typeof EvalListRequestApiSortBy];
 
@@ -23111,6 +23119,7 @@ export interface EvalListRequestApi {
   search?: string;
   owner_filter?: EvalListRequestApiOwnerFilter;
   filters?: EvalListFiltersApi;
+  filter_combinator?: EvalListRequestApiFilterCombinator;
   sort_by?: EvalListRequestApiSortBy;
   sort_order?: EvalListRequestApiSortOrder;
 }
