@@ -5873,6 +5873,7 @@ def provision_job_scenarios(
         )
 
         bound_id = payload.get("agent_definition_id")
+        bound_definition = None
         owner = agent_definition_owner(job)
         if owner in ("environment", CONNECTED_OWNER):
             # Passed on, never put in the guest's request: it stays unbound there.
@@ -5884,6 +5885,7 @@ def provision_job_scenarios(
                 bound_id = str(definition.id) if definition is not None else None
                 if definition is not None:
                     _connected_agent_type(job, definition, modality)
+                    bound_definition = definition
             if guest_id and str(guest_id) != str(bound_id):
                 logger.info(
                     "harness_agent_not_bound",
@@ -5904,6 +5906,7 @@ def provision_job_scenarios(
             name=run_name,
             personas=personas,
             agent_definition_id=bound_id,
+            agent_definition=bound_definition,
             agent_name=incoming_agent_name,
             description=payload.get("description", ""),
             modality=modality,

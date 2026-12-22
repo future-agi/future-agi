@@ -141,3 +141,170 @@ def test_provider_agent_still_refuses_mismatched_modality():
         _connected_agent_type(job, definition, "text")
 
     assert refused.value.code == "scenario_provision_failed"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("agent_type", "connector", "modality"),
+    [
+        (AgentDefinition.AgentTypeChoices.TEXT, "vapi", "voice"),
+        (AgentDefinition.AgentTypeChoices.TEXT, "retell", "voice"),
+        (AgentDefinition.AgentTypeChoices.VOICE, "mcp_client", "text"),
+        (AgentDefinition.AgentTypeChoices.VOICE, "http", "text"),
+    ],
+)
+def test_provision_scenarios_allows_connected_code_agent_with_explicit_connector(
+    user, workspace, agent_type, connector, modality
+):
+    from simulate.models import HarnessAgentVersionRuntime, HostedHarnessJob, RunTest
+    from simulate.services.hosted_harness import (
+        create_hosted_job,
+        provision_scenarios,
+        register_attempt,
+    )
+    from simulate.tests.test_harness_provider import _v1_payload
+
+    definition = AgentDefinition.no_workspace_objects.create(
+        organization=user.organization,
+        workspace=workspace,
+        agent_name=f"Connected {connector} code agent",
+        agent_type=agent_type,
+        provider="",
+    )
+    version = definition.create_version(
+        description="Connected code agent",
+        commit_message="initial version",
+        status="active",
+        version_number=1,
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.create(
+        agent_definition=definition,
+        agent_version=version,
+        source_kind=HarnessAgentVersionRuntime.SourceKind.GITHUB,
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED,
+        agent_payload={"definition_owner": "connected"},
+    )
+    environment, _ = create_hosted_job(
+        user.organization,
+        _v1_payload(scenario_count=1),
+        idempotency_key=f"conn-mod-{connector}-{modality}",
+        workspace=workspace,
+    )
+    updated_payload = {
+        **(environment.payload or {}),
+        "agent": {
+            **((environment.payload or {}).get("agent") or {}),
+            "connector": connector,
+        },
+    }
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        agent_version=version,
+        payload=updated_payload,
+    )
+    attempt = register_attempt(
+        environment.id, endpoint_base_url="https://harness.example.test"
+    ).attempt
+
+    result = provision_scenarios(
+        attempt,
+        {
+            "operation": "provision",
+            "name": f"Suite {connector}",
+            "modality": modality,
+            "agent_prompt": "Help the caller.",
+            "personas": [
+                {
+                    "scenario_key": "case_1",
+                    "name": "Case 1",
+                    "role": "customer",
+                    "situation": "Ask for help",
+                    "outcome": "Resolved",
+                    "persona": {"name": "Case 1"},
+                }
+            ],
+        },
+    )
+
+    assert result["run_test_id"]
+    run_test = RunTest.no_workspace_objects.get(id=result["run_test_id"])
+    assert run_test.agent_definition_id == definition.id
+    definition.refresh_from_db()
+    assert definition.agent_type == agent_type
+
+
+@pytest.mark.django_db
+def test_provision_scenarios_still_refuses_auto_connector_with_explanation(
+    user, workspace
+):
+    from simulate.models import HarnessAgentVersionRuntime, HostedHarnessJob
+    from simulate.services.hosted_harness import (
+        create_hosted_job,
+        provision_scenarios,
+        register_attempt,
+    )
+    from simulate.tests.test_harness_provider import _v1_payload
+
+    definition = AgentDefinition.no_workspace_objects.create(
+        organization=user.organization,
+        workspace=workspace,
+        agent_name="Connected auto code agent",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        provider="",
+    )
+    version = definition.create_version(
+        description="Connected auto code agent",
+        commit_message="initial version",
+        status="active",
+        version_number=1,
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.create(
+        agent_definition=definition,
+        agent_version=version,
+        source_kind=HarnessAgentVersionRuntime.SourceKind.GITHUB,
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED,
+        agent_payload={"definition_owner": "connected"},
+    )
+    environment, _ = create_hosted_job(
+        user.organization,
+        _v1_payload(scenario_count=1),
+        idempotency_key="conn-mod-auto-refuse",
+        workspace=workspace,
+    )
+    updated_payload = {
+        **(environment.payload or {}),
+        "agent": {
+            **((environment.payload or {}).get("agent") or {}),
+            "connector": "auto",
+        },
+    }
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        agent_version=version,
+        payload=updated_payload,
+    )
+    attempt = register_attempt(
+        environment.id, endpoint_base_url="https://harness.example.test"
+    ).attempt
+
+    with pytest.raises(HostedHarnessError) as refused:
+        provision_scenarios(
+            attempt,
+            {
+                "operation": "provision",
+                "name": "Suite auto",
+                "modality": "voice",
+                "agent_prompt": "Help the caller.",
+                "personas": [
+                    {
+                        "scenario_key": "case_1",
+                        "name": "Case 1",
+                        "role": "customer",
+                        "situation": "Ask for help",
+                        "outcome": "Resolved",
+                        "persona": {"name": "Case 1"},
+                    }
+                ],
+            },
+        )
+
+    assert refused.value.code == "scenario_provision_failed"
+    assert "chat agent" in refused.value.message

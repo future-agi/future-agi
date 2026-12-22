@@ -909,7 +909,7 @@ def provision_alk_sim_run_test(
         # judge to read, so the switch cannot be honoured for it.
         if (
             enable_tool_evaluation
-            and agent_definition.agent_type == AgentDefinition.AgentTypeChoices.VOICE
+            and modality == "voice"
             and agent_definition.latest_version is None
         ):
             raise ALKSimulateIngestionError(
