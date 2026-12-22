@@ -8,6 +8,7 @@ from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import quote
 
 import requests
 import structlog
@@ -43,6 +44,10 @@ RETELL_RETRY_AFTER_CAP_SECONDS = 30
 
 VAPI_MAX_ATTEMPTS = 3
 VAPI_RETRY_AFTER_CAP_SECONDS = 30
+VAPI_DETAIL_TIMEOUT_SECONDS = 30
+VAPI_DETAIL_RETRY_ATTEMPTS = 2
+VAPI_DETAIL_RETRY_DELAYS_SECONDS = (1.0, 2.0)
+VAPI_DETAIL_RETRY_MAX_CALLS_PER_BATCH = 25
 
 # Module-level so it stays patchable.
 _sleep = time.sleep
@@ -77,6 +82,41 @@ def _vapi_retry_after_seconds(response: requests.Response) -> float | None:
     """Parse a Vapi 429's ``Retry-After`` header (seconds only), capped at
     VAPI_RETRY_AFTER_CAP_SECONDS."""
     return _retry_after_seconds(response, cap_seconds=VAPI_RETRY_AFTER_CAP_SECONDS)
+
+
+def _vapi_call_missing_attributes(log: Any) -> bool:
+    """Return True when an ended Vapi call log is missing finalized call attributes.
+
+    Only ended calls with a non-empty string ``id`` are eligible for a detail
+    retry; in-progress calls and partial payloads without ``status == 'ended'``
+    are left untouched.
+    """
+    if not isinstance(log, dict):
+        return False
+    call_id = log.get("id")
+    if not isinstance(call_id, str) or not call_id.strip():
+        return False
+    if str(log.get("status") or "").strip().lower() != "ended":
+        return False
+    artifact = log.get("artifact") if isinstance(log.get("artifact"), dict) else {}
+    recording = (
+        artifact.get("recording") if isinstance(artifact.get("recording"), dict) else {}
+    )
+    has_messages = bool(
+        log.get("messages") or artifact.get("messages") or artifact.get("transcript")
+    )
+    has_recording = bool(
+        artifact.get("recordingUrl")
+        or artifact.get("stereoRecordingUrl")
+        or recording.get("mono")
+        or recording.get("stereoUrl")
+        or log.get("recordingUrl")
+        or log.get("stereoRecordingUrl")
+    )
+    has_costs_or_metrics = bool(
+        log.get("costs") or artifact.get("performanceMetrics")
+    )
+    return not (has_messages or has_recording or has_costs_or_metrics)
 
 
 def _retell_page_digest(items: list[Any]) -> str | None:
@@ -649,7 +689,90 @@ class ObservabilityService:
                 total_fetched=len(all_logs),
             )
 
-        return all_logs
+        return ObservabilityService._retry_missing_vapi_call_attributes(
+            all_logs,
+            headers=headers,
+            provider_id=str(provider.id),
+        )
+
+    @staticmethod
+    def _fetch_vapi_call_detail(
+        call_id: str,
+        *,
+        headers: dict[str, str],
+        timeout: int = VAPI_DETAIL_TIMEOUT_SECONDS,
+    ) -> dict[str, Any] | None:
+        """Fetch a single Vapi call by id via ``GET /call/{call_id}``."""
+        url = f"{ObservabilityRoutes.VAPI_CALL_URL.value}/{quote(call_id, safe='')}"
+        try:
+            response = ObservabilityService._vapi_get(
+                url,
+                headers=headers,
+                params={},
+                timeout=timeout,
+            )
+            payload = response.json()
+        except (requests.RequestException, ValueError) as exc:
+            logger.warning(
+                "vapi_call_detail_retry_failed",
+                call_id=call_id,
+                error_type=type(exc).__name__,
+            )
+            return None
+        if not isinstance(payload, dict) or payload.get("id") != call_id:
+            logger.warning(
+                "vapi_call_detail_identity_mismatch",
+                call_id=call_id,
+            )
+            return None
+        return payload
+
+    @staticmethod
+    def _retry_missing_vapi_call_attributes(
+        logs: list[dict[str, Any]],
+        *,
+        headers: dict[str, str],
+        provider_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Bounded retry fetch for ended Vapi calls missing call attributes."""
+        hydrated: list[dict[str, Any]] = []
+        retried_calls = 0
+
+        for log in logs:
+            if (
+                not _vapi_call_missing_attributes(log)
+                or retried_calls >= VAPI_DETAIL_RETRY_MAX_CALLS_PER_BATCH
+            ):
+                hydrated.append(log)
+                continue
+
+            retried_calls += 1
+            call_id = str(log["id"])
+            current = log
+
+            for attempt_idx in range(VAPI_DETAIL_RETRY_ATTEMPTS):
+                delay = VAPI_DETAIL_RETRY_DELAYS_SECONDS[
+                    min(attempt_idx, len(VAPI_DETAIL_RETRY_DELAYS_SECONDS) - 1)
+                ]
+                _sleep(delay)
+                refreshed = ObservabilityService._fetch_vapi_call_detail(
+                    call_id,
+                    headers=headers,
+                )
+                if refreshed is not None:
+                    current = refreshed
+                    if not _vapi_call_missing_attributes(current):
+                        logger.info(
+                            "vapi_call_attributes_recovered",
+                            provider_id=provider_id,
+                            call_id=call_id,
+                            attempt=attempt_idx + 1,
+                        )
+                        break
+
+            hydrated.append(current)
+
+        return hydrated
 
     @staticmethod
     def _retell_request(method: str, url: str, **kwargs: Any) -> requests.Response:
