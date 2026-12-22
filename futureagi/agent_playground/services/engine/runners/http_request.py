@@ -135,6 +135,11 @@ class HttpRequestRunner(BaseNodeRunner):
     SSRF guard, and returns the parsed response.
     """
 
+    def is_repeat_safe(self, config: dict) -> bool:
+        # The methods the runner itself repeats on a failed request.
+        method = config.get("method")
+        return isinstance(method, str) and method.upper() in _RETRYABLE_METHODS
+
     def run(
         self,
         config: dict[str, Any],

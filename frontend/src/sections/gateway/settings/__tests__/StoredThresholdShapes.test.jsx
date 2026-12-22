@@ -190,7 +190,7 @@ describe.each(THRESHOLDS)(
         ).toBeInTheDocument();
         const dialog = await openDialog("Prompt injection");
         expect(
-          within(dialog).getByText(`Confidence Threshold: ${runs.toFixed(2)}`),
+          within(dialog).getByText(`Confidence threshold: ${runs.toFixed(2)}`),
         ).toBeInTheDocument();
       },
     );

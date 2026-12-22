@@ -22,15 +22,22 @@ const GatewayCacheSetupNotice = ({ gatewayCacheEnabled, sx }) => {
   const lead =
     gatewayCacheEnabled === false
       ? "Response caching is off on this gateway, and the console cannot turn it on."
-      : "Organization caching only takes effect when the gateway's own response cache is on. Self-hosted gateways ship with it off.";
+      : "Organization caching works only when the gateway's response cache is on. Self-hosted gateways ship with it off.";
 
   return (
     <Alert severity="info" sx={sx} data-testid="gateway-cache-setup-notice">
       <Typography variant="body2">
-        {lead} Set <Box component="code" sx={{ fontFamily: GATEWAY_MONO }}>{CACHE_CONFIG_KEY}</Box> in the gateway config file
-        that <Box component="code" sx={{ fontFamily: GATEWAY_MONO }}>{CACHE_CONFIG_PATH_ENV}</Box> points to, then restart the
-        gateway.{" "}
+        {lead} Set{" "}
+        <Box component="code" sx={{ fontFamily: GATEWAY_MONO }}>
+          {CACHE_CONFIG_KEY}
+        </Box>{" "}
+        in the gateway config file that{" "}
+        <Box component="code" sx={{ fontFamily: GATEWAY_MONO }}>
+          {CACHE_CONFIG_PATH_ENV}
+        </Box>{" "}
+        points to, then restart the gateway.{" "}
         <Link
+          color="text.link"
           href={CACHE_SETUP_DOCS_URL}
           target="_blank"
           rel="noopener noreferrer"

@@ -1538,6 +1538,7 @@ import type {
   ModelHubAnnotationsListParams,
   ModelHubApiKeysListParams,
   ModelHubApiModelsListListParams,
+  ModelHubDatasetAnnotationSummaryListParams,
   ModelHubDatasetOptimizationList200,
   ModelHubDatasetOptimizationListParams,
   ModelHubDatasetsQueryListParams,
@@ -2679,9 +2680,11 @@ import type {
   SplitTopicSplitSuggestResponseApi,
   StartEvalsProcessRequestApi,
   StepUpErrorResponseApi,
+  StepUpPasskeyOptionsRequestApi,
   StepUpPasskeyVerifyRequestApi,
   StepUpPasswordRequestApi,
   StepUpResponseApi,
+  StepUpSSOStartRequestApi,
   StepUpSSOStartResponseApi,
   StepUpStatusResponseApi,
   StopUserEvalRequestApi,
@@ -9164,7 +9167,7 @@ export const getAccountsStepUpPasskeyOptionsCreateUrl = () => {
 };
 
 export const accountsStepUpPasskeyOptionsCreate = async (
-  accountsEmptyRequestApi: AccountsEmptyRequestApi,
+  stepUpPasskeyOptionsRequestApi: StepUpPasskeyOptionsRequestApi,
   options?: RequestInit,
 ): Promise<accountsStepUpPasskeyOptionsCreateResponse> => {
   return apiMutator<accountsStepUpPasskeyOptionsCreateResponse>(
@@ -9173,7 +9176,7 @@ export const accountsStepUpPasskeyOptionsCreate = async (
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(accountsEmptyRequestApi),
+      body: JSON.stringify(stepUpPasskeyOptionsRequestApi),
     },
   );
 };
@@ -9461,7 +9464,7 @@ export const getAccountsStepUpSsoStartCreateUrl = () => {
  * Start an SSO step-up for the person's own session. Nothing is stamped
  */
 export const accountsStepUpSsoStartCreate = async (
-  accountsEmptyRequestApi: AccountsEmptyRequestApi,
+  stepUpSSOStartRequestApi: StepUpSSOStartRequestApi,
   options?: RequestInit,
 ): Promise<accountsStepUpSsoStartCreateResponse> => {
   return apiMutator<accountsStepUpSsoStartCreateResponse>(
@@ -9470,7 +9473,7 @@ export const accountsStepUpSsoStartCreate = async (
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(accountsEmptyRequestApi),
+      body: JSON.stringify(stepUpSSOStartRequestApi),
     },
   );
 };
@@ -21657,7 +21660,7 @@ export const getAgentccGuardrailFeedbackListUrl = (
 };
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackList = async (
   params?: AgentccGuardrailFeedbackListParams,
@@ -21700,7 +21703,7 @@ export const getAgentccGuardrailFeedbackCreateUrl = () => {
 };
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackCreate = async (
   agentccGuardrailFeedbackApi: NonReadonly<AgentccGuardrailFeedbackApi>,
@@ -21806,7 +21809,7 @@ export const getAgentccGuardrailFeedbackReadUrl = (id: string) => {
 };
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackRead = async (
   id: string,
@@ -21849,7 +21852,7 @@ export const getAgentccGuardrailFeedbackUpdateUrl = (id: string) => {
 };
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackUpdate = async (
   id: string,
@@ -21895,7 +21898,7 @@ export const getAgentccGuardrailFeedbackPartialUpdateUrl = (id: string) => {
 };
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackPartialUpdate = async (
   id: string,
@@ -21941,7 +21944,7 @@ export const getAgentccGuardrailFeedbackDeleteUrl = (id: string) => {
 };
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackDelete = async (
   id: string,
@@ -46470,6 +46473,16 @@ export type modelHubDatasetAnnotationSummaryListResponse403 = {
   status: 403;
 };
 
+export type modelHubDatasetAnnotationSummaryListResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDatasetAnnotationSummaryListResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
 export type modelHubDatasetAnnotationSummaryListResponse500 = {
   data: ApiTextErrorResponseApi;
   status: 500;
@@ -46477,7 +46490,7 @@ export type modelHubDatasetAnnotationSummaryListResponse500 = {
 
 export type modelHubDatasetAnnotationSummaryListResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
 };
 
 export type modelHubDatasetAnnotationSummaryListResponseSuccess =
@@ -46487,6 +46500,8 @@ export type modelHubDatasetAnnotationSummaryListResponseSuccess =
 export type modelHubDatasetAnnotationSummaryListResponseError = (
   | modelHubDatasetAnnotationSummaryListResponse400
   | modelHubDatasetAnnotationSummaryListResponse403
+  | modelHubDatasetAnnotationSummaryListResponse404
+  | modelHubDatasetAnnotationSummaryListResponse409
   | modelHubDatasetAnnotationSummaryListResponse500
   | modelHubDatasetAnnotationSummaryListResponseDefault
 ) & {
@@ -46499,16 +46514,34 @@ export type modelHubDatasetAnnotationSummaryListResponse =
 
 export const getModelHubDatasetAnnotationSummaryListUrl = (
   datasetId: string,
+  params?: ModelHubDatasetAnnotationSummaryListParams,
 ) => {
-  return `/model-hub/dataset/${datasetId}/annotation-summary/`;
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/dataset/${datasetId}/annotation-summary/?${stringifiedParams}`
+    : `/model-hub/dataset/${datasetId}/annotation-summary/`;
 };
 
 export const modelHubDatasetAnnotationSummaryList = async (
   datasetId: string,
+  params?: ModelHubDatasetAnnotationSummaryListParams,
   options?: RequestInit,
 ): Promise<modelHubDatasetAnnotationSummaryListResponse> => {
   return apiMutator<modelHubDatasetAnnotationSummaryListResponse>(
-    getModelHubDatasetAnnotationSummaryListUrl(datasetId),
+    getModelHubDatasetAnnotationSummaryListUrl(datasetId, params),
     {
       ...options,
       method: "GET",
@@ -134651,6 +134684,8 @@ Query Parameters:
 - agent_type: filter by agent type ('voice' or 'text'); 'text' also
     matches prompt simulations
 - summary: return the bounded list-card representation
+- environment_runs: when true, return only run tests owned by a hosted
+    harness environment
  */
 export const simulateApiRunTestsList = async (
   params?: SimulateApiRunTestsListParams,
@@ -136007,6 +136042,8 @@ Query Parameters:
 - agent_type: filter by agent type ('voice' or 'text'); 'text' also
     matches prompt simulations
 - summary: return the bounded list-card representation
+- environment_runs: when true, return only run tests owned by a hosted
+    harness environment
  */
 export const simulateRunTestsList = async (
   params?: SimulateRunTestsListParams,

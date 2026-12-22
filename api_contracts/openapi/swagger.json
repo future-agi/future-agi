@@ -4791,7 +4791,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/AccountsEmptyRequest"
+                            "$ref": "#/definitions/StepUpPasskeyOptionsRequest"
                         }
                     }
                 ],
@@ -5044,7 +5044,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/AccountsEmptyRequest"
+                            "$ref": "#/definitions/StepUpSSOStartRequest"
                         }
                     }
                 ],
@@ -16025,7 +16025,7 @@
         "/agentcc/guardrail-feedback/": {
             "get": {
                 "operationId": "agentcc_guardrail-feedback_list",
-                "description": "Feedback on guardrail decisions. Org-scoped.",
+                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
                 "parameters": [
                     {
                         "name": "page",
@@ -16087,7 +16087,7 @@
             },
             "post": {
                 "operationId": "agentcc_guardrail-feedback_create",
-                "description": "Feedback on guardrail decisions. Org-scoped.",
+                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
                 "parameters": [
                     {
                         "name": "data",
@@ -16186,7 +16186,7 @@
         "/agentcc/guardrail-feedback/{id}/": {
             "get": {
                 "operationId": "agentcc_guardrail-feedback_read",
-                "description": "Feedback on guardrail decisions. Org-scoped.",
+                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -16208,7 +16208,7 @@
             },
             "put": {
                 "operationId": "agentcc_guardrail-feedback_update",
-                "description": "Feedback on guardrail decisions. Org-scoped.",
+                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
                 "parameters": [
                     {
                         "name": "data",
@@ -16239,7 +16239,7 @@
             },
             "patch": {
                 "operationId": "agentcc_guardrail-feedback_partial_update",
-                "description": "Feedback on guardrail decisions. Org-scoped.",
+                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
                 "parameters": [
                     {
                         "name": "data",
@@ -16270,7 +16270,7 @@
             },
             "delete": {
                 "operationId": "agentcc_guardrail-feedback_delete",
-                "description": "Feedback on guardrail decisions. Org-scoped.",
+                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
                 "parameters": [],
                 "responses": {
                     "204": {
@@ -37546,7 +37546,24 @@
             "get": {
                 "operationId": "model-hub_dataset_annotation-summary_list",
                 "description": "",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "split_ids",
+                        "in": "query",
+                        "description": "Comma-separated split ids. Only rows in these splits are summarized.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "version",
+                        "in": "query",
+                        "description": "Saved dataset version, by id or number.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -37572,6 +37589,18 @@
                             "$ref": "#/definitions/ApiTextErrorResponse"
                         }
                     },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -37581,7 +37610,9 @@
                 },
                 "tags": [
                     "model-hub"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -121366,7 +121397,7 @@
         "/simulate/api/run-tests/": {
             "get": {
                 "operationId": "simulate_api_run-tests_list",
-                "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- simulation_type: filter by source type (RunTest.SourceTypes values:\n    'agent_definition' or 'prompt')\n- prompt_template_id: filter by prompt template ID (used when\n    simulation_type is 'prompt')\n- agent_type: filter by agent type ('voice' or 'text'); 'text' also\n    matches prompt simulations\n- summary: return the bounded list-card representation",
+                "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- simulation_type: filter by source type (RunTest.SourceTypes values:\n    'agent_definition' or 'prompt')\n- prompt_template_id: filter by prompt template ID (used when\n    simulation_type is 'prompt')\n- agent_type: filter by agent type ('voice' or 'text'); 'text' also\n    matches prompt simulations\n- summary: return the bounded list-card representation\n- environment_runs: when true, return only run tests owned by a hosted\n    harness environment",
                 "parameters": [
                     {
                         "name": "search",
@@ -121427,6 +121458,14 @@
                         "name": "summary",
                         "in": "query",
                         "description": "Return the bounded list-card representation instead of the full nested run-test detail payload.",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    },
+                    {
+                        "name": "environment_runs",
+                        "in": "query",
+                        "description": "When true, return only run tests owned by a hosted harness environment.",
                         "required": false,
                         "type": "boolean",
                         "default": false
@@ -122479,7 +122518,7 @@
         "/simulate/run-tests/": {
             "get": {
                 "operationId": "simulate_run-tests_list",
-                "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- simulation_type: filter by source type (RunTest.SourceTypes values:\n    'agent_definition' or 'prompt')\n- prompt_template_id: filter by prompt template ID (used when\n    simulation_type is 'prompt')\n- agent_type: filter by agent type ('voice' or 'text'); 'text' also\n    matches prompt simulations\n- summary: return the bounded list-card representation",
+                "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- simulation_type: filter by source type (RunTest.SourceTypes values:\n    'agent_definition' or 'prompt')\n- prompt_template_id: filter by prompt template ID (used when\n    simulation_type is 'prompt')\n- agent_type: filter by agent type ('voice' or 'text'); 'text' also\n    matches prompt simulations\n- summary: return the bounded list-card representation\n- environment_runs: when true, return only run tests owned by a hosted\n    harness environment",
                 "parameters": [
                     {
                         "name": "search",
@@ -122540,6 +122579,14 @@
                         "name": "summary",
                         "in": "query",
                         "description": "Return the bounded list-card representation instead of the full nested run-test detail payload.",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    },
+                    {
+                        "name": "environment_runs",
+                        "in": "query",
+                        "description": "When true, return only run tests owned by a hosted harness environment.",
                         "required": false,
                         "type": "boolean",
                         "default": false
@@ -177305,6 +177352,14 @@
             ],
             "type": "object",
             "properties": {
+                "reason": {
+                    "title": "Reason",
+                    "description": "Why the person is re-proving themselves; written to the audit entry.",
+                    "type": "string",
+                    "enum": [
+                        "commands.run"
+                    ]
+                },
                 "credential": {
                     "title": "Credential",
                     "type": "object"
@@ -177353,16 +177408,50 @@
                 }
             }
         },
+        "StepUpPasskeyOptionsRequest": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "title": "Reason",
+                    "description": "Why the person is re-proving themselves; written to the audit entry.",
+                    "type": "string",
+                    "enum": [
+                        "commands.run"
+                    ]
+                }
+            }
+        },
         "StepUpPasswordRequest": {
             "required": [
                 "password"
             ],
             "type": "object",
             "properties": {
+                "reason": {
+                    "title": "Reason",
+                    "description": "Why the person is re-proving themselves; written to the audit entry.",
+                    "type": "string",
+                    "enum": [
+                        "commands.run"
+                    ]
+                },
                 "password": {
                     "title": "Password",
                     "type": "string",
                     "maxLength": 1024
+                }
+            }
+        },
+        "StepUpSSOStartRequest": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "title": "Reason",
+                    "description": "Why the person is re-proving themselves; written to the audit entry.",
+                    "type": "string",
+                    "enum": [
+                        "commands.run"
+                    ]
                 }
             }
         },
@@ -197646,6 +197735,78 @@
                 }
             }
         },
+        "ExperimentRunSourceCapability": {
+            "required": [
+                "available",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "available": {
+                    "title": "Available",
+                    "type": "boolean"
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "ExperimentRunSourceKinds": {
+            "required": [
+                "prompt",
+                "agent",
+                "http",
+                "a2a",
+                "mcp_tool",
+                "traces",
+                "voice"
+            ],
+            "type": "object",
+            "properties": {
+                "prompt": {
+                    "$ref": "#/definitions/ExperimentRunSourceCapability"
+                },
+                "agent": {
+                    "$ref": "#/definitions/ExperimentRunSourceCapability"
+                },
+                "http": {
+                    "$ref": "#/definitions/ExperimentRunSourceCapability"
+                },
+                "a2a": {
+                    "$ref": "#/definitions/ExperimentRunSourceCapability"
+                },
+                "mcp_tool": {
+                    "$ref": "#/definitions/ExperimentRunSourceCapability"
+                },
+                "traces": {
+                    "$ref": "#/definitions/ExperimentRunSourceCapability"
+                },
+                "voice": {
+                    "$ref": "#/definitions/ExperimentRunSourceCapability"
+                }
+            }
+        },
+        "ExperimentRunSources": {
+            "required": [
+                "workspace_id",
+                "sources"
+            ],
+            "type": "object",
+            "properties": {
+                "workspace_id": {
+                    "title": "Workspace id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "sources": {
+                    "$ref": "#/definitions/ExperimentRunSourceKinds"
+                }
+            }
+        },
         "LicenseDetails": {
             "required": [
                 "issued_to",
@@ -197716,7 +197877,8 @@
                 "deployment_flavor",
                 "display_mode",
                 "license_state",
-                "features"
+                "features",
+                "experiment_run_sources"
             ],
             "type": "object",
             "properties": {
@@ -197777,6 +197939,9 @@
                     "title": "Voice provider import enabled",
                     "type": "boolean",
                     "default": false
+                },
+                "experiment_run_sources": {
+                    "$ref": "#/definitions/ExperimentRunSources"
                 },
                 "license": {
                     "$ref": "#/definitions/LicenseDetails"
@@ -293310,6 +293475,11 @@
                     "type": "boolean",
                     "readOnly": true
                 },
+                "github_app_configured": {
+                    "title": "Github app configured",
+                    "type": "boolean",
+                    "readOnly": true
+                },
                 "hosted_runner_ready": {
                     "title": "Hosted runner ready",
                     "type": "boolean",
@@ -294421,6 +294591,12 @@
                 },
                 "verdict": {
                     "$ref": "#/definitions/AgentFixVerdict"
+                },
+                "pr_title": {
+                    "title": "Pr title",
+                    "type": "string",
+                    "maxLength": 200,
+                    "x-nullable": true
                 }
             }
         },
@@ -294602,6 +294778,12 @@
                 "checkpoint": {
                     "title": "Checkpoint",
                     "type": "object",
+                    "x-nullable": true
+                },
+                "pr_title": {
+                    "title": "Pr title",
+                    "type": "string",
+                    "maxLength": 200,
                     "x-nullable": true
                 }
             }
@@ -295386,6 +295568,12 @@
                 "reason": {
                     "title": "Reason",
                     "type": "string"
+                },
+                "simulated": {
+                    "title": "Simulated",
+                    "description": "True when this case came from a simulated conversation rather than production traffic.",
+                    "type": "boolean",
+                    "default": false
                 },
                 "source_available": {
                     "title": "Source available",
@@ -300964,6 +301152,49 @@
                 }
             }
         },
+        "HarnessAgentSecretReference": {
+            "required": [
+                "manager",
+                "key",
+                "purpose"
+            ],
+            "type": "object",
+            "properties": {
+                "manager": {
+                    "title": "Manager",
+                    "type": "string",
+                    "enum": [
+                        "platform-vault",
+                        "platform-config",
+                        "harness_environment_file"
+                    ]
+                },
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "purpose": {
+                    "title": "Purpose",
+                    "type": "string",
+                    "enum": [
+                        "target_provider",
+                        "simulator_provider",
+                        "source_checkout",
+                        "browser_provider",
+                        "target_site_login"
+                    ]
+                }
+            }
+        },
         "HarnessAgent": {
             "description": "How the hosted agent is reached. Omitted for an agent connected on the Agents page: its provider, agent id and stored key are read from the version.",
             "required": [
@@ -301017,7 +301248,7 @@
                     "title": "Secret refs",
                     "type": "object",
                     "additionalProperties": {
-                        "$ref": "#/definitions/SecretReference"
+                        "$ref": "#/definitions/HarnessAgentSecretReference"
                     },
                     "default": {}
                 }
@@ -320659,6 +320890,12 @@
                 "reason": {
                     "title": "Reason",
                     "type": "string"
+                },
+                "simulated": {
+                    "title": "Simulated",
+                    "description": "True when this case came from a simulated conversation rather than production traffic.",
+                    "type": "boolean",
+                    "default": false
                 },
                 "source_available": {
                     "title": "Source available",
@@ -367795,6 +368032,12 @@
                     "type": "string",
                     "minLength": 1
                 },
+                "voice_provider": {
+                    "title": "Voice provider",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "error": {
                     "$ref": "#/definitions/ErrorName"
                 },
@@ -368752,6 +368995,12 @@
                     "title": "Representative total",
                     "type": "integer",
                     "default": 0
+                },
+                "voice_provider": {
+                    "title": "Voice provider",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             }
         },

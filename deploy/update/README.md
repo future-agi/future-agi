@@ -108,6 +108,8 @@ See `gateway_tokens.py`.
 
 Each run leaves a receipt in `.futureagi-updates/`.
 
+When an `apply` you run by hand succeeds (not `--stage`; scheduled and automatic updates do not run it), `bin/update` runs the harness versions backfill once and reports its state; a failure only warns. If the product's harness versioning progress still shows `not_started`, run it once by hand with the same one-shot `./bin/install` uses, in `app` (Standalone) or `backend` (Distributed): `docker compose exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator app python manage.py harness_versions_backfill --auto`.
+
 Before a mutating run, including recovery by `rollback` without `--yes`, the
 updater proves ownership under the checkout's update lock. Every container of
 the selected project must have coherent Compose provenance: the canonical
