@@ -5,12 +5,15 @@ user's reads never show."""
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
+from datetime import datetime, timedelta
 from hashlib import sha256
 from typing import Any, TypeVar
 from uuid import UUID, uuid4
 
 import structlog
+from django.conf import settings
 from django.db import OperationalError, transaction
+from django.utils import timezone
 
 from simulate.authentication import CodingAgentNeedsSuiteVersion
 from simulate.models import HarnessSuiteMember, HostedHarnessJob
@@ -21,6 +24,7 @@ from simulate.selectors.held_back import (
     VERIFY_HELD_BACK_TOTAL_KEY,
     VERIFY_LOCKED_VERSION_KEY,
     VERIFY_READ_LEFT_OUT_KEY,
+    VERIFY_RETRYABLE_STATES,
     HeldBack,
     held_back,
     verify_result,
@@ -412,6 +416,46 @@ def no_held_back() -> HostedHarnessError:
 
 
 _MAX_UNMEASURED_VERIFY_RETRIES = 1
+DEFAULT_HARNESS_VERIFY_DAILY_LIMIT = 20
+HARNESS_VERIFY_BUDGET_WINDOW = timedelta(hours=24)
+VERIFY_BUDGET_USED_KEY = "verify_budget_used"
+VERIFY_BUDGET_LIMIT_KEY = "verify_budget_limit"
+
+
+def _verify_daily_limit() -> int:
+    """Return the configured per-environment 24-hour held-back verify cap.
+
+    Returns 0 when explicitly disabled (``<= 0``); falls back to
+    ``DEFAULT_HARNESS_VERIFY_DAILY_LIMIT`` when unset or unparseable.
+    """
+    raw = getattr(
+        settings,
+        "HARNESS_VERIFY_DAILY_LIMIT",
+        DEFAULT_HARNESS_VERIFY_DAILY_LIMIT,
+    )
+    try:
+        limit = int(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_HARNESS_VERIFY_DAILY_LIMIT
+    return max(0, limit)
+
+
+def _verify_budget_used(
+    environment: HostedHarnessJob, *, now: datetime | None = None
+) -> int:
+    """Count non-retryable held-back verifies started for ``environment`` in
+    the rolling 24-hour window."""
+    if not isinstance(environment, HostedHarnessJob):
+        return 0
+    cutoff = (now or timezone.now()) - HARNESS_VERIFY_BUDGET_WINDOW
+    return int(
+        HostedHarnessJob.no_workspace_objects.filter(
+            verify_of_id=environment.id,
+            created_at__gte=cutoff,
+        )
+        .exclude(state__in=VERIFY_RETRYABLE_STATES)
+        .count()
+    )
 
 
 def _all_verify_executions_sealed(run: HostedHarnessJob) -> bool:
@@ -522,7 +566,10 @@ def start_verify(
     # Outside the transaction: the check may call the usage service.
     require_harness_call_usage(environment)
     with transaction.atomic():
-        # Same-version verifies take turns, so a concurrent one finds the first.
+        # Acquire environment-level budget lock before the per-version lock so
+        # concurrent verifies across different versions cannot race past the
+        # rolling 24-hour cap and lock ordering stays deadlock-free.
+        advisory_xact_lock(f"harness-verify-budget:{environment.id}")
         advisory_xact_lock(f"harness-verify:{environment.id}:{agent_version_id}")
         if (existing := version_verify(environment, agent_version_id)) is not None:
             if not _is_unmeasured_completed_verify(
@@ -536,6 +583,18 @@ def start_verify(
                 "message": "Verify finished without deciding any held-back trial.",
             }
             existing.save(update_fields=["state", "failure", "updated_at"])
+        daily_limit = _verify_daily_limit()
+        budget_used = _verify_budget_used(environment) if daily_limit > 0 else 0
+        if daily_limit > 0 and budget_used >= daily_limit:
+            raise HostedHarnessError(
+                "verify_budget_exceeded",
+                (
+                    f"This environment reached its limit of {daily_limit} "
+                    "held-back verifies in the last 24 hours. Wait for the "
+                    "window to roll over before verifying another agent version."
+                ),
+                status_code=429,
+            )
         run, created = create_selected_harness_run(
             environment,
             scenario_keys=cases,
@@ -550,6 +609,9 @@ def start_verify(
         )
         if created:
             extra_meta: dict[str, Any] = {}
+            if daily_limit > 0:
+                extra_meta[VERIFY_BUDGET_USED_KEY] = budget_used + 1
+                extra_meta[VERIFY_BUDGET_LIMIT_KEY] = daily_limit
             if chosen.locked_version_id is not None:
                 # The verify result says the cases were the lock's test split, and
                 # how many of it a coding agent had read, so it left out.
