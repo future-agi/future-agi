@@ -151,7 +151,9 @@ func attributeProviderFailure(e *models.APIError, name, owner string) *models.AP
 		return out
 	}
 
-	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+	if status == http.StatusUnauthorized || status == http.StatusForbidden ||
+		(status == http.StatusBadRequest && isBadRequestAuthFailure(e)) {
+		meta["error_class"] = routing.ClientClassProviderAuth
 		out.Status, out.Type, out.Code = http.StatusBadGateway, models.ErrTypeUpstream, codeProviderAuthFailed
 		out.Message = providerAuthMessage(name, owner, status)
 		out.RetryAfter = ""
@@ -182,6 +184,31 @@ func attributeProviderFailure(e *models.APIError, name, owner string) *models.AP
 	return out
 }
 
+// isBadRequestAuthFailure reports whether an upstream HTTP 400 response is a
+// provider API key rejection (for example Google's INVALID_ARGUMENT with
+// "API key not valid. Please pass a valid API key.").
+func isBadRequestAuthFailure(e *models.APIError) bool {
+	if e == nil {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(e.Code), "api_key_invalid") {
+		return true
+	}
+	msg := strings.ToLower(e.Message)
+	for _, phrase := range []string{
+		"api key not valid",
+		"please pass a valid api key",
+		"api_key_invalid",
+		"api key expired",
+		"api key is expired",
+	} {
+		if strings.Contains(msg, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
 // withErrorClass is e as a stream's error event carries it: a provider's
 // failure gets its metadata.error_class (when it has one and e has none yet).
 // The result is a copy; e itself is never modified.
@@ -190,6 +217,9 @@ func withErrorClass(e *models.APIError) *models.APIError {
 		return e
 	}
 	class := routing.ClientErrorClass(e, e.ProviderStatus)
+	if class == "" && e.ProviderStatus == http.StatusBadRequest && isBadRequestAuthFailure(e) {
+		class = routing.ClientClassProviderAuth
+	}
 	if class == "" {
 		return e
 	}
@@ -213,7 +243,7 @@ func providerAuthMessage(name, owner string, status int) string {
 		if name != "" {
 			yours = fmt.Sprintf("Your connected %q OAuth account", name)
 		}
-		if status == http.StatusUnauthorized {
+		if status == http.StatusUnauthorized || status == http.StatusBadRequest {
 			return fmt.Sprintf("%s was rejected by the provider (HTTP %d). Re-authenticate or refresh this account on the Connected Accounts page; your gateway API key is valid.", yours, status)
 		}
 		return fmt.Sprintf("%s does not have permission for this request (HTTP %d). Check the account's plan, scopes, or permissions on the Connected Accounts page; your gateway API key is valid.", yours, status)
