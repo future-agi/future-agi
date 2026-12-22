@@ -1,0 +1,141 @@
+eval_id: 261
+name: first_contact_resolution
+display_name: "First Contact Resolution"
+description: Computes the percentage of voice sessions resolved on first contact without requiring follow-up.
+criteria: Measures the fraction of caller sessions resolved on the first contact without a repeat call or follow-up.
+eval_tags:
+- Voice
+- Latency
+- Call Metrics
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: Session results JSON list or call payload dict (or injected via call_metrics).
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+        import math
+
+        def _parse_num(val, label):
+            if isinstance(val, bool):
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}")
+            try:
+                num = float(val)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}") from exc
+            if not math.isfinite(num):
+                raise ValueError(f"Non-finite numeric value for {label}: {val!r}")
+            return num
+
+        def _parse_bool(val, label):
+            if isinstance(val, bool):
+                return val
+            if isinstance(val, (int, float)) and val in (0, 1):
+                return bool(val)
+            if isinstance(val, str):
+                norm = val.strip().lower()
+                if norm in ("true", "yes", "1"):
+                    return True
+                if norm in ("false", "no", "0"):
+                    return False
+            raise ValueError(f"Invalid boolean value for {label}: {val!r}")
+
+        def _load_json(val):
+            if isinstance(val, str):
+                text = val.strip()
+                if not text:
+                    return None
+                try:
+                    return json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(f"Cannot parse JSON input: {exc}") from exc
+            return val
+
+        metrics = _load_json(kwargs.get("call_metrics") or kwargs.get("_call_metrics"))
+        payload = _load_json(output)
+        if metrics is None and isinstance(payload, dict):
+            metrics = payload.get("call_metrics")
+
+        fcr = None
+        total = None
+        if isinstance(metrics, dict):
+            if (
+                metrics.get("fcr_sessions") is not None
+                and metrics.get("total_sessions") is not None
+            ):
+                fcr = _parse_num(metrics["fcr_sessions"], "fcr_sessions")
+                total = _parse_num(metrics["total_sessions"], "total_sessions")
+            elif "resolved" in metrics and metrics["resolved"] is not None:
+                resolved = _parse_bool(metrics["resolved"], "resolved")
+                follow_up = (
+                    _parse_bool(metrics["follow_up_required"], "follow_up_required")
+                    if "follow_up_required" in metrics
+                    and metrics["follow_up_required"] is not None
+                    else False
+                )
+                fcr = 1.0 if (resolved and not follow_up) else 0.0
+                total = 1.0
+
+        if fcr is None or total is None:
+            sessions = (
+                payload.get("sessions")
+                if isinstance(payload, dict) and isinstance(payload.get("sessions"), list)
+                else payload
+            )
+            if isinstance(sessions, list):
+                f_cnt = 0
+                t_cnt = 0
+                for row in sessions:
+                    if not isinstance(row, dict):
+                        continue
+                    if "first_contact_resolved" in row and row["first_contact_resolved"] is not None:
+                        t_cnt += 1
+                        if _parse_bool(
+                            row["first_contact_resolved"], "first_contact_resolved"
+                        ):
+                            f_cnt += 1
+                    elif "resolved" in row and row["resolved"] is not None:
+                        t_cnt += 1
+                        resolved = _parse_bool(row["resolved"], "resolved")
+                        follow_up = (
+                            _parse_bool(row["follow_up_required"], "follow_up_required")
+                            if "follow_up_required" in row
+                            and row["follow_up_required"] is not None
+                            else False
+                        )
+                        if resolved and not follow_up:
+                            f_cnt += 1
+                if t_cnt > 0:
+                    fcr = float(f_cnt)
+                    total = float(t_cnt)
+
+        if fcr is None or total is None or total == 0:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no first-contact resolution data provided",
+            }
+        if fcr < 0 or total < 0 or fcr > total:
+            raise ValueError(
+                "Invalid metrics: require 0 <= fcr_sessions <= total_sessions"
+            )
+
+        rate = fcr / total
+        score = round(max(0.0, min(1.0, rate)), 4)
+        return {
+            "score": score,
+            "reason": (
+                f"First contact resolution: {int(fcr)}/{int(total)} sessions "
+                f"resolved without follow-up ({rate:.1%})"
+            ),
+        }
