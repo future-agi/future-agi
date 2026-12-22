@@ -127,7 +127,29 @@ describe("Email alerts on General", () => {
     });
     expect(toggle).toBeChecked();
     await user.click(toggle);
-    expect(state.update).toHaveBeenCalledWith({ id: "a1", is_active: false });
+    expect(state.update).toHaveBeenCalledWith(
+      { id: "a1", is_active: false },
+      expect.anything(),
+    );
+  });
+
+  it("opens an alert to fill in when switching it on is refused", async () => {
+    const user = userEvent.setup();
+    state.update = vi.fn((_, { onError }) => onError({ statusCode: 400 }));
+    render(<EmailAlertsCard />);
+    const Active = column("Active").cellRenderer;
+    render(
+      <Active
+        data={{ ...ALERT, is_active: false }}
+        context={grid.props.context}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("checkbox", { name: "Errors to on-call active" }),
+    );
+
+    expect(screen.getByText("editing Errors to on-call")).toBeInTheDocument();
   });
 
   it("says when an alert was last sent and why its last delivery failed", () => {
@@ -182,6 +204,12 @@ describe("Email alerts on General", () => {
     await user.click(
       screen.getByRole("button", { name: "Delete Errors to on-call" }),
     );
+    // Delete asks first; the alert goes only after the confirm.
+    expect(state.remove).not.toHaveBeenCalled();
+    const confirm = await screen.findByRole("dialog", {
+      name: "Delete email alert?",
+    });
+    await user.click(within(confirm).getByRole("button", { name: "Delete" }));
     expect(state.remove).toHaveBeenCalledWith("a1");
   });
 

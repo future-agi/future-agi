@@ -107,10 +107,12 @@ from agentcc.serializers.contracts import (
 from agentcc.serializers.org_config import (
     InvalidKeyPolicy,
     MissingEvalId,
+    MissingGuardrailCredentials,
     futureagi_checks,
     mcp_server_id_error,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
+    validate_guardrail_credentials,
     validate_inline_key_policies,
 )
 from agentcc.serializers.provider_credential import (
@@ -426,6 +428,11 @@ def _validate_guardrail_edit(
             futureagi_checks(previous), futureagi_checks(cfg.guardrails)
         )
         prepare_inline_policy_eval_ids(previous, cfg.guardrails)
+        validate_guardrail_credentials(
+            previous,
+            cfg.guardrails,
+            organization_id=cfg.organization_id,
+        )
         if on_validated is not None:
             on_validated(previous, cfg)
 
@@ -1161,6 +1168,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             gateway_org_sections_not_enforced = None
             gateway_operator_guardrails: list[dict[str, Any]] = []
             gateway_node_logging: dict[str, Any] | None = None
+            gateway_node_batch: dict[str, Any] | None = None
             gateway_surface_caps: dict[str, Any] = (
                 {"deployment_profile": "hosted"} if hosted_profile_from_env() else {}
             )
@@ -1178,6 +1186,20 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         )
                         if isinstance(gw_cfg.get("logging"), dict):
                             gateway_node_logging = dict(gw_cfg["logging"])
+                        raw_batch = gw_cfg.get("batch")
+                        if isinstance(raw_batch, dict):
+                            sanitized_batch: dict[str, Any] = {}
+                            if isinstance(raw_batch.get("storage"), str):
+                                sanitized_batch["storage"] = raw_batch["storage"]
+                            for int_key in (
+                                "default_max_concurrency",
+                                "max_body_bytes",
+                            ):
+                                val = raw_batch.get(int_key)
+                                if isinstance(val, int) and not isinstance(val, bool):
+                                    sanitized_batch[int_key] = val
+                            if sanitized_batch:
+                                gateway_node_batch = sanitized_batch
                 except GatewayClientError:
                     pass
                 if isinstance(health, dict):
@@ -1241,6 +1263,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             result["providers"] = providers_map
             result["gateway_log_storage_mode"] = storage_mode
             result["logging"] = logging_info
+            if gateway_node_batch is not None:
+                result["batch"] = gateway_node_batch
             gateway_info: dict[str, Any] = {"status": gateway_status}
             if gateway_cache_enabled is not None:
                 gateway_info["cache_enabled"] = gateway_cache_enabled
@@ -1522,7 +1546,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except (MissingEvalId, InvalidKeyPolicy) as e:
+        except (MissingEvalId, MissingGuardrailCredentials, InvalidKeyPolicy) as e:
             return self._gm.bad_request(e.detail)
         except (MCPCredentialNotKept, MCPTextRefused) as e:
             # Worded from field paths only, never a value.
@@ -2163,7 +2187,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except MissingEvalId as e:
+        except (MissingEvalId, MissingGuardrailCredentials) as e:
             return self._gm.bad_request(e.detail)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("toggle_guardrail_error", e)
@@ -2366,7 +2390,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except MissingEvalId as e:
+        except (MissingEvalId, MissingGuardrailCredentials) as e:
             return self._gm.bad_request(e.detail)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("update_guardrail_error", e)

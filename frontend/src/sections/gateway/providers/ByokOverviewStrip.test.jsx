@@ -8,7 +8,7 @@ import ByokOverviewStrip from "./ByokOverviewStrip";
 import { POPULAR_BYOK_PROVIDERS } from "./providerBrands";
 
 describe("ByokOverviewStrip", () => {
-  it("shows only live KPI cards and hides static marketing cards and Popular strip when providers exist", () => {
+  it("renders nothing once providers exist (no KPI cards repeating the row count)", () => {
     renderPage(
       <ByokOverviewStrip
         rows={[
@@ -26,15 +26,12 @@ describe("ByokOverviewStrip", () => {
       />,
     );
 
-    expect(screen.getByText("Connected providers")).toBeInTheDocument();
-    expect(screen.getByText("Available models")).toBeInTheDocument();
-    expect(screen.queryByText("Shared Across")).not.toBeInTheDocument();
-    expect(screen.queryByText("Key Security")).not.toBeInTheDocument();
-    expect(screen.queryByText("Encrypted at Rest")).not.toBeInTheDocument();
+    expect(screen.queryByText("Connected providers")).not.toBeInTheDocument();
+    expect(screen.queryByText("Available models")).not.toBeInTheDocument();
     expect(screen.queryByTestId("byok-popular-strip")).not.toBeInTheDocument();
   });
 
-  it("renders all 12 popular providers with 1-click connect only in the empty state", async () => {
+  it("lists all 12 popular providers with an outlined Connect only in the empty state", async () => {
     const user = userEvent.setup();
     const onQuickConnect = vi.fn();
 
@@ -52,11 +49,11 @@ describe("ByokOverviewStrip", () => {
     for (const p of POPULAR_BYOK_PROVIDERS) {
       expect(screen.getByTestId(`quick-connect-${p.id}`)).toBeInTheDocument();
     }
-    expect(screen.getByTestId("quick-connect-anthropic")).toHaveTextContent(
-      "+ Connect",
-    );
+    const connect = screen.getByTestId("quick-connect-anthropic");
+    expect(connect).toHaveTextContent(/^Connect$/);
+    expect(connect.className).toMatch(/MuiButton-outlined/);
 
-    await user.click(screen.getByTestId("quick-connect-anthropic"));
+    await user.click(connect);
     expect(onQuickConnect).toHaveBeenCalledWith("anthropic");
   });
 });

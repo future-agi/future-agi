@@ -88,7 +88,7 @@ describe("Settings this gateway does not apply are not shown", () => {
     expect(screen.queryByText(/Conditional route 1/)).toBeNull();
     expect(
       screen.getByText(
-        "This configuration also stores routing settings this gateway does not run (default model, conditional or scheduled routes, race mode). A save keeps them unchanged.",
+        "This config also stores routing settings this gateway doesn't run (default model, conditional or scheduled routes, race mode); saving keeps them.",
       ),
     ).toBeInTheDocument();
   });

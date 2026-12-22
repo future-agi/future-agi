@@ -17,7 +17,13 @@ vi.mock("./hooks/useMetadataValues", () => ({
   default: () => ({ data: { application: [], service: [], tags: [] } }),
 }));
 
-const providerField = () => screen.getByText("Provider").parentElement;
+// The Provider TextField label names the field; the field is the form control
+// around it (input, chips and helper text).
+const providerField = () =>
+  screen
+    .getAllByText("Provider")
+    .find((el) => el.tagName === "LABEL")
+    .closest(".MuiFormControl-root");
 const providerInput = () => within(providerField()).getByRole("combobox");
 
 const renderPanel = (filters = {}, props = {}) => {

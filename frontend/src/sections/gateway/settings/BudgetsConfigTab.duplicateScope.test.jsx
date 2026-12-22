@@ -60,20 +60,18 @@ describe("Budgets tab duplicate scope names", () => {
 
     const body = await openSection(user, "Team budgets");
     const limitInputsBefore = within(body).getAllByRole("spinbutton", {
-      name: "Limit (USD)",
+      name: /^Limit( for .+)? \(USD\)$/,
     });
     expect(limitInputsBefore[0]).toHaveValue(250);
     expect(limitInputsBefore[1]).toHaveValue(50);
 
-    const input = within(body).getByPlaceholderText(
-      "Team name (e.g. engineering)",
-    );
+    const input = within(body).getByLabelText("Team name");
     await user.type(input, "engineering");
     await user.click(addButtonFor(input));
 
     expect(onBudgetsChange).not.toHaveBeenCalled();
     const limitInputsAfter = within(body).getAllByRole("spinbutton", {
-      name: "Limit (USD)",
+      name: /^Limit( for .+)? \(USD\)$/,
     });
     expect(limitInputsAfter[0]).toHaveValue(250);
     expect(limitInputsAfter[1]).toHaveValue(50);
@@ -91,9 +89,7 @@ describe("Budgets tab duplicate scope names", () => {
     });
 
     const body = await openSection(user, "Team budgets");
-    const input = within(body).getByPlaceholderText(
-      "Team name (e.g. engineering)",
-    );
+    const input = within(body).getByLabelText("Team name");
     await user.type(input, "  engineering  {Enter}");
 
     expect(onBudgetsChange).not.toHaveBeenCalled();
@@ -112,9 +108,7 @@ describe("Budgets tab duplicate scope names", () => {
     });
 
     const body = await openSection(user, "Team budgets");
-    const input = within(body).getByPlaceholderText(
-      "Team name (e.g. engineering)",
-    );
+    const input = within(body).getByLabelText("Team name");
     await user.type(input, "engineering");
     await user.click(addButtonFor(input));
     expect(within(body).getByText(/already exists/i)).toBeInTheDocument();
@@ -142,27 +136,27 @@ describe("Budgets tab duplicate scope names", () => {
     [
       "User budgets",
       "users",
-      "User name (e.g. alice)",
+      "User name",
       "alice",
       "This user budget already exists.",
     ],
     [
       "Key budgets",
       "keys",
-      "API key name (e.g. ci-key)",
+      "API key name",
       "ci-key",
       "This key budget already exists.",
     ],
     [
       "Tag budgets",
       "tags",
-      "Tag (e.g. project:alpha)",
+      "Tag",
       "project:alpha",
       "This tag budget already exists.",
     ],
   ])(
     "keeps the saved limit and shows already exists for an existing entry in %s",
-    async (title, key, placeholder, existing, message) => {
+    async (title, key, label, existing, message) => {
       const user = userEvent.setup();
       const onBudgetsChange = renderTab({
         enabled: true,
@@ -170,7 +164,7 @@ describe("Budgets tab duplicate scope names", () => {
       });
 
       const body = await openSection(user, title);
-      const input = within(body).getByPlaceholderText(placeholder);
+      const input = within(body).getByLabelText(label);
       await user.type(input, existing);
       await user.click(addButtonFor(input));
 

@@ -28,10 +28,10 @@ import { reportedBaseUrl } from "../overview/quickstart";
 import { snippetBaseUrl, trimBaseUrl } from "./snippetBaseUrl";
 
 export const REPORTED_ENDPOINT_NOTE =
-  "As reported by the gateway. It may answer only on the gateway's own machine or network; if your applications reach it at another address, use that one.";
+  "As reported by the gateway. It may answer only on its own machine or network, so use the address your apps actually reach.";
 
 export const DERIVED_ENDPOINT_NOTE =
-  "Worked out from this page's address and the gateway's published port, because no public gateway URL is configured. If your applications reach the gateway at another address, use that one.";
+  "Worked out from this page's address and the gateway's published port, as no public URL is set. Use the address your apps actually reach.";
 
 // The gateway's published host port from the runtime config (/config.js), as
 // a string; "" when it is unset or not a port number.
@@ -188,11 +188,17 @@ export function requestBaseUrl(baseUrl, options = {}) {
       options.location === undefined ? defaults.location : options.location;
     const isLoopback = (host) => {
       const h = String(host || "").toLowerCase();
-      return h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "[::1]";
+      return (
+        h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "[::1]"
+      );
     };
     try {
       const parsedEndpoint = new URL(endpoint.url);
-      if (loc?.hostname && isLoopback(loc.hostname) && isLoopback(parsedEndpoint.hostname)) {
+      if (
+        loc?.hostname &&
+        isLoopback(loc.hostname) &&
+        isLoopback(parsedEndpoint.hostname)
+      ) {
         return { kind: "configured", url: endpoint.url };
       }
     } catch {

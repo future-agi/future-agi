@@ -116,7 +116,7 @@ describe("effective micro-dollar threshold (gateway capMicros floor)", () => {
     expect(text(null)).toBe("");
   });
   it("states the contract the form enforces", () => {
-    expect(policy.AMOUNT_CONTRACT).toMatch(/six decimal places/i);
+    expect(policy.AMOUNT_CONTRACT).toMatch(/6 decimal places/i);
     expect(policy.AMOUNT_CONTRACT).toContain("$0.000001");
     expect(policy.AMOUNT_CONTRACT).toMatch(/rounds? .*down|floor/i);
   });

@@ -116,7 +116,7 @@ export function DisclosureButton({ open, controls, onToggle, children }) {
   return (
     <Button
       size="small"
-      variant="text"
+      variant="outlined"
       color="primary"
       aria-expanded={open}
       aria-controls={controls}
