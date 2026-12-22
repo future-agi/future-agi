@@ -18,7 +18,9 @@ Each case runs the installer's own lines, extracted as written: the bounded
 integer helper, the INSTALL_MIGRATION_TIMEOUT_SECONDS read and the start call
 with its failure message. `docker` is a stub on PATH whose bootstrap container
 follows a fake clock; the library's poll sleep, replaced here, advances that
-clock, so a 600 s limit passes in about a second. 600 is the setting's floor:
+clock, so a 600 s limit passes in about a second. FAKE_STEP, when set, is how
+far each poll moves the clock instead, for a case that waits through a long
+bound on a busy host. 600 is the setting's floor:
 a smaller value is refused (tested), so the limit is tested at its floor on
 fake time rather than with a tiny value.
 """
@@ -131,7 +133,7 @@ DC="docker compose"
 startup_now() { cat "$FAKE_CLOCK"; }
 startup_sleep() {
   local next
-  next=$(( $(cat "$FAKE_CLOCK") + $1 ))
+  next=$(( $(cat "$FAKE_CLOCK") + ${FAKE_STEP:-$1} ))
   printf '%s\n' "$next" > "$FAKE_CLOCK.next"
   mv -f "$FAKE_CLOCK.next" "$FAKE_CLOCK"
   sleep 0.01
@@ -166,6 +168,7 @@ $DcArgs = @('compose')
 function Get-StartupNow { [int64]((Get-Content -LiteralPath $env:FAKE_CLOCK -Raw).Trim()) }
 function Invoke-StartupSleep {
   param([int]$Seconds)
+  if ($env:FAKE_STEP) { $Seconds = [int]$env:FAKE_STEP }
   $next = (Get-StartupNow) + $Seconds
   Set-Content -LiteralPath "$($env:FAKE_CLOCK).next" -Value "$next" -NoNewline
   Move-Item -LiteralPath "$($env:FAKE_CLOCK).next" -Destination $env:FAKE_CLOCK -Force
@@ -311,7 +314,9 @@ class StartupWaitCases:
 
     def test_the_rest_of_the_stack_keeps_its_own_bound_after_the_migrations(self):
         # The bootstrap finishes at 100; compose up never returns on its own.
-        result = self.start(BOOT_CREATED=5, BOOT_START=10, BOOT_END=100)
+        # Polls 30 s apart reach the 1200 s bound in about 45 polls, well
+        # inside the stub's real-time ceiling even on a loaded host.
+        result = self.start(BOOT_CREATED=5, BOOT_START=10, BOOT_END=100, FAKE_STEP=30)
         self.assertNotEqual(result.returncode, 0, self.tail(result))
         self.assertIn(squashed(f"ok: Schema migrations finished ({BOOTSTRAP})"), squashed(result.stdout))
         err = squashed(result.stderr)
