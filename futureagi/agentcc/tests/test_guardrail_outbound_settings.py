@@ -166,6 +166,10 @@ def _channel(**channel):
     return {"channels": [{"name": "ops", "type": "webhook", **channel}]}
 
 
+def _rule(**rule):
+    return {"rules": [{"name": "errors", "metric": "error_count", **rule}]}
+
+
 def _stored_lakera(enabled):
     """Settings a version saved before outbound addresses were checked."""
     lakera = _check({"enabled": enabled, "config": {"endpoint": OUTBOUND_ENDPOINT}})
@@ -379,6 +383,7 @@ REFUSED = [
         "SYNTHETIC",
         f"{CHANNEL}.headers",
     ),
+    ("alerting", _rule(window="59ns"), "59ns", "alerting.rules[0].window"),
 ]
 
 
@@ -1377,6 +1382,44 @@ def test_refused_on_create(auth_client, user, field, value, leaf, path):
     _assert_refused(response, path, leaf)
     push.assert_not_called()
     assert _versions(user) == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("window", [None, "", "1s", "5m", "1h30m", "1.5h", "1000ms"])
+def test_alert_window_the_gateway_can_use_is_accepted(window):
+    assert alerting_settings_error(_rule(window=window)) is None
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "window",
+    ["1ns", "59ns", "999ms", "0", "0s", "-5m", "five minutes", "5", " 5m", "5 m", 300],
+)
+def test_alert_window_the_gateway_cannot_use_is_refused(window):
+    assert alerting_settings_error(_rule(window=window)) == (
+        "alerting.rules[0].window must be a duration of at least 1s, such as 5m"
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@patch("agentcc.views.gateway.push_org_config", return_value=True)
+def test_stored_unusable_alert_window_does_not_block_other_sections(
+    push, auth_client, user
+):
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization,
+        version=1,
+        is_active=True,
+        alerting=_rule(window="59ns"),
+    )
+    response = auth_client.post(
+        "/agentcc/gateways/default/update-config/",
+        {"ip_acl": {"enabled": False}},
+        format="json",
+    )
+    assert response.status_code == 200, response.json()
+    assert (2, True) in _versions(user)
 
 
 @pytest.mark.integration

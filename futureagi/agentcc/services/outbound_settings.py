@@ -39,6 +39,7 @@ from urllib.parse import urlsplit
 
 from django.conf import settings
 
+from agentcc.services.go_duration import go_duration_seconds
 from agentcc.services.url_safety import (
     METADATA_HOSTNAMES,
     private_provider_urls_allowed,
@@ -59,6 +60,8 @@ _FUTUREAGI_CHECK_NAME = "futureagi-eval"
 
 URL_KEYS = frozenset({"url", "base_url", "endpoint", "webhook_url", "api_base"})
 SLACK_HOSTS = frozenset({"hooks.slack.com"})
+# The gateway's alerting.MinWindow.
+MIN_ALERT_WINDOW_SECONDS = 1
 # The ports an outbound URL may name; None is https's default, 443.
 _ALLOWED_PORTS = frozenset({None, 443, 8443})
 _DEFAULT_PORTS = {"http": 80, "https": 443}
@@ -826,11 +829,11 @@ def alerting_settings_error(value, path="alerting", lookups=None):
             reason = url_error(url, lookups=lookups)
         if reason:
             return f"{child}.url {reason}"
-    return _alert_rule_filters_error(value, path)
+    return _alert_rules_error(value, path)
 
 
-def _alert_rule_filters_error(value, path):
-    """Reason a rule's filters may not be saved, or None."""
+def _alert_rules_error(value, path):
+    """Reason a rule's window or filters may not be saved, or None."""
     from agentcc.services.notification_filters import FilterError, normalize_filters
 
     rules = value.get("rules") if isinstance(value, dict) else None
@@ -841,7 +844,16 @@ def _alert_rule_filters_error(value, path):
     else:
         entries = []
     for child, rule in entries:
-        if not isinstance(rule, dict) or "filters" not in rule:
+        if not isinstance(rule, dict):
+            continue
+        # The gateway does not run a rule whose window it cannot use
+        # (plugins/alerting ruleWindow); an empty one counts over a minute.
+        window = rule.get("window")
+        if window not in (None, ""):
+            seconds = go_duration_seconds(window)
+            if seconds is None or seconds < MIN_ALERT_WINDOW_SECONDS:
+                return f"{child}.window must be a duration of at least 1s, such as 5m"
+        if "filters" not in rule:
             continue
         try:
             normalize_filters(rule["filters"], f"{child}.filters")
