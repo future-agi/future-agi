@@ -907,6 +907,10 @@ export const dashboardRoutes = (
       path: "manage-team",
       element: <Navigate to="/dashboard/settings/user-management" replace />,
     },
+    {
+      path: "keys",
+      element: <Navigate to="/dashboard/keys" replace />,
+    },
 
     {
       path: "profile-settings",
@@ -1410,6 +1414,14 @@ export const dashboardRoutes = (
     //   element: <Evals />,
     // },
     {
+      path: "evaluate",
+      element: <Navigate to="/dashboard/evaluations" replace />,
+    },
+    {
+      path: "evaluate/*",
+      element: <Navigate to="/dashboard/evaluations" replace />,
+    },
+    {
       path: "evaluations",
       children: [
         {
@@ -1745,6 +1757,14 @@ export const dashboardRoutes = (
           ],
         },
       ],
+    },
+    {
+      path: "knowledge-base",
+      element: <Navigate to="/dashboard/knowledge" replace />,
+    },
+    {
+      path: "knowledge-base/*",
+      element: <Navigate to="/dashboard/knowledge" replace />,
     },
     {
       path: "knowledge",
