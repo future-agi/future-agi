@@ -355,7 +355,7 @@ def _credits_per_model(records, *, at):
     """
     from simulate.services.harness_usage import priced_authoring_records
 
-    totals = {}
+    totals: dict[str, dict[str, int]] = {}
     for record in records:
         counts = totals.setdefault(
             record["model"], {"tokens_in": 0, "tokens_out": 0, "tokens_cached": 0}
