@@ -78,8 +78,20 @@ class TestResolvePrivateBucket:
 
     @pytest.mark.parametrize(
         ("backend", "bundled"),
-        [("s3", False), ("s3", True), ("minio", False)],
-        ids=["s3-unbundled", "s3-with-compose-storage-bundled", "minio-external"],
+        [
+            ("s3", False),
+            ("s3", True),
+            ("minio", False),
+            ("gcs", False),
+            ("gcs", True),
+        ],
+        ids=[
+            "s3-unbundled",
+            "s3-with-compose-storage-bundled",
+            "minio-external",
+            "gcs-unbundled",
+            "gcs-with-compose-storage-bundled",
+        ],
     )
     def test_external_s3_or_minio_unset_falls_back_with_one_error_log(
         self, settings, monkeypatch, backend, bundled
@@ -96,37 +108,17 @@ class TestResolvePrivateBucket:
         log_error.assert_called_once()
         assert log_error.call_args.args[0] == "private_storage_bucket_unset_deprecated"
 
-    @pytest.mark.parametrize("bundled", [False, True], ids=["unbundled", "bundled"])
-    def test_external_gcs_unset_fails_closed(self, settings, monkeypatch, bundled):
+    def test_external_gcs_same_bucket_still_rejected(self, settings, monkeypatch):
         settings.UPLOAD_BUCKET_NAME = "futureagi-eu-uploads"
-        settings.PRIVATE_STORAGE_BUCKET = ""
-        settings.ALLOW_INSECURE_GCS_SINGLE_BUCKET = False
-        monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "gcs")
-        monkeypatch.setattr(storage_client, "STORAGE_BUNDLED", bundled)
-
-        with pytest.raises(
-            private_storage.PrivateStorageConfigurationError,
-            match="PRIVATE_STORAGE_BUCKET is required when STORAGE_BACKEND=gcs",
-        ):
-            private_storage.resolve_private_bucket()
-
-    def test_external_gcs_break_glass_allows_fallback_with_error_log(
-        self, settings, monkeypatch
-    ):
-        settings.UPLOAD_BUCKET_NAME = "futureagi-eu-uploads"
-        settings.PRIVATE_STORAGE_BUCKET = ""
-        settings.ALLOW_INSECURE_GCS_SINGLE_BUCKET = True
+        settings.PRIVATE_STORAGE_BUCKET = "futureagi-eu-uploads"
         monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "gcs")
         monkeypatch.setattr(storage_client, "STORAGE_BUNDLED", False)
 
-        with patch.object(private_storage.logger, "error") as log_error:
-            assert private_storage.resolve_private_bucket() == "futureagi-eu-uploads"
-            assert private_storage.resolve_private_bucket() == "futureagi-eu-uploads"
-
-        log_error.assert_called_once()
-        assert (
-            log_error.call_args.args[0] == "private_storage_insecure_gcs_single_bucket"
-        )
+        with pytest.raises(
+            private_storage.PrivateStorageConfigurationError,
+            match="PRIVATE_STORAGE_BUCKET must differ from UPLOAD_BUCKET_NAME",
+        ):
+            private_storage.resolve_private_bucket()
 
 
 class TestEnsurePrivateBucket:
@@ -753,7 +745,7 @@ class TestAuditFixesAndOssBoundary:
 
         build_client.assert_not_called()
 
-    def test_setup_checks_fails_closed_on_misconfigured_gcs_and_probes_private_bucket(
+    def test_setup_checks_allows_external_gcs_without_private_bucket_and_probes_private_bucket(
         self, settings, monkeypatch
     ):
         from tfc.views import setup_checks
@@ -763,11 +755,15 @@ class TestAuditFixesAndOssBoundary:
             setup_checks.settings, "UPLOAD_BUCKET_NAME", "futureagi-eu-uploads"
         )
         settings.PRIVATE_STORAGE_BUCKET = ""
-        settings.ALLOW_INSECURE_GCS_SINGLE_BUCKET = False
         monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "gcs")
         monkeypatch.setattr(storage_client, "STORAGE_BUNDLED", False)
 
-        assert setup_checks._object_storage_up() is False
+        with patch("tfc.views.setup_checks.boto3.client") as factory:
+            assert setup_checks._object_storage_up() is True
+            assert [
+                call.kwargs["Bucket"]
+                for call in factory.return_value.head_bucket.call_args_list
+            ] == ["futureagi-eu-uploads"]
 
         settings.PRIVATE_STORAGE_BUCKET = "futureagi-eu-private"
         with patch("tfc.views.setup_checks.boto3.client") as factory:

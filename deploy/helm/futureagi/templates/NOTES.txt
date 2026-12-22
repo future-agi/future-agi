@@ -34,6 +34,13 @@ WARNING  Bundled datastores run as single replicas with no backups, for evaluati
          Point them at your own services for anything you would mind losing
          (examples/external.yaml).
 {{- end }}
+{{- if and (eq $v.objectStorage.mode "external") (eq $v.objectStorage.backend "gcs") (not ($v.objectStorage.privateBucket | toString | trim)) }}
+
+WARNING  objectStorage.backend=gcs is installed without objectStorage.privateBucket:
+         private objects fall back to objectStorage.bucket for this release.
+         Provision a dedicated private GCS bucket with uniform bucket-level
+         access and public access prevention; see deploy/helm/futureagi/UPGRADING.md.
+{{- end }}
 
 1. Check that every pod is ready
 
