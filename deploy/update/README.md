@@ -17,6 +17,16 @@ commit boundary an operator's file can move to private retention while the
 updater candidate becomes live: both entries survive and the run stops on an
 observed conflict (see recovery below). This is preservation, not compare-and-swap.
 
+One exception keeps an upgraded install reachable: releases up to v1.68.0
+published the UI and LLM gateway on every interface, and the compose files now
+default `FI_UI_BIND` and `FI_GATEWAY_BIND` to `127.0.0.1`. When a container
+publishes one of those ports on every interface today, the variable is unset
+in the env file and the shell, and the release's compose files would narrow
+it, a manual `apply` or `apply --stage` (not the run that finishes a staged
+update, not an automatic update) appends `FI_UI_BIND=0.0.0.0` and/or
+`FI_GATEWAY_BIND=0.0.0.0` in its own env commit after the backup, says so, and
+keeps them on rollback (older releases ignore them). See `host_binds.py`.
+
 ## What an update does
 
 1. **Verify the release.** Each release publishes `future-agi-update-manifest.json`
