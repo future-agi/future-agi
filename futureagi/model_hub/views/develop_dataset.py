@@ -276,6 +276,7 @@ from model_hub.services.derived_variable_service import (
 )
 from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.services.eval_template_scope import scoped_eval_template
+from model_hub.services.row_activity_writes import row_activity_requests
 from model_hub.services.run_prompt_cost import run_prompt_cells_cost
 from model_hub.tasks.develop_dataset import ingest_files_to_s3, remove_kb_files
 from model_hub.throttles import CodeColumnThrottle, PlatformFeatureLimited
@@ -1083,6 +1084,7 @@ def _prepare_compare_dataset_impl(
         close_old_connections()
 
 
+@row_activity_requests
 class AddRowsFromFile(CreateAPIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -1358,6 +1360,7 @@ class AddRowsFromFile(CreateAPIView):
             )
 
 
+@row_activity_requests
 class CloneDatasetView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -1532,6 +1535,7 @@ class CloneDatasetView(APIView):
             )
 
 
+@row_activity_requests
 class AddAsNewDataset(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -5280,6 +5284,7 @@ class GetCellDataView(APIView):
             )
 
 
+@row_activity_requests
 class AddStaticColumnView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -5375,6 +5380,7 @@ class AddStaticColumnView(APIView):
             )
 
 
+@row_activity_requests
 class AddMultipleStaticColumnsView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -5532,6 +5538,7 @@ class AddMultipleStaticColumnsView(APIView):
             )
 
 
+@row_activity_requests
 class DeleteColumnView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -5659,6 +5666,7 @@ class DeleteColumnView(APIView):
             )
 
 
+@row_activity_requests
 class DeleteRowView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -5728,6 +5736,7 @@ class DeleteRowView(APIView):
             )
 
 
+@row_activity_requests
 class AddEmptyRowsView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -5822,6 +5831,7 @@ class AddEmptyRowsView(APIView):
             )
 
 
+@row_activity_requests
 class AddSDKRowsView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -5925,6 +5935,7 @@ class AddSDKRowsView(APIView):
             )
 
 
+@row_activity_requests
 class ManuallyCreateDatasetView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -6081,6 +6092,7 @@ class ManuallyCreateDatasetView(APIView):
             )
 
 
+@row_activity_requests
 class AddDataRowsView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -6631,6 +6643,7 @@ class EditDatasetBehaviorView(APIView):
             )
 
 
+@row_activity_requests
 class UpdateCellValueView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -7096,6 +7109,7 @@ class UpdateCellValueView(APIView):
             )
 
 
+@row_activity_requests
 class UpdateRowView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -7165,6 +7179,7 @@ class UpdateRowView(APIView):
             )
 
 
+@row_activity_requests
 class UpdateColumnTypeView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -14460,6 +14475,7 @@ def run_evaluation_task(evaluation_data):
         logger.error(f"Error in evaluation task: {str(e)}")
 
 
+@row_activity_requests
 class DuplicateRowsView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -14596,6 +14612,7 @@ class DuplicateRowsView(APIView):
             )
 
 
+@row_activity_requests
 class DuplicateDatasetView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -14821,6 +14838,7 @@ class DuplicateDatasetView(APIView):
             )
 
 
+@row_activity_requests
 class MergeDatasetView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
