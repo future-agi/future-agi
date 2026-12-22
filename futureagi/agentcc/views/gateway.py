@@ -159,6 +159,7 @@ from agentcc.services.config_push import (
     push_all_org_configs_activity,
     push_only_secret_paths,
     push_org_config,
+    refuse_new_routing_secrets,
     resolve_org_log_storage_mode,
     validate_org_config,
 )
@@ -803,6 +804,13 @@ def _summarize_provider_stats(
     }
 
 
+def _without_nulls(section):
+    """A patch section without its nulls, which delete what is stored."""
+    if not isinstance(section, dict):
+        return section
+    return {k: _without_nulls(v) for k, v in section.items() if v is not None}
+
+
 class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     """
     Stateless proxy to the Go gateway (configured via env vars).
@@ -1358,8 +1366,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     f"Unknown config fields: {', '.join(sorted(invalid))}"
                 )
             if secret_paths := push_only_secret_paths(
-                managed_models=config_patch.get("managed_models"),
-                routing=config_patch.get("routing"),
+                managed_models=_without_nulls(config_patch.get("managed_models")),
+                routing=_without_nulls(config_patch.get("routing")),
             ):
                 raise SecretInConfig(secret_paths)
             # Checked as sent, before stored credentials are put back in.
@@ -3760,7 +3768,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     created_by=user,
                     change_description=desc or f"Config update v{next_version}",
                 )
+            # A copy, so an updater that edits routing in place still compares.
+            stored_routing = copy.deepcopy(new_config.routing)
             updater_fn(new_config)
+            refuse_new_routing_secrets(new_config.routing, stored_routing)
             if ui_policy_created and ui_policy is not None:
                 ui_policy.refresh_from_db(fields=["checks", "encrypted_check_configs"])
                 if not ui_policy.checks and not ui_policy.encrypted_check_configs:
