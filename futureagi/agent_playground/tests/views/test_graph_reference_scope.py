@@ -1152,6 +1152,46 @@ class TestMaskedPortsAcrossRoutes:
         assert result["ref_port_id"] is None
         _assert_masked_names_absent(response, case, other_org)
 
+    @pytest.mark.parametrize("case", LINK_MASKED_CASES)
+    def test_port_patch_collision_matches_non_colliding_masked_response(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        user,
+        node_template,
+        other_org,
+        case,
+    ):
+        _, ports = _masked_node(case, graph_version, other_org, user, node_template)
+        output_port = ports[PortDirection.OUTPUT]
+        colliding_name = ports[PortDirection.INPUT].display_name
+        url = reverse(
+            "graph-version-port-update",
+            kwargs={
+                "pk": graph.id,
+                "version_id": graph_version.id,
+                "port_id": output_port.id,
+            },
+        )
+
+        colliding = authenticated_client.patch(
+            url, {"display_name": colliding_name}, format="json"
+        )
+        assert colliding.status_code == status.HTTP_200_OK
+        _assert_masked_names_absent(colliding, case, other_org)
+        output_port.refresh_from_db()
+        assert output_port.display_name == MASKED_NAMES[1]
+
+        non_colliding = authenticated_client.patch(
+            url, {"display_name": "renamed_without_collision"}, format="json"
+        )
+        assert non_colliding.status_code == status.HTTP_200_OK
+        assert colliding.data == non_colliding.data
+        _assert_masked_names_absent(non_colliding, case, other_org)
+        output_port.refresh_from_db()
+        assert output_port.display_name == "renamed_without_collision"
+
     @pytest.mark.parametrize("case", MASKED_CASES)
     def test_possible_edge_mappings(
         self,

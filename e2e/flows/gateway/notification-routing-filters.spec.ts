@@ -38,14 +38,12 @@ test('GW-E2E-035: A gateway email alert is routed to one application and status 
 }, async ({ page, actor }, testInfo) => {
   test.setTimeout(300_000);
   const name = `e2e-routed-alert-${testInfo.workerIndex}-${Date.now().toString(36)}`;
-  // Pinned from AgentccEmailAlertWriteSerializer. No provider key: nothing is
-  // ever sent to a mail provider from this flow.
   const created = await actor.api.post<{ result: EmailAlert }>(ALERTS, {
     name,
     recipients: ['checkout-oncall@example.com'],
     events: ['error.occurred'],
     provider: 'sendgrid',
-    provider_config: {},
+    provider_config: { api_key: 'e2e-fake-sendgrid-key', from_email: 'alerts@example.com' },
     cooldown_minutes: 5,
   });
   await testInfo.attach('email-alert-id', { body: created.result.id, contentType: 'text/plain' });

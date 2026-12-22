@@ -147,7 +147,22 @@ def test_update_refuses_unsafe_smtp_host_port_and_provider_switch(
         format="json",
     )
     assert switched.status_code == 400
-    assert SMTP_PRIVATE_HOST_ERROR in json.dumps(switched.json())
+    assert "SMTP host is required." in json.dumps(switched.json())
+
+    switched_to_private_host = auth_client.patch(
+        f"{ALERTS_URL}{sendgrid_alert.id}/",
+        {
+            "provider": "smtp",
+            "provider_config": {
+                "host": "169.254.169.254",
+                "port": 25,
+                "from_email": "alerts@example.com",
+            },
+        },
+        format="json",
+    )
+    assert switched_to_private_host.status_code == 400
+    assert SMTP_PRIVATE_HOST_ERROR in json.dumps(switched_to_private_host.json())
 
 
 def test_public_smtp_host_is_accepted_on_save_and_test(auth_client):

@@ -8161,6 +8161,7 @@ export const simulationAgentccJourneys = [
             username: `api_journey_${suffix}`,
             password: initialPassword,
             api_key: initialApiKey,
+            from_email: "api-journey-alerts@example.com",
           },
           is_active: false,
           cooldown_minutes: 17,
