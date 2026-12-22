@@ -141,32 +141,66 @@ def seen_redis_target(client) -> str:
     return f"redis={where} db={kwargs.get('db', '?')}"
 
 
-def _normalize_host_port(addr: str) -> tuple[str, int] | None:
+def _normalize_redis_target(addr: str) -> tuple[str, str | int] | None:
+    """Normalize a Redis address into ``("unix", path)`` or ``(host, port)``."""
     raw = (addr or "").strip()
     if not raw:
         return None
+    if raw.startswith("unix://"):
+        path = raw[len("unix://") :].strip()
+        return ("unix", path) if path else None
+    if raw.startswith("unix:"):
+        path = raw[len("unix:") :].strip()
+        return ("unix", path) if path else None
+    if raw.startswith("/"):
+        return ("unix", raw)
     if "://" in raw:
         from urllib.parse import urlparse
 
-        parsed = urlparse(raw)
+        try:
+            parsed = urlparse(raw)
+            port = parsed.port
+        except ValueError:
+            return None
+        if parsed.scheme == "unix" and parsed.path:
+            return ("unix", parsed.path)
         if not parsed.hostname:
             return None
-        return parsed.hostname.lower(), int(parsed.port or 6379)
+        return parsed.hostname.lower(), int(port or 6379)
     if raw.startswith("[") and "]" in raw:
         host, rest = raw[1:].split("]", 1)
+        if not host:
+            return None
         port_s = rest.lstrip(":")
         try:
             port = int(port_s) if port_s else 6379
         except ValueError:
             return None
         return host.lower(), port
+    if raw.count(":") > 1:
+        # Bare IPv6 address without brackets or port.
+        return raw.lower(), 6379
     if ":" in raw:
         host, port_s = raw.rsplit(":", 1)
+        if not host:
+            return None
         try:
             return host.lower(), int(port_s)
         except ValueError:
             return None
     return raw.lower(), 6379
+
+
+def _format_normalized_target(target: tuple[str, str | int] | None) -> str:
+    """Render a normalized target without any embedded credentials."""
+    if target is None:
+        return "<unparseable>"
+    kind_or_host, port_or_path = target
+    if kind_or_host == "unix":
+        return f"unix:{port_or_path}"
+    if ":" in kind_or_host:
+        return f"[{kind_or_host}]:{port_or_path}"
+    return f"{kind_or_host}:{port_or_path}"
 
 
 def check_seen_store_location(
@@ -201,14 +235,24 @@ def check_seen_store_location(
 
     mismatches: dict[str, object] = {}
     if env_addr:
-        expected = _normalize_host_port(env_addr)
-        actual_host = str(kwargs.get("host") or "").strip().lower()
-        try:
-            actual_port = int(kwargs.get("port", 6379))
-        except (TypeError, ValueError):
-            actual_port = None
-        if expected is None or actual_host != expected[0] or actual_port != expected[1]:
-            mismatches["collector_redis_addr"] = env_addr
+        expected = _normalize_redis_target(env_addr)
+        if kwargs.get("path"):
+            actual: tuple[str, str | int] | None = ("unix", str(kwargs["path"]))
+        else:
+            raw_host = str(kwargs.get("host") or "").strip().lower()
+            if raw_host.startswith("[") and raw_host.endswith("]"):
+                raw_host = raw_host[1:-1]
+            try:
+                actual_port: int | None = int(kwargs.get("port", 6379))
+            except (TypeError, ValueError):
+                actual_port = None
+            actual = (
+                (raw_host, actual_port)
+                if raw_host and actual_port is not None
+                else None
+            )
+        if expected is None or actual is None or actual != expected:
+            mismatches["collector_redis_addr"] = _format_normalized_target(expected)
             mismatches["backend_redis_addr"] = (
                 f"unix:{kwargs['path']}"
                 if kwargs.get("path")
