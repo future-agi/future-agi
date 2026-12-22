@@ -14,6 +14,8 @@ from django.conf import settings
 from django.db.models import Case, F, IntegerField, Q, QuerySet, Value, When
 from django.http import HttpResponseNotModified
 from django.utils import timezone
+from drf_yasg import openapi
+from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.parsers import MultiPartParser
@@ -23,7 +25,9 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.api_key_constants import LEGACY_ORG_KEY_TYPE
 from accounts.authentication import viewer_denied, workspace_read_only
+from accounts.services.api_key_user import MINTER_ACTS_KEY_TYPES
 from omega_hub.errors import HubError
 from omega_hub.models import Publisher
 from omega_hub.permissions import (
@@ -56,11 +60,23 @@ from simulate.selectors.env_hub import (
 )
 from simulate.serializers.env_hub import (
     CATALOG_SCHEMA_ID,
+    EnvHubForbiddenErrorSerializer,
     EnvHubForkRequestSerializer,
+    EnvHubForkResponseSerializer,
     EnvHubModerateRequestSerializer,
     EnvHubModerationAction,
+    EnvHubModerationResponseSerializer,
+    EnvHubPublicEnvironmentDetailResponseSerializer,
+    EnvHubPublicEnvironmentListResponseSerializer,
+    EnvHubPublicEnvironmentReplaysResponseSerializer,
+    EnvHubPublicEnvironmentTasksResponseSerializer,
+    EnvHubPublicNoticeGoneResponseSerializer,
     EnvHubPublisherClaimRequestSerializer,
+    EnvHubPublisherClaimResponseSerializer,
     EnvHubPullRequestSerializer,
+    EnvHubPullResponseSerializer,
+    EnvHubSubmissionResponseSerializer,
+    EnvHubSubmissionStatusResponseSerializer,
     EnvHubSubmissionUploadSerializer,
     serialize_catalog_entry,
     serialize_claimed_publisher,
@@ -90,6 +106,7 @@ from simulate.services.env_hub.publishing import (
 )
 from simulate.services.harness_credentials import request_scope
 from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 
 PUBLIC_CACHE_CONTROL = "public, max-age=60, s-maxage=300"
 DEFAULT_PAGE_SIZE = 60
@@ -596,6 +613,57 @@ class EnvHubPublicAPIView(APIView):
 class EnvHubPublicEnvironmentListView(EnvHubPublicAPIView):
     """GET /simulate/api/hub/public/environments/"""
 
+    @swagger_auto_schema(
+        security=[],
+        manual_parameters=[
+            openapi.Parameter(
+                "q", openapi.IN_QUERY, type=openapi.TYPE_STRING, required=False
+            ),
+            openapi.Parameter(
+                "domain", openapi.IN_QUERY, type=openapi.TYPE_STRING, required=False
+            ),
+            openapi.Parameter(
+                "modality", openapi.IN_QUERY, type=openapi.TYPE_STRING, required=False
+            ),
+            openapi.Parameter(
+                "source",
+                openapi.IN_QUERY,
+                type=openapi.TYPE_STRING,
+                enum=list(Publisher.Tier.values),
+                required=False,
+            ),
+            openapi.Parameter(
+                "license", openapi.IN_QUERY, type=openapi.TYPE_STRING, required=False
+            ),
+            openapi.Parameter(
+                "certified",
+                openapi.IN_QUERY,
+                type=openapi.TYPE_BOOLEAN,
+                required=False,
+            ),
+            openapi.Parameter(
+                "sort",
+                openapi.IN_QUERY,
+                type=openapi.TYPE_STRING,
+                enum=[mode.value for mode in PublicEnvironmentSort],
+                required=False,
+            ),
+            openapi.Parameter(
+                "page", openapi.IN_QUERY, type=openapi.TYPE_INTEGER, required=False
+            ),
+            openapi.Parameter(
+                "page_size",
+                openapi.IN_QUERY,
+                type=openapi.TYPE_INTEGER,
+                required=False,
+            ),
+        ],
+        responses={
+            200: EnvHubPublicEnvironmentListResponseSerializer,
+            400: ApiTextErrorResponseSerializer,
+            404: ApiTextErrorResponseSerializer,
+        },
+    )
     def get(self, request: Request) -> Response | HttpResponseNotModified:
         filtered_queryset = _apply_list_filters(
             public_latest_versions(include_preview=False),
@@ -633,6 +701,19 @@ class EnvHubPublicEnvironmentListView(EnvHubPublicAPIView):
 class EnvHubPublicEnvironmentDetailView(EnvHubPublicAPIView):
     """GET /simulate/api/hub/public/environments/{handle}/{name}/"""
 
+    @swagger_auto_schema(
+        security=[],
+        manual_parameters=[
+            openapi.Parameter(
+                "version", openapi.IN_QUERY, type=openapi.TYPE_STRING, required=False
+            ),
+        ],
+        responses={
+            200: EnvHubPublicEnvironmentDetailResponseSerializer,
+            404: ApiTextErrorResponseSerializer,
+            410: EnvHubPublicNoticeGoneResponseSerializer,
+        },
+    )
     def get(
         self,
         request: Request,
@@ -687,6 +768,19 @@ class EnvHubPublicEnvironmentDetailView(EnvHubPublicAPIView):
 class EnvHubPublicEnvironmentTasksView(EnvHubPublicAPIView):
     """GET /simulate/api/hub/public/environments/{handle}/{name}/tasks/"""
 
+    @swagger_auto_schema(
+        security=[],
+        manual_parameters=[
+            openapi.Parameter(
+                "version", openapi.IN_QUERY, type=openapi.TYPE_STRING, required=False
+            ),
+        ],
+        responses={
+            200: EnvHubPublicEnvironmentTasksResponseSerializer,
+            404: ApiTextErrorResponseSerializer,
+            410: EnvHubPublicNoticeGoneResponseSerializer,
+        },
+    )
     def get(
         self,
         request: Request,
@@ -723,6 +817,26 @@ class EnvHubPublicEnvironmentTasksView(EnvHubPublicAPIView):
 class EnvHubPublicEnvironmentReplaysView(EnvHubPublicAPIView):
     """GET /simulate/api/hub/public/environments/{handle}/{name}/replays/"""
 
+    @swagger_auto_schema(
+        security=[],
+        manual_parameters=[
+            openapi.Parameter(
+                "version", openapi.IN_QUERY, type=openapi.TYPE_STRING, required=False
+            ),
+            openapi.Parameter(
+                "id",
+                openapi.IN_QUERY,
+                type=openapi.TYPE_STRING,
+                format=openapi.FORMAT_UUID,
+                required=False,
+            ),
+        ],
+        responses={
+            200: EnvHubPublicEnvironmentReplaysResponseSerializer,
+            404: ApiTextErrorResponseSerializer,
+            410: EnvHubPublicNoticeGoneResponseSerializer,
+        },
+    )
     def get(
         self,
         request: Request,
@@ -771,6 +885,18 @@ class EnvHubPublicEnvironmentReplaysView(EnvHubPublicAPIView):
         return _cached_json_response(request, payload)
 
 
+def _is_person_bound_org_api_key(request: Request) -> bool:
+    org_api_key = getattr(request, "org_api_key", None)
+    if org_api_key is None:
+        return False
+    key_type = getattr(org_api_key, "type", None)
+    if key_type == LEGACY_ORG_KEY_TYPE:
+        return False
+    if key_type in MINTER_ACTS_KEY_TYPES:
+        return getattr(org_api_key, "minted_by_id", None) is not None
+    return getattr(org_api_key, "user_id", None) is not None
+
+
 def _package_error_response(exc: PackageValidationError) -> Response:
     extra: dict[str, Any] = {}
     if exc.check_id is not None:
@@ -803,7 +929,65 @@ class EnvHubSubmissionView(APIView):
         super().initial(request, *args, **kwargs)
 
     @viewer_denied("submit an environment package")
+    @swagger_auto_schema(
+        manual_parameters=[
+            openapi.Parameter(
+                "file",
+                openapi.IN_FORM,
+                type=openapi.TYPE_FILE,
+                required=True,
+                description="Environment Hub package tar.gz archive.",
+            ),
+            openapi.Parameter(
+                "visibility",
+                openapi.IN_FORM,
+                type=openapi.TYPE_STRING,
+                enum=list(EnvHubVisibility.values),
+                required=False,
+                default=EnvHubVisibility.PRIVATE.value,
+                description="Submission visibility ('private' or 'public').",
+            ),
+            openapi.Parameter(
+                "ref",
+                openapi.IN_FORM,
+                type=openapi.TYPE_STRING,
+                required=False,
+                description="Optional expected package reference (@handle/name@version).",
+            ),
+            openapi.Parameter(
+                "package_digest",
+                openapi.IN_FORM,
+                type=openapi.TYPE_STRING,
+                required=False,
+                description="Optional expected sha256 package digest.",
+            ),
+            openapi.Parameter(
+                "archive_sha256",
+                openapi.IN_FORM,
+                type=openapi.TYPE_STRING,
+                required=False,
+                description="Optional expected sha256 digest of the uploaded archive.",
+            ),
+        ],
+        responses={
+            202: EnvHubSubmissionResponseSerializer,
+            400: ApiTextErrorResponseSerializer,
+            403: EnvHubForbiddenErrorSerializer,
+            404: ApiTextErrorResponseSerializer,
+            409: ApiTextErrorResponseSerializer,
+            413: ApiTextErrorResponseSerializer,
+            422: ApiTextErrorResponseSerializer,
+        },
+    )
     def post(self, request: Request) -> Response:
+        if uses_org_api_key(request) and not _is_person_bound_org_api_key(request):
+            return _package_error_response(
+                PackageValidationError(
+                    PackageErrorCode.PUBLISHER_FORBIDDEN,
+                    "Organization system API keys cannot submit environment packages; use a user-bound API key or signed-in session.",
+                    status_code=status.HTTP_403_FORBIDDEN,
+                )
+            )
         serializer = EnvHubSubmissionUploadSerializer(data=request.data)
         if not serializer.is_valid():
             return Response(
@@ -907,6 +1091,8 @@ def _private_notice_gone_response(notice_entry: EnvHubEntry) -> Response:
 def _can_act_for_entry_publisher(request: Request, publisher: Publisher) -> bool:
     if is_hub_token(request):
         return bool(request.auth.publisher_id == publisher.pk)
+    if uses_org_api_key(request) and not _is_person_bound_org_api_key(request):
+        return False
     return can_act_for_publisher(
         request.user,
         publisher,
@@ -978,6 +1164,13 @@ class EnvHubSubmissionDetailView(EnvHubPrivateAPIView):
 
     http_method_names = ["get", "head", "options"]
 
+    @swagger_auto_schema(
+        responses={
+            200: EnvHubSubmissionStatusResponseSerializer,
+            403: ApiTextErrorResponseSerializer,
+            404: ApiTextErrorResponseSerializer,
+        },
+    )
     def get(self, request: Request, submission_id: uuid.UUID) -> Response:
         organization, workspace = request_scope(request)
         version = submission_for_organization(submission_id, organization, workspace)
@@ -1004,6 +1197,16 @@ class EnvHubEnvironmentPullView(EnvHubPrivateAPIView):
 
     http_method_names = ["post", "options"]
 
+    @swagger_auto_schema(
+        request_body=EnvHubPullRequestSerializer,
+        responses={
+            200: EnvHubPullResponseSerializer,
+            400: ApiTextErrorResponseSerializer,
+            404: ApiTextErrorResponseSerializer,
+            409: ApiTextErrorResponseSerializer,
+            410: ApiTextErrorResponseSerializer,
+        },
+    )
     def post(self, request: Request, handle: str, name: str) -> Response:
         serializer = EnvHubPullRequestSerializer(data=request.data or {})
         if not serializer.is_valid():
@@ -1051,7 +1254,37 @@ class EnvHubEnvironmentForkView(EnvHubPrivateAPIView):
     http_method_names = ["post", "options"]
 
     @viewer_denied("fork an environment")
+    @swagger_auto_schema(
+        manual_parameters=[
+            openapi.Parameter(
+                "Idempotency-Key",
+                openapi.IN_HEADER,
+                type=openapi.TYPE_STRING,
+                required=True,
+                description="Idempotency key for safe fork retries.",
+            ),
+        ],
+        request_body=EnvHubForkRequestSerializer,
+        responses={
+            200: EnvHubForkResponseSerializer,
+            201: EnvHubForkResponseSerializer,
+            400: ApiTextErrorResponseSerializer,
+            403: EnvHubForbiddenErrorSerializer,
+            404: ApiTextErrorResponseSerializer,
+            409: ApiTextErrorResponseSerializer,
+            410: ApiTextErrorResponseSerializer,
+        },
+    )
     def post(self, request: Request, handle: str, name: str) -> Response:
+        if uses_org_api_key(request) and not _is_person_bound_org_api_key(request):
+            return Response(
+                build_error_envelope(
+                    "Organization system API keys cannot fork environments; use a user-bound API key or signed-in session.",
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    code=PackageErrorCode.PUBLISHER_FORBIDDEN.value,
+                ),
+                status=status.HTTP_403_FORBIDDEN,
+            )
         raw_key = request.headers.get("Idempotency-Key")
         idempotency_key = raw_key.strip() if isinstance(raw_key, str) else ""
         if not idempotency_key:
@@ -1139,6 +1372,16 @@ class EnvHubEnvironmentModerateView(EnvHubPrivateAPIView):
     http_method_names = ["post", "options"]
 
     @viewer_denied("moderate an environment")
+    @swagger_auto_schema(
+        request_body=EnvHubModerateRequestSerializer,
+        responses={
+            200: EnvHubModerationResponseSerializer,
+            400: ApiTextErrorResponseSerializer,
+            403: EnvHubForbiddenErrorSerializer,
+            404: ApiTextErrorResponseSerializer,
+            409: ApiTextErrorResponseSerializer,
+        },
+    )
     def post(self, request: Request, handle: str, name: str) -> Response:
         serializer = EnvHubModerateRequestSerializer(data=request.data or {})
         if not serializer.is_valid():
@@ -1217,6 +1460,16 @@ class EnvHubPublisherClaimView(EnvHubPrivateAPIView):
     http_method_names = ["post", "options"]
 
     @viewer_denied("claim a publisher namespace")
+    @swagger_auto_schema(
+        request_body=EnvHubPublisherClaimRequestSerializer,
+        responses={
+            201: EnvHubPublisherClaimResponseSerializer,
+            400: ApiTextErrorResponseSerializer,
+            403: EnvHubForbiddenErrorSerializer,
+            404: ApiTextErrorResponseSerializer,
+            409: ApiTextErrorResponseSerializer,
+        },
+    )
     def post(self, request: Request) -> Response:
         if is_hub_token(request):
             return Response(

@@ -38,6 +38,7 @@ from simulate.services.env_hub.preview import (
     CANONICAL_WITHHELD_KIND_ORDER,
     MAX_PREVIEW_BYTES,
     EnvPreview,
+    PreviewSplit,
     WithheldKind,
     WithheldSummary,
     build_withheld_summary,
@@ -52,6 +53,8 @@ from simulate.services.public_benchmark_runtime import (
     VERIFICATION_MODE_BUNDLED_SUITE,
 )
 from simulate.services.rl_sessions import READY_NAME_SEPARATOR
+from tfc.utils.api_serializers import ViewerReadOnlyErrorSerializer
+from tfc.utils.serializer_fields import JsonValueField
 
 CATALOG_SCHEMA_ID = "futureagi.env-catalog.v1"
 CATALOG_SCHEMA_PATH = (
@@ -1569,6 +1572,365 @@ class EnvHubSubmissionResponseSerializer(serializers.Serializer):
     created_at = serializers.CharField(allow_null=True)
 
 
+class EnvHubForbiddenErrorSerializer(ViewerReadOnlyErrorSerializer):
+    """403 response for a Viewer role refusal or publisher authorization refusal."""
+
+    code = serializers.CharField(  # type: ignore[assignment]
+        required=False, allow_blank=True, allow_null=True
+    )
+    detail = serializers.CharField(  # type: ignore[assignment]
+        required=False, allow_blank=True, allow_null=True
+    )
+
+
+class EnvHubSubmissionCheckSerializer(serializers.Serializer):
+    id = serializers.CharField()
+    group = serializers.ChoiceField(
+        choices=tuple(group.value for group in SubmissionCheckGroup)
+    )
+    label = serializers.CharField()
+    status = serializers.ChoiceField(
+        choices=tuple(item.value for item in SubmissionCheckStatus)
+    )
+    code = serializers.CharField(allow_blank=True)
+    detail = serializers.CharField(allow_blank=True)
+    reason = serializers.CharField(allow_null=True, allow_blank=True)
+    fix = serializers.CharField(allow_null=True, allow_blank=True)
+    checked = serializers.IntegerField(allow_null=True)
+    total = serializers.IntegerField(allow_null=True)
+    not_checked_count = serializers.IntegerField(allow_null=True)
+
+
+class EnvHubSubmissionDigestsSerializer(serializers.Serializer):
+    package_digest = serializers.CharField(allow_blank=True)
+    archive_sha256 = serializers.CharField(allow_blank=True)
+    environment_digest = serializers.CharField(allow_blank=True)
+    suite_digest = serializers.CharField(allow_blank=True)
+    public_suite_digest = serializers.CharField(allow_blank=True)
+
+
+class EnvHubSubmissionSampleSerializer(serializers.Serializer):
+    checked = serializers.IntegerField(allow_null=True)
+    total = serializers.IntegerField(allow_null=True)
+
+
+class EnvHubSubmissionFailureSerializer(serializers.Serializer):
+    code = serializers.CharField(allow_blank=True)
+    reason = serializers.CharField(allow_blank=True)
+    fix = serializers.CharField(allow_blank=True)
+
+
+class EnvHubFeatureFlagsSerializer(serializers.Serializer):
+    private_registry = serializers.BooleanField()
+    community_hub = serializers.BooleanField()
+
+
+class EnvHubSubmissionStatusResponseSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    ref = serializers.CharField()
+    handle = serializers.CharField()
+    name = serializers.CharField()
+    title = serializers.CharField(allow_blank=True)
+    summary = serializers.CharField(allow_blank=True)
+    version = serializers.CharField()
+    visibility = serializers.ChoiceField(choices=EnvHubVisibility.values)
+    entry_status = serializers.ChoiceField(choices=EnvHubEntryStatus.values)
+    packaging_kind = serializers.ChoiceField(choices=EnvHubPackaging.values)
+    runtime_kind = serializers.CharField(allow_blank=True)
+    certification_status = serializers.ChoiceField(choices=EnvHubCertification.values)
+    certified_at = serializers.CharField(allow_null=True)
+    published_at = serializers.CharField(allow_null=True)
+    yanked_at = serializers.CharField(allow_null=True)
+    yanked_reason = serializers.CharField(allow_blank=True)
+    created_at = serializers.CharField(allow_null=True)
+    parent_version_id = serializers.UUIDField(allow_null=True)
+    digests = EnvHubSubmissionDigestsSerializer()
+    sample = EnvHubSubmissionSampleSerializer()
+    static_checks = EnvHubSubmissionCheckSerializer(many=True)
+    certification_checks = EnvHubSubmissionCheckSerializer(many=True)
+    checks = EnvHubSubmissionCheckSerializer(many=True)
+    failure = EnvHubSubmissionFailureSerializer(allow_null=True)
+    stripped_files = serializers.ListField(child=serializers.CharField())
+    warnings = serializers.ListField(child=serializers.CharField())
+    features = EnvHubFeatureFlagsSerializer()
+
+
+class EnvHubPullUrlsSerializer(serializers.Serializer):
+    environment = serializers.CharField()
+    suite = serializers.CharField()
+
+
+class EnvHubPullDigestsSerializer(serializers.Serializer):
+    environment_digest = serializers.CharField(allow_blank=True)
+    suite_digest = serializers.CharField(allow_blank=True)
+    package_digest = serializers.CharField(allow_blank=True)
+    archive_sha256 = serializers.CharField(allow_blank=True)
+
+
+class EnvHubPullResponseSerializer(serializers.Serializer):
+    ref = serializers.CharField()
+    handle = serializers.CharField()
+    name = serializers.CharField()
+    version = serializers.CharField()
+    expires_in = serializers.IntegerField()
+    expires_at = serializers.CharField()
+    yanked = serializers.BooleanField()
+    yanked_reason = serializers.CharField(allow_blank=True)
+    warning = serializers.CharField(allow_null=True, allow_blank=True)
+    urls = EnvHubPullUrlsSerializer()
+    digests = EnvHubPullDigestsSerializer()
+
+
+class EnvHubForkedFromSerializer(serializers.Serializer):
+    ref = serializers.CharField()
+    version = serializers.CharField()
+    package_digest = serializers.CharField(allow_blank=True)
+
+
+class EnvHubForkDigestsSerializer(serializers.Serializer):
+    environment_digest = serializers.CharField(allow_blank=True)
+    suite_digest = serializers.CharField(allow_blank=True)
+    public_suite_digest = serializers.CharField(allow_blank=True)
+
+
+class EnvHubForkResponseSerializer(serializers.Serializer):
+    created = serializers.BooleanField()
+    entry_id = serializers.UUIDField()
+    version_id = serializers.UUIDField()
+    ref = serializers.CharField()
+    handle = serializers.CharField()
+    name = serializers.CharField()
+    version = serializers.CharField()
+    title = serializers.CharField(allow_blank=True)
+    visibility = serializers.ChoiceField(choices=EnvHubVisibility.values)
+    parent_version_id = serializers.UUIDField(allow_null=True)
+    forked_from = EnvHubForkedFromSerializer(allow_null=True)
+    environment_release_id = serializers.UUIDField(allow_null=True)
+    suite_release_id = serializers.UUIDField(allow_null=True)
+    public_suite_release_id = serializers.UUIDField(allow_null=True)
+    digests = EnvHubForkDigestsSerializer()
+
+
+class EnvHubModerationResponseSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(
+        choices=tuple(item.value for item in EnvHubModerationAction)
+    )
+    ref = serializers.CharField()
+    handle = serializers.CharField()
+    name = serializers.CharField()
+    status = serializers.ChoiceField(choices=EnvHubEntryStatus.values)
+    version = serializers.CharField(allow_null=True)
+    yanked_at = serializers.CharField(allow_null=True)
+    yanked_reason = serializers.CharField(allow_blank=True)
+    latest_version = serializers.CharField(allow_null=True)
+
+
+class EnvHubPublisherClaimResponseSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    handle = serializers.CharField()
+    display_name = serializers.CharField()
+    kind = serializers.ChoiceField(choices=Publisher.Kind.values)
+    tier = serializers.ChoiceField(choices=Publisher.Tier.values)
+    organization_id = serializers.UUIDField(allow_null=True)
+    public_profile_notice = serializers.CharField()
+
+
+class EnvHubCatalogLicenseSerializer(serializers.Serializer):
+    scope = serializers.ChoiceField(
+        choices=tuple(item.value for item in CatalogLicenseScope)
+    )
+    spdx = serializers.CharField(allow_blank=True)
+    holder = serializers.CharField(allow_blank=True)
+    source_url = serializers.CharField(allow_blank=True)
+    attribution = serializers.CharField(allow_blank=True)
+
+
+class EnvHubCatalogSplitCountsSerializer(serializers.Serializer):
+    train = serializers.IntegerField(required=False)
+    test = serializers.IntegerField(required=False)
+
+
+class EnvHubCatalogCertificationSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=EnvHubCertification.values)
+    certified_at = serializers.CharField(allow_null=True)
+
+
+class EnvHubCatalogWithheldSerializer(serializers.Serializer):
+    test_tasks = serializers.IntegerField()
+    kinds = serializers.ListField(child=serializers.CharField())
+
+
+class EnvHubCatalogDigestsSerializer(serializers.Serializer):
+    package_digest = serializers.CharField(allow_blank=True)
+    environment_digest = serializers.CharField(allow_blank=True)
+    suite_digest = serializers.CharField(allow_blank=True)
+
+
+class EnvHubCatalogLinksSerializer(serializers.Serializer):
+    page = serializers.CharField()
+    open_in_app = serializers.CharField(allow_blank=True)
+    upstream = serializers.CharField(required=False, allow_blank=True)
+
+
+class EnvHubPublicTaskCardSerializer(serializers.Serializer):
+    id = serializers.CharField()
+    title = serializers.CharField(allow_blank=True)
+    split = serializers.ChoiceField(choices=(PreviewSplit.TRAIN.value,))
+    instruction = serializers.CharField(allow_blank=True)
+    category = serializers.CharField(allow_blank=True)
+    modalities = serializers.ListField(child=serializers.CharField())
+    tools = serializers.ListField(child=serializers.CharField())
+
+
+class EnvHubPublicPreviewSerializer(serializers.Serializer):
+    tasks = EnvHubPublicTaskCardSerializer(many=True)
+
+
+class EnvHubPublicEvalCardSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    model_label = serializers.CharField()
+    mean = serializers.FloatField(allow_null=True)
+    ci95_low = serializers.FloatField(allow_null=True)
+    ci95_high = serializers.FloatField(allow_null=True)
+    delta = serializers.FloatField(allow_null=True)
+    delta_low = serializers.FloatField(allow_null=True)
+    delta_high = serializers.FloatField(allow_null=True)
+    graded = serializers.IntegerField()
+    planned = serializers.IntegerField()
+    published_at = serializers.CharField(allow_null=True)
+    document = serializers.DictField(child=JsonValueField())
+
+
+class EnvHubPublicReplaySerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    task_id = serializers.CharField()
+    outcome = serializers.CharField()
+    reward = serializers.FloatField(allow_null=True)
+    published_at = serializers.CharField(allow_null=True)
+    document = serializers.DictField(child=JsonValueField())
+
+
+class EnvHubCatalogEntrySerializer(serializers.Serializer):
+    ref = serializers.CharField()
+    handle = serializers.CharField()
+    name = serializers.CharField()
+    ors_name = serializers.CharField(allow_null=True)
+    title = serializers.CharField(allow_blank=True)
+    summary = serializers.CharField(allow_blank=True)
+    tier = serializers.ChoiceField(choices=tuple(item.value for item in CatalogTier))
+    group = serializers.ChoiceField(choices=tuple(item.value for item in CatalogGroup))
+    status = serializers.ChoiceField(
+        choices=tuple(item.value for item in CatalogEntryStatus)
+    )
+    version = serializers.CharField()
+    packaging = serializers.ChoiceField(choices=EnvHubPackaging.values)
+    runtime = serializers.CharField(allow_blank=True)
+    domain = serializers.CharField(allow_blank=True)
+    modalities = serializers.ListField(child=serializers.CharField())
+    licenses = EnvHubCatalogLicenseSerializer(many=True)
+    notice = serializers.CharField(allow_blank=True)
+    hosting = serializers.ChoiceField(
+        choices=tuple(item.value for item in CatalogHosting)
+    )
+    data_source = serializers.ChoiceField(
+        choices=tuple(item.value for item in CatalogDataSource)
+    )
+    task_count = serializers.IntegerField(allow_null=True)
+    upstream_task_count = serializers.IntegerField(allow_null=True)
+    split_counts = EnvHubCatalogSplitCountsSerializer()
+    certification = EnvHubCatalogCertificationSerializer()
+    answer_exposure = serializers.ChoiceField(choices=EnvHubAnswerExposure.values)
+    withheld = EnvHubCatalogWithheldSerializer()
+    digests = EnvHubCatalogDigestsSerializer()
+    forked_from = EnvHubForkedFromSerializer(allow_null=True)
+    preview = EnvHubPublicPreviewSerializer()
+    eval_cards = EnvHubPublicEvalCardSerializer(many=True)
+    replays = EnvHubPublicReplaySerializer(many=True)
+    links = EnvHubCatalogLinksSerializer()
+
+
+class EnvHubPublicCatalogFacetsSerializer(serializers.Serializer):
+    domain = serializers.DictField(child=serializers.IntegerField())
+    modality = serializers.DictField(child=serializers.IntegerField())
+    source = serializers.DictField(child=serializers.IntegerField())
+    license = serializers.DictField(child=serializers.IntegerField())
+    certified = serializers.DictField(child=serializers.IntegerField())
+
+
+class EnvHubPublicEnvironmentListResponseSerializer(serializers.Serializer):
+    schema = serializers.CharField()
+    generated_at = serializers.CharField()
+    entries = EnvHubCatalogEntrySerializer(many=True)
+    total = serializers.IntegerField()
+    page = serializers.IntegerField()
+    page_size = serializers.IntegerField()
+    facets = EnvHubPublicCatalogFacetsSerializer()
+
+
+class EnvHubPublicVersionSummarySerializer(serializers.Serializer):
+    version = serializers.CharField()
+    published_at = serializers.CharField(allow_null=True)
+    yanked_at = serializers.CharField(allow_null=True)
+    yanked_reason = serializers.CharField(allow_blank=True)
+    is_latest = serializers.BooleanField()
+    certification = EnvHubCatalogCertificationSerializer()
+    digests = EnvHubCatalogDigestsSerializer()
+
+
+class EnvHubPublicForkEntrySerializer(serializers.Serializer):
+    ref = serializers.CharField()
+    handle = serializers.CharField()
+    name = serializers.CharField()
+    version = serializers.CharField()
+    title = serializers.CharField(allow_blank=True)
+    package_digest = serializers.CharField(allow_blank=True)
+
+
+class EnvHubPublicForkGraphSerializer(serializers.Serializer):
+    parent = EnvHubForkedFromSerializer(allow_null=True)
+    forks = EnvHubPublicForkEntrySerializer(many=True)
+
+
+class EnvHubPublicEnvironmentDetailResponseSerializer(serializers.Serializer):
+    schema = serializers.CharField()
+    entry = EnvHubCatalogEntrySerializer()
+    versions = EnvHubPublicVersionSummarySerializer(many=True)
+    fork_graph = EnvHubPublicForkGraphSerializer()
+    eval_cards = EnvHubPublicEvalCardSerializer(many=True)
+
+
+class EnvHubPublicWithheldSummarySerializer(serializers.Serializer):
+    test_tasks = serializers.IntegerField()
+    kinds = serializers.ListField(child=serializers.CharField())
+    answer_exposure = serializers.ChoiceField(choices=EnvHubAnswerExposure.values)
+
+
+class EnvHubPublicEnvironmentTasksResponseSerializer(serializers.Serializer):
+    schema = serializers.CharField()
+    ref = serializers.CharField()
+    version = serializers.CharField()
+    tasks = EnvHubPublicTaskCardSerializer(many=True)
+    withheld = EnvHubPublicWithheldSummarySerializer()
+
+
+class EnvHubPublicEnvironmentReplaysResponseSerializer(serializers.Serializer):
+    schema = serializers.CharField()
+    ref = serializers.CharField()
+    version = serializers.CharField()
+    replay = EnvHubPublicReplaySerializer(required=False)
+    replays = EnvHubPublicReplaySerializer(many=True, required=False)
+
+
+class EnvHubPublicNoticeGoneResponseSerializer(serializers.Serializer):
+    schema = serializers.CharField()
+    status = serializers.ChoiceField(choices=EnvHubEntryStatus.values)
+    category = serializers.ChoiceField(choices=EnvHubEntryStatus.values)
+    ref = serializers.CharField()
+    handle = serializers.CharField()
+    name = serializers.CharField()
+    notice = EnvHubCatalogEntrySerializer()
+
+
 def serialize_submission(
     version: EnvHubVersion,
     *,
@@ -1644,13 +2006,49 @@ __all__ = [
     "CatalogValidationError",
     "CatalogWithheld",
     "DEFAULT_APP_BASE_URL",
+    "EnvHubCatalogCertificationSerializer",
+    "EnvHubCatalogDigestsSerializer",
+    "EnvHubCatalogEntrySerializer",
+    "EnvHubCatalogLicenseSerializer",
+    "EnvHubCatalogLinksSerializer",
+    "EnvHubCatalogSplitCountsSerializer",
+    "EnvHubCatalogWithheldSerializer",
+    "EnvHubFeatureFlagsSerializer",
+    "EnvHubForbiddenErrorSerializer",
+    "EnvHubForkDigestsSerializer",
     "EnvHubForkRequestSerializer",
+    "EnvHubForkResponseSerializer",
+    "EnvHubForkedFromSerializer",
     "EnvHubModerateRequestSerializer",
     "EnvHubModerationAction",
+    "EnvHubModerationResponseSerializer",
+    "EnvHubPublicCatalogFacetsSerializer",
+    "EnvHubPublicEnvironmentDetailResponseSerializer",
+    "EnvHubPublicEnvironmentListResponseSerializer",
+    "EnvHubPublicEnvironmentReplaysResponseSerializer",
+    "EnvHubPublicEnvironmentTasksResponseSerializer",
+    "EnvHubPublicEvalCardSerializer",
+    "EnvHubPublicForkEntrySerializer",
+    "EnvHubPublicForkGraphSerializer",
+    "EnvHubPublicNoticeGoneResponseSerializer",
+    "EnvHubPublicPreviewSerializer",
+    "EnvHubPublicReplaySerializer",
+    "EnvHubPublicTaskCardSerializer",
+    "EnvHubPublicVersionSummarySerializer",
+    "EnvHubPublicWithheldSummarySerializer",
     "EnvHubPublisherClaimRequestSerializer",
+    "EnvHubPublisherClaimResponseSerializer",
+    "EnvHubPullDigestsSerializer",
     "EnvHubPullRequestSerializer",
+    "EnvHubPullResponseSerializer",
+    "EnvHubPullUrlsSerializer",
     "EnvHubStaticCheckSerializer",
+    "EnvHubSubmissionCheckSerializer",
+    "EnvHubSubmissionDigestsSerializer",
+    "EnvHubSubmissionFailureSerializer",
     "EnvHubSubmissionResponseSerializer",
+    "EnvHubSubmissionSampleSerializer",
+    "EnvHubSubmissionStatusResponseSerializer",
     "EnvHubSubmissionUploadSerializer",
     "SubmissionCheckGroup",
     "SubmissionCheckStatus",

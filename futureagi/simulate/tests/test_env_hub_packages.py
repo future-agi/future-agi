@@ -1429,7 +1429,7 @@ def test_org_api_key_and_session_submit_and_store_under_harness_releases(
     assert v1.entry.owner_org_id == organization.id
     assert v1.entry.owner_workspace_id == workspace.id
 
-    api_key_client = _create_org_api_key_client(organization, workspace, key_type="system")
+    api_key_client = _create_org_api_key_client(organization, workspace, key_type="user")
     key_archive = _pack_with_lock(_python_wheel_files(version="1.1.0"))
     key_resp = api_key_client.post(
         SUBMISSIONS_URL,
@@ -1440,6 +1440,230 @@ def test_org_api_key_and_session_submit_and_store_under_harness_releases(
     v2 = EnvHubVersion.no_workspace_objects.get(id=key_resp.json()["id"])
     assert v2.object_key.startswith("harness-releases/")
     assert v2.object_key in mock_release_storage
+
+
+@pytest.mark.django_db
+@override_settings(ENV_HUB_PRIVATE_PUBLISH=True)
+def test_system_org_api_key_is_refused_and_person_bound_keys_enforce_role(
+    org_and_workspace: tuple[Organization, Workspace],
+    mock_release_storage: dict[str, bytes],
+) -> None:
+    from types import SimpleNamespace
+
+    from rest_framework.test import APIRequestFactory, force_authenticate
+
+    from simulate.views.env_hub import EnvHubSubmissionView
+
+    organization, workspace = org_and_workspace
+    _create_org_publisher(organization, handle="acme")
+
+    # Earliest user in the org is an Owner so the org system key would otherwise act as Owner.
+    owner_user = _make_workspace_user(
+        organization,
+        workspace,
+        org_role=OrganizationRoles.OWNER,
+        org_level=Level.OWNER,
+        ws_role=OrganizationRoles.WORKSPACE_ADMIN,
+        ws_level=Level.WORKSPACE_ADMIN,
+        prefix="hub-owner",
+    )
+    member_user = _make_workspace_user(
+        organization,
+        workspace,
+        org_role=OrganizationRoles.MEMBER,
+        org_level=Level.MEMBER,
+        ws_role=OrganizationRoles.WORKSPACE_MEMBER,
+        ws_level=Level.WORKSPACE_MEMBER,
+        prefix="hub-member",
+    )
+    viewer_user = _make_workspace_user(
+        organization,
+        workspace,
+        org_role=OrganizationRoles.MEMBER_VIEW_ONLY,
+        org_level=Level.VIEWER,
+        ws_role=OrganizationRoles.WORKSPACE_VIEWER,
+        ws_level=Level.WORKSPACE_VIEWER,
+        prefix="hub-viewer",
+    )
+    archive_v1 = _pack_with_lock(_python_wheel_files(version="1.0.0"))
+
+    # 1. Organization system key is refused with 403 publisher_forbidden.
+    system_client = _create_org_api_key_client(
+        organization, workspace, user=owner_user, key_type="system"
+    )
+    system_resp = system_client.post(
+        SUBMISSIONS_URL,
+        {"file": _upload_file(archive_v1)},
+        format="multipart",
+    )
+    assert system_resp.status_code == 403, system_resp.json()
+    assert system_resp.json()["code"] == PackageErrorCode.PUBLISHER_FORBIDDEN.value
+    assert mock_release_storage == {}
+    assert EnvHubVersion.no_workspace_objects.count() == 0
+
+    # 2. User-bound key belonging to a Member is refused with 403 publisher_forbidden.
+    member_key_client = _create_org_api_key_client(
+        organization, workspace, user=member_user, key_type="user"
+    )
+    member_key_resp = member_key_client.post(
+        SUBMISSIONS_URL,
+        {"file": _upload_file(archive_v1)},
+        format="multipart",
+    )
+    assert member_key_resp.status_code == 403, member_key_resp.json()
+    assert member_key_resp.json()["code"] == PackageErrorCode.PUBLISHER_FORBIDDEN.value
+
+    # 3. User-bound key belonging to a Viewer is refused with 403.
+    viewer_key_client = _create_org_api_key_client(
+        organization, workspace, user=viewer_user, key_type="user"
+    )
+    viewer_key_resp = viewer_key_client.post(
+        SUBMISSIONS_URL,
+        {"file": _upload_file(archive_v1)},
+        format="multipart",
+    )
+    assert viewer_key_resp.status_code == 403
+    assert mock_release_storage == {}
+    assert EnvHubVersion.no_workspace_objects.count() == 0
+
+    # 4. User-bound key belonging to an Owner/Admin succeeds with 202.
+    owner_key_client = _create_org_api_key_client(
+        organization, workspace, user=owner_user, key_type="user"
+    )
+    owner_key_resp = owner_key_client.post(
+        SUBMISSIONS_URL,
+        {"file": _upload_file(archive_v1)},
+        format="multipart",
+    )
+    assert owner_key_resp.status_code == 202, owner_key_resp.json()
+    submission_id = owner_key_resp.json()["id"]
+
+    # 5. Minter-bound key enforces the minter's role (Admin succeeds, Member refused).
+    factory = APIRequestFactory()
+    view = EnvHubSubmissionView.as_view()
+
+    member_minter_req = factory.post(
+        SUBMISSIONS_URL,
+        {"file": _upload_file(_pack_with_lock(_python_wheel_files(version="1.1.0")))},
+        format="multipart",
+    )
+    member_minter_req.organization = organization
+    member_minter_req.workspace = workspace
+    member_minter_req.org_api_key = SimpleNamespace(
+        type="coding_agent",
+        user_id=None,
+        minted_by_id=member_user.pk,
+        organization_id=organization.id,
+    )
+    force_authenticate(member_minter_req, user=member_user)
+    member_minter_resp = view(member_minter_req)
+    assert member_minter_resp.status_code == 403
+    assert member_minter_resp.data["code"] == PackageErrorCode.PUBLISHER_FORBIDDEN.value
+
+    owner_minter_req = factory.post(
+        SUBMISSIONS_URL,
+        {"file": _upload_file(_pack_with_lock(_python_wheel_files(version="1.2.0")))},
+        format="multipart",
+    )
+    owner_minter_req.organization = organization
+    owner_minter_req.workspace = workspace
+    owner_minter_req.org_api_key = SimpleNamespace(
+        type="coding_agent",
+        user_id=None,
+        minted_by_id=owner_user.pk,
+        organization_id=organization.id,
+    )
+    force_authenticate(owner_minter_req, user=owner_user)
+    owner_minter_resp = view(owner_minter_req)
+    assert owner_minter_resp.status_code == 202, owner_minter_resp.data
+
+    # 6. Organization system key is also refused on submission detail, moderate, and fork.
+    detail_resp = system_client.get(f"/simulate/api/hub/submissions/{submission_id}/")
+    assert detail_resp.status_code == 403
+    assert detail_resp.json()["code"] == PackageErrorCode.PUBLISHER_FORBIDDEN.value
+
+    moderate_resp = system_client.post(
+        "/simulate/api/hub/environments/acme/parcel-desk/moderate/",
+        {"action": "unlist"},
+        format="json",
+    )
+    assert moderate_resp.status_code == 403
+    assert moderate_resp.json()["code"] == PackageErrorCode.PUBLISHER_FORBIDDEN.value
+
+    fork_resp = system_client.post(
+        "/simulate/api/hub/environments/acme/parcel-desk/fork/",
+        {},
+        format="json",
+        HTTP_IDEMPOTENCY_KEY="system-key-fork",
+    )
+    assert fork_resp.status_code == 403
+    assert fork_resp.json()["code"] == PackageErrorCode.PUBLISHER_FORBIDDEN.value
+
+
+def test_env_hub_views_declare_swagger_schema_metadata() -> None:
+    from drf_yasg import openapi
+
+    from simulate.views.env_hub import (
+        EnvHubEnvironmentForkView,
+        EnvHubEnvironmentModerateView,
+        EnvHubEnvironmentPullView,
+        EnvHubPublicEnvironmentDetailView,
+        EnvHubPublicEnvironmentListView,
+        EnvHubPublicEnvironmentReplaysView,
+        EnvHubPublicEnvironmentTasksView,
+        EnvHubPublisherClaimView,
+        EnvHubSubmissionDetailView,
+        EnvHubSubmissionView,
+    )
+    from tfc.utils.api_serializers import ViewerReadOnlyErrorSerializer
+
+    submission_schema = getattr(EnvHubSubmissionView.post, "_swagger_auto_schema", None)
+    assert isinstance(submission_schema, dict)
+    assert "request_body" not in submission_schema
+    form_params = submission_schema.get("manual_parameters") or []
+    assert any(
+        param.name == "file"
+        and param.in_ == openapi.IN_FORM
+        and param.type == openapi.TYPE_FILE
+        for param in form_params
+    )
+    submission_responses = submission_schema.get("responses") or {}
+    assert 202 in submission_responses
+    assert getattr(EnvHubSubmissionView.post, "_viewer_denied_action", None)
+    submission_forbidden = submission_responses.get(403)
+    assert isinstance(submission_forbidden, type) and issubclass(
+        submission_forbidden, ViewerReadOnlyErrorSerializer
+    )
+
+    r2_json_post_views = [
+        (EnvHubEnvironmentPullView, 200, False),
+        (EnvHubEnvironmentForkView, 201, True),
+        (EnvHubEnvironmentModerateView, 200, True),
+        (EnvHubPublisherClaimView, 201, True),
+    ]
+    for view_cls, expected_status, is_viewer_denied in r2_json_post_views:
+        schema = getattr(view_cls.post, "_swagger_auto_schema", None)
+        assert isinstance(schema, dict), view_cls.__name__
+        assert schema.get("request_body") is not None, view_cls.__name__
+        responses = schema.get("responses") or {}
+        assert expected_status in responses, view_cls.__name__
+        if is_viewer_denied:
+            assert getattr(view_cls.post, "_viewer_denied_action", None)
+            forbidden_serializer = responses.get(403)
+            assert isinstance(forbidden_serializer, type) and issubclass(
+                forbidden_serializer, ViewerReadOnlyErrorSerializer
+            ), view_cls.__name__
+
+    for view_cls in (
+        EnvHubSubmissionDetailView,
+        EnvHubPublicEnvironmentListView,
+        EnvHubPublicEnvironmentDetailView,
+        EnvHubPublicEnvironmentTasksView,
+        EnvHubPublicEnvironmentReplaysView,
+    ):
+        schema = getattr(view_cls.get, "_swagger_auto_schema", None)
+        assert isinstance(schema, dict), view_cls.__name__
+        assert 200 in (schema.get("responses") or {}), view_cls.__name__
 
 
 @pytest.mark.django_db
