@@ -1254,32 +1254,82 @@ def _execution_capacity_queue(job: Any) -> dict[str, Any] | None:
     return get_capacity_queue_summary(job)
 
 
-def _evals_updated_at(execution: TestExecution) -> datetime | None:
+def _live_evals_updated_at(live_evals: LiveEvals) -> datetime | None:
+    candidates: list[datetime] = []
+    for live in live_evals.values():
+        cfg_ts = getattr(live.config, "updated_at", None)
+        if cfg_ts is not None:
+            candidates.append(cfg_ts)
+        tpl = getattr(live.config, "eval_template", None)
+        tpl_ts = getattr(tpl, "updated_at", None)
+        if tpl_ts is not None:
+            candidates.append(tpl_ts)
+    return max(candidates) if candidates else None
+
+
+def _evals_updated_at(
+    execution: TestExecution,
+    *,
+    live_evals: LiveEvals | None = None,
+) -> datetime | None:
     """Latest timestamp when an eval attached to this run or a verdict changed."""
     from simulate.models.eval_result_store import SimulateEvalResult
 
-    config_agg = SimulateEvalConfig.all_objects.filter(
-        run_test_id=execution.run_test_id
-    ).aggregate(
-        last_config=Max("updated_at"),
-        last_deleted=Max("deleted_at"),
-        last_template=Max("eval_template__updated_at"),
-    )
+    candidates: list[datetime] = []
+    if live_evals is not None:
+        live_ts = _live_evals_updated_at(live_evals)
+        if live_ts is not None:
+            candidates.append(live_ts)
+    else:
+        config_agg = SimulateEvalConfig.objects.filter(
+            run_test_id=execution.run_test_id,
+            deleted=False,
+        ).aggregate(
+            last_config=Max("updated_at"),
+            last_template=Max("eval_template__updated_at"),
+        )
+        for key in ("last_config", "last_template"):
+            ts = config_agg.get(key)
+            if ts is not None:
+                candidates.append(ts)
     replaced_agg = SimulateEvalResult.objects.filter(
         call_execution__test_execution_id=execution.id,
         origin=SimulateEvalResult.Origin.REPLACED_OWN_SCORE,
     ).aggregate(last_replaced=Max("replaced_at"))
-    candidates = [
-        ts
-        for ts in (
-            config_agg.get("last_config"),
-            config_agg.get("last_deleted"),
-            config_agg.get("last_template"),
-            replaced_agg.get("last_replaced"),
-        )
-        if ts is not None
-    ]
+    last_replaced = replaced_agg.get("last_replaced")
+    if last_replaced is not None:
+        candidates.append(last_replaced)
     return max(candidates) if candidates else None
+
+
+def _evals_updated_at_by_execution(
+    executions: list[TestExecution],
+    *,
+    live_evals: LiveEvals,
+) -> dict[Any, datetime | None]:
+    """Batched ``_evals_updated_at`` for runs sharing ``live_evals``."""
+    from simulate.models.eval_result_store import SimulateEvalResult
+
+    base_ts = _live_evals_updated_at(live_evals)
+    if not executions:
+        return {}
+    replaced_by_exec = {
+        row["call_execution__test_execution_id"]: row["last_replaced"]
+        for row in SimulateEvalResult.objects.filter(
+            call_execution__test_execution_id__in=[e.id for e in executions],
+            origin=SimulateEvalResult.Origin.REPLACED_OWN_SCORE,
+        )
+        .values("call_execution__test_execution_id")
+        .annotate(last_replaced=Max("replaced_at"))
+    }
+    result: dict[Any, datetime | None] = {}
+    for execution in executions:
+        replaced_ts = replaced_by_exec.get(execution.id)
+        if base_ts is not None and replaced_ts is not None:
+            result[execution.id] = max(base_ts, replaced_ts)
+        else:
+            result[execution.id] = replaced_ts or base_ts
+    return result
 
 
 def _execution_payload(
@@ -1594,7 +1644,9 @@ class RunCallsV3View(APIView):
                     connected_calls=connected_calls,
                     coding_agent=is_coding_agent,
                     regrade_available=regrade_available,
-                    evals_updated_at=_evals_updated_at(execution),
+                    evals_updated_at=_evals_updated_at(
+                        execution, live_evals=live_evals
+                    ),
                 ),
                 **run_scenario_totals(calls_page["execution_rows"], ended=ended),
             },
