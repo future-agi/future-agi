@@ -196,8 +196,9 @@ NOTE     The code sandbox (codeExecutor) runs non-privileged (privileged: false,
          {{- end }}
 {{- else }}
 
-NOTE     Custom code evals are refused: the code sandbox is off (`codeExecutor.localFallback` is
-         ignored and never runs evals in worker pods). Turn it on with codeExecutor.enabled=true.
+NOTE     Code evals, including built-in function evals such as is_json, are refused: the code
+         sandbox is off (`codeExecutor.localFallback` is ignored and never runs evals in worker
+         pods). Turn it on with codeExecutor.enabled=true.
 {{- end }}
 {{- if not $v.serving.enabled }}
 
