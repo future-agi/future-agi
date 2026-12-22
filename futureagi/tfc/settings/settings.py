@@ -1167,6 +1167,9 @@ DEPLOYMENT_TELEMETRY_SLACK_WEBHOOK = os.getenv(
     SLACK_WEBHOOK_CHANNEL,
 )
 ERROR_LOGS_WEBHOOK = os.getenv("ERROR_LOGS_WEBHOOK", "").strip()
+PRODUCTION_CERTIFICATION_SLACK_WEBHOOK = os.getenv(
+    "PRODUCTION_CERTIFICATION_SLACK_WEBHOOK", ""
+).strip()
 
 
 def _launch_waitlist_enabled() -> bool:
