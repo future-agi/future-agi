@@ -1,7 +1,6 @@
 from typing import Any
 
 from django.core.exceptions import ObjectDoesNotExist
-from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import URLValidator
 from rest_framework import serializers
 
@@ -219,6 +218,24 @@ def _validate_credential_input(value: Any) -> Any:
     return value
 
 
+class ChatEndpointUrlField(serializers.URLField):
+    """A URL field that also takes ws:// and wss:// (a WebSocket chat agent's URL); every
+    scheme it took before still passes."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.validators = [
+            validator
+            for validator in self.validators
+            if not isinstance(validator, URLValidator)
+        ] + [
+            URLValidator(
+                schemes=[*URLValidator.schemes, "ws", "wss"],
+                message=self.error_messages["invalid"],
+            )
+        ]
+
+
 class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
     """
     Request serializer for POST /agent-definitions/create/.
@@ -294,8 +311,8 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
     )
     model_details = serializers.JSONField(required=False, allow_null=True, default=None)
     # An http(s) URL, or a ws(s) URL for a chat agent connected with transport websocket.
-    websocket_url = serializers.CharField(
-        required=False, allow_blank=True, allow_null=True, default=None, max_length=500
+    websocket_url = ChatEndpointUrlField(
+        required=False, allow_blank=True, allow_null=True, default=None
     )
     websocket_headers = serializers.JSONField(
         required=False, allow_null=True, default=None
@@ -425,17 +442,6 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
 
     def validate_livekit_url(self, value):
         return validate_livekit_url_value(value)
-
-    def validate_websocket_url(self, value):
-        if value in (None, ""):
-            return value
-        value = value.strip()
-        schemes = ["http", "https", "ws", "wss"]
-        try:
-            URLValidator(schemes=schemes)(value)
-        except DjangoValidationError as exc:
-            raise serializers.ValidationError("Enter a valid URL.") from exc
-        return value
 
     def validate_chat_transport(self, value):
         try:

@@ -150,7 +150,7 @@ def _reply_text(payload: Any, response_path: str, protocol_openai: bool) -> str:
     if isinstance(payload, Mapping):
         for key in ("content", "message", "text", "reply", "output", "response"):
             if isinstance(payload.get(key), str):
-                return payload[key]
+                return str(payload[key])
     return payload if isinstance(payload, str) else json.dumps(payload)
 
 
@@ -287,8 +287,8 @@ class _WebSocketConversation:
         self.config = config
         self.api_key = api_key
         self.client = _client()
-        self._context = None
-        self.session = None
+        self._context: Any = None
+        self.session: Any = None
         self.session_id: str | None = None
 
     def _open(self):
@@ -436,7 +436,7 @@ def check_chat_endpoint(
     turns, method = [], None
     reply_1, turn_1 = _run_turn(conversation, context)
     turns.append(turn_1)
-    if turn_1["success"]:
+    if reply_1 is not None and turn_1["success"]:
         second = {"role": "user", "content": RECALL_PROMPT}
         history = [first, {"role": "assistant", "content": reply_1["text"]}, second]
         reply_2, turn_2 = _run_turn(
@@ -451,7 +451,7 @@ def check_chat_endpoint(
             },
         )
         turns.append(turn_2)
-        if turn_2["success"]:
+        if reply_2 is not None and turn_2["success"]:
             if code.lower() in str(reply_2["text"]).lower():
                 method = "recalled_fact"
             elif reply_1.get("session_id") and reply_1["session_id"] == reply_2.get(
