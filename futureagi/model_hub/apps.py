@@ -482,8 +482,11 @@ def guarded_management_command(argv: list[str]) -> str | None:
     ):
         return None
     if command == "retire_org_keys_733":
-        options = set(argv[argv.index(command) + 1 :])
-        if "--dry-run" in options and options <= {"--dry-run", "--reverse"}:
+        retire_options = set(argv[argv.index(command) + 1 :])
+        if "--dry-run" in retire_options and retire_options <= {
+            "--dry-run",
+            "--reverse",
+        }:
             return None
     if command == "replace_unedited_demo_rows":
         # The bare dry run prints counts only: it locks no row and writes nothing.

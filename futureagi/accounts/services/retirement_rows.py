@@ -134,7 +134,7 @@ def reverse_rows(*, dry_run=False):
     from agentcc.models import AgentccAPIKey, AgentccOrgConfig
     from mcp_server.models import MCPConnection
 
-    kinds: dict[str, tuple[type, tuple[str, ...]]] = {
+    kinds: dict[str, tuple[Any, tuple[str, ...]]] = {
         "fa": (OrgApiKey, KEY_FIELDS),
         "gateway": (AgentccAPIKey, ("status", "expires_at")),
         "mcp": (MCPConnection, ("is_active", "reconnect_required")),
