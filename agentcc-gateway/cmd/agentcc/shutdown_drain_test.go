@@ -258,7 +258,7 @@ func TestExecuteGracefulShutdown_DrainsBufferedStateBeforeClosingRedis(t *testin
 	mu.Lock()
 	gotOrder := append([]string(nil), order...)
 	mu.Unlock()
-	wantOrder := []string{"stop_server", "credits_drain", "mcp_drain", "logging_close", "alerts_close", "audit_close", "otel_close", "redis_close"}
+	wantOrder := []string{"stop_server", "credits_drain", "mcp_drain", "logging_close", "audit_close", "otel_close", "alerts_close", "redis_close"}
 	if strings.Join(gotOrder, ",") != strings.Join(wantOrder, ",") {
 		t.Fatalf("shutdown order = %v, want %v", gotOrder, wantOrder)
 	}

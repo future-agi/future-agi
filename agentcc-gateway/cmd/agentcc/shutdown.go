@@ -171,11 +171,6 @@ func executeGracefulShutdown(serverCtx context.Context, drainTimeout time.Durati
 	if t.droppedLogs != nil {
 		summary.LogsDropped = t.droppedLogs()
 	}
-	// Alerts were being sent all this time. They get what is left of the window,
-	// after the request logs, which billing reads.
-	if t.closeAlerts != nil {
-		summary.AlertsUnsent = t.closeAlerts(drainCtx)
-	}
 
 	closerFallback := defaultCloserFallbackTimeout
 	if drainTimeout < closerFallback {
@@ -183,6 +178,11 @@ func executeGracefulShutdown(serverCtx context.Context, drainTimeout time.Durati
 	}
 	summary.AuditTimedOut = runBoundedCall(drainCtx, closerFallback, t.closeAudit)
 	summary.OTelTimedOut = runBoundedCall(drainCtx, closerFallback, t.closeOTel)
+	// Last: alerts were being sent all this time, and a slow webhook must not
+	// use up the window of the audit log and the traces.
+	if t.closeAlerts != nil {
+		summary.AlertsUnsent = t.closeAlerts(drainCtx)
+	}
 
 	if t.closeRedis != nil {
 		t.closeRedis()

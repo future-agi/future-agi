@@ -58,11 +58,11 @@ func New(manager *alertpkg.Manager, enabled bool, tenantStore *tenant.Store, dia
 	}
 }
 
-// Close takes no more alerts and waits, until ctx ends, for the ones being
-// sent. It returns how many had not ended by then.
+// Close takes no more alerts and waits, until ctx ends, for the sends that are
+// running. It returns how many had not ended by then.
 func (p *Plugin) Close(ctx context.Context) (unsent int) { return p.sender.Close(ctx) }
 
-// Dropped returns the number of alerts dropped so far.
+// Dropped returns how many times an alert was dropped.
 func (p *Plugin) Dropped() int64 {
 	if p == nil {
 		return 0
@@ -98,7 +98,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		for metric, value := range metrics {
 			p.manager.Record(metric, value)
 		}
-		p.sender.Send("", p.manager.Fire())
+		p.sender.Evaluate("", p.manager)
 	}
 
 	// Per-org alerting.
@@ -110,7 +110,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 				orgMgr := p.getOrgManager(orgID, orgCfg.Alerting)
 				if orgMgr != nil {
 					orgMgr.RecordRequest(requestFacts(rc), metrics)
-					p.sender.Send(orgID, orgMgr.Fire())
+					p.sender.Evaluate(orgID, orgMgr)
 				}
 			}
 		}

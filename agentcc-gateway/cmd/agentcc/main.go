@@ -698,7 +698,7 @@ func main() {
 		)
 		metricsRegistry.RegisterCounterFunc(
 			"agentcc_alerts_dropped_total",
-			"Total alerts dropped because too many were being sent",
+			"Times an alert was not sent because too many were being sent; its rule tries again on the next request",
 			alertingPlugin.Dropped,
 		)
 	}

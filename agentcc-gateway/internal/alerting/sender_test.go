@@ -2,109 +2,208 @@ package alerting
 
 import (
 	"context"
+	"fmt"
 	"strconv"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"time"
 )
 
 // heldChannel takes an alert and does not answer until release is closed.
 type heldChannel struct {
-	started atomic.Int32
-	sent    atomic.Int32
+	captureChannel
 	release chan struct{}
 }
 
-func (c *heldChannel) Send(Alert) error {
-	c.started.Add(1)
+func newHeldChannel(t *testing.T) (ch *heldChannel, release func()) {
+	ch = &heldChannel{release: make(chan struct{})}
+	release = sync.OnceFunc(func() { close(ch.release) })
+	t.Cleanup(release)
+	return ch, release
+}
+
+func (c *heldChannel) Send(a Alert) error {
 	<-c.release
-	c.sent.Add(1)
-	return nil
+	return c.captureChannel.Send(a)
 }
 
 type panicChannel struct{}
 
 func (panicChannel) Send(Alert) error { panic("boom") }
 
-func deliveries(ch Channel, n int) []Delivery {
-	out := make([]Delivery, n)
-	for i := range out {
-		out[i] = Delivery{Channel: "c", Alert: Alert{Name: "r"}, channel: ch}
+// firing is a manager with one rule for each channels list, all past their
+// threshold.
+func firing(cooldown time.Duration, all map[string]Channel, channels ...[]string) *Manager {
+	rules := make([]*Rule, len(channels))
+	for i, names := range channels {
+		rules[i] = NewRule("r"+strconv.Itoa(i), "m", ">=", 1, time.Minute, cooldown, names)
 	}
-	return out
+	m := NewManagerWithChannels(rules, all)
+	m.Record("m", 1)
+	return m
 }
 
-func within(t *testing.T, d time.Duration) context.Context {
-	ctx, cancel := context.WithTimeout(context.Background(), d)
-	t.Cleanup(cancel)
-	return ctx
+func finish(t *testing.T, s *Sender, limit time.Duration) (unsent int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	return s.Close(ctx)
 }
 
-// Alerts past an owner's share are dropped and counted. Another owner's
-// alerts still go out while the first one's channel hangs.
-func TestSenderDropsOnlyTheAlertsOfTheOwnerPastItsShare(t *testing.T) {
-	slow, healthy := &heldChannel{release: make(chan struct{})}, &captureChannel{}
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); !ok(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal(what)
+		}
+	}
+}
+
+func (s *Sender) running() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pending
+}
+
+// An owner whose channel hangs fills its own share only: another owner's
+// alerts still go out.
+func TestSenderDropsOnlyTheOwnerPastItsShare(t *testing.T) {
+	slow, release := newHeldChannel(t)
+	healthy := &captureChannel{}
 	s := NewSender()
-
-	s.Send("slow-org", deliveries(slow, maxPendingPerOwner+5))
-	s.Send("other-org", deliveries(healthy, 1))
+	m := firing(0, map[string]Channel{"slow": slow}, []string{"slow"})
+	for range maxPendingPerOwner + 5 {
+		s.Evaluate("slow-org", m)
+	}
 	if got := s.Dropped(); got != 5 {
 		t.Fatalf("dropped = %d, want 5", got)
 	}
-	for deadline := time.Now().Add(5 * time.Second); len(healthy.Alerts()) == 0; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the other org's alert waits for the slow channel")
+	s.Evaluate("other-org", firing(0, map[string]Channel{"ok": healthy}, []string{"ok"}))
+	eventually(t, "the other org's alert waits for the slow channel", func() bool { return len(healthy.Alerts()) == 1 })
+	release()
+	if n := finish(t, s, 10*time.Second); n != 0 || len(slow.Alerts()) != maxPendingPerOwner {
+		t.Fatalf("unsent = %d, sent = %d; want 0 and %d", n, len(slow.Alerts()), maxPendingPerOwner)
+	}
+}
+
+// A dropped alert does not start its cooldown: once the hung webhook of
+// another rule gives its places back, the next evaluation sends it, once on
+// each channel.
+func TestSenderSendsADroppedAlertOnceAPlaceIsFree(t *testing.T) {
+	hung, release := newHeldChannel(t)
+	slack, hook := &captureChannel{}, &captureChannel{}
+	s := NewSender()
+	noisy := firing(0, map[string]Channel{"hung": hung}, []string{"hung"})
+	for range maxPendingPerOwner {
+		s.Evaluate("org", noisy)
+	}
+	hourly := firing(time.Hour, map[string]Channel{"slack": slack, "hook": hook}, []string{"slack", "hook"})
+	s.Evaluate("org", hourly)
+	if s.Dropped() != 1 || s.running() != maxPendingPerOwner {
+		t.Fatalf("dropped = %d with %d sends running, want 1 with %d", s.Dropped(), s.running(), maxPendingPerOwner)
+	}
+	release()
+	eventually(t, "the places are not given back", func() bool { return s.running() == 0 })
+
+	var wg sync.WaitGroup
+	for range 20 { // requests that fire the rule at the same time
+		wg.Add(1)
+		go func() { defer wg.Done(); s.Evaluate("org", hourly) }()
+	}
+	wg.Wait()
+	finish(t, s, 10*time.Second)
+	if len(slack.Alerts()) != 1 || len(hook.Alerts()) != 1 || s.Dropped() != 1 {
+		t.Fatalf("slack got %d, hook got %d, dropped = %d; want 1 each", len(slack.Alerts()), len(hook.Alerts()), s.Dropped())
+	}
+}
+
+// An alert goes to all of its rule's channels or to none.
+func TestSenderAdmitsWholeAlerts(t *testing.T) {
+	channels := map[string]Channel{}
+	add := func(rules, each int) (names [][]string, sent []*heldChannel, release func()) {
+		var releases []func()
+		for r := range rules {
+			names = append(names, nil)
+			for c := range each {
+				name := fmt.Sprintf("%d-%d-%d", rules, r, c)
+				ch, free := newHeldChannel(t)
+				channels[name], sent, releases = ch, append(sent, ch), append(releases, free)
+				names[r] = append(names[r], name)
+			}
+		}
+		return names, sent, func() {
+			for _, free := range releases {
+				free()
+			}
 		}
 	}
 
-	close(slow.release)
-	if n := s.Close(within(t, 10*time.Second)); n != 0 {
-		t.Fatalf("unsent = %d, want 0", n)
-	}
-	if got := slow.sent.Load(); got != maxPendingPerOwner {
-		t.Fatalf("the slow org got %d alerts, want %d", got, maxPendingPerOwner)
-	}
+	t.Run("nine rules with two channels fire at once", func(t *testing.T) {
+		names, sent, release := add(9, 2)
+		s := NewSender()
+		m := firing(time.Hour, channels, names...)
+		s.Evaluate("org", m)
+		if s.Dropped() != 1 || s.running() != 16 {
+			t.Fatalf("dropped = %d with %d sends running, want 1 with 16", s.Dropped(), s.running())
+		}
+		release()
+		eventually(t, "the sends do not end", func() bool { return s.running() == 0 })
+		s.Evaluate("org", m)
+		finish(t, s, 10*time.Second)
+		for i, ch := range sent {
+			if got := len(ch.Alerts()); got != 1 {
+				t.Errorf("channel %d of rule %d got %d alerts, want 1", i%2, i/2, got)
+			}
+		}
+	})
+	t.Run("a rule with more channels than the share", func(t *testing.T) {
+		names, _, release := add(1, maxPendingPerOwner+4)
+		s := NewSender()
+		m := firing(0, channels, names...)
+		s.Evaluate("org", m)
+		s.Evaluate("org", m)
+		if s.Dropped() != 1 || s.running() != maxPendingPerOwner+4 {
+			t.Fatalf("dropped = %d with %d sends running, want the second alert dropped", s.Dropped(), s.running())
+		}
+		release()
+		finish(t, s, 10*time.Second)
+	})
 }
 
-// The gateway sends at most maxPending alerts at a time, however many orgs
-// have one.
-func TestSenderBoundsTheAlertsOfAllOwnersTogether(t *testing.T) {
-	slow := &heldChannel{release: make(chan struct{})}
+// The gateway has at most maxPending sends running, however many orgs have one.
+func TestSenderBoundsAllOwnersTogether(t *testing.T) {
+	slow, _ := newHeldChannel(t)
 	s := NewSender()
+	m := firing(0, map[string]Channel{"slow": slow}, []string{"slow"})
 	for i := range maxPending + 3 {
-		s.Send(strconv.Itoa(i), deliveries(slow, 1))
+		s.Evaluate("org-"+strconv.Itoa(i), m)
 	}
-	if got := s.Dropped(); got != 3 {
-		t.Fatalf("dropped = %d, want 3", got)
-	}
-	close(slow.release)
-	s.Close(within(t, 10*time.Second))
-	if got := slow.started.Load(); got != maxPending {
-		t.Fatalf("%d alerts were sent, want %d", got, maxPending)
+	if s.Dropped() != 3 || s.running() != maxPending {
+		t.Fatalf("dropped = %d with %d sends running, want 3 with %d", s.Dropped(), s.running(), maxPending)
 	}
 }
 
-// Close waits for the alerts being sent, but not past its deadline, and takes
-// no more.
+// Close waits for the sends that are running, but not past its deadline, and
+// takes no more.
 func TestSenderCloseWaitsUntilItsDeadline(t *testing.T) {
-	slow := &heldChannel{release: make(chan struct{})}
+	slow, _ := newHeldChannel(t)
 	s := NewSender()
-	s.Send("org", deliveries(slow, 2))
-	if n := s.Close(within(t, 20*time.Millisecond)); n != 2 {
-		t.Fatalf("unsent = %d, want 2", n)
+	m := firing(0, map[string]Channel{"slow": slow}, []string{"slow"})
+	s.Evaluate("org", m)
+	if n := finish(t, s, 20*time.Millisecond); n != 1 {
+		t.Fatalf("unsent = %d, want 1", n)
 	}
-	s.Send("org", deliveries(slow, 1))
-	if got := s.Dropped(); got != 1 {
-		t.Fatalf("dropped after Close = %d, want 1", got)
+	s.Evaluate("org", m)
+	if s.Dropped() != 1 {
+		t.Fatalf("dropped after Close = %d, want 1", s.Dropped())
 	}
-	close(slow.release)
 }
 
 // A channel that panics must not end the process, or keep its place.
 func TestSenderSurvivesAChannelThatPanics(t *testing.T) {
 	s := NewSender()
-	s.Send("org", deliveries(panicChannel{}, 1))
-	if n := s.Close(within(t, 10*time.Second)); n != 0 {
+	s.Evaluate("org", firing(0, map[string]Channel{"bad": panicChannel{}}, []string{"bad"}))
+	if n := finish(t, s, 10*time.Second); n != 0 {
 		t.Fatalf("unsent = %d, want 0", n)
 	}
 }
