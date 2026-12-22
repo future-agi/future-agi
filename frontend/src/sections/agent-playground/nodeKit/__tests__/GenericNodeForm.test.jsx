@@ -242,7 +242,7 @@ describe("GenericNodeForm: HTTP-like template with no registry entries", () => {
 
 describe("GenericNodeForm: states", () => {
   it("shows the reason for an unavailable template and no Save", () => {
-    renderForm({ nodeType: "code_execution" });
+    renderForm({ nodeType: "script_runner" });
     expect(screen.getByText("This step can't be edited")).toBeInTheDocument();
     expect(
       screen.getByText("Code execution is turned off on this deployment."),

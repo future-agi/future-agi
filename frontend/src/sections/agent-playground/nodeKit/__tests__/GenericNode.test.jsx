@@ -72,13 +72,7 @@ const branchPorts = [
 
 const renderNode = (props) =>
   render(
-    <GenericNode
-      id="n1"
-      type="conditional"
-      isConnectable
-      data={{}}
-      {...props}
-    />,
+    <GenericNode id="n1" type="router" isConnectable data={{}} {...props} />,
   );
 
 beforeEach(() => {
@@ -118,7 +112,7 @@ describe("GenericNode", () => {
     rerender(
       <GenericNode
         id="n1"
-        type="conditional"
+        type="router"
         isConnectable
         data={{ label: "renamed", ports: [...branchPorts] }}
       />,
@@ -127,7 +121,7 @@ describe("GenericNode", () => {
     rerender(
       <GenericNode
         id="n1"
-        type="conditional"
+        type="router"
         isConnectable
         data={{
           label: "renamed",
@@ -198,7 +192,7 @@ describe("GenericNode", () => {
 
   it("renders a neutral card while templates are loading", () => {
     act(() => useNodeTemplateStore.setState({ templates: [], loaded: false }));
-    renderNode({ type: "conditional", data: { label: "waiting" } });
+    renderNode({ type: "router", data: { label: "waiting" } });
     expect(screen.queryByTestId("unavailable-node-n1")).toBeNull();
     expect(screen.getByTestId("generic-node-n1")).toBeInTheDocument();
   });

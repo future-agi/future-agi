@@ -63,6 +63,7 @@ def palette_hidden(_request: Any) -> Availability:
     """Availability of a template that exists but is not offered in the palette."""
     return {"palette": False, "editable": True, "reason": None}
 
+
 _TEMPLATE_REGISTRY: dict[str, TemplateDefinition] = {}
 
 

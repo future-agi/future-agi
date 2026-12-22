@@ -155,7 +155,7 @@ describe("version payloads with generic nodes", () => {
           id: "n1",
           type: "atomic",
           name: "Branch",
-          node_template_name: "conditional",
+          node_template_name: "router",
           node_template_id: "tpl-cond",
           config: { branches: [] },
           ports: [{ id: "p", display_name: "if", direction: "output" }],
@@ -185,7 +185,7 @@ describe("version payloads with generic nodes", () => {
       ],
     });
     expect(nodes.map((n) => n.type)).toEqual([
-      "conditional",
+      "router",
       "llm_prompt",
       "removed_template",
     ]);

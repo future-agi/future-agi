@@ -31,7 +31,7 @@ describe("ensureDraft: create-version response", () => {
       nodes: [
         {
           id: "branch",
-          type: "conditional",
+          type: "router",
           position: { x: 0, y: 0 },
           data: {
             label: "route",

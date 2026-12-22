@@ -47,7 +47,7 @@ describe("useNodeTypeCard", () => {
       renderHook(() => useNodeTypeCard("web_fetch")).result.current,
     ).toMatchObject({ title: "HTTP request", icon: "solar:global-linear" });
     expect(
-      renderHook(() => useNodeTypeCard("code_execution")).result.current,
+      renderHook(() => useNodeTypeCard("script_runner")).result.current,
     ).toMatchObject({
       icon: "solar:forbidden-circle-linear",
       description: "Code execution is turned off on this deployment.",
@@ -84,8 +84,8 @@ describe("useCanvasNodeTypes", () => {
     const first = result.current;
     rerender({ list: [...nodes] });
     expect(result.current).toBe(first);
-    rerender({ list: [...nodes, { id: "c", type: "conditional" }] });
-    expect(result.current.conditional).toBe(GenericNode);
+    rerender({ list: [...nodes, { id: "c", type: "router" }] });
+    expect(result.current.router).toBe(GenericNode);
     expect(result.current).not.toBe(first);
   });
 });

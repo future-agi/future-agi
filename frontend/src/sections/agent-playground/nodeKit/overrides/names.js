@@ -15,3 +15,10 @@ export const isOverrideType = (type) => OVERRIDE_TYPES.includes(type);
 /** True for node types edited through `config` with server-derived ports. */
 export const isGenericNodeType = (type) =>
   typeof type === "string" && !!type && !isOverrideType(type);
+
+// Override nodes whose ports the server derives from `config`.
+const SERVER_PORT_OVERRIDES = Object.freeze([NODE_TYPES.CONDITIONAL]);
+
+/** True when the server owns the node's ports: take them from its response. */
+export const usesServerPorts = (type) =>
+  isGenericNodeType(type) || SERVER_PORT_OVERRIDES.includes(type);
