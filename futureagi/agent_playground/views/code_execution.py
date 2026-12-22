@@ -21,22 +21,35 @@ from agent_playground.templates.code_execution import (
     CODE_NODE_DISABLED_MESSAGE,
     code_node_enabled,
 )
+from agent_playground.throttles import (
+    CONCURRENCY_MESSAGE,
+    CodeTestRunGuardUnavailable,
+    CodeTestRunSlotsFull,
+    CodeTestRunThrottle,
+    code_test_run_slot,
+)
 from agent_playground.utils.graph import get_graph_and_version
+from model_hub.throttles import PlatformFeatureLimited
+from tfc.permissions.rbac import IsNotViewer
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.tenant_scope import caller_organization
 
 logger = structlog.get_logger(__name__)
 
 
-class CodeNodeTestRunView(APIView):
+class CodeNodeTestRunView(PlatformFeatureLimited, APIView):
     """
     POST /agent-playground/graphs/{pk}/versions/{version_id}/nodes/{node_id}/test-run/
 
     Runs a code node's saved code once with sample inputs. Nothing is stored.
+    Viewers cannot test-run; runs are rate limited and capped per organization.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsNotViewer]
+    platform_throttle = CodeTestRunThrottle
+    viewer_denied_action = "test-run code"
     _gm = GeneralMethods()
 
     @validated_request(
@@ -44,12 +57,13 @@ class CodeNodeTestRunView(APIView):
         responses={
             200: CodeTestRunResponseSerializer,
             **AGENT_PLAYGROUND_ERROR_RESPONSES,
+            429: AgentPlaygroundErrorResponseSerializer,
             503: AgentPlaygroundErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
     def post(self, request, pk: UUID, version_id: UUID, node_id: UUID):
-        if not code_node_enabled():
+        if not code_node_enabled(caller_organization(request)):
             return self._gm.bad_request(CODE_NODE_DISABLED_MESSAGE)
         try:
             graph, version = get_graph_and_version(request, pk, version_id)
@@ -67,14 +81,29 @@ class CodeNodeTestRunView(APIView):
         if template is None or template.name != CODE_EXECUTION_TEMPLATE_NAME:
             return self._gm.bad_request(get_error_message("TEST_RUN_CODE_NODES_ONLY"))
 
+        organization_id = str(graph.organization_id)
         try:
-            result = run_code(
-                node.config or {},
-                request.validated_data["inputs"],
-                organization_id=str(graph.organization_id),
-                workspace_id=str(graph.workspace_id) if graph.workspace_id else None,
-                node_id=str(node.id),
+            with code_test_run_slot(organization_id):
+                result = run_code(
+                    node.config or {},
+                    request.validated_data["inputs"],
+                    organization_id=organization_id,
+                    workspace_id=(
+                        str(graph.workspace_id) if graph.workspace_id else None
+                    ),
+                    node_id=str(node.id),
+                )
+        except CodeTestRunSlotsFull:
+            response = self._gm.too_many_requests(CONCURRENCY_MESSAGE)
+            response["Retry-After"] = "5"
+            return response
+        except CodeTestRunGuardUnavailable:
+            logger.warning("code_node_test_run_guard_unavailable")
+            response = self._gm.custom_error_response(
+                503, "Code test runs are unavailable right now. Try again shortly."
             )
+            response["Retry-After"] = "5"
+            return response
         except ValueError as e:
             return self._gm.bad_request(str(e))
         except Exception:

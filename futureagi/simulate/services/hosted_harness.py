@@ -5948,6 +5948,8 @@ def provision_job_scenarios(
         )
 
         bound_id = payload.get("agent_definition_id")
+        bound_definition = None
+        explicit_connector_override = False
         owner = agent_definition_owner(job)
         if owner in ("environment", CONNECTED_OWNER):
             # Passed on, never put in the guest's request: it stays unbound there.
@@ -5958,7 +5960,10 @@ def provision_job_scenarios(
                 definition = _bound_definition(job)
                 bound_id = str(definition.id) if definition is not None else None
                 if definition is not None:
-                    _connected_agent_type(job, definition, modality)
+                    explicit_connector_override = _connected_agent_type(
+                        job, definition, modality
+                    )
+                    bound_definition = definition
             if guest_id and str(guest_id) != str(bound_id):
                 logger.info(
                     "harness_agent_not_bound",
@@ -5979,6 +5984,7 @@ def provision_job_scenarios(
             name=run_name,
             personas=personas,
             agent_definition_id=bound_id,
+            agent_definition=bound_definition,
             agent_name=incoming_agent_name,
             description=payload.get("description", ""),
             modality=modality,
@@ -6003,11 +6009,10 @@ def provision_job_scenarios(
             retryable=True,
         )
     with transaction.atomic():
-        locked = (
-            HostedHarnessJob.no_workspace_objects.select_for_update()
-            .defer("payload")
-            .get(id=job.id)
-        )
+        locked_qs = HostedHarnessJob.no_workspace_objects.select_for_update()
+        if owner != CONNECTED_OWNER:
+            locked_qs = locked_qs.defer("payload")
+        locked = locked_qs.get(id=job.id)
         existing_registrations = list(
             HostedHarnessScenario.no_workspace_objects.select_for_update()
             .filter(job=locked)
@@ -6029,7 +6034,23 @@ def provision_job_scenarios(
             )
         locked.run_test = run_test
         locked.content_updated_at = timezone.now()
-        locked.save(update_fields=["run_test", "content_updated_at", "updated_at"])
+        locked_update_fields = ["run_test", "content_updated_at", "updated_at"]
+        if owner == CONNECTED_OWNER:
+            locked_payload = dict(locked.payload or {})
+            locked_meta = dict(locked_payload.get("metadata") or {})
+            if explicit_connector_override:
+                locked_meta["connected_agent_explicit_connector_override"] = True
+                locked_payload["metadata"] = locked_meta
+                locked.payload = locked_payload
+                locked_update_fields.append("payload")
+            elif (
+                locked_meta.pop("connected_agent_explicit_connector_override", None)
+                is not None
+            ):
+                locked_payload["metadata"] = locked_meta
+                locked.payload = locked_payload
+                locked_update_fields.append("payload")
+        locked.save(update_fields=locked_update_fields)
         if existing_registrations:
             # Rows indexed for scenarios the final suite dropped are hidden, not fatal.
             requested = set(requested_keys)
@@ -6132,24 +6153,54 @@ def _authored_modality(job: HostedHarnessJob) -> str | None:
     return None
 
 
+_EXPLICIT_CONNECTOR_MODALITIES: dict[str, str] = {
+    "vapi": "voice",
+    "retell": "voice",
+    "phone": "voice",
+    "livekit": "voice",
+    "retell_chat": "text",
+    "http": "text",
+    "chat_endpoint": "text",
+    "cua_endpoint": "text",
+    "mcp_client": "text",
+}
+
+
 def _connected_agent_type(
     job: HostedHarnessJob, definition: Any, modality: str
-) -> None:
-    """A connected agent runs only calls of its own type. A repository agent whose type
-    is not fixed takes the type its code was authored as; otherwise a run of another
-    type is refused here, saying why."""
+) -> bool:
+    """A connected agent runs only calls of its own type. A connected code agent
+    whose run selects an explicit connector may provision for that connector's
+    modality without mutating its stored ``agent_type``; a repository agent
+    whose type is not fixed takes the type its code was authored as; otherwise
+    a run of another type is refused here, saying why.
+
+    Returns ``True`` when the explicit-connector allowance was taken so receipt
+    ingestion preserves the agent's stored ``agent_type`` instead of promoting it.
+    """
     from simulate.models import AgentDefinition
     from simulate.services.harness_agent_versions import align_repo_agent_type
 
     Types = AgentDefinition.AgentTypeChoices
     wanted = Types.VOICE if modality == "voice" else Types.TEXT
     if definition.agent_type == wanted:
-        return
+        return False
     if _authored_modality(job) == modality and align_repo_agent_type(
         definition.id, modality
     ):
         definition.agent_type = wanted
-        return
+        return False
+    payload = job.payload or {}
+    connector = str((payload.get("agent") or {}).get("connector") or "").strip().lower()
+    resolved_from_auto = bool(
+        (payload.get("metadata") or {}).get("connector_resolved_from_auto")
+    )
+    if (
+        not getattr(definition, "provider", None)
+        and not resolved_from_auto
+        and _EXPLICIT_CONNECTOR_MODALITIES.get(connector) == modality
+    ):
+        return True
     current = "voice" if definition.agent_type == Types.VOICE else "chat"
     wanted_name = "voice" if modality == "voice" else "chat"
     advice = (
