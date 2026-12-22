@@ -1,7 +1,9 @@
-import React, { lazy, Suspense, useEffect } from "react";
+import React, { lazy, Suspense, useEffect, useRef } from "react";
+import PropTypes from "prop-types";
 import { Box } from "@mui/material";
 import { useAlertStore } from "./store/useAlertStore";
 import { useParams } from "react-router";
+import { useSearchParams } from "react-router-dom";
 import {
   AlertTableSkeleton,
   EmptyAlertsSkeleton,
@@ -21,7 +23,7 @@ const CreateAlertsDrawer = lazy(
   () => import("./components/CreateAlertsDrawer"),
 );
 
-export default function AlertsView() {
+export default function AlertsView({ isMainPage = false }) {
   const {
     openCreateAlerts,
     handleCloseCreateAlert,
@@ -36,8 +38,13 @@ export default function AlertsView() {
     setCurrentTab,
     setHasData,
     initializeWithObserveId,
+    handleChangeAlertType,
+    prefillMetric,
+    setPrefillMetric,
   } = useAlertStore();
   const { observeId } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const handledPrefillRef = useRef(null);
 
   useEffect(() => {
     if (observeId) {
@@ -47,6 +54,47 @@ export default function AlertsView() {
       setHasData(true);
     };
   }, [initializeWithObserveId, observeId, selectedProject, setHasData]);
+
+  const effectiveMainPage = isMainPage || mainPage;
+
+  useEffect(() => {
+    if (searchParams.get("create") !== "1") return;
+    const metricTypeParam = searchParams.get("metric_type") || "";
+    const metricParam = searchParams.get("metric") || "";
+    const signature = `${metricTypeParam}|${metricParam}`;
+    if (handledPrefillRef.current === signature) return;
+    handledPrefillRef.current = signature;
+
+    if (metricTypeParam) {
+      handleChangeAlertType(metricTypeParam);
+    }
+    if (metricParam) {
+      setPrefillMetric(metricParam);
+    }
+    setCurrentTab(metricTypeParam ? 1 : 0);
+    if ((effectiveMainPage || !observeId) && !selectedProject) {
+      handleOpenProjectModal();
+    } else {
+      handleStartCreatingAlerts();
+    }
+
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete("create");
+    nextParams.delete("metric_type");
+    nextParams.delete("metric");
+    setSearchParams(nextParams, { replace: true });
+  }, [
+    searchParams,
+    setSearchParams,
+    handleChangeAlertType,
+    setPrefillMetric,
+    setCurrentTab,
+    effectiveMainPage,
+    selectedProject,
+    observeId,
+    handleOpenProjectModal,
+    handleStartCreatingAlerts,
+  ]);
 
   return (
     <Box
@@ -101,9 +149,12 @@ export default function AlertsView() {
           open={openSelectProjectModal}
           onChange={handleProjectChange}
           value={selectedProject}
-          onClose={handleCloseProjectModal}
+          onClose={() => {
+            setPrefillMetric("");
+            handleCloseProjectModal();
+          }}
           onAction={() => {
-            setCurrentTab(0);
+            setCurrentTab(prefillMetric ? 1 : 0);
             setTimeout(() => {
               handleCloseProjectModal();
               handleStartCreatingAlerts();
@@ -114,3 +165,7 @@ export default function AlertsView() {
     </Box>
   );
 }
+
+AlertsView.propTypes = {
+  isMainPage: PropTypes.bool,
+};
