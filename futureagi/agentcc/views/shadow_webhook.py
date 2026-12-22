@@ -36,6 +36,7 @@ def _get_webhook_secret() -> str:
         return str(configured)
     return os.environ.get("AGENTCC_WEBHOOK_SECRET", "")
 
+
 # Gateway key ids made from a per-process counter: config-file keys (key_N
 # today, cfg_N once config keys get their own namespace) and keys minted by
 # gateways before random ids.
