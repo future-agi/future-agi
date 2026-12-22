@@ -14,6 +14,7 @@ from rest_framework.test import APIClient
 from accounts.models import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
+from accounts.models.workspace import WorkspaceMembership
 from accounts.services.token_service import issue_tokens
 from agentcc.models import (
     AgentccAPIKey,
@@ -30,7 +31,7 @@ from tfc.constants.roles import OrganizationRoles
 ADMIN_TOKEN = "0123456789abcdef0123456789abcdef"
 
 
-def _make_org_user(organization, *, role, level):
+def _make_org_user(organization, *, role, level, workspace=None):
     user = User.objects.create_user(
         email=f"bucket-{uuid.uuid4().hex[:8]}@futureagi.com",
         password="testpassword123",
@@ -38,11 +39,22 @@ def _make_org_user(organization, *, role, level):
         organization=organization,
         organization_role=role,
     )
-    OrganizationMembership.no_workspace_objects.update_or_create(
+    membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
         user=user,
         organization=organization,
         defaults={"role": role, "level": level, "is_active": True},
     )
+    if workspace is not None:
+        WorkspaceMembership.no_workspace_objects.update_or_create(
+            user=user,
+            workspace=workspace,
+            defaults={
+                "role": Level.to_ws_role(Level.WORKSPACE_MEMBER),
+                "level": Level.WORKSPACE_MEMBER,
+                "organization_membership": membership,
+                "is_active": True,
+            },
+        )
     return user
 
 
@@ -153,12 +165,15 @@ class TestSpendSummaryUnstoredBuckets:
         assert resp.status_code == status.HTTP_200_OK
         assert str(organization.id) not in resp.json()["result"]["orgs"]
 
-    def test_member_scope_does_not_leak_unstored_org_buckets(self, organization):
+    def test_member_scope_does_not_leak_unstored_org_buckets(
+        self, organization, workspace
+    ):
         now = timezone.now()
         member = _make_org_user(
             organization,
             role=OrganizationRoles.MEMBER,
             level=Level.MEMBER,
+            workspace=workspace,
         )
         AgentccRequestMetricBucket.no_workspace_objects.create(
             organization=organization,
@@ -229,7 +244,7 @@ class TestProvider24hUnstoredBuckets:
         # Soft-deleted bucket must be excluded.
         AgentccRequestMetricBucket.no_workspace_objects.create(
             organization=organization,
-            bucket_start=now - timedelta(hours=1),
+            bucket_start=now - timedelta(hours=2),
             provider="openai",
             model="gpt-4o",
             request_count=7,
