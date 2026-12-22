@@ -137,12 +137,12 @@ export default function AnnotationQueuesView() {
       onSuccess: () => {
         const queueId = archiveQueue.id;
         // Soft archive — explicit Undo button so users who clicked the
-        // wrong queue can recover instantly. The default-queue
-        // restore-on-recreate happens server-side too, but this is the
-        // explicit one-click path.
+        // wrong queue can recover instantly. The server also restores a
+        // default queue when a queue manager opens its source, but not for
+        // anyone else, so do not promise that it comes back by itself.
         enqueueSnackbar(
           archiveQueue.is_default
-            ? "Default queue archived. Rules paused; will restore on next visit."
+            ? "Default queue archived. Rules and new annotations stop until a queue manager restores it."
             : "Queue archived. Rules paused.",
           {
             variant: "info",
@@ -312,7 +312,7 @@ export default function AnnotationQueuesView() {
               Automation rules will pause and items will be hidden, but
               everything stays recoverable.
               {archiveQueue?.is_default
-                ? " Visiting the project page again will restore this queue automatically."
+                ? " This is a default queue, so nobody can add annotations from its project, dataset or agent until a queue manager restores it."
                 : " You can restore from the archived tab any time."}
             </Typography>
           </>

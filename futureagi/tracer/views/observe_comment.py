@@ -75,13 +75,17 @@ def _trace_exists(project_id, trace_id):
     query that reads no payload column (a lean trace read still selects
     input/output, which runs ClickHouse out of memory on a large voice trace)."""
     from tracer.services.clickhouse.v2 import reader_with_server_cap
+    from tracer.services.clickhouse.v2.span_reader import _FINAL_SKIP_INDEX_SETTINGS
 
     with reader_with_server_cap(_target_read_cap_ms()) as reader:
+        # Without the setting, FINAL ignores the trace-id index and merges the
+        # whole project. No is_deleted predicate: the engine already drops
+        # deleted rows (see _FINAL_SKIP_INDEX_SETTINGS).
         rows = reader._client.query(
             "SELECT 1 FROM spans FINAL "
-            "WHERE project_id = %(pid)s AND trace_id = %(tid)s "
-            "AND is_deleted = 0 LIMIT 1",
+            "WHERE project_id = %(pid)s AND trace_id = %(tid)s LIMIT 1",
             parameters={"pid": project_id, "tid": trace_id},
+            settings=_FINAL_SKIP_INDEX_SETTINGS,
         ).result_rows
     return bool(rows)
 

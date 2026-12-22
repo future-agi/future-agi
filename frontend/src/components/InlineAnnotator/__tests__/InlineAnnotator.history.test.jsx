@@ -8,6 +8,8 @@ const { loadQueue, loadScores, saveScores } = vi.hoisted(() => ({
   saveScores: vi.fn(),
 }));
 vi.mock("src/api/annotation-queues/annotation-queues", () => ({
+  extractErrorMessage: (error, fallback) =>
+    error?.response?.data?.result || fallback,
   useGetOrCreateDefaultQueue: () => ({ mutate: loadQueue }),
 }));
 vi.mock("src/api/scores/scores", () => ({
@@ -17,6 +19,21 @@ vi.mock("src/api/scores/scores", () => ({
 vi.mock("src/components/traceDetailDrawer/AddLabelDrawer", () => ({
   default: () => null,
 }));
+
+it("says why labels are missing when the default queue is refused", () => {
+  const reason =
+    "This source's default annotation queue is archived. A queue manager can restore it.";
+  loadScores.mockReturnValue({ data: [] });
+  loadQueue.mockImplementation((_scope, { onError }) =>
+    onError({ response: { status: 409, data: { result: reason } } }),
+  );
+  render(<InlineAnnotator sourceType="trace" sourceId="t" projectId="p" />);
+
+  expect(screen.getByText(reason)).toBeInTheDocument();
+  expect(
+    screen.queryByText("No annotation labels added to this project."),
+  ).not.toBeInTheDocument();
+});
 
 it.each([false, true])(
   "shows saved scores and notes after archive (another active label: %s)",
