@@ -69,7 +69,8 @@ logger = structlog.get_logger(__name__)
 # 54: detect_hallucination marks input optional for outbound calls.
 # 55: add eleven pure-Python voice math CustomCodeEval templates (248-267).
 # 56: add eight pure-Python CUA math CustomCodeEval templates (268-279).
-SYSTEM_EVALS_VERSION = 56
+# 57: add eight misc CustomCodeEval templates (236, 239, 297-299, 304, 365, 367).
+SYSTEM_EVALS_VERSION = 57
 # Postgres advisory-lock key. Serialises concurrent seed_evals() calls
 # across pods so the bulk_create path can't race on new eval_ids. Any
 # stable 64-bit constant works; this one is arbitrary.
