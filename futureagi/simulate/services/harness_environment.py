@@ -84,9 +84,16 @@ from simulate.models.harness_versioning import VersionStatus
 from simulate.selectors.agent_environments import (
     AGENT_VERSION_PATHS,
     AUTO_FAILED,
+    AUTO_FAILED_BIT,
+    AUTO_FAILED_CLASSES,
+    LISTED_BIT,
+    NOT_AUTOMATIC_CLASSES,
     UNSTARTED_AUTO,
+    UNSTARTED_AUTO_BIT,
+    UNSTARTED_AUTO_CLASSES,
     deduplicate_environment_rows,
     metadata_uuid,
+    with_listing_class,
 )
 from simulate.selectors.environment_documents import (
     RUN_CONTRACT_VERSION,
@@ -413,7 +420,9 @@ def filter_for_list(
             list_repository=KT("payload__source__repository"),
         ).filter(matches)
     if status:
-        queryset = queryset.filter(_status_q(status, predicates))
+        queryset = with_listing_class(queryset).filter(
+            _status_q(status, predicates, classified=True)
+        )
     if agent_type:
         # ``list_agent_type`` is the annotation ``_with_agent_type`` adds; a Q, as for
         # ``list_name`` above, since its declared return type does not carry it.
@@ -502,38 +511,66 @@ def status_counts(
     predicates: EnvironmentStatusPredicates | None = None,
 ) -> dict[str, int]:
     """Count list statuses, including automatic jobs waiting for dispatch."""
+    counts, _ = _counted_statuses(
+        deduplicate_environment_rows(queryset), predicates=predicates, listed_only=False
+    )
+    return counts
+
+
+def listed_status_counts(
+    queryset: QuerySet[HostedHarnessJob],
+    *,
+    predicates: EnvironmentStatusPredicates | None = None,
+) -> tuple[dict[str, int], int]:
+    return _counted_statuses(queryset, predicates=predicates, listed_only=True)
+
+
+def _counted_statuses(
+    queryset: QuerySet[HostedHarnessJob],
+    *,
+    predicates: EnvironmentStatusPredicates | None,
+    listed_only: bool,
+) -> tuple[dict[str, int], int]:
     from simulate.services.harness_build_checkpoint import AWAITING_USER_INPUT_STAGE
 
-    queryset = deduplicate_environment_rows(queryset)
+    classified = with_listing_class(queryset)
     parked = HostedHarnessJob.State.PARKED
-    state_rows = list(
-        queryset.order_by()
-        .values("state")
+    by_state: dict[str, int] = {}
+    automatic_failed = 0
+    automatic_building = 0
+    parked_awaiting_input = 0
+    total = 0
+    state_rows = (
+        classified.order_by()
+        .values("state", list_code=F("list_class"))
         .annotate(
-            total=Count("id"),
-            automatic=Count("id", filter=UNSTARTED_AUTO),
-            automatic_failed=Count("id", filter=AUTO_FAILED),
+            rows=Count("id"),
             awaiting_input=Count(
                 "id", filter=Q(current_stage=AWAITING_USER_INPUT_STAGE)
             ),
         )
     )
-    by_state = {row["state"]: row["total"] - row["automatic"] for row in state_rows}
-    automatic_failed = sum(row["automatic_failed"] for row in state_rows)
-    automatic_building = sum(
-        row["automatic"] - row["automatic_failed"] for row in state_rows
-    )
+    for row in state_rows:
+        code = row["list_code"]
+        if listed_only and not code & LISTED_BIT:
+            continue
+        total += row["rows"]
+        if row["state"] == parked:
+            parked_awaiting_input += row["awaiting_input"]
+        if code & UNSTARTED_AUTO_BIT:
+            if code & AUTO_FAILED_BIT:
+                automatic_failed += row["rows"]
+            else:
+                automatic_building += row["rows"]
+        else:
+            by_state[row["state"]] = by_state.get(row["state"], 0) + row["rows"]
     completed = by_state.get(HostedHarnessJob.State.COMPLETED, 0)
     failed = (
         sum(by_state.get(state, 0) for state in _TERMINAL_FAILED) + automatic_failed
     )
     running = sum(by_state.get(state, 0) for state in _RUN_STATES)
     parked_count = by_state.get(parked, 0)
-    needs_input_count = (
-        sum(row["awaiting_input"] for row in state_rows if row["state"] == parked)
-        if parked_count
-        else 0
-    )
+    needs_input_count = parked_awaiting_input if parked_count else 0
     parked_approval_count = max(0, parked_count - needs_input_count)
     counts = {
         STATUS_READING: 0,
@@ -548,20 +585,26 @@ def status_counts(
         STATUS_FAILED: failed,
         STATUS_BUILDING: automatic_building,
     }
-    if not any(by_state[state] for state in by_state.keys() - _KNOWN_STATES):
-        return counts
+    in_flight_states = [
+        state for state, rows in by_state.items() if rows and state not in _KNOWN_STATES
+    ]
+    if not in_flight_states:
+        return counts, total
 
-    # Automatic jobs were counted above. Missing JSON keys must stay in the normal set.
+    normal_classes = (
+        tuple(code for code in NOT_AUTOMATIC_CLASSES if code & LISTED_BIT)
+        if listed_only
+        else NOT_AUTOMATIC_CLASSES
+    )
     rows = (
-        queryset.exclude(state__in=_KNOWN_STATES)
-        .exclude(_automatic_q())
+        classified.filter(Q(list_class__in=normal_classes), state__in=in_flight_states)
         .order_by()
         .values(list_status=(predicates or EnvironmentStatusPredicates()).in_flight)
         .annotate(total=Count("id"))
     )
     for row in rows:
         counts[row["list_status"]] += row["total"]
-    return counts
+    return counts, total
 
 
 def _asked_to_approve() -> QuerySet[HostedHarnessConversation]:
@@ -961,10 +1004,19 @@ def _automatic_q() -> Q:
     return Q(Case(When(UNSTARTED_AUTO, then=True), default=False))
 
 
-def _status_q(status: str, predicates: EnvironmentStatusPredicates | None = None) -> Q:
-    automatic = _automatic_q()
+def _status_q(
+    status: str,
+    predicates: EnvironmentStatusPredicates | None = None,
+    *,
+    classified: bool = False,
+) -> Q:
+    if classified:
+        automatic = Q(list_class__in=UNSTARTED_AUTO_CLASSES)
+        failed = Q(list_class__in=AUTO_FAILED_CLASSES)
+    else:
+        automatic = _automatic_q()
+        failed = Q(Case(When(AUTO_FAILED, then=True), default=False))
     normal = ~automatic & _normal_status_q(status, predicates)
-    failed = Q(Case(When(AUTO_FAILED, then=True), default=False))
     if status == STATUS_BUILDING:
         return normal | (automatic & ~failed)
     if status == STATUS_FAILED:

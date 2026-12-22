@@ -5,6 +5,7 @@ production change reaches all start from these, so they agree on which builds ar
 agent's.
 """
 
+import uuid
 from collections.abc import Iterable
 from typing import Any, TypeVar
 
@@ -13,6 +14,7 @@ from django.db.models import (
     Exists,
     F,
     Func,
+    IntegerField,
     OuterRef,
     Q,
     QuerySet,
@@ -22,7 +24,7 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.fields.json import KT
+from django.db.models.fields.json import KT, KeyTransform
 from django.db.models.functions import Cast, Coalesce
 
 from simulate.models import AgentDefinition, AgentVersion, HostedHarnessJob
@@ -50,6 +52,82 @@ LISTED = (
     )
     | UNSTARTED_AUTO
 ) & Q(payload__metadata__benchmark_job__isnull=True)
+
+LISTED_BIT = 1
+UNSTARTED_AUTO_BIT = 2
+AUTO_FAILED_BIT = 4
+_CLASS_CODES = range(8)
+LISTED_CLASSES = tuple(code for code in _CLASS_CODES if code & LISTED_BIT)
+UNSTARTED_AUTO_CLASSES = tuple(
+    code for code in _CLASS_CODES if code & UNSTARTED_AUTO_BIT
+)
+AUTO_FAILED_CLASSES = tuple(code for code in _CLASS_CODES if code & AUTO_FAILED_BIT)
+NOT_AUTOMATIC_CLASSES = tuple(
+    code for code in _CLASS_CODES if not code & UNSTARTED_AUTO_BIT
+)
+
+_COMPLETED = HostedHarnessJob.State.COMPLETED.value
+_FAILED = HostedHarnessJob.State.FAILED.value
+_CANCELED = HostedHarnessJob.State.CANCELED.value
+_UNSTARTED_AUTO_SQL = (
+    "(m #> '{adaptation,mode}') = '\"run\"'::jsonb "
+    "AND (m #> '{adaptation_result,run}') IS NULL"
+)
+_LISTED_SQL = (
+    "((m #> '{adaptation}') IS NULL "
+    "OR ((m #> '{adaptation,mode}') = '\"review\"'::jsonb "
+    f"AND NOT (s = '{_COMPLETED}')) "
+    f"OR ({_UNSTARTED_AUTO_SQL})) "
+    "AND (m #> '{benchmark_job}') IS NULL"
+)
+_AUTO_FAILED_SQL = (
+    f"{_UNSTARTED_AUTO_SQL} AND (s IN ('{_FAILED}', '{_CANCELED}') "
+    "OR (m #> '{adaptation_result,run_failure}') IS NOT NULL "
+    "OR (m #> '{adaptation_result,compose}') IS NOT NULL)"
+)
+_LISTING_CLASS_SQL = (
+    f"(SELECT CASE WHEN {_LISTED_SQL} THEN {LISTED_BIT} ELSE 0 END"
+    f" + CASE WHEN {_UNSTARTED_AUTO_SQL} THEN {UNSTARTED_AUTO_BIT} ELSE 0 END"
+    f" + CASE WHEN {_AUTO_FAILED_SQL} THEN {AUTO_FAILED_BIT} ELSE 0 END"
+    " FROM (SELECT %(expressions)s OFFSET 0) AS listing (m, s))"
+)
+
+
+def listing_class() -> Func:
+    return Func(
+        KeyTransform("metadata", "payload"),
+        F("state"),
+        template=_LISTING_CLASS_SQL,
+        output_field=IntegerField(),
+    )
+
+
+def with_listing_class(queryset: _Jobs) -> _Jobs:
+    if "list_class" in queryset.query.annotations:
+        return queryset
+    return queryset.alias(list_class=listing_class())
+
+
+def pending_composition_ids(queryset: QuerySet[HostedHarnessJob]) -> list[uuid.UUID]:
+    raw_ids = (
+        with_listing_class(queryset)
+        .filter(Q(list_class__in=UNSTARTED_AUTO_CLASSES))
+        .values_list(
+            KT("payload__metadata__adaptation_result__composition_id"), flat=True
+        )
+    )
+    pending = []
+    for raw in raw_ids:
+        if not isinstance(raw, str):
+            continue
+        try:
+            parsed = uuid.UUID(raw)
+        except ValueError:
+            continue
+        if str(parsed) == raw:
+            pending.append(parsed)
+    return pending
+
 
 # A build holds its agent through the version it was made from until its scenarios are submitted
 # and it is linked to a test; from then on, through the test. An environment of a deleted test is

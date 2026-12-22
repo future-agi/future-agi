@@ -180,3 +180,19 @@ def test_a_page_job_whose_every_scenario_was_removed_lists_none():
         result = environment_rows(jobs)
 
     assert [row["scenario_count"] for row in result] == [0, 7]
+
+
+def test_listing_class_reads_the_payload_once():
+    from simulate.selectors.agent_environments import (
+        LISTED_CLASSES,
+        environment_jobs,
+        with_listing_class,
+    )
+
+    listed = with_listing_class(environment_jobs()).filter(
+        list_class__in=LISTED_CLASSES
+    )
+    sql, _ = listed.query.sql_with_params()
+
+    assert sql.count('"payload"') == 1
+    assert "EXISTS" not in sql
