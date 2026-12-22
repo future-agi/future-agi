@@ -148,12 +148,14 @@ from agentcc.services.budget_validation import budget_keys_validation_error
 from agentcc.services.config_push import (
     _RULE_TO_REGISTRY,
     GATEWAY_SYNC_WARNING,
+    SecretInConfig,
     error_log_fields,
     kept_extra_config_secrets,
     lock_org_payload,
     measure_org_payload,
     provider_write_error,
     push_all_org_configs_activity,
+    push_only_secret_paths,
     push_org_config,
     resolve_org_log_storage_mode,
     validate_org_config,
@@ -1324,12 +1326,18 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 "audit",
                 "model_database",
                 "model_map",
+                "managed_models",
             }
             invalid = set(config_patch.keys()) - allowed_fields
             if invalid:
                 return self._gm.bad_request(
                     f"Unknown config fields: {', '.join(sorted(invalid))}"
                 )
+            if secret_paths := push_only_secret_paths(
+                managed_models=config_patch.get("managed_models"),
+                routing=config_patch.get("routing"),
+            ):
+                raise SecretInConfig(secret_paths)
             # Checked as sent, before stored credentials are put back in.
             for field in MASKED_SECTIONS:
                 if field in config_patch:
@@ -3721,6 +3729,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     audit=active_config.audit,
                     model_database=active_config.model_database,
                     model_map=active_config.model_map,
+                    managed_models=copy.deepcopy(active_config.managed_models),
+                    tools=copy.deepcopy(active_config.tools),
+                    identity=copy.deepcopy(active_config.identity),
                     is_active=True,
                     created_by=user,
                     change_description=desc or f"Config update v{next_version}",

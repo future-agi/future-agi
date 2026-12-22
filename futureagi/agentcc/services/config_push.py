@@ -2042,6 +2042,9 @@ def _build_payload(org_id, config, *, refuse_collisions=False):
         "model_database": config.model_database,
         "model_map": config.model_map,
     }
+    managed_models = getattr(config, "managed_models", None)
+    if managed_models is not None and managed_models != {}:
+        payload["managed_models"] = managed_models
     version = getattr(config, "version", None)
     if isinstance(version, int) and not isinstance(version, bool) and version > 0:
         from django.utils import timezone
