@@ -95,6 +95,29 @@ def _get_feedback_column_or_error(experiment, source_id, user_eval_metric, gm):
     return column, None
 
 
+_ORG_UNSET = object()
+
+
+def _request_organization(request):
+    organization = _request_organization(request)
+    if organization is not None:
+        return organization
+    if getattr(request, "organization", _ORG_UNSET) is not _ORG_UNSET:
+        return None
+    raw_req = getattr(request, "_request", request)
+    for target in (request, raw_req):
+        scope = getattr(target, "_authenticated_request_scope", _ORG_UNSET)
+        if scope is not _ORG_UNSET:
+            return None
+    force_user = getattr(raw_req, "_force_auth_user", None)
+    if force_user is not None:
+        from accounts.authentication import APIKeyAuthentication
+
+        APIKeyAuthentication()._set_workspace_context(request, force_user)
+        return request_organization(request)
+    return None
+
+
 class ExperimentFeedbackGetTemplateV2View(APIView):
     """Get evaluation template details for rendering the feedback form."""
 
@@ -109,7 +132,7 @@ class ExperimentFeedbackGetTemplateV2View(APIView):
     )
     def get(self, request, experiment_id):
         try:
-            organization = request_organization(request)
+            organization = _request_organization(request)
             if organization is None:
                 return self._gm.forbidden_response("Organization context is required.")
             experiment, err = _get_experiment_or_error(
@@ -162,7 +185,7 @@ class ExperimentFeedbackCreateV2View(APIView):
     )
     def post(self, request, experiment_id):
         try:
-            organization = request_organization(request)
+            organization = _request_organization(request)
             if organization is None:
                 return self._gm.forbidden_response("Organization context is required.")
             experiment, err = _get_experiment_or_error(
@@ -241,7 +264,7 @@ class ExperimentFeedbackDetailsV2View(APIView):
     )
     def get(self, request, experiment_id):
         try:
-            organization = request_organization(request)
+            organization = _request_organization(request)
             if organization is None:
                 return self._gm.forbidden_response("Organization context is required.")
             experiment, err = _get_experiment_or_error(
@@ -328,7 +351,7 @@ class ExperimentFeedbackSubmitV2View(APIView):
     )
     def post(self, request, experiment_id):
         try:
-            organization = request_organization(request)
+            organization = _request_organization(request)
             if organization is None:
                 return self._gm.forbidden_response("Organization context is required.")
             experiment, err = _get_experiment_or_error(

@@ -391,8 +391,27 @@ def _request_workspace_filter(request, field_name="dataset__workspace"):
     return Q(**{field_name: workspace})
 
 
+_ORG_UNSET = object()
+
+
 def _request_organization(request):
-    return request_organization(request)
+    organization = request_organization(request)
+    if organization is not None:
+        return organization
+    if getattr(request, "organization", _ORG_UNSET) is not _ORG_UNSET:
+        return None
+    raw_req = getattr(request, "_request", request)
+    for target in (request, raw_req):
+        scope = getattr(target, "_authenticated_request_scope", _ORG_UNSET)
+        if scope is not _ORG_UNSET:
+            return None
+    force_user = getattr(raw_req, "_force_auth_user", None)
+    if force_user is not None:
+        from accounts.authentication import APIKeyAuthentication
+
+        APIKeyAuthentication()._set_workspace_context(request, force_user)
+        return request_organization(request)
+    return None
 
 
 def _scoped_experiment_queryset(request, organization=None, *, listed_only=False):

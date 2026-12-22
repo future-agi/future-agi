@@ -112,7 +112,12 @@ def test_experiments_scoped_helpers_refuse_unbound_and_allow_bound():
         "model_hub.views.experiments.UserEvalMetric.objects.none"
     ) as mock_metric_none:
         mock_metric_none.return_value = "EMPTY_METRIC"
-        assert experiments._scoped_eval_metric_queryset(unbound) == "EMPTY_METRIC"
+        assert (
+            experiments._scoped_eval_metric_queryset(
+                unbound, SimpleNamespace(id="ds-1")
+            )
+            == "EMPTY_METRIC"
+        )
         mock_metric_none.assert_called_once()
 
     with patch(
@@ -158,3 +163,38 @@ def test_experiment_feedback_v2_refuses_unbound_and_allows_bound():
         assert response is sentinel_response
         mock_get_exp.assert_called_once()
         assert mock_get_exp.call_args.args[1] is org
+
+
+def test_force_auth_user_routes_through_workspace_context_only_when_unset():
+    org = SimpleNamespace(id="org-forced")
+    user_org = SimpleNamespace(id="user-org")
+    force_user = SimpleNamespace(organization=user_org, is_authenticated=True)
+
+    # Explicit None stays fail-closed even when _force_auth_user is set
+    explicit_none = SimpleNamespace(
+        organization=None,
+        _force_auth_user=force_user,
+        user=force_user,
+    )
+    assert experiments._request_organization(explicit_none) is None
+
+    # Explicit _authenticated_request_scope=(None, None) stays fail-closed
+    explicit_scope_none = SimpleNamespace(
+        _authenticated_request_scope=(None, None),
+        _force_auth_user=force_user,
+        user=force_user,
+    )
+    assert separate_evals._request_organization(explicit_scope_none) is None
+
+    # Unset request with _force_auth_user delegates to _set_workspace_context
+    forced_request = SimpleNamespace(_force_auth_user=force_user, user=force_user)
+
+    def _bind(req, _u):
+        req.organization = org
+
+    with patch(
+        "accounts.authentication.APIKeyAuthentication._set_workspace_context",
+        side_effect=_bind,
+    ) as mock_set:
+        assert experiments._request_organization(forced_request) is org
+        mock_set.assert_called_once_with(forced_request, force_user)
