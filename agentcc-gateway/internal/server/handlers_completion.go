@@ -167,7 +167,7 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 		req.Model = upstreamModel
 		chatReq.Model = upstreamModel
 		if shouldApplyOrgProviderOverride(rc) {
-			provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
+			provider = h.overrideWithOrgKey(rc, orgID, orgCfg, provider)
 		}
 	}
 	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {

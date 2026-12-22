@@ -173,6 +173,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 			provider = orgProvider
 			rc.Provider = providerID
 			rc.Metadata["org_provider_model_match"] = req.Model
+			rc.Metadata["billing_mode"] = billingBYOK
 			noteOrgUpstreamModel(rc, req.Model, host)
 			orgModelResolved = true
 		}
@@ -212,10 +213,10 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 
 	// Apply per-org provider override.
 	if shouldApplyOrgProviderOverride(rc) {
-		provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
+		provider = h.overrideWithOrgKey(rc, orgID, orgCfg, provider)
 	}
 	// Resolve ownership from the final instance, including early org-model
-	// matches and org overrides; these paths need not set billing_mode.
+	// matches and org overrides.
 	rc.CredentialSource = credentialSourceOf(provider, orgID)
 	if apiErr := h.routedModelACL(rc); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
