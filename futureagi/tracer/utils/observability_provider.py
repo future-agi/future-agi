@@ -2239,6 +2239,48 @@ def _lookup_simulated_call_executions(project, logs: list) -> dict[str, str]:
         return {}
 
 
+def _pulled_simulation_keeps_recordings(
+    matched_call_exec_id: Any, organization_id: str | None
+) -> bool:
+    """Return True only when the pulled simulation call belongs to a run that
+    explicitly keeps call recordings (fail-closed otherwise)."""
+    if not matched_call_exec_id or not organization_id:
+        return False
+    from simulate.utils.recording_visibility import (
+        RecordingLookupUnavailable,
+        call_recordings_kept,
+    )
+
+    try:
+        return bool(call_recordings_kept(matched_call_exec_id, organization_id))
+    except RecordingLookupUnavailable:
+        return False
+    except Exception:  # noqa: BLE001 - fail closed on unexpected lookup failure
+        return False
+
+
+def _withhold_pulled_simulation_recordings(normalized_data: dict[str, Any]) -> None:
+    """Strip recording URLs and inline audio data URIs from a pulled simulation
+    call whose run keeps no recordings, in place."""
+    from simulate.utils.recording_visibility import (
+        EVERY_URL_KEYS,
+        recording_urls_in,
+        withhold_every_url,
+        withhold_span_payload,
+    )
+
+    preserved_id = normalized_data.get("id")
+    withhold_span_payload(
+        normalized_data,
+        urls=EVERY_URL_KEYS | recording_urls_in(normalized_data),
+    )
+    withhold_every_url(normalized_data)
+    if preserved_id is not None:
+        normalized_data["id"] = preserved_id
+    if "rehost_uploads" in normalized_data:
+        normalized_data["rehost_uploads"] = {}
+
+
 def process_and_store_logs(
     logs: list,
     provider: ObservabilityProvider,
@@ -2374,6 +2416,10 @@ def process_and_store_logs(
                 continue
 
         if is_simulated:
+            if not _pulled_simulation_keeps_recordings(
+                matched_call_exec_id, mirror_organization_id
+            ):
+                _withhold_pulled_simulation_recordings(normalized_data)
             span_attrs = normalized_data.get("span_attributes")
             if not isinstance(span_attrs, dict):
                 span_attrs = {}
