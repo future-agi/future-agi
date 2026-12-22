@@ -11,6 +11,10 @@ experiment_target_admission), so do not invent a setting gate here that the
 real creation/execution path does not enforce.
 """
 
+from typing import cast
+
+from rest_framework import serializers
+
 _SOURCE_LABELS = {
     "prompt": "Prompt",
     "agent": "Agent graph",
@@ -151,7 +155,11 @@ def _traces_path_installed():
 def _voice_creatable():
     from model_hub.serializers.experiments import HttpExperimentSettingsSerializer
 
-    return "voice" in HttpExperimentSettingsSerializer().fields["protocol"].choices
+    protocol = cast(
+        serializers.ChoiceField,
+        HttpExperimentSettingsSerializer().fields["protocol"],
+    )
+    return "voice" in protocol.choices
 
 
 def _voice_path_installed():
@@ -191,7 +199,11 @@ def get_experiment_run_sources(request):
 
     from model_hub.serializers.experiments import PromptConfigEntrySerializer
 
-    creatable = set(PromptConfigEntrySerializer().fields["target_type"].choices)
+    target_type = cast(
+        serializers.ChoiceField,
+        PromptConfigEntrySerializer().fields["target_type"],
+    )
+    creatable = set(target_type.choices)
     if _voice_creatable():
         creatable.add("voice")
     executable = _executable_kinds()
