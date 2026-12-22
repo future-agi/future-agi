@@ -16,6 +16,7 @@ from enum import StrEnum
 from typing import Any
 from urllib.parse import urlsplit
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Count, F, Q
 
@@ -26,7 +27,14 @@ from simulate.models import (
     HarnessCatalogueInterest,
     HarnessEnvironmentRelease,
 )
-from simulate.selectors.env_hub import DEFERRED_LIST_FIELDS, public_versions
+from simulate.selectors.env_hub import (
+    COMMUNITY_PUBLISHER_Q,
+    DEFERRED_LIST_FIELDS,
+    is_certified_hub_version,
+    is_official_hub_version,
+    private_latest_versions,
+    public_versions,
+)
 from simulate.services.env_hub.publishing import (
     OFFICIAL_PUBLISHER_HANDLE,
     EnvHubPublishError,
@@ -40,10 +48,21 @@ from simulate.services.harness_releases import (
 )
 from simulate.services.hosted_harness import HostedHarnessError
 
+
+class CatalogueSourceKind(StrEnum):
+    FUTUREAGI = "futureagi"
+    PUBLIC_BENCHMARK = "public_benchmark"
+    OPEN_ENVIRONMENTS = "open_environments"
+    ORGANIZATION = "organization"
+    COMMUNITY = "community"
+
+
 SOURCE_LABELS: dict[str, str] = {
-    "futureagi": "Future AGI",
-    "public_benchmark": "Public benchmark",
-    "open_environments": "Open environments",
+    CatalogueSourceKind.FUTUREAGI.value: "Future AGI",
+    CatalogueSourceKind.PUBLIC_BENCHMARK.value: "Public benchmark",
+    CatalogueSourceKind.OPEN_ENVIRONMENTS.value: "Open environments",
+    CatalogueSourceKind.ORGANIZATION.value: "Organization",
+    CatalogueSourceKind.COMMUNITY.value: "Community",
 }
 
 SUPPORT_LABELS: dict[str, str] = {
@@ -264,6 +283,85 @@ class _HubVersionLookup:
     by_official_digest: Mapping[str, EnvHubVersion]
     by_digest: Mapping[str, EnvHubVersion]
     by_official_name: Mapping[str, EnvHubVersion]
+    community_latest: tuple[EnvHubVersion, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class _PrivateHubLookup:
+    by_release_id: Mapping[str, EnvHubVersion]
+    by_digest: Mapping[str, EnvHubVersion]
+    versions: tuple[EnvHubVersion, ...]
+
+
+def _catalogue_features(*, private_registry_enabled: bool) -> dict[str, bool]:
+    return {
+        "private_registry": bool(private_registry_enabled),
+        "community_hub": bool(getattr(settings, "ENV_HUB_PUBLIC_PUBLISH", False)),
+    }
+
+
+def _can_fork_hub_version(
+    hub_version: EnvHubVersion | None,
+    organization: Any,
+    *,
+    private_registry_enabled: bool,
+) -> bool:
+    if not private_registry_enabled or hub_version is None:
+        return False
+    if hub_version.byo_only or hub_version.environment_release_id is None:
+        return False
+    entry = hub_version.entry
+    publisher = entry.publisher
+    same_org = organization is not None and (
+        entry.owner_org_id == organization.id
+        or publisher.owner_org_id == organization.id
+    )
+    if same_org:
+        return bool(
+            hub_version.suite_release_id is not None
+            or hub_version.public_suite_release_id is not None
+        )
+    if hub_version.public_suite_release_id is None:
+        return False
+    splits = hub_version.split_counts
+    if isinstance(splits, Mapping) and "train" in splits:
+        raw_train = splits.get("train")
+        if (
+            not isinstance(raw_train, bool)
+            and isinstance(raw_train, int)
+            and raw_train == 0
+        ):
+            return False
+    return True
+
+
+def _hub_drawer_fields(
+    hub_version: EnvHubVersion | None,
+    organization: Any,
+    *,
+    private_registry_enabled: bool,
+) -> dict[str, Any]:
+    if hub_version is None:
+        return {
+            "hub_ref": None,
+            "hub_handle": None,
+            "hub_name": None,
+            "hub_version": None,
+            "can_fork": False,
+        }
+    entry = hub_version.entry
+    publisher = entry.publisher
+    return {
+        "hub_ref": f"@{publisher.handle}/{entry.name}",
+        "hub_handle": publisher.handle,
+        "hub_name": entry.name,
+        "hub_version": hub_version.version,
+        "can_fork": _can_fork_hub_version(
+            hub_version,
+            organization,
+            private_registry_enabled=private_registry_enabled,
+        ),
+    }
 
 
 def _official_hub_name_or_none(raw_name: str) -> str | None:
@@ -346,9 +444,6 @@ def _hub_metadata_for_version(
 def _hub_versions_for_releases(
     releases: Sequence[Mapping[str, Any]],
 ) -> _HubVersionLookup:
-    if not releases:
-        return _HubVersionLookup({}, {}, {}, {})
-
     release_ids = [item["id"] for item in releases if item.get("id")]
     release_digests = [
         str(item["digest"]) for item in releases if item.get("digest")
@@ -361,7 +456,7 @@ def _hub_versions_for_releases(
         is not None
     ]
 
-    lookup_filter = Q()
+    lookup_filter = Q(entry__latest_version_id=F("id")) & COMMUNITY_PUBLISHER_Q
     if release_ids:
         lookup_filter |= Q(environment_release_id__in=release_ids)
     if release_digests:
@@ -372,8 +467,6 @@ def _hub_versions_for_releases(
             entry__name__in=official_names,
             entry__latest_version_id=F("id"),
         )
-    if not lookup_filter:
-        return _HubVersionLookup({}, {}, {}, {})
 
     versions = (
         public_versions()
@@ -386,10 +479,9 @@ def _hub_versions_for_releases(
     by_official_digest: dict[str, EnvHubVersion] = {}
     by_digest: dict[str, EnvHubVersion] = {}
     by_official_name: dict[str, EnvHubVersion] = {}
+    community_latest: list[EnvHubVersion] = []
     for hub_version in versions:
-        is_official = (
-            hub_version.entry.publisher.handle == OFFICIAL_PUBLISHER_HANDLE
-        )
+        is_official = is_official_hub_version(hub_version)
         if hub_version.environment_release_id is not None:
             by_release_id.setdefault(
                 str(hub_version.environment_release_id), hub_version
@@ -400,15 +492,57 @@ def _hub_versions_for_releases(
                     hub_version.environment_digest, hub_version
                 )
             by_digest.setdefault(hub_version.environment_digest, hub_version)
-        if is_official and hub_version.entry.latest_version_id == hub_version.id:
-            by_official_name.setdefault(hub_version.entry.name, hub_version)
+        if hub_version.entry.latest_version_id == hub_version.id:
+            if is_official:
+                by_official_name.setdefault(hub_version.entry.name, hub_version)
+            else:
+                community_latest.append(hub_version)
 
     return _HubVersionLookup(
         by_release_id=by_release_id,
         by_official_digest=by_official_digest,
         by_digest=by_digest,
         by_official_name=by_official_name,
+        community_latest=tuple(community_latest),
     )
+
+
+def _private_hub_versions_for_scope(
+    organization: Any,
+    workspace: Any,
+) -> _PrivateHubLookup:
+    versions = tuple(
+        private_latest_versions(organization, workspace, include_preview=False)
+    )
+    by_release_id: dict[str, EnvHubVersion] = {}
+    by_digest: dict[str, EnvHubVersion] = {}
+    for hub_version in versions:
+        if hub_version.environment_release_id is not None:
+            by_release_id.setdefault(
+                str(hub_version.environment_release_id), hub_version
+            )
+        if hub_version.environment_digest:
+            by_digest.setdefault(hub_version.environment_digest, hub_version)
+    return _PrivateHubLookup(
+        by_release_id=by_release_id,
+        by_digest=by_digest,
+        versions=versions,
+    )
+
+
+def _resolve_private_hub_version(
+    release: Mapping[str, Any],
+    private_lookup: _PrivateHubLookup,
+) -> EnvHubVersion | None:
+    if bool(release.get("system")):
+        return None
+    release_id = str(release.get("id") or "")
+    if release_id and release_id in private_lookup.by_release_id:
+        return private_lookup.by_release_id[release_id]
+    digest = str(release.get("digest") or "")
+    if digest and digest in private_lookup.by_digest:
+        return private_lookup.by_digest[digest]
+    return None
 
 
 def _resolve_hub_version(
@@ -713,14 +847,45 @@ def _safe_https_url(raw: Any) -> str | None:
     return cleaned
 
 
+def _splits_from_hub_version(
+    hub_version: EnvHubVersion | None, *, can_run: bool
+) -> tuple[list[str], dict[str, int], str]:
+    raw_split_counts = hub_version.split_counts if hub_version is not None else None
+    split_counts: dict[str, int] = {}
+    if isinstance(raw_split_counts, Mapping):
+        for split in SPLIT_LABELS:
+            raw_value = raw_split_counts.get(split)
+            if isinstance(raw_value, bool) or raw_value is None:
+                continue
+            try:
+                parsed = int(raw_value)
+            except (TypeError, ValueError):
+                continue
+            if parsed > 0:
+                split_counts[split] = parsed
+
+    if split_counts:
+        splits = list(split_counts.keys())
+        if can_run:
+            rl_access = "rl_ready" if "train" in split_counts else "eval_only"
+        else:
+            rl_access = "not_runnable"
+        return splits, split_counts, rl_access
+
+    return [], {}, ("eval_only" if can_run else "not_runnable")
+
+
 def _serialize_release_entry(
     release: dict[str, Any],
     *,
+    organization: Any,
     created_at: datetime | None,
     manifest: dict[str, Any],
     usage_by_digest: dict[str, int],
     interest_by_key: dict[str, tuple[int, bool]],
     hub_version: EnvHubVersion | None = None,
+    source_kind_override: str | None = None,
+    private_registry_enabled: bool = False,
 ) -> dict[str, Any]:
     raw_name = str(release["name"])
     hub_metadata = _hub_metadata_for_version(hub_version)
@@ -733,24 +898,32 @@ def _serialize_release_entry(
         benchmark_release.get("benchmark_name") or manifest.get("benchmark_name") or ""
     ).strip()
 
-    source_kind = _release_source_kind(release, manifest)
+    source_kind = source_kind_override or _release_source_kind(release, manifest)
     raw_source_host = catalogue.get("source_host") or metadata.get("source_host")
     if raw_source_host:
         source_host = str(raw_source_host)
-    elif source_kind == "public_benchmark":
+    elif source_kind in (
+        CatalogueSourceKind.ORGANIZATION.value,
+        CatalogueSourceKind.COMMUNITY.value,
+    ) and hub_version is not None:
+        publisher = hub_version.entry.publisher
+        source_host = publisher.display_name or f"@{publisher.handle}"
+    elif source_kind == CatalogueSourceKind.PUBLIC_BENCHMARK.value:
         source_host = (
             str(benchmark_release.get("upstream") or "").strip()
             or SOURCE_LABELS[source_kind]
         )
     elif not is_system:
         source_host = "Workspace"
-    elif source_kind == "futureagi":
+    elif source_kind == CatalogueSourceKind.FUTUREAGI.value:
         source_host = "Future AGI"
     else:
         source_host = SOURCE_LABELS[source_kind]
 
     raw_source_url = catalogue.get("source_url") or metadata.get("source_url")
     source_url = _safe_https_url(raw_source_url)
+    if source_url is None and hub_version is not None and not is_system:
+        source_url = _safe_https_url(hub_version.entry.publisher.website)
 
     suites = release.get("suites") or []
     base_suite = _base_suite_of(suites)
@@ -816,11 +989,18 @@ def _serialize_release_entry(
     splits, split_counts, rl_access = _derive_splits_and_rl_access(
         manifest, can_run=can_run
     )
+    if not splits and hub_version is not None and hub_version.split_counts:
+        splits, split_counts, rl_access = _splits_from_hub_version(
+            hub_version, can_run=can_run
+        )
 
     version = metadata.get("version") or manifest.get("version")
-    release_version = (
-        str(version) if version else str(release["digest"]).removeprefix("sha256:")[:12]
-    )
+    if version:
+        release_version = str(version)
+    elif hub_version is not None and not is_system:
+        release_version = hub_version.version
+    else:
+        release_version = str(release["digest"]).removeprefix("sha256:")[:12]
 
     entry_key = _release_entry_key(release, manifest)
     interest_count, user_requested = interest_by_key.get(entry_key, (0, False))
@@ -832,11 +1012,15 @@ def _serialize_release_entry(
             or _humanize_name(str(derived_from.get("name") or ""))
         )
         title = f"{source_title} · copy"
+    elif catalogue.get("title"):
+        title = str(catalogue["title"])
+    elif hub_version is not None and not is_system and hub_version.entry.title:
+        title = hub_version.entry.title
     else:
-        title = str(
-            catalogue.get("title") or benchmark_name or _humanize_name(raw_name)
-        )
+        title = str(benchmark_name or _humanize_name(raw_name))
     summary = str(catalogue.get("summary") or "")
+    if not summary and hub_version is not None and not is_system and hub_version.entry.summary:
+        summary = hub_version.entry.summary
     if not summary and benchmark_release:
         grader_label = str(benchmark_release.get("grader_label") or "").strip()
         if grader_label:
@@ -880,6 +1064,81 @@ def _serialize_release_entry(
         "system": is_system,
         "created_at": created_at.isoformat() if created_at is not None else None,
         "release": release,
+        **_hub_drawer_fields(
+            hub_version,
+            organization,
+            private_registry_enabled=private_registry_enabled,
+        ),
+    }
+
+
+def _serialize_hub_entry(
+    hub_version: EnvHubVersion,
+    *,
+    organization: Any,
+    source_kind: str,
+    usage_by_digest: dict[str, int],
+    interest_by_key: dict[str, tuple[int, bool]],
+    private_registry_enabled: bool,
+) -> dict[str, Any]:
+    entry = hub_version.entry
+    publisher = entry.publisher
+    hub_metadata = _hub_metadata_for_version(hub_version)
+    agent_type = hub_metadata.agent_type or _HubAgentType.CHAT.value
+    task_type = hub_metadata.task_type
+    category = hub_metadata.category or _HubDomain.GENERAL.value
+    entry_key = f"hub:{publisher.handle}/{entry.name}"
+    interest_count, user_requested = interest_by_key.get(entry_key, (0, False))
+    splits, split_counts, rl_access = _splits_from_hub_version(
+        hub_version, can_run=False
+    )
+    release_status = "locked" if is_certified_hub_version(hub_version) else "preview"
+    created_at = hub_version.published_at or hub_version.created_at
+
+    return {
+        "id": str(hub_version.environment_release_id or hub_version.id),
+        "entry_key": entry_key,
+        "name": entry.title or _humanize_name(entry.name),
+        "tagline": entry.summary or "",
+        "description": entry.summary or "",
+        "source_kind": source_kind,
+        "source_label": SOURCE_LABELS[source_kind],
+        "source_host": publisher.display_name or f"@{publisher.handle}",
+        "source_url": _safe_https_url(publisher.website),
+        "agent_type": agent_type,
+        "agent_type_label": AGENT_TYPE_LABELS[agent_type],
+        "task_type": task_type,
+        "task_type_label": TASK_TYPE_LABELS[task_type] if task_type else None,
+        "category": category,
+        "category_label": CATEGORY_LABELS[category],
+        "license_spdx": hub_metadata.license_spdx,
+        "license_notice": hub_metadata.license_notice,
+        "support_status": "checks_pending",
+        "support_label": SUPPORT_LABELS["checks_pending"],
+        "support_note": "",
+        "can_run": False,
+        "tasks_count": (
+            int(hub_version.task_count) if hub_version.task_count is not None else None
+        ),
+        "splits": splits,
+        "split_counts": split_counts,
+        "rl_access": rl_access,
+        "rl_access_label": RL_ACCESS_LABELS[rl_access],
+        "release_version": hub_version.version,
+        "release_status": release_status,
+        "release_status_label": RELEASE_STATUS_LABELS[release_status],
+        "usage_count": usage_by_digest.get(hub_version.environment_digest or "", 0),
+        "interest_count": interest_count,
+        "user_requested": user_requested,
+        "is_user_added": False,
+        "system": False,
+        "created_at": created_at.isoformat() if created_at is not None else None,
+        "release": None,
+        **_hub_drawer_fields(
+            hub_version,
+            organization,
+            private_registry_enabled=private_registry_enabled,
+        ),
     }
 
 
@@ -936,10 +1195,49 @@ def _serialize_external_entry(
         "system": False,
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "release": None,
+        "hub_ref": None,
+        "hub_handle": None,
+        "hub_name": None,
+        "hub_version": None,
+        "can_fork": False,
     }
 
 
-def _visible_entries(organization, workspace, user) -> list[dict[str, Any]]:
+def _digest_already_seen(
+    *,
+    env_digest: str,
+    suite_digest: str,
+    seen_env_digests: set[str],
+    seen_suite_digests: set[str],
+) -> bool:
+    return bool(
+        (env_digest and env_digest in seen_env_digests)
+        or (suite_digest and suite_digest in seen_suite_digests)
+    )
+
+
+def _record_seen_digests(
+    *,
+    env_digests: Sequence[str],
+    suite_digests: Sequence[str],
+    seen_env_digests: set[str],
+    seen_suite_digests: set[str],
+) -> None:
+    for digest in env_digests:
+        if digest:
+            seen_env_digests.add(digest)
+    for digest in suite_digests:
+        if digest:
+            seen_suite_digests.add(digest)
+
+
+def _visible_entries(
+    organization,
+    workspace,
+    user,
+    *,
+    include_private_hub: bool = False,
+) -> list[dict[str, Any]]:
     releases = list_releases(organization, workspace)
     release_ids = [item["id"] for item in releases]
     release_meta: dict[str, tuple[datetime | None, dict[str, Any]]] = {}
@@ -950,21 +1248,127 @@ def _visible_entries(organization, workspace, user) -> list[dict[str, Any]]:
             release_meta[str(row["id"])] = (row["created_at"], row["manifest"] or {})
 
     hub_lookup = _hub_versions_for_releases(releases)
+    private_lookup = (
+        _private_hub_versions_for_scope(organization, workspace)
+        if include_private_hub
+        else _PrivateHubLookup({}, {}, ())
+    )
     usage_by_digest = _usage_counts_by_digest(organization)
     interest_by_key = _interest_summary_by_key(organization, user)
 
     entries: list[dict[str, Any]] = []
+    seen_env_digests: set[str] = set()
+    seen_suite_digests: set[str] = set()
+
     for release in releases:
+        env_digest = str(release.get("digest") or "")
+        base_suite = _base_suite_of(release.get("suites") or [])
+        suite_digest = str(base_suite.get("digest") or "") if base_suite else ""
+        if _digest_already_seen(
+            env_digest=env_digest,
+            suite_digest=suite_digest,
+            seen_env_digests=seen_env_digests,
+            seen_suite_digests=seen_suite_digests,
+        ):
+            continue
+
         created_at, manifest = release_meta.get(str(release["id"]), (None, {}))
+        matched_private = (
+            _resolve_private_hub_version(release, private_lookup)
+            if include_private_hub
+            else None
+        )
+        source_kind_override: str | None = None
+        if matched_private is not None:
+            matched_hub: EnvHubVersion | None = matched_private
+            source_kind_override = CatalogueSourceKind.ORGANIZATION.value
+        else:
+            matched_hub = _resolve_hub_version(release, hub_lookup)
+            if (
+                matched_hub is not None
+                and not bool(release.get("system"))
+                and not is_official_hub_version(matched_hub)
+            ):
+                source_kind_override = CatalogueSourceKind.COMMUNITY.value
+
         entries.append(
             _serialize_release_entry(
                 release,
+                organization=organization,
                 created_at=created_at,
                 manifest=manifest,
                 usage_by_digest=usage_by_digest,
                 interest_by_key=interest_by_key,
-                hub_version=_resolve_hub_version(release, hub_lookup),
+                hub_version=matched_hub,
+                source_kind_override=source_kind_override,
+                private_registry_enabled=include_private_hub,
             )
+        )
+        _record_seen_digests(
+            env_digests=(
+                env_digest,
+                matched_hub.environment_digest if matched_hub is not None else "",
+            ),
+            suite_digests=(
+                suite_digest,
+                matched_hub.suite_digest if matched_hub is not None else "",
+            ),
+            seen_env_digests=seen_env_digests,
+            seen_suite_digests=seen_suite_digests,
+        )
+
+    for private_version in private_lookup.versions:
+        env_digest = private_version.environment_digest or ""
+        suite_digest = private_version.suite_digest or ""
+        if _digest_already_seen(
+            env_digest=env_digest,
+            suite_digest=suite_digest,
+            seen_env_digests=seen_env_digests,
+            seen_suite_digests=seen_suite_digests,
+        ):
+            continue
+        entries.append(
+            _serialize_hub_entry(
+                private_version,
+                organization=organization,
+                source_kind=CatalogueSourceKind.ORGANIZATION.value,
+                usage_by_digest=usage_by_digest,
+                interest_by_key=interest_by_key,
+                private_registry_enabled=include_private_hub,
+            )
+        )
+        _record_seen_digests(
+            env_digests=(env_digest,),
+            suite_digests=(suite_digest,),
+            seen_env_digests=seen_env_digests,
+            seen_suite_digests=seen_suite_digests,
+        )
+
+    for community_version in hub_lookup.community_latest:
+        env_digest = community_version.environment_digest or ""
+        suite_digest = community_version.suite_digest or ""
+        if _digest_already_seen(
+            env_digest=env_digest,
+            suite_digest=suite_digest,
+            seen_env_digests=seen_env_digests,
+            seen_suite_digests=seen_suite_digests,
+        ):
+            continue
+        entries.append(
+            _serialize_hub_entry(
+                community_version,
+                organization=organization,
+                source_kind=CatalogueSourceKind.COMMUNITY.value,
+                usage_by_digest=usage_by_digest,
+                interest_by_key=interest_by_key,
+                private_registry_enabled=include_private_hub,
+            )
+        )
+        _record_seen_digests(
+            env_digests=(env_digest,),
+            suite_digests=(suite_digest,),
+            seen_env_digests=seen_env_digests,
+            seen_suite_digests=seen_suite_digests,
         )
 
     for external in _external_entries_queryset(organization, workspace):
@@ -983,6 +1387,28 @@ def _entry_exists_for_org(organization, workspace, entry_key: str) -> bool:
         return bool(
             _external_entries_queryset(organization, workspace)
             .filter(entry_key=entry_key)
+            .exists()
+        )
+    if entry_key.startswith("hub:"):
+        handle, sep, name = entry_key.removeprefix("hub:").partition("/")
+        if not sep or not handle or not name:
+            return False
+        if (
+            bool(getattr(settings, "ENV_HUB_PRIVATE_PUBLISH", False))
+            and private_latest_versions(organization, workspace, include_preview=False)
+            .filter(entry__publisher__handle=handle, entry__name=name)
+            .exists()
+        ):
+            return True
+        return (
+            public_versions()
+            .filter(
+                COMMUNITY_PUBLISHER_Q,
+                entry__latest_version_id=F("id"),
+                entry__publisher__handle=handle,
+                entry__name=name,
+                yanked_at__isnull=True,
+            )
             .exists()
         )
     releases = list_releases(organization, workspace)
@@ -1013,6 +1439,7 @@ def _matches_query(entry: dict[str, Any], query: str) -> bool:
         entry["category_label"] or "",
         entry["task_type_label"] or "",
         entry["agent_type_label"] or "",
+        entry.get("hub_ref") or "",
     )
     return any(needle in value.lower() for value in haystacks if value)
 
@@ -1125,9 +1552,20 @@ def list_catalogue(
     source: str = "",
     release: str = "",
     sort: str = "most_used",
+    include_private_hub: bool | None = None,
 ) -> dict[str, Any]:
-    """Return the filtered, sorted environment catalogue and unfiltered facet counts."""
-    all_entries = _visible_entries(organization, workspace, user)
+    """Return the filtered, sorted environment catalogue, unfiltered facet counts, and flag status."""
+    private_registry_enabled = (
+        bool(getattr(settings, "ENV_HUB_PRIVATE_PUBLISH", False))
+        if include_private_hub is None
+        else bool(include_private_hub)
+    )
+    all_entries = _visible_entries(
+        organization,
+        workspace,
+        user,
+        include_private_hub=private_registry_enabled,
+    )
     facets = _build_facets(all_entries)
 
     filtered = [
@@ -1149,6 +1587,9 @@ def list_catalogue(
         "total": len(all_entries),
         "filtered_total": len(ordered),
         "facets": facets,
+        "features": _catalogue_features(
+            private_registry_enabled=private_registry_enabled
+        ),
     }
 
 

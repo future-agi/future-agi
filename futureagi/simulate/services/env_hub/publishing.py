@@ -2,27 +2,32 @@
 
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 import re
+import tarfile
+import tempfile
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from enum import StrEnum
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Any
 from urllib.parse import urlsplit
 
 import structlog
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from omega_hub import conf as omega_hub_conf
 from omega_hub.models import Publisher
+from omega_hub.services import audit, blocklist
 from omega_hub.services.refs import is_semver, semver_key
 from simulate.models import (
     HarnessEnvironmentRelease,
@@ -44,8 +49,10 @@ from simulate.serializers.env_hub import (
     CatalogLicenseScope,
     derive_suite_data_source,
 )
+from simulate.services import harness_releases, harness_storage
 from simulate.services.env_hub.licenses import LicenseErrorCode, evaluate_licenses
 from simulate.services.harness_releases import register_release
+from simulate.services.hosted_harness import HostedHarnessError
 
 logger = structlog.get_logger(__name__)
 
@@ -77,6 +84,23 @@ _IN_OFFICIAL_SEED: ContextVar[bool] = ContextVar(
 )
 
 
+PULL_URL_TTL_SECONDS = 600
+_MAX_YANK_REASON_CHARS = 280
+_MAX_HUB_NAME_CHARS = 40
+
+
+class EnvHubAuditAction(StrEnum):
+    VERSION_PULLED = "env_hub.version.pulled"
+    VERSION_FORKED = "env_hub.version.forked"
+    VERSION_YANKED = "env_hub.version.yanked"
+    ENTRY_UNLISTED = "env_hub.entry.unlisted"
+
+
+class EnvHubAuditTarget(StrEnum):
+    VERSION = "env_hub_version"
+    ENTRY = "env_hub_entry"
+
+
 class OfficialSourceKind(StrEnum):
     READY_ENVIRONMENT = "ready_environment"
     PUBLIC_BENCHMARK = "public_benchmark"
@@ -97,6 +121,16 @@ class PublishErrorCode(StrEnum):
     LICENSE_NOT_ALLOWED = "license_not_allowed"
     SYSTEM_RELEASE_FORBIDDEN = "system_release_forbidden"
     RELEASE_ORG_MISMATCH = "release_org_mismatch"
+    EVALUATION_ONLY = "evaluation_only"
+    PACKAGE_BLOCKED = "package_blocked"
+    RELEASE_UNAVAILABLE = "release_unavailable"
+    PUBLISHER_REQUIRED = "publisher_required"
+    IDEMPOTENCY_CONFLICT = "idempotency_conflict"
+    VERSION_NOT_FOUND = "version_not_found"
+    VERSION_NOT_PUBLISHED = "version_not_published"
+    VERSION_EXISTS = "version_exists"
+    ENTRY_ALREADY_UNLISTED = "entry_already_unlisted"
+    ENTRY_VISIBILITY_CONFLICT = "entry_visibility_conflict"
 
 
 class UnpublishedReason(StrEnum):
@@ -134,11 +168,29 @@ class EnvHubPublishError(Exception):
         message: str,
         *,
         license_error: LicenseErrorCode | None = None,
+        status_code: int = 400,
     ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.license_error = license_error
+        self.status_code = status_code
+
+
+@dataclass(frozen=True, slots=True)
+class PullResult:
+    version: EnvHubVersion
+    environment_url: str
+    suite_url: str
+    expires_in: int
+    expires_at: datetime
+    environment_digest: str
+    suite_digest: str
+    package_digest: str
+    archive_sha256: str
+    yanked: bool
+    yanked_reason: str
+    warning: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1370,6 +1422,907 @@ def seed_official(
     return result
 
 
+def _version_digests_for_blocklist(version: EnvHubVersion) -> tuple[str, ...]:
+    candidates: list[str] = []
+    for raw in (
+        version.package_digest,
+        version.archive_sha256,
+        version.environment_digest,
+        version.suite_digest,
+    ):
+        if raw:
+            candidates.append(raw)
+    if version.environment_release_id and version.environment_release is not None:
+        if version.environment_release.digest:
+            candidates.append(version.environment_release.digest)
+    if version.suite_release_id and version.suite_release is not None:
+        if version.suite_release.digest:
+            candidates.append(version.suite_release.digest)
+    if version.public_suite_release_id and version.public_suite_release is not None:
+        if version.public_suite_release.digest:
+            candidates.append(version.public_suite_release.digest)
+    return tuple(dict.fromkeys(candidates))
+
+
+def is_version_blocked(version: EnvHubVersion) -> bool:
+    """Return True if any package, archive, or release digest on `version` is blocklisted."""
+    for digest in _version_digests_for_blocklist(version):
+        bare_hex = digest.removeprefix("sha256:")
+        if blocklist.is_blocked(digest=digest) or blocklist.is_blocked(
+            bundle_sha256=bare_hex
+        ):
+            return True
+    return False
+
+
+def _has_zero_train_tasks(version: EnvHubVersion) -> bool:
+    splits = version.split_counts
+    if not isinstance(splits, Mapping) or "train" not in splits:
+        return False
+    raw_train = splits.get("train")
+    return not isinstance(raw_train, bool) and isinstance(raw_train, int) and raw_train == 0
+
+
+def pull_version(
+    version: EnvHubVersion,
+    *,
+    organization: Organization,
+    actor: Any = None,
+) -> PullResult:
+    """Mint 10-minute presigned URLs for a version's environment and train-only public suite."""
+    if is_version_blocked(version):
+        raise EnvHubPublishError(
+            PublishErrorCode.PACKAGE_BLOCKED,
+            "This environment or one of its releases is blocked.",
+            status_code=410,
+        )
+
+    public_suite = (
+        version.public_suite_release
+        if version.public_suite_release_id is not None
+        else None
+    )
+    if (
+        version.byo_only
+        or public_suite is None
+        or public_suite.deleted
+        or _has_zero_train_tasks(version)
+    ):
+        raise EnvHubPublishError(
+            PublishErrorCode.EVALUATION_ONLY,
+            "This environment is evaluation-only and has no trainable public suite to pull.",
+            status_code=409,
+        )
+
+    environment_release = (
+        version.environment_release
+        if version.environment_release_id is not None
+        else None
+    )
+    if environment_release is None or environment_release.deleted:
+        raise EnvHubPublishError(
+            PublishErrorCode.RELEASE_UNAVAILABLE,
+            "Environment release archive is unavailable.",
+            status_code=409,
+        )
+
+    expires = timedelta(seconds=PULL_URL_TTL_SECONDS)
+    environment_url = harness_storage.presigned_private_url(
+        environment_release.object_key, expires=expires
+    )
+    suite_url = harness_storage.presigned_private_url(
+        public_suite.object_key, expires=expires
+    )
+    expires_at = timezone.now() + expires
+
+    yanked = version.yanked_at is not None
+    yanked_reason = (version.yanked_reason or "").strip() if yanked else ""
+    warning = (
+        (
+            f"Version {version.version} was yanked: {yanked_reason}"
+            if yanked_reason
+            else f"Version {version.version} was yanked."
+        )
+        if yanked
+        else None
+    )
+
+    entry = version.entry
+    publisher = entry.publisher
+    audit.record(
+        EnvHubAuditAction.VERSION_PULLED.value,
+        target_type=EnvHubAuditTarget.VERSION.value,
+        target_id=version.id,
+        actor=actor,
+        publisher=publisher,
+        data={
+            "ref": f"@{publisher.handle}/{entry.name}",
+            "version": version.version,
+            "organization_id": str(organization.id),
+            "yanked": yanked,
+        },
+    )
+
+    return PullResult(
+        version=version,
+        environment_url=environment_url,
+        suite_url=suite_url,
+        expires_in=PULL_URL_TTL_SECONDS,
+        expires_at=expires_at,
+        environment_digest=environment_release.digest,
+        suite_digest=public_suite.digest,
+        package_digest=version.package_digest or "",
+        archive_sha256=version.archive_sha256 or "",
+        yanked=yanked,
+        yanked_reason=yanked_reason,
+        warning=warning,
+    )
+
+
+def _safe_extract_tar_gz(archive_bytes: bytes, destination: Path) -> None:
+    destination_resolved = destination.resolve()
+    with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as archive:
+        for member in archive.getmembers():
+            if member.isdir():
+                continue
+            if not member.isfile():
+                raise EnvHubPublishError(
+                    PublishErrorCode.RELEASE_UNAVAILABLE,
+                    "Release archive contains a non-regular file entry.",
+                    status_code=422,
+                )
+            rel_path = PurePosixPath(member.name)
+            if rel_path.is_absolute() or ".." in rel_path.parts:
+                raise EnvHubPublishError(
+                    PublishErrorCode.RELEASE_UNAVAILABLE,
+                    "Release archive contains an unsafe path.",
+                    status_code=422,
+                )
+            target = (destination_resolved / rel_path.as_posix()).resolve()
+            if not target.is_relative_to(destination_resolved):
+                raise EnvHubPublishError(
+                    PublishErrorCode.RELEASE_UNAVAILABLE,
+                    "Release archive path escapes target directory.",
+                    status_code=422,
+                )
+            extracted = archive.extractfile(member)
+            if extracted is None:
+                raise EnvHubPublishError(
+                    PublishErrorCode.RELEASE_UNAVAILABLE,
+                    "Release archive entry could not be read.",
+                    status_code=422,
+                )
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(extracted.read())
+
+
+def _clone_certified_env_package_releases(
+    source_version: EnvHubVersion,
+    source_env: HarnessEnvironmentRelease,
+    source_suite: HarnessSuiteRelease,
+    *,
+    env_dir: Path,
+    suite_dir: Path,
+    env_manifest: dict[str, Any],
+    suite_manifest: dict[str, Any],
+    env_bytes: bytes,
+    suite_bytes: bytes,
+    organization: Organization,
+    workspace: Workspace | None,
+) -> tuple[HarnessEnvironmentRelease, HarnessSuiteRelease]:
+    """Register an already-certified env_package release pair to another organization."""
+    if source_version.certification_status != EnvHubCertification.CERTIFIED.value:
+        raise EnvHubPublishError(
+            PublishErrorCode.RELEASE_UNAVAILABLE,
+            "Only certified environment package releases may be forked.",
+            status_code=409,
+        )
+    if (
+        harness_releases._digest_of(suite_manifest.get("environment"))
+        != source_env.digest
+    ):
+        raise EnvHubPublishError(
+            PublishErrorCode.RELEASE_UNAVAILABLE,
+            "Suite release does not match source environment digest.",
+            status_code=422,
+        )
+    harness_releases._check_entries(suite_manifest)
+    personas = harness_releases._read_object(suite_dir, "provision.json").get(
+        "personas"
+    ) or []
+    if [persona.get("scenario_key") for persona in personas] != [
+        item["key"] for item in suite_manifest["scenarios"]
+    ]:
+        raise EnvHubPublishError(
+            PublishErrorCode.RELEASE_UNAVAILABLE,
+            "Suite provision.json does not match scenarios.",
+            status_code=422,
+        )
+
+    env_key = harness_releases._key(organization, "environment", source_env.digest)
+    suite_key = harness_releases._key(organization, "suite", source_suite.digest)
+    harness_releases.upload_release_archive(env_key, env_bytes)
+    harness_releases.upload_release_archive(suite_key, suite_bytes)
+
+    with harness_releases.owned_by_organization(organization):
+        existing_env = HarnessEnvironmentRelease.no_workspace_objects.filter(
+            organization=organization, digest=source_env.digest, deleted=False
+        ).first()
+        if existing_env is not None:
+            registered_env = harness_releases._shared_with(existing_env, workspace)
+        else:
+            registered_env = HarnessEnvironmentRelease.no_workspace_objects.create(
+                organization=organization,
+                workspace=workspace,
+                digest=source_env.digest,
+                name=source_env.name,
+                parent=None,
+                object_key=env_key,
+                manifest=env_manifest,
+                tools=harness_releases._read(env_dir, "tools.json"),
+                policy=harness_releases._read(env_dir, "policy.json"),
+            )
+
+        existing_suite = HarnessSuiteRelease.no_workspace_objects.filter(
+            organization=organization, digest=source_suite.digest, deleted=False
+        ).first()
+        if existing_suite is not None:
+            registered_suite = harness_releases._shared_with(existing_suite, workspace)
+        else:
+            registered_suite = HarnessSuiteRelease.no_workspace_objects.create(
+                organization=organization,
+                workspace=workspace,
+                digest=source_suite.digest,
+                name=source_suite.name,
+                environment=registered_env,
+                parent=None,
+                object_key=suite_key,
+                manifest=suite_manifest,
+                personas=personas,
+                splits=source_suite.splits,
+            )
+
+    return registered_env, registered_suite
+
+
+def _register_fork_release_pair(
+    source_version: EnvHubVersion,
+    source_env: HarnessEnvironmentRelease,
+    source_suite: HarnessSuiteRelease,
+    *,
+    organization: Organization,
+    workspace: Workspace | None,
+) -> tuple[HarnessEnvironmentRelease, HarnessSuiteRelease]:
+    owner_org = require_non_system_organization(organization)
+
+    existing_env = HarnessEnvironmentRelease.no_workspace_objects.filter(
+        organization=owner_org, digest=source_env.digest, deleted=False
+    ).first()
+    existing_suite = HarnessSuiteRelease.no_workspace_objects.filter(
+        organization=owner_org, digest=source_suite.digest, deleted=False
+    ).first()
+    if existing_env is not None and existing_suite is not None:
+        return (
+            harness_releases._shared_with(existing_env, workspace),
+            harness_releases._shared_with(existing_suite, workspace),
+        )
+
+    try:
+        env_bytes = harness_releases.download_release_archive(source_env.object_key)
+        suite_bytes = harness_releases.download_release_archive(source_suite.object_key)
+    except HostedHarnessError as exc:
+        raise EnvHubPublishError(
+            PublishErrorCode.RELEASE_UNAVAILABLE,
+            exc.message,
+            status_code=exc.status_code,
+        ) from exc
+
+    with tempfile.TemporaryDirectory(prefix="env-hub-fork-") as scratch:
+        scratch_root = Path(scratch)
+        env_dir = scratch_root / "environment"
+        suite_dir = scratch_root / "suite"
+        env_dir.mkdir()
+        suite_dir.mkdir()
+        _safe_extract_tar_gz(env_bytes, env_dir)
+        _safe_extract_tar_gz(suite_bytes, suite_dir)
+
+        try:
+            env_manifest = harness_releases._verified(env_dir, "release.json")
+            suite_manifest = harness_releases._verified(suite_dir, "suite.json")
+        except HostedHarnessError as exc:
+            raise EnvHubPublishError(
+                PublishErrorCode.RELEASE_UNAVAILABLE,
+                exc.message,
+                status_code=422,
+            ) from exc
+
+        if (
+            env_manifest.get("digest") != source_env.digest
+            or suite_manifest.get("digest") != source_suite.digest
+        ):
+            raise EnvHubPublishError(
+                PublishErrorCode.RELEASE_UNAVAILABLE,
+                "Stored release archive digest does not match registered digest.",
+                status_code=422,
+            )
+
+        if suite_manifest.get("source") == harness_releases.ENV_PACKAGE_SOURCE:
+            return _clone_certified_env_package_releases(
+                source_version,
+                source_env,
+                source_suite,
+                env_dir=env_dir,
+                suite_dir=suite_dir,
+                env_manifest=env_manifest,
+                suite_manifest=suite_manifest,
+                env_bytes=env_bytes,
+                suite_bytes=suite_bytes,
+                organization=owner_org,
+                workspace=workspace,
+            )
+
+        try:
+            return register_hub_release(
+                env_dir,
+                suite_dir,
+                organization=owner_org,
+                workspace=workspace,
+            )
+        except HostedHarnessError as exc:
+            raise EnvHubPublishError(
+                PublishErrorCode.RELEASE_UNAVAILABLE,
+                exc.message,
+                status_code=exc.status_code,
+            ) from exc
+
+
+def _resolve_target_publisher_for_fork(
+    organization: Organization,
+    target_handle: str | None,
+) -> Publisher:
+    queryset = Publisher.objects.filter(
+        kind=Publisher.Kind.ORGANIZATION,
+        owner_org=organization,
+        deleted=False,
+        suspended_at__isnull=True,
+        erased_at__isnull=True,
+    )
+    if target_handle:
+        cleaned_handle = target_handle.strip().removeprefix("@")
+        publisher = queryset.filter(handle=cleaned_handle).first()
+        if publisher is None:
+            raise EnvHubPublishError(
+                PublishErrorCode.PUBLISHER_REQUIRED,
+                f"Organization publisher '@{cleaned_handle}' was not found for this organization.",
+                status_code=403,
+            )
+        return publisher
+
+    publisher = queryset.order_by("created_at", "id").first()
+    if publisher is None:
+        raise EnvHubPublishError(
+            PublishErrorCode.PUBLISHER_REQUIRED,
+            "Claim an organization publisher handle before forking an environment.",
+            status_code=400,
+        )
+    return publisher
+
+
+def _choose_fork_entry_name(
+    target_publisher: Publisher,
+    source_name: str,
+    requested_name: str | None,
+) -> str:
+    if requested_name is not None:
+        cleaned = requested_name.strip()
+        if not _HUB_NAME_RE.fullmatch(cleaned):
+            raise EnvHubPublishError(
+                PublishErrorCode.INVALID_HUB_NAME,
+                f"Invalid Environment Hub name {cleaned!r}.",
+                status_code=400,
+            )
+        return cleaned
+
+    existing_names = set(
+        EnvHubEntry.all_objects.filter(publisher=target_publisher).values_list(
+            "name", flat=True
+        )
+    )
+    if source_name not in existing_names and _HUB_NAME_RE.fullmatch(source_name):
+        return source_name
+
+    base = source_name[: _MAX_HUB_NAME_CHARS - len("-fork")].rstrip("-")
+    candidate = f"{base}-fork"
+    if candidate not in existing_names and _HUB_NAME_RE.fullmatch(candidate):
+        return candidate
+
+    for suffix_num in range(2, 1000):
+        suffix = f"-fork-{suffix_num}"
+        trimmed_base = source_name[: _MAX_HUB_NAME_CHARS - len(suffix)].rstrip("-")
+        numbered = f"{trimmed_base}{suffix}"
+        if numbered not in existing_names and _HUB_NAME_RE.fullmatch(numbered):
+            return numbered
+
+    raise EnvHubPublishError(
+        PublishErrorCode.INVALID_HUB_NAME,
+        "Could not generate a unique fork name; pass an explicit name.",
+        status_code=409,
+    )
+
+
+def _public_suite_train_count(
+    public_suite: HarnessSuiteRelease,
+    source_version: EnvHubVersion,
+) -> int:
+    manifest = public_suite.manifest if isinstance(public_suite.manifest, Mapping) else {}
+    scenarios = manifest.get("scenarios")
+    if isinstance(scenarios, list):
+        return len(scenarios)
+    splits = source_version.split_counts
+    if isinstance(splits, Mapping) and isinstance(splits.get("train"), int):
+        return int(splits["train"])
+    return 0
+
+
+def _fork_request_fingerprint(
+    *,
+    source_version_id: Any,
+    target_handle: str,
+    target_name: str | None,
+    title: str | None,
+    workspace_id: Any,
+) -> str:
+    payload = {
+        "source_version_id": str(source_version_id),
+        "target_handle": target_handle,
+        "target_name": (target_name or "").strip(),
+        "title": (title or "").strip(),
+        "workspace_id": str(workspace_id) if workspace_id is not None else "",
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+@transaction.atomic
+def fork_version(
+    source_version: EnvHubVersion,
+    *,
+    organization: Organization,
+    workspace: Workspace | None,
+    idempotency_key: str,
+    actor: Any = None,
+    target_handle: str | None = None,
+    target_name: str | None = None,
+    title: str | None = None,
+) -> tuple[EnvHubVersion, bool]:
+    """Fork a visible Hub version into the caller's private org namespace idempotently.
+
+    Registers the same releases to `organization` and `workspace` keeping digests equal,
+    and registers ONLY the public (train-only) suite unless the source belongs to `organization`.
+    """
+    owner_org = require_non_system_organization(organization)
+    if is_version_blocked(source_version):
+        raise EnvHubPublishError(
+            PublishErrorCode.PACKAGE_BLOCKED,
+            "This environment or one of its releases is blocked and cannot be forked.",
+            status_code=410,
+        )
+
+    target_publisher = _resolve_target_publisher_for_fork(owner_org, target_handle)
+    target_publisher = Publisher.objects.select_for_update(of=("self",)).get(
+        pk=target_publisher.pk
+    )
+
+    fingerprint = _fork_request_fingerprint(
+        source_version_id=source_version.id,
+        target_handle=target_publisher.handle,
+        target_name=target_name,
+        title=title,
+        workspace_id=getattr(workspace, "id", None),
+    )
+
+    existing_fork = (
+        EnvHubVersion.no_workspace_objects.select_related(
+            "entry",
+            "entry__publisher",
+            "parent_version",
+            "parent_version__entry",
+            "parent_version__entry__publisher",
+            "environment_release",
+            "suite_release",
+            "public_suite_release",
+        )
+        .filter(
+            entry__owner_org=owner_org,
+            entry__visibility=EnvHubVisibility.PRIVATE,
+            certification_report__fork__idempotency_key=idempotency_key,
+            deleted=False,
+            entry__deleted=False,
+        )
+        .first()
+    )
+    if existing_fork is not None:
+        report = (
+            existing_fork.certification_report
+            if isinstance(existing_fork.certification_report, Mapping)
+            else {}
+        )
+        fork_meta = report.get("fork") if isinstance(report.get("fork"), Mapping) else {}
+        if fork_meta.get("request_fingerprint") != fingerprint:
+            raise EnvHubPublishError(
+                PublishErrorCode.IDEMPOTENCY_CONFLICT,
+                "Idempotency-Key was already used for a different fork request.",
+                status_code=409,
+            )
+        return existing_fork, False
+
+    source_entry = source_version.entry
+    source_publisher = source_entry.publisher
+    is_same_owner_org = source_entry.owner_org_id == owner_org.id or (
+        source_publisher.kind == Publisher.Kind.ORGANIZATION
+        and source_publisher.owner_org_id == owner_org.id
+    )
+
+    source_env = (
+        source_version.environment_release
+        if source_version.environment_release_id is not None
+        else None
+    )
+    if source_env is None or source_env.deleted:
+        raise EnvHubPublishError(
+            PublishErrorCode.RELEASE_UNAVAILABLE,
+            "Source environment release is unavailable for forking.",
+            status_code=409,
+        )
+
+    source_public_suite = (
+        source_version.public_suite_release
+        if source_version.public_suite_release_id is not None
+        and source_version.public_suite_release is not None
+        and not source_version.public_suite_release.deleted
+        else None
+    )
+    source_full_suite = (
+        source_version.suite_release
+        if is_same_owner_org
+        and source_version.suite_release_id is not None
+        and source_version.suite_release is not None
+        and not source_version.suite_release.deleted
+        else None
+    )
+
+    if not is_same_owner_org:
+        if (
+            source_version.byo_only
+            or source_public_suite is None
+            or _has_zero_train_tasks(source_version)
+        ):
+            raise EnvHubPublishError(
+                PublishErrorCode.EVALUATION_ONLY,
+                "Cannot fork an evaluation-only environment without a public train suite.",
+                status_code=409,
+            )
+    elif source_full_suite is None and source_public_suite is None:
+        raise EnvHubPublishError(
+            PublishErrorCode.RELEASE_UNAVAILABLE,
+            "Source suite release is unavailable for forking.",
+            status_code=409,
+        )
+
+    resolved_name = _choose_fork_entry_name(
+        target_publisher, source_entry.name, target_name
+    )
+
+    registered_env: HarnessEnvironmentRelease
+    registered_full_suite: HarnessSuiteRelease | None = None
+    registered_public_suite: HarnessSuiteRelease | None = None
+
+    if is_same_owner_org and source_full_suite is not None:
+        registered_env, registered_full_suite = _register_fork_release_pair(
+            source_version,
+            source_env,
+            source_full_suite,
+            organization=owner_org,
+            workspace=workspace,
+        )
+        if source_public_suite is not None:
+            if source_public_suite.digest == source_full_suite.digest:
+                registered_public_suite = registered_full_suite
+            else:
+                _, registered_public_suite = _register_fork_release_pair(
+                    source_version,
+                    source_env,
+                    source_public_suite,
+                    organization=owner_org,
+                    workspace=workspace,
+                )
+    else:
+        assert source_public_suite is not None
+        registered_env, registered_public_suite = _register_fork_release_pair(
+            source_version,
+            source_env,
+            source_public_suite,
+            organization=owner_org,
+            workspace=workspace,
+        )
+
+    fork_suite_release = (
+        registered_full_suite
+        if is_same_owner_org and registered_full_suite is not None
+        else registered_public_suite
+    )
+    assert fork_suite_release is not None
+
+    resolved_title = (title.strip() if isinstance(title, str) and title.strip() else source_entry.title)[:120]
+    existing_entry = (
+        EnvHubEntry.all_objects.select_for_update(of=("self",))
+        .filter(publisher=target_publisher, name=resolved_name)
+        .first()
+    )
+    if existing_entry is None:
+        fork_entry = EnvHubEntry.objects.create(
+            publisher=target_publisher,
+            name=resolved_name,
+            visibility=EnvHubVisibility.PRIVATE,
+            owner_org=owner_org,
+            owner_workspace=workspace,
+            title=resolved_title,
+            summary=source_entry.summary,
+            status=EnvHubEntryStatus.LISTED,
+        )
+    else:
+        if existing_entry.deleted or existing_entry.status == EnvHubEntryStatus.REMOVED:
+            raise EnvHubPublishError(
+                PublishErrorCode.ENTRY_REMOVED,
+                f"Entry '@{target_publisher.handle}/{resolved_name}' has been removed.",
+                status_code=410,
+            )
+        if existing_entry.visibility != EnvHubVisibility.PRIVATE.value:
+            raise EnvHubPublishError(
+                PublishErrorCode.ENTRY_VISIBILITY_CONFLICT,
+                f"Entry '@{target_publisher.handle}/{resolved_name}' already exists with {existing_entry.visibility} visibility.",
+                status_code=409,
+            )
+        if existing_entry.owner_org_id != owner_org.id:
+            raise EnvHubPublishError(
+                PublishErrorCode.RELEASE_ORG_MISMATCH,
+                "Target entry belongs to another organization.",
+                status_code=403,
+            )
+        fork_entry = existing_entry
+
+    if EnvHubVersion.all_objects.filter(
+        entry=fork_entry, version=source_version.version
+    ).exists():
+        raise EnvHubPublishError(
+            PublishErrorCode.VERSION_EXISTS,
+            f"Version {source_version.version} already exists on '@{target_publisher.handle}/{resolved_name}'.",
+            status_code=409,
+        )
+
+    if is_same_owner_org:
+        fork_split_counts = (
+            dict(source_version.split_counts)
+            if isinstance(source_version.split_counts, Mapping)
+            else {}
+        )
+        fork_task_count = source_version.task_count
+        fork_withheld_globs = list(source_version.withheld_globs or [])
+    else:
+        assert registered_public_suite is not None
+        train_count = _public_suite_train_count(registered_public_suite, source_version)
+        fork_split_counts = {"train": train_count, "test": 0}
+        fork_task_count = train_count
+        fork_withheld_globs = []
+
+    fork_cert_report = {
+        "fork": {
+            "idempotency_key": idempotency_key,
+            "request_fingerprint": fingerprint,
+            "source_version_id": str(source_version.id),
+            "source_ref": f"@{source_publisher.handle}/{source_entry.name}",
+            "source_version": source_version.version,
+            "same_org": is_same_owner_org,
+        }
+    }
+
+    try:
+        with transaction.atomic():
+            forked_version = EnvHubVersion.objects.create(
+                entry=fork_entry,
+                version=source_version.version,
+                semver_key=semver_key(source_version.version),
+                package_digest="",
+                archive_sha256="",
+                packaging_kind=source_version.packaging_kind,
+                runtime_kind=source_version.runtime_kind,
+                parent_version=source_version,
+                license_spdx=source_version.license_spdx,
+                license_notice=source_version.license_notice,
+                data_licenses=list(source_version.data_licenses or []),
+                commercial_safe=source_version.commercial_safe,
+                byo_only=False,
+                domain=source_version.domain,
+                modalities=list(source_version.modalities or []),
+                task_count=fork_task_count,
+                split_counts=fork_split_counts,
+                certification_status=source_version.certification_status,
+                certification_report=fork_cert_report,
+                certified_at=source_version.certified_at,
+                answer_exposure=source_version.answer_exposure,
+                withheld_globs=fork_withheld_globs,
+                preview=(
+                    dict(source_version.preview)
+                    if isinstance(source_version.preview, Mapping)
+                    else {}
+                ),
+                environment_release=registered_env,
+                suite_release=fork_suite_release,
+                public_suite_release=registered_public_suite,
+                environment_digest=registered_env.digest,
+                suite_digest=fork_suite_release.digest,
+                object_key="",
+                submitted_by=actor if getattr(actor, "pk", None) else None,
+            )
+    except IntegrityError as exc:
+        raise EnvHubPublishError(
+            PublishErrorCode.VERSION_EXISTS,
+            f"Version {source_version.version} already exists on '@{target_publisher.handle}/{resolved_name}'.",
+            status_code=409,
+        ) from exc
+
+    published_fork = publish_version(forked_version)
+    published_fork.entry = fork_entry
+    fork_entry.publisher = target_publisher
+    published_fork.parent_version = source_version
+    published_fork.environment_release = registered_env
+    published_fork.suite_release = fork_suite_release
+    published_fork.public_suite_release = registered_public_suite
+
+    audit.record(
+        EnvHubAuditAction.VERSION_FORKED.value,
+        target_type=EnvHubAuditTarget.VERSION.value,
+        target_id=published_fork.id,
+        actor=actor,
+        publisher=target_publisher,
+        data={
+            "ref": f"@{target_publisher.handle}/{fork_entry.name}",
+            "version": published_fork.version,
+            "source_ref": f"@{source_publisher.handle}/{source_entry.name}",
+            "source_version": source_version.version,
+            "same_org": is_same_owner_org,
+            "environment_digest": registered_env.digest,
+            "suite_digest": fork_suite_release.digest,
+        },
+    )
+
+    return published_fork, True
+
+
+@transaction.atomic
+def yank_hub_version(
+    entry: EnvHubEntry,
+    *,
+    version_str: str | None = None,
+    reason: str = "",
+    actor: Any = None,
+) -> tuple[EnvHubVersion, EnvHubVersion | None]:
+    """Yank a published version, recompute `entry.latest_version`, and record an AuditEvent."""
+    locked_entry = (
+        EnvHubEntry.all_objects.select_for_update(of=("self",))
+        .select_related("publisher")
+        .get(pk=entry.pk)
+    )
+    if locked_entry.deleted or locked_entry.status == EnvHubEntryStatus.REMOVED:
+        raise EnvHubPublishError(
+            PublishErrorCode.ENTRY_REMOVED,
+            f"Entry '@{locked_entry.publisher.handle}/{locked_entry.name}' is removed.",
+            status_code=410,
+        )
+
+    version_qs = EnvHubVersion.no_workspace_objects.select_for_update(of=("self",)).filter(
+        entry=locked_entry,
+        deleted=False,
+    )
+    if version_str is not None:
+        locked_version = version_qs.filter(version=version_str).first()
+    elif locked_entry.latest_version_id is not None:
+        locked_version = version_qs.filter(id=locked_entry.latest_version_id).first()
+    else:
+        locked_version = None
+
+    if locked_version is None:
+        raise EnvHubPublishError(
+            PublishErrorCode.VERSION_NOT_FOUND,
+            "Target version was not found.",
+            status_code=404,
+        )
+    if locked_version.published_at is None:
+        raise EnvHubPublishError(
+            PublishErrorCode.VERSION_NOT_PUBLISHED,
+            f"Version {locked_version.version} is not published and cannot be yanked.",
+            status_code=409,
+        )
+    if locked_version.yanked_at is not None:
+        raise EnvHubPublishError(
+            PublishErrorCode.VERSION_YANKED,
+            f"Version {locked_version.version} is already yanked.",
+            status_code=409,
+        )
+
+    cleaned_reason = reason.strip()[:_MAX_YANK_REASON_CHARS]
+    locked_version.yanked_at = timezone.now()
+    locked_version.yanked_reason = cleaned_reason
+    locked_version.save(update_fields=["yanked_at", "yanked_reason", "updated_at"])
+
+    new_latest = _sync_entry_latest_version(locked_entry)
+    locked_version.entry = locked_entry
+
+    audit.record(
+        EnvHubAuditAction.VERSION_YANKED.value,
+        target_type=EnvHubAuditTarget.VERSION.value,
+        target_id=locked_version.id,
+        actor=actor,
+        publisher=locked_entry.publisher,
+        data={
+            "ref": f"@{locked_entry.publisher.handle}/{locked_entry.name}@{locked_version.version}",
+            "reason": cleaned_reason,
+            "latest_version": new_latest.version if new_latest is not None else None,
+        },
+    )
+    return locked_version, new_latest
+
+
+@transaction.atomic
+def unlist_hub_entry(
+    entry: EnvHubEntry,
+    *,
+    reason: str = "",
+    actor: Any = None,
+) -> EnvHubEntry:
+    """Unlist an Environment Hub entry from catalogue listings and record an AuditEvent."""
+    locked_entry = (
+        EnvHubEntry.all_objects.select_for_update(of=("self",))
+        .select_related("publisher", "latest_version")
+        .get(pk=entry.pk)
+    )
+    if locked_entry.deleted or locked_entry.status == EnvHubEntryStatus.REMOVED:
+        raise EnvHubPublishError(
+            PublishErrorCode.ENTRY_REMOVED,
+            f"Entry '@{locked_entry.publisher.handle}/{locked_entry.name}' is removed.",
+            status_code=410,
+        )
+    if locked_entry.status == EnvHubEntryStatus.QUARANTINED:
+        raise EnvHubPublishError(
+            PublishErrorCode.ENTRY_QUARANTINED,
+            f"Entry '@{locked_entry.publisher.handle}/{locked_entry.name}' is quarantined.",
+            status_code=409,
+        )
+    if locked_entry.status == EnvHubEntryStatus.UNLISTED:
+        raise EnvHubPublishError(
+            PublishErrorCode.ENTRY_ALREADY_UNLISTED,
+            f"Entry '@{locked_entry.publisher.handle}/{locked_entry.name}' is already unlisted.",
+            status_code=409,
+        )
+
+    cleaned_reason = reason.strip()[:_MAX_YANK_REASON_CHARS]
+    locked_entry.status = EnvHubEntryStatus.UNLISTED.value
+    locked_entry.save(update_fields=["status", "updated_at"])
+
+    audit.record(
+        EnvHubAuditAction.ENTRY_UNLISTED.value,
+        target_type=EnvHubAuditTarget.ENTRY.value,
+        target_id=locked_entry.id,
+        actor=actor,
+        publisher=locked_entry.publisher,
+        data={
+            "ref": f"@{locked_entry.publisher.handle}/{locked_entry.name}",
+            "reason": cleaned_reason,
+        },
+    )
+    return locked_entry
+
+
 __all__ = [
     "DEFAULT_READY_ENVIRONMENTS_PATH",
     "OFFICIAL_MANIFEST_PATH",
@@ -1379,23 +2332,32 @@ __all__ = [
     "OFFICIAL_PUBLISHER_DISPLAY_NAME",
     "OFFICIAL_PUBLISHER_HANDLE",
     "OFFICIAL_PUBLISHER_WEBSITE",
+    "PULL_URL_TTL_SECONDS",
+    "EnvHubAuditAction",
+    "EnvHubAuditTarget",
     "EnvHubPublishError",
     "ImmutableVersionReason",
     "OfficialLicenseRecord",
     "OfficialRow",
     "OfficialSourceKind",
     "PublishErrorCode",
+    "PullResult",
     "SeedOfficialResult",
     "SuiteDataSource",
     "SuiteFacts",
     "UnpublishedReason",
     "ensure_official_publisher",
+    "fork_version",
+    "is_version_blocked",
     "load_official_manifest",
     "official_hub_name",
     "publish_version",
+    "pull_version",
     "read_suite_facts",
     "register_hub_release",
     "require_non_system_organization",
     "seed_official",
+    "unlist_hub_entry",
     "unpublish_version",
+    "yank_hub_version",
 ]

@@ -23,10 +23,15 @@ from simulate.views.chat_simulation import (
 )
 from simulate.views.debug_analysis import TestExecutionDebugAnalysisView
 from simulate.views.env_hub import (
+    EnvHubEnvironmentForkView,
+    EnvHubEnvironmentModerateView,
+    EnvHubEnvironmentPullView,
     EnvHubPublicEnvironmentDetailView,
     EnvHubPublicEnvironmentListView,
     EnvHubPublicEnvironmentReplaysView,
     EnvHubPublicEnvironmentTasksView,
+    EnvHubPublisherClaimView,
+    EnvHubSubmissionDetailView,
     EnvHubSubmissionView,
 )
 from simulate.views.harness_named_suites import HarnessNamedSuiteViewSet
@@ -1302,6 +1307,31 @@ urlpatterns += [
         _ENV_HUB + "submissions/",
         EnvHubSubmissionView.as_view(),
         name="env-hub-submissions",
+    ),
+    path(
+        _ENV_HUB + "submissions/<uuid:submission_id>/",
+        EnvHubSubmissionDetailView.as_view(),
+        name="env-hub-submission-detail",
+    ),
+    path(
+        _ENV_HUB + "environments/<str:handle>/<str:name>/pull/",
+        EnvHubEnvironmentPullView.as_view(),
+        name="env-hub-environment-pull",
+    ),
+    path(
+        _ENV_HUB + "environments/<str:handle>/<str:name>/fork/",
+        EnvHubEnvironmentForkView.as_view(),
+        name="env-hub-environment-fork",
+    ),
+    path(
+        _ENV_HUB + "environments/<str:handle>/<str:name>/moderate/",
+        EnvHubEnvironmentModerateView.as_view(),
+        name="env-hub-environment-moderate",
+    ),
+    path(
+        _ENV_HUB + "publishers/",
+        EnvHubPublisherClaimView.as_view(),
+        name="env-hub-publishers",
     ),
 ]
 

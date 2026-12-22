@@ -976,6 +976,564 @@ class EnvHubStaticCheckSerializer(serializers.Serializer):
     detail = serializers.CharField()
 
 
+class SubmissionCheckGroup(StrEnum):
+    STATIC = "static"
+    CERTIFICATION = "certification"
+
+
+class SubmissionCheckStatus(StrEnum):
+    WAITING = "waiting"
+    PASSED = "passed"
+    FAILED = "failed"
+    NOT_CHECKED = "not_checked"
+
+
+class EnvHubModerationAction(StrEnum):
+    YANK = "yank"
+    UNLIST = "unlist"
+
+
+_STATIC_CHECK_SPECS: tuple[tuple[str, str], ...] = (
+    ("S1", "Archive size limits"),
+    ("S2", "Safe archive paths"),
+    ("S3", "Manifest schema"),
+    ("S4", "Licence check"),
+    ("S5", "Uploaded proofs stripped"),
+    ("S6", "Withheld globs"),
+    ("S7", "No agent code (public only)"),
+    ("S8", "Python wheel validation"),
+    ("S9", "Secret scan"),
+    ("S10", "Digest blocklist"),
+)
+
+_CERT_CHECK_SPECS: tuple[tuple[str, str], ...] = (
+    ("C1", "Schema and tools"),
+    ("C2", "Reference passes"),
+    ("C3", "Baselines fail"),
+    ("C4", "Held-out material absent"),
+    ("C5", "No text leak"),
+    ("C6", "Deterministic seal"),
+    ("C7", "Task splits"),
+    ("C8", "Public preview"),
+)
+
+_SAMPLED_CERT_CHECKS: frozenset[str] = frozenset({"C2", "C3", "C5"})
+
+_CHECK_FIX_HINTS: dict[str, str] = {
+    "S1": "Reduce compressed and unpacked archive size within upload limits.",
+    "S2": "Remove symlinks, special files, and unsafe or traversal paths from the archive.",
+    "S3": "Fix alk-env.toml so it matches alk-env.schema.json with no unknown fields.",
+    "S4": "Declare an allowed SPDX package and data licence.",
+    "S5": "Remove pre-generated proof files before pushing.",
+    "S6": "Ensure every withheld glob matches at least one file outside environment/.",
+    "S7": "Remove agent code and customer_source handlers before publishing publicly.",
+    "S8": "Ship pure-Python wheels matching requirements.lock hashes within 64 MiB unpacked.",
+    "S9": "Remove secret files and credentials from the package archive.",
+    "S10": "Do not push a package or release digest that has been blocklisted.",
+    "C1": "Ensure every declared tool has a valid JSON schema matching the served tool list.",
+    "C2": "Fix the environment or reference solver so three consecutive reference runs pass.",
+    "C3": "Ensure untouched and nop baselines do not score 1.0.",
+    "C4": "Exclude all withheld files from the environment release, public suite, and preview.",
+    "C5": "Remove leaked held-out answers from prompts, tool descriptions, observations, and task cards.",
+    "C6": "Remove non-deterministic state so sealing twice yields the exact same digest.",
+    "C7": "Assign every task to exactly one split (train, validation, or test).",
+    "C8": "Ensure the generated preview uses only allowlisted train task fields within 256 KiB.",
+}
+
+_CODE_FIX_HINTS: dict[str, str] = {
+    "reference_fails": _CHECK_FIX_HINTS["C2"],
+    "flaky": _CHECK_FIX_HINTS["C2"],
+    "vacuous_nop": _CHECK_FIX_HINTS["C3"],
+    "bundle_changed_by_certification": _CHECK_FIX_HINTS["C6"],
+    "env_hub_preview_invalid": _CHECK_FIX_HINTS["C8"],
+    "env_hub_release_digest_mismatch": _CHECK_FIX_HINTS["C6"],
+    "env_hub_release_source_invalid": "Seal releases with source='env_package' via alk env certify.",
+    "env_hub_certify_retries_exhausted": "Retry submission after confirming sandbox isolation is healthy.",
+}
+
+_RAW_STATUS_MAP: dict[str, SubmissionCheckStatus] = {
+    "passed": SubmissionCheckStatus.PASSED,
+    "pass": SubmissionCheckStatus.PASSED,
+    "ok": SubmissionCheckStatus.PASSED,
+    "failed": SubmissionCheckStatus.FAILED,
+    "fail": SubmissionCheckStatus.FAILED,
+    "error": SubmissionCheckStatus.FAILED,
+    "waiting": SubmissionCheckStatus.WAITING,
+    "pending": SubmissionCheckStatus.WAITING,
+    "running": SubmissionCheckStatus.WAITING,
+    "not_checked": SubmissionCheckStatus.NOT_CHECKED,
+    "skipped": SubmissionCheckStatus.NOT_CHECKED,
+    "unmeasured": SubmissionCheckStatus.NOT_CHECKED,
+}
+
+
+def _optional_non_negative_int(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def _normalize_check_status(
+    raw_status: object,
+    *,
+    default: SubmissionCheckStatus,
+) -> SubmissionCheckStatus:
+    if isinstance(raw_status, str):
+        mapped = _RAW_STATUS_MAP.get(raw_status.strip().lower())
+        if mapped is not None:
+            return mapped
+    return default
+
+
+def _extract_check_sample(
+    raw_check: Mapping[str, Any] | None,
+    *,
+    check_id: str,
+    check_status: SubmissionCheckStatus,
+    top_checked: int | None,
+    top_total: int | None,
+) -> tuple[int | None, int | None]:
+    if check_status in (
+        SubmissionCheckStatus.WAITING,
+        SubmissionCheckStatus.NOT_CHECKED,
+    ):
+        return None, None
+    checked: int | None = None
+    total: int | None = None
+    if raw_check is not None:
+        nested_sample = raw_check.get("sample")
+        if isinstance(nested_sample, Mapping):
+            checked = _optional_non_negative_int(nested_sample.get("checked"))
+            total = _optional_non_negative_int(nested_sample.get("total"))
+        if checked is None:
+            checked = _optional_non_negative_int(raw_check.get("checked"))
+        if total is None:
+            total = _optional_non_negative_int(raw_check.get("total"))
+    if (
+        checked is None
+        and total is None
+        and check_id in _SAMPLED_CERT_CHECKS
+        and (top_checked is not None or top_total is not None)
+    ):
+        return top_checked, top_total
+    return checked, total
+
+
+def _resolve_fix_hint(
+    *,
+    check_id: str | None = None,
+    code: str = "",
+    raw_fix: object = None,
+) -> str:
+    if isinstance(raw_fix, str) and raw_fix.strip():
+        return raw_fix.strip()
+    if code and code in _CODE_FIX_HINTS:
+        return _CODE_FIX_HINTS[code]
+    if check_id and check_id in _CHECK_FIX_HINTS:
+        return _CHECK_FIX_HINTS[check_id]
+    return "Inspect the check failure detail, fix the package locally with alk env certify, and push a new version."
+
+
+def _build_structured_checks(
+    specs: Sequence[tuple[str, str]],
+    *,
+    group: SubmissionCheckGroup,
+    recorded_by_id: Mapping[str, Mapping[str, Any]],
+    default_status: SubmissionCheckStatus,
+    top_checked: int | None,
+    top_total: int | None,
+) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for check_id, label in specs:
+        raw = recorded_by_id.get(check_id)
+        check_status = (
+            _normalize_check_status(raw.get("status"), default=default_status)
+            if raw is not None
+            else default_status
+        )
+        code = str(raw.get("code") or "").strip() if raw is not None else ""
+        detail = str(raw.get("detail") or "").strip() if raw is not None else ""
+        checked, total = _extract_check_sample(
+            raw,
+            check_id=check_id,
+            check_status=check_status,
+            top_checked=top_checked,
+            top_total=top_total,
+        )
+        not_checked_count = (
+            _optional_non_negative_int(raw.get("not_checked_count"))
+            if raw is not None
+            else None
+        )
+        if check_status is SubmissionCheckStatus.FAILED:
+            raw_reason = raw.get("reason") if raw is not None else None
+            reason: str | None = (
+                raw_reason.strip()
+                if isinstance(raw_reason, str) and raw_reason.strip()
+                else (detail or f"Check {check_id} failed.")
+            )
+            raw_fix = (
+                (raw.get("fix") or raw.get("fix_hint"))
+                if raw is not None
+                else None
+            )
+            fix: str | None = _resolve_fix_hint(
+                check_id=check_id,
+                code=code,
+                raw_fix=raw_fix,
+            )
+        else:
+            reason = None
+            fix = None
+
+        items.append(
+            {
+                "id": check_id,
+                "group": group.value,
+                "label": label,
+                "status": check_status.value,
+                "code": code,
+                "detail": detail,
+                "reason": reason,
+                "fix": fix,
+                "checked": checked,
+                "total": total,
+                "not_checked_count": not_checked_count,
+            }
+        )
+    return items
+
+
+def serialize_submission_status(
+    version: EnvHubVersion,
+    *,
+    features: Mapping[str, bool],
+) -> dict[str, Any]:
+    """Serialize live submission status (S1-S10, C1-C8, sample, failure, digests, features)."""
+    entry = version.entry
+    publisher = entry.publisher
+    report = (
+        version.certification_report
+        if isinstance(version.certification_report, Mapping)
+        else {}
+    )
+
+    static_recorded: dict[str, Mapping[str, Any]] = {}
+    for raw_item in report.get("static_checks") or ():
+        if isinstance(raw_item, Mapping) and isinstance(raw_item.get("id"), str):
+            static_recorded[raw_item["id"].upper()] = raw_item
+
+    cert_recorded: dict[str, Mapping[str, Any]] = {}
+    for raw_item in report.get("checks") or ():
+        if isinstance(raw_item, Mapping) and isinstance(raw_item.get("id"), str):
+            cert_recorded[raw_item["id"].upper()] = raw_item
+
+    raw_sample = report.get("sample") if isinstance(report.get("sample"), Mapping) else {}
+    top_checked = _optional_non_negative_int(raw_sample.get("checked"))
+    top_total = _optional_non_negative_int(raw_sample.get("total"))
+
+    cert_state = EnvHubCertification(version.certification_status)
+    in_flight = cert_state in (
+        EnvHubCertification.PENDING,
+        EnvHubCertification.CERTIFYING,
+    )
+    default_static = (
+        SubmissionCheckStatus.WAITING if in_flight else SubmissionCheckStatus.NOT_CHECKED
+    )
+    default_cert = (
+        SubmissionCheckStatus.WAITING if in_flight else SubmissionCheckStatus.NOT_CHECKED
+    )
+
+    static_checks = _build_structured_checks(
+        _STATIC_CHECK_SPECS,
+        group=SubmissionCheckGroup.STATIC,
+        recorded_by_id=static_recorded,
+        default_status=default_static,
+        top_checked=None,
+        top_total=None,
+    )
+    certification_checks = _build_structured_checks(
+        _CERT_CHECK_SPECS,
+        group=SubmissionCheckGroup.CERTIFICATION,
+        recorded_by_id=cert_recorded,
+        default_status=default_cert,
+        top_checked=top_checked,
+        top_total=top_total,
+    )
+
+    raw_failure = report.get("failure") if isinstance(report.get("failure"), Mapping) else None
+    first_failed = next(
+        (
+            item
+            for item in (*static_checks, *certification_checks)
+            if item["status"] == SubmissionCheckStatus.FAILED.value
+        ),
+        None,
+    )
+    failure_payload: dict[str, Any] | None = None
+    if raw_failure is not None or first_failed is not None or cert_state is EnvHubCertification.REJECTED:
+        failure_code = (
+            str(raw_failure.get("code") or "").strip()
+            if raw_failure is not None
+            else ""
+        ) or (str(first_failed["code"]) if first_failed is not None else "certification_rejected")
+        failure_reason = (
+            str(raw_failure.get("message") or raw_failure.get("reason") or "").strip()
+            if raw_failure is not None
+            else ""
+        ) or (
+            str(first_failed["reason"])
+            if first_failed is not None and first_failed["reason"]
+            else "Certification did not pass."
+        )
+        failure_fix = _resolve_fix_hint(
+            check_id=first_failed["id"] if first_failed is not None else None,
+            code=failure_code,
+            raw_fix=(
+                (raw_failure.get("fix") or raw_failure.get("fix_hint"))
+                if raw_failure is not None
+                else None
+            ),
+        )
+        failure_payload = {
+            "code": failure_code,
+            "reason": failure_reason,
+            "fix": failure_fix,
+        }
+
+    public_suite_digest = ""
+    if version.public_suite_release_id is not None and version.public_suite_release is not None:
+        if not version.public_suite_release.deleted:
+            public_suite_digest = version.public_suite_release.digest or ""
+
+    return {
+        "id": str(version.id),
+        "ref": f"@{publisher.handle}/{entry.name}",
+        "handle": publisher.handle,
+        "name": entry.name,
+        "title": entry.title,
+        "summary": entry.summary,
+        "version": version.version,
+        "visibility": str(entry.visibility),
+        "entry_status": str(entry.status),
+        "packaging_kind": str(version.packaging_kind),
+        "runtime_kind": version.runtime_kind,
+        "certification_status": str(version.certification_status),
+        "certified_at": (
+            _format_datetime(version.certified_at)
+            if version.certified_at is not None
+            else None
+        ),
+        "published_at": (
+            _format_datetime(version.published_at)
+            if version.published_at is not None
+            else None
+        ),
+        "yanked_at": (
+            _format_datetime(version.yanked_at)
+            if version.yanked_at is not None
+            else None
+        ),
+        "yanked_reason": version.yanked_reason or "",
+        "created_at": (
+            _format_datetime(version.created_at)
+            if version.created_at is not None
+            else None
+        ),
+        "parent_version_id": (
+            str(version.parent_version_id) if version.parent_version_id else None
+        ),
+        "digests": {
+            "package_digest": version.package_digest or "",
+            "archive_sha256": version.archive_sha256 or "",
+            "environment_digest": version.environment_digest or "",
+            "suite_digest": version.suite_digest or "",
+            "public_suite_digest": public_suite_digest,
+        },
+        "sample": {
+            "checked": top_checked,
+            "total": top_total,
+        },
+        "static_checks": static_checks,
+        "certification_checks": certification_checks,
+        "checks": [*static_checks, *certification_checks],
+        "failure": failure_payload,
+        "stripped_files": list(report.get("stripped_files") or []),
+        "warnings": list(report.get("warnings") or []),
+        "features": {
+            "private_registry": bool(features.get("private_registry", False)),
+            "community_hub": bool(features.get("community_hub", False)),
+        },
+    }
+
+
+class EnvHubPullRequestSerializer(serializers.Serializer):
+    version = serializers.CharField(required=False, allow_blank=True, max_length=32)
+
+
+class EnvHubForkRequestSerializer(serializers.Serializer):
+    version = serializers.CharField(required=False, allow_blank=True, max_length=32)
+    handle = serializers.CharField(required=False, allow_blank=True, max_length=40)
+    name = serializers.CharField(required=False, allow_blank=True, max_length=40)
+    title = serializers.CharField(required=False, allow_blank=True, max_length=120)
+
+
+class EnvHubModerateRequestSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(
+        choices=tuple(action.value for action in EnvHubModerationAction)
+    )
+    version = serializers.CharField(required=False, allow_blank=True, max_length=32)
+    reason = serializers.CharField(required=False, allow_blank=True, max_length=280)
+
+
+class EnvHubPublisherClaimRequestSerializer(serializers.Serializer):
+    handle = serializers.CharField(max_length=40)
+    display_name = serializers.CharField(max_length=60)
+    kind = serializers.ChoiceField(
+        choices=(Publisher.Kind.ORGANIZATION.value,),
+        required=False,
+        default=Publisher.Kind.ORGANIZATION.value,
+    )
+
+
+def serialize_pull_result(result: Any) -> dict[str, Any]:
+    """Serialize a `PullResult` with 10-minute presigned URLs and digests."""
+    version = result.version
+    entry = version.entry
+    publisher = entry.publisher
+    return {
+        "ref": f"@{publisher.handle}/{entry.name}",
+        "handle": publisher.handle,
+        "name": entry.name,
+        "version": version.version,
+        "expires_in": int(result.expires_in),
+        "expires_at": _format_datetime(result.expires_at),
+        "yanked": bool(result.yanked),
+        "yanked_reason": result.yanked_reason,
+        "warning": result.warning,
+        "urls": {
+            "environment": result.environment_url,
+            "suite": result.suite_url,
+        },
+        "digests": {
+            "environment_digest": result.environment_digest,
+            "suite_digest": result.suite_digest,
+            "package_digest": result.package_digest,
+            "archive_sha256": result.archive_sha256,
+        },
+    }
+
+
+def serialize_fork_result(
+    version: EnvHubVersion,
+    *,
+    created: bool,
+) -> dict[str, Any]:
+    """Serialize a forked private Environment Hub version and its registered release ids."""
+    entry = version.entry
+    publisher = entry.publisher
+    parent = version.parent_version if version.parent_version_id is not None else None
+    forked_from: dict[str, str] | None = None
+    if parent is not None:
+        parent_entry = parent.entry
+        parent_publisher = parent_entry.publisher
+        forked_from = {
+            "ref": f"@{parent_publisher.handle}/{parent_entry.name}",
+            "version": parent.version,
+            "package_digest": parent.package_digest or "",
+        }
+
+    public_suite = (
+        version.public_suite_release
+        if version.public_suite_release_id is not None
+        else None
+    )
+    return {
+        "created": bool(created),
+        "entry_id": str(entry.id),
+        "version_id": str(version.id),
+        "ref": f"@{publisher.handle}/{entry.name}",
+        "handle": publisher.handle,
+        "name": entry.name,
+        "version": version.version,
+        "title": entry.title,
+        "visibility": str(entry.visibility),
+        "parent_version_id": (
+            str(version.parent_version_id) if version.parent_version_id else None
+        ),
+        "forked_from": forked_from,
+        "environment_release_id": (
+            str(version.environment_release_id)
+            if version.environment_release_id
+            else None
+        ),
+        "suite_release_id": (
+            str(version.suite_release_id) if version.suite_release_id else None
+        ),
+        "public_suite_release_id": (
+            str(version.public_suite_release_id)
+            if version.public_suite_release_id
+            else None
+        ),
+        "digests": {
+            "environment_digest": version.environment_digest or "",
+            "suite_digest": version.suite_digest or "",
+            "public_suite_digest": (
+                public_suite.digest
+                if public_suite is not None and not public_suite.deleted
+                else ""
+            ),
+        },
+    }
+
+
+def serialize_moderation_result(
+    *,
+    action: EnvHubModerationAction,
+    entry: EnvHubEntry,
+    version: EnvHubVersion | None,
+    latest_version: EnvHubVersion | None,
+) -> dict[str, Any]:
+    """Serialize the outcome of a publisher `yank` or `unlist` moderation action."""
+    publisher = entry.publisher
+    return {
+        "action": action.value,
+        "ref": f"@{publisher.handle}/{entry.name}",
+        "handle": publisher.handle,
+        "name": entry.name,
+        "status": str(entry.status),
+        "version": version.version if version is not None else None,
+        "yanked_at": (
+            _format_datetime(version.yanked_at)
+            if version is not None and version.yanked_at is not None
+            else None
+        ),
+        "yanked_reason": (
+            version.yanked_reason or "" if version is not None else ""
+        ),
+        "latest_version": (
+            latest_version.version if latest_version is not None else None
+        ),
+    }
+
+
+def serialize_claimed_publisher(publisher: Publisher) -> dict[str, Any]:
+    """Serialize a newly claimed organization publisher for the Environment Hub."""
+    return {
+        "id": str(publisher.pk),
+        "handle": publisher.handle,
+        "display_name": publisher.display_name,
+        "kind": str(publisher.kind),
+        "tier": str(publisher.tier),
+        "organization_id": (
+            str(publisher.owner_org_id) if publisher.owner_org_id else None
+        ),
+        "public_profile_notice": (
+            "Your organization handle and display name are publicly readable."
+        ),
+    }
+
+
 class EnvHubSubmissionUploadSerializer(serializers.Serializer):
     file = serializers.FileField(help_text="Environment Hub package tar.gz archive.")
     visibility = serializers.ChoiceField(
@@ -1086,18 +1644,30 @@ __all__ = [
     "CatalogValidationError",
     "CatalogWithheld",
     "DEFAULT_APP_BASE_URL",
+    "EnvHubForkRequestSerializer",
+    "EnvHubModerateRequestSerializer",
+    "EnvHubModerationAction",
+    "EnvHubPublisherClaimRequestSerializer",
+    "EnvHubPullRequestSerializer",
     "EnvHubStaticCheckSerializer",
     "EnvHubSubmissionResponseSerializer",
     "EnvHubSubmissionUploadSerializer",
+    "SubmissionCheckGroup",
+    "SubmissionCheckStatus",
     "derive_suite_data_source",
     "load_catalog_schema",
     "manifest_sources_for_releases",
     "serialize_catalog",
     "serialize_catalog_entry",
+    "serialize_claimed_publisher",
     "serialize_eval_card",
+    "serialize_fork_result",
+    "serialize_moderation_result",
     "serialize_notice_entry",
+    "serialize_pull_result",
     "serialize_replay",
     "serialize_submission",
+    "serialize_submission_status",
     "validate_catalog_document",
     "validate_catalog_entry",
     "withheld_summary_for_version",

@@ -23,9 +23,16 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.authentication import viewer_denied
+from accounts.authentication import viewer_denied, workspace_read_only
+from omega_hub.errors import HubError
 from omega_hub.models import Publisher
-from omega_hub.permissions import scoped_org_id, uses_org_api_key
+from omega_hub.permissions import (
+    can_act_for_publisher,
+    is_hub_token,
+    scoped_org_id,
+    uses_org_api_key,
+)
+from omega_hub.services import publishers as omega_publishers
 from omega_hub.throttles import HubAnonReadThrottle
 from simulate.models.env_hub import (
     EnvHubCertification,
@@ -35,6 +42,9 @@ from simulate.models.env_hub import (
 )
 from simulate.selectors.env_hub import (
     DEFERRED_LIST_FIELDS,
+    entry_for_moderation,
+    private_notice_entry,
+    private_version_for_ref,
     public_eval_cards_for_version,
     public_latest_versions,
     public_notice_entry,
@@ -42,14 +52,25 @@ from simulate.selectors.env_hub import (
     public_version_for_ref,
     public_versions,
     public_versions_for_ref,
+    submission_for_organization,
 )
 from simulate.serializers.env_hub import (
     CATALOG_SCHEMA_ID,
+    EnvHubForkRequestSerializer,
+    EnvHubModerateRequestSerializer,
+    EnvHubModerationAction,
+    EnvHubPublisherClaimRequestSerializer,
+    EnvHubPullRequestSerializer,
     EnvHubSubmissionUploadSerializer,
     serialize_catalog_entry,
+    serialize_claimed_publisher,
+    serialize_fork_result,
+    serialize_moderation_result,
     serialize_notice_entry,
+    serialize_pull_result,
     serialize_replay,
     serialize_submission,
+    serialize_submission_status,
     withheld_summary_for_version,
 )
 from simulate.services.env_hub.licenses import LICENSE_TABLE, LicenseClass
@@ -60,6 +81,13 @@ from simulate.services.env_hub.packages import (
     submit_package,
 )
 from simulate.services.env_hub.preview import EnvPreview, validate_preview
+from simulate.services.env_hub.publishing import (
+    EnvHubPublishError,
+    fork_version,
+    pull_version,
+    unlist_hub_entry,
+    yank_hub_version,
+)
 from simulate.services.harness_credentials import request_scope
 from tfc.utils.api_errors import build_error_envelope
 
@@ -840,15 +868,430 @@ class EnvHubSubmissionView(APIView):
         )
 
 
+_MAX_IDEMPOTENCY_KEY_CHARS = 255
+
+
+def _env_hub_features() -> dict[str, bool]:
+    return {
+        "private_registry": bool(getattr(settings, "ENV_HUB_PRIVATE_PUBLISH", False)),
+        "community_hub": bool(getattr(settings, "ENV_HUB_PUBLIC_PUBLISH", False)),
+    }
+
+
+def _publish_error_response(exc: EnvHubPublishError) -> Response:
+    return Response(
+        build_error_envelope(
+            exc.message,
+            status_code=exc.status_code,
+            code=exc.code.value,
+        ),
+        status=exc.status_code,
+    )
+
+
+def _private_notice_gone_response(notice_entry: EnvHubEntry) -> Response:
+    publisher = notice_entry.publisher
+    entry_status = str(notice_entry.status)
+    return Response(
+        {
+            "status": entry_status,
+            "category": entry_status,
+            "ref": f"@{publisher.handle}/{notice_entry.name}",
+            "handle": publisher.handle,
+            "name": notice_entry.name,
+        },
+        status=status.HTTP_410_GONE,
+    )
+
+
+def _can_act_for_entry_publisher(request: Request, publisher: Publisher) -> bool:
+    if is_hub_token(request):
+        return bool(request.auth.publisher_id == publisher.pk)
+    return can_act_for_publisher(
+        request.user,
+        publisher,
+        bound_org_id=scoped_org_id(request),
+    )
+
+
+def _resolve_visible_version_or_notice(
+    organization: Any,
+    workspace: Any,
+    handle: str,
+    name: str,
+    *,
+    requested_version: str | None,
+) -> tuple[EnvHubVersion | None, EnvHubEntry | None]:
+    normalized_handle = _normalize_handle(handle)
+    private_version = private_version_for_ref(
+        organization,
+        workspace,
+        normalized_handle,
+        name,
+        version=requested_version,
+        include_unlisted=True,
+        include_preview=False,
+    )
+    if private_version is not None:
+        return private_version, None
+
+    private_notice = private_notice_entry(
+        organization,
+        workspace,
+        normalized_handle,
+        name,
+    )
+    if private_notice is not None:
+        return None, private_notice
+
+    public_version = public_version_for_ref(
+        normalized_handle,
+        name,
+        version=requested_version,
+        include_preview=False,
+    )
+    if public_version is not None:
+        return public_version, None
+
+    public_notice = public_notice_entry(normalized_handle, name)
+    if public_notice is not None:
+        return None, public_notice
+
+    raise NotFound(detail=_NOT_FOUND_DETAIL)
+
+
+class EnvHubPrivateAPIView(APIView):
+    """Base class for signed-in Environment Hub endpoints behind `ENV_HUB_PRIVATE_PUBLISH`."""
+
+    versioning_class = None
+    permission_classes = [IsAuthenticated]
+    renderer_classes = [JSONRenderer]
+
+    def initial(self, request: Request, *args: Any, **kwargs: Any) -> None:
+        if not getattr(settings, "ENV_HUB_PRIVATE_PUBLISH", False):
+            raise NotFound(detail=_NOT_FOUND_DETAIL)
+        super().initial(request, *args, **kwargs)
+
+
+class EnvHubSubmissionDetailView(EnvHubPrivateAPIView):
+    """GET /simulate/api/hub/submissions/{id}/ — publisher-only live submission status."""
+
+    http_method_names = ["get", "head", "options"]
+
+    def get(self, request: Request, submission_id: uuid.UUID) -> Response:
+        organization, workspace = request_scope(request)
+        version = submission_for_organization(submission_id, organization, workspace)
+        if version is None:
+            raise NotFound(detail=_NOT_FOUND_DETAIL)
+        if not _can_act_for_entry_publisher(request, version.entry.publisher):
+            return Response(
+                build_error_envelope(
+                    "Only an authorized publisher admin can view submission status.",
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    code=PackageErrorCode.PUBLISHER_FORBIDDEN.value,
+                ),
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        return Response(
+            serialize_submission_status(version, features=_env_hub_features()),
+            status=status.HTTP_200_OK,
+        )
+
+
+@workspace_read_only
+class EnvHubEnvironmentPullView(EnvHubPrivateAPIView):
+    """POST /simulate/api/hub/environments/{handle}/{name}/pull/ — 10-minute train-only signed URLs."""
+
+    http_method_names = ["post", "options"]
+
+    def post(self, request: Request, handle: str, name: str) -> Response:
+        serializer = EnvHubPullRequestSerializer(data=request.data or {})
+        if not serializer.is_valid():
+            return Response(
+                build_error_envelope(
+                    serializer.errors,
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                ),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        organization, workspace = request_scope(request)
+        if organization is None:
+            raise NotFound(detail=_NOT_FOUND_DETAIL)
+
+        requested_version = (
+            serializer.validated_data.get("version") or ""
+        ).strip() or None
+        version, notice_entry = _resolve_visible_version_or_notice(
+            organization,
+            workspace,
+            handle,
+            name,
+            requested_version=requested_version,
+        )
+        if notice_entry is not None:
+            return _private_notice_gone_response(notice_entry)
+        assert version is not None
+
+        try:
+            result = pull_version(
+                version,
+                organization=organization,
+                actor=request.user,
+            )
+        except EnvHubPublishError as exc:
+            return _publish_error_response(exc)
+
+        return Response(serialize_pull_result(result), status=status.HTTP_200_OK)
+
+
+class EnvHubEnvironmentForkView(EnvHubPrivateAPIView):
+    """POST /simulate/api/hub/environments/{handle}/{name}/fork/ — idempotent private fork."""
+
+    http_method_names = ["post", "options"]
+
+    @viewer_denied("fork an environment")
+    def post(self, request: Request, handle: str, name: str) -> Response:
+        raw_key = request.headers.get("Idempotency-Key")
+        idempotency_key = raw_key.strip() if isinstance(raw_key, str) else ""
+        if not idempotency_key:
+            return Response(
+                build_error_envelope(
+                    "Idempotency-Key header is required.",
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    code="idempotency_key_required",
+                ),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if len(idempotency_key) > _MAX_IDEMPOTENCY_KEY_CHARS or any(
+            ord(char) < 0x20 or ord(char) == 0x7F for char in idempotency_key
+        ):
+            return Response(
+                build_error_envelope(
+                    "Idempotency-Key header is invalid.",
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    code="idempotency_key_invalid",
+                ),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer = EnvHubForkRequestSerializer(data=request.data or {})
+        if not serializer.is_valid():
+            return Response(
+                build_error_envelope(
+                    serializer.errors,
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                ),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        organization, workspace = request_scope(request)
+        if organization is None:
+            raise NotFound(detail=_NOT_FOUND_DETAIL)
+
+        bound_org_id = scoped_org_id(request)
+        if bound_org_id is not None and str(bound_org_id) != str(organization.id):
+            return Response(
+                build_error_envelope(
+                    "Session is not scoped to this organization.",
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    code=PackageErrorCode.PUBLISHER_FORBIDDEN.value,
+                ),
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        validated = serializer.validated_data
+        requested_version = (validated.get("version") or "").strip() or None
+        source_version, notice_entry = _resolve_visible_version_or_notice(
+            organization,
+            workspace,
+            handle,
+            name,
+            requested_version=requested_version,
+        )
+        if notice_entry is not None:
+            return _private_notice_gone_response(notice_entry)
+        assert source_version is not None
+
+        try:
+            forked_version, created = fork_version(
+                source_version,
+                organization=organization,
+                workspace=workspace,
+                idempotency_key=idempotency_key,
+                actor=request.user,
+                target_handle=(validated.get("handle") or "").strip() or None,
+                target_name=(validated.get("name") or "").strip() or None,
+                title=(validated.get("title") or "").strip() or None,
+            )
+        except EnvHubPublishError as exc:
+            return _publish_error_response(exc)
+
+        return Response(
+            serialize_fork_result(forked_version, created=created),
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+
+class EnvHubEnvironmentModerateView(EnvHubPrivateAPIView):
+    """POST /simulate/api/hub/environments/{handle}/{name}/moderate/ — publisher yank and unlist."""
+
+    http_method_names = ["post", "options"]
+
+    @viewer_denied("moderate an environment")
+    def post(self, request: Request, handle: str, name: str) -> Response:
+        serializer = EnvHubModerateRequestSerializer(data=request.data or {})
+        if not serializer.is_valid():
+            return Response(
+                build_error_envelope(
+                    serializer.errors,
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                ),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        organization, workspace = request_scope(request)
+        entry = entry_for_moderation(
+            organization,
+            workspace,
+            _normalize_handle(handle),
+            name,
+        )
+        if entry is None:
+            raise NotFound(detail=_NOT_FOUND_DETAIL)
+
+        if not _can_act_for_entry_publisher(request, entry.publisher):
+            return Response(
+                build_error_envelope(
+                    "Only an authorized publisher admin can moderate this environment.",
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    code=PackageErrorCode.PUBLISHER_FORBIDDEN.value,
+                ),
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        validated = serializer.validated_data
+        action = EnvHubModerationAction(validated["action"])
+        reason = (validated.get("reason") or "").strip()
+
+        try:
+            if action is EnvHubModerationAction.YANK:
+                version_str = (validated.get("version") or "").strip() or None
+                yanked_version, new_latest = yank_hub_version(
+                    entry,
+                    version_str=version_str,
+                    reason=reason,
+                    actor=request.user,
+                )
+                return Response(
+                    serialize_moderation_result(
+                        action=action,
+                        entry=yanked_version.entry,
+                        version=yanked_version,
+                        latest_version=new_latest,
+                    ),
+                    status=status.HTTP_200_OK,
+                )
+
+            unlisted_entry = unlist_hub_entry(
+                entry,
+                reason=reason,
+                actor=request.user,
+            )
+            return Response(
+                serialize_moderation_result(
+                    action=action,
+                    entry=unlisted_entry,
+                    version=None,
+                    latest_version=unlisted_entry.latest_version,
+                ),
+                status=status.HTTP_200_OK,
+            )
+        except EnvHubPublishError as exc:
+            return _publish_error_response(exc)
+
+
+class EnvHubPublisherClaimView(EnvHubPrivateAPIView):
+    """POST /simulate/api/hub/publishers/ — thin wrapper over `omega_hub.services.publishers.create_publisher`."""
+
+    http_method_names = ["post", "options"]
+
+    @viewer_denied("claim a publisher namespace")
+    def post(self, request: Request) -> Response:
+        if is_hub_token(request):
+            return Response(
+                build_error_envelope(
+                    "Hub tokens cannot claim a publisher namespace.",
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    code="OMEGA_HUB_TOKEN_SCOPE",
+                ),
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if uses_org_api_key(request):
+            return Response(
+                build_error_envelope(
+                    "A signed-in session is required to claim a publisher namespace.",
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    code="OMEGA_HUB_SESSION_REQUIRED",
+                ),
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        serializer = EnvHubPublisherClaimRequestSerializer(data=request.data or {})
+        if not serializer.is_valid():
+            return Response(
+                build_error_envelope(
+                    serializer.errors,
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                ),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        organization, _ = request_scope(request)
+        if organization is None:
+            raise NotFound(detail=_NOT_FOUND_DETAIL)
+
+        validated = serializer.validated_data
+        try:
+            publisher = omega_publishers.create_publisher(
+                request.user,
+                handle=validated["handle"],
+                kind=Publisher.Kind.ORGANIZATION,
+                display_name=validated["display_name"],
+                organization_id=organization.id,
+                bound_org_id=scoped_org_id(request),
+            )
+        except HubError as exc:
+            return Response(
+                build_error_envelope(
+                    exc.message or exc.code,
+                    status_code=exc.status,
+                    code=exc.code,
+                ),
+                status=exc.status,
+            )
+
+        return Response(
+            serialize_claimed_publisher(publisher),
+            status=status.HTTP_201_CREATED,
+        )
+
+
 __all__ = [
     "DEFAULT_PAGE_SIZE",
     "MAX_PAGE_SIZE",
     "PUBLIC_CACHE_CONTROL",
+    "EnvHubEnvironmentForkView",
+    "EnvHubEnvironmentModerateView",
+    "EnvHubEnvironmentPullView",
+    "EnvHubPrivateAPIView",
     "EnvHubPublicAPIView",
     "EnvHubPublicEnvironmentDetailView",
     "EnvHubPublicEnvironmentListView",
     "EnvHubPublicEnvironmentReplaysView",
     "EnvHubPublicEnvironmentTasksView",
+    "EnvHubPublisherClaimView",
+    "EnvHubSubmissionDetailView",
     "EnvHubSubmissionView",
     "PublicEnvironmentSort",
     "PublicLicenseFilter",
