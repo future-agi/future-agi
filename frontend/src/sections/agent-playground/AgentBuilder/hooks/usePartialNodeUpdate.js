@@ -61,7 +61,8 @@ export default function usePartialNodeUpdate() {
         apiPayload = buildPatchPayload(updateData, config);
       } else if (
         node?.type === NODE_TYPES.HTTP_REQUEST ||
-        node?.type === NODE_TYPES.CODE_EXECUTION
+        node?.type === NODE_TYPES.CODE_EXECUTION ||
+        node?.type === NODE_TYPES.CONDITIONAL
       ) {
         apiPayload = buildHttpRequestPatchPayload(updateData);
       } else {

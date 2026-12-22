@@ -69,6 +69,7 @@ vi.mock("../nodes", () => ({
   EvalNode: () => <div />,
   HttpRequestNode: () => <div />,
   CodeExecutionNode: () => <div />,
+  ConditionalNode: () => <div />,
 }));
 
 vi.mock("../edges", () => ({

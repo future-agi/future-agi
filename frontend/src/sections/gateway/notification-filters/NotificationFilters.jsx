@@ -12,11 +12,10 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { QueryClientContext } from "@tanstack/react-query";
 
-import { Icon } from "@iconify/react";
+import SvgColor from "src/components/svg-color";
 import { useApiKeys } from "../keys/hooks/useApiKeys";
 import useMetadataValues from "../logs/hooks/useMetadataValues";
 import { Glyph } from "../settings/ui";
-import { fieldRowSx } from "../components/frame/fieldRow";
 import {
   STATUS_CLASSES,
   cleanFilters,
@@ -171,9 +170,19 @@ function splitValues(text) {
     .filter(Boolean);
 }
 
+function incompleteRowError(row) {
+  const hasKey = Boolean(row.key.trim());
+  const hasValues = splitValues(row.text).length > 0;
+  if (hasKey && !hasValues)
+    return "Add at least one value or remove this filter";
+  if (!hasKey && hasValues) return "Add a key or remove this filter";
+  return null;
+}
+
 function FilterFields({
   value,
   onChange,
+  onIncompleteChange,
   keyOptions,
   applicationOptions,
   serviceOptions,
@@ -205,6 +214,12 @@ function FilterFields({
     });
   }, [savedRows]);
 
+  const incomplete = rows.some((row) => incompleteRowError(row));
+  useEffect(() => {
+    onIncompleteChange?.(incomplete);
+  }, [incomplete, onIncompleteChange]);
+  useEffect(() => () => onIncompleteChange?.(false), [onIncompleteChange]);
+
   const emit = (next, nextRows = rows) => {
     const merged = { ...next, metadata: {} };
     ["application", "service"].forEach((name) => {
@@ -229,6 +244,11 @@ function FilterFields({
     setRows(nextRows);
     emit(value, nextRows);
   };
+
+  const touchRow = (index) =>
+    setRows((current) =>
+      current.map((row, i) => (i === index ? { ...row, touched: true } : row)),
+    );
 
   const removeRow = (index) => {
     const nextRows = rows.filter((_, i) => i !== index);
@@ -290,7 +310,6 @@ function FilterFields({
           </Typography>
           <Button
             size="small"
-            variant="outlined"
             startIcon={<Glyph name="add" />}
             sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
             onClick={() => setRows((r) => [...r, { key: "", text: "" }])}
@@ -298,52 +317,63 @@ function FilterFields({
             Add metadata filter
           </Button>
         </Stack>
-        {rows.map((row, index) => (
-          <Stack
-            key={index}
-            direction="row"
-            spacing={1}
-            alignItems="center"
-            // Only the first row's fields carry labels.
-            sx={{ ...(index === 0 && fieldRowSx), mt: 1 }}
-          >
-            <TextField
-              size="small"
-              label={index === 0 ? "Metadata key" : undefined}
-              placeholder="Metadata key"
-              value={row.key}
-              onChange={(e) => setRow(index, "key", e.target.value)}
-              inputProps={{ "aria-label": `Metadata filter ${index + 1} key` }}
-              sx={{ flex: 1 }}
-            />
-            <TextField
-              size="small"
-              label={index === 0 ? "Values" : undefined}
-              placeholder="Values"
-              value={row.text}
-              onChange={(e) => setRow(index, "text", e.target.value)}
-              inputProps={{
-                "aria-label": `Metadata filter ${index + 1} values`,
-              }}
-              sx={{ flex: 2 }}
-            />
-            <IconButton
-              size="small"
-              aria-label={`Remove metadata filter ${index + 1}`}
-              onClick={() => removeRow(index)}
+        {rows.map((row, index) => {
+          const rowError =
+            onIncompleteChange && row.touched ? incompleteRowError(row) : null;
+          const keyMissing = rowError && !row.key.trim();
+          return (
+            <Stack
+              key={index}
+              direction="row"
+              spacing={1}
+              alignItems="flex-start"
+              sx={{ mt: 1 }}
             >
-              <Icon
-                icon="solar:trash-bin-trash-linear"
-                width={16}
-                aria-hidden
+              <TextField
+                size="small"
+                placeholder="Metadata key"
+                value={row.key}
+                onChange={(e) => setRow(index, "key", e.target.value)}
+                onBlur={() => touchRow(index)}
+                error={Boolean(keyMissing)}
+                helperText={keyMissing ? rowError : undefined}
+                inputProps={{
+                  "aria-label": `Metadata filter ${index + 1} key`,
+                }}
+                sx={{ flex: 1 }}
               />
-            </IconButton>
-          </Stack>
-        ))}
+              <TextField
+                size="small"
+                placeholder="Values"
+                value={row.text}
+                onChange={(e) => setRow(index, "text", e.target.value)}
+                onBlur={() => touchRow(index)}
+                error={Boolean(rowError && !keyMissing)}
+                helperText={rowError && !keyMissing ? rowError : undefined}
+                inputProps={{
+                  "aria-label": `Metadata filter ${index + 1} values`,
+                }}
+                sx={{ flex: 2 }}
+              />
+              <IconButton
+                size="small"
+                aria-label={`Remove metadata filter ${index + 1}`}
+                onClick={() => removeRow(index)}
+                sx={{ mt: 0.5 }}
+              >
+                <SvgColor
+                  src="/assets/icons/ic_delete.svg"
+                  aria-hidden
+                  sx={{ width: 16, height: 16 }}
+                />
+              </IconButton>
+            </Stack>
+          );
+        })}
       </Box>
 
       <Box>
-        <Typography typography="m3" component="h4">
+        <Typography typography="s2" fontWeight={500}>
           Status class
         </Typography>
         {statusNote && (
@@ -386,6 +416,7 @@ function FilterFields({
 FilterFields.propTypes = {
   value: PropTypes.object.isRequired,
   onChange: PropTypes.func.isRequired,
+  onIncompleteChange: PropTypes.func,
   keyOptions: PropTypes.arrayOf(KEY_CHOICE).isRequired,
   applicationOptions: PropTypes.arrayOf(PropTypes.string).isRequired,
   serviceOptions: PropTypes.arrayOf(PropTypes.string).isRequired,
@@ -406,7 +437,15 @@ function SuggestedFilterFields(props) {
   );
 }
 
-function FiltersPanel({ value, onChange, subject, statusNote, keys, suggest }) {
+function FiltersPanel({
+  value,
+  onChange,
+  onIncompleteChange,
+  subject,
+  statusNote,
+  keys,
+  suggest,
+}) {
   const filters = value || {};
   const [open, setOpen] = useState(() => hasFilters(filters));
   const toggled = useRef(false);
@@ -419,6 +458,7 @@ function FiltersPanel({ value, onChange, subject, statusNote, keys, suggest }) {
   const fieldProps = {
     value: filters,
     onChange,
+    onIncompleteChange,
     statusNote,
     keyOptions: keys,
   };
@@ -432,7 +472,7 @@ function FiltersPanel({ value, onChange, subject, statusNote, keys, suggest }) {
         spacing={1}
       >
         <Box sx={{ minWidth: 0 }}>
-          <Typography typography="m3" component="h3">
+          <Typography typography="s1" fontWeight={500}>
             Filters
           </Typography>
           <Typography
@@ -443,12 +483,11 @@ function FiltersPanel({ value, onChange, subject, statusNote, keys, suggest }) {
           >
             {summary
               ? `Only requests matching: ${summary}`
-              : `Every request of the organization; add filters to limit ${subject} by key, application, service or status class.`}
+              : `Every request of the organization. Add filters to send ${subject} only for some keys, applications, services or status classes.`}
           </Typography>
         </Box>
         <Button
           size="small"
-          variant="outlined"
           sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
           onClick={() => {
             toggled.current = true;
@@ -476,6 +515,7 @@ function FiltersPanel({ value, onChange, subject, statusNote, keys, suggest }) {
 FiltersPanel.propTypes = {
   value: PropTypes.object,
   onChange: PropTypes.func.isRequired,
+  onIncompleteChange: PropTypes.func,
   subject: PropTypes.string.isRequired,
   statusNote: PropTypes.node,
   keys: PropTypes.arrayOf(KEY_CHOICE).isRequired,
@@ -508,6 +548,7 @@ export default function NotificationFilters(props) {
 NotificationFilters.propTypes = {
   value: PropTypes.object,
   onChange: PropTypes.func.isRequired,
+  onIncompleteChange: PropTypes.func,
   // What the filters narrow, in the summary: "this webhook's events".
   subject: PropTypes.string.isRequired,
   statusNote: PropTypes.node,

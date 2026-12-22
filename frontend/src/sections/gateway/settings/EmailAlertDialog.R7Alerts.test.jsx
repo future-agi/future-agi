@@ -42,6 +42,8 @@ async function fillRequired(user) {
   await user.type(screen.getByLabelText(/Alert name/), "R7 alert");
   const recipients = screen.getByLabelText(/Recipients/);
   await user.type(recipients, "ops@example.com{Enter}");
+  await user.type(screen.getByLabelText(/API key/i), "sg.test");
+  await user.type(screen.getByLabelText(/From email/), "alerts@example.com");
 }
 
 describe("EmailAlertDialog (R7 alerts)", () => {
@@ -145,7 +147,11 @@ describe("EmailAlertDialog (R7 alerts)", () => {
           events: ["latency.spike"],
           thresholds: { latency_ms: 2500, window_minutes: 10, legacy_key: 1 },
           provider: "smtp",
-          provider_config: { host: "smtp.example.com", port: 587 },
+          provider_config: {
+            host: "smtp.example.com",
+            port: 587,
+            from_email: "alerts@example.com",
+          },
           cooldown_minutes: 15,
           is_active: true,
         }}
@@ -179,7 +185,11 @@ describe("EmailAlertDialog (R7 alerts)", () => {
           events: ["error.occurred"],
           thresholds: { error_rate_percent: 0, cost_usd: 3, legacy_key: 2 },
           provider: "smtp",
-          provider_config: { host: "smtp.example.com", port: 587 },
+          provider_config: {
+            host: "smtp.example.com",
+            port: 587,
+            from_email: "alerts@example.com",
+          },
           cooldown_minutes: 5,
           is_active: true,
         }}
@@ -206,10 +216,9 @@ describe("EmailAlertDialog (R7 alerts)", () => {
     const rate = screen.getByLabelText(/Error rate \(%\)/);
     await user.clear(rate);
     await user.type(rate, "150");
+    await user.tab();
 
-    await user.click(screen.getByRole("button", { name: "Create" }));
-
-    expect(mockCreateMutate).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
     expect(
       screen.getByText(/error rate must be above 0 and at most 100/i),
     ).toBeInTheDocument();
