@@ -8,7 +8,7 @@ from urllib.parse import urlsplit, urlunsplit
 from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from django.core.validators import MinValueValidator, URLValidator
+from django.core.validators import URLValidator
 from pydantic import ValidationError as ContractValidationError
 from rest_framework import serializers
 
@@ -1105,20 +1105,17 @@ class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
     class LimitField(serializers.IntegerField):
         def __init__(self, **kwargs):
             super().__init__(min_value=0, **kwargs)
-            # Keep min_value=0 for OpenAPI schema generation while still
-            # allowing an existing row to echo back its unchanged stored value.
-            self.validators = [
-                v for v in self.validators if not isinstance(v, MinValueValidator)
-            ]
 
-        def to_internal_value(self, data):
-            value = super().to_internal_value(data)
-            if value < 0 and (
-                not self.field_name
-                or value != getattr(self.parent.instance, self.field_name, None)
+        def run_validators(self, value):
+            if (
+                isinstance(value, int)
+                and value < 0
+                and self.field_name
+                and self.parent is not None
+                and value == getattr(self.parent.instance, self.field_name, None)
             ):
-                self.fail("min_value", min_value=0)
-            return value
+                return
+            super().run_validators(value)
 
     default_timeout_seconds = LimitField(required=False)
     max_concurrent = LimitField(required=False)

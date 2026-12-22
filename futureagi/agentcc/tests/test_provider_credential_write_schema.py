@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 import pytest
+from django.core.validators import MinValueValidator
 
 from agentcc.serializers.provider_credential import (
     AgentccProviderCredentialCreateSerializer,
@@ -25,7 +26,12 @@ def test_provider_credential_write_serializers_declare_non_negative_limits(
 ):
     serializer = serializer_cls()
     for field_name in LIMIT_FIELDS:
-        assert serializer.fields[field_name].min_value == 0
+        field = serializer.fields[field_name]
+        assert field.min_value == 0
+        assert any(
+            isinstance(validator, MinValueValidator) and validator.limit_value == 0
+            for validator in field.validators
+        )
 
 
 @pytest.mark.parametrize("field_name", LIMIT_FIELDS)
@@ -95,11 +101,14 @@ def test_viewset_write_actions_declare_write_request_body_schemas():
         create_overrides.get("request_body")
         is AgentccProviderCredentialCreateSerializer
     )
+    assert create_overrides.get("runtime_request_validation") is True
     assert (
         update_overrides.get("request_body")
         is AgentccProviderCredentialUpdateSerializer
     )
+    assert update_overrides.get("runtime_request_validation") is True
     assert (
         partial_overrides.get("request_body")
         is AgentccProviderCredentialUpdateSerializer
     )
+    assert partial_overrides.get("runtime_request_validation") is True
