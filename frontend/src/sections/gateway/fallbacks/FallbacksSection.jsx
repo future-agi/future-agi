@@ -31,19 +31,8 @@ import {
 import Section from "src/components/section";
 import { LoadingButton } from "@mui/lab";
 import SvgColor from "src/components/svg-color";
-import { visuallyHidden } from "@mui/utils";
 import { paths } from "src/routes/paths";
-import {
-  GatewayEmptyState,
-  GatewayPageFrame,
-  InfoHint,
-} from "../components/frame";
-import {
-  FIELD_LABEL_OFFSET,
-  FIELD_ROW_KEEP,
-  atFieldSx,
-  fieldRowSx,
-} from "../components/frame/fieldRow";
+import { GatewayEmptyState, GatewayPageFrame } from "../components/frame";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useFallbackRemoval } from "./hooks/useFallbackRemoval";
@@ -61,6 +50,7 @@ import {
 import { useGatewayContext } from "../context/useGatewayContext";
 import { Glyph } from "../settings/ui";
 import { GATEWAY_MONO } from "../utils/fonts";
+import { dsRadius, dsSize } from "src/theme/ds-tokens";
 
 import { MAX_MODEL_FALLBACKS, FALLBACK_LIMIT_MESSAGE } from "./fallbackLimits";
 import FallbackChainWarning from "./FallbackChainWarning";
@@ -75,6 +65,12 @@ const DEFAULT_FAILOVER_CODES = [429, 500, 502, 503, 504];
 // DefaultRetry- and DefaultCBStatusCodes), so an unset list shows what runs.
 const DEFAULT_RETRY_CODES = [429, 500, 502, 503, 504];
 const DEFAULT_CB_CODES = [429, 500, 502, 503, 504];
+const CHAIN_ROW_HEIGHT = dsSize.control.md;
+const SWITCH_LABEL_ON_CONTENT_EDGE = { ml: "-7px", mr: 0 };
+const SWITCH_LABEL_BESIDE_FIELDS = {
+  ...SWITCH_LABEL_ON_CONTENT_EDGE,
+  minHeight: CHAIN_ROW_HEIGHT,
+};
 
 // Fallbacks save the org's gateway config, as the Org config editor does:
 // only an organization Owner or Admin changes them (useGatewayAdmin). For
@@ -104,17 +100,10 @@ const ConfigSection = ({
   // The chevron is the accessible toggle, and the on/off switch sits beside
   // it, never inside a button (axe nested-interactive).
   return (
-    <Section
-      variant="panel"
-      component="section"
-      data-testid={testId}
-      sx={{ p: 0, overflow: "hidden" }}
-    >
+    <Section variant="panel" component="section" data-testid={testId}>
       <Box
         onClick={toggle}
         sx={{
-          px: { xs: 2, sm: 3 },
-          py: 1.5,
           cursor: "pointer",
           userSelect: "none",
           display: "flex",
@@ -124,7 +113,7 @@ const ConfigSection = ({
         }}
       >
         <Box sx={{ minWidth: 0 }}>
-          <Typography component="h2" typography="m3">
+          <Typography component="h2" typography="s1" fontWeight={600}>
             {title}
           </Typography>
           {subtitle && (
@@ -159,8 +148,8 @@ const ConfigSection = ({
             <SvgColor
               src="/assets/icons/custom/lucide--chevron-down.svg"
               sx={{
-                width: 16,
-                height: 16,
+                width: 14,
+                height: 14,
                 color: "text.secondary",
                 transform: open ? "rotate(180deg)" : "none",
               }}
@@ -169,21 +158,13 @@ const ConfigSection = ({
         </Stack>
       </Box>
       {note && (
-        <Box
-          sx={{ px: { xs: 2, sm: 3 }, pb: 1.5 }}
-          onClick={(e) => e.stopPropagation()}
-        >
+        <Box sx={{ mt: 1 }} onClick={(e) => e.stopPropagation()}>
           {note}
         </Box>
       )}
       <Collapse in={open} id={bodyId}>
-        <Divider />
-        <Box
-          sx={{ px: { xs: 2, sm: 3 }, py: 2 }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {children}
-        </Box>
+        <Divider sx={{ my: 1.5 }} />
+        <Box onClick={(e) => e.stopPropagation()}>{children}</Box>
       </Collapse>
     </Section>
   );
@@ -242,15 +223,16 @@ const StatusCodeChips = ({ codes, onChange, defaults }) => {
           />
         ))}
         {codes.length === 0 && (
-          <Typography variant="caption" color="text.secondary">
+          <Typography typography="s2" color="text.secondary">
             No status codes configured
           </Typography>
         )}
       </Stack>
-      <Stack direction="row" spacing={1} alignItems="center" sx={fieldRowSx}>
+      <Stack direction="row" spacing={1} alignItems="center">
         <TextField
           size="small"
-          label="Status code"
+          placeholder="Add code..."
+          inputProps={{ "aria-label": "Add a status code" }}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && handleAdd()}
@@ -324,45 +306,68 @@ const FallbackChainEditor = ({
     );
   };
 
+  const showAddHint = !atLimit && !readOnly;
+  const removeChainButton = readOnly ? (
+    <GatewayAdminOnly allowed={false}>
+      <IconButton size="small" aria-label="Remove this chain" disabled>
+        <Glyph name="delete" />
+      </IconButton>
+    </GatewayAdminOnly>
+  ) : (
+    <Tooltip title="Remove this chain">
+      <IconButton
+        size="small"
+        onClick={() => requestRemoval(primaryModel, onRemove, "fallback chain")}
+        aria-label="Remove this chain"
+        sx={{ color: "text.secondary" }}
+      >
+        <Glyph name="delete" />
+      </IconButton>
+    </Tooltip>
+  );
+
   return (
     <Box
+      data-testid="fallback-chain"
       sx={{
-        py: 1.5,
-        borderBottom: "1px solid",
+        p: 1.5,
+        border: "1px solid",
         borderColor: "divider",
+        borderRadius: `${dsRadius.md}px`,
       }}
     >
       {confirmation}
-      <Box>
+      <Stack direction="row" alignItems="flex-start" gap={1}>
         <Stack
           direction="row"
           alignItems="center"
-          spacing={1}
+          gap={1}
           flexWrap="wrap"
           useFlexGap
-          sx={fieldRowSx}
+          sx={{ flex: 1, minWidth: 0 }}
         >
-          {/* Each step stays on one line; a narrow screen breaks the chain
-              only between steps, never inside one. */}
           <Stack
-            className={FIELD_ROW_KEEP}
             direction="row"
             alignItems="center"
-            spacing={1}
+            gap={1}
             flexWrap="nowrap"
-            sx={{ minWidth: 0, ...fieldRowSx }}
+            sx={{ minWidth: 0 }}
           >
-            <Chip label="Primary" size="small" variant="outlined" />
+            <Typography
+              typography="s1"
+              fontWeight={500}
+              color="text.primary"
+              sx={{ flexShrink: 0 }}
+            >
+              Primary
+            </Typography>
             <TextField
               select
               size="small"
-              label="Primary model"
               value={primaryModel}
               onChange={handlePrimaryChange}
               disabled={readOnly}
               inputProps={{ "aria-label": "Primary model" }}
-              // Named by the aria-label alone, not label plus value.
-              SelectProps={{ labelId: undefined }}
               sx={{ minWidth: 180 }}
             >
               {primaryChoices.map((m) => (
@@ -384,33 +389,30 @@ const FallbackChainEditor = ({
             <Stack
               key={i}
               data-testid="fallback-step"
-              className={FIELD_ROW_KEEP}
               direction="row"
               alignItems="center"
-              spacing={1}
+              gap={1}
               flexWrap="nowrap"
-              sx={{ minWidth: 0, maxWidth: "100%", ...fieldRowSx }}
+              sx={{ minWidth: 0, maxWidth: "100%" }}
             >
               <Glyph
                 name="arrow"
                 sx={{ color: "text.secondary", flexShrink: 0 }}
               />
-              <Chip
-                label={`#${i + 1}`}
-                size="small"
-                variant="outlined"
-                sx={{ minWidth: 32, flexShrink: 0 }}
-              />
+              <Typography
+                typography="s1"
+                color="text.secondary"
+                sx={{ flexShrink: 0 }}
+              >
+                {i + 1}
+              </Typography>
               <TextField
                 select
                 size="small"
-                label={`Fallback ${i + 1}`}
                 value={fb}
                 onChange={(e) => handleFallbackChange(i, e.target.value)}
                 disabled={readOnly}
                 inputProps={{ "aria-label": `Fallback ${i + 1}` }}
-                SelectProps={{ labelId: undefined }}
-                // At phone width the select gives way, not the step number.
                 sx={{
                   minWidth: { xs: 0, sm: 180 },
                   flex: { xs: 1, sm: "0 0 auto" },
@@ -441,77 +443,74 @@ const FallbackChainEditor = ({
               </GatewayAdminOnly>
             </Stack>
           ))}
-
-          <TextField
-            select
-            size="small"
-            label="New fallback"
-            inputProps={{ "aria-label": `New fallback for ${primaryModel}` }}
-            // The visible label stays "New fallback"; the select is named for
-            // its primary, so each chain's add-select says which chain it
-            // adds to (a label id would name it "New fallback" only).
-            SelectProps={{ labelId: undefined }}
-            value={models.includes(newFallback) ? newFallback : ""}
-            onChange={(e) => setNewFallback(e.target.value)}
-            disabled={readOnly || atLimit || models.length === 0}
-            sx={{ minWidth: 180 }}
-          >
-            <MenuItem value="" disabled>
-              Choose a model
-            </MenuItem>
-            {models.map((model) => (
-              <MenuItem key={model} value={model}>
-                {model}
-              </MenuItem>
-            ))}
-          </TextField>
-          <GatewayAdminOnly allowed={!readOnly}>
-            <Button
-              variant="outlined"
-              size="small"
-              onClick={handleAddFallback}
-              disabled={
-                readOnly ||
-                atLimit ||
-                !newFallback.trim() ||
-                !models.includes(newFallback)
-              }
-              startIcon={<Glyph name="add" />}
-            >
-              Add fallback
-            </Button>
-          </GatewayAdminOnly>
-
-          {onRemove &&
-            (readOnly ? (
-              <Box sx={{ ml: "auto" }}>
-                <GatewayAdminOnly allowed={false}>
-                  <IconButton
-                    size="small"
-                    aria-label="Remove this chain"
-                    disabled
-                  >
-                    <Glyph name="delete" />
-                  </IconButton>
-                </GatewayAdminOnly>
-              </Box>
-            ) : (
-              <Tooltip title="Remove this chain">
-                <IconButton
-                  size="small"
-                  onClick={() =>
-                    requestRemoval(primaryModel, onRemove, "fallback chain")
-                  }
-                  aria-label="Remove this chain"
-                  sx={{ ml: "auto", color: "text.secondary" }}
-                >
-                  <Glyph name="delete" />
-                </IconButton>
-              </Tooltip>
-            ))}
         </Stack>
-        {!atLimit && !readOnly && (
-          <Typography variant="caption" color="text.secondary">
+        {onRemove && (
+          <Stack
+            justifyContent="center"
+            sx={{ minHeight: CHAIN_ROW_HEIGHT, flexShrink: 0 }}
+          >
+            {removeChainButton}
+          </Stack>
+        )}
+      </Stack>
+
+      <Stack
+        direction="row"
+        alignItems="flex-end"
+        gap={1}
+        flexWrap="wrap"
+        useFlexGap
+        sx={{ mt: 1.5 }}
+      >
+        <TextField
+          select
+          size="small"
+          label="New fallback"
+          inputProps={{ "aria-label": `New fallback for ${primaryModel}` }}
+          SelectProps={{
+            labelId: undefined,
+            displayEmpty: true,
+            renderValue: (value) =>
+              value || (
+                <Box component="span" sx={{ color: "text.disabled" }}>
+                  Choose a model
+                </Box>
+              ),
+          }}
+          value={models.includes(newFallback) ? newFallback : ""}
+          onChange={(e) => setNewFallback(e.target.value)}
+          disabled={readOnly || atLimit || models.length === 0}
+          sx={{ minWidth: 180 }}
+        >
+          <MenuItem value="" disabled>
+            Choose a model
+          </MenuItem>
+          {models.map((model) => (
+            <MenuItem key={model} value={model}>
+              {model}
+            </MenuItem>
+          ))}
+        </TextField>
+        <GatewayAdminOnly allowed={!readOnly}>
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={handleAddFallback}
+            disabled={
+              readOnly ||
+              atLimit ||
+              !newFallback.trim() ||
+              !models.includes(newFallback)
+            }
+            startIcon={<Glyph name="add" />}
+          >
+            Add fallback
+          </Button>
+        </GatewayAdminOnly>
+      </Stack>
+      <Stack spacing={0.5} sx={{ mt: showAddHint || atLimit ? 1 : 0 }}>
+        {showAddHint && (
+          <Typography typography="s2" color="text.secondary">
             Choose a model, then select Add fallback to append it. Only added
             models are saved.
           </Typography>
@@ -523,11 +522,11 @@ const FallbackChainEditor = ({
           }
         />
         {atLimit && (
-          <Typography variant="caption" color="text.secondary" role="status">
+          <Typography typography="s2" color="text.secondary" role="status">
             {FALLBACK_LIMIT_MESSAGE}
           </Typography>
         )}
-      </Box>
+      </Stack>
     </Box>
   );
 };
@@ -582,11 +581,11 @@ const ModelTimeoutsEditor = ({ timeouts, onChange, models }) => {
           ))}
         </Stack>
       ) : (
-        <Typography variant="body2" color="text.secondary">
+        <Typography typography="s2" color="text.secondary">
           No model-specific timeouts. Gateway defaults apply.
         </Typography>
       )}
-      <Stack direction="row" spacing={1} alignItems="center" sx={fieldRowSx}>
+      <Stack direction="row" spacing={1} alignItems="flex-end">
         <TextField
           select
           size="small"
@@ -631,7 +630,6 @@ const RetryApplyButton = ({ canEdit, disabled, busy, onApply }) => {
   return (
     <GatewayAdminOnly allowed={canEdit}>
       <LoadingButton
-        variant="outlined"
         color="inherit"
         loading={busy === "apply" || reloadConfig.isPending}
         disabled={disabled || reloadConfig.isPending}
@@ -866,7 +864,6 @@ const FallbacksSection = () => {
   if (error && !hasChanges && !applyStatus) {
     return frame(
       <GatewayEmptyState
-        variant="error"
         icon="fallbacks"
         title="Couldn't load the fallback config"
         description={error.message || "The config request failed."}
@@ -888,7 +885,7 @@ const FallbacksSection = () => {
       <GatewayEmptyState
         icon="fallbacks"
         title="No models to fall back to yet"
-        description="Fallback chains retry a failed request on a backup model. Add a provider with a model first."
+        description="Fallback chains send a request to a backup model when the primary one fails. Add a provider with at least one model first."
         actionLabel="Open Providers"
         onAction={() => navigate(paths.dashboard.gateway.providers)}
       />,
@@ -925,10 +922,10 @@ const FallbacksSection = () => {
           </Alert>
         )}
         {applyStatus === "applied" && (
-          <Typography typography="s2" color="text.secondary" role="status">
+          <Alert severity="success" role="status">
             Saved config applied.{" "}
             {hasChanges && "Your newer edits still need to be saved."}
-          </Typography>
+          </Alert>
         )}
         {saveFailed && (
           <Alert severity="error">
@@ -973,17 +970,10 @@ const FallbacksSection = () => {
           </Alert>
         ) : (
           (discoveryPending || providersFetching) && (
-            <Box
-              role="status"
-              aria-busy="true"
-              sx={{ display: "flex", alignItems: "center", gap: 1 }}
-            >
-              <Skeleton variant="text" width={160} />
-              <Box component="span" sx={visuallyHidden}>
-                Loading available models. Your chains are kept while the model
-                list refreshes.
-              </Box>
-            </Box>
+            <Alert severity="info" role="status">
+              Loading available models. Your chains are kept while the model
+              list refreshes.
+            </Alert>
           )
         )}
         {/* ---- Model Fallback Chains ---- */}
@@ -996,7 +986,7 @@ const FallbacksSection = () => {
           onToggle={(v) => updateDraft("fallback_enabled", v)}
           note={
             !chainsOn && fallbackChains.length > 0 ? (
-              <Typography typography="s2" color="status.warning.fg">
+              <Typography typography="s2" color="warning.main">
                 Saved but not tried: fallbacks are off. Turn the switch on and
                 save to use these chains.
               </Typography>
@@ -1005,11 +995,9 @@ const FallbacksSection = () => {
         >
           <Stack spacing={2}>
             <Typography typography="s2" color="text.secondary">
-              Until you set this switch, chains run whenever one exists.
-              <InfoHint
-                label="About fallback triggers"
-                title="A request moves down its chain on the Provider failover status codes (429, 500, 502, 503 and 504 when none are set)."
-              />
+              Until you turn this switch on or off, chains run whenever one
+              exists. A request moves down its chain on the Provider failover
+              status codes (429, 500, 502, 503 and 504 when none are set).
             </Typography>
 
             {/* Chains */}
@@ -1040,6 +1028,7 @@ const FallbacksSection = () => {
               <GatewayAdminOnly allowed={canEdit}>
                 <Button
                   variant="outlined"
+                  size="small"
                   onClick={handleAddChain}
                   disabled={!canEdit || !unusedPrimary}
                   startIcon={<Glyph name="add" />}
@@ -1078,14 +1067,12 @@ const FallbacksSection = () => {
           testId="fallbacks-section-failover"
           enabled={providerFailoverOn(draft)}
           onToggle={(v) => updateNested("failover", "enabled", v)}
-          note={
+        >
+          <Stack spacing={2}>
             <Typography typography="s2" color="text.secondary">
               {PROVIDER_LOCK_FAILOVER_NOTE}
             </Typography>
-          }
-        >
-          <Stack spacing={2}>
-            <Grid container spacing={2}>
+            <Grid container spacing={2} alignItems="flex-end">
               <Grid item xs={12} sm={4}>
                 <TextField
                   disabled={!canEdit}
@@ -1126,35 +1113,29 @@ const FallbacksSection = () => {
                 />
               </Grid>
               <Grid item xs={12} sm={4}>
-                {/* Level with the fields' boxes, not their labels. */}
-                <Box
-                  sx={{ ...atFieldSx, mt: { xs: 0, sm: FIELD_LABEL_OFFSET } }}
-                >
-                  <FormControlLabel
-                    control={
-                      <GatewayAdminOnly allowed={canEdit}>
-                        <Switch
-                          size="small"
-                          disabled={!canEdit}
-                          checked={failoverOnTimeout(draft)}
-                          inputProps={{ "aria-label": "Failover on timeout" }}
-                          onChange={(e) =>
-                            updateNested(
-                              "failover",
-                              "on_timeout",
-                              e.target.checked,
-                            )
-                          }
-                        />
-                      </GatewayAdminOnly>
-                    }
-                    label={
-                      <Typography typography="s1">
-                        Failover on timeout
-                      </Typography>
-                    }
-                  />
-                </Box>
+                <FormControlLabel
+                  control={
+                    <GatewayAdminOnly allowed={canEdit}>
+                      <Switch
+                        size="small"
+                        disabled={!canEdit}
+                        checked={failoverOnTimeout(draft)}
+                        inputProps={{ "aria-label": "Failover on timeout" }}
+                        onChange={(e) =>
+                          updateNested(
+                            "failover",
+                            "on_timeout",
+                            e.target.checked,
+                          )
+                        }
+                      />
+                    </GatewayAdminOnly>
+                  }
+                  label={
+                    <Typography typography="s1">Failover on timeout</Typography>
+                  }
+                  sx={SWITCH_LABEL_BESIDE_FIELDS}
+                />
               </Grid>
             </Grid>
 
@@ -1258,7 +1239,7 @@ const FallbacksSection = () => {
                 </GatewayAdminOnly>
               }
               label={<Typography typography="s1">Retry on timeout</Typography>}
-              sx={{ alignSelf: "flex-start" }}
+              sx={{ ...SWITCH_LABEL_ON_CONTENT_EDGE, alignSelf: "flex-start" }}
             />
 
             <Box>
@@ -1287,13 +1268,11 @@ const FallbacksSection = () => {
           testId="fallbacks-section-breaker"
           enabled={circuitBreaker.enabled ?? false}
           onToggle={(v) => updateNested("circuit_breaker", "enabled", v)}
-          note={
+        >
+          <Stack spacing={2}>
             <Typography typography="s2" color="text.secondary">
               {PROVIDER_LOCK_FAILOVER_NOTE}
             </Typography>
-          }
-        >
-          <Stack spacing={2}>
             <Grid container spacing={2}>
               <Grid item xs={6} sm={4}>
                 <TextField
@@ -1397,6 +1376,7 @@ const FallbacksSection = () => {
           sx={{
             position: "sticky",
             bottom: 16,
+            borderColor: "primary.main",
             zIndex: 1,
           }}
         >
@@ -1406,7 +1386,7 @@ const FallbacksSection = () => {
             alignItems={{ xs: "stretch", sm: "center" }}
             gap={1}
           >
-            <Typography typography="s1">
+            <Typography typography="s1" fontWeight={500}>
               You have unsaved changes. Save stores them and tries to apply them
               to the gateway.
             </Typography>

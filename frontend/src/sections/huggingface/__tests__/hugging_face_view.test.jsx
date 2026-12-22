@@ -18,6 +18,16 @@ vi.mock("src/utils/Mixpanel", () => ({
   Events: {},
   PropertyName: {},
 }));
+// The route opens the catalog only when the server allows Hugging Face import.
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useCapabilities: () => ({
+    data: { features: { huggingface_import: { allowed: true } } },
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
+}));
 
 const sourceId = "example/synthetic-rows";
 const detail = {
