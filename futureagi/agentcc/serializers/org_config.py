@@ -116,7 +116,11 @@ def _gateway_reads_ip(entry: object) -> bool:
     return True
 
 
-def ip_acl_error(ip_acl: object) -> str | None:
+def ip_acl_error(
+    ip_acl: object,
+    *,
+    remedy: str = "Remove it, or enter it like 203.0.113.7 or 203.0.113.0/24.",
+) -> str | None:
     """Return an error naming the first entry the gateway cannot use.
 
     A list that is turned off is not checked: it blocks nothing, and one stored
@@ -139,8 +143,7 @@ def ip_acl_error(ip_acl: object) -> str | None:
             if not _gateway_reads_ip(entry):
                 return (
                     f"The IP {key} list has an entry that is not an IP address or "
-                    f"CIDR range: '{str(entry)[:64]}'. Remove it, or enter it like "
-                    "203.0.113.7 or 203.0.113.0/24."
+                    f"CIDR range: '{str(entry)[:64]}'. {remedy}"
                 )
     return None
 

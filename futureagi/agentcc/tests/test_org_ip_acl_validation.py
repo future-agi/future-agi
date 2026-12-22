@@ -133,6 +133,7 @@ def test_turning_a_bad_list_back_on_is_refused(auth_client, user):
         UPDATE_CONFIG, {"ip_acl": {"enabled": True}}, format="json"
     )
     assert response.status_code == 400, response.json()
+    assert f"'{BAD}'" in str(response.json())
 
 
 @pytest.mark.integration
@@ -142,4 +143,6 @@ def test_rolling_back_to_a_bad_list_is_refused(auth_client, user):
     _store(user, version=2)
     response = auth_client.post(f"{ORG_CONFIGS}{old.id}/activate/")
     assert response.status_code == 400, response.json()
+    assert f"'{BAD}'" in str(response.json())
+    assert "Activate another version" in str(response.json())
     assert _active(user).version == 2

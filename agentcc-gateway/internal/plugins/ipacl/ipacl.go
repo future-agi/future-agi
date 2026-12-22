@@ -50,6 +50,10 @@ func New(cfg config.IPACLConfig, tenantStore *tenant.Store) *Plugin {
 			slog.Warn("ip_acl: invalid deny entry, skipping", "entry", cidr)
 		}
 	}
+	if p.enabled && p.restricted && len(p.allow) == 0 {
+		slog.Warn("ip_acl: no allow entry is a valid IP address or CIDR range, denying all requests",
+			"entries", len(cfg.Allow))
+	}
 
 	return p
 }
@@ -196,6 +200,11 @@ func (p *Plugin) getOrgNets(orgID string, acl *tenant.IPACLConfig) *orgACLNets {
 		} else {
 			slog.Warn("ip_acl: invalid org deny entry, skipping", "org_id", orgID, "entry", cidr)
 		}
+	}
+
+	if len(acl.Allow) > 0 && len(nets.allow) == 0 {
+		slog.Warn("ip_acl: no org allow entry is a valid IP address or CIDR range, denying all requests of the org",
+			"org_id", orgID, "entries", len(acl.Allow))
 	}
 
 	p.orgNets.Store(orgID, nets)

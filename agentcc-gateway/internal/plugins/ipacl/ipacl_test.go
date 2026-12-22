@@ -1,8 +1,11 @@
 package ipacl
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net"
+	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -242,16 +245,52 @@ func TestPlugin_AllowListWithNoUsableEntry_Denies(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			defer slog.SetDefault(prev)
+
 			tenants := tenant.NewStore()
 			tenants.Set("org-a", &tenant.OrgConfig{IPACL: tc.org})
-			rc := newRC("8.8.8.8")
-			defer rc.Release()
-			rc.Metadata[tenant.MetadataKeyOrgID] = "org-a"
-			if got := New(tc.node, tenants).ProcessRequest(context.Background(), rc).Action; got != tc.want {
-				t.Fatalf("action = %d, want %d", got, tc.want)
+			p := New(tc.node, tenants)
+			for range 2 {
+				if got := orgAction(p, "8.8.8.8"); got != tc.want {
+					t.Fatalf("action = %d, want %d", got, tc.want)
+				}
+			}
+			// Said once per list, not on every request.
+			warnings := 0
+			if tc.want == pipeline.ShortCircuit {
+				warnings = 1
+			}
+			if got := strings.Count(logs.String(), "denying all requests"); got != warnings {
+				t.Fatalf("%d warnings that all requests are denied, want %d:\n%s", got, warnings, logs.String())
 			}
 		})
 	}
+}
+
+func TestPlugin_OrgAllowListWithOneBadEntry_EnforcesTheGoodOne(t *testing.T) {
+	tenants := tenant.NewStore()
+	tenants.Set("org-a", &tenant.OrgConfig{IPACL: &tenant.IPACLConfig{
+		Enabled: true, Allow: []string{"203.0.113.0/33", "198.51.100.0/24"},
+	}})
+	p := New(config.IPACLConfig{}, tenants)
+	for ip, want := range map[string]pipeline.Action{
+		"198.51.100.7": pipeline.Continue,
+		"203.0.113.7":  pipeline.ShortCircuit,
+	} {
+		if got := orgAction(p, ip); got != want {
+			t.Errorf("%s: action = %d, want %d", ip, got, want)
+		}
+	}
+}
+
+func orgAction(p *Plugin, ip string) pipeline.Action {
+	rc := newRC(ip)
+	defer rc.Release()
+	rc.Metadata[tenant.MetadataKeyOrgID] = "org-a"
+	return p.ProcessRequest(context.Background(), rc).Action
 }
 
 func TestPlugin_Counts(t *testing.T) {

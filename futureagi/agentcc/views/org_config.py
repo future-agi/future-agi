@@ -673,7 +673,10 @@ class AgentccOrgConfigViewSet(
             reason = reason or guardrails_remediation_error(instance.guardrails or {})
             # Nor with an IP list entry the gateway cannot use: an allow list of
             # only such entries blocks every call.
-            reason = reason or ip_acl_error(instance.ip_acl)
+            reason = reason or ip_acl_error(
+                instance.ip_acl,
+                remedy="Activate another version, or save a corrected list.",
+            )
             if reason:
                 return self._gm.bad_request(reason)
             # The key-policy rules a save applies: an older version can hold an
