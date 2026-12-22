@@ -150,12 +150,14 @@ from agentcc.services.budget_validation import budget_keys_validation_error
 from agentcc.services.config_push import (
     _RULE_TO_REGISTRY,
     GATEWAY_SYNC_WARNING,
+    SecretInConfig,
     error_log_fields,
     kept_extra_config_secrets,
     lock_org_payload,
     measure_org_payload,
     provider_write_error,
     push_all_org_configs_activity,
+    push_only_secret_paths,
     push_org_config,
     refuse_new_routing_secrets,
     resolve_org_log_storage_mode,
@@ -199,6 +201,7 @@ from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
     contains_plaintext_guardrail_secret,
     mask_org_config_secrets,
+    refuse_ciphertext,
     refuse_control_characters,
     restore_mcp_secrets,
     restore_mcp_server_secrets,
@@ -1348,16 +1351,23 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 "audit",
                 "model_database",
                 "model_map",
+                "managed_models",
             }
             invalid = set(config_patch.keys()) - allowed_fields
             if invalid:
                 return self._gm.bad_request(
                     f"Unknown config fields: {', '.join(sorted(invalid))}"
                 )
+            if secret_paths := push_only_secret_paths(
+                managed_models=config_patch.get("managed_models"),
+                routing=config_patch.get("routing"),
+            ):
+                raise SecretInConfig(secret_paths)
             # Checked as sent, before stored credentials are put back in.
             for field in MASKED_SECTIONS:
                 if field in config_patch:
                     refuse_control_characters(field, config_patch[field])
+                    refuse_ciphertext(field, config_patch[field])
 
             def _deep_merge(base, patch):
                 """Recursively merge patch into base. None values = delete."""
@@ -2875,6 +2885,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             name = request.validated_data["name"]
             channel = dict(request.validated_data["channel"])
             refuse_control_characters("alerting", {"channels": [channel]})
+            refuse_ciphertext("alerting", {"channels": [channel]})
 
             def updater(cfg):
                 value = edit_alert_channel(cfg.alerting, name, channel)
@@ -3743,9 +3754,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     audit=active_config.audit,
                     model_database=active_config.model_database,
                     model_map=active_config.model_map,
-                    managed_models=active_config.managed_models,
-                    tools=active_config.tools,
-                    identity=active_config.identity,
+                    managed_models=copy.deepcopy(active_config.managed_models),
+                    tools=copy.deepcopy(active_config.tools),
+                    identity=copy.deepcopy(active_config.identity),
                     is_active=True,
                     created_by=user,
                     change_description=desc or f"Config update v{next_version}",

@@ -2747,7 +2747,65 @@ class Updater:
                              f"`{self._command('apply --acknowledge-stale-stage')}`.")
             else:
                 self.say(f"Updated to {target}. Receipt: {path}")
+                self._harness_versions_backfill()
             return path
+
+    def _harness_versions_backfill(self) -> None:
+        """Run the harness versions backfill once, after a manual apply restarted the stack.
+
+        The one-shot operator command ./bin/install runs (SERVICE_TYPE=bootstrap,
+        STARTUP_DB_MUTATION_MODE=operator) in the app service: `app` on Standalone,
+        `backend` on Distributed and production (install.py's markers of each
+        stack). Only the state and counts of its last result line are printed. It
+        reports and never fails: the apply's result, receipt and journal stay as
+        they are, and the message names the command to run it again. A run under
+        an automation guard (scheduled) never starts it: an unattended database
+        change needs its own qualification.
+        """
+
+        if self.automation_guard is not None:
+            return
+        from .install import DISTRIBUTED_ONLY_SERVICES, STANDALONE_ONLY_SERVICES
+        service = (STANDALONE_ONLY_SERVICES[0] if self.installation.mode == "standalone"
+                   else DISTRIBUTED_ONLY_SERVICES[0])
+        words = ["exec", "-T", "-e", "SERVICE_TYPE=bootstrap", "-e", "STARTUP_DB_MUTATION_MODE=operator", service,
+                 "python", "manage.py", "harness_versions_backfill", "--auto"]
+        compose = self.installation.compose_hint()
+        again = f"Run it again with: {compose} {' '.join(words)}"
+        try:
+            result = self.installation.compose_run(*words, check=False)
+        except Exception as exc:  # noqa: BLE001 - cannot start it, or ownership changed: report, the update stands
+            # The error's type only: its text could carry a command line.
+            self.say(f"Warning: the harness versions backfill could not run ({type(exc).__name__}). "
+                     f"The update is done. {again}")
+            return
+        line = ""
+        for text in result.stdout.splitlines():
+            if text.startswith("Harness versions backfill: state="):
+                line = text
+        found = re.match(r"Harness versions backfill: state=([a-z_]+)", line)
+        state = found.group(1) if found else ""
+        numbers = {}
+        for key in ("total", "processed", "succeeded", "failed", "skipped", "busy_organizations"):
+            count = re.search(rf"(?:^|\s){key}=(\d+)(?=\s|$)", line)
+            if count:
+                numbers[key] = count.group(1)
+        counts = "".join(f" {key}={value}" for key, value in numbers.items())
+        if result.returncode == 0 and state == "complete":
+            self.say(f"Harness versions backfilled ({numbers.get('processed', '0')} environments)")
+        elif result.returncode == 0 and state == "off":
+            self.say("Harness versioning is off (HARNESS_VERSIONING_ENABLED=false); no backfill")
+        elif result.returncode == 0 and state == "already_running":
+            self.say("A backfill is already running; check versioning status for progress.")
+        elif result.returncode == 0 and not state:
+            self.say(f"Warning: the harness versions backfill printed no result. {again}")
+        elif result.returncode == 0:
+            self.say(f"Warning: the harness versions backfill ended with state={state}{counts}. {again}")
+        else:
+            shown = f", state={state}{counts}" if state else ""
+            self.say(f"Warning: harness versions backfill failed (exit {result.returncode}{shown}). The update is "
+                     f"done. It is a one-shot command in the {service} service; its service log: "
+                     f"{compose} logs {service}. {again}")
 
     @staticmethod
     def _component_record(item: Mapping[str, Any]) -> Dict[str, Any]:
