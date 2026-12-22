@@ -8,7 +8,7 @@ import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 import type { TestActor } from '../../lib/provisioning';
 import { resolveBackendContainer, runSeedScript, seedSuffix } from '../../lib/simulate-seed';
-import type { StateProbe } from '../../lib/state-probe';
+import { POLL, type StateProbe } from '../../lib/state-probe';
 
 // One browser action's first-paint budget (e2e/README.md).
 const UI_READY = 60_000;
@@ -61,6 +61,11 @@ const CERTIFICATION_STATUS = {
   REJECTED: 'rejected',
 } as const;
 
+// Pinned from futureagi/simulate/services/env_hub/certification.py (CertificationErrorCode).
+const CERTIFICATION_ERROR_CODE = {
+  CERTIFICATION_IN_PROGRESS: 'env_hub_certification_in_progress',
+} as const;
+
 const CHECK_STATUS = {
   WAITING: 'waiting',
   PASSED: 'passed',
@@ -110,10 +115,20 @@ interface SubmissionAcceptedPayload {
   checks: Array<{ id: string; status: string; detail: string }>;
 }
 
+interface SubmissionDetailPayload {
+  id: string;
+  certification_status: string;
+}
+
 interface PreparedArchivesResult {
   certifiedArchiveB64: string;
   invalidArchiveB64: string;
   rejectedArchiveB64: string;
+}
+
+interface AutoDispatchedJob {
+  jobId: string;
+  baseUrl: string;
 }
 
 interface CertifiedCompletionResult {
@@ -124,6 +139,9 @@ interface CertifiedCompletionResult {
   environmentReleaseId: string;
   suiteReleaseId: string;
   publicSuiteReleaseId: string;
+  contentionStatus: number;
+  contentionCode: string;
+  autoDispatchedJobs: AutoDispatchedJob[];
 }
 
 interface RejectedCompletionResult {
@@ -151,11 +169,16 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from omega_hub.services import email_verification
 from simulate.models import EnvHubVersion, HostedHarnessJob
-from simulate.models.env_hub import EnvHubAnswerExposure, EnvHubPackaging
+from simulate.models.env_hub import (
+    EnvHubAnswerExposure,
+    EnvHubCertification,
+    EnvHubPackaging,
+)
 from simulate.services import harness_releases
 from simulate.services.env_hub import packages as env_hub_packages
 from simulate.services.env_hub.certification import (
     ENV_HUB_CERTIFICATION_SCHEMA,
+    CertificationErrorCode,
     CertificationOutcome,
     CertifierExitCode,
     complete_env_hub_job,
@@ -164,6 +187,8 @@ from simulate.services.env_hub.certification import (
 )
 from simulate.services.env_hub.preview import PreviewSplit
 from simulate.services.harness_versioning import archives
+from simulate.services.hosted_harness import HostedHarnessError
+from simulate.temporal import client as temporal_client
 
 FIXED_ZIP_TIME = (1980, 1, 1, 0, 0, 0)
 
@@ -449,6 +474,7 @@ def prepare_fixtures():
 
 def complete_certified():
     version_id = os.environ["B8_VERSION_ID"]
+    queued_version_id = os.environ["B8_QUEUED_VERSION_ID"]
     release_name = os.environ["B8_RELEASE_NAME"]
     run_suffix = os.environ["B8_RUN_SUFFIX"]
     version = (
@@ -460,8 +486,55 @@ def complete_certified():
         )
         .get(id=version_id)
     )
+    queued_version = (
+        EnvHubVersion.no_workspace_objects.select_related(
+            "entry",
+            "entry__publisher",
+            "entry__owner_org",
+            "entry__owner_workspace",
+        )
+        .get(id=queued_version_id)
+    )
     job = start_certification_job(version, dispatch=False)
     template_ref, template_build_id = _template_metadata(job)
+
+    contention_status = None
+    contention_code = ""
+    try:
+        start_certification_job(queued_version, dispatch=False)
+    except HostedHarnessError as exc:
+        contention_status = exc.status_code
+        contention_code = exc.code
+    else:
+        raise RuntimeError(
+            "Expected 409 contention error when starting queued version during active certification"
+        )
+
+    queued_version.refresh_from_db()
+    if (
+        contention_status != 409
+        or contention_code != CertificationErrorCode.CERTIFICATION_IN_PROGRESS.value
+    ):
+        raise RuntimeError(
+            f"Unexpected contention error: status={contention_status!r}, code={contention_code!r}"
+        )
+    if (
+        queued_version.certification_status != EnvHubCertification.PENDING.value
+        or queued_version.certification_job_id is not None
+    ):
+        raise RuntimeError(
+            "Queued version did not stay pending while first certification was active: "
+            f"status={queued_version.certification_status!r}, job_id={queued_version.certification_job_id!r}"
+        )
+
+    auto_dispatched_jobs = []
+    original_start_workflow = temporal_client.start_hosted_harness_gateway_workflow
+
+    def _record_auto_dispatch(dispatched_job_id, base_url, *_args, **_kwargs):
+        auto_dispatched_jobs.append(
+            {"jobId": str(dispatched_job_id), "baseUrl": str(base_url)}
+        )
+        return f"e2e-recorded-{dispatched_job_id}"
 
     with tempfile.TemporaryDirectory(prefix="e2e-b8-cert-") as tmp_dir:
         output_dir = Path(tmp_dir)
@@ -536,9 +609,15 @@ def complete_certified():
         (output_dir / "certificate.json").write_text(
             json.dumps(certificate, sort_keys=True), encoding="utf-8"
         )
-        settled = complete_env_hub_job(
-            job, output_dir, exit_code=CertifierExitCode.CERTIFIED
-        )
+        temporal_client.start_hosted_harness_gateway_workflow = _record_auto_dispatch
+        try:
+            settled = complete_env_hub_job(
+                job, output_dir, exit_code=CertifierExitCode.CERTIFIED
+            )
+        finally:
+            temporal_client.start_hosted_harness_gateway_workflow = (
+                original_start_workflow
+            )
 
     if settled.state != HostedHarnessJob.State.COMPLETED or settled.failure is not None:
         raise RuntimeError(
@@ -553,6 +632,9 @@ def complete_certified():
         "environmentReleaseId": result["environment_release_id"],
         "suiteReleaseId": result["suite_release_id"],
         "publicSuiteReleaseId": result["public_suite_release_id"],
+        "contentionStatus": contention_status,
+        "contentionCode": contention_code,
+        "autoDispatchedJobs": auto_dispatched_jobs,
     }
 
 
@@ -566,10 +648,19 @@ def complete_rejected():
             "entry__publisher",
             "entry__owner_org",
             "entry__owner_workspace",
+            "certification_job",
         )
         .get(id=version_id)
     )
-    job = start_certification_job(version, dispatch=False)
+    if (
+        version.certification_status != EnvHubCertification.CERTIFYING.value
+        or version.certification_job is None
+    ):
+        raise RuntimeError(
+            "Expected queued version to be auto-started before complete_rejected: "
+            f"status={version.certification_status!r}, job_id={version.certification_job_id!r}"
+        )
+    job = version.certification_job
     template_ref, template_build_id = _template_metadata(job)
 
     with tempfile.TemporaryDirectory(prefix="e2e-b8-rej-") as tmp_dir:
@@ -849,8 +940,8 @@ test(
         'POST a package with a forbidden CC-BY-ND-4.0 licence to /simulate/api/hub/submissions/ and verify 422 S4 rejection with zero Postgres rows created',
         'POST two valid private packages to /simulate/api/hub/submissions/ (expect 202) and sign in through the sign-in page',
         'open the first submission status URL and verify Waiting badge, S1-S6/S8-S10 passed, private S7 not_checked, and C1-C8 waiting with "not measured" sample size (never 0)',
-        'run real start_certification_job and complete_env_hub_job(exit_code=0) in the backend container while the page is open, verify live polling transitions to Certified with both real digests, and assert org-owned Postgres release rows',
-        'run real start_certification_job and complete_env_hub_job(exit_code=1) on the second submission, open its status URL, and verify Rejected status, failure banner reason and fix, plain-text rendering, unmeasured labels, and zero created Postgres release rows',
+        'start certification for the first submission, verify 409 env_hub_certification_in_progress contention on the second submission while active, run real complete_env_hub_job(exit_code=0) while the page is open, verify live polling transitions to Certified with both real digests and org-owned Postgres release rows, and verify the queued second submission auto-dispatches to certifying on commit',
+        'run real complete_env_hub_job(exit_code=1) on the auto-started second submission job, open its status URL, and verify Rejected status, failure banner reason and fix, plain-text rendering, unmeasured labels, and zero created Postgres release rows',
       ],
       browserChecks: [
         'pending submission renders Waiting badge, Checking status indicator, S1-S6/S8-S10 passed, private S7 not_checked, and C1-C8 waiting with "not measured" (never 0)',
@@ -859,8 +950,8 @@ test(
       ],
       backendChecks: [
         'POST /simulate/api/hub/submissions/ rejects forbidden CC-BY-ND-4.0 licence with 422 license_unverified (S4) and leaves zero EnvHubEntry, EnvHubVersion, or release rows',
-        'real POST /simulate/api/hub/submissions/ (202) plus complete_env_hub_job(exit_code=0) persists certification_status=certified, certified_at, published_at, real environment_digest and suite_digest, and org-owned env_package releases (organization_id = actor.organizationId, never NULL)',
-        'real POST /simulate/api/hub/submissions/ (202) plus complete_env_hub_job(exit_code=1) persists certification_status=rejected, NULL latest_version_id, NULL release FKs, empty digests, and zero newly created release rows (count delta = 0)',
+        'real POST /simulate/api/hub/submissions/ (202) enforces one active certification per publisher (409 env_hub_certification_in_progress while active) and complete_env_hub_job(exit_code=0) persists certification_status=certified, certified_at, published_at, real environment_digest and suite_digest, org-owned env_package releases (organization_id = actor.organizationId, never NULL), and auto-dispatches the queued second submission to certifying with a new certification_job_id on commit',
+        'real complete_env_hub_job(exit_code=1) on the auto-started job persists certification_status=rejected, NULL latest_version_id, NULL release FKs, empty digests, and zero newly created release rows (count delta = 0)',
       ],
     }),
   },
@@ -1114,10 +1205,18 @@ test(
             'complete_certified',
             {
               B8_VERSION_ID: certifiedVersionId,
+              B8_QUEUED_VERSION_ID: rejectedVersionId,
               B8_RELEASE_NAME: certifiedReleaseName,
               B8_RUN_SUFFIX: runSuffix,
             },
           );
+          expect(completed.contentionStatus).toBe(409);
+          expect(completed.contentionCode).toBe(
+            CERTIFICATION_ERROR_CODE.CERTIFICATION_IN_PROGRESS,
+          );
+          expect(completed.autoDispatchedJobs).toHaveLength(1);
+          expect(completed.autoDispatchedJobs[0]?.jobId).toBeTruthy();
+          expect(completed.autoDispatchedJobs[0]?.jobId).not.toBe(completed.jobId);
           expect(completed.environmentDigest).toMatch(DIGEST_RE);
           expect(completed.suiteDigest).toMatch(DIGEST_RE);
           expect(completed.publicSuiteDigest).toMatch(DIGEST_RE);
@@ -1171,6 +1270,51 @@ test(
         { timeout: 2 * UI_READY },
       );
 
+      const autoDispatchedJobId = certifiedResult.autoDispatchedJobs[0]?.jobId ?? '';
+      expect(autoDispatchedJobId).toBeTruthy();
+      expect(autoDispatchedJobId).not.toBe(certifiedResult.jobId);
+
+      await test.step(
+        'verify queued second submission auto-dispatched to certifying via API poll and Postgres',
+        async () => {
+          await expect
+            .poll(
+              async () => {
+                const response = await actor.api.request<SubmissionDetailPayload>(
+                  'get',
+                  `${SUBMISSION_API_PREFIX}${rejectedVersionId}/`,
+                );
+                return {
+                  status: response.status,
+                  certificationStatus: response.body.certification_status,
+                };
+              },
+              POLL.ASYNC_JOB,
+            )
+            .toEqual({
+              status: 200,
+              certificationStatus: CERTIFICATION_STATUS.CERTIFYING,
+            });
+
+          const queuedRows = await probe.pg<{
+            certification_status: string;
+            certification_job_id: string | null;
+          }>(
+            `SELECT certification_status,
+                    certification_job_id::text AS certification_job_id
+               FROM simulate_env_hub_version
+              WHERE id = $1 AND deleted = false`,
+            [rejectedVersionId],
+          );
+          expect(queuedRows).toHaveLength(1);
+          expect(queuedRows[0]).toEqual({
+            certification_status: CERTIFICATION_STATUS.CERTIFYING,
+            certification_job_id: autoDispatchedJobId,
+          });
+        },
+        { timeout: UI_READY },
+      );
+
       const releaseCountsBeforeRejected = await countOrgReleases(probe, actor.organizationId);
 
       await test.step(
@@ -1184,6 +1328,7 @@ test(
               B8_REJECTED_FIX: rejectedFix,
             },
           );
+          expect(rejectedResult.jobId).toBe(autoDispatchedJobId);
           expect(rejectedResult.outcome).toBe(CERTIFICATION_STATUS.REJECTED);
 
           const rejectedResponsePromise = page.waitForResponse(
