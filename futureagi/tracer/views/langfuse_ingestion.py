@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import APIKeyAuthentication, LangfuseBasicAuthentication
+from model_hub.utils.workspace_scope import request_organization
 from integrations.transformers.langfuse_transformer import LangfuseTransformer
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
@@ -153,13 +154,13 @@ class LangfuseIngestionView(APIView):
             return Response({"successes": [], "errors": []}, status=207)
 
         user = request.user
-        if not hasattr(user, "organization") or not user.organization:
+        org = request_organization(request)
+        if org is None:
             return Response(
                 build_error_envelope("User has no organization.", status_code=403),
                 status=403,
             )
 
-        org = getattr(request, "organization", None) or user.organization
         workspace = getattr(request, "workspace", None)
         workspace_id = str(workspace.id) if workspace else None
 
