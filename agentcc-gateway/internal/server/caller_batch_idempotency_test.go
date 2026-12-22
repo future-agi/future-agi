@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/batch"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
@@ -139,7 +140,19 @@ func TestCallerBatchIdempotencyKey(t *testing.T) {
 		t.Fatalf("no-org key retry: %d %q, want 202 and %q", code, id, noOrgID)
 	}
 
-	for _, bad := range []string{strings.Repeat("x", 129), "bad key", "bad\tkey"} {
+	for _, good := range []string{"nightly/2026-12-22 run", strings.Repeat("x", 200)} {
+		if code, _ := callerIdemSubmit(t, srv, rawA1, callerIdemBody, good); code != http.StatusAccepted {
+			t.Errorf("Idempotency-Key %q: %d, want 202", good, code)
+		}
+	}
+	// A batch that does not exist answers the /v1 error object.
+	for path, method := range map[string]string{"/v1/batches/none": http.MethodGet, "/v1/batches/none/cancel": http.MethodPost} {
+		w := callerAPIReq(t, srv, method, path, rawA1, nil)
+		if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), `"code":"batch_not_found"`) {
+			t.Errorf("%s %s: %d %s, want 404 batch_not_found", method, path, w.Code, w.Body.String())
+		}
+	}
+	for _, bad := range []string{strings.Repeat("x", batch.IdempotencyKeyMaxLen+1), "bad\tkey"} {
 		if code, _ := callerIdemSubmit(t, srv, rawA1, callerIdemBody, bad); code != http.StatusBadRequest {
 			t.Fatalf("malformed Idempotency-Key %q: %d, want 400", bad, code)
 		}
