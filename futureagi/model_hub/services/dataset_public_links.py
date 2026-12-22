@@ -10,6 +10,7 @@ import uuid
 from copy import deepcopy
 from datetime import timedelta
 from functools import wraps
+from typing import Any
 
 from django.db import transaction
 from django.utils import timezone
@@ -61,7 +62,7 @@ def _latest(dataset):
 
 def _reviewers():
     """Per-link pseudonyms: a public payload never names a workspace member."""
-    seen = {}
+    seen: dict[str, str] = {}
 
     def label(key):
         if key is None:
@@ -141,7 +142,8 @@ def _feedback(dataset, items):
     legacy = {
         item.legacy_row_id: str(item.example_id) for item in items if item.legacy_row_id
     }
-    by_row, seen = {}, set()
+    by_row: dict[str, list[dict[str, Any]]] = {}
+    seen = set()
     reviewer = _reviewers()
 
     def entry_for(entry):
@@ -174,17 +176,20 @@ def _feedback(dataset, items):
         queue_item__deleted=False,
         score_source="human",
     ).select_related("queue_item", "annotator", "label")
-    for entry in annotations:
+    for annotation in annotations:
+        queue_item = annotation.queue_item
+        if queue_item is None:  # the filter above requires a queue item
+            continue
         key = (
-            entry.queue_item.dataset_row_id,
-            entry.label_id,
-            entry.annotator_id,
-            entry.queue_item_id,
+            queue_item.dataset_row_id,
+            annotation.label_id,
+            annotation.annotator_id,
+            annotation.queue_item_id,
         )
         if key in seen:
             continue
-        by_row.setdefault(legacy[entry.queue_item.dataset_row_id], []).append(
-            entry_for(entry)
+        by_row.setdefault(legacy[queue_item.dataset_row_id], []).append(
+            entry_for(annotation)
         )
     return {"by_row": by_row}
 
@@ -195,7 +200,8 @@ def _snapshot(dataset, version, include):
             dataset_version=version,
         ).order_by("created_at", "pk")
     )
-    rows, keys = [], []
+    rows = []
+    keys: list[str] = []
     for i, item in enumerate(items, 1):
         values = item.input if isinstance(item.input, dict) else {"input": item.input}
         values = {**values, "expected": item.expected}

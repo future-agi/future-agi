@@ -24,9 +24,9 @@ _KNOWN_UNLISTED_ROUTED_PATHS = frozenset(
         "/model-hub/experiments/v2/{}/frozen-results/",
         "/model-hub/experiments/v2/{}/frozen-results/{}/",
         "/tracer/charts/",
-        # Dataset public link reissue: auto_schema=None until contracted.
-        "/tracer/shared-links/{}/reissue/",
         "/tracer/charts/{}/",
+        # Dataset public link reissue: hidden until the link shapes are contracted.
+        "/tracer/shared-links/{}/reissue/",
         "/tracer/trace-annotation/",
         "/tracer/trace-annotation/{}/",
         "/usage/v2/retention/",

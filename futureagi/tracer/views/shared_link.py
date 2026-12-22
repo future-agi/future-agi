@@ -30,7 +30,11 @@ from tfc.middleware.workspace_context import (
     restored_workspace_context,
     set_workspace_context,
 )
-from tfc.utils.api_contracts import validated_api_request, validated_request
+from tfc.utils.api_contracts import (
+    hide_swagger_schema_for_actions,
+    validated_api_request,
+    validated_request,
+)
 from tfc.utils.base_viewset import BaseModelViewSetMixin, reads_no_workspace_rows
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.shared_link import (
@@ -107,6 +111,9 @@ def _can_manage_link(user, link):
     return _user_is_link_admin(user, link)
 
 
+# Reissue stays out of the public schema until the dataset link shapes are
+# contracted; the frontend calls it directly.
+@hide_swagger_schema_for_actions("reissue")
 class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
     """CRUD for shared links. Requires authentication."""
 
@@ -286,9 +293,6 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         link.save(update_fields=["is_active"])
         return self._gm.success_response({"message": "Link revoked"})
 
-    # Kept out of the public schema until the dataset link shapes are
-    # contracted; the frontend calls it directly.
-    @swagger_auto_schema(auto_schema=None)
     @action(detail=True, methods=["post"], url_path="reissue")
     def reissue(self, request, pk=None):
         """Replace a public dataset link made before versioning."""
