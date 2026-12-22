@@ -7,11 +7,29 @@ from unittest.mock import patch
 import pytest
 from rest_framework import status
 
-from tracer.models.project import ProjectSourceChoices
+from model_hub.models.ai_model import AIModel
+from tracer.models.project import Project, ProjectSourceChoices
 from tracer.serializers.project import ProjectDetailResponseSerializer
-from tracer.tests.test_project_agent_link import _make_project
 
 pytestmark = pytest.mark.django_db
+
+
+def _make_project(
+    organization,
+    workspace,
+    name: str,
+    *,
+    source: str = ProjectSourceChoices.PROTOTYPE.value,
+    trace_type: str = "observe",
+) -> Project:
+    return Project.objects.create(
+        name=name,
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type=trace_type,
+        source=source,
+    )
 
 
 def test_retrieve_skips_voice_probe_by_default(auth_client, organization, workspace):
