@@ -92,11 +92,10 @@ def _latest_commit(dataset_path, organization_id):
         return resolve_commit(dataset_path, organization_id)
     except HubAccessTokenNeeded:
         raise
-    except Exception as error:
-        logger.warning(
-            "huggingface_dataset_revision_unresolved",
-            dataset_path=dataset_path,
-            error_type=type(error).__name__,
+    except Exception:
+        # Best effort: the import still works from the branch's latest state.
+        logger.exception(
+            "huggingface_dataset_revision_unresolved", dataset_path=dataset_path
         )
         return None
 

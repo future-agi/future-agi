@@ -824,7 +824,9 @@ def load_hf_dataset_with_retries(
             if needs_access_token(e, hf_token):
                 raise HubAccessTokenNeeded() from e
             logger.error(
-                f"Error in loading huggingface dataset attempt({attempt + 1}). Retrying"
+                "huggingface_dataset_load_attempt_failed",
+                attempt=attempt + 1,
+                error_type=type(e).__name__,
             )
             time.sleep(2**attempt)
         except Exception as e:
