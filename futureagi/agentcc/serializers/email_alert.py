@@ -22,6 +22,10 @@ VALID_PROVIDERS = [p[0] for p in AgentccEmailAlert.PROVIDER_CHOICES]
 CREDENTIAL_KEYS = ("api_key", "password")
 MASKED_CREDENTIAL = "****"
 SENSITIVE_CONFIG_KEYS = frozenset({"api_key", "password"})
+SMTP_PASSWORD_REQUIRED = (
+    "Enter the SMTP password again: the saved one is only sent to the host "
+    "and port it was saved for."
+)
 
 
 class AgentccEmailAlertSerializer(serializers.ModelSerializer):
@@ -256,7 +260,16 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
         ):
             current = CredentialManager.decrypt(bytes(instance.encrypted_config))
         if provider == "smtp":
-            return _merge_smtp_provider_config(current, incoming)
+            merged = _merge_smtp_provider_config(current, incoming)
+            if (
+                current.get("password")
+                and "password" not in incoming
+                and _smtp_server(merged) != _smtp_server(current)
+            ):
+                raise serializers.ValidationError(
+                    {"provider_config": SMTP_PASSWORD_REQUIRED}
+                )
+            return merged
         return {**current, **incoming}
 
     def create(self, validated_data):
@@ -297,6 +310,10 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
 
 def _normalize_smtp_host(host) -> str:
     return host.strip().lower() if isinstance(host, str) else ""
+
+
+def _smtp_server(config: dict) -> tuple[str, str]:
+    return _normalize_smtp_host(config.get("host")), str(config.get("port", 587))
 
 
 def _merge_smtp_provider_config(current_config: dict, incoming_config: dict) -> dict:
