@@ -1380,22 +1380,6 @@ def test_the_last_bulk_record_names_only_the_orgs_left_out():
         "https://api.cohere.ai/compatibility/v1/",
     ],
 )
-def test_cohere_compatibility_blank_format_infers_openai_for_prefix_moves(base_url):
-    row = _row(provider_name="cohere", base_url=base_url, api_format="")
-
-    assert changes_destination(row, {"extra_config": {"api_path_prefix": "/x"}}) is True
-    assert (
-        changes_destination(row, {"extra_config": {"api_path_prefix": "/v1"}}) is False
-    )
-
-
-@pytest.mark.parametrize(
-    "base_url",
-    [
-        "https://api.cohere.com/compatibility/v1",
-        "https://api.cohere.ai/compatibility/v1/",
-    ],
-)
 def test_create_serializer_refuses_cohere_format_on_compatibility_url(base_url):
     serializer = AgentccProviderCredentialCreateSerializer(
         data={
@@ -1470,3 +1454,32 @@ def test_update_serializer_refuses_cohere_format_mismatch_but_allows_unrelated_p
         partial=True,
     )
     assert unrelated.is_valid(), unrelated.errors
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "https://api.cohere.com/compatibility/v1",
+        "https://api.cohere.ai/compatibility/v1/",
+    ],
+)
+def test_update_provider_refuses_cohere_format_on_compatibility_url(
+    auth_client, organization, base_url
+):
+    with patch(GATEWAY_PUSH, return_value=True) as push:
+        response = auth_client.post(
+            UPDATE_URL,
+            {
+                "name": "cohere",
+                "config": {
+                    "base_url": base_url,
+                    "api_format": "cohere",
+                    "api_key": "cohere-test-key",
+                },
+            },
+            format="json",
+        )
+
+    assert response.status_code == 400, response.json()
+    assert "/compatibility/v1" in response.json()["message"]
+    push.assert_not_called()

@@ -190,7 +190,7 @@ class AgentccProviderCredentialCreateSerializer(serializers.Serializer):
     def validate(self, attrs):
         # Checked as sent: the field trims each value, and an older mask can
         # end in a space or line break that the trimmed value has lost.
-        if format_reason := _cohere_compatibility_format_error(
+        if format_reason := cohere_compatibility_format_error(
             attrs.get("api_format"), attrs.get("base_url")
         ):
             raise serializers.ValidationError({"api_format": format_reason})
@@ -818,7 +818,11 @@ COHERE_COMPATIBILITY_FORMAT_ERROR = (
 
 
 def _is_cohere_compatibility_url(base_url):
-    """Whether ``base_url`` targets Cohere's OpenAI-compatible endpoint."""
+    """Whether ``base_url`` targets Cohere's OpenAI-compatible endpoint.
+
+    Host-agnostic matching is intentional so proxies fronting Cohere's
+    ``/compatibility/v1`` path are validated the same way.
+    """
     if not base_url:
         return False
     try:
@@ -828,7 +832,7 @@ def _is_cohere_compatibility_url(base_url):
     return path == "/compatibility/v1" or path.endswith("/compatibility/v1")
 
 
-def _cohere_compatibility_format_error(api_format, base_url):
+def cohere_compatibility_format_error(api_format, base_url):
     """Refuse pairing native ``cohere`` format with ``/compatibility/v1``."""
     if _normalized_api_format(api_format) == "cohere" and _is_cohere_compatibility_url(
         base_url
@@ -841,17 +845,12 @@ def _gateway_api_format(instance):
     """The API format the gateway uses for ``instance`` (override.go).
 
     When ``api_format`` is blank, the gateway infers it from ``provider_name``
-    via ``inferAPIFormat``, defaulting to ``"openai"``. A Cohere row targeting
-    the OpenAI-compatible ``/compatibility/v1`` endpoint speaks ``"openai"``.
+    via ``inferAPIFormat``, defaulting to ``"openai"``.
     """
     api_format = _normalized_api_format(instance.api_format)
     if api_format:
         return api_format
     provider_name = getattr(instance, "provider_name", None) or ""
-    if provider_name == "cohere" and _is_cohere_compatibility_url(
-        getattr(instance, "base_url", None)
-    ):
-        return "openai"
     return _INFERRED_API_FORMATS.get(provider_name, "openai")
 
 
@@ -1151,7 +1150,7 @@ class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
                 "base_url",
                 self.instance.base_url if self.instance is not None else "",
             )
-            if format_reason := _cohere_compatibility_format_error(
+            if format_reason := cohere_compatibility_format_error(
                 effective_format, effective_base_url
             ):
                 raise serializers.ValidationError({"api_format": format_reason})
