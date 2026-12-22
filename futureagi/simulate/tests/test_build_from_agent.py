@@ -2452,7 +2452,7 @@ def test_with_recording_off_an_older_version_is_refused_as_before(
     check.assert_not_called()
     assert not _rows(version.agent_definition_id).exists()
     assert preflight["checks"][0]["message"] == (
-        f"{UNCHECKED_MESSAGE} Sync the agent to make a version that can be built"
+        f"{UNCHECKED_MESSAGE}. Sync the agent to make a version that can be built"
     )
 
 
