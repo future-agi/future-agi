@@ -1267,18 +1267,18 @@ def add_selected_eval(
 
 
 def _recordings_kept_for_run_test(run_test_id: Any) -> bool:
-    """Whether ``run_test_id`` keeps call recordings; lookup errors fail closed."""
+    """Whether ``run_test_id`` keeps call recordings; lookup errors keep evals."""
     from simulate.utils.recording_visibility import run_test_recordings_kept
 
     try:
         return run_test_recordings_kept(run_test_id)
-    except Exception as error:  # noqa: BLE001 - lookup failure reads as not kept
+    except Exception as error:  # noqa: BLE001 - transient lookup error keeps recording evals
         logger.warning(
             "run_test_recordings_kept_unresolved",
             run_test_id=str(run_test_id),
             error_type=type(error).__name__,
         )
-        return False
+        return True
 
 
 def filter_configs_for_recordings(

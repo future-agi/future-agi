@@ -23,6 +23,7 @@ from simulate.models import (
 from simulate.models.agent_version import AgentVersion
 from simulate.selectors.agent_fix import with_spend
 from simulate.services.harness_evals import (
+    _recordings_kept_for_run_test,
     filter_configs_for_recordings,
     runnable_eval_config_ids,
     runnable_eval_configs,
@@ -317,3 +318,17 @@ def test_native_pending_eval_hold_matches_runnable_configs_when_no_recordings(
         assert len(runnable_eval_config_ids(run_test.id)) == 2
         hold_with_rec = native_pending_eval_hold_usd(te, include_asking_call=False)
         assert hold_with_rec == (Decimal(2) * per_eval_usd).quantize(Decimal("0.0001"))
+
+
+def test_filter_configs_for_recordings_keeps_recording_configs_when_lookup_raises() -> (
+    None
+):
+    rec = _stub_cfg("rec-1", RECORDING_MAPPING)
+    txt = _stub_cfg("txt-1", TEXT_MAPPING)
+
+    with patch(
+        "simulate.utils.recording_visibility.run_test_recordings_kept",
+        side_effect=RuntimeError("level lookup unavailable"),
+    ):
+        assert _recordings_kept_for_run_test("rt-1") is True
+        assert filter_configs_for_recordings([rec, txt], "rt-1") == [rec, txt]
