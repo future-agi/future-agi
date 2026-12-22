@@ -1876,6 +1876,19 @@ class MemberRemoveAPIView(APIView):
         if str(request.user.id) == str(user_id):
             return gm.bad_request(get_error_message("CANNOT_REMOVE_SELF"))
 
+        from accounts.services.organization_access import can_manage_member
+
+        target_for_check = User.objects.filter(id=user_id).only("id", "email").first()
+        if target_for_check is not None and not can_manage_member(
+            request.user,
+            target_for_check,
+            organization,
+            include_pending_invites=True,
+        ):
+            return gm.forbidden_response(
+                "You cannot manage a user at or above your own level."
+            )
+
         try:
             target_membership = OrganizationMembership.objects.get(
                 user_id=user_id,

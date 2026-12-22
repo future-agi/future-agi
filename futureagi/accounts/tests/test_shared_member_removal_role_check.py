@@ -177,7 +177,7 @@ def test_admin_is_refused_consistently_across_removal_bulk_and_deactivation(mode
     assert rbac_rem.status_code == status.HTTP_403_FORBIDDEN, rbac_rem.content
 
     # 4. Bulk removal
-    bulk = admin_client.post(
+    bulk = admin_client.delete(
         "/accounts/delete-users/",
         {"user_ids": [str(target.id)]},
         format="json",
