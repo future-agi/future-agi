@@ -443,7 +443,7 @@ class TestAuthBridge:
 
         assert isinstance(api_key, AgentccAPIKey)
         assert api_key.gateway_key_id == "gw-new-key-id"
-        assert api_key.key_prefix == "pk-full"
+        assert api_key.key_prefix == "pk-full-r..."
         assert api_key.name == "my-key"
         assert raw_key == "pk-full-raw-key-123"
 
