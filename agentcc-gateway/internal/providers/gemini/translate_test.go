@@ -168,23 +168,16 @@ func TestTranslateRequest_MidConversationSystemPreservesSystemPrefix(t *testing.
 		t.Fatalf("unexpected SystemInstruction parts: %+v", gr2.SystemInstruction.Parts)
 	}
 
-	// Tool result + mid-conversation system reminder merge into a single user
-	// turn so role alternation (user -> model -> user) stays valid.
-	if len(gr2.Contents) != 3 {
-		t.Fatalf("contents length = %d, want 3", len(gr2.Contents))
+	// The mid-conversation reminder follows the tool result in its own user turn.
+	if len(gr2.Contents) != 4 {
+		t.Fatalf("contents length = %d, want 4", len(gr2.Contents))
 	}
-	last := gr2.Contents[2]
-	if last.Role != "user" {
-		t.Fatalf("contents[2].Role = %q, want %q", last.Role, "user")
+	result, reminder := gr2.Contents[2], gr2.Contents[3]
+	if result.Role != "user" || len(result.Parts) != 1 || result.Parts[0].FunctionResponse == nil || result.Parts[0].FunctionResponse.Name != "read_file" {
+		t.Errorf("contents[2] = %+v, want only the functionResponse for read_file", result)
 	}
-	if len(last.Parts) != 2 {
-		t.Fatalf("contents[2].Parts length = %d, want 2 (functionResponse + reminder text)", len(last.Parts))
-	}
-	if last.Parts[0].FunctionResponse == nil || last.Parts[0].FunctionResponse.Name != "read_file" {
-		t.Errorf("contents[2].Parts[0] = %+v, want functionResponse for read_file", last.Parts[0])
-	}
-	if last.Parts[1].Text != "<budget:token_budget>180000</budget:token_budget>" {
-		t.Errorf("contents[2].Parts[1].Text = %q, want reminder text", last.Parts[1].Text)
+	if reminder.Role != "user" || len(reminder.Parts) != 1 || reminder.Parts[0].Text != "<budget:token_budget>180000</budget:token_budget>" {
+		t.Errorf("contents[3] = %+v, want only the reminder text", reminder)
 	}
 }
 
@@ -276,7 +269,7 @@ func TestTranslateRequest_MidConversationSystemImmediatelyAfterUserCoalesces(t *
 	}
 }
 
-func TestTranslateRequest_ParallelToolResultsWithMidConversationSystemStayInSingleUserTurn(t *testing.T) {
+func TestTranslateRequest_ParallelToolResultsShareOneTurnBeforeMidConversationSystem(t *testing.T) {
 	req := &models.ChatCompletionRequest{
 		Model: "gemini-2.5-flash",
 		Messages: []models.Message{
@@ -314,18 +307,15 @@ func TestTranslateRequest_ParallelToolResultsWithMidConversationSystemStayInSing
 	if gr.SystemInstruction == nil || len(gr.SystemInstruction.Parts) != 1 || gr.SystemInstruction.Parts[0].Text != "Base system prompt." {
 		t.Fatalf("SystemInstruction = %+v, want only leading system prompt", gr.SystemInstruction)
 	}
-	if len(gr.Contents) != 3 {
-		t.Fatalf("contents length = %d, want 3", len(gr.Contents))
+	if len(gr.Contents) != 4 {
+		t.Fatalf("contents length = %d, want 4", len(gr.Contents))
 	}
-	turn := gr.Contents[2]
-	if turn.Role != "user" || len(turn.Parts) != 3 {
-		t.Fatalf("contents[2] = %+v, want single user turn with 2 functionResponses + 1 reminder text", turn)
+	results, text := gr.Contents[2], gr.Contents[3]
+	if results.Role != "user" || len(results.Parts) != 2 || results.Parts[0].FunctionResponse == nil || results.Parts[1].FunctionResponse == nil {
+		t.Fatalf("contents[2] = %+v, want one user turn with only the 2 functionResponses", results)
 	}
-	if turn.Parts[0].FunctionResponse == nil || turn.Parts[1].FunctionResponse == nil {
-		t.Fatalf("expected first two parts to be functionResponse, got %+v", turn.Parts)
-	}
-	if turn.Parts[2].Text != "<total_tokens>4200</total_tokens>" {
-		t.Errorf("contents[2].Parts[2].Text = %q, want token reminder", turn.Parts[2].Text)
+	if text.Role != "user" || len(text.Parts) != 1 || text.Parts[0].Text != "<total_tokens>4200</total_tokens>" {
+		t.Errorf("contents[3] = %+v, want only the token reminder", text)
 	}
 }
 
@@ -367,18 +357,15 @@ func TestTranslateRequest_MidConversationSystemBetweenToolCallAndToolResult(t *t
 	if gr.SystemInstruction == nil || len(gr.SystemInstruction.Parts) != 1 || gr.SystemInstruction.Parts[0].Text != "Base system prompt." {
 		t.Fatalf("SystemInstruction = %+v, want leading system prompt only", gr.SystemInstruction)
 	}
-	if len(gr.Contents) != 3 {
-		t.Fatalf("contents length = %d, want 3", len(gr.Contents))
+	if len(gr.Contents) != 4 {
+		t.Fatalf("contents length = %d, want 4", len(gr.Contents))
 	}
-	turn := gr.Contents[2]
-	if turn.Role != "user" || len(turn.Parts) != 3 {
-		t.Fatalf("contents[2] = %+v, want 1 user turn with 2 leading functionResponses + 1 reminder", turn)
+	results, text := gr.Contents[2], gr.Contents[3]
+	if results.Role != "user" || len(results.Parts) != 2 || results.Parts[0].FunctionResponse == nil || results.Parts[1].FunctionResponse == nil {
+		t.Fatalf("contents[2] = %+v, want one user turn with only the 2 functionResponses", results)
 	}
-	if turn.Parts[0].FunctionResponse == nil || turn.Parts[1].FunctionResponse == nil {
-		t.Fatalf("expected leading functionResponse parts, got %+v", turn.Parts)
-	}
-	if turn.Parts[2].Text != "Inline reminder." {
-		t.Errorf("contents[2].Parts[2].Text = %q, want %q", turn.Parts[2].Text, "Inline reminder.")
+	if text.Role != "user" || len(text.Parts) != 1 || text.Parts[0].Text != "Inline reminder." {
+		t.Errorf("contents[3] = %+v, want only the inline reminder", text)
 	}
 }
 
@@ -1112,6 +1099,12 @@ func TestGeminiPart_MarshalRejectsEmptyPart(t *testing.T) {
 	}
 }
 
+func holdsFunctionResponse(parts []json.RawMessage) bool {
+	return slices.ContainsFunc(parts, func(part json.RawMessage) bool {
+		return strings.Contains(string(part), `"functionResponse"`)
+	})
+}
+
 func assertNoEmptyMarshalledParts(t *testing.T, gr *geminiRequest) {
 	t.Helper()
 	encoded, err := json.Marshal(gr)
@@ -1141,7 +1134,9 @@ func assertNoEmptyMarshalledParts(t *testing.T, gr *geminiRequest) {
 		if len(content.Parts) == 0 {
 			t.Errorf("contents[%d] has no parts: %s", contentIdx, raw)
 		}
-		if contentIdx > 0 && decoded.Contents[contentIdx-1].Role == content.Role {
+		// Text after a functionResponse turn is the one place a role repeats.
+		if contentIdx > 0 && decoded.Contents[contentIdx-1].Role == content.Role &&
+			!(content.Role == "user" && holdsFunctionResponse(decoded.Contents[contentIdx-1].Parts) && !holdsFunctionResponse(content.Parts)) {
 			t.Errorf("contents[%d] and contents[%d] share role %q: %s", contentIdx-1, contentIdx, content.Role, raw)
 		}
 		for partIdx, part := range content.Parts {
@@ -1277,7 +1272,8 @@ func TestTranslateRequest_EmptyContentAndMerging(t *testing.T) {
 			wantTurns: []expectedTurn{
 				{role: "user", parts: []string{"text:u0"}},
 				{role: "model", parts: []string{"fc:lookup"}},
-				{role: "user", parts: []string{"fr:lookup", "text:u3", "text:u5"}},
+				{role: "user", parts: []string{"fr:lookup"}},
+				{role: "user", parts: []string{"text:u3", "text:u5"}},
 			},
 		},
 		{
@@ -1347,7 +1343,8 @@ func TestTranslateRequest_EmptyContentAndMerging(t *testing.T) {
 			wantTurns: []expectedTurn{
 				{role: "user", parts: []string{"text:hi"}},
 				{role: "model", parts: []string{"fc:lookup"}},
-				{role: "user", parts: []string{"fr:lookup", "text:reminder"}},
+				{role: "user", parts: []string{"fr:lookup"}},
+				{role: "user", parts: []string{"text:reminder"}},
 			},
 		},
 		{
@@ -1397,6 +1394,94 @@ func TestTranslateRequest_EmptyContentAndMerging(t *testing.T) {
 				if gotParts := describeParts(gotTurn.Parts); !slices.Equal(gotParts, wantTurn.parts) {
 					t.Errorf("contents[%d].Parts = %v, want %v", i, gotParts, wantTurn.parts)
 				}
+			}
+		})
+	}
+}
+
+// Gemini refuses a request that ends in one user turn holding both a
+// functionResponse and text, and accepts the two as separate turns.
+func TestTranslateRequest_FunctionResponseTurnTakesNoText(t *testing.T) {
+	call := func(ids ...string) models.Message {
+		msg := models.Message{Role: "assistant", Content: mustJSON("Looking it up.")}
+		for _, id := range ids {
+			msg.ToolCalls = append(msg.ToolCalls, models.ToolCall{
+				ID:       id,
+				Type:     "function",
+				Function: models.FunctionCall{Name: id, Arguments: `{}`},
+			})
+		}
+		return msg
+	}
+	result := func(id string) models.Message {
+		return models.Message{Role: "tool", ToolCallID: id, Content: mustJSON("ok")}
+	}
+	text := func(role, content string) models.Message {
+		return models.Message{Role: role, Content: mustJSON(content)}
+	}
+	ask := text("user", "ask")
+
+	for _, tc := range []struct {
+		name     string
+		messages []models.Message
+		want     []string
+	}{
+		{
+			name:     "user message after a tool result",
+			messages: []models.Message{ask, call("a"), result("a"), text("user", "next")},
+			want:     []string{"user: ask", "model: Looking it up. fc:a", "user: fr:a", "user: next"},
+		},
+		{
+			name:     "user message after parallel tool results",
+			messages: []models.Message{ask, call("a", "b"), result("a"), result("b"), text("user", "next")},
+			want:     []string{"user: ask", "model: Looking it up. fc:a fc:b", "user: fr:a fr:b", "user: next"},
+		},
+		{
+			name:     "the same turns when more history follows",
+			messages: []models.Message{ask, call("a"), result("a"), text("user", "next"), text("assistant", "done")},
+			want:     []string{"user: ask", "model: Looking it up. fc:a", "user: fr:a", "user: next", "model: done"},
+		},
+		{
+			name:     "system reminder after a tool result",
+			messages: []models.Message{ask, call("a"), result("a"), text("system", "reminder")},
+			want:     []string{"user: ask", "model: Looking it up. fc:a", "user: fr:a", "user: reminder"},
+		},
+		{
+			name:     "system reminder between a call and its result",
+			messages: []models.Message{ask, call("a"), text("system", "reminder"), result("a")},
+			want:     []string{"user: ask", "model: Looking it up. fc:a", "user: fr:a", "user: reminder"},
+		},
+		{
+			name:     "system reminder between parallel results",
+			messages: []models.Message{ask, call("a", "b"), result("a"), text("system", "reminder"), result("b")},
+			want:     []string{"user: ask", "model: Looking it up. fc:a fc:b", "user: fr:a fr:b", "user: reminder"},
+		},
+		{
+			name:     "system reminder and user message after a tool result",
+			messages: []models.Message{ask, call("a"), result("a"), text("system", "reminder"), text("user", "next")},
+			want:     []string{"user: ask", "model: Looking it up. fc:a", "user: fr:a", "user: reminder next"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gr, _ := translateRequest(&models.ChatCompletionRequest{Messages: tc.messages})
+
+			got := make([]string, 0, len(gr.Contents))
+			for _, turn := range gr.Contents {
+				line := turn.Role + ":"
+				for _, part := range turn.Parts {
+					switch {
+					case part.FunctionCall != nil:
+						line += " fc:" + part.FunctionCall.Name
+					case part.FunctionResponse != nil:
+						line += " fr:" + part.FunctionResponse.Name
+					default:
+						line += " " + part.Text
+					}
+				}
+				got = append(got, line)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("turns =\n%q\nwant\n%q", got, tc.want)
 			}
 		})
 	}
