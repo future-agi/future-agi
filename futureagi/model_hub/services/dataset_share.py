@@ -142,7 +142,9 @@ def effective_access(request, dataset, rec=None):
     elif role != "viewer" and dataset.user_id == request.user.pk:
         wanted, via = "manage", "owner"
     elif role == "viewer":
-        ceiling = "view_download" if grant else "view"
+        # Viewers keep the download they had before per-dataset sharing; an
+        # admin narrows it with a "view" workspace level or grant.
+        ceiling = "view_download"
         if LEVELS.index(wanted) > LEVELS.index(ceiling):
             wanted, via = ceiling, "ceiling"
     permissions = dict.fromkeys(PERMS + ["manage"], False)
@@ -284,7 +286,7 @@ def update_access(request, dataset, data):
             get_effective_workspace_level(user, workspace.pk) if user else 0
         ) or 0
         if member_level < Level.MEMBER:
-            allowed = min(allowed, 2 if g else 1)
+            allowed = min(allowed, LEVELS.index("view_download"))
         if r["status"] == "open":
             if user and r["perm"] in PERMS[:allowed]:
                 r.update(status="granted", resolved_by=by, resolved_at=now)
