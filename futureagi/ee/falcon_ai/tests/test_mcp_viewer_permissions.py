@@ -55,6 +55,12 @@ CONNECTOR_TOOLS = [
         "annotations": {"readOnlyHint": False},
     },
     {
+        "name": "upsert_label",
+        "description": "Idempotent write",
+        "inputSchema": {"type": "object", "properties": {}},
+        "annotations": {"readOnlyHint": False, "idempotentHint": True},
+    },
+    {
         "name": "delete_branch",
         "description": "Delete a git branch",
         "inputSchema": {"type": "object", "properties": {}},
@@ -266,7 +272,13 @@ def test_viewer_direct_execution_blocks_write_tools_and_allows_read_only(
     member_ctx = ToolContext(user=member, organization=org, workspace=workspace)
 
     with restored_workspace_context(workspace=workspace, organization=org, user=viewer):
-        for blocked in ("create_issue", "delete_branch", "force_delete", "string_hint"):
+        for blocked in (
+            "create_issue",
+            "upsert_label",
+            "delete_branch",
+            "force_delete",
+            "string_hint",
+        ):
             wrapper = MCPToolWrapper(connector, schemas_by_name[blocked])
             result = _run_wrapper(wrapper, viewer_ctx, use_async=use_async)
             assert result.is_error
@@ -310,9 +322,10 @@ def test_member_demoted_to_viewer_blocks_write_retry_and_fallback(
 
     with restored_workspace_context(workspace=workspace, organization=org, user=actor):
         tools = load_mcp_tools(org, workspace, user=actor)
-        write_tool = next(t for t in tools if t.name == "mcp_repo_create_issue")
+        target_name = "upsert_label" if status_code == 503 else "create_issue"
+        write_tool = next(t for t in tools if t.name == f"mcp_repo_{target_name}")
         first = _run_wrapper(write_tool, ctx, use_async=use_async)
-        assert first.content == "ok:create_issue"
+        assert first.content == f"ok:{target_name}"
         mcp_server.calls.clear()
         mcp_server.statuses = [status_code]
         mcp_server.on_call = _demote
