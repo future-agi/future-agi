@@ -982,13 +982,22 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 request.user, request.organization
             ):
                 if span_notes:
+                    from tracer.models.observation_span import ObservationSpan
+
+                    note_defaults = {
+                        "notes": span_notes,
+                        "created_by_annotator": request.user.email,
+                        "organization": request.organization,
+                    }
+                    if (
+                        isinstance(span_notes_target, ObservationSpan)
+                        and span_notes_target.project_id is not None
+                    ):
+                        note_defaults["project"] = span_notes_target.project
                     SpanNotes.objects.update_or_create(
                         span_id=span_notes_pk,
                         created_by_user=request.user,
-                        defaults={
-                            "notes": span_notes,
-                            "created_by_annotator": request.user.email,
-                        },
+                        defaults=note_defaults,
                     )
                 else:
                     # User explicitly cleared the notes field — delete the SpanNote

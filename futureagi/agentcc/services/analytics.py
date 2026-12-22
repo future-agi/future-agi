@@ -43,12 +43,14 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from agentcc.models.request_log import RequestLogTag
+from agentcc.services.attribution_enrichment import resolve_api_keys
 from agentcc.services.cost_pricing import (
     PRICED_LOG_Q,
     UNPRICED_LOG_Q,
     priced_total_or_none,
 )
 from agentcc.services.percentile import OrderedPercentile
+from agentcc.services.provider_label import billing_mode_label_expression
 
 # ---------------------------------------------------------------------------
 # Time range utilities
@@ -222,6 +224,33 @@ def _annotate_tag_group(queryset, group_by):
             )
         }
     )
+
+
+def _prepare_group_field(queryset, group_by):
+    """Return ``(annotated_queryset, group_field_name)`` for analytics grouping.
+
+    Supports metadata tags, ``billing_mode`` (rendered via
+    ``billing_mode_label_expression``), and ``error_category`` (column with
+    metadata fallback).
+    """
+    if group_by == "billing_mode":
+        return (
+            queryset.annotate(_billing_mode_group=billing_mode_label_expression()),
+            "_billing_mode_group",
+        )
+    if group_by == "error_category":
+        return (
+            queryset.annotate(
+                _error_category_group=Coalesce(
+                    NullIf("error_category", Value("")),
+                    NullIf(KeyTextTransform("error_category", "metadata"), Value("")),
+                    Value(UNKNOWN_GROUP),
+                    output_field=TextField(),
+                )
+            ),
+            "_error_category_group",
+        )
+    return _annotate_tag_group(queryset, group_by), group_by
 
 
 def _group_name(row, group_by):
@@ -534,8 +563,10 @@ def _unstored_usage_rows(
         row["priced_request_count"] = (
             row["request_count"] - row["unpriced_request_count"]
         )
-        if group_by in TAG_GROUPS:
+        if group_by in TAG_GROUPS or group_by == "billing_mode":
             row[group_by] = UNKNOWN_GROUP
+        elif group_by in ("model", "provider"):
+            row[group_by] = str(row.get(group_by) or UNKNOWN_GROUP)
     return [row for row in rows if row["request_count"]]
 
 
@@ -544,10 +575,17 @@ def _merge_usage_rows(rows, unstored_rows, group_by):
     if not unstored_rows:
         return rows
     by_key = {
-        (row["bucket"], row.get(group_by) if group_by else None): row for row in rows
+        (
+            row["bucket"],
+            str(row.get(group_by) or UNKNOWN_GROUP) if group_by else None,
+        ): row
+        for row in rows
     }
     for extra in unstored_rows:
-        key = (extra["bucket"], extra.get(group_by) if group_by else None)
+        key = (
+            extra["bucket"],
+            str(extra.get(group_by) or UNKNOWN_GROUP) if group_by else None,
+        )
         latency_sum = extra.pop("latency_ms_sum")
         row = by_key.get(key)
         if row is None:
@@ -608,20 +646,27 @@ def get_usage_timeseries(
         ),
     }
 
-    allowed_groups = {"model", "provider", *TAG_GROUPS}
+    allowed_groups = {"model", "provider", "billing_mode", *TAG_GROUPS}
     if group_by and group_by in allowed_groups:
-        values_fields = ["bucket", group_by]
+        grouped_qs, group_field = _prepare_group_field(filtered_qs, group_by)
+        values_fields = ["bucket", group_field]
     else:
         group_by = None
+        group_field = None
+        grouped_qs = filtered_qs
         values_fields = ["bucket"]
 
-    annotated = _annotate_tag_group(filtered_qs, group_by).annotate(
-        bucket=TruncClass("started_at")
-    )
+    annotated = grouped_qs.annotate(bucket=TruncClass("started_at"))
 
     rows = list(
         annotated.values(*values_fields).annotate(**base_annotate).order_by("bucket")
     )
+    if group_by and group_field != group_by:
+        for row in rows:
+            row[group_by] = row.pop(group_field, UNKNOWN_GROUP)
+    if group_by:
+        for row in rows:
+            row[group_by] = str(row.get(group_by) or UNKNOWN_GROUP)
     rows = _merge_usage_rows(
         rows,
         _unstored_usage_rows(
@@ -663,7 +708,7 @@ def get_usage_timeseries(
     else:
         groups = defaultdict(list)
         for row in rows:
-            key = row.pop(group_by, UNKNOWN_GROUP)
+            key = str(row.pop(group_by, None) or UNKNOWN_GROUP)
             groups[key].append(row)
 
         # Fill each group
@@ -684,11 +729,19 @@ def get_usage_timeseries(
 # ---------------------------------------------------------------------------
 
 
-def get_cost_breakdown(queryset, period_start, period_end, group_by="model", top_n=10):
+def get_cost_breakdown(
+    queryset,
+    period_start,
+    period_end,
+    group_by="model",
+    top_n=10,
+    organization_id=None,
+):
     """Return cost breakdown by a categorical dimension."""
     allowed_groups = {
         "model",
         "provider",
+        "billing_mode",
         "api_key_id",
         "user_id",
         "routing_strategy",
@@ -717,9 +770,9 @@ def get_cost_breakdown(queryset, period_start, period_end, group_by="model", top
     grand_total_value = priced_total_or_none(grand_total, grand_priced, grand_unpriced)
 
     # Group and aggregate
+    grouped_qs, group_field = _prepare_group_field(filtered_qs, group_by)
     all_rows = list(
-        _annotate_tag_group(filtered_qs, group_by)
-        .values(group_by)
+        grouped_qs.values(group_field)
         .annotate(
             total_cost=Coalesce(
                 Sum("cost", filter=PRICED_LOG_Q),
@@ -740,9 +793,23 @@ def get_cost_breakdown(queryset, period_start, period_end, group_by="model", top
     top_rows, remaining_rows = [], []
     for row in all_rows:
         keeps_own_row = len(top_rows) < top_n and not _folds_into_other(
-            _group_name(row, group_by)
+            _group_name(row, group_field)
         )
         (top_rows if keeps_own_row else remaining_rows).append(row)
+
+    resolved_api_keys = {}
+    if group_by == "api_key_id" and top_rows:
+        org_id = organization_id
+        if org_id is None:
+            org_ids = list(
+                filtered_qs.values_list("organization_id", flat=True).distinct()[:2]
+            )
+            if len(org_ids) == 1:
+                org_id = org_ids[0]
+        if org_id is not None:
+            resolved_api_keys = resolve_api_keys(
+                org_id, [r.get(group_field) for r in top_rows if r.get(group_field)]
+            )
 
     breakdown = []
     for row in top_rows:
@@ -760,9 +827,16 @@ def get_cost_breakdown(queryset, period_start, period_end, group_by="model", top
             cost, priced_count, unpriced_count, empty_value="0.000000"
         )
 
+        raw_name = _group_name(row, group_field)
+        display_name = raw_name
+        if group_by == "api_key_id":
+            raw_key_id = row.get(group_field) or ""
+            if raw_key_id and raw_key_id in resolved_api_keys:
+                display_name = resolved_api_keys[raw_key_id]["key_name"]
+
         breakdown.append(
             {
-                "name": _group_name(row, group_by),
+                "name": display_name,
                 "total_cost": str(row_cost) if row_cost is not None else None,
                 "percentage": round(pct, 2),
                 "request_count": count,
@@ -913,7 +987,15 @@ def get_error_breakdown(
     _check_chart_window(period_start, period_end, granularity)
     TruncClass = get_trunc_class(granularity)
 
-    allowed_groups = {"status_code", "model", "provider", "error_message", *TAG_GROUPS}
+    allowed_groups = {
+        "status_code",
+        "error_category",
+        "model",
+        "provider",
+        "billing_mode",
+        "error_message",
+        *TAG_GROUPS,
+    }
     if group_by not in allowed_groups:
         group_by = "status_code"
 
@@ -933,13 +1015,15 @@ def get_error_breakdown(
     )
 
     # Breakdown
-    error_qs = _annotate_tag_group(filtered_qs.filter(_ANALYTICS_ERROR_Q), group_by)
-
     if group_by == "error_message":
+        error_qs = filtered_qs.filter(_ANALYTICS_ERROR_Q).annotate(
+            error_truncated=Substr("error_message", 1, 100)
+        )
         group_field = "error_truncated"
-        error_qs = error_qs.annotate(error_truncated=Substr("error_message", 1, 100))
     else:
-        group_field = group_by
+        error_qs, group_field = _prepare_group_field(
+            filtered_qs.filter(_ANALYTICS_ERROR_Q), group_by
+        )
 
     breakdown_rows = list(
         error_qs.values(group_field)

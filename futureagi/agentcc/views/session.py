@@ -1,3 +1,4 @@
+import math
 from decimal import Decimal
 
 import structlog
@@ -5,7 +6,11 @@ from django.db.models import Avg, Count, Q, Sum
 from django.http import Http404
 from django.utils import timezone
 from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.utils.urls import remove_query_param, replace_query_param
 from rest_framework.viewsets import ModelViewSet
 
 from agentcc.models import AgentccRequestLog
@@ -15,6 +20,12 @@ from agentcc.services.cost_pricing import (
     PRICED_LOG_Q,
     UNPRICED_LOG_Q,
     priced_total_or_none,
+)
+from agentcc.services.session_activity import (
+    closed_reason,
+    effective_status,
+    filter_status,
+    with_activity,
 )
 from tfc.constants.levels import Level
 from tfc.permissions.utils import get_org_membership
@@ -37,29 +48,73 @@ class AgentccSessionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     _gm = GeneralMethods()
 
     def get_queryset(self):
-        qs = super().get_queryset()
+        qs = with_activity(super().get_queryset())
         status = self.request.query_params.get("status")
         if status:
-            qs = qs.filter(status=status)
+            qs = filter_status(qs, status)
         search = self.request.query_params.get("search")
         if search:
             qs = qs.filter(Q(session_id__icontains=search) | Q(name__icontains=search))
         return qs
 
+    def _enrich_session_row(self, row, session):
+        row["status"] = effective_status(session)
+        row["closed_reason"] = closed_reason(session)
+        first_req = getattr(session, "first_request_at", None)
+        last_req = getattr(session, "last_request_at", None)
+        row["first_request_at"] = first_req.isoformat() if first_req else None
+        row["last_request_at"] = last_req.isoformat() if last_req else None
+        row["stats"] = self._get_session_stats(session)
+        return row
+
+    def _out_of_range_page_response(self, request, queryset):
+        total = queryset.count()
+        paginator = self.paginator
+        page_size = (
+            paginator.get_page_size(request)
+            if isinstance(paginator, PageNumberPagination)
+            else None
+        )
+        last_page = math.ceil(total / page_size) if (page_size and total > 0) else 0
+        previous_url = None
+        if isinstance(paginator, PageNumberPagination):
+            if last_page > 1:
+                previous_url = replace_query_param(
+                    request.build_absolute_uri(),
+                    paginator.page_query_param,
+                    last_page,
+                )
+            elif last_page == 1:
+                previous_url = remove_query_param(
+                    request.build_absolute_uri(),
+                    paginator.page_query_param,
+                )
+        return Response(
+            {
+                "count": total,
+                "next": None,
+                "previous": previous_url,
+                "results": [],
+            }
+        )
+
     def list(self, request, *args, **kwargs):
         try:
             queryset = self.get_queryset()
-            page = self.paginate_queryset(queryset)
+            try:
+                page = self.paginate_queryset(queryset)
+            except NotFound:
+                return self._out_of_range_page_response(request, queryset)
             if page is not None:
                 serializer = AgentccSessionSerializer(page, many=True)
                 data = serializer.data
                 for row, session in zip(data, page):
-                    row["stats"] = self._get_session_stats(session)
+                    self._enrich_session_row(row, session)
                 return self.get_paginated_response(data)
             serializer = AgentccSessionSerializer(queryset, many=True)
             data = serializer.data
             for row, session in zip(data, queryset):
-                row["stats"] = self._get_session_stats(session)
+                self._enrich_session_row(row, session)
             return self._gm.success_response(data)
         except Exception:
             logger.exception("session_list_error")
@@ -154,7 +209,7 @@ class AgentccSessionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         try:
             instance = self.get_object()
             data = AgentccSessionSerializer(instance).data
-            data["stats"] = self._get_session_stats(instance)
+            self._enrich_session_row(data, instance)
             return self._gm.success_response(data)
         except Http404:
             return self._gm.not_found("Session not found.")
