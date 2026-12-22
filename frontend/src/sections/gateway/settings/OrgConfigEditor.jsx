@@ -541,7 +541,7 @@ const ScopedOrgConfigEditor = ({
     >
       {/* The dialog title is the largest text in the editor (16/600); the
           tab section headings sit under it at 14/600. */}
-      <DialogTitle sx={{ fontSize: 14, fontWeight: 600 }}>
+      <DialogTitle>
         {canEdit ? "Edit organization config" : "View organization config"}
       </DialogTitle>
       {(closeBlocked || draftOpen) && (
@@ -572,9 +572,9 @@ const ScopedOrgConfigEditor = ({
             <Stack spacing={1}>
               <Typography variant="subtitle2">
                 {receipt.applyState === "applied"
-                  ? "Saved · Applied to gateway"
+                  ? "Saved and applied to the gateway"
                   : receipt.applyState === "not_applied"
-                    ? "Saved · Not applied"
+                    ? "Saved, not applied"
                     : "Saved, application not confirmed"}
               </Typography>
               <Typography variant="body2">
@@ -649,10 +649,6 @@ const ScopedOrgConfigEditor = ({
             {tabs.map(renderTab)}
           </CustomTabs>
         )}
-        {/* NEW: site claims review required for this pointer. */}
-        <Typography typography="s2" color="text.secondary" sx={{ mb: 2 }}>
-          MCP settings are on the MCP page.
-        </Typography>
 
         <Box sx={{ minHeight: 300 }}>
           {enforced && !(shownTab === "cache" && cacheOff) && (
@@ -811,12 +807,12 @@ const ScopedOrgConfigEditor = ({
         {canEdit && (
           <TextField
             size="small"
-            placeholder="Change note (optional)"
+            label="Change note"
+            helperText="Optional"
             value={changeNote}
             onChange={(e) => setChangeNote(e.target.value)}
             inputProps={{
               maxLength: 500,
-              "aria-label": "Change note",
               "data-testid": "org-config-change-note",
             }}
             sx={{ flex: 1, minWidth: 220, mr: "auto" }}
@@ -845,6 +841,7 @@ const ScopedOrgConfigEditor = ({
         )}
         <Button
           variant={canEdit ? "text" : "outlined"}
+          color={canEdit ? "inherit" : "primary"}
           onClick={handleClose}
           disabled={closeBlocked}
           aria-disabled={draftOpen || undefined}

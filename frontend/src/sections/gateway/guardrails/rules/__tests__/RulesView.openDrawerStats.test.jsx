@@ -10,6 +10,7 @@ import {
   renderPage,
 } from "../../__tests__/helpers";
 import RulesView from "../RulesView";
+import { EMPTY } from "../../../utils/formatters";
 
 const { get, post, snack } = vi.hoisted(() => ({
   get: vi.fn(),
@@ -126,11 +127,11 @@ describe("Guardrail rules: an open drawer follows the rule's current stats", () 
     get.mockImplementation(answer);
   });
 
-  it("shows Not available and Retry activity when a read pending at open fails", async () => {
+  it("shows a dash and Try again when a read pending at open fails", async () => {
     const user = userEvent.setup();
     renderPage(<RulesView gatewayId="gw-1" />);
     await openPii(user);
-    expect(within(activity()).getAllByText("Loading…")).toHaveLength(3);
+    expect(within(activity()).getAllByLabelText("Loading")).toHaveLength(3);
 
     await waitFor(() => expect(statsReads).toHaveLength(1));
     await waitFor(() => expect(feedbackReads).toHaveLength(1));
@@ -138,16 +139,16 @@ describe("Guardrail rules: an open drawer follows the rule's current stats", () 
     feedbackReads[0].resolve(FEEDBACK);
 
     await waitFor(() =>
-      expect(within(activity()).getAllByText("Not available")).toHaveLength(2),
+      expect(within(activity()).getAllByText(EMPTY)).toHaveLength(2),
     );
-    expect(within(activity()).queryByText("Loading…")).toBeNull();
+    expect(within(activity()).queryByLabelText("Loading")).toBeNull();
     expect(within(activity()).getByText("75%")).toBeInTheDocument();
     expect(
-      within(activity()).getByRole("button", { name: "Retry activity" }),
+      within(drawer()).getByRole("button", { name: "Try again" }),
     ).toBeInTheDocument();
   });
 
-  it("shows the numbers once Retry activity succeeds in the open drawer", async () => {
+  it("shows the numbers once Try again succeeds in the open drawer", async () => {
     const user = userEvent.setup();
     renderPage(<RulesView gatewayId="gw-1" />);
     await waitFor(() => expect(statsReads).toHaveLength(1));
@@ -158,15 +159,15 @@ describe("Guardrail rules: an open drawer follows the rule's current stats", () 
     await waitFor(async () =>
       expect(
         within(await screen.findByTestId("row-pii-detection")).getAllByText(
-          "Not available",
+          EMPTY,
         ).length,
       ).toBeGreaterThan(0),
     );
 
     await openPii(user);
-    expect(within(activity()).getAllByText("Not available")).toHaveLength(3);
+    expect(within(activity()).getAllByText(EMPTY)).toHaveLength(3);
     await user.click(
-      within(activity()).getByRole("button", { name: "Retry activity" }),
+      within(drawer()).getByRole("button", { name: "Try again" }),
     );
 
     await waitFor(() => expect(statsReads).toHaveLength(2));
@@ -179,9 +180,9 @@ describe("Guardrail rules: an open drawer follows the rule's current stats", () 
     );
     expect(within(activity()).getByText("17")).toBeInTheDocument();
     expect(within(activity()).getByText("75%")).toBeInTheDocument();
-    expect(within(activity()).queryByText("Not available")).toBeNull();
+    expect(within(activity()).queryByText(EMPTY)).toBeNull();
     expect(
-      within(activity()).queryByRole("button", { name: "Retry activity" }),
+      within(drawer()).queryByRole("button", { name: "Try again" }),
     ).toBeNull();
   });
 
@@ -189,7 +190,7 @@ describe("Guardrail rules: an open drawer follows the rule's current stats", () 
     const user = userEvent.setup();
     renderPage(<RulesView gatewayId="gw-1" />);
     await openPii(user);
-    expect(within(activity()).getAllByText("Loading…")).toHaveLength(3);
+    expect(within(activity()).getAllByLabelText("Loading")).toHaveLength(3);
 
     await user.click(within(drawer()).getByLabelText("On"));
     expect(within(drawer()).getByLabelText("Off")).not.toBeChecked();

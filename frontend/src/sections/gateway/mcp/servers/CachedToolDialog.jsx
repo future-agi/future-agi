@@ -52,7 +52,9 @@ export default function CachedToolDialog({ tool, onClose }) {
         )}
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Close</Button>
+        <Button variant="text" color="inherit" onClick={onClose}>
+          Close
+        </Button>
       </DialogActions>
     </ClosableDialog>
   );

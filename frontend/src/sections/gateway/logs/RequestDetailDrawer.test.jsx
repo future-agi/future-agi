@@ -9,6 +9,7 @@ import {
 } from "src/utils/test-utils";
 import RequestDetailDrawer from "./RequestDetailDrawer";
 import { CREDITS, creditsLog, ownKeyLog } from "./__tests__/priceFixtures";
+import { ruleLabel } from "../guardrails/catalog/rule-model";
 
 // Fields a test adds to the log the mocked detail hook returns.
 const { extraDetail } = vi.hoisted(() => ({ extraDetail: { current: {} } }));
@@ -125,7 +126,7 @@ describe("RequestDetailDrawer", () => {
 
     await userEvent.click(screen.getByRole("tab", { name: "Guardrails" }));
     expect(screen.getByText(/warned/)).toBeInTheDocument();
-    expect(screen.getByText("pii")).toBeInTheDocument();
+    expect(screen.getByText(ruleLabel("pii"))).toBeInTheDocument();
     expect(screen.getByText("Latency: 12ms")).toBeInTheDocument();
   });
 

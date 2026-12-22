@@ -55,10 +55,10 @@ describe("EmailAlertDialog", () => {
     expect(
       screen.getByRole("checkbox", { name: "Budget exceeded" }),
     ).toBeChecked();
-    expect(await screen.findByLabelText(/SMTP Host/)).toHaveValue(
+    expect(await screen.findByLabelText(/SMTP host/i)).toHaveValue(
       "smtp.example.com",
     );
-    expect(screen.getByLabelText(/SMTP Port/)).toHaveValue(2525);
+    expect(screen.getByLabelText(/SMTP port/i)).toHaveValue(2525);
     expect(screen.getByLabelText("Username")).toHaveValue("ops-user");
     expect(screen.getByLabelText(/From email/)).toHaveValue(
       "alerts@example.com",
@@ -144,7 +144,7 @@ describe("EmailAlertDialog", () => {
       "ops@example.com{Enter}",
     );
     await user.click(screen.getByRole("checkbox", { name: "Error occurred" }));
-    await user.type(screen.getByLabelText(/API Key/), "sg.test");
+    await user.type(screen.getByLabelText(/API key/i), "sg.test");
     await user.type(screen.getByLabelText(/From email/), "not-an-email");
     await user.tab();
     expect(

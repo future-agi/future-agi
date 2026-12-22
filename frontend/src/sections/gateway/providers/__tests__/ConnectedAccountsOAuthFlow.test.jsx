@@ -201,7 +201,7 @@ describe("Connected Accounts OAuth callback & origin gating", () => {
         ]}
       />,
     );
-    expect(screen.getByText("Custom OAuth Ready")).toBeInTheDocument();
+    expect(screen.getByText("Custom OAuth ready")).toBeInTheDocument();
   });
 
   it("surfaces server-side ?oauth=connected and ?oauth=error redirects via BrowserRouter without replaying on tab switches", async () => {

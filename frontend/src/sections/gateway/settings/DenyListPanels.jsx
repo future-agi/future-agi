@@ -12,11 +12,14 @@ import Typography from "@mui/material/Typography";
 import { Icon } from "@iconify/react";
 
 import ConfirmDialog from "../components/ConfirmDialog";
+import { InfoHint } from "../components/frame";
+import { atFieldSx } from "../components/frame/fieldRow";
 import { gatewayAdminWhere } from "../constants/gatewayAdmin";
 import { useGatewayContext } from "../context/useGatewayContext";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useConfigPatch } from "../hooks/useConfigPatch";
 import { useOrgConfig } from "../providers/hooks/useOrgConfig";
+import { NamedInRefusalChip, REFUSAL_HIGHLIGHT_SX } from "./RefusalHighlight";
 import { SettingsPanel } from "./ui";
 import {
   DENY_LISTS,
@@ -31,10 +34,26 @@ const DENY_RULES_PLACE = "in Gateway > Settings > Deny rules";
 const DESCRIPTIONS = {
   "tool_policy.deny":
     "Tools the gateway never lets through, by exact name (tool_policy.deny). The same list appears in Org config > Security.",
-  "managed_models.deny_models":
-    "Future AGI managed models the gateway refuses (managed_models.deny_models). An entry is a pattern: * matches any run of characters. Deny wins over allow, and denying a base model also denies its variants.",
-  "managed_models.deny_vendors":
-    "Vendors whose Future AGI managed models the gateway refuses (managed_models.deny_vendors). An entry is a pattern: * matches any run of characters. Deny wins over allow.",
+  "managed_models.deny_models": (
+    <>
+      Future AGI managed models the gateway refuses
+      (managed_models.deny_models).
+      <InfoHint
+        label="About model patterns"
+        title="An entry is a pattern: * matches any run of characters. Deny wins over allow, and denying a base model also denies its variants."
+      />
+    </>
+  ),
+  "managed_models.deny_vendors": (
+    <>
+      Vendors whose Future AGI managed models the gateway refuses
+      (managed_models.deny_vendors).
+      <InfoHint
+        label="About vendor patterns"
+        title="An entry is a pattern: * matches any run of characters. Deny wins over allow."
+      />
+    </>
+  ),
 };
 
 // What the tool policy is set to, shown for context only: the list is applied
@@ -47,7 +66,7 @@ function ToolPolicyState({ toolPolicy }) {
       : "strip";
   return (
     <Typography
-      typography="s2"
+      typography="s1"
       color="text.secondary"
       data-testid="tool-policy-state"
     >
@@ -131,31 +150,18 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
       ref={ref}
       data-testid={`deny-list-${listKey}`}
       data-highlighted={focused ? "true" : undefined}
-      sx={
-        focused
-          ? { outline: 2, outlineColor: "primary.main", borderRadius: 2 }
-          : undefined
-      }
+      sx={focused ? REFUSAL_HIGHLIGHT_SX : undefined}
     >
       <SettingsPanel
         title={meta.title}
         description={DESCRIPTIONS[listKey]}
-        actions={
-          focused ? (
-            <Chip
-              size="small"
-              color="primary"
-              label="Named in the refusal"
-              variant="outlined"
-            />
-          ) : null
-        }
+        actions={focused ? <NamedInRefusalChip /> : null}
       >
         {listKey === "tool_policy.deny" && (
           <ToolPolicyState toolPolicy={config?.tool_policy} />
         )}
         {entries.length === 0 ? (
-          <Typography typography="s2" color="text.secondary">
+          <Typography typography="s1" color="text.secondary">
             {meta.empty}
           </Typography>
         ) : (
@@ -186,31 +192,32 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
                     error={Boolean(editError)}
                     helperText={editError || " "}
                   />
-                  <Button
-                    size="small"
-                    variant="contained"
-                    color="primary"
-                    onClick={saveEdit}
-                    disabled={save.isPending}
-                  >
-                    Save
-                  </Button>
-                  <Button
-                    size="small"
-                    onClick={() => {
-                      setEditing(null);
-                      setEditError(null);
-                    }}
-                  >
-                    Cancel
-                  </Button>
+                  <Box sx={{ ...atFieldSx, gap: 1 }}>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      onClick={saveEdit}
+                      disabled={save.isPending}
+                    >
+                      Save
+                    </Button>
+                    <Button
+                      size="small"
+                      color="inherit"
+                      onClick={() => {
+                        setEditing(null);
+                        setEditError(null);
+                      }}
+                    >
+                      Cancel
+                    </Button>
+                  </Box>
                 </Stack>
               ) : (
                 <Stack key={entry} direction="row" alignItems="center">
                   <Chip
                     size="small"
                     variant="outlined"
-                    color="error"
                     label={entry}
                     data-testid={`deny-chip-${listKey}-${entry}`}
                     data-highlighted={
@@ -221,7 +228,7 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
                     }
                     sx={
                       focused && focusItem === entry
-                        ? { outline: 2, outlineColor: "primary.main" }
+                        ? REFUSAL_HIGHLIGHT_SX
                         : undefined
                     }
                   />
@@ -242,7 +249,6 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
                         size="small"
                         aria-label={`Remove ${entry}`}
                         disabled={save.isPending}
-                        sx={{ color: "status.danger.fg" }}
                         onClick={() => setRemoving(entry)}
                       >
                         <Icon icon="solar:trash-bin-trash-linear" width={14} />
@@ -274,17 +280,18 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
               helperText={error || " "}
               sx={{ width: 280 }}
             />
-            <Button
-              variant="outlined"
-              onClick={add}
-              disabled={save.isPending}
-              sx={{ mt: 0.25 }}
-            >
-              Add
-            </Button>
+            <Box sx={atFieldSx}>
+              <Button
+                variant="outlined"
+                onClick={add}
+                disabled={save.isPending}
+              >
+                Add
+              </Button>
+            </Box>
           </Stack>
         ) : (
-          <Typography typography="s2" color="text.secondary">
+          <Typography typography="s1" color="text.secondary">
             {gatewayAdminWhere(meta.adminAction, DENY_RULES_PLACE)}
           </Typography>
         )}
@@ -293,6 +300,7 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
           title={`Remove ${removing ?? "entry"}?`}
           message="The list is saved right away."
           confirmLabel="Remove"
+          confirmColor="error"
           onClose={() => setRemoving(null)}
           onConfirm={remove}
         />
@@ -317,7 +325,7 @@ DenyListPanel.propTypes = {
 // entry, the refusal named.
 export default function DenyListPanels({ focusList, focusItem }) {
   const { canEdit } = useGatewayAdmin();
-  const { data: config, isLoading, error } = useOrgConfig();
+  const { data: config, isLoading, error, refetch } = useOrgConfig();
   const save = useConfigPatch({
     action: "Saving the deny list",
     successMessage: "Deny list saved",
@@ -334,8 +342,20 @@ export default function DenyListPanels({ focusList, focusItem }) {
   }
   if (error) {
     return (
-      <Alert severity="error">
-        Couldn&apos;t read the deny lists. Try again in a moment.
+      <Alert
+        severity="error"
+        action={
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            onClick={() => refetch?.()}
+          >
+            Try again
+          </Button>
+        }
+      >
+        Couldn&apos;t read the deny lists.
       </Alert>
     );
   }
