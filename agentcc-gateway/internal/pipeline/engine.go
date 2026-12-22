@@ -81,7 +81,7 @@ func NewEngine(plugins ...Plugin) *Engine {
 	for _, p := range sorted {
 		if pc, ok := p.(PostCommit); ok && pc.IsPostCommit() {
 			pub = append(pub, p)
-		} else if pp, ok := p.(PostParallel); ok && pp.IsPostParallel() {
+		} else if isObserver(p) {
 			par = append(par, p)
 		} else {
 			seq = append(seq, p)
@@ -106,6 +106,12 @@ func NewEngine(plugins ...Plugin) *Engine {
 		postCommit:     pub,
 		postParallel:   par,
 	}
+}
+
+// isObserver reports whether p only reads the request (PostParallel).
+func isObserver(p Plugin) bool {
+	pp, ok := p.(PostParallel)
+	return ok && pp.IsPostParallel()
 }
 
 // Process executes the plugin pipeline: pre-plugins → provider call → post-plugins.
@@ -153,6 +159,12 @@ func (e *Engine) process(ctx context.Context, rc *models.RequestContext, provide
 				e.RunPostPlugins(ctx, rc)
 				return err
 			}
+		}
+		// A caller let in after its time ran out gets the timeout below. A
+		// plugin from here on would refuse it for a body it cannot read in time.
+		// The observers still see the request: the trace starts its span here.
+		if p.Priority() >= guardrailPolicyPriority && ctx.Err() != nil && !isObserver(p) {
+			continue
 		}
 		if p.Name() == "guardrails" {
 			guardrailPolicyChecked = true
@@ -532,6 +544,15 @@ func (e *Engine) runPostPlugins(ctx context.Context, rc *models.RequestContext, 
 	ctx = models.WithRequestContext(ctx, rc)
 
 	isCacheHit := rc.Flags.CacheHit || (rc.Flags.ShortCircuited && strings.HasPrefix(rc.Metadata["cache_status"], "hit"))
+	if rc.Response != nil || rc.EmbeddingResponse != nil || rc.ImageResponse != nil ||
+		rc.TranscriptionResp != nil || rc.TranslationResp != nil || rc.RerankResponse != nil ||
+		rc.SearchResponse != nil || rc.OCRResponse != nil || rc.DecisionResponse != nil {
+		rc.Flags.ResponsePayloadObserved = true
+	}
+	// Snapshot provider counters before any policy can withdraw a response.
+	if !isCacheHit {
+		rc.CaptureProviderUsage()
+	}
 	var blocked *models.APIError
 
 	// Phase 1: Sequential post-plugins (e.g., cost → credits dependency chain).
@@ -688,6 +709,7 @@ func (e *Engine) publish(ctx context.Context, rc *models.RequestContext, isCache
 	}
 	return blocked
 }
+
 // PluginCount returns the number of registered plugins.
 func (e *Engine) PluginCount() int {
 	return len(e.plugins)
