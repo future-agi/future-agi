@@ -123,7 +123,7 @@ describe("StoppedAtLimitBanner", () => {
     await user.clear(input);
     await user.type(input, "124.555");
     expect(screen.getByTestId("raise-limit-error")).toHaveTextContent(
-      "Enter a number of credits from 0.01, with up to 2 decimals.",
+      "Use at most 2 decimal places.",
     );
 
     await user.clear(input);
