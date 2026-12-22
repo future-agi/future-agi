@@ -1,3 +1,4 @@
+import { enqueueSnackbar } from "notistack";
 import {
   getAccessToken,
   getRememberMe,
@@ -15,6 +16,28 @@ export const AUTH_REJECTED_CLOSE_CODE = 4003;
 // with this reason; refreshing would not help, so nothing reconnects.
 export const ACCOUNT_SWITCHED_CLOSE_CODE = 4001;
 export const ACCOUNT_SWITCHED_CLOSE_REASON = "account_switched";
+export const ACCOUNT_SWITCHED_MESSAGE =
+  "Another account signed in from a different tab. Reload this page to continue.";
+
+export const isAccountSwitchedClose = (event) =>
+  event?.code === ACCOUNT_SWITCHED_CLOSE_CODE &&
+  event?.reason === ACCOUNT_SWITCHED_CLOSE_REASON;
+
+/**
+ * Show the reload message when the server closes a socket because another tab
+ * signed in as a different account (4001 "account_switched"). Other 4001
+ * closes carry no such reason and stay silent here. A stable snackbar key
+ * prevents duplicate toasts when multiple sockets close together.
+ */
+export const notifyAccountSwitchedClose = (event) => {
+  if (!isAccountSwitchedClose(event)) return false;
+  enqueueSnackbar(ACCOUNT_SWITCHED_MESSAGE, {
+    variant: "error",
+    key: ACCOUNT_SWITCHED_CLOSE_REASON,
+    preventDuplicate: true,
+  });
+  return true;
+};
 
 // Stop after this many consecutive token rejections; a new token or a page
 // reload starts over.

@@ -232,6 +232,7 @@ class TestCreate:
                 "name",
                 "status",
                 "reason",
+                "simulated",
                 "source_available",
                 "scenario_key",
                 "scenario_name",

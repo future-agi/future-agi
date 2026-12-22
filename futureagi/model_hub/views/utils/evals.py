@@ -3,6 +3,7 @@ import json
 import re
 import time
 import uuid
+from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any
 
@@ -193,6 +194,25 @@ def _resolve_preview_examples_for_run(
         return examples
     sanitized: list[dict[str, Any]] = without_urls(examples)
     return sanitized
+
+
+def _resolve_test_output_type(config: Any, template: Any) -> str:
+    """Resolve the configured output format for ``test=True`` evaluation runs."""
+    if isinstance(config, dict):
+        top_output = config.get("output")
+        if isinstance(top_output, str) and top_output:
+            return top_output
+        nested_config = config.get("config")
+        if isinstance(nested_config, dict):
+            nested_output = nested_config.get("output")
+            if isinstance(nested_output, str) and nested_output:
+                return nested_output
+    template_config = getattr(template, "config", None)
+    if isinstance(template_config, dict):
+        template_output = template_config.get("output")
+        if isinstance(template_output, str) and template_output:
+            return template_output
+    return "choices"
 
 
 def _canonical_playground_output(
@@ -787,7 +807,7 @@ def run_eval_func(
             "output": (
                 template.config.get("output", "score")
                 if not kwargs.get("test", False)
-                else config.get("output", "choices")
+                else _resolve_test_output_type(config, template)
             ),
         }
         if partial_input_warning:
@@ -947,6 +967,21 @@ def run_eval_func(
                 else 0
             )
 
+            raw_usage_properties = kwargs.get("usage_properties")
+            extra_usage_properties = (
+                {
+                    str(prop_key): (
+                        str(prop_value)
+                        if isinstance(prop_value, uuid.UUID)
+                        else prop_value
+                    )
+                    for prop_key, prop_value in raw_usage_properties.items()
+                    if prop_value is not None and prop_value != ""
+                }
+                if isinstance(raw_usage_properties, Mapping)
+                else {}
+            )
+
             billed: float | None = 0
             if (
                 emit is not None
@@ -954,14 +989,23 @@ def run_eval_func(
                 and BillingEventType is not None
             ):
                 step_id = step_event_id(usage_step)
-                billed = _emit_jev_usage_billed(
-                    eval_instance,
-                    org_id=str(org.id),
-                    run_id=step_id or str(api_call_log_row.log_id),
-                )
+                if extra_usage_properties:
+                    billed = _emit_jev_usage_billed(
+                        eval_instance,
+                        org_id=str(org.id),
+                        run_id=step_id or str(api_call_log_row.log_id),
+                        extra_properties=extra_usage_properties,
+                    )
+                else:
+                    billed = _emit_jev_usage_billed(
+                        eval_instance,
+                        org_id=str(org.id),
+                        run_id=step_id or str(api_call_log_row.log_id),
+                    )
                 if billed is None:
                     billed = credits
                     event_props = {
+                        **extra_usage_properties,
                         "source": source,
                         "source_id": str(template.id),
                         **cost_properties,
