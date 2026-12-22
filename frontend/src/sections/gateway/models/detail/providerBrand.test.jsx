@@ -65,7 +65,7 @@ describe("buildModelQuickstartSnippets", () => {
     expect(cli).toContain("--max-output-tokens 256");
     expect(cli).not.toContain("--temperature");
     expect(cli).not.toContain("--max-tokens");
-    expect(cli).toContain("'Check `date` and $(whoami) in user'\''s query'");
+    expect(cli).toContain("'Check `date` and $(whoami) in user'\\''s query'");
     expect(cli).not.toContain('"Check `date`');
   });
 });
