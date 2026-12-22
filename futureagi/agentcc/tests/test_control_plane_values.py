@@ -283,14 +283,15 @@ PATTERN_SAVES = {
 }
 
 
-@pytest.mark.parametrize("field", ["deny_patterns", "require_patterns"])
 @pytest.mark.parametrize("route", PATTERN_SAVES)
-def test_empty_guardrail_pattern_is_refused(auth_client, user, key, route, field):
+def test_empty_deny_pattern_is_refused(auth_client, user, key, route):
     _store(user)
     save = PATTERN_SAVES[route]
-    bad = _input_validation(field, "ok", "")
-    _refused(save(auth_client, bad, key), f"{field} must not contain an empty pattern")
-    good = save(auth_client, _input_validation(field, "ok"), key)
+    bad = _input_validation("deny_patterns", "ok", "")
+    _refused(
+        save(auth_client, bad, key), "deny_patterns must not contain an empty pattern"
+    )
+    good = save(auth_client, _input_validation("deny_patterns", "ok"), key)
     assert good.status_code == 200, good.json()
 
 
@@ -313,6 +314,24 @@ def test_stored_empty_pattern_does_not_block_a_rename(auth_client, user, key, sc
     )
     response = auth_client.patch(
         f"{POLICIES}{policy.id}/", {"name": "new"}, format="json"
+    )
+    assert response.status_code == 200, response.json()
+
+
+def test_policy_with_an_empty_require_pattern_is_renamed_with_its_checks(
+    auth_client, user, key
+):
+    # The policy dialog sends every stored check on each save.
+    checks = [_input_validation("require_patterns", "ok", "")]
+    policy = AgentccGuardrailPolicy.no_workspace_objects.create(
+        organization=user.organization,
+        name="old",
+        scope="key",
+        applied_keys=[str(key.id)],
+        checks=checks,
+    )
+    response = auth_client.patch(
+        f"{POLICIES}{policy.id}/", {"name": "new", "checks": checks}, format="json"
     )
     assert response.status_code == 200, response.json()
 

@@ -418,18 +418,17 @@ def remediation_error(name, config):
 
 
 def empty_pattern_error(name, config):
-    """Reason an input-validation pattern is empty, or None.
+    """Reason an input-validation deny pattern is empty, or None.
 
-    An empty deny pattern matches every message, an empty require pattern
-    requires nothing. For settings a request submits: a stored one does not
-    block a save that leaves the check alone.
+    An empty deny pattern matches every message. An empty require pattern
+    requires nothing, so it stays accepted. For settings a request submits: a
+    stored one does not block a save that leaves the check alone.
     """
     if canonical_check_name(name) != "input-validation" or not isinstance(config, dict):
         return None
-    for field in ("deny_patterns", "require_patterns"):
-        patterns = config.get(field)
-        if isinstance(patterns, list) and "" in patterns:
-            return f"Check '{name}': {field} must not contain an empty pattern"
+    patterns = config.get("deny_patterns")
+    if isinstance(patterns, list) and "" in patterns:
+        return f"Check '{name}': deny_patterns must not contain an empty pattern"
     return None
 
 
