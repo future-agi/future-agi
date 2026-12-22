@@ -198,7 +198,7 @@ export const NameCell = ({ row, query }) => {
             else ev.preventDefault();
           }}
           typography="s1"
-          fontWeight="fontWeightSemiBold"
+          fontWeight="fontWeightMedium"
           color="text.primary"
           title={row.name}
           sx={{
