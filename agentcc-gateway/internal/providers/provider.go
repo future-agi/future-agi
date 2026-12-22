@@ -127,6 +127,17 @@ func ReportedCostVendor(p Provider, providerID string) string {
 	return vendor
 }
 
+// AcceptsStatedCost reports whether the cost plugin may record the usage.cost
+// p states when nothing else prices the request. It is true for an
+// OpenAI-format provider whose config does not set ignore_provider_cost,
+// other than a trusted vendor, whose statement ReportedCostVendor's own
+// reader has already judged. A provider that cannot say whether it sets
+// ignore_provider_cost is refused.
+func AcceptsStatedCost(p Provider, providerID string) bool {
+	s, ok := p.(ReportedCostSource)
+	return ok && !s.IgnoresProviderCost() && ReportedCostVendor(p, providerID) == ""
+}
+
 // officialHost is the hostname of vendor's preset base_url, or "".
 func officialHost(vendor string) string {
 	preset, ok := config.KnownProviders[vendor]

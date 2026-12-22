@@ -10,6 +10,7 @@ import (
 const (
 	SourceBundled = "bundled"
 	SourceFetched = "fetched"
+	SourceNone    = "none" // a fallback catalogue before its first good fetch
 )
 
 // CatalogueInfo says which catalogue the gateway prices from.
@@ -31,7 +32,9 @@ type CatalogueInfo struct {
 // the other's latest input.
 type Catalogue struct {
 	mu        sync.Mutex
-	models    map[string]*ModelInfo // bundled overlaid by the last good fetch
+	base      map[string]*ModelInfo // what a fetch is laid over: the bundled models, or none
+	baseZero  priceDeclarations
+	models    map[string]*ModelInfo // base overlaid by the last good fetch
 	overrides map[string]ModelOverride
 	zero      priceDeclarations
 	info      CatalogueInfo
@@ -40,11 +43,25 @@ type Catalogue struct {
 
 // NewCatalogue starts from the bundled models and stores the first ModelDB in target.
 func NewCatalogue(target *atomic.Pointer[ModelDB], overrides map[string]ModelOverride) *Catalogue {
+	return newCatalogue(target, BundledModels, bundledZero, overrides, SourceBundled)
+}
+
+// NewFallbackCatalogue starts empty and holds only what its Syncer fetches: a
+// second price list, kept apart from the live one so that no key of its own
+// changes which row a model matches there. The cost plugin reads it when the
+// live one has no price for a model (cost.Plugin.SetFallbackModelDB).
+func NewFallbackCatalogue(target *atomic.Pointer[ModelDB]) *Catalogue {
+	return newCatalogue(target, nil, nil, nil, SourceNone)
+}
+
+func newCatalogue(target *atomic.Pointer[ModelDB], base map[string]*ModelInfo, baseZero priceDeclarations, overrides map[string]ModelOverride, source string) *Catalogue {
 	c := &Catalogue{
-		models:    BundledModels,
-		zero:      bundledZero,
+		base:      base,
+		baseZero:  baseZero,
+		models:    base,
+		zero:      baseZero,
 		overrides: overrides,
-		info:      CatalogueInfo{Source: SourceBundled, LoadedAt: time.Now()},
+		info:      CatalogueInfo{Source: source, LoadedAt: time.Now()},
 		target:    target,
 	}
 	c.rebuild()
@@ -59,7 +76,7 @@ func (c *Catalogue) SetOverrides(overrides map[string]ModelOverride) {
 	c.rebuild()
 }
 
-// Overlay lays fetched over the bundled models, under the overrides.
+// Overlay lays fetched over the base models, under the overrides.
 func (c *Catalogue) Overlay(fetched map[string]*ModelInfo, url string) {
 	c.overlay(fetched, nil, url)
 }
@@ -67,8 +84,8 @@ func (c *Catalogue) Overlay(fetched map[string]*ModelInfo, url string) {
 func (c *Catalogue) overlay(fetched map[string]*ModelInfo, zero priceDeclarations, url string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.zero = make(priceDeclarations, len(bundledZero)+len(zero))
-	for k, v := range bundledZero {
+	c.zero = make(priceDeclarations, len(c.baseZero)+len(zero))
+	for k, v := range c.baseZero {
 		c.zero[k] = v
 	}
 	// A regular entry wins over a skipped row with the same key.
@@ -76,13 +93,13 @@ func (c *Catalogue) overlay(fetched map[string]*ModelInfo, zero priceDeclaration
 		delete(c.zero, k)
 	}
 	for k, v := range zero {
-		if fetched[k] == nil && BundledModels[k] != nil {
+		if fetched[k] == nil && c.base[k] != nil {
 			continue
 		}
 		c.zero[k] = v
 	}
-	merged := make(map[string]*ModelInfo, len(BundledModels)+len(fetched))
-	for id, m := range BundledModels {
+	merged := make(map[string]*ModelInfo, len(c.base)+len(fetched))
+	for id, m := range c.base {
 		merged[id] = m
 	}
 	for id, m := range fetched {

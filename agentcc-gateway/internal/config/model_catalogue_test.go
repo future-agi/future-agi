@@ -39,6 +39,18 @@ func TestLoad_ModelCatalogueKeys(t *testing.T) {
 	if off.ModelDatabase.CatalogueURL != "" || off.ModelDatabase.CatalogueSyncInterval != 6*time.Hour {
 		t.Errorf("explicit = %q, %v", off.ModelDatabase.CatalogueURL, off.ModelDatabase.CatalogueSyncInterval)
 	}
+
+	const list = "https://prices.example.com/list.json"
+	for name, tc := range map[string]struct{ body, want string }{
+		"off by default":        {"server:\n  port: 8080\n", ""},
+		"set":                   {"model_database:\n  fallback_catalogue_url: " + list + "\n", list},
+		"set, first list off":   {"model_database:\n  catalogue_url: \"\"\n  fallback_catalogue_url: " + list + "\n", list},
+		"same as catalogue_url": {"model_database:\n  catalogue_url: " + list + "\n  fallback_catalogue_url: " + list + "\n", ""},
+	} {
+		if got := load(tc.body).ModelDatabase.FallbackURL(); got != tc.want {
+			t.Errorf("%s: fallback catalogue = %q, want %q", name, got, tc.want)
+		}
+	}
 	if strings.Contains(logs.String(), "does not read") {
 		t.Errorf("catalogue keys drew an unread-key warning:\n%s", logs.String())
 	}

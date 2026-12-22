@@ -868,6 +868,19 @@ type ModelDatabaseConfig struct {
 	Overrides             map[string]ModelOverrideConfig `yaml:"overrides" json:"overrides"`
 	CatalogueURL          string                         `yaml:"catalogue_url" json:"catalogue_url"`
 	CatalogueSyncInterval time.Duration                  `yaml:"catalogue_sync_interval" json:"catalogue_sync_interval"`
+	// FallbackCatalogueURL is a second price list, fetched on the same
+	// interval and read only for a BYOK call the first has no price for.
+	// Empty (the default) is off. Read it through FallbackURL.
+	FallbackCatalogueURL string `yaml:"fallback_catalogue_url" json:"fallback_catalogue_url"`
+}
+
+// FallbackURL is the fallback catalogue to fetch, or "" for none: a URL equal
+// to catalogue_url would fetch the same prices twice.
+func (c *ModelDatabaseConfig) FallbackURL() string {
+	if c.FallbackCatalogueURL == c.CatalogueURL {
+		return ""
+	}
+	return c.FallbackCatalogueURL
 }
 
 // IsValidationEnabled returns whether model validation is enabled (default true).

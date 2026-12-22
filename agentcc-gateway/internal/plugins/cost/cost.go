@@ -67,6 +67,11 @@ const (
 	// MetadataReportedZero is "true" when the vendor stated a cost of 0 for a
 	// request that used tokens the catalogue prices above 0.
 	MetadataReportedZero = "cost_reported_zero"
+	// MetadataFallback says what priced a request the price list has no
+	// price for: FallbackCatalogue (cost_source "catalogue") or
+	// FallbackResponse (cost_source "provider_reported"). It is absent when
+	// neither was needed.
+	MetadataFallback = "cost_fallback"
 )
 
 // Where an operator sets a missing price, by the unit the endpoint is billed
@@ -112,6 +117,11 @@ type Plugin struct {
 	// reportedVendors names, for a request, the vendor whose own statement of
 	// its cost may be recorded (SetReportedCostVendors).
 	reportedVendors func(rc *models.RequestContext) string
+
+	// fallbackDB and statedCost price a BYOK attempt the price list has no
+	// price for (fallback.go); either may be nil.
+	fallbackDB func() *modeldb.ModelDB
+	statedCost func(rc *models.RequestContext) bool
 
 	unpricedWarned      sync.Map     // price hint + model → struct{}: already warned about
 	unpricedWarnedCount atomic.Int32 // size of unpricedWarned, for the cap

@@ -53,6 +53,7 @@ func isZeroCostCacheHit(rc *models.RequestContext) bool {
 }
 
 func (p *Plugin) FinalizeRequest(rc *models.RequestContext) {
+	delete(rc.Metadata, MetadataFallback)
 	rc.Billing.InclusiveOutcomes = nil
 	rc.Billing.Charge = models.ChargeEvidence{}
 	if isZeroCostCacheHit(rc) {
@@ -159,8 +160,12 @@ func (p *Plugin) priceAttempt(rc *models.RequestContext, a *models.Attempt, serv
 
 	var usd float64
 	var ok, modality bool
+	// listSource is the source of the org's own price or the price list's:
+	// unpriced when neither has one, "" when they were not asked.
+	var listSource models.CostSource
 	if serving {
 		usd, c.source, ok, modality = p.priceEndpoint(rc, a)
+		listSource = c.source
 	}
 	switch {
 	case modality:
@@ -184,39 +189,9 @@ func (p *Plugin) priceAttempt(rc *models.RequestContext, a *models.Attempt, serv
 			p.applyVendorCost(rc, a, usage)
 			_, reported = reportedCost(usage)
 		}
-		card, source := p.cardFor(rc, a, serving, c.managed, usage)
-		var got string
-		skipFallback := false
-		if !c.managed && !reported && rc.EndpointType != "decision" && rc.EndpointType != "embedding" {
-			if usd, priced, handled := p.priceBYOKModelDBOrOrg(rc, a, usage, card, source); handled {
-				skipFallback = true
-				if priced {
-					c.upstream = usdToMicros(usd)
-					c.billed, c.landed = billedAndLanded(c.upstream, false, p.markupBps, c.upstreamFeeBps, c.processingFeeBps)
-					if source == "" || source == models.CostSourceUnpriced {
-						c.source = models.CostSourceModelDB
-					} else {
-						c.source = source
-					}
-					ok = true
-				}
-			}
-		}
-		if !ok && !skipFallback {
-			c.upstream, c.billed, c.landed, got, ok = PriceAttempt(&priced, usage, card, p.markupBps, c.upstreamFeeBps)
-			c.source = source
-			if got == string(models.CostSourceProviderReported) {
-				c.source = models.CostSourceProviderReported
-				c.reportedUSD, _ = reportedCost(usage)
-			} else if !ok && !c.managed && source == models.CostSourceOrgCustom && usage != nil && validZeroOrgCard(card) {
-				// Any valid finite non-negative org custom rate (including explicit zero)
-				// is recorded as org_custom whenever the response carries usage.
-				c.upstream, c.billed, c.landed = 0, 0, 0
-				c.source = models.CostSourceOrgCustom
-				ok = true
-			}
-		}
-		p.addServerToolFees(rc, &priced, usage, card, ok, &c)
+		var card models.PriceCard
+		card, listSource = p.cardFor(rc, a, serving, c.managed, usage)
+		ok = p.priceTokens(rc, &priced, usage, card, listSource, reported, &c)
 	}
 	if c.priced = ok; !ok {
 		c.upstream, c.billed, c.landed, c.source = 0, 0, 0, models.CostSourceUnpriced
@@ -241,6 +216,9 @@ func (p *Plugin) priceAttempt(rc *models.RequestContext, a *models.Attempt, serv
 			c.source = models.CostSourceModelDB
 			return c
 		}
+		if !c.managed && p.priceAfterMiss(rc, &priced, usage, listSource, serving, modality, orgPricingSnapshot, &c) {
+			return c
+		}
 		if c.managed {
 			countUnpricedManaged()
 			slog.Warn("managed attempt has no price; it was not billed",
@@ -253,6 +231,45 @@ func (p *Plugin) priceAttempt(rc *models.RequestContext, a *models.Attempt, serv
 	}
 	p.nativeHoldFloor(a, usage, serving, modality, &c)
 	return c
+}
+
+// priceTokens prices usage on card, the card of source that cardFor found for
+// a, into c. reported is whether usage carried an upstream's stated cost
+// before cardFor read it. It returns false when nothing prices a.
+func (p *Plugin) priceTokens(rc *models.RequestContext, a *models.Attempt, usage *models.Usage, card models.PriceCard, source models.CostSource, reported bool, c *attemptCost) bool {
+	var got string
+	ok, skipFallback := false, false
+	if !c.managed && !reported && rc.EndpointType != "decision" && rc.EndpointType != "embedding" {
+		if usd, priced, handled := p.priceBYOKModelDBOrOrg(rc, a, usage, card, source); handled {
+			skipFallback = true
+			if priced {
+				c.upstream = usdToMicros(usd)
+				c.billed, c.landed = billedAndLanded(c.upstream, false, p.markupBps, c.upstreamFeeBps, c.processingFeeBps)
+				if source == "" || source == models.CostSourceUnpriced {
+					c.source = models.CostSourceModelDB
+				} else {
+					c.source = source
+				}
+				ok = true
+			}
+		}
+	}
+	if !ok && !skipFallback {
+		c.upstream, c.billed, c.landed, got, ok = PriceAttempt(a, usage, card, p.markupBps, c.upstreamFeeBps)
+		c.source = source
+		if got == string(models.CostSourceProviderReported) {
+			c.source = models.CostSourceProviderReported
+			c.reportedUSD, _ = reportedCost(usage)
+		} else if !ok && !c.managed && source == models.CostSourceOrgCustom && usage != nil && validZeroOrgCard(card) {
+			// Any valid finite non-negative org custom rate (including explicit zero)
+			// is recorded as org_custom whenever the response carries usage.
+			c.upstream, c.billed, c.landed = 0, 0, 0
+			c.source = models.CostSourceOrgCustom
+			ok = true
+		}
+	}
+	p.addServerToolFees(rc, a, usage, card, ok, c)
+	return ok
 }
 
 // attemptUsage is the usage a is priced on, as its own copy: the response's
