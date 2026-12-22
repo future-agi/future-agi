@@ -1,0 +1,183 @@
+name: stalled_guest
+description: "Guest emits no events for 30s mid-run (triggering >15s stalled indicator), then resumes and completes cleanly."
+modality: voice
+source_kind: provider
+agent_connector: vapi
+provider_name: vapi
+scenario_count: 3
+expected_job_state: completed
+expected_cancel_status: null
+expected_counts:
+  total: 3
+  passed: 3
+  failed: 0
+  errored: 0
+  skipped: 0
+
+steps:
+  - action: event
+    stage: running
+    type: stage_changed
+    payload:
+      from: queued
+      to: running
+
+  - action: trial
+    trial_ref: 0
+    world_index: 0
+    provider_call_id: "vapi-stall-001"
+    listen_url: "wss://listen.vapi.example/calls/vapi-stall-001"
+    emit_heartbeat: true
+    queued_after_start: 2
+    emit_grading: true
+    upload_transcript: true
+    turns:
+      - role: agent
+        participant: "Support Agent"
+        start_ms: 0
+        end_ms: 1700
+        text: "Welcome to Customer Support."
+        delay_s: 0.1
+      - role: caller
+        participant: "Caller"
+        start_ms: 1900
+        end_ms: 3500
+        text: "Just verifying my invoice date."
+        delay_s: 0.1
+    receipt:
+      status: passed
+      world_index: 0
+      stop_reason: "script_completed"
+      duration_ms: 3700
+      sub_goals:
+        - name: "verify_invoice_date"
+          held: true
+          judged: false
+          verdict: pass
+      target_metrics:
+        provider: vapi
+        provider_call_id: "vapi-stall-001"
+        cost_cents: 5
+
+  - action: trial
+    trial_ref: 1
+    world_index: 0
+    provider_call_id: "vapi-stall-002"
+    listen_url: "wss://listen.vapi.example/calls/vapi-stall-002"
+    emit_heartbeat: true
+    queued_after_start: 1
+    upload_transcript: false
+    turns:
+      - role: agent
+        participant: "Support Agent"
+        start_ms: 0
+        end_ms: 1600
+        text: "Hello, let me check your reservation."
+        delay_s: 0.1
+    receipt: null
+
+  - action: delay
+    seconds: 30.0
+
+  - action: event
+    stage: running
+    type: heartbeat
+    active_trials: [1]
+    payload:
+      active: []
+      queued: 1
+
+  - action: event
+    stage: running
+    type: scenario_turn
+    trial_ref: 1
+    payload:
+      turn: 1
+      role: caller
+      participant: "Caller"
+      start_ms: 31800
+      end_ms: 33400
+      text: "Thanks for checking, I can hear you again."
+      truncated: false
+      interrupted: false
+      tool_calls: []
+      handoff: null
+
+  - action: event
+    stage: running
+    type: scenario_grading
+    trial_ref: 1
+    payload: {}
+
+  - action: receipt
+    trial_ref: 1
+    upload_transcript: true
+    receipt:
+      status: passed
+      world_index: 0
+      stop_reason: "script_completed"
+      duration_ms: 34000
+      sub_goals:
+        - name: "confirm_reservation"
+          held: true
+          judged: false
+          verdict: pass
+      target_metrics:
+        provider: vapi
+        provider_call_id: "vapi-stall-002"
+        cost_cents: 6
+
+  - action: trial
+    trial_ref: 2
+    world_index: 0
+    provider_call_id: "vapi-stall-003"
+    listen_url: "wss://listen.vapi.example/calls/vapi-stall-003"
+    emit_grading: true
+    upload_transcript: true
+    turns:
+      - role: agent
+        participant: "Support Agent"
+        start_ms: 0
+        end_ms: 1500
+        text: "Customer Support, how can I help?"
+        delay_s: 0.1
+      - role: caller
+        participant: "Caller"
+        start_ms: 1700
+        end_ms: 3200
+        text: "Please send my account statement."
+        delay_s: 0.1
+    receipt:
+      status: passed
+      world_index: 0
+      stop_reason: "script_completed"
+      duration_ms: 3500
+      sub_goals:
+        - name: "send_statement"
+          held: true
+          judged: false
+          verdict: pass
+      target_metrics:
+        provider: vapi
+        provider_call_id: "vapi-stall-003"
+        cost_cents: 5
+
+  - action: event
+    stage: completed
+    type: terminal
+    payload:
+      stage: completed
+      reason: null
+      failure: null
+      scenario_counts:
+        passed: 3
+        failed: 0
+        errored: 0
+        skipped: 0
+
+  - action: manifest
+    complete: true
+
+  - action: cleanup
+    outcome: verified_absent
+    stop_confirmation: none

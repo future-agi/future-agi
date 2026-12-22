@@ -18,6 +18,7 @@ import {
   EvalNode,
   HttpRequestNode,
   CodeExecutionNode,
+  ConditionalNode,
 } from "./nodes";
 import { AnimatedEdge } from "./edges";
 import { enqueueSnackbar } from "notistack";
@@ -46,6 +47,7 @@ const nodeTypes = {
   eval: EvalNode,
   [NODE_TYPES.HTTP_REQUEST]: HttpRequestNode,
   [NODE_TYPES.CODE_EXECUTION]: CodeExecutionNode,
+  [NODE_TYPES.CONDITIONAL]: ConditionalNode,
 };
 
 const edgeTypes = {
