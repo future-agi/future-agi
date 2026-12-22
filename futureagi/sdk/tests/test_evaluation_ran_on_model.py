@@ -29,7 +29,10 @@ from model_hub.models.evaluation import Evaluation, StatusChoices
 from model_hub.services.ground_truth_service import GroundTruthService
 from sdk.utils import evaluations as sdk_evaluations
 from tfc.constants.api_calls import APICallStatusChoices
-from tfc.middleware.workspace_context import clear_workspace_context
+from tfc.middleware.workspace_context import (
+    clear_workspace_context,
+    set_workspace_context,
+)
 from tfc.temporal.evaluations import activities
 
 pytestmark = pytest.mark.django_db
@@ -149,7 +152,11 @@ def engine_run(monkeypatch):
 
 
 def _run_sync(template, user, workspace, organization):
-    clear_workspace_context()
+    set_workspace_context(
+        workspace=workspace,
+        organization=organization,
+        user=user,
+    )
     response = sdk_evaluations._run_standalone_eval(
         template,
         dict(INPUTS),

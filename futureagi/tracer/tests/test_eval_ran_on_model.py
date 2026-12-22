@@ -158,6 +158,7 @@ def _evaluate(target, custom_eval_config, *, eval_task_id=None, **targets):
             eval_task_id=eval_task_id,
             type=OBSERVE,
             run_params=dict(RUN_PARAMS),
+            project_id=str(targets["observation_span"].project_id),
         )
     elif target == "trace":
         _execute_evaluation_for_trace(

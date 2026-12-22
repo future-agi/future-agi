@@ -569,6 +569,7 @@ def _run_agent_choosing_its_client(evaluator, llm_override, location):
     """
     agent = MagicMock()
     agent.llm_client = FalconLLMClient()
+    agent.final_turn_content = _VERDICT
     agent.run = AsyncMock(
         return_value={
             "content": _VERDICT,
