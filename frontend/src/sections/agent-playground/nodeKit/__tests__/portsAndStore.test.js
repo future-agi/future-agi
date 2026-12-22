@@ -178,16 +178,9 @@ describe("store: server-derived ports", () => {
   it("creates generic nodes with config and no fake response port", () => {
     const computed = useAgentPlaygroundStore
       .getState()
-      .computeNewNodeData(
-        "web_fetch",
-        { x: 5, y: 5 },
-        "n2",
-        "tpl-http",
-        "",
-        {
-          method: "GET",
-        },
-      );
+      .computeNewNodeData("web_fetch", { x: 5, y: 5 }, "n2", "tpl-http", "", {
+        method: "GET",
+      });
     expect(computed.ports).toBeUndefined();
     expect(computed.newNode).toMatchObject({
       type: "web_fetch",
