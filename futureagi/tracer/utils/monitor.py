@@ -31,6 +31,7 @@ from tracer.models.monitor import (
     ComparisonOperatorChoices,
     MonitorMetricTypeChoices,
     ThresholdCalculationMethodChoices,
+    ThresholdRuleChoices,
     UserAlertMonitor,
     UserAlertMonitorLog,
 )
@@ -102,6 +103,18 @@ class MonitorConfigError(Exception):
     """Monitor misconfiguration (e.g. deleted eval config); not retryable."""
 
 
+def counts_error_free_providers(monitor: UserAlertMonitor) -> bool:
+    """True for a service-provider error-rate monitor whose numbers are about
+    the share of providers with no errors: saved before the threshold update
+    and not converted since (a percentage-change or anomaly monitor, a static
+    one the conversion could not convert exactly, or one an older server saved
+    while the update rolled out)."""
+    return (
+        monitor.metric_type == MonitorMetricTypeChoices.SERVICE_PROVIDER_ERROR_RATES
+        and getattr(monitor, "threshold_rule", None) == ThresholdRuleChoices.EARLIER
+    )
+
+
 # Topic alerts (Insights › Topics) are evaluated by
 # tracer.services.topics.alerts.process_topic_monitor from the Topics store.
 TOPIC_METRIC_TYPES = ("topic_measure", "topic_volume", "topic_new")
@@ -155,6 +168,7 @@ def build_monitor_ch_builder(monitor: UserAlertMonitor) -> "MonitorMetricsQueryB
             eval_config_id=eval_config_id,
             eval_output_type=eval_output_type,
             threshold_metric_value=monitor.threshold_metric_value,
+            provider_error_free=counts_error_free_providers(monitor),
         )
     except ValueError as e:
         # Filter translation rejects the stored filters — permanent misconfig.
