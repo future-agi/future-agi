@@ -20,6 +20,12 @@ def _validate_key_metadata(value):
     return value
 
 
+def _validate_future_expiry(value):
+    if value is not None and value <= timezone.now():
+        raise serializers.ValidationError("Expiry must be in the future.")
+    return value
+
+
 class AgentccAPIKeySerializer(serializers.ModelSerializer):
     # Whether the secret the last rotation replaced still authenticates. The
     # previous secret's hash is never returned.
@@ -143,9 +149,7 @@ class AgentccAPIKeyUpdateSerializer(StrictInputSerializer):
         return _validate_key_metadata(value)
 
     def validate_expires_at(self, value):
-        if value is not None and value <= timezone.now():
-            raise serializers.ValidationError("Expiry must be in the future.")
-        return value
+        return _validate_future_expiry(value)
 
 
 class AgentccAPIKeyCreateSerializer(StrictInputSerializer):
@@ -185,9 +189,7 @@ class AgentccAPIKeyCreateSerializer(StrictInputSerializer):
         return _validate_key_metadata(value)
 
     def validate_expires_at(self, value):
-        if value is not None and value <= timezone.now():
-            raise serializers.ValidationError("Expiry must be in the future.")
-        return value
+        return _validate_future_expiry(value)
 
 
 class AgentccAPIKeyRotateSecretSerializer(StrictInputSerializer):

@@ -94,6 +94,7 @@ class TestAgentccAPIKeyCreateRejectsUnknownFields:
         assert kwargs["providers"] == ["openai"]
         assert kwargs["expires_at"] is None
 
+    @patch("agentcc.views.api_key.auth_bridge")
     def test_create_without_a_loaded_gateway_still_creates_a_key(
         self, mock_bridge, auth_client, organization, workspace
     ):
