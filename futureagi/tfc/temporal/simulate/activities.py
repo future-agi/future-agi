@@ -1088,9 +1088,9 @@ def _copy_rows_and_cells(
     import uuid as uuid_module
 
     source_dataset_id = str(source_dataset.id)
-    source_rows = Row.objects.filter(
-        dataset=source_dataset, deleted=False
-    ).order_by("order", "id")
+    source_rows = Row.objects.filter(dataset=source_dataset, deleted=False).order_by(
+        "order", "id"
+    )
     new_rows = []
     row_id_mapping = {}
     all_new_row_ids = []
