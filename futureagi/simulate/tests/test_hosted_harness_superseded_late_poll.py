@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
@@ -11,6 +12,13 @@ import pytest
 from simulate.models import HostedHarnessAttempt, HostedHarnessJob
 from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 from simulate.services.hosted_sandbox import SandboxNotFoundError
+
+
+def _make_gateway(client: Any = None) -> HostedHarnessGateway:
+    gateway = HostedHarnessGateway.__new__(HostedHarnessGateway)
+    gateway.client = client if client is not None else MagicMock()
+    gateway._provider_error = None
+    return gateway
 
 
 def _make_attempt(
@@ -53,7 +61,7 @@ def _make_attempt(
 @pytest.mark.unit
 class TestSupersededAttemptLatePollGuards:
     def test_late_poll_for_displaced_attempt_skips_overdue_cancel_and_inspect(self):
-        gateway = HostedHarnessGateway(client=MagicMock())
+        gateway = _make_gateway()
         job, attempt = _make_attempt(
             attempt_number=1,
             current_attempt_number=2,
@@ -76,7 +84,7 @@ class TestSupersededAttemptLatePollGuards:
         mock_delete.assert_not_called()
 
     def test_late_poll_for_uncleaned_superseded_attempt_deletes_without_retry(self):
-        gateway = HostedHarnessGateway(client=MagicMock())
+        gateway = _make_gateway()
         job, attempt = _make_attempt(
             attempt_number=1,
             current_attempt_number=2,
@@ -98,7 +106,7 @@ class TestSupersededAttemptLatePollGuards:
         mock_delete.assert_called_once_with(attempt, retry_pending=False)
 
     def test_attempt_displaced_during_inspect_skips_publish_and_settlement(self):
-        gateway = HostedHarnessGateway(client=MagicMock())
+        gateway = _make_gateway()
         job, attempt = _make_attempt(
             attempt_number=1,
             current_attempt_number=1,
@@ -142,7 +150,7 @@ class TestSupersededAttemptLatePollGuards:
         mock_delete.assert_called_once_with(attempt, retry_pending=False)
 
     def test_recover_offline_delivery_chunk_skips_superseded_attempt(self):
-        gateway = HostedHarnessGateway(client=MagicMock())
+        gateway = _make_gateway()
         _job, attempt = _make_attempt(
             attempt_number=1,
             current_attempt_number=2,
@@ -159,7 +167,7 @@ class TestSupersededAttemptLatePollGuards:
     ):
         client = MagicMock()
         client.name = "e2b"
-        gateway = HostedHarnessGateway(client=client)
+        gateway = _make_gateway(client)
         job, attempt = _make_attempt(
             attempt_number=1,
             current_attempt_number=1,
@@ -214,7 +222,7 @@ class TestSupersededAttemptLatePollGuards:
         client = MagicMock()
         client.name = "e2b"
         client.get.side_effect = SandboxNotFoundError("gone")
-        gateway = HostedHarnessGateway(client=client)
+        gateway = _make_gateway(client)
         job, attempt = _make_attempt(
             attempt_number=1,
             current_attempt_number=2,
