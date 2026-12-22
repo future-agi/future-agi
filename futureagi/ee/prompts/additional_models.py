@@ -297,7 +297,11 @@ EE_ONLY_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": None, "requests_per_day": 50000},
         },
         "latency": 900,
-        "pricing": {"input_per_1M_tokens": 1.25, "output_per_1M_tokens": 10},
+        "pricing": {
+            "input_per_1M_tokens": 1.25,
+            "cached_input_per_1M_tokens": 0.125,
+            "output_per_1M_tokens": 10.0,
+        },
     },
     {
         "model_name": "vertex_ai/gemini-3.6-flash",

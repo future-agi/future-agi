@@ -500,6 +500,15 @@ _PRICING_MODELS = [
         },
     },
     {
+        "model_name": "vertex_ai/gemini-2.5-pro",
+        "providers": "vertex_ai",
+        "pricing": {
+            "input_per_1M_tokens": 1.25,
+            "cached_input_per_1M_tokens": 0.125,
+            "output_per_1M_tokens": 10.0,
+        },
+    },
+    {
         "model_name": "vertex_ai/gemini-2.5-flash",
         "providers": "vertex_ai",
         "pricing": {
