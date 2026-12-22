@@ -147,6 +147,17 @@ def reading(project, unit_id, outcome="resolved", **fields):
     return store.upsert_fact(project, "sessions", unit_id, **values)
 
 
+def _sort_into(project, fact, owner):
+    store.assign(
+        project,
+        "want",
+        fact,
+        str(owner.id),
+        assigned_by="centroid",
+        taxonomy_version=1,
+    )
+
+
 def report_run(project):
     config = InsightConfig.objects.create(
         project=project,
@@ -612,21 +623,40 @@ def test_unreadable_keys_keep_a_blocked_split_briefly(
     assert kept_for == [analytics.DEGRADED_CACHE_S]
 
 
-def test_a_measure_only_measures_reads_and_cannot_keeps_it_briefly(
-    observe_project, monkeypatch, kept_for
+def test_a_split_on_an_id_nothing_reads_is_a_settled_answer(
+    auth_client, observe_project, monkeypatch, kept_for
 ):
-    fact = reading(observe_project, "s1")
+    """An id measures.py refuses is refused however often it is asked: the
+    units are counted with no reading, in one read, and the answer is kept as
+    any whole one, not as one short of a part that may come back."""
+    refunds = _topics.topic(observe_project, "Refunds")
+    for index in range(4):
+        fact = reading(
+            observe_project,
+            f"s{index}",
+            attrs={"plan_tier": "free" if index % 2 else "team"},
+        )
+        _sort_into(observe_project, fact, refunds)
 
-    def unreadable(*args, **kwargs):
-        raise ValueError("unknown measure")
+    def one_by_one(*args, **kwargs):
+        raise AssertionError("the units were read one by one")
 
-    monkeypatch.setattr(topic_measures, "value", unreadable)
-    value = split_service._live_fallback(
-        observe_project, "sessions", WINDOW, "custom:measure"
-    )
-    members = [{"fact_id": fact.id}]
-    assert _shared(observe_project, {"fallback": 1}, lambda: value(members)) is None
-    assert kept_for == [analytics.DEGRADED_CACHE_S]
+    monkeypatch.setattr(split_service, "_load_live", one_by_one)
+    result = post_split(auth_client, observe_project, measure="custom:measure")
+    [row] = result["rows"]
+    assert (row["sessions"], row["value"]) == (4, None)
+    assert [cell["value"] for cell in row["cells"]] == [None, None]
+    assert kept_for == [analytics.OVERVIEW_CACHE_S]
+
+
+def test_a_rate_of_an_id_nothing_reads_is_a_settled_answer(
+    auth_client, observe_project, kept_for
+):
+    _topics.live(observe_project)
+    reading(observe_project, "s1")
+    rate = rate_of(get_rate(auth_client, observe_project, measure="custom:measure"))
+    assert (rate["value"], rate["n"]) == (None, 1)
+    assert kept_for == [analytics.OVERVIEW_CACHE_S]
 
 
 def test_a_rate_its_measure_cannot_read_is_kept_briefly(
@@ -642,6 +672,55 @@ def test_a_rate_its_measure_cannot_read_is_kept_briefly(
     rate = rate_of(get_rate(auth_client, observe_project, measure="resolution_rate"))
     assert rate["value"] is None
     assert kept_for == [analytics.DEGRADED_CACHE_S]
+
+
+def test_suggestions_without_their_attributes_are_kept_briefly(
+    auth_client, observe_project, monkeypatch
+):
+    """The picker's own copy: attribute keys that could not be read are asked
+    for again soon, not shown as none for ten minutes."""
+    calls = []
+    readable = {"now": False}
+    entry = {"key": "plan_tier", "value_type": "string", "distinct": 2, "units": 4}
+
+    def keys(project, **kwargs):
+        calls.append(kwargs)
+        if not readable["now"]:
+            raise RuntimeError("down")
+        return [entry], True
+
+    monkeypatch.setattr(split_service, "suggest", lambda *a, **k: [])
+    monkeypatch.setattr(split_service, "attribute_keys_read", keys)
+    monkeypatch.setattr(analytics, "DEGRADED_CACHE_S", 0)
+    body = {"project_id": str(observe_project.id), "start": START, "end": END}
+
+    def attributes():
+        response = auth_client.post(SUGGEST, body, format="json")
+        assert response.status_code == status.HTTP_200_OK, response.content
+        return response.json()["result"]["attributes"]
+
+    assert attributes() == []
+    readable["now"] = True
+    assert [item["key"] for item in attributes()] == ["plan_tier"]
+    assert len(calls) == 2
+    # Read whole, the copy serves.
+    assert [item["key"] for item in attributes()] == ["plan_tier"]
+    assert len(calls) == 2
+
+
+# ── Sessions moved with no edit ─────────────────────────────────────────────
+def test_sessions_a_job_moved_are_read_again(auth_client, observe_project, splits):
+    """A merged suggestion's sessions move into its target after the merge,
+    with no topic, edit or read touched: the job's note drops the copies made
+    before the move."""
+    _topics.live(observe_project)
+    reading(observe_project, "s1")
+    post_split(auth_client, observe_project)
+    post_split(auth_client, observe_project)
+    assert len(splits) == 1
+    analytics.note_moved(observe_project)
+    post_split(auth_client, observe_project)
+    assert len(splits) == 2
 
 
 # ── The lens ────────────────────────────────────────────────────────────────

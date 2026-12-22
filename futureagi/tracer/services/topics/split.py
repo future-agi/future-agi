@@ -27,7 +27,7 @@ import re
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import Any
 
@@ -225,7 +225,9 @@ class _Measure:
     agg: str = "mean"  # mean | p50 | p95 | eval
     per_unit: Any = None  # fact -> reading; _measure() always passes one
     needs: tuple | None = None  # ("attrs" | "evals", key) read per unit
-    fallback: bool = False  # only measures.value() can compute it
+    # No unit has a reading of it as it is: the thumbs-down rate until its
+    # attribute is found (``_live_measure``), or an id measures.py refuses.
+    fallback: bool = False
     # The fact fields ``per_unit`` reads, so a split reads no others (every
     # fact's signals and metrics are a JSON decode each).
     fields: tuple = ()
@@ -395,8 +397,8 @@ def _measure(measure_id: str, source: str) -> _Measure:
             needs=("evals", measure_id[5:]),
         )
     # An attribute whose values are never read back (reserved_value_key) has
-    # no reading here: it is the fallback measure, as an unknown id is, and
-    # measures.value() refuses it (parse_id).
+    # no reading here: it is the fallback measure, as an unknown id is, which
+    # measures.py refuses too (parse_id).
     if (
         measure_id.startswith("attr:")
         and len(measure_id) > 5
@@ -410,6 +412,26 @@ def _measure(measure_id: str, source: str) -> _Measure:
             needs=("attrs", measure_id[5:]),
         )
     return _Measure(measure_id, unit, hib, per_unit=lambda fact: None, fallback=True)
+
+
+def _live_measure(project, measure_id: str, window) -> _Measure:
+    """The measure of a live split, one the database can count every unit's
+    reading of (``_group_plan``). The thumbs-down rate reads the project's
+    thumbs-down attribute, found once in the window's facts as the Topics
+    list finds it (``analytics.resolved_measure``), so every topic and value
+    reads the same one. Without such an attribute no unit has a reading, nor
+    on an id measures.py refuses: every value is null, a settled answer that
+    asking again would not change."""
+    from tracer.services.topics import analytics
+
+    asked = _measure(measure_id, LIVE)
+    try:
+        found = analytics.resolved_measure(project, measure_id, window)
+    except ValueError:
+        return asked
+    if found is None:
+        return asked
+    return replace(_measure(found, LIVE), unit=asked.unit, hib=asked.hib)
 
 
 def _percentile(values: list[float], q: float) -> float:
@@ -435,10 +457,8 @@ def _aggregate(measure: _Measure, values: list) -> float | None:
     return math.fsum(numbers) / len(numbers)
 
 
-def _value_fn(measure: _Measure, fallback=None):
+def _value_fn(measure: _Measure):
     """How one group of units becomes one number."""
-    if measure.fallback:
-        return fallback or (lambda members: None)
     return lambda members: _aggregate(measure, [u["m"] for u in members])
 
 
@@ -500,27 +520,6 @@ def _counted_value_fn(measure: _Measure):
     return lambda members: _aggregate_counted(
         measure, [pair for u in members for pair in u["ms"]]
     )
-
-
-def _live_fallback(project, unit: str, window, measure_id: str):
-    """measures.value() over a group's facts, for measures only it knows."""
-
-    def value(members):
-        ids = [u["fact_id"] for u in members if u.get("fact_id")]
-        if not ids:
-            return None
-        try:
-            from tracer.services.topics import measures as topic_measures
-            from tracer.services.topics import store
-
-            facts = store.facts(project, unit=unit, window=window).filter(id__in=ids)
-            return _number(topic_measures.value(measure_id, facts))
-        except (ImportError, AttributeError, KeyError, ValueError):
-            logger.warning("topics_split_measure_unavailable", measure=measure_id)
-            _degraded("measure_unavailable")
-            return None
-
-    return value
 
 
 def _degraded(reason: str) -> None:
@@ -1444,8 +1443,8 @@ def _load_live(
 # each property read and measure reading, with how many units hold it (and,
 # for a continuous measure, the numbers its units hold), instead of one row
 # per unit decoded here. The rows fold into the same groups, cells and rows
-# as the units read one by one (``_load_live``, still used for a measure only
-# measures.value() computes).
+# as the units read one by one (``_load_live``, what the grouped read is held
+# to, and what reads a scope this one can't).
 @dataclass
 class _GroupPlan:
     """How a measure's per-unit reading is read by a grouped read: the fact
@@ -1501,14 +1500,15 @@ def _unless_number(entry):
 
 def _group_plan(measure: _Measure) -> _GroupPlan | None:
     """The grouped read of a measure's per-unit reading: each unit's reading
-    is ``measure.per_unit`` of the fields grouped (or of its number). None
-    for a measure only measures.value() computes."""
+    is ``measure.per_unit`` of the fields grouped (or of its number). A
+    measure no unit has a reading of reads no field of it: the units are
+    counted by topic and value alone. None for a reading of any other kind."""
     from django.db.models import Case, F, JSONField, Value, When
     from django.db.models.fields.json import KeyTextTransform, KeyTransform
     from django.db.models.lookups import Exact
 
     if measure.fallback:
-        return None
+        return _GroupPlan({}, lambda g: None)
     per_unit = measure.per_unit
     mid = measure.id
     if mid in _RATE_OUTCOMES:
@@ -1631,9 +1631,10 @@ def _newest(scope, limit: int) -> tuple[Any, bool]:
     (the read then holds that many more than the limit), and one deleted
     then is not read and not replaced by an older one. Either way it is
     a few assignments at the bound of a read over the limit, which the
-    answer already notes as its newest only. The read batch or sorting
-    that writes them moves the lens's data stamp as it lands, so a shared
-    copy (``shared_read``) is read again then."""
+    answer already notes as its newest only. A shared copy of that answer
+    (``shared_read``) lasts until the lens's data stamp moves
+    (``analytics.lens_stamp`` says which writes move it), and at most
+    OVERVIEW_CACHE_S."""
     edge = list(
         scope.order_by("-started_at").values_list("started_at", flat=True)[
             limit - 1 : limit + 1
@@ -1662,8 +1663,8 @@ def _grouped_live(
 ) -> _Grouped | None:
     """The live units of the scope ``_load_live`` reads, counted by topic,
     each read's value and the measure's reading, in one grouped read for
-    every property in ``reads``. None for a measure only measures.value()
-    computes, or without a property to read."""
+    every property in ``reads``. None for a measure with no grouped read
+    (``_group_plan``), or without a property to read."""
     from django.db import connections
     from django.db.models import F
 
@@ -2042,8 +2043,7 @@ def _suggest(
     exclude: set,
 ) -> list[dict]:
     if measure.fallback:
-        # Only measures.value() reads it: one query per cell per key is too
-        # many for a picker.
+        # The thumbs-down rate, or an id nothing reads: none is suggested.
         return []
     blank = _Read("attrs", (), "last_root_span")
     if source == BRIDGE:
@@ -2493,7 +2493,8 @@ def split(
         assert reason is not None
         return _result(prop_out, read.rule, blocked=_blocked("ineligible", reason))
 
-    measure = _measure(measure_id, source)
+    asked = _measure(measure_id, source)
+    measure = asked if source == BRIDGE else _live_measure(project, measure_id, window)
     run = _run(project, run_id) if source == BRIDGE else None
     unit = "sessions" if source == BRIDGE else _config_unit(project)
     unit_many = _unit_many(project, unit, source)
@@ -2502,7 +2503,8 @@ def split(
         found = _suggest(
             project,
             lens=lens,
-            measure=measure,
+            # As ``suggest`` reads it, so both name the same properties.
+            measure=asked,
             window=window,
             unit_ids=unit_ids,
             source=source,
@@ -2564,9 +2566,7 @@ def split(
                 measure=measure,
                 limit=SPLIT_MAX_UNITS,
             )
-            value_of = _value_fn(
-                measure, _live_fallback(project, unit, window, measure.id)
-            )
+            value_of = _value_fn(measure)
     return _finish(
         prop_out,
         read,
@@ -2721,7 +2721,7 @@ def read_batch(
 
     from tracer.services.topics import store
 
-    measure = _measure(measure_id, LIVE)
+    measure = _live_measure(project, measure_id, window)
     unit = _config_unit(project)
     reads: list[_Read] = []
     seen: set[tuple] = set()
@@ -2733,8 +2733,8 @@ def read_batch(
             seen.add(_read_id(read))
             reads.append(read)
 
-    # Counted by topic, value and reading in the database when the measure
-    # can be (every measure but those only measures.value() computes).
+    # Counted by topic, value and reading in the database, as ``split``
+    # counts them.
     if _group_plan(measure) is not None:
         grouped = (
             _grouped_live(
@@ -2856,10 +2856,7 @@ def split_batch(batch: Batch, *, prop: dict, filters: list) -> dict:
         for unit_row, raw in zip(batch.units, values, strict=True):
             unit_row["raw"] = raw
         loaded = _Loaded(batch.units, batch.truncated)
-        value_of = _value_fn(
-            measure,
-            _live_fallback(batch.project, batch.unit, batch.window, measure.id),
-        )
+        value_of = _value_fn(measure)
     return _finish(
         prop_out,
         read,

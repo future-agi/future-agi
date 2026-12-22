@@ -26,7 +26,7 @@ from tracer.models.topics import (
     TopicTaxonomySource,
     TopicTaxonomyVersion,
 )
-from tracer.services.topics import store
+from tracer.services.topics import analytics, store
 
 pytestmark = pytest.mark.django_db
 
@@ -263,6 +263,23 @@ def test_absorb_merged_moves_close_unsorted_units_into_the_target(project):
     assert _row(project, far).topic_id is None
     # An item merged more than 90 days ago moves nothing.
     assert _row(project, near_stale).topic_id is None
+
+
+def test_absorbing_moves_the_stamp_the_kept_reads_rest_on(project):
+    """The merge itself drops the reads' copies as it is clicked; its
+    sessions move later, with no topic or edit touched, so moving them drops
+    the copies made in between. Moving none drops nothing."""
+    target = Topic.objects.create(project=project, lens=LENS, name="Discounts")
+    _merged(project, target, E1, version=3)
+    unit(project, E2)
+    before = analytics.lens_stamp(project, LENS)
+    assert refit_module.absorb_merged(project, LENS, timezone.now(), "hash-v1") == 0
+    assert analytics.lens_stamp(project, LENS) == before
+
+    unit(project, [0.95, 0.05, 0.0])
+    before = analytics.lens_stamp(project, LENS)
+    assert refit_module.absorb_merged(project, LENS, timezone.now(), "hash-v1") == 1
+    assert analytics.lens_stamp(project, LENS) != before
 
 
 def test_a_merged_suggestion_brings_every_unit_it_was_found_in(project):

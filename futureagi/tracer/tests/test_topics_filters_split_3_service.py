@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from tracer.models.insights import InsightConfig, InsightRun
+from tracer.models.topics import TopicSessionFact
+from tracer.services.topics import measures as topic_measures
 from tracer.services.topics import split as split_service
 from tracer.services.topics import store
 from tracer.tests._topics import topic
@@ -1209,6 +1212,90 @@ def test_a_grouped_read_equals_the_units_read_one_by_one(
     monkeypatch.setattr(split_service, "_group_plan", lambda measure: None)
     one_by_one = [parity_reads(observe_project, measure_id, t, f) for t, f in scopes]
     assert grouped == one_by_one
+
+
+def thumbs_facts(project):
+    """Units of two topics and three plans, four in five holding a vote:
+    ``{(topic id, plan): their fact ids}``."""
+    owners = [topic(project, "Refund status"), topic(project, "Login")]
+    cells = defaultdict(list)
+    for i in range(72):
+        owner, plan = owners[i % 2], ["free", "business", "team"][i // 2 % 3]
+        attrs = {"plan_tier": plan}
+        if i % 5:
+            attrs["thumbs_down"] = i % 7 < 3
+        fact = live_fact(project, owner, attrs=attrs)
+        cells[(str(owner.id), plan)].append(fact.id)
+    return cells
+
+
+def units_read_one_by_one(*args, **kwargs):
+    raise AssertionError("the units were read one by one")
+
+
+def test_the_thumbs_down_rate_is_counted_in_the_database(observe_project, monkeypatch):
+    """It reads the project's thumbs-down attribute: every value is what
+    measures.value() gives over that value's own facts, in one grouped read."""
+    cells = thumbs_facts(observe_project)
+    monkeypatch.setattr(split_service, "_load_live", units_read_one_by_one)
+    monkeypatch.setattr(split_service, "_joined_rows", units_read_one_by_one)
+
+    result = live_split(observe_project, "plan_tier", measure="thumbs_down_rate")
+
+    assert result["sessions_total"] == 72
+    for (topic_id, plan), ids in cells.items():
+        cell = cell_of(row_of(result, topic_id), plan)
+        facts = TopicSessionFact.objects.filter(id__in=ids)
+        expected = topic_measures.value("thumbs_down_rate", facts)
+        assert expected is not None
+        assert cell["value"] == pytest.approx(expected, abs=5e-5)
+        assert cell["sessions"] == len(ids)
+    # Many properties over one read (Who is hit hardest) read the same.
+    batch = split_service.read_batch(
+        observe_project,
+        lens="want",
+        props=[prop_of("plan_tier")],
+        measure_id="thumbs_down_rate",
+        window=WINDOW,
+        unit_ids=None,
+        topic_ids=None,
+    )
+    together = split_service.split_batch(batch, prop=prop_of("plan_tier"), filters=[])
+    assert together["rows"] == result["rows"]
+
+
+def test_a_higher_thumbs_down_rate_is_worse_whatever_its_key(observe_project):
+    """The measure keeps its own direction: an annotation named only
+    "thumbs" would read as higher is better on its own."""
+    refunds = topic(observe_project, "Refund status")
+    for i in range(80):
+        down = i % 2 == 0
+        live_fact(
+            observe_project,
+            refunds,
+            attrs={"plan_tier": "free" if down else "team", "annotation.thumbs": down},
+        )
+    result = live_split(observe_project, "plan_tier", measure="thumbs_down_rate")
+    row = row_of(result, str(refunds.id))
+    assert cell_of(row, "free")["worse"] and not cell_of(row, "team")["worse"]
+
+
+@pytest.mark.parametrize("measure", ["thumbs_down_rate", "custom:measure", "attr:fi"])
+def test_a_measure_no_unit_has_a_reading_of_still_counts_the_units(
+    observe_project, monkeypatch, measure
+):
+    """No thumbs-down attribute, an id measures.py refuses, a key never read
+    back: the units are counted by value in the database, each value null."""
+    refunds = topic(observe_project, "Refund status")
+    for i in range(6):
+        live_fact(
+            observe_project, refunds, attrs={"plan_tier": ["free", "team"][i % 2]}
+        )
+    monkeypatch.setattr(split_service, "_load_live", units_read_one_by_one)
+    result = live_split(observe_project, "plan_tier", measure=measure)
+    row = row_of(result, str(refunds.id))
+    assert (row["sessions"], row["value"], row["quiet"]) == (6, None, True)
+    assert [(c["sessions"], c["value"]) for c in row["cells"]] == [(3, None)] * 2
 
 
 def test_a_grouped_scope_over_the_limit_reads_the_same_newest_units(

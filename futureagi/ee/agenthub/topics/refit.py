@@ -33,7 +33,7 @@ from django.db.models import Max
 from django.utils import timezone
 
 from ee.agenthub.topics import embed
-from tracer.services.topics import store
+from tracer.services.topics import analytics, store
 
 logger = structlog.get_logger(__name__)
 
@@ -320,7 +320,7 @@ def absorb_merged(
         if centre is not None and (item.embed_model or "") == model:
             targets.append((centre, str(target.id), version))
     if not targets:
-        return moved
+        return _noted(project, moved)
     floor = _min_sim(model)
     matrix = np.stack([centre for centre, _, _ in targets])
     catch_all = store.catch_all_ids(project, lens)
@@ -352,6 +352,14 @@ def absorb_merged(
             taxonomy_version=merge_version,
         )
         moved += 1
+    return _noted(project, moved)
+
+
+def _noted(project, moved: int) -> int:
+    """``moved``, said to the reads that keep copies: these moves touch no
+    topic and make no edit, which is what a copy is otherwise dropped on."""
+    if moved:
+        analytics.note_moved(project)
     return moved
 
 

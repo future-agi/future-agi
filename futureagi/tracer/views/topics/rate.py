@@ -153,6 +153,11 @@ def _measure_value(
     measures = _measures()
     if measures is not None:
         try:
+            measures.parse_id(measure)
+        except ValueError:
+            # No measure of any project: null however often it is asked.
+            return None
+        try:
             return cast(float | None, measures.value(measure, facts))
         except (KeyError, ValueError):
             # A shared copy of this null (``_shared_live_rate``) is kept

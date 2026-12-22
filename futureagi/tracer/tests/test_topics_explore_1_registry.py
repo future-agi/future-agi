@@ -15,6 +15,7 @@ import types
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from django.core.cache import cache
 from django.utils import timezone
 
 from tracer.models.topics import (
@@ -74,6 +75,29 @@ class Recorder:
 
     def __getattr__(self, level):
         return self._record(level)
+
+
+@pytest.mark.parametrize("short", [False, True], ids=["whole", "short of a part"])
+def test_a_card_short_of_a_part_is_kept_only_briefly(
+    monkeypatch, observe_project, short
+):
+    """Explore keeps its cards in a copy of its own: one drawn past a part
+    that could not be read is read again soon, as a shared read is."""
+    from tracer.services.topics import analytics
+
+    module = fake_view(monkeypatch, "moved")
+
+    def compute(project, **kwargs):
+        if short:
+            analytics.mark_degraded("part")
+        return {"items": [{"kind": "topic"}]}
+
+    module.compute = compute
+    kept = []
+    monkeypatch.setattr(cache, "set", lambda key, out, ttl: kept.append((key, ttl)))
+    assert run(observe_project, "moved", keep_as="a-card")["state"] == "ok"
+    ttl = analytics.DEGRADED_CACHE_S if short else explore.RESULT_TTL_S
+    assert kept == [("a-card", ttl)]
 
 
 def test_views_are_exactly_the_contract_tuple():

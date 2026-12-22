@@ -22,7 +22,8 @@ import threading
 import time
 import uuid
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, TypeVar, cast
 
@@ -244,36 +245,50 @@ def shared_read(
                 return cast(_T, found["value"])
             if _cache_call("get", lock) is None:
                 break
-    marks: list[str] = []
-    token = _degraded_marks.set(marks)
     try:
-        value = compute()
+        with collect_degraded() as marks:
+            value = compute()
         kept: dict[str, Any] = {"value": value}
         if marks:
             kept["degraded"] = sorted(set(marks))
         ttl = DEGRADED_CACHE_S if marks else OVERVIEW_CACHE_S
         _cache_call("set", key, kept, ttl)
     finally:
-        _degraded_marks.reset(token)
         if owner:
             _cache_call("delete", lock)
-    if marks:
-        # A read that kept this one inside its own is short of it too.
-        mark_degraded(*marks)
     return value
 
 
-# The parts that could not be read while a shared read computes, a list its
+# The parts that could not be read while a kept read computes, a list its
 # reader threads (``prefetch``, which copies the context) append to as well.
 _degraded_marks: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar(
     "topics_shared_read_degraded", default=None
 )
 
 
+@contextmanager
+def collect_degraded() -> Iterator[list[str]]:
+    """The marks (``mark_degraded``) made inside the block, for whoever keeps
+    its answer: with any, only DEGRADED_CACHE_S. ``shared_read`` does so, and
+    so do Explore's cards and Split by's suggestions, which keep a copy of
+    their own. A read around the block is short of the same parts, so it is
+    marked too."""
+    marks: list[str] = []
+    token = _degraded_marks.set(marks)
+    try:
+        yield marks
+    finally:
+        _degraded_marks.reset(token)
+        if marks:
+            mark_degraded(*marks)
+
+
 def mark_degraded(*reasons: str) -> None:
-    """Notes that the shared read being computed (``shared_read``) answers
-    without a part it could not read, so its answer is kept only
-    DEGRADED_CACHE_S. Outside a shared read it does nothing."""
+    """Notes that the read being computed answers without a part it could not
+    read now, so its answer is kept only DEGRADED_CACHE_S
+    (``collect_degraded``). Only for a part another read may find; one that
+    is never there (an id nothing reads) is a settled answer. It does nothing
+    where no kept read is being computed."""
     marks = _degraded_marks.get()
     if marks is not None:
         marks.extend(reasons or ("degraded",))
@@ -1621,12 +1636,27 @@ def topics_stamp(project, lens: str) -> str:
 def lens_stamp(project, lens: str) -> str:
     """The lens's ``data_stamp`` read now: the newest read, the taxonomy
     version and ``topics_stamp``. A read kept under it (``shared_read``)
-    reads again once a batch is read, a sorting finishes or a topic or
-    session is edited."""
+    reads again once a batch is read, a sorting moves on or finishes, a topic
+    or session is edited, or a background job says it moved sessions
+    (``note_moved``). Any other write (a session removed, unless it was the
+    newest read) shows once the copy lapses, OVERVIEW_CACHE_S at most."""
     return data_stamp(
         _latest_read(project),
         _taxonomy_version(project, lens),
         topics_stamp(project, lens),
+    )
+
+
+def note_moved(project) -> None:
+    """Moves the project's data stamps, for a job that moved sessions between
+    topics without touching a topic, an edit or a read (a merged suggestion's
+    sessions, sorted in after the merge): ``topics_stamp`` reads when the
+    settings were last written, so the copies made before the move are not
+    found again."""
+    from tracer.models.topics import TopicConfig
+
+    TopicConfig.no_workspace_objects.filter(project=project).update(
+        updated_at=datetime.now(UTC)
     )
 
 

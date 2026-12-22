@@ -193,6 +193,7 @@ def _attributes(scope: _Scope, topic_id) -> tuple[list[dict], bool]:
         )
     except Exception:  # noqa: BLE001 - the picker lists the catalog's alone
         logger.warning("topics_attribute_keys_unread", exc_info=True)
+        analytics.mark_degraded("attribute_keys_unread")
         return [], False
 
 
@@ -335,7 +336,8 @@ class TopicSplitSuggestView(TopicsLicenseRequired, APIView):
     )
     def post(self, request):
         """The properties whose values explain the biggest gaps on the
-        measure, best first (at most 3). Cached for 10 minutes."""
+        measure, best first (at most 3). Cached for 10 minutes, or briefly
+        when the attribute keys could not be read."""
         data = request.validated_data
         scope = _scope(self._gm, request, data)
         if isinstance(scope, Response):
@@ -355,20 +357,22 @@ class TopicSplitSuggestView(TopicsLicenseRequired, APIView):
         refused = _narrow(self._gm, request, scope)
         if refused is not None:
             return refused
-        suggested = split_service.suggest(
-            scope.project,
-            lens=scope.lens,
-            measure_id=scope.measure,
-            window=scope.window,
-            unit_ids=scope.unit_ids,
-            source=scope.source,
-            run_id=str(scope.run.id) if scope.run is not None else None,
-            topic_id=topic_id,
-        )
-        attributes, whole = _attributes(scope, topic_id)
-        cache.set(key, suggested, timeout=SUGGEST_CACHE_S)
-        cache.set(f"{key}:attributes", attributes, timeout=SUGGEST_CACHE_S)
-        cache.set(f"{key}:attributes_whole", whole, timeout=SUGGEST_CACHE_S)
+        with analytics.collect_degraded() as marks:
+            suggested = split_service.suggest(
+                scope.project,
+                lens=scope.lens,
+                measure_id=scope.measure,
+                window=scope.window,
+                unit_ids=scope.unit_ids,
+                source=scope.source,
+                run_id=str(scope.run.id) if scope.run is not None else None,
+                topic_id=topic_id,
+            )
+            attributes, whole = _attributes(scope, topic_id)
+        kept_s = analytics.DEGRADED_CACHE_S if marks else SUGGEST_CACHE_S
+        cache.set(key, suggested, timeout=kept_s)
+        cache.set(f"{key}:attributes", attributes, timeout=kept_s)
+        cache.set(f"{key}:attributes_whole", whole, timeout=kept_s)
         return self._gm.success_response(
             {
                 "suggested": suggested,

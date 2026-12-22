@@ -363,15 +363,19 @@ def storable(out: dict) -> bool:
     return out.get("state") in KEPT_STATES and not partial
 
 
-def keep(key: str | None, out: dict) -> bool:
-    """Keeps a storable answer under ``key`` for RESULT_TTL_S; whether it
-    was kept."""
+def keep(key: str | None, out: dict, *, degraded: bool = False) -> bool:
+    """Keeps a storable answer under ``key`` for RESULT_TTL_S, or only
+    briefly when it was drawn without a part that could not be read
+    (``analytics.mark_degraded``); whether it was kept."""
     if not key or not storable(out):
         return False
     from django.core.cache import cache
 
+    from tracer.services.topics import analytics
+
+    ttl = analytics.DEGRADED_CACHE_S if degraded else RESULT_TTL_S
     try:
-        cache.set(key, out, RESULT_TTL_S)
+        cache.set(key, out, ttl)
     except Exception:  # noqa: BLE001 - a cache outage only costs a read
         logger.warning("topics_explore_result_unwritable", exc_info=True)
         return False
@@ -431,22 +435,23 @@ def run(
         logger.warning("topics_explore_view_missing", view=view)
         return _cannot_draw(base)
     try:
-        from tracer.services.topics import faults
+        from tracer.services.topics import analytics, faults
 
         # The E2E fault switch (locked everywhere else) fails the calculation
         # on purpose, so "could not be drawn" can be recorded.
         faults.trip("explore", project.id, view=view)
-        result = compute(
-            project,
-            lens=lens,
-            window=window,
-            compare=compare,
-            measure_id=measure_id,
-            unit_ids=unit_ids,
-            topic_id=topic_id,
-            params=params,
-            source=source,
-        )
+        with analytics.collect_degraded() as marks:
+            result = compute(
+                project,
+                lens=lens,
+                window=window,
+                compare=compare,
+                measure_id=measure_id,
+                unit_ids=unit_ids,
+                topic_id=topic_id,
+                params=params,
+                source=source,
+            )
     except Exception:  # noqa: BLE001 - a view's failure answers "could not be drawn"
         logger.exception(
             "topics_explore_view_failed", view=view, project_id=str(project.id)
@@ -457,5 +462,5 @@ def run(
     if out["sorting_note"] is None:
         out["sorting_note"] = sorting_note(project, lens, source=source)
     if keep_as and source == SOURCE_LIVE:
-        keep(keep_as, out)
+        keep(keep_as, out, degraded=bool(marks))
     return out
