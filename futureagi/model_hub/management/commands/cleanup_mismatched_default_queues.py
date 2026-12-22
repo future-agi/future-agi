@@ -47,16 +47,16 @@ def find_mismatched_queue_items():
         | (
             Q(call_execution__isnull=False)
             & Q(call_execution__test_execution__isnull=False)
+            & Q(call_execution__test_execution__run_test__isnull=False)
             & ~Q(
                 organization_id=F(
-                    "call_execution__test_execution__organization_id"
+                    "call_execution__test_execution__run_test__organization_id"
                 )
             )
         )
         | (
             Q(prototype_run__isnull=False)
-            & Q(prototype_run__project__isnull=False)
-            & ~Q(organization_id=F("prototype_run__project__organization_id"))
+            & ~Q(organization_id=F("prototype_run__organization_id"))
         )
     )
     return QueueItem.no_workspace_objects.filter(deleted=False).filter(mismatch)
