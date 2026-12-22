@@ -226,3 +226,14 @@ def test_token_is_single_use(auth_client, feedback_source):
     assert second.status_code == 400
     assert Score.no_workspace_objects.count() == 1
     assert Score.no_workspace_objects.get().value == {"value": 1}
+
+
+def test_public_submission_rejects_nul_in_value(auth_client, feedback_source):
+    token = mint(auth_client, feedback_source)
+    response = APIClient().post(
+        SUBMIT_URL,
+        {"token": token, "value": {"note": "bad\x00value"}},
+        format="json",
+    )
+    assert response.status_code == 400
+    assert not Score.no_workspace_objects.exists()

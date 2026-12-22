@@ -101,6 +101,16 @@ class FeedbackTokenSerializer(StrictInputSerializer):
         return attrs
 
 
+def _contains_nul(value) -> bool:
+    if isinstance(value, str):
+        return "\x00" in value
+    if isinstance(value, list):
+        return any(_contains_nul(item) for item in value)
+    if isinstance(value, dict):
+        return any(_contains_nul(k) or _contains_nul(v) for k, v in value.items())
+    return False
+
+
 class SubmitFeedbackSerializer(StrictInputSerializer):
     token = serializers.CharField(max_length=8192, trim_whitespace=False)
     score = serializers.FloatField(required=False)
@@ -117,6 +127,15 @@ class SubmitFeedbackSerializer(StrictInputSerializer):
             json.dumps(value, allow_nan=False)
         except (ValueError, TypeError):
             raise serializers.ValidationError("Value must be valid JSON.") from None
+        if _contains_nul(value):
+            raise serializers.ValidationError("Value must not contain NUL characters.")
+        return value
+
+    def validate_comment(self, value):
+        if "\x00" in value:
+            raise serializers.ValidationError(
+                "Comment must not contain NUL characters."
+            )
         return value
 
     def validate(self, attrs):
