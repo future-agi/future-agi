@@ -1061,6 +1061,33 @@ export interface InviteCreateResponseApi {
   result: InviteCreateResultApi;
 }
 
+export interface ExistingUserInvitePreviewResponseApi {
+  valid: boolean;
+  invite_id: string;
+  organization_id: string;
+  /** @minLength 1 */
+  org_name: string;
+  /** @minLength 1 */
+  email: string;
+  invited_by: string;
+}
+
+export interface ExistingUserInviteAcceptRequestApi {
+  /**
+   * Signed invite token from the invitation email.
+   * @minLength 1
+   */
+  token: string;
+}
+
+export interface ExistingUserInviteAcceptResponseApi {
+  accepted: boolean;
+  invite_id: string;
+  organization_id: string;
+  /** @minLength 1 */
+  org_name: string;
+}
+
 export interface InviteCancelApi {
   invite_id: string;
 }
@@ -92968,6 +92995,13 @@ export type AccountsNotificationsUnsubscribeListParams = {
    * Signed token from the emailed link.
    */
   token: string;
+};
+
+export type AccountsOrganizationInviteAcceptListParams = {
+  /**
+   * Signed invite token from the invitation email.
+   */
+  token?: string;
 };
 
 export type AccountsOrganizationMembersListParams = {

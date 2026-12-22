@@ -1025,6 +1025,59 @@ export const AccountsOrganizationInviteCreateResponse = zod.object({
 });
 
 /**
+ * GET  /accounts/organization/invite/accept/?token=<token>
+    Validate the signed invite token for the authenticated user without
+    mutating membership or invite state.
+
+POST /accounts/organization/invite/accept/
+    Accept the pending organization invite bound to the signed token and
+    activate the user's organization and workspace memberships.
+ * @summary Preview or accept a pending organization invite for an existing user.
+ */
+export const accountsOrganizationInviteAcceptListQueryTokenDefault = ``;
+
+export const AccountsOrganizationInviteAcceptListQueryParams = zod.object({
+  token: zod
+    .string()
+    .default(accountsOrganizationInviteAcceptListQueryTokenDefault)
+    .describe("Signed invite token from the invitation email."),
+});
+
+export const AccountsOrganizationInviteAcceptListResponse = zod.object({
+  valid: zod.boolean(),
+  invite_id: zod.guid(),
+  organization_id: zod.guid(),
+  org_name: zod.string().min(1),
+  email: zod.email().min(1),
+  invited_by: zod.string(),
+});
+
+/**
+ * GET  /accounts/organization/invite/accept/?token=<token>
+    Validate the signed invite token for the authenticated user without
+    mutating membership or invite state.
+
+POST /accounts/organization/invite/accept/
+    Accept the pending organization invite bound to the signed token and
+    activate the user's organization and workspace memberships.
+ * @summary Preview or accept a pending organization invite for an existing user.
+ */
+
+export const AccountsOrganizationInviteAcceptCreateBody = zod.object({
+  token: zod
+    .string()
+    .min(1)
+    .describe("Signed invite token from the invitation email."),
+});
+
+export const AccountsOrganizationInviteAcceptCreateResponse = zod.object({
+  accepted: zod.boolean(),
+  invite_id: zod.guid(),
+  organization_id: zod.guid(),
+  org_name: zod.string().min(1),
+});
+
+/**
  * DELETE /accounts/organization/invite/cancel/
 Hard deletes the invite record.
  */
