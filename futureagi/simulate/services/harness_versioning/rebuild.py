@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import tarfile
+import uuid
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from functools import partial
@@ -662,6 +663,17 @@ def _settle_chat_conversation(conversation: HostedHarnessConversation) -> bool:
     return bool(waiting)
 
 
+def _parse_uuid(value: Any) -> uuid.UUID | None:
+    if isinstance(value, uuid.UUID):
+        return value
+    if not value:
+        return None
+    try:
+        return uuid.UUID(str(value))
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
 def _conversation_moved_on(
     conversation: HostedHarnessConversation,
     *,
@@ -684,18 +696,22 @@ def _conversation_moved_on(
         payload__command_message_id=command_key,
     ).exists():
         return True
+    withdrawn_uuid = _parse_uuid(command_id)
+    if withdrawn_uuid is None:
+        return False
     withdrawn_sequence = (
-        conversation.messages.filter(id=command_id)
+        conversation.messages.filter(id=withdrawn_uuid)
         .values_list("sequence", flat=True)
         .first()
     )
-    delivered_qs = conversation.messages.filter(
+    if withdrawn_sequence is None:
+        return False
+    if conversation.messages.filter(
         role=Message.Role.USER,
         state=Message.State.DELIVERED,
-    ).exclude(id=command_id)
-    if withdrawn_sequence is not None:
-        delivered_qs = delivered_qs.filter(sequence__gt=withdrawn_sequence)
-    if delivered_qs.exists():
+        reply_to__isnull=True,
+        sequence__gt=withdrawn_sequence,
+    ).exists():
         return True
     latest_turn = (
         HostedHarnessConversationEvent.no_workspace_objects.filter(
@@ -709,21 +725,18 @@ def _conversation_moved_on(
         latest_payload = latest_turn.payload or {}
         latest_command = str(latest_payload.get("command_message_id") or "")
         if latest_command and latest_command != command_key:
-            if withdrawn_sequence is None:
-                return True
-            try:
+            latest_uuid = _parse_uuid(latest_command)
+            if latest_uuid is not None:
                 latest_command_sequence = (
-                    conversation.messages.filter(id=latest_command)
+                    conversation.messages.filter(id=latest_uuid)
                     .values_list("sequence", flat=True)
                     .first()
                 )
-            except (TypeError, ValueError):
-                latest_command_sequence = None
-            if (
-                latest_command_sequence is None
-                or latest_command_sequence > withdrawn_sequence
-            ):
-                return True
+                if (
+                    latest_command_sequence is not None
+                    and latest_command_sequence > withdrawn_sequence
+                ):
+                    return True
     return False
 
 
