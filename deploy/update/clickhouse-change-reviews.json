@@ -699,7 +699,7 @@
     },
     {
       "path": "deploy/standalone/bin/bootstrap.py",
-      "before_sha256": "1192cdc40c9a19733eb25e93efb81166e75c61c25f27a223085b10bac7d8e2e5",
+      "before_sha256": "9c37e204e75cd6643993878bb8cfc84ca4e71149910f21627a5bf524df7c670f",
       "after_sha256": "481e62504efc349fa6349c0694029edf71a3ba2e5019d26484613977d58e6daa",
       "declaration": {
         "schema_version": 1,
@@ -728,9 +728,9 @@
           "clickhouse:derived_metric_snapshot_buckets",
           "clickhouse:schema_versions"
         ],
-        "mitigation": "No statement changes; the single DROP DATABASE text in the operator log hint is untouched. Only telemetry_summary() changes: the boot-summary telemetry line reads config.telemetry_shares_admin_emails() to say whether the registration carries owner, admin and staff emails. No ClickHouse schema, step or data change. Rollback: revert the file.",
+        "mitigation": "Whole change from the v1.68.0 and main blob. The file sends no ClickHouse DDL of its own; its one matched text (DROP DATABASE) is an operator log hint about unused Temporal Postgres databases and is unchanged. main() calls the same ClickHouse steps, in the same order with the same arguments. New: migrate and seeds clear the boot fingerprint first and leave it unset when an advisory seed fails, so the next boot repeats them; a boot that skips migrate refuses a Postgres schema newer than the image before any ClickHouse step; status, telemetry and banner text. Rehearsed over a v1.68.0 volume with 3,000,000 spans. Rollback: revert the file.",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/13593#discussion_r4993864891",
+        "review": "https://github.com/future-agi/future-agi/pull/14761#discussion_r5012854006",
         "large_volume_rehearsal": true
       }
     },
