@@ -1,11 +1,18 @@
 // An audio value in a grid cell: ▶ + MiniWaveform + duration. The ▶ always
 // shows (quiet at rest, like every other player in the app); with no peaks
-// to draw, a progress track of the waveform's width stands in (it fills as
-// the audio plays) instead of a flat dashed line. Plays on click only, never on hover; one audio at a time app-wide
+// to draw, stand-in bars (the app's DummyWaveform pattern, but stable per
+// recording) fill as the audio plays, instead of a flat dashed line. Plays on click only, never on hover; one audio at a time app-wide
 // through audioBus; leaving the page (unmount) stops it.
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
 import { Box, IconButton, Stack, Typography } from "@mui/material";
+import { useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { NUM_SX } from "src/sections/common/format/fmt";
@@ -14,6 +21,7 @@ import {
   detachAudio,
   finiteDurationMs,
   isHttpUrl,
+  placeholderPeaks,
   probeAudioMetadata,
 } from "./audioCellMedia";
 import { clockOf } from "./mediaModel";
@@ -29,6 +37,7 @@ export default function AudioCellPlayer({
   const url = mediaRef?.url ?? "";
   const initialDurationMs = finiteDurationMs(mediaRef?.duration_ms);
 
+  const theme = useTheme();
   const idRef = useRef(null);
   if (!idRef.current) {
     seq += 1;
@@ -50,6 +59,10 @@ export default function AudioCellPlayer({
 
   const failed = failedUrl === url;
   const hasPeaks = barsOf(mediaRef?.peaks, 1).length > 0;
+  const peaks = useMemo(
+    () => (hasPeaks ? mediaRef.peaks : placeholderPeaks(url)),
+    [hasPeaks, mediaRef?.peaks, url],
+  );
   const durationMs =
     initialDurationMs ?? (probed.url === url ? probed.ms : null);
 
@@ -295,45 +308,15 @@ export default function AudioCellPlayer({
           width={13}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
-      ) : !hasPeaks ? (
+      ) : (
         <Box
           onClick={toggle}
-          data-audio-wave="track"
-          sx={{
-            cursor: "pointer",
-            flexShrink: 0,
-            width,
-            py: 1,
-            display: "flex",
-            alignItems: "center",
-          }}
+          data-audio-wave={hasPeaks ? "peaks" : "placeholder"}
+          sx={{ cursor: "pointer", flexShrink: 0 }}
         >
-          <Box
-            sx={{
-              position: "relative",
-              width: "100%",
-              height: 4,
-              borderRadius: 2,
-              overflow: "hidden",
-              bgcolor: "divider",
-            }}
-          >
-            <Box
-              data-audio-progress=""
-              sx={{
-                position: "absolute",
-                inset: 0,
-                width: `${Math.round(progress * 100)}%`,
-                bgcolor: "primary.main",
-                transition: "width 0.25s linear",
-              }}
-            />
-          </Box>
-        </Box>
-      ) : (
-        <Box onClick={toggle} sx={{ cursor: "pointer", flexShrink: 0 }}>
           <MiniWaveform
-            peaks={mediaRef?.peaks}
+            peaks={peaks}
+            restColor={hasPeaks ? undefined : theme.palette.text.disabled}
             width={width}
             height={20}
             progress={progress}

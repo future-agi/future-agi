@@ -2,6 +2,7 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import AudioCellPlayer from "../AudioCellPlayer";
+import { placeholderPeaks } from "../audioCellMedia";
 import { stopAllAudio } from "../audioBus";
 
 class FakeAudio {
@@ -536,7 +537,7 @@ describe("AudioCellPlayer", () => {
   });
 
   // The ▶ always shows (every other audio player in the app does); with no
-  // peaks, a progress track of the waveform's width replaces the flat line.
+  // peaks, stable stand-in bars replace the flat dashed line.
   it("shows the play button at rest, not only on hover", () => {
     render(
       <AudioCellPlayer
@@ -552,7 +553,7 @@ describe("AudioCellPlayer", () => {
     expect(window.getComputedStyle(play).opacity).not.toBe("0");
   });
 
-  it("shows a progress track, not a flat line, when there are no peaks", () => {
+  it("draws stand-in bars, not a flat line, when there are no peaks", () => {
     const { container } = render(
       <AudioCellPlayer
         mediaRef={{
@@ -562,16 +563,22 @@ describe("AudioCellPlayer", () => {
         }}
       />,
     );
-    const track = container.querySelector('[data-audio-wave="track"]');
-    expect(track).not.toBeNull();
-    expect(track).toHaveStyle({ width: "80px" });
     expect(
-      container.querySelector("[data-audio-progress]").style.width ||
-        window.getComputedStyle(
-          container.querySelector("[data-audio-progress]"),
-        ).width,
-    ).toBe("0%");
-    expect(container.querySelector("[data-mini-waveform]")).toBeNull();
+      container.querySelector('[data-audio-wave="placeholder"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelectorAll("[data-mini-waveform] rect").length,
+    ).toBeGreaterThan(10);
+    expect(container.querySelector("[data-mini-waveform] line")).toBeNull();
+  });
+
+  it("gives each recording the same stand-in shape every time", () => {
+    expect(placeholderPeaks("https://x.test/a.mp3")).toEqual(
+      placeholderPeaks("https://x.test/a.mp3"),
+    );
+    expect(placeholderPeaks("https://x.test/a.mp3")).not.toEqual(
+      placeholderPeaks("https://x.test/b.mp3"),
+    );
   });
 
   it("draws the waveform when peaks exist", () => {
@@ -586,6 +593,6 @@ describe("AudioCellPlayer", () => {
       />,
     );
     expect(container.querySelector("[data-mini-waveform] rect")).not.toBeNull();
-    expect(container.querySelector('[data-audio-wave="track"]')).toBeNull();
+    expect(container.querySelector('[data-audio-wave="peaks"]')).not.toBeNull();
   });
 });
