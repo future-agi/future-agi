@@ -7267,6 +7267,14 @@ class RunTestExecutionsView(APIView):
             )
 
 
+def _escape_csv_cell(value):
+    if value is None:
+        return ""
+    if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
+        return f"'{value}"
+    return value
+
+
 class CSVExportView(APIView):
     """
     API View to export data as CSV - supports both RunTest and TestExecution
@@ -7459,11 +7467,11 @@ class CSVExportView(APIView):
                 fieldnames.append(tool_name)
                 fieldnames.append(f"{tool_name}_reason")
 
-            # Create a CSV writer
-            writer = csv.DictWriter(response, fieldnames=fieldnames)
+            # Create a CSV writer and neutralise formula-prefixed headers/cells
+            writer = csv.writer(response)
 
             # Write the header
-            writer.writeheader()
+            writer.writerow([_escape_csv_cell(name) for name in fieldnames])
 
             # Write data rows
             for call_execution in call_executions:
@@ -7549,7 +7557,9 @@ class CSVExportView(APIView):
                         for column, value in row_data.items()
                     }
 
-                writer.writerow(row_data)
+                writer.writerow(
+                    [_escape_csv_cell(row_data.get(name, "")) for name in fieldnames]
+                )
 
             return response
 
