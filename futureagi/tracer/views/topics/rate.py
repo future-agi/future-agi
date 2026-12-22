@@ -155,6 +155,11 @@ def _measure_value(
         try:
             return cast(float | None, measures.value(measure, facts))
         except (KeyError, ValueError):
+            # A shared copy of this null (``_shared_live_rate``) is kept
+            # only briefly.
+            from tracer.services.topics import analytics
+
+            analytics.mark_degraded("measure_unavailable")
             return None
     outcomes = RATE_OUTCOMES.get(measure)
     if outcomes is None:

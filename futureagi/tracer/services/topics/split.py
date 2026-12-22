@@ -511,9 +511,18 @@ def _live_fallback(project, unit: str, window, measure_id: str):
             return _number(topic_measures.value(measure_id, facts))
         except (ImportError, AttributeError, KeyError, ValueError):
             logger.warning("topics_split_measure_unavailable", measure=measure_id)
+            _degraded("measure_unavailable")
             return None
 
     return value
+
+
+def _degraded(reason: str) -> None:
+    """An answer read past a part it could not read: a shared copy of it
+    (``analytics.shared_read``) is kept only briefly."""
+    from tracer.services.topics import analytics
+
+    analytics.mark_degraded(reason)
 
 
 # ── Eligibility (F131) ──────────────────────────────────────────────────────
@@ -1237,7 +1246,9 @@ def _fact_topics(
     project, *, lens: str, window, unit_ids, topic_ids, limit: int
 ) -> tuple[dict, bool]:
     """{fact id: the live topic it counts under} for the newest ``limit``
-    assignments of the scope, and whether older ones were left out."""
+    assignments of the scope, and whether older ones were left out. Those
+    that started at the same instant are taken newest id first, as
+    ``_newest`` takes them."""
     from tracer.services.topics import store
 
     assignments = store.assignments(
@@ -1249,7 +1260,7 @@ def _fact_topics(
         include_other=False,
     )
     rows = list(
-        assignments.order_by("-started_at").values_list(
+        assignments.order_by("-started_at", "-pk").values_list(
             "fact_id", "topic_id", "sub_topic_id"
         )[: limit + 1]
     )
@@ -1604,7 +1615,19 @@ def _newest(scope, limit: int) -> tuple[Any, bool]:
     limit-th newest start on, a bound the window index reads directly,
     so a big week reads only them and not every assignment of the table
     by id. When the next older assignment started at that same instant,
-    the limit newest are also picked by id, within the same bound."""
+    the limit newest are picked within the same bound by start, then by
+    id (newest id first), so a tie reads the same assignments every time,
+    as ``_fact_topics`` does.
+
+    The bound is read by one statement and the assignments by the next,
+    so they can disagree by what is written or deleted in between: an
+    assignment written then that starts at or after the bound is read too
+    (the read then holds that many more than the limit), and one deleted
+    then is not read and not replaced by an older one. Either way it is
+    a few assignments at the bound of a read over the limit, which the
+    answer already notes as its newest only. The read batch or sorting
+    that writes them moves the lens's data stamp as it lands, so a shared
+    copy (``shared_read``) is read again then."""
     edge = list(
         scope.order_by("-started_at").values_list("started_at", flat=True)[
             limit - 1 : limit + 1
@@ -1615,7 +1638,7 @@ def _newest(scope, limit: int) -> tuple[Any, bool]:
     bounded = scope.filter(started_at__gte=edge[0])
     if edge[1] < edge[0]:
         return bounded, True
-    newest = scope.order_by("-started_at").values("pk")[:limit]
+    newest = bounded.order_by("-started_at", "-pk").values("pk")[:limit]
     return bounded.filter(pk__in=newest), True
 
 
@@ -2411,6 +2434,7 @@ def _padded(found, project, lens, window, unit_ids, topic_ids, exclude) -> list:
         )
     except Exception:  # noqa: BLE001 - the scored suggestions still stand
         logger.warning("topics_split_blocked_keys_unreadable", exc_info=True)
+        _degraded("blocked_keys_unreadable")
         return list(found)
     padded = list(found)
     for entry in held:

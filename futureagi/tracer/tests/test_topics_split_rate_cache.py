@@ -19,6 +19,8 @@ from rest_framework import status
 
 from tracer.models.insights import InsightConfig, InsightRun
 from tracer.models.topics import TopicSessionFact, TopicStatus
+from tracer.services.topics import analytics
+from tracer.services.topics import measures as topic_measures
 from tracer.services.topics import scope as topic_scope
 from tracer.services.topics import split as split_service
 from tracer.services.topics import store
@@ -32,6 +34,7 @@ pytestmark = pytest.mark.django_db
 
 SPLIT = "/tracer/topics/split/"
 RATE = "/tracer/topics/rate/"
+SUGGEST = "/tracer/topics/split/suggest/"
 PLAN_TIER = {"key": "plan_tier", "type": "attribute", "value_type": "string"}
 START = "2026-12-01T00:00:00Z"
 END = "2026-12-08T00:00:00Z"
@@ -411,10 +414,10 @@ def test_a_week_over_the_limit_reads_exactly_its_newest_units(
     grouped = _split_live(observe_project)
     assert grouped["sessions_total"] == 5
 
-    if not tied:
-        # One by one (no grouped read for the measure): the same units.
-        monkeypatch.setattr(split_service, "_group_plan", lambda measure: None)
-        assert _split_live(observe_project) == grouped
+    # One by one (no grouped read for the measure): the same units, a tie
+    # taken by id on both reads.
+    monkeypatch.setattr(split_service, "_group_plan", lambda measure: None)
+    assert _split_live(observe_project) == grouped
 
 
 def test_the_newest_bound_keeps_the_scope_it_narrows(observe_project):
@@ -474,3 +477,163 @@ def test_a_tie_at_the_bound_still_reads_the_limit_within_it(observe_project):
     starts = list(narrowed.values_list("started_at", flat=True))
     assert min(starts) == base - timedelta(hours=2)
     assert '"started_at" >=' in str(narrowed.query)
+
+    # Of the three that started at the bound, the one with the newest id,
+    # every time.
+    tied = scope.filter(started_at=base - timedelta(hours=2))
+    expected = {
+        *scope.filter(started_at__gt=base - timedelta(hours=2)).values_list(
+            "pk", flat=True
+        ),
+        tied.order_by("-pk").values_list("pk", flat=True)[0],
+    }
+    for _ in range(3):
+        again, _ = split_service._newest(scope, 3)
+        assert set(again.values_list("pk", flat=True)) == expected
+
+
+# ── An answer read past a part it could not read ────────────────────────────
+WINDOW = (datetime(2026, 12, 1, tzinfo=UTC), datetime(2026, 12, 8, tzinfo=UTC))
+
+
+@pytest.fixture
+def kept_for(monkeypatch):
+    """How long each shared copy is kept, in the order they are kept."""
+    ttls = []
+    real = analytics._cache_call
+
+    def spy(method, *args):
+        if method == "set" and str(args[0]).startswith(analytics.SHARED_CACHE_PREFIX):
+            ttls.append(args[-1])
+        return real(method, *args)
+
+    monkeypatch.setattr(analytics, "_cache_call", spy)
+    return ttls
+
+
+def _shared(project, payload, compute):
+    return analytics.shared_read(
+        "test", project, "want", payload, compute, stamp="stamp"
+    )
+
+
+def test_a_degraded_answer_is_kept_only_briefly(observe_project, kept_for):
+    def degraded():
+        analytics.mark_degraded("part")
+        return {"n": 1}
+
+    assert _shared(observe_project, {"a": 1}, degraded) == {"n": 1}
+    assert _shared(observe_project, {"a": 2}, lambda: {"n": 2}) == {"n": 2}
+    assert kept_for == [analytics.DEGRADED_CACHE_S, analytics.OVERVIEW_CACHE_S]
+    assert analytics.DEGRADED_CACHE_S < analytics.OVERVIEW_CACHE_S
+
+
+def test_a_read_holding_a_degraded_read_is_degraded_too(observe_project, kept_for):
+    def inner():
+        analytics.mark_degraded("part")
+        return 1
+
+    def outer():
+        return _shared(observe_project, {"inner": 1}, inner) + 1
+
+    assert _shared(observe_project, {"outer": 1}, outer) == 2
+    assert kept_for == [analytics.DEGRADED_CACHE_S, analytics.DEGRADED_CACHE_S]
+
+    # Outside a shared read a mark changes nothing.
+    analytics.mark_degraded("part")
+    _shared(observe_project, {"clean": 1}, lambda: 3)
+    assert kept_for[-1] == analytics.OVERVIEW_CACHE_S
+
+
+def test_a_degraded_split_is_read_again_once_its_copy_lapses(
+    auth_client, observe_project, monkeypatch
+):
+    calls = []
+
+    def fake_split(project, **kwargs):
+        calls.append(kwargs)
+        split_service._degraded("blocked_keys_unreadable")
+        return dict(CANNED)
+
+    monkeypatch.setattr(split_service, "split", fake_split)
+    monkeypatch.setattr(analytics, "DEGRADED_CACHE_S", 0)
+    post_split(auth_client, observe_project)
+    post_split(auth_client, observe_project)
+    assert len(calls) == 2
+
+
+def test_unreadable_keys_keep_a_blocked_split_briefly(
+    observe_project, monkeypatch, kept_for
+):
+    def unreadable(*args, **kwargs):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(split_service, "attribute_keys", unreadable)
+    found = [{"key": "plan_tier", "label": "plan_tier"}]
+
+    def padded():
+        return split_service._padded(
+            found, observe_project, "want", WINDOW, None, None, set()
+        )
+
+    assert _shared(observe_project, {"padded": 1}, padded) == found
+    assert kept_for == [analytics.DEGRADED_CACHE_S]
+
+
+def test_a_measure_only_measures_reads_and_cannot_keeps_it_briefly(
+    observe_project, monkeypatch, kept_for
+):
+    fact = reading(observe_project, "s1")
+
+    def unreadable(*args, **kwargs):
+        raise ValueError("unknown measure")
+
+    monkeypatch.setattr(topic_measures, "value", unreadable)
+    value = split_service._live_fallback(
+        observe_project, "sessions", WINDOW, "custom:measure"
+    )
+    members = [{"fact_id": fact.id}]
+    assert _shared(observe_project, {"fallback": 1}, lambda: value(members)) is None
+    assert kept_for == [analytics.DEGRADED_CACHE_S]
+
+
+def test_a_rate_its_measure_cannot_read_is_kept_briefly(
+    auth_client, observe_project, monkeypatch, kept_for
+):
+    _topics.live(observe_project)
+    reading(observe_project, "s1")
+
+    def unreadable(*args, **kwargs):
+        raise ValueError("unknown measure")
+
+    monkeypatch.setattr(topic_measures, "value", unreadable)
+    rate = rate_of(get_rate(auth_client, observe_project, measure="resolution_rate"))
+    assert rate["value"] is None
+    assert kept_for == [analytics.DEGRADED_CACHE_S]
+
+
+# ── The lens ────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize(
+    "lens", ["Want", "want lens", "../want", "-want", "w" * 65, ""]
+)
+@pytest.mark.parametrize(
+    "route, body",
+    [(SPLIT, {"property": PLAN_TIER}), (SUGGEST, {})],
+    ids=["split", "suggest"],
+)
+def test_a_lens_that_is_not_a_lens_id_is_refused(
+    auth_client, observe_project, splits, route, body, lens
+):
+    response = auth_client.post(
+        route,
+        {"project_id": str(observe_project.id), **body, "lens": lens},
+        format="json",
+    )
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert "lens" in response.content.decode()
+    assert splits == []
+
+
+def test_a_lens_id_splits(auth_client, observe_project, splits):
+    post_split(auth_client, observe_project, lens="usage_2-b")
+    assert splits[0]["lens"] == "usage_2-b"

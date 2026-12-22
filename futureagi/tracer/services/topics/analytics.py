@@ -69,6 +69,10 @@ SHARED_CACHE_PREFIX = "topics-shared:v1"
 SHARED_WAIT_S = 30.0
 SHARED_POLL_S = 0.05
 SHARED_LOCK_S = 120
+# A shared read whose answer was built past a part that could not be read
+# (``mark_degraded``) is kept only this long: enough for the reads that
+# waited on it, not the OVERVIEW_CACHE_S a whole answer is kept.
+DEGRADED_CACHE_S = 30
 # A first read's independent reads run at once in this many threads, the
 # caller's own among them.
 PREFETCH_WORKERS = 5
@@ -218,7 +222,9 @@ def shared_read(
     (read beside each other on one window) and a switch of measure, compare
     or order read each grouped read once. A read that finds the same read
     running waits up to SHARED_WAIT_S for its copy instead of reading the
-    same rows again; a cache outage only costs the read."""
+    same rows again; a cache outage only costs the read. An answer built
+    without a part that could not be read (``mark_degraded``) is kept only
+    DEGRADED_CACHE_S."""
     raw = json.dumps({"payload": payload, "stamp": stamp}, sort_keys=True, default=str)
     digest = hashlib.sha1(raw.encode(), usedforsecurity=False).hexdigest()
     key = f"{SHARED_CACHE_PREFIX}:{kind}:{_pid_of(project)}:{lens}:{digest}"
@@ -238,13 +244,36 @@ def shared_read(
                 return cast(_T, found["value"])
             if _cache_call("get", lock) is None:
                 break
+    marks: list[str] = []
+    token = _degraded_marks.set(marks)
     try:
         value = compute()
-        _cache_call("set", key, {"value": value}, OVERVIEW_CACHE_S)
+        ttl = DEGRADED_CACHE_S if marks else OVERVIEW_CACHE_S
+        _cache_call("set", key, {"value": value}, ttl)
     finally:
+        _degraded_marks.reset(token)
         if owner:
             _cache_call("delete", lock)
+    if marks:
+        # A read that kept this one inside its own is short of it too.
+        mark_degraded(*marks)
     return value
+
+
+# The parts that could not be read while a shared read computes, a list its
+# reader threads (``prefetch``, which copies the context) append to as well.
+_degraded_marks: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar(
+    "topics_shared_read_degraded", default=None
+)
+
+
+def mark_degraded(*reasons: str) -> None:
+    """Notes that the shared read being computed (``shared_read``) answers
+    without a part it could not read, so its answer is kept only
+    DEGRADED_CACHE_S. Outside a shared read it does nothing."""
+    marks = _degraded_marks.get()
+    if marks is not None:
+        marks.extend(reasons or ("degraded",))
 
 
 def _pid_of(project) -> str:
