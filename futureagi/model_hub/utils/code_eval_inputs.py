@@ -61,7 +61,7 @@ def code_eval_entry(code):
         return None
     try:
         return _read_entry(code)
-    except Exception:
+    except (SyntaxError, ValueError, TypeError, RecursionError, MemoryError):
         # Code too deep or too large to read here (RecursionError,
         # MemoryError, ...) is the executor's to report, never the route's.
         return None
