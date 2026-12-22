@@ -38,6 +38,11 @@ func (m *mockPlugin) ProcessResponse(ctx context.Context, rc *models.RequestCont
 	return ResultContinue()
 }
 
+// mockObserver is a mockPlugin that only reads the request.
+type mockObserver struct{ *mockPlugin }
+
+func (mockObserver) IsPostParallel() bool { return true }
+
 func TestEnginePassThrough(t *testing.T) {
 	providerCalled := false
 	plugin := &mockPlugin{name: "noop", priority: 1}
@@ -285,8 +290,13 @@ func TestEngineOutOfTimeIsATimeoutAfterAuth(t *testing.T) {
 		policy := &mockPlugin{name: "toolpolicy", priority: 36, onReq: func(context.Context, *models.RequestContext) PluginResult {
 			return ResultError(models.ErrBadRequest("policy", "cannot read the body"))
 		}}
+		observed := false
+		trace := mockObserver{&mockPlugin{name: "otel", priority: 34, onReq: func(context.Context, *models.RequestContext) PluginResult {
+			observed = true
+			return ResultContinue()
+		}}}
 		rc := models.AcquireRequestContext()
-		err := NewEngine(auth, policy).Process(expired, rc, func(context.Context, *models.RequestContext) error {
+		err := NewEngine(auth, trace, policy).Process(expired, rc, func(context.Context, *models.RequestContext) error {
 			t.Error("the provider was called")
 			return nil
 		})
@@ -297,6 +307,9 @@ func TestEngineOutOfTimeIsATimeoutAfterAuth(t *testing.T) {
 		var apiErr *models.APIError
 		if !errors.As(err, &apiErr) || apiErr.Status != want {
 			t.Errorf("valid key %v: got %v, want status %d", keyValid, err, want)
+		}
+		if observed != keyValid {
+			t.Errorf("valid key %v: the trace saw the request = %v", keyValid, observed)
 		}
 		rc.Release()
 	}
