@@ -957,6 +957,10 @@ STANDALONE_OWN_BACKEND_ENV = {
     "FUTURE_AGI_VERSION": (
         "Standalone pins its default tag to the release manifest version"
     ),
+    "SECRET_KEY": (
+        "Standalone uses its local default; Distributed leaves SECRET_KEY "
+        "unset and generates a persistent key on secrets-data via SECRET_KEY_FILE"
+    ),
 }
 
 
