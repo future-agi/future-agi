@@ -18,12 +18,15 @@ from agentcc.services.gateway_client import (
     get_gateway_client,
 )
 from agentcc.services.key_metadata import (
+    PLATFORM_ALLOWED_IPS,
     PLATFORM_BYOK_RELAY,
     PLATFORM_SPEECH_RELAY,
+    key_allowed_ips,
     platform_byok_marker,
     platform_byok_relay,
     platform_key_metadata,
     platform_speech_relay,
+    validate_allowed_ips,
 )
 
 if TYPE_CHECKING:
@@ -194,6 +197,7 @@ def notify_gateway_key_change(*, key_pk: Any, gateway_key_id: str) -> bool:
             owner=key.owner,
             models=key.allowed_models or [],
             providers=key.allowed_providers or [],
+            allowed_ips=key_allowed_ips(key.metadata),
             metadata=gw_metadata,
         )
         return True
@@ -343,6 +347,7 @@ def gateway_key_payload(key, *, server_metadata=None):
         "key_prefix": key.key_prefix,
         "models": key.allowed_models or [],
         "providers": key.allowed_providers or [],
+        "allowed_ips": key_allowed_ips(key.metadata),
         "metadata": metadata,
         "metadata_enforcement": key.metadata_enforcement,
         "created_at": created_at.isoformat() if created_at else None,
@@ -396,6 +401,7 @@ def provision_key(
     project=None,
     models=None,
     providers=None,
+    allowed_ips=None,
     metadata=None,
     organization=None,
     metadata_enforcement="off",
@@ -411,6 +417,7 @@ def provision_key(
     Returns (AgentccAPIKey, raw_key_string).
     """
     org = organization or (user.organization if user else None)
+    cleaned_allowed_ips = validate_allowed_ips(allowed_ips) if allowed_ips else []
 
     if metadata_enforcement != "off" and org is not None:
         from agentcc.services.org_config_service import get_or_create_org_config
@@ -429,6 +436,7 @@ def provision_key(
         owner=owner,
         models=models,
         providers=providers,
+        allowed_ips=cleaned_allowed_ips or None,
         metadata={
             **_server_entries(server_metadata),
             **platform_key_metadata(
@@ -478,6 +486,8 @@ def provision_key(
                     )
 
             stored_metadata = dict(gw_metadata)
+            if cleaned_allowed_ips:
+                stored_metadata[PLATFORM_ALLOWED_IPS] = cleaned_allowed_ips
             if byok_relay and gateway_key_id:
                 stored_metadata[PLATFORM_BYOK_RELAY] = platform_byok_marker(
                     gateway_key_id
@@ -549,7 +559,10 @@ def update_key(api_key, **kwargs):
     ``expires_at`` from the key list on its next successful key sync, normally
     within about a minute.
     """
-    if "metadata" in kwargs:
+    metadata_passed = "metadata" in kwargs
+    if "allowed_ips" in kwargs:
+        kwargs["allowed_ips"] = validate_allowed_ips(kwargs["allowed_ips"])
+    if metadata_passed:
         # The gateway merges metadata into the key, so every update re-sends
         # the key's own org_id and never a reserved name: the person a key
         # acts for is set once, at create, and an update never sends user_id,
@@ -558,6 +571,7 @@ def update_key(api_key, **kwargs):
         # The gateway is sent "true"; the row keeps the platform's own value.
         marked = platform_speech_relay(api_key.metadata, api_key.gateway_key_id)
         byok_marked = _is_platform_byok_key(api_key)
+        existing_allowed_ips = key_allowed_ips(api_key.metadata)
         gw_metadata = platform_key_metadata(
             kwargs["metadata"],
             api_key.organization_id,
@@ -575,6 +589,17 @@ def update_key(api_key, **kwargs):
             kwargs["metadata"][PLATFORM_BYOK_RELAY] = api_key.metadata[
                 PLATFORM_BYOK_RELAY
             ]
+        if existing_allowed_ips and "allowed_ips" not in kwargs:
+            kwargs["metadata"][PLATFORM_ALLOWED_IPS] = existing_allowed_ips
+    if "allowed_ips" in kwargs:
+        target_meta = dict(
+            kwargs["metadata"] if metadata_passed else (api_key.metadata or {})
+        )
+        if kwargs["allowed_ips"]:
+            target_meta[PLATFORM_ALLOWED_IPS] = list(kwargs["allowed_ips"])
+        else:
+            target_meta.pop(PLATFORM_ALLOWED_IPS, None)
+        kwargs["metadata"] = target_meta
     client = get_gateway_client()
     gw_kwargs = {}
     field_map = {
@@ -582,14 +607,17 @@ def update_key(api_key, **kwargs):
         "owner": "owner",
         "allowed_models": "models",
         "allowed_providers": "providers",
+        "allowed_ips": "allowed_ips",
         "metadata": "metadata",
         "metadata_enforcement": "metadata_enforcement",
     }
     for local_field, gw_field in field_map.items():
         if local_field in kwargs:
             gw_kwargs[gw_field] = kwargs[local_field]
-    if "metadata" in kwargs:
+    if metadata_passed:
         gw_kwargs["metadata"] = gw_metadata
+    else:
+        gw_kwargs.pop("metadata", None)
 
     if kwargs.get("metadata_enforcement", "off") != "off" and api_key.organization_id:
         from agentcc.services.org_config_service import get_or_create_org_config
