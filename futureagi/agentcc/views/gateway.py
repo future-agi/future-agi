@@ -748,6 +748,7 @@ def _metric_buckets_in_scope(request, org, since):
     """24h unstored-request metric buckets ``request`` may read."""
     queryset = AgentccRequestMetricBucket.no_workspace_objects.filter(
         organization=org,
+        deleted=False,
         bucket_start__gte=since,
     )
     if reads_no_workspace_rows(request):

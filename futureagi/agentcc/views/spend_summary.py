@@ -174,6 +174,7 @@ class SpendSummaryView(APIView):
             )
             buckets = AgentccRequestMetricBucket.no_workspace_objects.filter(
                 bucket_start__gte=start,
+                deleted=False,
             )
             scope_kind = None
             if not getattr(request, "_spend_summary_admin", False):
@@ -312,12 +313,10 @@ class SpendSummaryView(APIView):
                 org_str: {
                     "total_spend": float(total),
                     "per_key": {
-                        k: float(v)
-                        for k, v in per_key_totals.get(org_str, {}).items()
+                        k: float(v) for k, v in per_key_totals.get(org_str, {}).items()
                     },
                     "per_user": {
-                        u: float(v)
-                        for u, v in per_user_totals.get(org_str, {}).items()
+                        u: float(v) for u, v in per_user_totals.get(org_str, {}).items()
                     },
                     "per_model": {
                         m: float(v)
