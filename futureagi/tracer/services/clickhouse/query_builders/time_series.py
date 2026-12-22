@@ -22,6 +22,7 @@ answered "All" at a multiple of the sum of its own filtered parts; see
 
 import math
 import re
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any, Literal, TypedDict
 
@@ -301,6 +302,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             compile_exact_graph_row_predicates,
         )
         from tracer.services.clickhouse.query_builders.filters import (
+            SKILL_COHORT_KEY_LIMIT,
             SkillEvidenceWindow,
             resolve_skill_cohort_catalog,
         )
@@ -314,8 +316,12 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             self.start_date, self.end_date = self.parse_time_range(self.filters)
         self.params.update(start_date=self.start_date, end_date=self.end_date)
         assert self.start_date is not None and self.end_date is not None
-        window = SkillEvidenceWindow.from_bounds(
-            self.start_date, self.end_date, self.filters
+        # The cohort source and every skill filter take their key limit from here.
+        window = replace(
+            SkillEvidenceWindow.from_bounds(
+                self.start_date, self.end_date, self.filters
+            ),
+            max_load_keys=SKILL_COHORT_KEY_LIMIT,
         )
         self.params.update(window.params)
         catalog = resolve_skill_cohort_catalog([str(self.project_id)])
@@ -361,6 +367,9 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             f"tupleElement(cohort_span_state, {index}) AS {name}"
             for index, name in enumerate(scalar_columns, start=1)
         )
+        # An explicit PREWHERE stops ClickHouse from moving WHERE conditions into
+        # it. Name the cohort there, so the wide columns that filters read are
+        # decoded only where a member has a span, not for the whole project.
         source = f"""(
             SELECT project_id, trace_id, id, {projections}
             FROM (
@@ -368,9 +377,9 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                     argMax(tuple({", ".join(scalar_values)}), _version) AS cohort_span_state
                 FROM spans
                 PREWHERE {self.project_filter_sql()}
-                WHERE (project_id, trace_id) IN (
-                    SELECT project_id, trace_id FROM skill_cohorts
-                )
+                    AND (project_id, trace_id) IN (
+                        SELECT project_id, trace_id FROM skill_cohorts
+                    )
                 GROUP BY project_id, trace_id, id
             )
             WHERE cohort_span_state.1 = 0

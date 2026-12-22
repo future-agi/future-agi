@@ -156,6 +156,10 @@ from tracer.services.clickhouse.session_graph import (
     SESSION_SYSTEM_METRICS,
     fetch_session_graph_ch,
 )
+from tracer.services.clickhouse.skill_replay_errors import (
+    SKILL_LIST_TOO_LARGE_MESSAGE,
+    is_skill_replay_overflow,
+)
 from tracer.services.clickhouse.v2.query_builders.session_detail import (
     build_session_detail_aggregate_query,
     build_session_detail_traces_query,
@@ -2686,6 +2690,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             except UnsupportedFilterShapeError:
                 raise
             except Exception as e:
+                if is_skill_replay_overflow(e):
+                    raise  # A size refusal, not a failure; answered below.
                 logger.exception(
                     "ClickHouse session-list failed",
                     error_type=type(e).__name__,
@@ -3053,6 +3059,18 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             # retryable hydration refusal); never fold them into a 500.
             raise
         except Exception as exc:
+            if is_skill_replay_overflow(exc):
+                # A SKILL filter over more load keys than one exact replay
+                # admits: a fixed size refusal, so retrying cannot help.
+                session_logger.warning(
+                    "session_list_skill_replay_too_large",
+                    error_type=type(exc).__name__,
+                )
+                return self._gm.custom_error_response(
+                    drf_status.HTTP_503_SERVICE_UNAVAILABLE,
+                    SKILL_LIST_TOO_LARGE_MESSAGE,
+                    code="runtime_read_too_large",
+                )
             if is_clickhouse_api_read_unavailable_error(exc):
                 session_logger.warning(
                     "session_list_query_unavailable",

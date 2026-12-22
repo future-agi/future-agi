@@ -153,6 +153,10 @@ SKILL_FILTER_COLUMNS = {
 }
 # Bound the ID sets used to discover historical partitions, not the result rows.
 SKILL_REPLAY_BATCH_SIZE = 1024
+# One statement that aggregates a whole cohort cannot page, but its keys never
+# leave the server, so the client's SQL size does not bound them. Admit as many
+# loads as the paged usage facts do.
+SKILL_COHORT_KEY_LIMIT = 20_000
 # A corrected span can reappear under another service/type/hour long after its
 # first nomination. Bound request-local dedup state independently of a single
 # replay page and above the largest runtime fact rejection sentinel (20,001).
@@ -196,6 +200,8 @@ class SkillEvidenceWindow:
     )
     # A cohort may additionally require a catalogue match on successful loads.
     loaded_identity_condition: str | None = None
+    # Load keys one embedded replay admits; None means one replay batch.
+    max_load_keys: int | None = None
 
     @classmethod
     def from_bounds(cls, start: datetime, end: datetime, filters=()):
@@ -2485,10 +2491,10 @@ class ClickHouseFilterBuilder:
         return skill_load_via_exclusion_sql(column, self._skill_load_via_exclusions)
 
     @staticmethod
-    def _capped_skill_keys(distinct_keys_sql: str) -> str:
+    def _capped_skill_keys(distinct_keys_sql: str, max_keys: int | None) -> str:
         # Limit distinct keys (not evidence rows) without ordering: admission
         # can stop after the first excess key, and never returns a prefix.
-        cap = SKILL_REPLAY_BATCH_SIZE
+        cap = SKILL_REPLAY_BATCH_SIZE if max_keys is None else max_keys
         return (
             "SELECT project_id, trace_id, id FROM (SELECT *, count() OVER () AS key_count "
             f"FROM ({distinct_keys_sql} LIMIT {cap + 1})) "
@@ -2716,13 +2722,15 @@ class ClickHouseFilterBuilder:
                 )
             else:
                 # Embedded membership/aggregate statements cannot page. Admit
-                # one full batch, or fail explicitly *before* historical replay.
-                # A LIMIT on the evidence itself could silently undercount.
+                # one full batch (or the window's own limit), or fail
+                # explicitly *before* historical replay. A LIMIT on the
+                # evidence itself could silently undercount.
                 keys_sql = self._capped_skill_keys(
                     "SELECT DISTINCT project_id, trace_id, id FROM spans WHERE "
                     + self._skill_load_key_predicate(
                         failed, skill_window, verified=bool(identity_cte)
-                    )
+                    ),
+                    skill_window.max_load_keys if skill_window else None,
                 )
             ctes, replay = self._skill_replay_sql(keys_sql, span_keys=True)
         if failed:
