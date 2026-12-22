@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 from django.utils import timezone
+from structlog.testing import capture_logs
 
 from tracer.models.eval_task import EvalTask, EvalTaskCost
 from tracer.models.observation_span import (
@@ -208,7 +209,11 @@ class TestBillableEvalCost:
 
     def test_a_fee_that_cannot_be_read_is_unknown(self, fee):
         fee(RuntimeError("config store down"))
-        assert billable_eval_cost({"total_cost": 0.5}) is None
+        with capture_logs() as logs:
+            assert billable_eval_cost({"total_cost": 0.5}) is None
+        assert [(log["event"], log["error_type"]) for log in logs] == [
+            ("eval_task_cost_fee_unreadable", "RuntimeError")
+        ]
 
     def test_jev_costs_the_fee_alone(self, fee, monkeypatch):
         fee(0.02)

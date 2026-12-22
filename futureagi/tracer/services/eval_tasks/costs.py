@@ -10,7 +10,10 @@ import json
 from decimal import Decimal, InvalidOperation
 from uuid import NAMESPACE_URL, uuid5
 
+import structlog
 from django.utils import timezone
+
+logger = structlog.get_logger(__name__)
 
 _LEDGER_NAMESPACE = uuid5(NAMESPACE_URL, "futureagi:eval-task-cost-ledger")
 _MAX_AMOUNT = Decimal("1e12")
@@ -73,8 +76,10 @@ def billable_eval_cost(cost, evaluator=None):
         if fee is None:
             return None
         return fee if _is_jev_evaluator(evaluator) else reported + fee
-    except Exception:  # noqa: BLE001 - fail closed on any fee read error
-        # A pricing failure must not record a lower spend than was charged.
+    except Exception as exc:  # noqa: BLE001 - fail closed on any fee read error
+        # A pricing failure must not record a lower spend than was charged. The
+        # unknown cost closes a limited task's gate for the week, so say why.
+        logger.warning("eval_task_cost_fee_unreadable", error_type=type(exc).__name__)
         return None
 
 
