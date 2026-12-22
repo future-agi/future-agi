@@ -27,6 +27,9 @@ const DevelopDetailProvider = ({ children }) => {
 
   const refreshGrid = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ["dataset-detail"] });
+    queryClient.invalidateQueries({
+      queryKey: ["dataset-detail-average", dataset],
+    });
     // refetch() ignores `enabled: false`. Under a `?version=` link it would
     // read live rows, so it waits until the cached N1 list holds the version
     // (as versionedQueryOptions resolves it); resolving or unavailable skip.

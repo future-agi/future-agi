@@ -215,6 +215,7 @@ const SetupObsabilityInApplication = ({
             />
             <NewObserve
               showPlaceholderHint
+              showApiKeyActions={false}
               onSnippetCopy={() =>
                 trackPostHogEvent("get_started_cta_clicked", {
                   step: "observe",
