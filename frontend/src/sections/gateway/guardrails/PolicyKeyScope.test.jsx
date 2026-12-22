@@ -77,9 +77,7 @@ describe("Policies tab manages key policies only", () => {
       screen.queryByRole("radio", { name: "Org-wide" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByText(
-        /Org-wide checks are set on the Overview and Rules tabs/,
-      ),
+      screen.getByText(/Org-wide checks are set on the Rules tab/),
     ).toBeInTheDocument();
   });
 

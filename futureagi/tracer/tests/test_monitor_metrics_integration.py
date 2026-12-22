@@ -253,8 +253,8 @@ def test_llm_api_failure_rates(ch, project_id):
     assert _value(project_id, MonitorMetricTypeChoices.LLM_API_FAILURE_RATES) == 0.6
 
 
-def test_service_provider_error_free_rate(ch, project_id):
-    # provider p1 has an error, p2 does not -> error-free provider rate = 1/2.
+def test_service_provider_error_rate(ch, project_id):
+    # provider p1 has an error, p2 does not -> share with errors = 1/2.
     _seed_spans(
         ch,
         [
@@ -265,6 +265,27 @@ def test_service_provider_error_free_rate(ch, project_id):
     )
     assert (
         _value(project_id, MonitorMetricTypeChoices.SERVICE_PROVIDER_ERROR_RATES) == 0.5
+    )
+
+
+def test_service_provider_rate_follows_the_saved_meaning(ch, project_id):
+    # p1 had an error, p2 and p3 did not. A monitor read in the current meaning
+    # gets the share with errors (1/3); one still marked "earlier" (saved before
+    # the threshold update and not converted) the share with none (2/3).
+    _seed_spans(
+        ch,
+        [
+            _span(project_id, provider="p1", status="ERROR"),
+            _span(project_id, provider="p2", status="OK"),
+            _span(project_id, provider="p3", status="OK"),
+        ],
+    )
+    provider = MonitorMetricTypeChoices.SERVICE_PROVIDER_ERROR_RATES
+    assert _value(project_id, provider, threshold_rule="current") == pytest.approx(
+        1 / 3
+    )
+    assert _value(project_id, provider, threshold_rule="earlier") == pytest.approx(
+        2 / 3
     )
 
 

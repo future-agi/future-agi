@@ -2,7 +2,7 @@
 
 from datetime import timedelta
 from functools import wraps
-from typing import Any
+from typing import Any, NoReturn
 from uuid import uuid4
 
 from django.db import transaction
@@ -24,7 +24,7 @@ class SharingRefusal(APIException):
     """The prototype sharing envelope, preserved by SharingView."""
 
 
-def fail(status, message, **extra):
+def fail(status: int, message: str, **extra: Any) -> NoReturn:
     error = SharingRefusal()
     error.status_code = status
     detail: dict[str, Any] = {

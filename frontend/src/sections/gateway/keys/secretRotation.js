@@ -17,7 +17,7 @@ export const GRACE_PERIOD_OPTIONS = [
 export const DEFAULT_GRACE_PERIOD = "24h";
 
 export const ROTATE_SECRET_MESSAGE =
-  "The key keeps its ID, name, budget, models, providers and limits. Only the secret changes. Choose how long the old secret keeps working, so your apps can switch with no downtime.";
+  "Only the secret changes; the key keeps its ID, name, budget, models, providers and limits.";
 
 export const CONFIG_KEY_ROTATE_REASON =
   "This key is defined in the gateway's config.yaml. Rotate it by editing that file.";
@@ -56,4 +56,4 @@ export function previousSecretActive(key, now = Date.now()) {
 // rotation, which the one that receives the push does at once and the others
 // on their next key sync, within about a minute.
 export const NO_GRACE_WARNING =
-  "Apps that still use the old secret start getting 401 errors within about a minute, as each gateway replica picks up the rotation. If the secret leaked, revoke the key instead: that stops it everywhere.";
+  "Apps on the old secret start getting 401 errors within about a minute. If the secret leaked, revoke the key instead: that stops it everywhere.";

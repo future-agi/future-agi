@@ -116,7 +116,6 @@ def call_platform_model(feature: PlatformFeature, messages: Messages) -> str:
         retry_strategy=LITELLM_RETRY_STRATEGY,
         drop_params=True,
     )
-    llm._update_token_usage(response)
-    llm._update_cost(response)
+    llm._record_call(response)
     content = response.choices[0].message.content
     return content if content is not None else ""

@@ -100,10 +100,16 @@ vi.mock("./settings/hooks/useBatchJobs", () => ({
 
 const submitButton = () =>
   screen.getByRole("button", { name: "Submit batch job" });
-// The tracked jobs table holds only each row's View details and Cancel.
-const rowButton = (name) =>
-  within(screen.getByRole("table")).getByRole("button", { name });
-const CANCEL = /^Cancel/;
+// Each tracked job's actions sit in its row's menu; the page frame's admin
+// notice says why Cancel job is off for a Member or a Viewer.
+const openRowMenu = () =>
+  fireEvent.click(
+    within(screen.getByRole("table")).getByRole("button", {
+      name: "Actions for this batch job",
+    }),
+  );
+const menuItem = (name) =>
+  within(screen.getByRole("menu")).getByRole("menuitem", { name });
 
 // Submits one batch as an Admin, so its row (with Cancel) is listed, then
 // shows the tab again at the level under test.
@@ -172,9 +178,14 @@ describe("Settings > Batch Jobs", () => {
     "%s can view a batch's details but not cancel it",
     async (_who, level) => {
       await renderWithATrackedBatch(level);
-      expectAdminOnly(rowButton(CANCEL));
-      expectEditable(rowButton("View details"));
-      fireEvent.click(rowButton(CANCEL));
+      openRowMenu();
+      const cancel = menuItem("Cancel job");
+      expect(cancel).toHaveAttribute("aria-disabled", "true");
+      expect(menuItem("View details")).not.toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
+      fireEvent.click(cancel);
       expect(mockCancel).not.toHaveBeenCalled();
     },
   );
@@ -183,8 +194,9 @@ describe("Settings > Batch Jobs", () => {
     "%s can cancel a running batch",
     async (_who, level) => {
       await renderWithATrackedBatch(level);
-      const cancel = rowButton(CANCEL);
-      expectEditable(cancel);
+      openRowMenu();
+      const cancel = menuItem("Cancel job");
+      expect(cancel).not.toHaveAttribute("aria-disabled", "true");
       fireEvent.click(cancel);
       expect(mockCancel).not.toHaveBeenCalled();
       fireEvent.click(

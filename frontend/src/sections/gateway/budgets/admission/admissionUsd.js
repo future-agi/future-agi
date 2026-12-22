@@ -12,7 +12,7 @@ const MICROS = 1_000_000;
 const PLAIN_DECIMAL = /^(\d*)(?:\.(\d*))?$/;
 
 export const AMOUNT_CONTRACT =
-  "Enter amounts in USD with up to six decimal places. The gateway rounds the enforced limit down in steps of $0.000001.";
+  "Enter USD with up to 6 decimal places; the gateway rounds the enforced limit down to $0.000001.";
 
 export function parseUsd(raw) {
   const text = String(raw ?? "").trim();
