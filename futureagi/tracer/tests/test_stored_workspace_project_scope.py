@@ -50,7 +50,7 @@ def test_stored_workspace_project_queryset_reloads_and_excludes_inactive_or_move
 
     # Reactivating under another organization still returns empty for the stale owner.
     Workspace.no_workspace_objects.filter(pk=ws_a.pk).update(
-        is_active=True, organization=org_b
+        is_active=True, organization=org_b, is_default=False
     )
     assert list(project_queryset_for_stored_workspace(stale_ws)) == []
     empty_qs = Project.no_workspace_objects.filter(stored_workspace_filter(None))
