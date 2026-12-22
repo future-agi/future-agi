@@ -14,6 +14,7 @@ from rest_framework import serializers
 
 from agentcc.contracts.gateway_admin import ProviderConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
+from agentcc.serializers.contracts import MAX_PROVIDER_LIMIT
 from agentcc.services.credential_manager import (
     NON_SECRET_CREDENTIAL_SETTINGS,
     SECRET_CREDENTIAL_FIELDS,
@@ -174,10 +175,14 @@ class AgentccProviderCredentialCreateSerializer(serializers.Serializer):
         child=serializers.CharField(), required=False, default=list
     )
     default_timeout_seconds = serializers.IntegerField(
-        min_value=0, required=False, default=60
+        min_value=0, max_value=MAX_PROVIDER_LIMIT, required=False, default=60
     )
-    max_concurrent = serializers.IntegerField(min_value=0, required=False, default=100)
-    conn_pool_size = serializers.IntegerField(min_value=0, required=False, default=100)
+    max_concurrent = serializers.IntegerField(
+        min_value=0, max_value=MAX_PROVIDER_LIMIT, required=False, default=100
+    )
+    conn_pool_size = serializers.IntegerField(
+        min_value=0, max_value=MAX_PROVIDER_LIMIT, required=False, default=100
+    )
     extra_config = serializers.DictField(required=False, default=dict)
 
     def validate_extra_config(self, value):
@@ -1002,6 +1007,18 @@ def sent_credentials(initial_data, attrs):
     return sent if isinstance(sent, Mapping) else attrs["credentials"]
 
 
+def api_key_text_error(credentials):
+    """Why ``api_key`` cannot be sent in an HTTP header, or ``None``."""
+    api_key = credentials.get("api_key")
+    if isinstance(api_key, str) and not api_key.isascii():
+        return (
+            "The API key contains a character that cannot be sent to the provider, "
+            "such as a curly quote or an accented letter. Copy the key from the "
+            "provider again."
+        )
+    return None
+
+
 def new_credentials_error(credentials, provider_name, api_format, base_url=None):
     """Why ``credentials`` cannot be saved as new ones, or ``None``.
 
@@ -1025,6 +1042,8 @@ def new_credentials_error(credentials, provider_name, api_format, base_url=None)
     if reason := nul_character_error(credentials, "credentials"):
         return reason
     if reason := masked_value_error(credentials):
+        return reason
+    if reason := api_key_text_error(credentials):
         return reason
     if reason := credential_name_error(credentials):
         return reason
@@ -1112,9 +1131,9 @@ class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
                 self.fail("min_value", min_value=0)
             return value
 
-    default_timeout_seconds = LimitField(required=False)
-    max_concurrent = LimitField(required=False)
-    conn_pool_size = LimitField(required=False)
+    default_timeout_seconds = LimitField(max_value=MAX_PROVIDER_LIMIT, required=False)
+    max_concurrent = LimitField(max_value=MAX_PROVIDER_LIMIT, required=False)
+    conn_pool_size = LimitField(max_value=MAX_PROVIDER_LIMIT, required=False)
     extra_config = serializers.DictField(required=False)
     is_active = serializers.BooleanField(required=False)
 

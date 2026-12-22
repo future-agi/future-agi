@@ -179,21 +179,17 @@ def _format_priced_avg(
 
 def _fill_empty_buckets(series, period_start, period_end, granularity, zero_row_fn):
     """Fill missing time buckets with zero-valued rows."""
-    delta = GRANULARITY_DELTA.get(granularity, timedelta(hours=1))
-
     # Pre-index series by bucket for O(1) lookup instead of O(n) scan
     series_by_bucket = defaultdict(list)
     for row in series:
         series_by_bucket[row["bucket"]].append(row)
 
     filled = []
-    current = _truncate_dt(period_start, granularity)
-    while current <= period_end:
+    for current in _iter_volume_buckets(period_start, period_end, granularity, UTC):
         if current in series_by_bucket:
             filled.extend(series_by_bucket[current])
         else:
             filled.append({"bucket": current, **zero_row_fn()})
-        current += delta
 
     return filled
 
@@ -257,24 +253,6 @@ def _fold_small_usage_groups(rows, group_by):
         if acc["request_count"]:
             acc["avg_latency_ms"] /= acc["request_count"]
     return folded + list(other.values())
-
-
-def _truncate_dt(dt, granularity):
-    """Truncate a datetime to the start of its bucket."""
-    if granularity == "minute":
-        return dt.replace(second=0, microsecond=0)
-    elif granularity == "hour":
-        return dt.replace(minute=0, second=0, microsecond=0)
-    elif granularity == "day":
-        return dt.replace(hour=0, minute=0, second=0, microsecond=0)
-    elif granularity == "week":
-        # Monday-aligned
-        days_since_monday = dt.weekday()
-        start = dt - timedelta(days=days_since_monday)
-        return start.replace(hour=0, minute=0, second=0, microsecond=0)
-    elif granularity == "month":
-        return dt.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    return dt
 
 
 # ---------------------------------------------------------------------------
@@ -1362,19 +1340,16 @@ def get_guardrail_trends(queryset, start, end, granularity="hour"):
     )
 
     # Fill empty buckets
-    delta = GRANULARITY_DELTA.get(granularity, timedelta(hours=1))
     bucket_map = {row["bucket"]: row["trigger_count"] for row in buckets}
 
     series = []
-    current = _truncate_dt(start, granularity)
-    while current <= end:
+    for current in _iter_volume_buckets(start, end, granularity, UTC):
         series.append(
             {
                 "timestamp": current.isoformat(),
                 "trigger_count": bucket_map.get(current, 0),
             }
         )
-        current += delta
 
     return {
         "granularity": granularity,
