@@ -802,6 +802,7 @@ def issue_platform_sandbox_key(
     customer_workspace_id: Any = None,
     ttl_seconds: int | None = None,
     max_spend_usd: float | None = None,
+    extra_metadata: Mapping[str, str] | None = None,
     max_rpm: int | None = None,
     max_tpm: int | None = None,
     max_concurrent_requests: int | None = None,
@@ -821,7 +822,7 @@ def issue_platform_sandbox_key(
     client = _acquire_gateway_admin_client(run_id_str)
     if client is None:
         return None
-    attribution: dict[str, str] = {}
+    attribution: dict[str, str] = dict(extra_metadata) if extra_metadata else {}
     customer_org = str(customer_organization_id or "").strip()
     if customer_org:
         attribution["customer_org_id"] = customer_org

@@ -4795,32 +4795,26 @@ def _rl_ephemeral_allowed_models(simulator_env: Mapping[str, str]) -> list[str]:
 def _bind_rl_ephemeral_gateway_key(
     session: RlSession, simulator_env: dict[str, str]
 ) -> str | None:
-    """Mint a per-session ephemeral AgentCC key scoped to all simulator/harness/judge
-    models and stamped with customer org_id + user_id metadata so control-plane
-    gateways accept the key and log_ingestion resolves logs to session.organization."""
+    """Mint a per-session ephemeral AgentCC key owned by the platform org,
+    scoped to all simulator/harness/judge models, with customer org/workspace
+    metadata attached for fairness bucketing and audit."""
     simulator_env["AGENTCC_SESSION_ID"] = str(session.id)
     if not (
         simulator_env.get("AGENTCC_BASE_URL")
         or simulator_env.get("ALK_CLAUDE_GATEWAY_URL")
     ):
         return None
-    from simulate.services.sandbox_ephemeral_key import issue_ephemeral_sandbox_key
+    from simulate.services.sandbox_ephemeral_key import issue_platform_sandbox_key
 
     org_id = str(session.organization_id or "").strip()
     workspace_id = getattr(session, "workspace_id", None)
-    user_id = str(getattr(session, "created_by_id", None) or org_id).strip()
-    ephemeral = issue_ephemeral_sandbox_key(
+    ephemeral = issue_platform_sandbox_key(
         run_id=_rl_gateway_run_id(session.id),
         models=_rl_ephemeral_allowed_models(simulator_env),
-        organization_id=org_id,
-        workspace_id=workspace_id,
-        user_id=user_id,
+        customer_organization_id=org_id,
+        customer_workspace_id=workspace_id,
         ttl_seconds=_session_ttl_seconds(),
-        extra_metadata={
-            "org_id": org_id,
-            "user_id": user_id,
-            "rl_session_id": str(session.id),
-        },
+        extra_metadata={"rl_session_id": str(session.id)},
     )
     if ephemeral is None:
         return None
@@ -4921,23 +4915,49 @@ def _is_server_platform_failure(session: RlSession) -> bool:
 def _resolve_platform_gateway_usage(session: RlSession) -> _PlatformGatewayUsage:
     """Read authoritative platform-side gateway metering for an RL session.
 
-    When a per-session ephemeral key was minted, matches ``AgentccRequestLog``
-    strictly on the platform-owned ``api_key_id`` so sandbox code cannot evade
-    attribution by altering the client ``x-agentcc-session-id`` header.
+    When a per-session ephemeral key was minted, matches strictly on the
+    platform-owned ``api_key_id`` via ``rl_gateway_metering.metered_tokens``
+    (covering both stored ``AgentccRequestLog`` rows and ZDR-off
+    ``AgentccRequestMetricBucket`` counters) across the platform org (current
+    keys) and ``session.organization`` (pre-deploy in-flight keys) so sandbox
+    code cannot evade attribution by altering ``x-agentcc-session-id``.
     """
     key_id = _lookup_rl_gateway_key_id(session.id)
-    if key_id:
-        match_q = Q(api_key_id=key_id)
-    else:
-        match_q = Q(session_id=str(session.id))
-
     from django.core.exceptions import ValidationError
 
     try:
+        if key_id:
+            from simulate.services import sandbox_ephemeral_key
+
+            candidate_org_ids: list[str] = []
+            platform_org_id = sandbox_ephemeral_key._resolve_platform_org_id()
+            if platform_org_id:
+                candidate_org_ids.append(platform_org_id)
+            customer_org_id = str(session.organization_id or "").strip()
+            if customer_org_id and customer_org_id not in candidate_org_ids:
+                candidate_org_ids.append(customer_org_id)
+
+            tok_total = 0
+            req_count = 0
+            for org_id in candidate_org_ids:
+                org_tokens, org_requests = rl_gateway_metering.metered_tokens(
+                    key_id, organization_id=org_id
+                )
+                tok_total += org_tokens
+                req_count += org_requests
+            if req_count > 0 or tok_total > 0:
+                return _PlatformGatewayUsage(
+                    request_count=req_count,
+                    total_tokens=tok_total,
+                    key_id=key_id,
+                    source="gateway_ledger",
+                )
+            return _PlatformGatewayUsage(key_id=key_id)
+
         from agentcc.models.request_log import AgentccRequestLog
 
         agg = AgentccRequestLog.no_workspace_objects.filter(
-            match_q,
+            session_id=str(session.id),
             organization_id=session.organization_id,
             deleted=False,
         ).aggregate(
