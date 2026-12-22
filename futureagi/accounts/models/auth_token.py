@@ -113,6 +113,14 @@ REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS = 7 * 24 * 60 * 60  # 7 days
 # sign-in token carries no purpose.
 PASSWORD_RESET_PURPOSE: str = "password_reset"
 
+# The welcome email's set-password link is a reset link (same purpose, origin
+# and confirm endpoint) whose encrypted payload also sets this claim to true.
+# Such a link lives for WELCOME_LINK_EXPIRATION_MINUTES, which the email states;
+# every other reset link keeps PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES. A new
+# reset request still retires it, like any other reset link.
+WELCOME_LINK_CLAIM: str = "welcome"
+WELCOME_LINK_EXPIRATION_MINUTES = 2 * 24 * 60  # 2 days
+
 # The ``auth_origin`` of the row a password reset link names. Such a row only
 # backs the link: it is never a session, so it never authenticates a request
 # and its ``last_used_at`` never moves. Kept outside ``AuthTokenOrigin`` so the
