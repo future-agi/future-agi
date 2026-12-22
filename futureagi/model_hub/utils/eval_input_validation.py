@@ -167,7 +167,10 @@ def validate_eval_inputs(
             }
         return warning, normalized
 
+    optional_keys = _normalize_key_set(config.get("optional_keys"))
     for key in sorted(k for k in keys_to_check if k in values):
+        if key in optional_keys:
+            continue
         if is_empty_value(values[key]):
             raise MissingEvalInputError(
                 f"No input received for '{key}'. Please check your input.",

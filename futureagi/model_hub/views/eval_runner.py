@@ -3157,8 +3157,11 @@ class EvaluationRunner:
         # applied this row-level guard. For custom evals the shared
         # validator below still enforces the all-empty safety net.
         keys_to_check = list(set(required_keys) | set(optional_keys))
+        optional_key_set = set(optional_keys or [])
         if keys_to_check and not is_user_custom_eval:
             for key in keys_to_check:
+                if key in optional_key_set:
+                    continue
                 mapping_config = (
                     mappings.get(key) if isinstance(mappings, dict) else None
                 )
