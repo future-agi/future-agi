@@ -1099,6 +1099,7 @@ export const endpoints = {
         workspace_id: workspaceId,
       }),
     auditLog: apiPath("/model-hub/audit/"),
+    decisionModels: apiPath("/agentcc/decisions/models/"),
     getCellData: apiPath("/model-hub/develops/get-cell-data/"),
     getRowsDiff: apiPath("/model-hub/experiments/v2/row-diff/"),
     getDatasetColumns: (datasetId) =>
@@ -1697,6 +1698,8 @@ export const endpoints = {
           dataset_id: datasetId,
         }),
       validateName: apiPath("/model-hub/experiments/v2/validate-name/"),
+      carryOverPreview: () =>
+        apiPath("/model-hub/experiments/v2/carry-over-preview/"),
       getExperimentJSONSchema: (expId) =>
         apiPath("/model-hub/experiments/v2/{experiment_id}/json-schema/", {
           experiment_id: expId,
@@ -1769,6 +1772,16 @@ export const endpoints = {
         apiPath("/model-hub/datasets/{dataset_id}/results/analysis/", {
           dataset_id: datasetId,
         }),
+      // POST E2 resume selected runs of an experiment
+      resume: (experimentId) =>
+        apiPath("/model-hub/experiments/v2/{experiment_id}/resume/", {
+          experiment_id: experimentId,
+        }),
+      // POST V2 submit pairwise or rubric result review votes
+      resultReviews: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/result-reviews/", {
+          dataset_id: datasetId,
+        }),
     },
     w5: {
       // GET · PUT a dataset's custom result columns
@@ -1838,6 +1851,13 @@ export const endpoints = {
         apiPath("/model-hub/datasets/{dataset_id}/task-compare/review/", {
           dataset_id: datasetId,
         }),
+      // GET · POST saved views (grid, leaderboard, row layouts)
+      savedViews: apiPath("/model-hub/r3/saved-views/"),
+      // PUT · DELETE one saved view
+      savedView: (viewId) =>
+        apiPath("/model-hub/r3/saved-views/{view_id}/", {
+          view_id: viewId,
+        }),
     },
     apiKey: {
       create: apiPath("/model-hub/api-keys/"),
@@ -1897,6 +1917,25 @@ export const endpoints = {
         apiPath(
           "/model-hub/datasets/{dataset_id}/sources/{source_id}/refresh/",
           { dataset_id: datasetId, source_id: sourceId },
+        ),
+      // POST I1 iterate a run on an experiment
+      iterate: (experimentId) =>
+        apiPath("/model-hub/experiments/v2/{experiment_id}/runs/", {
+          experiment_id: experimentId,
+        }),
+      // POST quick test on one dataset row
+      quickTests: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/quick-tests/", {
+          dataset_id: datasetId,
+        }),
+      // GET · POST live code-run session control
+      codeSession: (experimentId, runId) =>
+        apiPath(
+          "/model-hub/experiments/v2/{experiment_id}/runs/{run_id}/session/",
+          {
+            experiment_id: experimentId,
+            run_id: runId,
+          },
         ),
     },
     // Dataset versions: list, one version (read / tag / description), the
@@ -2005,6 +2044,17 @@ export const endpoints = {
           item_id: itemId,
         }),
     },
+    // Run recording visibility mutations (sections/common/RecordRuns/NotRecordedLink.jsx).
+    kh: {
+      recordRun: (experimentId, runId) =>
+        apiPath(
+          "/model-hub/experiments/v2/{experiment_id}/runs/{run_id}/record/",
+          {
+            experiment_id: experimentId,
+            run_id: runId,
+          },
+        ),
+    },
     w7: {
       // Decision trees: POST create, GET · PATCH, Test on a row, a run's paths
       createDag: apiPath("/model-hub/eval-templates/create-dag/"),
@@ -2037,6 +2087,15 @@ export const endpoints = {
       remoteJob: (jobId) =>
         apiPath("/model-hub/eval-templates/remote/jobs/{job_id}/", {
           job_id: jobId,
+        }),
+      // Eval agreement and judge improvement (sections/evals/alignment/)
+      agreement: (templateId) =>
+        apiPath("/model-hub/eval-templates/{template_id}/agreement/", {
+          template_id: templateId,
+        }),
+      improve: (templateId) =>
+        apiPath("/model-hub/eval-templates/{template_id}/improve/", {
+          template_id: templateId,
         }),
     },
   },
