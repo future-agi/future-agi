@@ -159,7 +159,7 @@ def admit_api_key(
         principal_id = user.pk
 
     membership = live_membership(principal_id, row.organization_id)
-    if membership is None:
+    if membership is None or (coding_agent and membership.removed_at is not None):
         raise AuthenticationFailed("Invalid API key or secret key")
 
     if row.workspace_id is not None:

@@ -208,3 +208,122 @@ class TestRunBilledEval:
         event = usage_emit.call_args.args[0]
         assert event.org_id == "user-org"
         assert event.properties["source"] == "standalone_v2"
+
+
+PER_RUN_FEE = 0.0005
+UNKNOWN_COST = {
+    "total_cost": None,
+    "prompt_cost": None,
+    "completion_cost": None,
+    "pricing_source": "unknown",
+}
+
+
+@pytest.fixture
+def fee_billing(monkeypatch) -> Mock:
+    """A billing config with a per-run fee; return the usage-event emit mock."""
+    pytest.importorskip("ee.usage.services.emitter")
+    pytest.importorskip("ee.usage.schemas.events")
+    emit_mock = Mock()
+    monkeypatch.setattr(
+        "ee.usage.services.config.BillingConfig.get",
+        Mock(
+            return_value=SimpleNamespace(
+                get_eval_per_run_fee=lambda: PER_RUN_FEE,
+                calculate_ai_credits=lambda usd: usd * 100,
+            )
+        ),
+    )
+    monkeypatch.setattr("ee.usage.services.emitter.emit", emit_mock)
+    monkeypatch.setattr(evaluations, "_emit_jev_usage", Mock(return_value=False))
+    monkeypatch.setattr(
+        evaluations,
+        "_log_and_deduct_cost_for_standalone_eval",
+        Mock(return_value=None),
+    )
+    return emit_mock
+
+
+def _assert_fee_only(event, *, flagged):
+    assert event.amount == pytest.approx(PER_RUN_FEE * 100)
+    assert float(event.properties["raw_cost_usd"]) == pytest.approx(PER_RUN_FEE)
+    if flagged:
+        assert event.properties["pricing_source"] == "unknown"
+    else:
+        assert "pricing_source" not in event.properties
+
+
+@pytest.mark.unit
+class TestUnknownPriceFlag:
+    @pytest.mark.parametrize(
+        "cost, flagged",
+        [(UNKNOWN_COST, True), ({}, False), ({"total_cost": None}, False)],
+        ids=["unknown", "empty", "no-total"],
+    )
+    def test_run_billed_eval_flags_only_an_unknown_cost(
+        self, monkeypatch, fee_billing, cost, flagged
+    ):
+        result = _engine_result()
+        result.cost = dict(cost)
+        monkeypatch.setattr("evaluations.engine.run_eval", Mock(return_value=result))
+
+        evaluations.run_billed_eval(
+            _template(),
+            {},
+            None,
+            SimpleNamespace(id="org-id"),
+            None,
+            None,
+            reference_id="node-1",
+            source="agent_playground",
+        )
+
+        fee_billing.assert_called_once()
+        _assert_fee_only(fee_billing.call_args.args[0], flagged=flagged)
+
+    @pytest.mark.parametrize(
+        "cost, flagged",
+        [(UNKNOWN_COST, True), ({}, False), ({"total_cost": None}, False)],
+        ids=["unknown", "empty", "no-total"],
+    )
+    def test_run_protect_flags_only_an_unknown_cost(
+        self, monkeypatch, fee_billing, cost, flagged
+    ):
+        pytest.importorskip("ee.protect.helper")
+        template = SimpleNamespace(id="template-id", name="toxicity", config={})
+        result = _engine_result()
+        result.metadata = {
+            "token_usage": {"prompt_tokens": 100, "completion_tokens": 20}
+        }
+        monkeypatch.setattr(
+            evaluations.EvalTemplate,
+            "no_workspace_objects",
+            SimpleNamespace(get=lambda **_kwargs: template),
+        )
+        monkeypatch.setattr(
+            evaluations,
+            "_evaluation_organization",
+            lambda _user: SimpleNamespace(id="org-id"),
+        )
+        monkeypatch.setattr(
+            "evaluations.engine.version_switch.build_from_version_enabled",
+            lambda: False,
+        )
+        monkeypatch.setattr("evaluations.engine.run_eval", Mock(return_value=result))
+        monkeypatch.setattr(
+            "agentic_eval.core_evals.fi_utils.token_count_helper.calculate_total_cost",
+            Mock(return_value=dict(cost)),
+        )
+
+        formatted = evaluations._run_protect(
+            {"input": "text"},
+            {},
+            False,
+            1,
+            SimpleNamespace(id="user-id"),
+            "sdk-eval-id",
+        )
+
+        assert formatted["eval_id"] == "sdk-eval-id"
+        fee_billing.assert_called_once()
+        _assert_fee_only(fee_billing.call_args.args[0], flagged=flagged)

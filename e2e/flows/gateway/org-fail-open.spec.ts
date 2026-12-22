@@ -6,7 +6,7 @@ import { flowAnnotation } from '../../lib/flow-meta';
 import { authInitScript } from '../../lib/auth';
 import { provisionActor } from '../../lib/provisioning';
 
-// GuardrailManagementSection.jsx TAB_SLUGS and ConfigTab's Save & Activate.
+// GuardrailManagementSection.jsx TAB_SLUGS and its Configuration tab's Save and activate.
 const RULES_ROUTE = '/dashboard/gateway/guardrails/configuration';
 // agentcc/urls.py and AgentccOrgConfigViewSet.active/create.
 const CONFIGS = '/agentcc/org-configs/';
@@ -131,7 +131,7 @@ test('GW-E2E-004: an organization explicitly opts into continuing after a guardr
     });
     const save = async () => {
       const saved = page.waitForResponse(res => res.url().endsWith(CONFIGS) && res.request().method() === 'POST', { timeout: UI_READY });
-      await page.getByRole('button', { name: 'Save & Activate', exact: true }).click();
+      await page.getByRole('button', { name: 'Save and activate', exact: true }).click();
       expect((await saved).status()).toBe(200);
       await page.reload();
     };
