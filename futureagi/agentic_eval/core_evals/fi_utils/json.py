@@ -6,7 +6,7 @@ import jsonschema
 from jsonpath_ng import parse
 from jsonschema import validate
 from referencing import Registry
-from referencing.exceptions import NoSuchResource, Unresolvable
+from referencing.exceptions import NoSuchResource, PointerToNowhere, Unresolvable
 
 
 class JsonHelper:
@@ -88,7 +88,17 @@ def validate_json(json_data, schema):
     except jsonschema.exceptions.ValidationError as err:
         return False, str(err)
     except Unresolvable as err:
-        return False, f"Unresolvable schema reference: {getattr(err, 'ref', err)}"
+        wrapped = getattr(err, "_wrapped", err)
+        ref = getattr(err, "ref", getattr(wrapped, "ref", err))
+        if (
+            isinstance(wrapped, PointerToNowhere)
+            and isinstance(ref, str)
+            and not ref.startswith("#")
+        ):
+            ref = f"#{ref}"
+        elif isinstance(ref, str) and ref.startswith("/"):
+            ref = f"#{ref}"
+        return False, f"Unresolvable schema reference: {ref}"
 
 
 def extract_json_path(json_data, json_path):

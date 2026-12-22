@@ -168,6 +168,26 @@ def _base_stubs(
         "jsonb_keys_storable": lambda _p: True,
         "_event_payload_error": lambda _t, _s, _p: None,
         "_json_ready": lambda p: p,
+        # Live view hooks: off here, so these only need to exist.
+        "_SCENARIO_SCOPED_EVENT_TYPES": {"scenario_started", "call_connected"},
+        "_STRICT_STORABLE_EVENT_TYPES": {"scenario_started", "call_connected"},
+        "_LIVE_VIEW_EVENT_TYPES": frozenset(),
+        "AlkV14EventType": SimpleNamespace(
+            SCENARIO_TURN="scenario_turn",
+            SCENARIO_GRADING="scenario_grading",
+            CALL_MONITOR="call_monitor",
+        ),
+        "LiveViewEventType": SimpleNamespace(SCENARIO_RETRIED="scenario_retried"),
+        "CallMonitorProvider": SimpleNamespace(
+            VAPI=SimpleNamespace(value="vapi"),
+            LIVEKIT=SimpleNamespace(value="livekit"),
+        ),
+        "_redact_call_monitor_payload": lambda p: p,
+        "_strip_sensitive_listen_fields": lambda p: p,
+        "_normalize_livekit_origin_url": lambda url: url,
+        "live_view_enabled": lambda org=None: False,
+        "build_live_run_event_item": lambda **_kw: {},
+        "publish_live_run_event": lambda *_a: None,
         "timezone": SimpleNamespace(now=lambda: "2026-12-18T00:00:00Z"),
     }
     return stubs, counts
@@ -307,7 +327,9 @@ def test_event_batch_handles_duplicate_event_id_sequence_conflict_and_unknown_sc
     ]
     created_ids = [row.event_id for row in counts["event_bulk_created_rows"]]
     # ev-db-dup was already in DB; intra-batch duplicate ev-4 was only inserted once.
-    assert created_ids == ["ev-other", "ev-3", "ev-4"]
+    # ev-other reuses sequence 1, which the attempt already stored: it is rejected,
+    # not stored (a second row would break uniq_harness_event_sequence).
+    assert created_ids == ["ev-3", "ev-4"]
 
 
 def test_event_batch_skips_ongoing_update_for_already_receipted_scenarios() -> None:

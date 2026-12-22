@@ -225,6 +225,34 @@ export const httpRequestNodeFormSchema = z.object({
  * @param {string} nodeType - The type of node ('prompt', 'agent', 'eval')
  * @returns {z.ZodSchema} The Zod schema for the node type
  */
+/**
+ * Schema for Code Execution Node Form
+ */
+export const codeExecutionNodeFormSchema = z.object({
+  nodeType: z.literal(NODE_TYPES.CODE_EXECUTION).optional(),
+  nodeId: z.string().optional(),
+  name: z
+    .string()
+    .min(1, "Node name is required")
+    .regex(
+      /^[a-z][a-z0-9_]*$/,
+      "Name must be lowercase letters, numbers, and underscores only",
+    )
+    .trim(),
+  language: z.enum(["python", "javascript"]).default("python"),
+  code: z
+    .string()
+    .min(1, "Code is required")
+    .max(100000, "Code must be 100,000 characters or less"),
+  timeoutSeconds: z.coerce
+    .number()
+    .int("Timeout must be a whole number")
+    .min(1, "Timeout must be at least 1 second")
+    .max(300, "Timeout must be 300 seconds or less")
+    .optional()
+    .default(30),
+});
+
 export function getNodeFormSchema(nodeType) {
   switch (nodeType) {
     case NODE_TYPES.LLM_PROMPT:
@@ -233,6 +261,8 @@ export function getNodeFormSchema(nodeType) {
       return agentNodeFormSchema;
     case NODE_TYPES.HTTP_REQUEST:
       return httpRequestNodeFormSchema;
+    case NODE_TYPES.CODE_EXECUTION:
+      return codeExecutionNodeFormSchema;
     case "eval":
       return evalNodeFormSchema;
     default:

@@ -5,6 +5,7 @@ import {
   EvalsNodeForm,
   AgentNodeForm,
   HttpRequestNodeForm,
+  CodeExecutionNodeForm,
 } from "./forms";
 import { NODE_TYPES } from "../../utils/constants";
 
@@ -13,6 +14,7 @@ const FORM_COMPONENTS = {
   eval: EvalsNodeForm,
   [NODE_TYPES.AGENT]: AgentNodeForm,
   [NODE_TYPES.HTTP_REQUEST]: HttpRequestNodeForm,
+  [NODE_TYPES.CODE_EXECUTION]: CodeExecutionNodeForm,
 };
 
 export default function NodeConfigurationForm({ nodeType, nodeId }) {
@@ -31,6 +33,7 @@ NodeConfigurationForm.propTypes = {
     "eval",
     NODE_TYPES.AGENT,
     NODE_TYPES.HTTP_REQUEST,
+    NODE_TYPES.CODE_EXECUTION,
   ]).isRequired,
   nodeId: PropTypes.string.isRequired,
 };
