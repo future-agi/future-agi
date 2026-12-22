@@ -1,7 +1,8 @@
 """Independent deployment gates, never organization-writable configuration.
 
 Upstream OAuth, client OAuth and K2 apps default on only when self-hosted;
-other missing/invalid settings fail closed.
+other missing/invalid settings fail closed. The catalogue switch is the
+exception where servers are shown or hidden: there it is on unless turned off.
 """
 
 from __future__ import annotations
