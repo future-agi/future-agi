@@ -207,6 +207,19 @@ if [[ -f "$ENV_FILE" ]]; then
     say "Keeping existing $ENV_FILE unchanged; reuse its installed credentials."
   fi
   say "Other missing settings must be added explicitly; apart from a published API secret pepper, setup never rotates retained credentials."
+  # Releases up to v1.68.0 published the UI and gateway on every interface; the
+  # compose files now default both binds to 127.0.0.1. Say so; never write them.
+  unset_binds="" unset_ports=""
+  for name in FI_UI_BIND FI_GATEWAY_BIND; do
+    if setting_missing "$name" && [[ -z "${!name:-}" ]]; then
+      unset_binds+="${unset_binds:+ and }$name"
+      if [[ "$name" == FI_UI_BIND ]]; then port="the UI (3000)"; else port="the LLM gateway (8090)"; fi
+      unset_ports+="${unset_ports:+ and }$port"
+    fi
+  done
+  if [[ -n "$unset_binds" ]]; then
+    warn "$ENV_FILE does not set $unset_binds, so this release publishes $unset_ports on 127.0.0.1 only; releases up to v1.68.0 used every interface. If a proxy, load balancer or client on another machine reaches it, set ${unset_binds// and /=0.0.0.0 and }=0.0.0.0 in $ENV_FILE, firewall the port to it, and run setup again. A proxy on this host forwarding to 127.0.0.1 needs nothing. See deploy/README.md, Upgrading a production install."
+  fi
 else
   warn "New configuration only: for retained data, restore the original environment file instead."
   say ""
@@ -291,6 +304,12 @@ BASE_URL=${BASE_URL}
 VITE_HOST_API=${VITE_HOST_API}
 APP_URL=${APP_URL:-${FRONTEND_URL}}
 FUTURE_AGI_TELEMETRY_DISABLED=true
+
+# Host binds of the UI (3000) and LLM gateway (8090): this machine only, for a
+# TLS proxy on this host. Set 0.0.0.0 only when a proxy or clients on another
+# machine reach them, and firewall the ports to it (plain HTTP).
+FI_UI_BIND=127.0.0.1
+FI_GATEWAY_BIND=127.0.0.1
 
 EOF
   for name in "${INITIAL_SECRET_NAMES[@]}"; do
