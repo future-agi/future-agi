@@ -1141,7 +1141,7 @@
     },
     {
       "path": "futureagi/agentic_eval/core/database/ch_vector.py",
-      "before_sha256": "25881d9373ab1bd94c37f671435de15c2fb282d4d28a0ad977de4455a472f032",
+      "before_sha256": "f43e5df34413250c58fda3430e812775f7c3f177d39b2931a64b7ab2221d1fe4",
       "after_sha256": "5a66ac258135c7dff87b1184e62109468e2aaa0209e6cc26f90ee0638718d130",
       "declaration": {
         "schema_version": 1,
@@ -1155,15 +1155,15 @@
           "clickhouse:dataset_embeddings",
           "clickhouse:syn"
         ],
-        "mitigation": "Adds deleted = 0 filtering to get_num_vectors and get_random_examples so synthetic-data reads skip tombstoned chunks, matching every other read path. Adds mark_file_chunks_deleted which delegates to existing mark_deleted_by_metadata (ALTER TABLE syn UPDATE deleted = 1 WHERE deleted = 0 with mutations_sync=2), requiring all three scopes (kb_id/eval_id, file_id, organization_id) so per-file tombstoning cannot widen. No schema change, no migration step, no backfill; rollback is a plain code revert.",
+        "mitigation": "Whole change from the v1.68.0 and main blob. The same eight CREATE, DROP and ALTER statement texts. New: the native client is wrapped in guard_native_client, an optional before_write hook runs before the existing tombstone UPDATE and insert, mark_file_chunks_deleted reuses the existing metadata tombstone UPDATE scoped by knowledge base, file and organization (all three required), and two reads skip deleted = 1. Runs only on user actions, never on deploy or migrate; the UPDATE is idempotent (deleted = 0 predicate) and waits with mutations_sync = 2. Rollback: revert the code; tombstoned rows stay hidden.",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/5536#discussion_r5011954743",
+        "review": "https://github.com/future-agi/future-agi/pull/14761#discussion_r5012854424",
         "large_volume_rehearsal": true
       }
     },
     {
       "path": "futureagi/agentic_eval/core/embeddings/embedding_manager.py",
-      "before_sha256": "058e412f90f65fa4cde99548cae28f74e5bf8c169f7d5139079ce01d1da3681e",
+      "before_sha256": "e549ccb4296d81c6f20d2f59de3daa13a8e1a66f15538fe18530e1d57897b0f0",
       "after_sha256": "e63ca97132ec83d5932b76a98f54c9f80b22e11c1926f8cb227058098d0783df",
       "declaration": {
         "schema_version": 1,
@@ -1174,9 +1174,9 @@
         "tables": [
           "clickhouse:syn"
         ],
-        "mitigation": "Replaces per-file ALTER TABLE syn DELETE (delete_chunks) with soft_delete_file_chunks calling ClickHouseVectorDB.mark_file_chunks_deleted (ALTER TABLE syn UPDATE deleted = 1 with mutations_sync=2), keeping the same (eval_id, file_id, organization_id) tenant/file scope and missing-table no-op. Leaves delete_kb_chunks unchanged for whole-KB deletion. Mutation is idempotent on retry (deleted = 0 in predicate); no schema change, no upgrade-time step, no backfill. Rollback: revert the commit.",
+        "mitigation": "Whole change from the v1.68.0 and main blob. Removing one knowledge-base file now tombstones its chunks (UPDATE deleted = 1) instead of ALTER DELETE. delete_kb_chunks() is a new ALTER TABLE DELETE, bound parameters, limited to one knowledge base and one organization, used only when a user deletes the whole knowledge base; it is asynchronous and removes rows for good. Both are repeatable, rewrite every part that holds a matching row, and never run on deploy or migrate. No schema change. Rollback: revert the code; chunks of a deleted knowledge base are not restored.",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/5536#discussion_r5011954746",
+        "review": "https://github.com/future-agi/future-agi/pull/14761#discussion_r5012854597",
         "large_volume_rehearsal": true
       }
     },
