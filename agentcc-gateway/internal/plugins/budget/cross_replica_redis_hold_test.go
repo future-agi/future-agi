@@ -180,7 +180,7 @@ func TestOME1885_ReplicasWithoutSharedLedgerOvershoot(t *testing.T) {
 }
 
 // sharedReplicas are n gateway replicas on one Redis with one key budget.
-func sharedReplicas(t *testing.T, n int, level *tenant.BudgetLevelConfig, estimate func(*models.RequestContext) CallEstimate) []*Plugin {
+func sharedReplicas(t *testing.T, n int, level *tenant.BudgetLevelConfig, estimate Estimator) []*Plugin {
 	t.Helper()
 	prefix := crossReplicaPrefix(t, crossReplicaRedisClient(t))
 	cfg := keyBudget(level)

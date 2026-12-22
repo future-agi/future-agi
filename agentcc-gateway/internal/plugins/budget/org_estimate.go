@@ -1,6 +1,7 @@
 package budget
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"net/http"
@@ -14,8 +15,8 @@ type EstimateState int
 const (
 	// Unpriced: the call has no price, so it is never counted (unpricedCost).
 	Unpriced EstimateState = iota
-	// Unestimated: the call has a price, but its size is not known yet, as
-	// for every call Estimable says no to.
+	// Unestimated: the call has a price, but the request does not tell its
+	// cost: audio, pages, a body the gateway cannot read, a vendor's own price.
 	Unestimated
 	// Estimated: USD is the call's worst-case cost, 0 for a free model.
 	Estimated
@@ -27,30 +28,49 @@ type CallEstimate struct {
 	USD   float64
 }
 
-// Estimable reports whether a call's worst-case cost can be read from its
-// request: a chat body, priced by tokens.
-func Estimable(rc *models.RequestContext) bool {
-	return rc.Request != nil && isChat(rc)
+// Attempt is the call to estimate. Provider and Model are what it is sent to;
+// an empty Model is the one the request names.
+type Attempt struct {
+	Kind            models.AttemptKind
+	Provider, Model string
+	// FullOutput counts the output up to the request's own limit; without it
+	// an estimate counts no more than a request with no limit is held for.
+	FullOutput bool
 }
+
+// Estimator is what the gateway knows of the cost of rc's attempt before it is
+// sent.
+type Estimator func(ctx context.Context, rc *models.RequestContext, a Attempt) CallEstimate
 
 func isChat(rc *models.RequestContext) bool {
 	return rc.EndpointType == "" || rc.EndpointType == "chat"
 }
 
+// Generates reports whether rc's endpoint answers with text a model writes, in
+// any of the formats the gateway serves: a call priced by its tokens, whose
+// output the request can limit.
+func Generates(rc *models.RequestContext) bool {
+	switch rc.EndpointType {
+	case "completion", "anthropic_messages", "responses", "genai_generate", "genai_stream":
+		return true
+	}
+	return isChat(rc)
+}
+
 // SetAdmissionEstimator installs the estimate of a call's worst-case cost, at
 // the same prices and markup as the cost recorded after the call; set it
 // before the gateway serves.
-func (p *Plugin) SetAdmissionEstimator(f func(rc *models.RequestContext) CallEstimate) {
+func (p *Plugin) SetAdmissionEstimator(f Estimator) {
 	p.estimate = f
 }
 
 // callEstimate is the estimate of rc's cost. A call the estimator finds no
 // price for may still have one in the budget's own table, which calculateCost
 // books it at; without an estimator nothing says that a call has no price.
-func (p *Plugin) callEstimate(rc *models.RequestContext) CallEstimate {
+func (p *Plugin) callEstimate(ctx context.Context, rc *models.RequestContext, a Attempt) CallEstimate {
 	e := CallEstimate{State: Unestimated}
 	if p.estimate != nil {
-		e = p.estimate(rc)
+		e = p.estimate(ctx, rc, a)
 	}
 	if e.State == Estimated {
 		if !(e.USD >= 0) || math.IsInf(e.USD, 1) {
@@ -64,10 +84,10 @@ func (p *Plugin) callEstimate(rc *models.RequestContext) CallEstimate {
 	return e
 }
 
-// requireEstimate refuses, under budgets.admission_estimate, a chat call whose
-// cost is not known before it is sent: it cannot be held to the budget.
+// requireEstimate refuses, under budgets.admission_estimate, a call for text
+// (Generates) whose cost is not known before it is sent: it cannot be held to the budget.
 func requireEstimate(rc *models.RequestContext, e CallEstimate) *models.APIError {
-	if !isChat(rc) || e.State == Estimated {
+	if !Generates(rc) || e.State == Estimated {
 		return nil
 	}
 	return models.ErrLimit(http.StatusBadRequest, models.ErrTypeInvalidRequest, "budget_unenforceable",

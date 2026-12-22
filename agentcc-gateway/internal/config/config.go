@@ -1592,6 +1592,10 @@ type BudgetsConfig struct {
 	DefaultHoldUSD float64 `yaml:"default_hold_usd" json:"default_hold_usd"`
 }
 
+// DefaultReserveOutputTokens is managed.reserve_default_output_tokens when it
+// is not set.
+const DefaultReserveOutputTokens = 4096
+
 // DefaultBudgetHoldUSD is budgets.default_hold_usd when it is not set.
 const DefaultBudgetHoldUSD = 0.10
 
@@ -2009,7 +2013,7 @@ func loadDefaults() *Config {
 			CatalogRefresh:             6 * time.Hour,
 			RequireRedis:               true,
 			HoldTTL:                    15 * time.Minute,
-			ReserveDefaultOutputTokens: 4096,
+			ReserveDefaultOutputTokens: DefaultReserveOutputTokens,
 			UnpricedReserveUSD:         0.10,
 			UpstreamKeyMode:            UpstreamKeyModeShared,
 			AccountMissingRetryAfter:   30 * time.Second,

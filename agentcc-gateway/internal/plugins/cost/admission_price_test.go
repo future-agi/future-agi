@@ -29,6 +29,7 @@ func TestAdmissionPriceIsThePriceRecordedAfterTheCall(t *testing.T) {
 	for _, tc := range []struct {
 		name, provider, model string
 		org                   *tenant.OrgConfig
+		asked                 string // the model asked for, when a route sent model in its place
 		failed                string // the model asked for, when model served as its fallback
 		unpriced, free        bool
 	}{
@@ -41,6 +42,8 @@ func TestAdmissionPriceIsThePriceRecordedAfterTheCall(t *testing.T) {
 		{name: "listed at $0", provider: "ollama", model: "ollama/llama3", free: true},
 		{name: "custom price of $0", provider: "openai", model: "gpt-4o-mini", org: custom("gpt-4o-mini", 0), free: true},
 		{name: "no price", provider: "acme", model: "in-house", unpriced: true},
+		{name: "routed to a model with no price", provider: "acme", model: "deployment-7", asked: "gpt-4o-mini"},
+		{name: "routed to a listed model, custom price on the one asked for", provider: "openai", model: "gpt-4o-mini", asked: "fast", org: custom("fast", 100)},
 		{name: "fallback to a listed model", provider: "openai", model: "gpt-4o-mini", failed: "gpt-4o"},
 		{name: "fallback from a model with a custom price", provider: "openai", model: "gpt-4o-mini", failed: "gpt-4o", org: custom("gpt-4o", 100)},
 		{name: "fallback to a model with a custom price", provider: "openai", model: "gpt-4o-mini", failed: "gpt-4o", org: custom("gpt-4o-mini", 100)},
@@ -62,16 +65,26 @@ func TestAdmissionPriceIsThePriceRecordedAfterTheCall(t *testing.T) {
 				return rc
 			}
 
-			before := call(tc.model)
-			before.Response = nil
-			card, priced := p.AdmissionPrice(before, tc.provider, tc.model)
-			if priced == tc.unpriced || card.ExplicitFree != tc.free {
-				t.Fatalf("before the call: priced = %v, free = %v; want %v, %v", priced, card.ExplicitFree, !tc.unpriced, tc.free)
+			asked := tc.asked
+			if asked == "" {
+				asked = tc.model
 			}
-
-			kind, after := models.AttemptPrimary, call(tc.model)
+			kind, after := models.AttemptPrimary, call(asked)
 			if tc.failed != "" {
 				kind, after = models.AttemptModelFallback, call(tc.failed)
+			}
+			before := call(after.Model)
+			before.Response = nil
+			price := p.AdmissionPrice(before, kind, tc.provider, tc.model)
+			card, want := price.Card, PerToken
+			if tc.unpriced {
+				want = NoPrice
+			}
+			if price.Basis != want || card.ExplicitFree != tc.free {
+				t.Fatalf("before the call: basis = %v, free = %v; want %v, %v", price.Basis, card.ExplicitFree, want, tc.free)
+			}
+
+			if tc.failed != "" {
 				after.AddAttempt(models.Attempt{Kind: models.AttemptPrimary, Provider: tc.provider, Model: tc.failed,
 					CredentialType: models.CredentialBYOK, Outcome: models.OutcomeError})
 			}
@@ -83,13 +96,102 @@ func TestAdmissionPriceIsThePriceRecordedAfterTheCall(t *testing.T) {
 			if got := after.Metadata["cost_source"] == string(models.CostSourceUnpriced); got != tc.unpriced {
 				t.Fatalf("after the call: cost_source = %q, want unpriced = %v", after.Metadata["cost_source"], tc.unpriced)
 			}
-			got, want := after.Metadata["cost"], fmt.Sprintf("%.6f", in*card.Prompt+out*card.Completion)
+			got, usd := after.Metadata["cost"], fmt.Sprintf("%.6f", in*card.Prompt+out*card.Completion)
 			if got == "" {
 				got = "0.000000" // a free or unpriced call records no amount
 			}
-			if got != want {
+			if got != usd {
+				t.Errorf("recorded $%s, want $%s from the price read before the call", got, usd)
+			}
+		})
+	}
+}
+
+// The same for an endpoint charged by its own unit, whose number is in the
+// request; where only the answer has it, the price is known to exist.
+func TestAdmissionPriceOfUnitPricedCalls(t *testing.T) {
+	db := modeldb.New(modeldb.BundledModels, nil)
+	n := 3
+	for _, tc := range []struct {
+		endpoint, provider, model string
+		asked                     string
+		set                       func(rc *models.RequestContext)
+		answer                    func(rc *models.RequestContext)
+		want                      PriceBasis
+	}{
+		{endpoint: "image", provider: "openai", model: "dall-e-3", want: WholeCall,
+			set: func(rc *models.RequestContext) {
+				rc.ImageRequest = &models.ImageRequest{Model: "dall-e-3", N: &n, Size: "1024x1024", Quality: "standard"}
+			},
+			answer: func(rc *models.RequestContext) {
+				rc.ImageResponse = &models.ImageResponse{Data: make([]models.ImageData, n)}
+			}},
+		{endpoint: "image", provider: "openai", model: "deployment-7", asked: "dall-e-3", want: WholeCall,
+			set:    func(rc *models.RequestContext) { rc.ImageRequest = &models.ImageRequest{Size: "1024x1024"} },
+			answer: func(rc *models.RequestContext) { rc.ImageResponse = &models.ImageResponse{} }},
+		{endpoint: "speech", provider: "openai", model: "tts-1", want: WholeCall,
+			set:    func(rc *models.RequestContext) { rc.SpeechRequest = &models.SpeechRequest{Input: "héllo there"} },
+			answer: func(rc *models.RequestContext) { rc.Metadata["input_characters"] = "11" }},
+		{endpoint: "speech_relay", provider: "openai", model: "tts-1", want: AfterTheCall},
+		{endpoint: "transcription", provider: "openai", model: "whisper-1", want: AfterTheCall},
+		{endpoint: "image", provider: "acme", model: "in-house", want: NoPrice},
+		{endpoint: "speech", provider: "acme", model: "in-house", want: NoPrice},
+		{endpoint: "transcription", provider: "acme", model: "in-house", want: NoPrice},
+		{endpoint: "rerank", provider: "acme", model: "in-house", want: NoPrice},
+		{endpoint: "ocr", provider: "acme", model: "in-house", want: NoPrice},
+		{endpoint: "ocr", provider: "mistral", model: "mistral-ocr-latest", want: AfterTheCall},
+	} {
+		t.Run(tc.endpoint+" "+tc.model, func(t *testing.T) {
+			p := New(true, func() *modeldb.ModelDB { return db }, tenant.NewStore(), nil)
+			rc := models.AcquireRequestContext()
+			rc.EndpointType, rc.Provider, rc.Model = tc.endpoint, tc.provider, tc.model
+			if tc.asked != "" {
+				rc.Model = tc.asked
+			}
+			if tc.set != nil {
+				tc.set(rc)
+			}
+			price := p.AdmissionPrice(rc, models.AttemptPrimary, tc.provider, tc.model)
+			if price.Basis != tc.want {
+				t.Fatalf("basis = %v, want %v", price.Basis, tc.want)
+			}
+			if tc.want != WholeCall {
+				return
+			}
+			tc.answer(rc)
+			rc.ResolvedModel = tc.model
+			p.ProcessResponse(context.Background(), rc)
+			if got, want := rc.Metadata["cost"], fmt.Sprintf("%.6f", price.USD); got != want || price.USD <= 0 {
 				t.Errorf("recorded $%s, want $%s from the price read before the call", got, want)
 			}
 		})
+	}
+}
+
+// A model the catalogue misses has a price when a trusted vendor states the
+// cost of each call in its answer.
+func TestAdmissionPriceWithAVendorsStatedCost(t *testing.T) {
+	db := modeldb.New(modeldb.BundledModels, nil)
+	p := New(true, func() *modeldb.ModelDB { return db }, tenant.NewStore(), nil)
+	p.SetReportedCostVendors(func(rc *models.RequestContext) string {
+		if rc.Provider == "openrouter" {
+			return "openrouter"
+		}
+		return ""
+	})
+	for _, tc := range []struct {
+		endpoint, provider, model string
+		want                      PriceBasis
+	}{
+		{"chat", "openrouter", "acme/new-model", AfterTheCall},
+		{"chat", "openrouter", "openai/gpt-4o-mini", PerToken},
+		{"chat", "acme", "new-model", NoPrice},
+		{"embedding", "openrouter", "acme/new-model", NoPrice}, // its answer states no cost the gateway reads
+	} {
+		rc := newRC("asked", 0, 0)
+		rc.EndpointType, rc.Provider = tc.endpoint, "acme" // the hop's provider counts, not the request's
+		if got := p.AdmissionPrice(rc, models.AttemptModelFallback, tc.provider, tc.model).Basis; got != tc.want {
+			t.Errorf("%s %s/%s: basis = %v, want %v", tc.endpoint, tc.provider, tc.model, got, tc.want)
+		}
 	}
 }

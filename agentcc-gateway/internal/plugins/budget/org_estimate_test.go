@@ -26,13 +26,15 @@ func estimateSpend(t *testing.T, p *Plugin, cost string) {
 	p.ProcessResponse(context.Background(), rc)
 }
 
-func fixedEstimate(usd float64) func(*models.RequestContext) CallEstimate {
-	return func(*models.RequestContext) CallEstimate { return CallEstimate{State: Estimated, USD: usd} }
+func fixedEstimate(usd float64) Estimator {
+	return func(context.Context, *models.RequestContext, Attempt) CallEstimate {
+		return CallEstimate{State: Estimated, USD: usd}
+	}
 }
 
 // stateEstimate is an estimator that knows only whether the call has a price.
-func stateEstimate(state EstimateState) func(*models.RequestContext) CallEstimate {
-	return func(*models.RequestContext) CallEstimate { return CallEstimate{State: state} }
+func stateEstimate(state EstimateState) Estimator {
+	return func(context.Context, *models.RequestContext, Attempt) CallEstimate { return CallEstimate{State: state} }
 }
 
 // TestPerOrg_AdmissionEstimateRefusesCrossingCall: with budgets.admission_estimate
@@ -76,7 +78,7 @@ func TestPerOrg_AdmissionEstimateOffAdmitsCrossingCall(t *testing.T) {
 // TestPerOrg_AdmissionEstimateUnpricedIsUnenforceable: under the opt-in a call
 // that cannot be priced is refused 400 budget_unenforceable, not admitted free.
 func TestPerOrg_AdmissionEstimateUnpricedIsUnenforceable(t *testing.T) {
-	for name, est := range map[string]func(*models.RequestContext) CallEstimate{
+	for name, est := range map[string]Estimator{
 		"nil estimator": nil,
 		"unpriced":      stateEstimate(Unpriced),
 	} {

@@ -1,15 +1,21 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	budgetplugin "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	costplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cost"
+	"github.com/futureagi/agentcc-gateway/internal/requestview"
 	"github.com/futureagi/agentcc-gateway/internal/server"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
+	"github.com/futureagi/agentcc-gateway/internal/toolview"
 )
 
 func estimateRC(model, provider, mode, endpoint string) *models.RequestContext {
@@ -24,6 +30,13 @@ func estimateRC(model, provider, mode, endpoint string) *models.RequestContext {
 // realEstimator is the estimator main wires: the gateway's bundled prices,
 // and the cost plugin's own resolution for a call on the org's provider.
 func realEstimator(org *tenant.OrgConfig) func(*models.RequestContext) budgetplugin.CallEstimate {
+	estimate := realEstimatorReserving(org, 4096)
+	return func(rc *models.RequestContext) budgetplugin.CallEstimate {
+		return estimate(context.Background(), rc, budgetplugin.Attempt{Provider: rc.Provider})
+	}
+}
+
+func realEstimatorReserving(org *tenant.OrgConfig, reserveOutput int) budgetplugin.Estimator {
 	db := modeldb.New(modeldb.BundledModels, nil)
 	getDB := func() *modeldb.ModelDB { return db }
 	tenants := tenant.NewStore()
@@ -33,7 +46,11 @@ func realEstimator(org *tenant.OrgConfig) func(*models.RequestContext) budgetplu
 	prices := server.ModelDBPriceLookup(getDB)
 	cost := costplugin.New(true, getDB, tenants, nil)
 	cost.SetPricer(costplugin.NewPricer(getDB, func() models.PriceLookup { return prices }))
-	return orgAdmissionEstimator(prices, cost.AdmissionPrice, nil, 10, 4096)
+	limits := func(_, model string) (int, int) {
+		in, out, _ := db.GetLimits(model)
+		return in, out
+	}
+	return orgAdmissionEstimator(prices, cost.AdmissionPrice, limits, 10, reserveOutput)
 }
 
 func TestOrgAdmissionEstimatorPricesTheWorstCase(t *testing.T) {
@@ -107,14 +124,13 @@ func TestOrgAdmissionEstimatorTellsFreeUnpricedAndUnestimatedApart(t *testing.T)
 		{"no price until the org sets one", "in-house", "acme", "chat", priceUnknown, budgetplugin.Estimated},
 		{"embedding", "text-embedding-3-small", "openai", "embedding", nil, budgetplugin.Unestimated},
 		{"embedding with no price", "in-house", "acme", "embedding", nil, budgetplugin.Unpriced},
-		{"image", "dall-e-3", "openai", "image", nil, budgetplugin.Unestimated},
 		{"image with no price", "in-house", "acme", "image", nil, budgetplugin.Unpriced},
-		{"speech", "tts-1", "openai", "speech", nil, budgetplugin.Unestimated},
+		{"relayed speech", "tts-1", "openai", "speech_relay", nil, budgetplugin.Unestimated},
 		{"speech with no price", "in-house", "acme", "speech", nil, budgetplugin.Unpriced},
 		{"transcription", "whisper-1", "openai", "transcription", nil, budgetplugin.Unestimated},
 		{"rerank with no price", "in-house", "acme", "rerank", nil, budgetplugin.Unpriced},
 		{"ocr with no price", "in-house", "acme", "ocr", nil, budgetplugin.Unpriced},
-		{"responses", "gpt-4o", "openai", "responses", nil, budgetplugin.Unestimated},
+		{"a body that cannot be read", "gpt-4o", "openai", "responses", nil, budgetplugin.Unestimated},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rc := estimateRC(tc.model, tc.provider, models.BillingModeBYOK, tc.endpoint)
@@ -129,5 +145,135 @@ func TestOrgAdmissionEstimatorTellsFreeUnpricedAndUnestimatedApart(t *testing.T)
 				t.Errorf("a free model is estimated at $%v", got.USD)
 			}
 		})
+	}
+}
+
+// nativeRC is a call whose body reaches its provider in another format than
+// chat, so that rc.Request is nil.
+func nativeRC(model, provider, endpoint string, view models.PassThroughRequest) *models.RequestContext {
+	return &models.RequestContext{
+		EndpointType: endpoint, Model: model, Provider: provider, PassThrough: view,
+		Metadata: map[string]string{"billing_mode": models.BillingModeBYOK, tenant.MetadataKeyOrgID: "org"},
+	}
+}
+
+// The same question costs the same to hold in every format that asks it.
+func TestOrgAdmissionEstimatorPricesEveryFormatLikeChat(t *testing.T) {
+	const model = "gpt-4o"
+	text := strings.Repeat("a long question ", 500)
+	chat := func(max int) *models.RequestContext {
+		rc := estimateRC(model, "openai", models.BillingModeBYOK, "chat")
+		content, _ := json.Marshal(text)
+		rc.Request.MaxTokens, rc.Request.Messages = &max, []models.Message{{Role: "user", Content: content}}
+		return rc
+	}
+	for _, max := range []int{1000, 32000} {
+		want := realEstimator(nil)(chat(max))
+		for name, rc := range map[string]*models.RequestContext{
+			"messages": nativeRC(model, "openai", "anthropic_messages", toolview.Anthropic([]byte(fmt.Sprintf(
+				`{"model":%q,"max_tokens":%d,"messages":[{"role":"user","content":%q}]}`, model, max, text)))),
+			"responses": nativeRC(model, "openai", "responses", toolview.Responses([]byte(fmt.Sprintf(
+				`{"model":%q,"max_output_tokens":%d,"input":%q}`, model, max, text)))),
+			"gemini": nativeRC(model, "openai", "genai_generate", toolview.Gemini([]byte(fmt.Sprintf(
+				`{"contents":[{"role":"user","parts":[{"text":%q}]}],"generationConfig":{"maxOutputTokens":%d}}`, text, max)), model, false)),
+		} {
+			got := realEstimator(nil)(rc)
+			if got.State != budgetplugin.Estimated || math.Abs(got.USD-want.USD) > want.USD*0.01 {
+				t.Errorf("%s, max %d: estimate = %+v, want chat's %+v", name, max, got, want)
+			}
+		}
+	}
+}
+
+// Without strict admission a call holds at most the gateway's default output,
+// whatever limit it names; strict admission counts the limit itself.
+func TestOrgAdmissionEstimatorCapsTheOutput(t *testing.T) {
+	listed, _ := modeldb.New(modeldb.BundledModels, nil).Get("gpt-4o")
+	perToken := listed.Pricing.OutputPerToken
+	for _, tc := range []struct {
+		name       string
+		max, n     int // 0: not in the request
+		full       bool
+		reserve    int
+		wantOutput int
+	}{
+		{"a low limit", 100, 0, false, 4096, 100},
+		{"a high limit", 16000, 0, false, 4096, 4096},
+		{"no limit", 0, 0, false, 4096, 4096},
+		{"several answers", 16000, 3, false, 4096, 3 * 4096},
+		{"strict, a high limit", 16000, 0, true, 4096, 16000},
+		{"strict, no limit", 0, 0, true, 4096, 4096},
+		{"no default set", 16000, 0, false, 0, 4096},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rc := estimateRC("gpt-4o", "openai", models.BillingModeBYOK, "chat")
+			rc.Request.MaxTokens = nil
+			if tc.max > 0 {
+				rc.Request.MaxCompletionTokens = &tc.max
+			}
+			if tc.n > 0 {
+				rc.Request.N = &tc.n
+			}
+			got := realEstimatorReserving(nil, tc.reserve)(context.Background(), rc, budgetplugin.Attempt{Provider: "openai", FullOutput: tc.full})
+			if out := got.USD / perToken; math.Abs(out-float64(tc.wantOutput)) > 10 {
+				t.Errorf("held for %.0f output tokens, want %d", out, tc.wantOutput)
+			}
+			if tc.max > 0 && *rc.Request.MaxCompletionTokens != tc.max {
+				t.Errorf("the request's own limit was changed to %d", *rc.Request.MaxCompletionTokens)
+			}
+		})
+	}
+}
+
+// A file in the body counts as the tokens it is read as, not as its bytes.
+func TestOrgAdmissionEstimatorCountsMediaByTheTokenizersRule(t *testing.T) {
+	const model = "claude-sonnet-4-5"
+	data := strings.Repeat("QUJD", 5<<20/4)
+	messages := func(part string) *models.RequestContext {
+		return nativeRC(model, "anthropic", "anthropic_messages", toolview.Anthropic([]byte(
+			`{"model":"`+model+`","max_tokens":1000,"messages":[{"role":"user","content":[`+part+`]}]}`)))
+	}
+	estimate := realEstimator(nil)
+	text := estimate(messages(`{"type":"text","text":"hi"}`))
+	image := estimate(messages(`{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + data + `"}}`))
+	pdf := estimate(messages(`{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"` + data + `"}}`))
+	if image.State != budgetplugin.Estimated || image.USD <= text.USD || image.USD >= 0.25 {
+		t.Errorf("a 5 MB image is estimated at %+v, want above %v and below $0.25", image, text.USD)
+	}
+	if pdf.State != budgetplugin.Estimated || pdf.USD <= image.USD || pdf.USD >= 1 {
+		t.Errorf("a 5 MB document is estimated at %+v, want above %v and below $1", pdf, image.USD)
+	}
+}
+
+func TestOrgAdmissionEstimatorOfTheOtherEndpoints(t *testing.T) {
+	estimate := realEstimator(nil)
+	embedding := func(input string) *models.RequestContext {
+		req := &models.EmbeddingRequest{Model: "text-embedding-3-small", Input: json.RawMessage(input)}
+		rc := nativeRC(req.Model, "openai", "embedding", requestview.Embedding(req))
+		rc.EmbeddingRequest = req
+		return rc
+	}
+	db := modeldb.New(modeldb.BundledModels, nil)
+	listed, _ := db.Get("text-embedding-3-small")
+	ids := "[" + strings.TrimSuffix(strings.Repeat("9906,", 1000), ",") + "]"
+	for name, input := range map[string]string{"token ids": ids, "lists of token ids": "[" + ids + "]"} {
+		got := estimate(embedding(input))
+		if tokens := got.USD / listed.Pricing.InputPerToken; got.State != budgetplugin.Estimated || math.Abs(tokens-1000) > 60 {
+			t.Errorf("%s: %+v, %.0f tokens; want 1000", name, got, tokens)
+		}
+	}
+	if got := estimate(embedding(`"` + strings.Repeat("word ", 1000) + `"`)); got.State != budgetplugin.Estimated || got.USD <= 0 {
+		t.Errorf("text input: %+v, want a cost", got)
+	}
+
+	count := nativeRC("claude-sonnet-4-5", "anthropic", "anthropic_count_tokens", requestview.AnthropicCountTokens([]byte(`{}`)))
+	if got := estimate(count); got.State != budgetplugin.Estimated || got.USD != 0 {
+		t.Errorf("counting tokens: %+v, want $0", got)
+	}
+
+	image := nativeRC("dall-e-3", "openai", "image", nil)
+	image.ImageRequest = &models.ImageRequest{Model: "dall-e-3", Size: "1024x1024", Quality: "standard"}
+	if got := estimate(image); got.State != budgetplugin.Estimated || math.Abs(got.USD-0.04) > 0.0001 {
+		t.Errorf("one image: %+v, want $0.04", got)
 	}
 }

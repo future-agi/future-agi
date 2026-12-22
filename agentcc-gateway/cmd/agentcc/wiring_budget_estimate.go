@@ -1,59 +1,186 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"math"
+	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/billing/admission"
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	budgetplugin "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
+	costplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cost"
+	"github.com/futureagi/agentcc-gateway/internal/tokenizer"
 )
 
 // orgAdmissionEstimator is what the budget plugin knows of a call's cost
 // before it is sent: the same admission.WorstCase the run-budget plugin uses,
 // at the price the call is recorded at after it. For a call on the org's own
 // provider that is byokPrice, which reads the org's prices too; for a managed
-// call it is the gateway's price lookup and its markup. prices and modelMaxOut
-// are read per call because the server installs them after the plugin is
-// built. A call that is not chat has a price but no estimate.
+// call it is the gateway's price lookup and its markup. prices and limits (a
+// model's most input and output tokens, 0 when unknown) are read per call
+// because the server installs them after the plugin is built.
 func orgAdmissionEstimator(
 	prices models.PriceLookup,
-	byokPrice func(rc *models.RequestContext, providerID, model string) (models.PriceCard, bool),
-	modelMaxOut func(providerID, model string) int,
+	byokPrice func(rc *models.RequestContext, kind models.AttemptKind, providerID, model string) costplugin.Admission,
+	limits func(providerID, model string) (maxIn, maxOut int),
 	markupPercent float64, reserveDefaultOutput int,
-) func(rc *models.RequestContext) budgetplugin.CallEstimate {
+) budgetplugin.Estimator {
 	markup := 0
 	if markupPercent > 0 {
 		markup = int(math.Round(markupPercent * 100))
 	}
-	return func(rc *models.RequestContext) budgetplugin.CallEstimate {
-		managed := rc.Metadata["billing_mode"] == models.BillingModeManaged
-		model := rc.Model
-		if rc.Request != nil && rc.Request.Model != "" {
-			model = rc.Request.Model
+	if reserveDefaultOutput <= 0 {
+		// 0 sets no default for credit holds; here it would hold no output.
+		reserveDefaultOutput = config.DefaultReserveOutputTokens
+	}
+	unknown := budgetplugin.CallEstimate{State: budgetplugin.Unestimated}
+	return func(ctx context.Context, rc *models.RequestContext, a budgetplugin.Attempt) budgetplugin.CallEstimate {
+		if !charged(rc.EndpointType) {
+			return budgetplugin.CallEstimate{State: budgetplugin.Estimated}
 		}
+		req, unread := tokenRequest(ctx, rc)
+		model := a.Model
+		if model == "" {
+			model = sentModel(rc, req)
+		}
+		managed := rc.Metadata["billing_mode"] == models.BillingModeManaged
 		lookup, bps := prices, markup
 		if !managed {
-			card, priced := byokPrice(rc, rc.Provider, model)
-			if !priced {
+			price := byokPrice(rc, a.Kind, a.Provider, model)
+			switch price.Basis {
+			case costplugin.NoPrice:
 				return budgetplugin.CallEstimate{State: budgetplugin.Unpriced}
+			case costplugin.WholeCall:
+				return budgetplugin.CallEstimate{State: budgetplugin.Estimated, USD: price.USD}
+			case costplugin.AfterTheCall:
+				return unknown
 			}
-			lookup, bps = func(string, string, string) (models.PriceCard, bool) { return card, true }, 0
+			lookup, bps = func(string, string, string) (models.PriceCard, bool) { return price.Card, true }, 0
 		}
-		if !budgetplugin.Estimable(rc) {
-			return budgetplugin.CallEstimate{State: budgetplugin.Unestimated}
+		if req == nil {
+			return unknown
 		}
-		maxOut := 0
-		if modelMaxOut != nil {
-			maxOut = modelMaxOut(rc.Provider, model)
+		maxIn, maxOut := 0, 0
+		if limits != nil {
+			maxIn, maxOut = limits(a.Provider, model)
 		}
-		e := admission.WorstCase(rc, rc.Provider, model, lookup, bps, billing.DefaultMaxOut(maxOut, reserveDefaultOutput))
+		if maxIn > 0 {
+			unread = min(unread, maxIn)
+		}
+		sized, output := *req, 0
+		if !embeds(rc.EndpointType) {
+			output = billing.DefaultMaxOut(maxOut, reserveDefaultOutput)
+			if !a.FullOutput {
+				held := min(billing.OutputCap(req, output), output)
+				sized.MaxTokens, sized.MaxCompletionTokens = &held, nil
+			}
+		}
+		if unread > 0 {
+			sized.Messages = append(sized.Messages[:len(sized.Messages):len(sized.Messages)], unreadMessage(unread))
+		}
+		e := admission.WorstCaseOf(rc, &sized, a.Provider, model, lookup, bps, output)
 		switch {
 		case e.Priced:
 			return budgetplugin.CallEstimate{State: budgetplugin.Estimated, USD: billing.MicrosToUSD(e.Micros)}
 		case managed && e.Unpriced:
 			return budgetplugin.CallEstimate{State: budgetplugin.Unpriced}
 		}
-		return budgetplugin.CallEstimate{State: budgetplugin.Unestimated}
+		return unknown
 	}
+}
+
+// charged is false for an endpoint whose calls the cost plugin records no cost
+// for, and for video, which reserves in its own durable settlement.
+func charged(endpoint string) bool {
+	switch endpoint {
+	case "anthropic_count_tokens", "genai_count_tokens", "assistants", "vector_stores", "files", "video":
+		return false
+	}
+	return true
+}
+
+// embeds reports whether endpoint is priced on its input alone.
+func embeds(endpoint string) bool { return endpoint == "embedding" || endpoint == "genai_embed" }
+
+// tokenRequest is rc's request in the chat shape its tokens are counted in,
+// and the tokens of what that shape leaves out; nil when the gateway cannot
+// read it.
+func tokenRequest(ctx context.Context, rc *models.RequestContext) (*models.ChatCompletionRequest, int) {
+	if rc.Request != nil {
+		return rc.Request, 0
+	}
+	if e := rc.EmbeddingRequest; e != nil {
+		if n, ok := tokenIDs(e.Input); ok {
+			return &models.ChatCompletionRequest{Model: e.Model}, n
+		}
+	}
+	if rc.PassThrough == nil {
+		return nil, 0
+	}
+	req, _ := rc.PassThrough.ChatRequest(ctx)
+	if view, ok := rc.PassThrough.(interface{ UnreadTokens() int }); ok && req != nil {
+		return req, view.UnreadTokens()
+	}
+	return req, 0
+}
+
+// tokenIDs counts the numbers of an embedding input given as token ids: a list
+// of numbers, or a list of such lists.
+func tokenIDs(input json.RawMessage) (n int, ok bool) {
+	inNumber := false
+	for _, c := range input {
+		switch {
+		case c >= '0' && c <= '9':
+			if !inNumber {
+				n++
+			}
+			inNumber = true
+		case strings.IndexByte("[], \t\r\n", c) >= 0:
+			inNumber = false
+		default:
+			return 0, false
+		}
+	}
+	return n, n > 0
+}
+
+// unreadMessage is a message the tokenizer counts at tokens: as many media
+// parts as fit in them, and text for the rest.
+func unreadMessage(tokens int) models.Message {
+	media := strings.Repeat(`{"type":"file"},`, tokens/tokenizer.MediaPartTokens)
+	text := strings.Repeat("abcd", tokens%tokenizer.MediaPartTokens)
+	return models.Message{Role: "user", Content: json.RawMessage("[" + media + `{"type":"text","text":"` + text + `"}]`)}
+}
+
+// sentModel is the model rc's request names now that it is routed, which can
+// be another one than rc.Model, the model asked for.
+func sentModel(rc *models.RequestContext, req *models.ChatCompletionRequest) string {
+	named := ""
+	switch {
+	case rc.Request != nil:
+		named = rc.Request.Model
+	case rc.EmbeddingRequest != nil:
+		named = rc.EmbeddingRequest.Model
+	case rc.ImageRequest != nil:
+		named = rc.ImageRequest.Model
+	case rc.SpeechRequest != nil:
+		named = rc.SpeechRequest.Model
+	case rc.TranscriptionReq != nil:
+		named = rc.TranscriptionReq.Model
+	case rc.TranslationReq != nil:
+		named = rc.TranslationReq.Model
+	case rc.RerankRequest != nil:
+		named = rc.RerankRequest.Model
+	case rc.OCRRequest != nil:
+		named = rc.OCRRequest.Model
+	case req != nil:
+		named = req.Model
+	}
+	if named == "" {
+		return rc.Model
+	}
+	return named
 }

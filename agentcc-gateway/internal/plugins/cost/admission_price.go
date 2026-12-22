@@ -1,64 +1,97 @@
 package cost
 
 import (
+	"strconv"
+	"unicode/utf8"
+
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-// AdmissionPrice is the price a call to model on the org's own provider
-// providerID will be recorded at, read before the call is sent so that a
-// budget holds it at the price it is charged. priced is false when the call
-// would be recorded as unpriced. A model stated to be free, by the catalogue
-// or by the org, is priced and its card is ExplicitFree. The card of an
-// endpoint charged by its own unit (an image, a character, a second) carries
-// no price: only priced is meant there.
-func (p *Plugin) AdmissionPrice(rc *models.RequestContext, providerID, model string) (card models.PriceCard, priced bool) {
-	a := &models.Attempt{Provider: providerID, Model: model, CredentialType: models.CredentialBYOK}
-	if priced, unit := p.unitPriced(rc, a); unit {
-		return models.PriceCard{}, priced
+// PriceBasis is what a call's price is known on before it is sent.
+type PriceBasis int
+
+const (
+	// NoPrice: the call would be recorded as unpriced.
+	NoPrice PriceBasis = iota
+	// PerToken: Admission.Card prices the call's tokens.
+	PerToken
+	// WholeCall: Admission.USD is the cost, for an endpoint charged by a unit
+	// the request holds (images, characters, search units, a query).
+	WholeCall
+	// AfterTheCall: the call has a price, and only its answer tells the units
+	// (seconds, pages) or the price itself (a vendor's stated cost).
+	AfterTheCall
+)
+
+// Admission is the price of a call before it is sent.
+type Admission struct {
+	Basis PriceBasis
+	// Card is set for PerToken; ExplicitFree on a model stated to be free, by
+	// the catalogue or by the org.
+	Card models.PriceCard
+	// USD is set for WholeCall.
+	USD float64
+}
+
+// AdmissionPrice is the price an attempt of kind, for model on the org's own
+// provider providerID, will be recorded at, read before it is sent so that a
+// budget holds it at the price it is charged. It runs the price lookups of
+// priceAttempt, in their order, on a request whose answer names the model it
+// was sent.
+func (p *Plugin) AdmissionPrice(rc *models.RequestContext, kind models.AttemptKind, providerID, model string) Admission {
+	// A copy, since attempts can start at once: only what the lookups read.
+	ahead := &models.RequestContext{
+		Model: rc.Model, ResolvedModel: model, Provider: providerID, EndpointType: rc.EndpointType,
+		StartTime: rc.StartTime, Request: rc.Request, PassThrough: rc.PassThrough,
+		EmbeddingRequest: rc.EmbeddingRequest, ImageRequest: rc.ImageRequest, SpeechRequest: rc.SpeechRequest,
+		RerankRequest: rc.RerankRequest, SearchRequest: rc.SearchRequest, DecisionRequest: rc.DecisionRequest,
+		Metadata: make(map[string]string, len(rc.Metadata)+1),
 	}
-	card, source := p.cardFor(rc, a, false, false, nil)
-	if source == models.CostSourceUnpriced && !p.isStatedFree(rc, a, nil) {
-		return models.PriceCard{}, false
+	for k, v := range rc.Metadata {
+		ahead.Metadata[k] = v
+	}
+	a := &models.Attempt{Kind: kind, Provider: providerID, Model: model, CredentialType: models.CredentialBYOK}
+	if priced, unit := p.admissionUnits(ahead, a); unit {
+		return priced
+	}
+	card, source := p.cardFor(ahead, a, true, false, nil)
+	if source == models.CostSourceUnpriced && !p.isStatedFree(ahead, a, nil) {
+		if readsReportedCost(rc.EndpointType) && p.reportedVendor(ahead) != "" {
+			return Admission{Basis: AfterTheCall}
+		}
+		return Admission{}
 	}
 	if free := card; !card.Billable() {
 		free.ExplicitFree = true
 		if free.Billable() {
-			return free, true
+			card = free
 		}
 	}
-	return card, true
+	return Admission{Basis: PerToken, Card: card}
 }
 
-// unitPriced reports whether an endpoint charged by its own unit has a price
-// for a: the prices priceEndpoint reads once the units are known. unit is
-// false for an endpoint priced by tokens.
-func (p *Plugin) unitPriced(rc *models.RequestContext, a *models.Attempt) (priced, unit bool) {
-	db := p.pricer().modelDB()
+// admissionUnits is AdmissionPrice for an endpoint charged by its own unit
+// (priceEndpoint); unit is false for one priced by tokens.
+func (p *Plugin) admissionUnits(rc *models.RequestContext, a *models.Attempt) (priced Admission, unit bool) {
+	unknown := false
 	switch endpoint := rc.EndpointType; {
-	case endpoint == "image":
-		var size, quality string
-		if req := rc.ImageRequest; req != nil {
-			size, quality = req.Size, req.Quality
-		}
-		if card, ok := p.pricer().injected(a.Provider, a.Model, endpointID(rc, a)); ok && card.Source != models.PriceSourceModelDB && card.Image > 0 {
-			return true, true
-		}
-		_, priced = db.ImagePrice(a.Model, size, quality)
 	case isSpeechEndpoint(endpoint):
-		_, _, priced = p.unitCost(a, 0, func(pr unitPrices) float64 { return pr.perCharacter })
+		if unknown = rc.SpeechRequest == nil; !unknown {
+			rc.Metadata["input_characters"] = strconv.Itoa(utf8.RuneCountInString(rc.SpeechRequest.Input))
+		}
 	case isAudioSecondsEndpoint(endpoint):
-		_, _, priced = p.unitCost(a, 0, func(pr unitPrices) float64 { return pr.perSecond })
-	case endpoint == "rerank":
-		_, _, priced = p.rerankCost(rc, a)
+		unknown = true
+		rc.Metadata["audio_seconds"] = "0" // enough to find the price
 	case endpoint == "ocr":
-		_, _, priced = db.OCRPrices(a.Provider, a.Model)
-	case endpoint == "search":
-		_, _, priced = p.searchCost(rc)
-	case endpoint == "video":
-		// Priced by its own durable settlement, from a table not read here.
-		priced = true
-	default:
-		return false, false
+		unknown = true
+		rc.OCRResponse = &models.OCRResponse{}
 	}
-	return priced, true
+	usd, _, ok, unit := p.priceEndpoint(rc, a)
+	switch {
+	case !unit || !ok:
+		return Admission{}, unit
+	case unknown:
+		return Admission{Basis: AfterTheCall}, true
+	}
+	return Admission{Basis: WholeCall, USD: usd}, true
 }

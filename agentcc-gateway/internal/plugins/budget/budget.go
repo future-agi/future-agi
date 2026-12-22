@@ -52,7 +52,7 @@ type Plugin struct {
 	now          func() time.Time   // the clock; time.Now outside tests
 
 	// estimate is the worst-case cost of a call (SetAdmissionEstimator).
-	estimate    func(rc *models.RequestContext) CallEstimate
+	estimate    Estimator
 	maxCallTime time.Duration // SetMaxCallTime
 	defaultHold float64       // SetDefaultHold
 
@@ -365,8 +365,8 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		}
 
 		var est float64
-		if p.estimate != nil {
-			if e := p.estimate(rc); e.State == Estimated && e.USD > 0 {
+		if p.estimate != nil && isChat(rc) && rc.Request != nil {
+			if e := p.estimate(ctx, rc, Attempt{Provider: rc.Provider, FullOutput: true}); e.State == Estimated && e.USD > 0 {
 				est = e.USD
 			}
 		}
@@ -481,7 +481,7 @@ type orgLevelCheck struct {
 	// closed and a block level counts an estimated worst case against what
 	// is left.
 	admit    bool
-	estimate CallEstimate
+	estimate func() CallEstimate // read only by a level that blocks
 }
 
 // enforcedLevel reports whether lc has a limit to hold calls to: its own, or
@@ -513,9 +513,12 @@ func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, budgets *tenan
 	}
 	warnThreshold := budgets.WarnFraction()
 
-	estimate := p.callEstimate(rc)
+	// Read once, and only when a level needs it: it reads the whole request.
+	estimate := sync.OnceValue(func() CallEstimate {
+		return p.callEstimate(ctx, rc, Attempt{Provider: rc.Provider, FullOutput: budgets.AdmissionEstimate})
+	})
 	if budgets.AdmissionEstimate {
-		if err := requireEstimate(rc, estimate); err != nil {
+		if err := requireEstimate(rc, estimate()); err != nil {
 			return err
 		}
 	}
@@ -634,10 +637,12 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 		}
 	}
 	blocks := c.action == tenant.BudgetActionBlock
-	strict := c.admit && c.estimate.State == Estimated
+	strict := false
 	holdAmt := 0.0
 	if blocks {
-		holdAmt = p.holdAmount(rc, c.estimate)
+		e := c.estimate()
+		strict = c.admit && e.State == Estimated
+		holdAmt = p.holdAmount(rc, e)
 	}
 	refusalLevel := budgetpkg.RefusalLevel(c.level, c.key)
 	period := budgetpkg.RefusalPeriod(c.period)
