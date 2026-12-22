@@ -54,7 +54,7 @@ DROP FUNCTION IF EXISTS accounts_gateway_retirement_fence();
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("accounts", "0054_retirement_manifest"),
+        ("accounts", "0056_retirement_manifest"),
         ("prism", "0024_rename_prism_to_agentcc"),
     ]
     operations = [migrations.RunSQL(FORWARD, REVERSE)]

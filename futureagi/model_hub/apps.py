@@ -102,6 +102,8 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "retire_organization_keys",
         # Reversible retirement is a dedicated bootstrap/operator action.
         "retire_org_keys_733",
+        "retire_gateway_keys_733",
+        "publish_retired_key_revocations",
         "hard_erase_member",
         "hard_erase_organization",
         "offboard_organization_member",

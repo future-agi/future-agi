@@ -2,7 +2,7 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-    dependencies = [("accounts", "0053_blockedemaildomain")]
+    dependencies = [("accounts", "0055_organizationmembership_removed_at")]
     operations = [
         migrations.CreateModel(
             name="RetirementManifest",

@@ -51,7 +51,7 @@ def unjournaled_connections():
     from mcp_server.models import MCPConnection
 
     # Producer: mcp_server.0010 (personal_key_reconnect). Depend on
-    # accounts.0054; use historical models and schema_editor.connection.alias.
+    # accounts.0056; use historical models and schema_editor.connection.alias.
     # Write the two ORIGINAL boolean flags and the complete POST-change
     # fingerprint in the same transaction as the mutation; confirmed=True,
     # applied_at set, reverted_at=NULL, superseded_by=''. Preserve the first

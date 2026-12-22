@@ -241,7 +241,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ("mcp_server", "0009_enable_observability_eval_writes_group"),
-        ("accounts", "0054_retirement_manifest"),
+        ("accounts", "0056_retirement_manifest"),
     ]
     operations = [
         migrations.SeparateDatabaseAndState(
