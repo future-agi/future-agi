@@ -98,7 +98,9 @@ def test_legacy_plaintext_webhook_delivers_zero_dropped_events_during_upgrade(
     assert call_kwargs["headers"]["X-Agentcc-Signature"] == f"sha256={expected_sig}"
 
 
-def test_create_and_update_encrypt_credentials_without_clear_copies(organization, key_pair):
+def test_create_and_update_encrypt_credentials_without_clear_copies(
+    organization, key_pair
+):
     old_key, _ = key_pair
     with override_settings(
         INTEGRATION_ENCRYPTION_KEY=old_key,

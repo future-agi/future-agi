@@ -256,7 +256,9 @@ def test_without_a_stable_key_nothing_is_written(organization, key_settings):
 
 
 def test_nothing_to_do_needs_no_key(organization):
-    with override_settings(INTEGRATION_ENCRYPTION_KEY="", INTEGRATION_ENCRYPTION_KEYS=""):
+    with override_settings(
+        INTEGRATION_ENCRYPTION_KEY="", INTEGRATION_ENCRYPTION_KEYS=""
+    ):
         counts, lines = _run()
     assert not counts
     assert lines == []

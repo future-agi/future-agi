@@ -77,9 +77,7 @@ def _legacy_rows(model):
 
 
 def _context(row, field):
-    return codec.StorageContext(
-        str(row.organization_id), str(row.pk), field, row.url
-    )
+    return codec.StorageContext(str(row.organization_id), str(row.pk), field, row.url)
 
 
 def _encrypt_field(row, field, original):
