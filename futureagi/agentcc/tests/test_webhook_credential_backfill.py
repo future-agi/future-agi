@@ -1,11 +1,10 @@
-"""Backfill of webhook credentials saved before encrypted storage (migration 0058)."""
+"""Backfill of webhook credentials saved before encrypted storage."""
 
-import importlib
-from types import SimpleNamespace
+import json
+from io import StringIO
 
 import pytest
 from cryptography.fernet import Fernet
-from django.apps import apps as global_apps
 from django.core.management import CommandError, call_command
 from django.test import override_settings
 
@@ -20,6 +19,10 @@ from agentcc.services.webhook_credential_access import (
     read_masked_headers,
 )
 from agentcc.services.webhook_credential_updates import create_webhook, update_webhook
+from tfc.management.commands.reconcile_oss_upgrade_data import (
+    reconcile_all,
+    reconcile_webhook_credentials,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
 
@@ -52,23 +55,24 @@ def _legacy(organization, name, **fields):
 
 
 def _run():
-    lines = []
-    counts = backfill.encrypt_legacy_webhook_credentials(
-        AgentccWebhook, write=lines.append
-    )
-    return counts, lines
+    return backfill.encrypt_legacy_webhook_credentials()
 
 
 def _reload(row):
     return AgentccWebhook._base_manager.get(pk=row.pk)
 
 
-def _assert_no_values(lines, *rows):
-    text = "\n".join(lines)
+def _assert_no_values(result, *rows):
+    text = json.dumps(result)
     for forbidden in (FAKE_SECRET, FAKE_HEADER_VALUE, "X-Fake-Auth", "hooks.example"):
         assert forbidden not in text
     for row in rows:
         assert str(row.pk) not in text
+
+
+def _edited_by_v1_68(row, **fields):
+    """What a v1.68.0 pod writes: it knows only the clear columns."""
+    AgentccWebhook._base_manager.filter(pk=row.pk).update(**fields)
 
 
 def test_dict_headers_and_secret_are_encrypted_and_still_deliver(
@@ -76,7 +80,7 @@ def test_dict_headers_and_secret_are_encrypted_and_still_deliver(
 ):
     row = _legacy(organization, "dict-shape")
 
-    counts, lines = _run()
+    counts = _run()
 
     stored = _reload(row)
     assert counts["converted"] == 1
@@ -88,7 +92,7 @@ def test_dict_headers_and_secret_are_encrypted_and_still_deliver(
     assert read_masked_headers(stored) == {"X-Fake-Auth": MASKED_SECRET}
     # The clear columns are left for the later drop migration.
     assert stored.secret == FAKE_SECRET
-    _assert_no_values(lines, row)
+    _assert_no_values(counts, row)
 
 
 def test_pair_list_headers_encrypt_as_the_mapping_delivery_sends(
@@ -114,7 +118,7 @@ def test_unsupported_header_shape_is_kept_and_still_needs_reentry(
         read_delivery_material(row)
     assert before.value.code == codec.ErrorCode.NEEDS_REENTRY
 
-    counts, _ = _run()
+    counts = _run()
 
     stored = _reload(row)
     assert counts["converted"] == 1
@@ -138,18 +142,18 @@ def test_empty_values_are_encrypted_as_empty(organization, stable_key):
 def test_row_with_no_address_is_skipped(organization, stable_key):
     row = _legacy(organization, "no-address", url="")
 
-    counts, lines = _run()
+    counts = _run()
 
     assert counts["skipped_no_address"] == 1
     assert is_legacy_plaintext_row(_reload(row))
-    _assert_no_values(lines, row)
+    _assert_no_values(counts, row)
 
 
 def test_soft_deleted_rows_are_encrypted_too(organization, stable_key):
     row = _legacy(organization, "soft-deleted")
     AgentccWebhook._base_manager.filter(pk=row.pk).update(deleted=True)
 
-    counts, _ = _run()
+    counts = _run()
 
     assert counts["converted"] == 1
     assert not is_legacy_plaintext_row(_reload(row))
@@ -172,7 +176,7 @@ def test_already_encrypted_and_mixed_rows_are_not_touched(organization, stable_k
         encrypted_headers=b"not-empty"
     )
 
-    counts, _ = _run()
+    counts = _run()
 
     after = _reload(current)
     assert counts["converted"] == 0
@@ -188,7 +192,7 @@ def test_rerun_changes_nothing(organization, stable_key):
     _run()
     first = _reload(row)
 
-    counts, _ = _run()
+    counts = _run()
 
     second = _reload(row)
     assert counts["converted"] == 0
@@ -200,12 +204,12 @@ def test_more_rows_than_one_batch(organization, stable_key, monkeypatch):
     monkeypatch.setattr(backfill, "BATCH_SIZE", 2)
     rows = [_legacy(organization, f"batch-{index}") for index in range(5)]
 
-    counts, lines = _run()
+    counts = _run()
 
     assert counts["converted"] == 5
     for row in rows:
         assert load_delivery_material(_reload(row)).secret == FAKE_SECRET
-    _assert_no_values(lines, *rows)
+    _assert_no_values(counts, *rows)
 
 
 def test_row_converted_by_a_live_write_meanwhile_is_left_alone(
@@ -223,19 +227,45 @@ def test_row_converted_by_a_live_write_meanwhile_is_left_alone(
     assert material.secret == "fake-newer-signing-value"
 
 
+def test_one_row_that_fails_does_not_stop_the_others(
+    organization, stable_key, monkeypatch
+):
+    rows = [_legacy(organization, f"fails-{index}") for index in range(3)]
+    bad = sorted(rows, key=lambda row: row.pk)[0]
+    real = codec.decrypt_for_delivery
+
+    def fail_one(context, **kwargs):
+        if context.webhook_id == str(bad.pk):
+            raise codec.WebhookCredentialStorageError(codec.ErrorCode.CRYPTO_FAILURE)
+        return real(context, **kwargs)
+
+    monkeypatch.setattr(codec, "decrypt_for_delivery", fail_one)
+    result = reconcile_webhook_credentials()
+
+    assert result["status"] == "partial"
+    assert result["webhooks_encrypted"] == 2
+    assert result["failed_rows"] == 1
+    assert is_legacy_plaintext_row(_reload(bad))
+    assert read_delivery_material(_reload(bad)).secret == FAKE_SECRET
+    _assert_no_values(result, *rows)
+
+
 @pytest.mark.parametrize(
-    "key_settings",
+    ("key_settings", "status"),
     [
-        {"INTEGRATION_ENCRYPTION_KEY": ""},
-        {
-            "INTEGRATION_ENCRYPTION_KEY": Fernet.generate_key().decode(),
-            "INTEGRATION_ENCRYPTION_KEY_EPHEMERAL": True,
-        },
-        {"INTEGRATION_ENCRYPTION_KEY": "not-a-fernet-key"},
+        ({"INTEGRATION_ENCRYPTION_KEY": ""}, "skipped_no_key"),
+        (
+            {
+                "INTEGRATION_ENCRYPTION_KEY": Fernet.generate_key().decode(),
+                "INTEGRATION_ENCRYPTION_KEY_EPHEMERAL": True,
+            },
+            "skipped_ephemeral_key",
+        ),
+        ({"INTEGRATION_ENCRYPTION_KEY": "not-a-fernet-key"}, "skipped_invalid_key"),
     ],
     ids=["no-key", "ephemeral-key", "malformed-key"],
 )
-def test_without_a_stable_key_nothing_is_written(organization, key_settings):
+def test_without_a_stable_key_nothing_is_written(organization, key_settings, status):
     row = _legacy(organization, "no-stable-key")
     settings = {
         "INTEGRATION_ENCRYPTION_KEYS": "",
@@ -244,51 +274,79 @@ def test_without_a_stable_key_nothing_is_written(organization, key_settings):
         **key_settings,
     }
     with override_settings(**settings):
-        counts, lines = _run()
-        with pytest.raises(CommandError):
-            call_command("agentcc_encrypt_webhook_credentials")
+        result = reconcile_webhook_credentials()
 
-    assert counts["left_without_key"] == 1
-    assert "converted" not in counts
+    assert result == {"webhooks_encrypted": 0, "pending_rows": 1, "status": status}
     assert is_legacy_plaintext_row(_reload(row))
     assert read_delivery_material(_reload(row)).secret == FAKE_SECRET
-    _assert_no_values(lines, row)
+
+
+def test_malformed_key_fails_the_command_after_the_summary(organization):
+    _legacy(organization, "malformed-command")
+    out = StringIO()
+    with override_settings(
+        INTEGRATION_ENCRYPTION_KEY="not-a-fernet-key",
+        INTEGRATION_ENCRYPTION_KEYS="",
+        INTEGRATION_ENCRYPTION_KEY_EPHEMERAL=False,
+    ):
+        with pytest.raises(CommandError, match="webhook_credentials"):
+            call_command(
+                "reconcile_oss_upgrade_data", phase="post-rollout", stdout=out
+            )
+    assert "webhook_credentials" in json.loads(out.getvalue())["skipped_steps"]
 
 
 def test_nothing_to_do_needs_no_key(organization):
     with override_settings(
         INTEGRATION_ENCRYPTION_KEY="", INTEGRATION_ENCRYPTION_KEYS=""
     ):
-        counts, lines = _run()
-    assert not counts
-    assert lines == []
+        result = reconcile_webhook_credentials()
+    assert result == {"webhooks_encrypted": 0, "status": "clean"}
 
 
-def test_migration_function_converts_with_the_historical_model(
-    organization, stable_key, capsys
-):
-    row = _legacy(organization, "via-migration")
-    migration = importlib.import_module(
-        "agentcc.migrations.0058_encrypt_legacy_webhook_credentials"
+def test_a_database_without_the_encrypted_columns_is_skipped(monkeypatch):
+    monkeypatch.setattr(AgentccWebhook._meta, "db_table", "agentcc_webhook_absent")
+    assert reconcile_webhook_credentials() == {
+        "webhooks_encrypted": 0,
+        "status": "skipped_schema_not_migrated",
+    }
+
+
+def test_edit_by_an_old_pod_during_the_rollout_is_kept(organization, stable_key):
+    row = _legacy(organization, "rolling")
+
+    # Pre-upgrade job: older pods may still serve, so nothing is converted.
+    assert "webhook_credentials" not in reconcile_all(phase="expand")
+    assert is_legacy_plaintext_row(_reload(row))
+    _edited_by_v1_68(
+        row,
+        url="https://hooks.example.com/moved",
+        secret="fake-rotated-by-old-pod",
+        headers={"X-Fake-Auth": "fake-header-by-old-pod"},
     )
-    editor = SimpleNamespace(connection=SimpleNamespace(alias="default"))
+    assert read_delivery_material(_reload(row)).secret == "fake-rotated-by-old-pod"
 
-    migration.encrypt_legacy_webhook_credentials(global_apps, editor)
+    # Post-rollout job: the old pod's edit is what gets encrypted.
+    summary = reconcile_all(phase="post-rollout")
 
+    assert summary["webhook_credentials"]["webhooks_encrypted"] == 1
+    assert summary["webhook_credentials"]["status"] == "encrypted"
+    material = load_delivery_material(_reload(row))
+    assert material.secret == "fake-rotated-by-old-pod"
+    assert material.headers == {"X-Fake-Auth": "fake-header-by-old-pod"}
+    assert read_masked_headers(_reload(row)) == {"X-Fake-Auth": MASKED_SECRET}
+    _assert_no_values(summary["webhook_credentials"], row)
+
+
+def test_standalone_upgrade_converts_and_a_rerun_is_clean(organization, stable_key):
+    row = _legacy(organization, "standalone")
+
+    first = reconcile_all(phase="all")
+    second = reconcile_all(phase="all")
+
+    assert first["webhook_credentials"]["webhooks_encrypted"] == 1
+    assert second["webhook_credentials"] == {
+        "webhooks_encrypted": 0,
+        "status": "clean",
+    }
     assert load_delivery_material(_reload(row)).secret == FAKE_SECRET
-    _assert_no_values([capsys.readouterr().out], row)
-
-
-def test_management_command_converts_and_prints_counts_only(
-    organization, stable_key, capsys
-):
-    row = _legacy(organization, "via-command")
-
-    call_command("agentcc_encrypt_webhook_credentials")
-    call_command("agentcc_encrypt_webhook_credentials")
-
-    out = capsys.readouterr().out
-    assert "converted 1" in out
-    assert "nothing left to encrypt" in out
-    assert load_delivery_material(_reload(row)).secret == FAKE_SECRET
-    _assert_no_values([out], row)

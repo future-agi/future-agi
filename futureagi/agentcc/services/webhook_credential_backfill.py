@@ -6,46 +6,43 @@ encrypted columns empty). Reads fall back to those columns for such a row.
 This backfill gives each one its encrypted copy and storage version 1, so
 reads, delivery and updates use the encrypted columns from then on.
 
+It runs in the ``post-rollout`` phase of ``reconcile_oss_upgrade_data`` (and in
+``all`` on a standalone install, where the API is stopped), never in a
+migration. v1.68.0 and earlier read and write only the clear columns. A
+migration runs while pods of that release may still serve: an edit one of them
+made to a converted row would reach only the clear columns, and this release
+would keep the old encrypted value, or refuse the row if its address changed.
+
 - Batched and resumable: primary-key pages, each locked and committed on its
   own, so a large table is never held in one long transaction.
 - Idempotent: only rows still in the pre-encryption state are written, and
   the UPDATE re-checks that state, so a row a live request converted in the
   meantime is left alone. Running it again changes nothing.
-- Safe for a live deployment: the clear columns are NOT changed here, so the
-  previous release (which already reads version 1 rows from the encrypted
-  columns) keeps working, and the reverse needs no data change.
-- Every value is decrypted and compared before its row is written.
-- Without a stable encryption key (none set, made up for this process, or
-  malformed) nothing is written: a row encrypted under a throwaway key could
-  not be read after a restart. The rows keep reading from the clear columns;
-  run ``manage.py agentcc_encrypt_webhook_credentials`` once a key is set.
+- The clear columns are NOT changed here.
+- Every value is decrypted and compared before its row is written. A row that
+  fails keeps its clear values and is counted; the others still convert.
+- The caller must check ``key_problem`` first: a row encrypted under a key made
+  up for one process could not be read after a restart.
 - A row with no address is skipped: encrypted values are bound to the
   webhook's address. Its owner sets the address and enters the values again.
 - Headers in a shape delivery cannot send are kept exactly, in the
   migration-only encrypted form; delivery then asks for them to be entered
   again, as it does today for that row.
 
-Output is counts only: never an id, address, header name or value.
+The result is counts only: never an id, address, header name or value.
 """
 
 import json
 from collections import Counter
 from typing import Any
 
-from django.db import transaction
+from django.db import connections, transaction
 
+from agentcc.models.webhook import AgentccWebhook
 from agentcc.services import webhook_credential_storage as codec
 from agentcc.services.webhook_headers import UnsupportedHeaders, header_map
 
 BATCH_SIZE = 250
-REFUSAL = "Webhook credential backfill refused"
-
-
-class BackfillRefused(Exception):
-    """A value did not read back as written. Carries no value or cause."""
-
-    def __init__(self):
-        super().__init__(REFUSAL)
 
 
 def key_problem():
@@ -53,6 +50,24 @@ def key_problem():
     from model_hub.services.key_at_rest import key_problem as integration_key_problem
 
     return integration_key_problem()
+
+
+def encrypted_columns_present(*, using="default") -> bool:
+    """False on a database migrated only to before encrypted storage."""
+    connection = connections[using]
+    table = AgentccWebhook._meta.db_table
+    with connection.cursor() as cursor:
+        if table not in connection.introspection.table_names(cursor):
+            return False
+        columns = {
+            column.name
+            for column in connection.introspection.get_table_description(cursor, table)
+        }
+    return {
+        "encrypted_headers",
+        "encrypted_secret",
+        "credential_storage_version",
+    } <= columns
 
 
 def _blob(value):
@@ -69,8 +84,9 @@ def _is_legacy(row):
     )
 
 
-def _legacy_rows(model):
-    return model._base_manager.filter(
+def legacy_rows(*, using="default"):
+    """Every webhook, soft-deleted ones included, still in the clear-text state."""
+    return AgentccWebhook._base_manager.using(using).filter(
         credential_storage_version=0,
         encrypted_headers=b"",
         encrypted_secret=b"",
@@ -99,7 +115,7 @@ def _encrypt_field(row, field, original):
         trusted, storage_version=codec.STORAGE_VERSION, ciphertext=ciphertext
     )
     if json.dumps(recovered) != json.dumps(material):
-        raise BackfillRefused()
+        raise codec.WebhookCredentialStorageError(codec.ErrorCode.VERIFICATION_FAILED)
     return ciphertext, False
 
 
@@ -137,56 +153,29 @@ def _convert(rows, row, counts):
         counts["changed_meanwhile"] += 1
 
 
-def encrypt_legacy_webhook_credentials(model, *, using="default", write=print):
-    """Encrypt every pre-encryption webhook row of ``model``; return the counts.
-
-    ``model`` is the AgentccWebhook class, historical (from a migration) or
-    current. ``write`` receives count-only lines.
-    """
-    rows = model._base_manager.using(using)
-    legacy = _legacy_rows(model).using(using)
+def encrypt_legacy_webhook_credentials(*, using="default") -> Counter[str]:
+    """Encrypt every pre-encryption webhook row; return the counts."""
+    rows = AgentccWebhook._base_manager.using(using)
+    legacy = legacy_rows(using=using)
     counts: Counter[str] = Counter()
-    if not legacy.exists():
-        return counts
-    problem = key_problem()
-    if problem is not None:
-        counts["left_without_key"] = legacy.count()
-        write(
-            "Webhook credentials: "
-            f"{counts['left_without_key']} saved before encryption were left "
-            "as they were because the integration encryption key "
-            f"{problem}. Set INTEGRATION_ENCRYPTION_KEY and run "
-            "`manage.py agentcc_encrypt_webhook_credentials`."
-        )
-        return counts
     last_pk = None
-    try:
-        while True:
-            with transaction.atomic(using=using):
-                batch = legacy.order_by("pk")
-                if last_pk is not None:
-                    batch = batch.filter(pk__gt=last_pk)
-                batch = list(batch.select_for_update()[:BATCH_SIZE])
-                if not batch:
-                    break
-                for row in batch:
-                    if not _is_legacy(row):
-                        counts["changed_meanwhile"] += 1
-                    elif type(row.url) is not str or not row.url:
-                        counts["skipped_no_address"] += 1
-                    else:
+    while True:
+        with transaction.atomic(using=using):
+            page = legacy.order_by("pk")
+            if last_pk is not None:
+                page = page.filter(pk__gt=last_pk)
+            batch = list(page.select_for_update()[:BATCH_SIZE])
+            if not batch:
+                return counts
+            for row in batch:
+                if not _is_legacy(row):
+                    counts["changed_meanwhile"] += 1
+                elif type(row.url) is not str or not row.url:
+                    counts["skipped_no_address"] += 1
+                else:
+                    try:
                         _convert(rows, row, counts)
-                last_pk = batch[-1].pk
-    except BackfillRefused:
-        raise
-    except codec.WebhookCredentialStorageError:
-        # Closed code only: no value, id or driver detail crosses this line.
-        raise BackfillRefused() from None
-    write(
-        "Webhook credentials: "
-        f"converted {counts['converted']}; "
-        f"needs re-entry {counts['needs_reentry']}; "
-        f"skipped with no address {counts['skipped_no_address']}; "
-        f"changed meanwhile {counts['changed_meanwhile']}."
-    )
-    return counts
+                    except codec.WebhookCredentialStorageError:
+                        # Raised before the row is written, with a closed code only.
+                        counts["failed"] += 1
+            last_pk = batch[-1].pk
