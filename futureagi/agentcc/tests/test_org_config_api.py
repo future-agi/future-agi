@@ -210,6 +210,40 @@ class TestOrgConfigActivate:
         assert response.json()["result"]["gateway_synced"] is True
         mock_push.assert_called_once()
 
+    @pytest.mark.parametrize(
+        ("gateway_answer", "synced"),
+        [
+            ({"status": "ok", "applied": True}, True),
+            # An older gateway does not say whether it applied the push.
+            ({"status": "ok"}, True),
+            # The gateway keeps the newer config that it holds.
+            ({"status": "ok", "applied": False}, False),
+        ],
+    )
+    @pytest.mark.parametrize("write", ["activate", "save"])
+    def test_a_push_the_gateway_did_not_apply_is_reported(
+        self, auth_client, user, write, gateway_answer, synced
+    ):
+        older = _make_config(user.organization, version=1, is_active=False)
+        _make_config(user.organization, version=2, is_active=True)
+
+        with patch("agentcc.services.config_push.get_gateway_client") as client:
+            client.return_value.set_org_config.return_value = gateway_answer
+            if write == "activate":
+                response = auth_client.post(
+                    f"/agentcc/org-configs/{older.id}/activate/"
+                )
+            else:
+                response = auth_client.post(
+                    "/agentcc/org-configs/", {"cache": {}}, format="json"
+                )
+
+        assert response.status_code == 200, response.json()
+        client.return_value.set_org_config.assert_called_once()
+        result = response.json()["result"]
+        assert result["gateway_synced"] is synced
+        assert ("gateway_warning" in result) is not synced
+
     def test_activate_on_already_active_is_idempotent(self, auth_client, user):
         active = _make_config(user.organization, version=1, is_active=True)
 

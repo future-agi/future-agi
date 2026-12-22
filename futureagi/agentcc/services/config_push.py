@@ -2420,9 +2420,11 @@ def push_org_config(org_id, config, *, replica_only=False):
         org_id: Organization UUID string
         config: AgentccOrgConfig instance
         replica_only: report whether the one replica the push reaches took
-            it, for a caller that then uses that replica only (the
-            playground). By default a push counts as synced unless the bulk
-            sync leaves the org out of what it sends every other replica.
+            it or already holds a newer config of the org, for a caller that
+            then uses that replica only (the playground). By default a push
+            counts as synced unless the replica kept a newer config of the
+            org, or the bulk sync leaves the org out of what it sends every
+            other replica.
 
     Returns:
         True on success, False on failure.
@@ -2433,8 +2435,15 @@ def push_org_config(org_id, config, *, replica_only=False):
         if built is None:
             return False
         payload, size = built
-        client.set_org_config(org_id, payload)
-        logger.info("config_push_success", org_id=org_id, version=config.version)
+        answer = client.set_org_config(org_id, payload)
+        # A gateway from before this field leaves it out: it counts as applied.
+        applied = not (isinstance(answer, dict) and answer.get("applied") is False)
+        if applied:
+            logger.info("config_push_success", org_id=org_id, version=config.version)
+        else:
+            logger.warning(
+                "config_push_not_applied", org_id=org_id, version=config.version
+            )
         # The push reached one replica. Every other one loads the org from
         # the bulk sync, which leaves out an org over the per-org limit or
         # the shared response budget. Report not synced when the last bulk
@@ -2446,6 +2455,8 @@ def push_org_config(org_id, config, *, replica_only=False):
         # nothing says the org is left out.
         if replica_only:
             return True
+        if not applied:
+            return False
         if size > ORG_PAYLOAD_MAX_BYTES:
             log_org_config_unbuilt(org_id, "too_large")
             return False

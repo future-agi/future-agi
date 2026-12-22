@@ -40,16 +40,18 @@ func (s *Store) preflightPushLocked() error {
 	}
 	return nil
 }
-func (s *Store) setNative(life *tenantLifecycle, org string, cfg *OrgConfig) error {
+func (s *Store) setNative(life *tenantLifecycle, org string, cfg *OrgConfig) (bool, error) {
 	drafts, err := prepareNativeBatch(map[string]*OrgConfig{org: cfg}, true)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return s.publishNative(life, func() (*nativeMutation, error) {
+	stale := false
+	err = s.publishNative(life, func() (*nativeMutation, error) {
 		if err := s.preflightPushLocked(); err != nil {
 			return nil, err
 		}
 		if cur, ok := s.configs[org]; ok && cur.present && isStaleConfigPush(cur.data(), cfg) {
+			stale = true
 			return nil, nil
 		}
 		m := newNativeMutation("set")
@@ -59,6 +61,7 @@ func (s *Store) setNative(life *tenantLifecycle, org string, cfg *OrgConfig) err
 		m.notify = []string{org}
 		return m, nil
 	})
+	return err == nil && !stale, err
 }
 func (s *Store) deleteNative(life *tenantLifecycle, org string) error {
 	return s.publishNative(life, func() (*nativeMutation, error) {
