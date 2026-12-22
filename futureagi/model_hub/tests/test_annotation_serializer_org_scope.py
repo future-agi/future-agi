@@ -5,13 +5,16 @@ from types import SimpleNamespace
 
 import pytest
 
-from accounts.models import Organization, OrganizationMembership, User, Workspace
-from accounts.models.workspace import WorkspaceUser
+from accounts.models import Organization, User, Workspace
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.workspace import WorkspaceMembership
 from model_hub.models.annotation_queues import AnnotationQueue, QueueItem
 from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.serializers.annotation_queues import QueueItemSerializer
 from model_hub.serializers.develop_annotations import AnnotationsLabelsSerializer
 from tracer.models.project import Project
+
+_TEXT_SETTINGS = {"min_length": 1, "max_length": 100, "placeholder": "x"}
 
 
 def _make_org_context(suffix: str):
@@ -28,9 +31,15 @@ def _make_org_context(suffix: str):
     OrganizationMembership.objects.create(
         user=user, organization=org, role="admin", is_active=True
     )
-    WorkspaceUser.objects.create(user=user, workspace=ws, role="admin", is_active=True)
+    WorkspaceMembership.objects.create(
+        user=user, workspace=ws, role="admin", is_active=True
+    )
     project = Project.objects.create(
-        name=f"Project {suffix}", organization=org, workspace=ws
+        name=f"Project {suffix}",
+        organization=org,
+        workspace=ws,
+        model_type="Numeric",
+        trace_type="observe",
     )
     request = SimpleNamespace(user=user, organization=org, workspace=ws)
     return org, ws, user, project, request
@@ -44,7 +53,11 @@ def test_annotation_label_serializer_rejects_other_org_and_other_workspace_proje
         name="WS label-a-2", organization=org_a, is_default=False
     )
     project_a2 = Project.objects.create(
-        name="Project label-a-2", organization=org_a, workspace=ws_a2
+        name="Project label-a-2",
+        organization=org_a,
+        workspace=ws_a2,
+        model_type="Numeric",
+        trace_type="observe",
     )
 
     valid = AnnotationsLabelsSerializer(
@@ -52,6 +65,7 @@ def test_annotation_label_serializer_rejects_other_org_and_other_workspace_proje
             "name": "Quality",
             "type": AnnotationTypeChoices.TEXT,
             "project": str(project_a.id),
+            "settings": _TEXT_SETTINGS,
         },
         context={"request": request_a},
     )
@@ -62,6 +76,7 @@ def test_annotation_label_serializer_rejects_other_org_and_other_workspace_proje
             "name": "CrossOrg",
             "type": AnnotationTypeChoices.TEXT,
             "project": str(project_b.id),
+            "settings": _TEXT_SETTINGS,
         },
         context={"request": request_a},
     )
@@ -76,6 +91,7 @@ def test_annotation_label_serializer_rejects_other_org_and_other_workspace_proje
             "name": "CrossWs",
             "type": AnnotationTypeChoices.TEXT,
             "project": str(project_a.id),
+            "settings": _TEXT_SETTINGS,
         },
         context={"request": other_ws_request},
     )
@@ -87,6 +103,7 @@ def test_annotation_label_serializer_rejects_other_org_and_other_workspace_proje
             "name": "SameWs",
             "type": AnnotationTypeChoices.TEXT,
             "project": str(project_a2.id),
+            "settings": _TEXT_SETTINGS,
         },
         context={"request": other_ws_request},
     )
