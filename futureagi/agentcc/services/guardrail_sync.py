@@ -616,6 +616,48 @@ def _find_live_guardrail_entry(
     return None
 
 
+def policy_owner_for_check(
+    org: Any,
+    guardrails: object,
+    check_name: str,
+    *,
+    target_field: str | None = None,
+) -> tuple[str, str] | None:
+    """Return ``(policy_id, policy_name)`` if ``check_name`` is owned by a named policy.
+
+    Returns ``None`` when the check has no owning policy or belongs only to the
+    internal ``__ui_guardrails__`` quick-editor mirror policy.
+    """
+    found = _find_live_guardrail_entry(
+        guardrails, check_name, target_field=target_field
+    )
+    if found is None:
+        return None
+    entry_name, entry = found
+    raw_pid = entry.get("_policy")
+    if not isinstance(raw_pid, str) or not raw_pid.strip():
+        return None
+    pid = raw_pid.strip()
+    raw_name = entry.get("_policy_name")
+    if raw_name == UI_GUARDRAILS_POLICY_NAME:
+        return None
+    ui_policy, _ = lock_ui_guardrails_policy(org, create=False)
+    ui_policy_id = str(ui_policy.id) if ui_policy is not None else None
+    if ui_policy_id is not None and pid == ui_policy_id:
+        return None
+    owners = preserved_policy_owners(
+        org, guardrails, exclude_policy_id=ui_policy_id, include_ui_policy=False
+    )
+    owner = lookup_preserved_owner(owners, entry_name)
+    if owner is not None:
+        resolved_name = str(
+            owner.metadata.get("_policy_name") or owner.policy.name or ""
+        ).strip()
+        return owner.policy_id, resolved_name
+    policy_name = raw_name.strip() if isinstance(raw_name, str) else ""
+    return pid, policy_name
+
+
 def lock_ui_guardrails_policy(
     org: Any, *, create: bool = False
 ) -> tuple[AgentccGuardrailPolicy | None, bool]:
