@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,8 +34,9 @@ const maxModelSuggestions = 3
 //  2. it is a Future AGI model the org could call on Future AGI credits,
 //     which are off: 403 future_agi_credits_off naming who turns them on
 //     (the Future AGI account team; the console has no control for it);
-//  3. nothing the org can use or the gateway knows serves it: 404
-//     model_not_found with up to three close ids the key could call;
+//  3. nothing the org can use or the gateway knows serves it, or the org
+//     lists it in another letter case: 404 model_not_found with up to three
+//     close ids the key could call;
 //  4. otherwise (a model only the gateway's own providers serve, or one
 //     Future AGI credits cannot bill): 403 permission_denied, as before.
 func (h *Handlers) modelNotServed(rc *models.RequestContext, orgCfg *tenant.OrgConfig, model string) *models.APIError {
@@ -44,7 +46,7 @@ func (h *Handlers) modelNotServed(rc *models.RequestContext, orgCfg *tenant.OrgC
 	if h.futureAGIModelWithCreditsOff(rc, orgCfg, model) {
 		return errFutureAGICreditsOff(model)
 	}
-	if h.unknownModel(orgCfg, model) {
+	if h.unknownModel(orgCfg, model) || orgListsOtherCase(orgCfg, model) {
 		return errModelNotFound(model, h.modelSuggestions(rc, orgCfg, model))
 	}
 	return errModelNotAvailable(model)
@@ -165,20 +167,30 @@ func orgProviderModels(orgCfg *tenant.OrgConfig) []string {
 	return out
 }
 
+// orgListsOtherCase reports whether the org's providers list model only in
+// another letter case. A listed id routes as written (orgModelMatches).
+func orgListsOtherCase(orgCfg *tenant.OrgConfig, model string) bool {
+	ids := orgProviderModels(orgCfg)
+	return !slices.Contains(ids, model) &&
+		slices.ContainsFunc(ids, func(id string) bool { return strings.EqualFold(id, model) })
+}
+
 // modelSuggestions is up to maxModelSuggestions ids close to model that the
-// key could name: the org's providers' models and the managed catalogues'
-// ids, nearest first, limited to the key's allowed_models when it has them.
-// A bare name is matched against the catalogue ids' model part and offered
-// as that part when only one id ends in it, the id otherwise.
+// key could name: the org's providers' models and, when the org can call
+// them on this endpoint, the managed catalogues' ids, nearest first, limited
+// to the key's allowed_models when it has them. A bare name is matched
+// against the ids' model part. An org's id is offered as listed, the only
+// form that routes; a catalogue id as its model part when only one
+// catalogue id ends in it.
 func (h *Handlers) modelSuggestions(rc *models.RequestContext, orgCfg *tenant.OrgConfig, model string) []string {
 	want := strings.ToLower(strings.TrimSpace(model))
 	if want == "" {
 		return nil
 	}
 	bare := !strings.Contains(want, "/")
-	var ids []string
-	ids = append(ids, orgProviderModels(orgCfg)...)
-	if cat := h.catalog.Load(); cat != nil && h.registry != nil {
+	ids := orgProviderModels(orgCfg)
+	listed := len(ids)
+	if cat := h.catalog.Load(); cat != nil && h.registry != nil && orgCfg.ManagedModelsEnabled() && managedEndpoint(rc) {
 		for _, snap := range cat.Snapshots() {
 			if !h.registry.IsManaged(snap.ProviderID) {
 				continue
@@ -190,25 +202,25 @@ func (h *Handlers) modelSuggestions(rc *models.RequestContext, orgCfg *tenant.Or
 			}
 		}
 	}
-	// How many ids end in each bare name, to offer a bare name only when it
+	// How many catalogue ids end in each bare name, to offer a bare name only when it
 	// stands for one id.
 	endings := make(map[string]int)
-	for _, id := range ids {
+	for _, id := range ids[listed:] {
 		endings[strings.ToLower(modelPart(id))]++
 	}
 	allowed := rc.Metadata[metaKeyAllowedModels]
 	limit := max(2, len(want)/3)
 	best := make(map[string]int)
-	for _, id := range ids {
+	for i, id := range ids {
 		offer, against := id, strings.ToLower(id)
 		if bare {
 			part := modelPart(id)
 			against = strings.ToLower(part)
-			if part != id && endings[against] == 1 {
+			if i >= listed && part != id && endings[against] == 1 {
 				offer = part
 			}
 		}
-		if strings.EqualFold(offer, model) {
+		if offer == model {
 			continue
 		}
 		if allowed != "" && !eligibility.CSVContains(allowed, offer) && !eligibility.CSVContains(allowed, id) {

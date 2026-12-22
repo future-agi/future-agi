@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -58,6 +59,44 @@ func TestDXUnknownModelIsNotFoundWithSuggestions(t *testing.T) {
 	// Nothing close: no suggestion, no metadata.
 	w = g.chat(t, chatBody("my-model"), nil)
 	expectDXAnswer(t, w, http.StatusNotFound, `{"error":{"message":"model \"my-model\" was not found: no provider your organization can use serves it. GET /v1/models lists the models this key can call.","type":"not_found","param":null,"code":"model_not_found"}}`)
+}
+
+// An org's model id routes as listed, so a not-found answer offers it as
+// listed: in the listed letter case, and with its vendor prefix. Catalogue
+// ids are offered only when the org can call them.
+func TestDXSuggestionsAreIDsTheOrgCanCall(t *testing.T) {
+	for _, c := range []struct {
+		name, model string
+		listed      []string
+		want        string // the suggestions, comma-separated
+	}{
+		{"another letter case", "GPT-4o", []string{"gpt-4o"}, "gpt-4o"},
+		{"another letter case with a prefix", "OpenAI/gpt-oss-20b", []string{"openai/gpt-oss-20b"}, "openai/gpt-oss-20b"},
+		{"a bare name of a prefixed id", "gpt-oss-20b", []string{"openai/gpt-oss-20b", "openai/gpt-oss-120b"}, "openai/gpt-oss-20b,openai/gpt-oss-120b"},
+		{"a catalogue id with credits off", "qwen3.7-flsh", []string{"gpt-4o"}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			org := dxBYOKOrg()
+			org.Providers["operator"].Models = c.listed
+			g := newManagedTestGateway(t, org)
+			w := g.chat(t, chatBody(c.model), nil)
+			var body struct {
+				Error struct {
+					Code     string `json:"code"`
+					Metadata struct {
+						Suggestions []string `json:"suggestions"`
+					} `json:"metadata"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			got := strings.Join(body.Error.Metadata.Suggestions, ",")
+			if w.Code != http.StatusNotFound || body.Error.Code != "model_not_found" || got != c.want {
+				t.Fatalf("answer = %d %s, want 404 model_not_found suggesting %q", w.Code, dxBody(w), c.want)
+			}
+		})
+	}
 }
 
 // A Future AGI model while the org's Future AGI credits are off says so and
