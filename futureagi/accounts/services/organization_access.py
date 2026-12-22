@@ -37,13 +37,12 @@ def pending_invite_levels(
 
     from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 
-    pending = OrganizationInvite.objects
-    if for_update:
-        pending = pending.select_for_update()
-    pending = pending.filter(
+    pending = OrganizationInvite.objects.filter(
         organization=organization,
         status=InviteStatus.PENDING,
     )
+    if for_update:
+        pending = pending.select_for_update()
     email = user.email or ""
     if email and email.isascii():
         mailbox = email.lower()
@@ -52,18 +51,20 @@ def pending_invite_levels(
             .filter(mailbox=mailbox)
             .exclude(pk=user.pk)
         )
-        qs = pending.alias(mailbox=Lower(Collate("target_email", "C"))).filter(
+        matched = pending.alias(mailbox=Lower(Collate("target_email", "C"))).filter(
             Q(accepted_by_id=user.pk)
             | (
                 Q(accepted_by__isnull=True)
                 & (Q(target_email=email) | (Q(mailbox=mailbox) & ~Exists(siblings)))
             )
         )
-    else:
-        qs = pending.filter(
-            Q(accepted_by_id=user.pk) | Q(accepted_by__isnull=True, target_email=email)
-        )
-    return [int(lvl) for lvl in qs.order_by("pk").values_list("level", flat=True)]
+        return [
+            int(lvl) for lvl in matched.order_by("pk").values_list("level", flat=True)
+        ]
+    fallback = pending.filter(
+        Q(accepted_by_id=user.pk) | Q(accepted_by__isnull=True, target_email=email)
+    )
+    return [int(lvl) for lvl in fallback.order_by("pk").values_list("level", flat=True)]
 
 
 def target_membership_level(
