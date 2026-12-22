@@ -88,6 +88,8 @@ pytestmark = pytest.mark.django_db
 
 LIST = "/agentcc/mcp/connect/"
 DISCONNECT = "/agentcc/mcp/connect/{}/"
+# An app of the shipped catalogue whose sign-in is the server's own OAuth.
+CATALOGUE_REF = "cal/mcp@1.0.0"
 ORG_CLIENT_ID = "fake-own-connections-org-client-id"
 ORG_SECRET = "fake-own-connections-org-secret-not-real"
 ROW_KEYS = {
@@ -305,7 +307,7 @@ def test_a_connected_catalogue_app_is_listed_and_disconnects_unless_switched_off
     _set_server(
         organization,
         SERVER_ID,
-        {**entry, "catalog_ref": "slate-mail/slate-oauth@1.0.0"},
+        {**entry, "catalog_ref": CATALOGUE_REF},
     )
     if switch is not None:
         monkeypatch.setenv("AGENTCC_MCP_CATALOG_ENABLED", switch)
@@ -320,6 +322,42 @@ def test_a_connected_catalogue_app_is_listed_and_disconnects_unless_switched_off
     else:
         assert listed == []
         assert response.status_code == 404
+
+
+def test_the_sign_in_of_a_catalogue_app_starts_when_the_switch_is_not_set(
+    auth_client, organization, vendor, monkeypatch
+):
+    monkeypatch.delenv("AGENTCC_MCP_CATALOG_ENABLED", raising=False)
+    entry = {**_servers()[SERVER_ID], "catalog_ref": CATALOGUE_REF}
+    _seed(organization, {SERVER_ID: entry})
+
+    _connect(auth_client, vendor)
+
+    assert _row(auth_client)["connected"] is True
+
+
+@pytest.mark.parametrize(
+    "ref,own_app,start",
+    [
+        (CATALOGUE_REF, False, ("unknown", "client_not_confirmed")),
+        (CATALOGUE_REF, True, ("ready", "org_oauth_app")),
+        # A provider that the catalogue does not hold.
+        ("slate-mail/slate-oauth@1.0.0", True, ("unavailable", "sign_in_not_served")),
+    ],
+)
+def test_a_connected_catalogue_app_reads_its_real_readiness(
+    auth_client, organization, user, config, vendor, monkeypatch, ref, own_app, start
+):
+    monkeypatch.delenv("AGENTCC_MCP_CATALOG_ENABLED", raising=False)
+    _connect(auth_client, vendor)
+    _set_server(organization, SERVER_ID, {**_servers()[SERVER_ID], "catalog_ref": ref})
+    if own_app:
+        _org_app(organization, user)
+
+    row = _row(auth_client)
+
+    assert row["connected"] is True
+    assert (row["start"]["state"], row["start"]["reason"]) == start
 
 
 def test_a_server_id_names_one_row(auth_client, organization, config):
