@@ -1103,6 +1103,24 @@ def test_ids_by_project_non_positive_limit_reads_nothing():
     assert client.calls == []
 
 
+def test_root_ids_by_project_limit_bounds_the_read():
+    client = _RecordingClient(rows=[("root-1",)])
+    reader = _reader(client)
+
+    assert reader.root_ids_by_project(OWN, limit=3) == ["root-1"]
+    sql, params, _ = client.calls[-1]
+    assert sql.endswith("ORDER BY trace_id, start_time, id LIMIT %(lim)s")
+    assert params["lim"] == 3
+
+    reader.root_ids_by_project(OWN)
+    sql, params, _ = client.calls[-1]
+    assert sql.endswith("ORDER BY trace_id, start_time, id")
+    assert "lim" not in params
+
+    assert reader.root_ids_by_project(OWN, limit=0) == []
+    assert len(client.calls) == 2
+
+
 def _run_evaluation_setup(organization, workspace, custom_eval_config):
     from tracer.models.project import Project
     from tracer.models.project_version import ProjectVersion
