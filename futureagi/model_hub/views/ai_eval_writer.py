@@ -19,7 +19,10 @@ from model_hub.serializers.contracts import (
     AIEvalWriterRequestSerializer,
     AIEvalWriterResponseSerializer,
 )
-from model_hub.services.ai_eval_writer_service import generate_eval_prompt
+from model_hub.services.ai_eval_writer_service import (
+    InvalidWriterRequest,
+    generate_eval_prompt,
+)
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
@@ -33,7 +36,11 @@ class AIEvalWriterView(APIView):
     Request:
     {
         "description": "check if response matches ground truth",
-        "output_format": "prompt" | "messages" | "test_data"  # optional, defaults to "prompt"
+        "output_format": "prompt" | "messages" | "test_data" | "code",  # optional, defaults to "prompt"
+        # output_format "code" only (language required):
+        "language": "python" | "javascript",
+        "input_variables": { "<input name>": <sample value>, ... },
+        "current_code": "<code to change>"
     }
 
     Response: { "status": true, "result": { ... } } where result carries the
@@ -41,6 +48,10 @@ class AIEvalWriterView(APIView):
       - "prompt"    -> { "prompt": "<instruction text>" }
       - "messages"  -> { "messages": [ { "role", "content" }, ... ] }
       - "test_data" -> { "test_data": { "<var>": "<value>", ... } }
+      - "code"      -> { "code": "<code, without markdown fences>" }
+
+    output_format "code" answers 400 while code nodes are not enabled on
+    the deployment (AGENT_PLAYGROUND_CODE_NODE_ENABLED).
     """
 
     _gm = GeneralMethods()
@@ -56,9 +67,14 @@ class AIEvalWriterView(APIView):
             result = generate_eval_prompt(
                 description=request.validated_data.get("description", ""),
                 output_format=request.validated_data.get("output_format", "prompt"),
+                language=request.validated_data.get("language"),
+                input_variables=request.validated_data.get("input_variables"),
+                current_code=request.validated_data.get("current_code", ""),
             )
             return self._gm.success_response(result)
 
+        except InvalidWriterRequest as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             # Upstream/LLM/gateway failure — not the client's fault, so 5xx so
             # monitoring and callers can tell "bad input" from "model is down".

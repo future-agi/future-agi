@@ -74,6 +74,9 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "backfill_harness_agent_prompts",
         "backfill_legacy_scans",
         "backfill_score_tracer_project",
+        # --apply drops or deletes ClickHouse trace partitions; the plan form
+        # (bare or --check) is admitted by _ch_trace_retention_read_only.
+        "ch_trace_retention",
         # Starts/steers the resumable Vapi recording backfill workflow.
         "backfill_vapi_minimal",
         # Re-stamps the project of trace_session queue items left NULL when
@@ -135,6 +138,7 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "update_usage_entries",
         "seed_system_personas",
         "seed_ready_environments",
+        "seed_rl_catalog",
         "purge_sql_results",
         "erase_metric_data",
         "topics_erase",
@@ -417,6 +421,35 @@ def _ledger_legacy_backfill_repair_read_only(options: list[str]) -> bool:
     return True
 
 
+def _ch_trace_retention_read_only(options: list[str]) -> bool:
+    """Permit the ``ch_trace_retention`` plan (bare or ``--check``), never ``--apply``.
+
+    The plan only reads ClickHouse ``system.parts`` and the trace tables (plus
+    Postgres in policy mode). Only exact tokens pass, so argparse abbreviations
+    (such as ``--ap`` for ``--apply``), ``=`` forms and unknown flags stay
+    blocked unless authorized as an operator mutation.
+    """
+    index = 0
+    while index < len(options):
+        token = options[index]
+        following = options[index + 1] if index + 1 < len(options) else ""
+        if token in {"-h", "--help", "--check", "--oldest-first"}:
+            index += 1
+        elif token == "--org" and _is_uuid(following):
+            index += 2
+        elif token in {"--partition", "--max-gb"} and following.isdigit():
+            index += 2
+        elif (
+            token in {"--table", "--cluster"}
+            and following
+            and not following.startswith("-")
+        ):
+            index += 2
+        else:
+            return False
+    return True
+
+
 def guarded_management_command(argv: list[str]) -> str | None:
     """Return a Django command forbidden during mutation-free startup."""
 
@@ -437,6 +470,10 @@ def guarded_management_command(argv: list[str]) -> str | None:
     if (
         command == "ledger_legacy_backfill_repair"
         and _ledger_legacy_backfill_repair_read_only(argv[argv.index(command) + 1 :])
+    ):
+        return None
+    if command == "ch_trace_retention" and _ch_trace_retention_read_only(
+        argv[argv.index(command) + 1 :]
     ):
         return None
     if command == "replace_unedited_demo_rows":

@@ -1,3 +1,10 @@
+function parseIPv4Octets(host) {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!match) return null;
+  const octets = match.slice(1).map(Number);
+  return octets.every((n) => n >= 0 && n <= 255) ? octets : null;
+}
+
 function isPrivateOrBlockedHost(hostname) {
   const host = String(hostname || "")
     .trim()
@@ -12,15 +19,19 @@ function isPrivateOrBlockedHost(hostname) {
   ) {
     return true;
   }
-  if (
-    /^10\./.test(host) ||
-    /^192\.168\./.test(host) ||
-    /^169\.254\./.test(host)
-  ) {
-    return true;
+  const ipv4 = parseIPv4Octets(host);
+  if (ipv4) {
+    const [a, b] = ipv4;
+    if (a === 10) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    // CGNAT 100.64.0.0/10
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    return false;
   }
-  const m172 = /^172\.(\d+)\./.exec(host);
-  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) {
+  // IPv6 ULA (fc00::/7) and link-local (fe80::/10)
+  if (/^f[cd][0-9a-f]{2}:/.test(host) || /^fe[89ab][0-9a-f]:/.test(host)) {
     return true;
   }
   return false;
@@ -32,12 +43,11 @@ export function isLoopbackHostname(hostname) {
     .toLowerCase()
     .replace(/^\[|\]$/g, "")
     .replace(/\.$/, "");
-  return (
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    host === "127.0.0.1" ||
-    host === "::1"
-  );
+  if (host === "localhost" || host.endsWith(".localhost") || host === "::1") {
+    return true;
+  }
+  const ipv4 = parseIPv4Octets(host);
+  return Boolean(ipv4 && ipv4[0] === 127);
 }
 
 /**

@@ -765,6 +765,7 @@ def get_cluster_detail(
     qs = (
         TraceErrorGroup.objects.filter(deleted=False, target_type="error_feed")
         .select_related("project", "assignee", "issue_state")
+        .defer("rca_trace")
         .exclude(issue_state__dirty=True)
         .exclude(issue_state__retired=True)
     )
@@ -878,7 +879,6 @@ def get_cluster_detail(
         evidence_trace_ids=cluster.rca_evidence_trace_ids or [],
         analyzed_at=cluster.rca_at,
         failures_at_run=cluster.rca_failures_at_run,
-        trace=strict_mode_value(cluster.rca_trace or []),
     )
 
     return FeedDetailCore(
@@ -890,6 +890,32 @@ def get_cluster_detail(
         representative_trace=representative_trace,
         rca=rca,
     )
+
+
+def get_cluster_rca_trace(
+    cluster_id: str,
+    project_ids: list[str] | None = None,
+) -> list[dict] | None:
+    """Lazy read of a cluster's persisted RCA investigation trail.
+
+    Returns ``None`` when the cluster is missing, retired, dirty, or outside
+    ``project_ids``. Trail frames are always served in strict mode (no URLs).
+    """
+    qs = (
+        TraceErrorGroup.objects.filter(deleted=False, target_type="error_feed")
+        .exclude(issue_state__dirty=True)
+        .exclude(issue_state__retired=True)
+        .only("id", "rca_trace")
+    )
+    if project_ids is not None:
+        qs = qs.filter(project_id__in=project_ids)
+    cluster = qs.filter(cluster_id=cluster_id).order_by("id").first()
+    if not cluster:
+        return None
+    from tracer.services.simulation_recordings import strict_mode_value
+
+    sanitized = strict_mode_value(cluster.rca_trace or [])
+    return sanitized if isinstance(sanitized, list) else []
 
 
 class InvalidFeedAssignee(ValueError):

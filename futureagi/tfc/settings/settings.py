@@ -1013,11 +1013,6 @@ CELERY_IMPORTS = [
     "agentcc.tasks",
 ]
 
-# Temporal Test Execution Configuration
-# When enabled, test executions use Temporal workflows instead of Celery tasks
-TEMPORAL_TEST_EXECUTION_ENABLED = os.getenv(
-    "TEMPORAL_TEST_EXECUTION_ENABLED", "false"
-).lower() in ("true", "1", "yes")
 # Stamp eval-only reruns with an owner id (e<ms><hex>) on CallExecution
 # metadata and child workflow ids so cancelled or superseded children cannot
 # overwrite results and stalled ANALYZING calls can be recovered. Off: legacy
@@ -1063,6 +1058,13 @@ EVAL_TASK_SWEEP_RECOVER_FAILED = os.getenv(
 # can author code evals is trusted. Ignored when CLOUD_DEPLOYMENT is US, EU or DEV.
 CODE_EXECUTOR_LOCAL_FALLBACK = os.getenv(
     "CODE_EXECUTOR_LOCAL_FALLBACK", "false"
+).lower() in ("true", "1", "yes")
+
+# Agent playground code nodes run user Python/JavaScript on the code-executor
+# service. Default OFF. While off, code nodes are not listed, cannot be
+# created or edited, and never run.
+AGENT_PLAYGROUND_CODE_NODE_ENABLED = os.getenv(
+    "AGENT_PLAYGROUND_CODE_NODE_ENABLED", "false"
 ).lower() in ("true", "1", "yes")
 
 # How Jev evaluators reach TypeSafe, always on the org's own key. "gateway"
@@ -1456,6 +1458,23 @@ ERROR_FEED_GROUPING_LSH_NARROWING_ENABLED = os.getenv(
 # selects its infrastructure implementation independently through HOSTED_SANDBOX_PROVIDER.
 HARNESS_PUBLIC_BASE_URL = os.getenv("HARNESS_PUBLIC_BASE_URL", "")
 HARNESS_PROVIDER = os.getenv("HARNESS_PROVIDER", "hosted")
+HARNESS_GUEST_DRIVER = os.getenv("HARNESS_GUEST_DRIVER", "sandbox").strip().lower()
+ALLOW_FAKE_HARNESS_GUEST = os.getenv(
+    "ALLOW_FAKE_HARNESS_GUEST", ""
+).strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+HARNESS_FAKE_GUEST_SCRIPT = os.getenv(
+    "HARNESS_FAKE_GUEST_SCRIPT", "voice_vapi_happy"
+).strip()
+HARNESS_FAKE_GUEST_SPEED = float(os.getenv("HARNESS_FAKE_GUEST_SPEED") or "0")
+HARNESS_FAKE_GUEST_BASE_URL = os.getenv("HARNESS_FAKE_GUEST_BASE_URL", "").strip()
+HARNESS_FAKE_GUEST_CANCEL_TIMEOUT_SECONDS = float(
+    os.getenv("HARNESS_FAKE_GUEST_CANCEL_TIMEOUT_SECONDS") or "300"
+)
 HARNESS_MAX_ARTIFACT_BYTES = _env_int("HARNESS_MAX_ARTIFACT_BYTES", 5368709120)
 HOSTED_SANDBOX_PROVIDER = os.getenv("HOSTED_SANDBOX_PROVIDER", "daytona")
 ALK_HARNESS_SANDBOX_URL = os.getenv("ALK_HARNESS_SANDBOX_URL", "")
@@ -1991,6 +2010,10 @@ RL_METERING_SETTLE_DELAY_SECONDS = _rl_positive_int(
 RL_READY_WITHHELD = [
     w.strip() for w in os.getenv("RL_READY_WITHHELD", "").split(",") if w.strip()
 ]
+# Multi-harness Path B CLI training/evaluation (OpenCode, Claude Code, Codex, Mini-SWE-Agent).
+RL_CLI_HARNESS = _rl_flag("RL_CLI_HARNESS", False)
+# BYO customer-bucket corpus registration (requires legal sign-off before enabling).
+RL_BYO_CORPORA = _rl_flag("RL_BYO_CORPORA", False)
 # Validate before Save on every draft save where validation is available, not only once a change was decided: the
 # Save bar validates the drafts, then saves the validated versions. Set to false to let an undecided draft save as is.
 HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE = os.getenv(
@@ -2112,6 +2135,35 @@ HARNESS_ALK_FEATURE_ORG_IDS = frozenset(
 HARNESS_AGENT_READING_ENABLED = os.getenv(
     "HARNESS_AGENT_READING_ENABLED", ""
 ).lower() in ("1", "true", "yes")
+SIMULATE_LIVE_VIEW_ENABLED = os.getenv("SIMULATE_LIVE_VIEW_ENABLED", "").lower() in (
+    "1",
+    "true",
+    "yes",
+)
+SIMULATE_LIVE_VIEW_ORG_IDS = frozenset(
+    org_id.strip()
+    for org_id in os.getenv("SIMULATE_LIVE_VIEW_ORG_IDS", "").split(",")
+    if org_id.strip()
+)
+# Publish multi-event Live View commits as a single live_run.event_batch channel
+# message instead of one live_run.event per frame. Keep False during rolling
+# deploys/rollbacks until every ASGI consumer carries live_run_event_batch.
+LIVE_VIEW_WS_BATCH_PUBLISH_ENABLED = os.getenv(
+    "LIVE_VIEW_WS_BATCH_PUBLISH_ENABLED", ""
+).lower() in ("1", "true", "yes")
+# Allowed host suffixes for Vapi live listen capability WebSocket URLs.
+LIVE_VIEW_VAPI_LISTEN_HOST_SUFFIXES = tuple(
+    suffix.strip().lower()
+    for suffix in os.getenv("LIVE_VIEW_VAPI_LISTEN_HOST_SUFFIXES", ".vapi.ai").split(
+        ","
+    )
+    if suffix.strip()
+)
+# Retention window (in days) before pruning high-volume heartbeat/scenario_turn
+# rows from simulate_hosted_harness_event for terminal jobs.
+LIVE_VIEW_EVENT_RETENTION_DAYS = max(
+    1, int(os.getenv("LIVE_VIEW_EVENT_RETENTION_DAYS", "14"))
+)
 # Charging a customer for each reading of an agent and each scan for agents. Off, nothing
 # is charged for any reading, background ones included, and one log line per reading says
 # what it would have cost. Not to be turned on until the rule for which outcomes are
@@ -3072,6 +3124,14 @@ JEV_MAX_RETRIES = max(0, min(int(os.getenv("JEV_MAX_RETRIES") or 2), 2))
 # TypeSafe's API for JEV_TRANSPORT=direct; empty means https://api.typesafe.ai.
 # The gateway transport never reads it.
 TYPESAFE_BASE_URL = os.getenv("TYPESAFE_BASE_URL", "").strip()
+
+# Most spans one eval re-run of a project version
+# (POST /tracer/custom-eval-config/run_evaluation/) queues; a version with more
+# spans of the tag's type is refused before anything is deleted. At least 1; a
+# missing or non-integer value keeps the default.
+RUN_EVALUATION_MAX_SPANS = max(
+    1, _admission_env_int("RUN_EVALUATION_MAX_SPANS", 10_000)
+)
 
 # Instant eval at scale (tracer/views/instant_eval_scale.py). The server refuses
 # a run above MAX_ROWS, holds one above CONFIRM_ROWS for the person to confirm

@@ -216,12 +216,17 @@ class TestMemberRemoval:
         invalidations = []
         monkeypatch.setattr(
             "accounts.views.workspace_management.clear_user_redis_cache",
-            invalidations.append,
+            lambda user_id, **kwargs: invalidations.append((user_id, kwargs)),
         )
         with django_capture_on_commit_callbacks(execute=True):
             _remove_member(auth_client, member_user)
             assert not invalidations
-        assert invalidations == [member_user.pk]
+        assert invalidations == [
+            (
+                member_user.pk,
+                {"organization_id": organization.id, "include_unscoped": True},
+            )
+        ]
 
         for seat in (linked, legacy, other):
             seat.refresh_from_db()
