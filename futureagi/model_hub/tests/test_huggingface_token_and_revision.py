@@ -453,6 +453,7 @@ def test_create_previews_and_imports_the_pinned_commit(
         CREATE_URL,
         {
             "name": "Pinned import",
+            "model_type": "GenerativeLLM",
             "huggingface_dataset_name": REPO,
             "huggingface_dataset_config": "default",
             "huggingface_dataset_split": "train",
@@ -489,6 +490,7 @@ def test_create_without_a_revision_keeps_the_unpinned_request(
         CREATE_URL,
         {
             "name": "Unpinned import",
+            "model_type": "GenerativeLLM",
             "huggingface_dataset_name": REPO,
             "huggingface_dataset_config": "default",
             "huggingface_dataset_split": "train",
@@ -512,6 +514,7 @@ def test_create_refuses_a_split_missing_at_the_commit(
         CREATE_URL,
         {
             "name": "Missing split",
+            "model_type": "GenerativeLLM",
             "huggingface_dataset_name": REPO,
             "huggingface_dataset_config": "default",
             "huggingface_dataset_split": "validation",
