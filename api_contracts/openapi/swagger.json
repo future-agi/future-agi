@@ -340322,6 +340322,13 @@
                     "description": "The named runs only: ``count`` without the untagged bucket.",
                     "type": "integer"
                 },
+                "environment_name": {
+                    "title": "Environment name",
+                    "description": "Display name of the target environment or ready release.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "page": {
                     "title": "Page",
                     "type": "integer"
@@ -340989,7 +340996,14 @@
                 "environment_id": {
                     "title": "Environment id",
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "suite_release_id": {
+                    "title": "Suite release id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "environment_name": {
                     "title": "Environment name",
