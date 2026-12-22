@@ -19,7 +19,7 @@ from model_hub.utils.eval_input_validation import (
     MissingEvalInputError,
     validate_eval_inputs,
 )
-from model_hub.views.eval_runner import EvalConfigError, EvalRunner
+from model_hub.views.eval_runner import EvalConfigError, EvaluationRunner
 
 SYSTEM_EVALS_DIR = Path(__file__).resolve().parent.parent / "system_evals"
 YAML_PATH = SYSTEM_EVALS_DIR / "agent" / "detect_hallucination.yaml"
@@ -100,7 +100,7 @@ class TestDetectHallucinationOutbound:
         self, field_name
     ):
         data = yaml.safe_load(NON_LLM_CP_YAML_PATH.read_text(encoding="utf-8"))
-        runner = EvalRunner.__new__(EvalRunner)
+        runner = EvaluationRunner.__new__(EvaluationRunner)
         runner.eval_template = SimpleNamespace(config=data["config"])
         runner.user_eval_metric = SimpleNamespace(kb_id=None, model="gpt-4o-mini")
         runner.futureagi_eval = False
@@ -146,7 +146,7 @@ class TestDetectHallucinationOutbound:
 
     def test_eval_runner_keeps_invalid_mapping_error_for_optional_key(self):
         data = yaml.safe_load(YAML_PATH.read_text(encoding="utf-8"))
-        runner = EvalRunner.__new__(EvalRunner)
+        runner = EvaluationRunner.__new__(EvaluationRunner)
         runner.eval_template = SimpleNamespace(config=data["config"])
         runner.user_eval_metric = SimpleNamespace(kb_id=None, model="gpt-4o-mini")
         runner.futureagi_eval = False
@@ -180,7 +180,7 @@ class TestDetectHallucinationOutbound:
 
     def test_eval_runner_allows_empty_cell_on_valid_optional_key_mapping(self):
         data = yaml.safe_load(YAML_PATH.read_text(encoding="utf-8"))
-        runner = EvalRunner.__new__(EvalRunner)
+        runner = EvaluationRunner.__new__(EvaluationRunner)
         runner.eval_template = SimpleNamespace(config=data["config"])
         runner.user_eval_metric = SimpleNamespace(kb_id=None, model="gpt-4o-mini")
         runner.futureagi_eval = False
