@@ -16,6 +16,11 @@ import {
   isSelfHostedOrigin,
 } from "../../settings/guardrailChecks";
 
+const selectOption = (option) =>
+  option && typeof option === "object"
+    ? option
+    : { value: option, label: option };
+
 // Options an async field fetches (today only Future AGI's Protect templates).
 function useAsyncOptions(fetchKey) {
   return useQuery({
@@ -171,12 +176,12 @@ export default function CheckField({
           {!invalidSelectValue(field, value) &&
             typeof value === "string" &&
             value !== "" &&
-            !field.options?.includes(value) && (
-              <MenuItem value={value}>{value}</MenuItem>
-            )}
-          {(field.options || []).map((option) => (
-            <MenuItem key={option} value={option}>
-              {option}
+            !(field.options || []).some(
+              (option) => selectOption(option).value === value,
+            ) && <MenuItem value={value}>{value}</MenuItem>}
+          {(field.options || []).map(selectOption).map((option) => (
+            <MenuItem key={option.value} value={option.value}>
+              {option.label}
             </MenuItem>
           ))}
         </TextField>

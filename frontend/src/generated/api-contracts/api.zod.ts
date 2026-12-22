@@ -8681,6 +8681,13 @@ export const AgentccGatewaysConfigResponse = zod.object({
         content_mode: zod.string().optional(),
       })
       .optional(),
+    guardrail_pipeline: zod
+      .object({
+        enabled: zod.boolean(),
+        fail_open: zod.boolean().optional(),
+        mode: zod.string().min(1).optional(),
+      })
+      .optional(),
     gateway: zod.object({
       status: zod.string().min(1),
       deployment_profile: zod.enum(["hosted", "self-hosted"]).optional(),

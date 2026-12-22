@@ -196,7 +196,7 @@ export function formToConfig(
       put(Number(value), isSet(value) && !Number.isNaN(Number(value)));
     } else if (STRING_TYPES.has(type) || !type) {
       const text = typeof value === "string" ? value.trim() : value;
-      put(text, isSet(text));
+      put(text, isSet(text) && !(key === "remediation" && text === "none"));
     }
   });
   if (meta?.provider && !openingFields) config.provider = meta.provider;
