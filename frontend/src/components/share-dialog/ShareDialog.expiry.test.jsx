@@ -236,4 +236,22 @@ describe("ShareDialog link expiration control", () => {
       expect(screen.getByLabelText("Link expiration")).toBeEnabled();
     });
   });
+
+
+  it("renders a Done button in the footer that closes the dialog", () => {
+    const onClose = vi.fn();
+    render(
+      <ShareDialog
+        open
+        onClose={onClose}
+        resourceType="dashboard"
+        resourceId="dash-1"
+      />,
+    );
+
+    const doneBtn = screen.getByRole("button", { name: "Done" });
+    expect(doneBtn).toBeEnabled();
+    fireEvent.click(doneBtn);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });
