@@ -161,9 +161,8 @@ def test_huggingface_create_views_refuse_unbound_and_accept_bound_org():
             "huggingface_dataset_name": "org/ds",
         },
     )
-    with patch.object(
-        create_hf,
-        "validate_dataset_name_unique",
+    with patch(
+        "model_hub.validators.dataset_validators.validate_dataset_name_unique",
         side_effect=ValueError("stop-after-org-check"),
     ) as mock_validate:
         fn_create(create_view, bound)
