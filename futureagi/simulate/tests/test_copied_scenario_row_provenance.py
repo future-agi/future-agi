@@ -1,4 +1,4 @@
-"""Tests that copied dataset-scenario rows preserve metadata and source-row provenance."""
+"""Tests that copied scenario rows preserve metadata and source-row provenance."""
 
 from __future__ import annotations
 
@@ -6,7 +6,11 @@ import uuid
 
 import pytest
 
-from model_hub.models.choices import DatasetSourceChoices, DataTypeChoices, SourceChoices
+from model_hub.models.choices import (
+    DatasetSourceChoices,
+    DataTypeChoices,
+    SourceChoices,
+)
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from tfc.temporal.simulate.activities import _copy_rows_and_cells
 
