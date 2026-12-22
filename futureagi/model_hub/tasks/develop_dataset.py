@@ -1070,6 +1070,15 @@ def ingest_dataset_rows_to_kb(dataset_id, column_ids, kb_id, org):
         )
 
         indexer = KBIndexer()
+        # A Temporal retry starts again from the first row, and each chunk gets
+        # a fresh item id, so drop what an earlier attempt stored first. This
+        # activity only runs for a knowledge base just created from a dataset.
+        try:
+            indexer.remove_all_chunks_from_kb(str(kb_id), str(org))
+        except Exception:
+            # Vector-store boundary: a failed clear must not fail a new KB; at
+            # worst a retried ingest keeps the earlier attempt's chunks too.
+            logger.exception("kb_dataset_ingest_clear_failed", kb_id=str(kb_id))
         indexed_count = 0
         error_count = 0
         latest_error = None

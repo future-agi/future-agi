@@ -18,7 +18,7 @@ import re
 import sys
 import time
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest import mock
 
@@ -40,6 +40,7 @@ from tracer.services.clickhouse.v2.adapter import (
     EXPECTED_PG_COLUMNS,
     adapt,
     row_to_tuple,
+    split_by_partition_day,
 )
 from tracer.services.clickhouse.v2.deterministic_id import (
     deterministic_trace_session_id,
@@ -473,6 +474,17 @@ def test_only_a_batch_with_a_move_inside_the_hour_turns_the_dedup_off(span_ch):
     assert span_ch.kwargs == [{"settings": {"optimize_on_insert": 0}}]
     # The shared settings are copied per insert, never changed in place.
     assert trace_writer.NO_INSERT_DEDUP == {"optimize_on_insert": 0}
+
+
+def test_a_mirror_batch_over_many_days_is_cut_into_blocks_of_100_days(span_ch):
+    # A historical import: one batch of spans that started on 150 days. One
+    # insert over more than 100 daily partitions is refused, losing them all.
+    batch = [_pg_row(**_day_fields(n)) for n in range(150)]
+    assert span_writer.mirror_spans_to_clickhouse(batch) is True
+    first, second = _span_inserts(span_ch)
+    assert [row["id"] for row in first + second] == [row["id"] for row in batch]
+    assert (len(_days(first)), len(_days(second))) == (100, 50)
+    assert span_ch.kwargs == [{}, {}]
 
 
 @pytest.mark.parametrize(
@@ -1566,10 +1578,56 @@ def test_the_tombstone_task_pages_through_every_span_of_its_traces(monkeypatch):
         calls.append((list(trace_ids), limit))
         return 3
 
+    checked: list[list[str]] = []
+
+    def recount(project_id, trace_ids):
+        checked.append(list(trace_ids))
+        return {}
+
     monkeypatch.setattr(collector_tombstones, "tombstone_spans", record)
+    monkeypatch.setattr(collector_tombstones, "live_span_counts", recount)
     monkeypatch.setattr(span_writer, "_TOMBSTONE_TRACE_CHUNK", 2)
     tombstone_trace_spans_task._original_func(PROJECT, ["t1", "t2", "t3"])
     assert calls == [(["t1", "t2"], sys.maxsize), (["t3"], sys.maxsize)]
+    # Each chunk is counted again after its tombstones, with the same ids.
+    assert checked == [["t1", "t2"], ["t3"]]
+
+
+def test_a_tombstone_task_that_leaves_spans_live_raises_for_a_retry(monkeypatch):
+    # The reads missed a row (a replica without it yet, or a mirror insert
+    # that landed after them): the task must not report success, or the
+    # deleted trace stays live with nothing left to retry it.
+    from tracer.tasks.span_tombstones import tombstone_trace_spans_task
+
+    monkeypatch.setattr(collector_tombstones, "tombstone_spans", lambda *a, **k: 1)
+    monkeypatch.setattr(
+        collector_tombstones, "live_span_counts", lambda *a, **k: {"t1": 1}
+    )
+    with capture_logs() as logs, pytest.raises(RuntimeError) as raised:
+        tombstone_trace_spans_task._original_func(PROJECT, ["t1"])
+    assert raised.value.__cause__ is None
+    (event,) = [e for e in logs if e["event"] == "span_dual_write_tombstone_failed"]
+    assert (event["n_traces"], event["n_spans"], event["error_type"]) == (
+        1,
+        1,
+        "SpansStillLive",
+    )
+
+
+def test_a_tombstone_task_whose_recount_fails_raises_without_the_error_text(
+    monkeypatch,
+):
+    from tracer.tasks.span_tombstones import tombstone_trace_spans_task
+
+    def refuse(*args, **kwargs):
+        raise RuntimeError("private span text")
+
+    monkeypatch.setattr(collector_tombstones, "tombstone_spans", lambda *a, **k: 1)
+    monkeypatch.setattr(collector_tombstones, "live_span_counts", refuse)
+    with pytest.raises(RuntimeError) as raised:
+        tombstone_trace_spans_task._original_func(PROJECT, ["t1"])
+    assert "private span text" not in str(raised.value)
+    assert raised.value.__cause__ is None
 
 
 def test_a_failed_tombstone_task_raises_without_the_error_text(monkeypatch):
@@ -1828,6 +1886,99 @@ def test_a_trace_left_live_only_under_an_old_identity_is_still_live(
     monkeypatch.setattr(collector_tombstones, "V2AnalyticsQueryService", reads)
     project = SimpleNamespace(id=PROJECT)
     assert trace_delete._still_live(project, [TRACE]) == {TRACE}
+
+
+def _day_fields(days_back, **overrides):
+    """Row fields of a span that started ``days_back`` days before ``START``."""
+    start = START - timedelta(days=days_back)
+    return {
+        "id": f"span-{days_back:03d}",
+        "start_time": start,
+        "end_time": start + timedelta(seconds=1),
+        "created_at": start,
+        "updated_at": start + timedelta(microseconds=1),
+        **overrides,
+    }
+
+
+def _days(rows):
+    """The distinct UTC ``start_time`` days (``spans`` partitions) of rows."""
+    return {row["start_time"].astimezone(UTC).date() for row in rows}
+
+
+def test_a_tombstone_page_over_many_days_is_cut_into_blocks_of_100_days(
+    span_ch, monkeypatch
+):
+    # One page of 150 spans on 150 days. ``spans`` is PARTITION BY
+    # toDate(start_time), and ClickHouse refuses an insert block over more
+    # than 100 partitions, so one insert would fail on every retry.
+    reads = _GroupingReads([_stored(10, **_day_fields(n)) for n in range(150)], span_ch)
+    monkeypatch.setattr(collector_tombstones, "V2AnalyticsQueryService", reads)
+    assert collector_tombstones.tombstone_spans(PROJECT, [TRACE], limit=1000) == 150
+    first, second = _span_inserts(span_ch)
+    assert (len(first), len(second)) == (100, 50)
+    assert (len(_days(first)), len(_days(second))) == (100, 50)
+    assert not _days(first) & _days(second)
+    assert {row["is_deleted"] for row in first + second} == {1}
+    # One row per span id in each block: both sent as before.
+    assert span_ch.kwargs == [{}, {}]
+    assert collector_tombstones.live_span_counts(PROJECT, [TRACE]) == {}
+
+
+def test_only_the_block_holding_two_rows_of_a_span_turns_the_dedup_off(
+    span_ch, monkeypatch
+):
+    # span-a has two identities inside one hour (one day, one block); the
+    # other block holds one row per span id and is sent as before.
+    moved = START + timedelta(seconds=7)
+    reads = _GroupingReads(
+        [_stored(10), _stored(20, start_time=moved)]
+        + [_stored(10, **_day_fields(n)) for n in range(1, 151)],
+        span_ch,
+    )
+    monkeypatch.setattr(collector_tombstones, "V2AnalyticsQueryService", reads)
+    assert collector_tombstones.tombstone_spans(PROJECT, [TRACE], limit=1000) == 151
+    first, second = _span_inserts(span_ch)
+    assert sorted(row["start_time"] for row in first if row["id"] == "span-a") == [
+        START,
+        moved,
+    ]
+    assert (len(_days(first)), len(_days(second))) == (100, 51)
+    assert span_ch.kwargs == [{"settings": {"optimize_on_insert": 0}}, {}]
+    assert reads.reader_live([TRACE]) == []
+
+
+def test_a_tombstone_page_within_100_days_is_still_one_insert(span_ch, monkeypatch):
+    reads = _GroupingReads([_stored(10, **_day_fields(n)) for n in range(100)], span_ch)
+    monkeypatch.setattr(collector_tombstones, "V2AnalyticsQueryService", reads)
+    assert collector_tombstones.tombstone_spans(PROJECT, [TRACE], limit=1000) == 100
+    (sent,) = _span_inserts(span_ch)
+    assert len(_days(sent)) == 100
+    assert span_ch.kwargs == [{}]
+
+
+def test_partition_days_are_utc_days_of_aware_and_naive_start_times():
+    at = CH_INSERT_COLUMNS.index("start_time")
+
+    def row(start):
+        values = [None] * (len(CH_INSERT_COLUMNS) + 1)
+        values[at] = start
+        return tuple(values)
+
+    # 23:30 at UTC-5 is 04:30 UTC the next day, the day of the naive row
+    # (taken as UTC, the column's zone); the last row is a day later.
+    utc_minus_5 = timezone(-timedelta(hours=5))
+    late_evening = row(datetime(2026, 5, 1, 23, 30, tzinfo=utc_minus_5))
+    naive = row(datetime(2026, 5, 2, 1, 0))
+    next_day = row(datetime(2026, 5, 3, 0, 0, tzinfo=UTC))
+    assert split_by_partition_day([late_evening, naive, next_day], max_days=1) == [
+        [late_evening, naive],
+        [next_day],
+    ]
+    assert split_by_partition_day([late_evening, naive, next_day]) == [
+        [late_evening, naive, next_day]
+    ]
+    assert split_by_partition_day([]) == []
 
 
 def test_the_tombstone_task_is_registered_with_the_worker():

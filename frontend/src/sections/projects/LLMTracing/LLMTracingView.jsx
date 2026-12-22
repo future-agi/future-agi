@@ -311,7 +311,7 @@ import {
   useCreateSavedView,
   useUpdateWorkspaceSavedView,
   useGetSavedViews,
-  DEFAULT_VIEW_NAME,
+  defaultViewNameFor,
   findOwnDefaultView,
   tabTypeForSelectedTab,
 } from "src/api/project/saved-views";
@@ -3530,7 +3530,18 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
           visibility: "project",
           config: configPayload,
         },
-        onDone,
+        {
+          ...onDone,
+          onSuccess: () => {
+            if (!isUserMode) {
+              navigate(
+                `/dashboard/observe/${observeId}/llm-tracing?tab=view-${existingDefault.id}&selectedTab=${selectedTab}`,
+                { replace: true },
+              );
+            }
+            onDone.onSuccess();
+          },
+        },
       );
       return;
     }
@@ -3538,7 +3549,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     createSavedView(
       {
         project_id: observeId,
-        name: DEFAULT_VIEW_NAME,
+        name: defaultViewNameFor(tabType),
         tab_type: tabType,
         visibility: "project",
         config: configPayload,
