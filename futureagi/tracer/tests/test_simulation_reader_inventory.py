@@ -2362,6 +2362,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
     },
     "tracer.services.clickhouse.v2.span_reader": {
+        "CHSpanReader._newest_copies": filed(
+            BY_ID_ALONE,
+            why=(
+                "reads again, within the caller's own where clause, the span ids "
+                "that came back more than once in the rows list_by_trace read"
+            ),
+        ),
         "CHSpanReader._roots_resolved": filed(
             BY_ID_ALONE,
             why=(
@@ -3826,6 +3833,10 @@ BY_ID_WITHOUT_AN_ID = {
     ),
     "tracer.services.clickhouse.v2.span_reader:_export_select_sql": (
         "reads only the span ids that export_fields_by_ids names in the where clause"
+    ),
+    "tracer.services.clickhouse.v2.span_reader:CHSpanReader._newest_copies": (
+        "takes the ids from the rows it is given and adds them to the where clause "
+        "of the trace read that returned them"
     ),
     "tracer.services.clickhouse.cluster_rca_spans:_latest_spans": (
         "wraps the root-cause agent's reads, which name the trace ids or the "

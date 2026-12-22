@@ -2,15 +2,16 @@
 
 A suggestion that holds a URL is decided when its page is read, and is served
 only where at least one of its source traces keeps its recordings. Its source
-traces are the traces of the page's projects whose spans hold the value under
-the property (``_SOURCE_TRACES_SQL``), at most
+traces are the traces of the page's projects whose live spans hold the value
+under the property (``_SOURCE_TRACES_SQL``), at most
 ``PROPERTY_CATALOG_URL_SOURCE_TRACES`` distinct ones, the most recent first,
 each decided by the recording evidence read
 (``tracer.services.simulation_recordings.read_trace_evidence``) as every
 trace-wide surface decides its traces. A value whose every source trace read is
-withheld is left out. A value with no source, of a type the source statement
-does not address, or whose verdict is not reached is left out too, and the
-page is reported incomplete (``PropertyCatalogValuePage.complete``). One read
+withheld, or that only deleted spans hold, is left out. A value with no source,
+of a type the source statement does not address, or whose verdict is not
+reached is left out too, and the page is reported incomplete
+(``PropertyCatalogValuePage.complete``). One read
 verifies at most ``PROPERTY_CATALOG_URL_VALUES_PER_READ`` such values: a page
 holding more ends before the next one. A cursor resumes after the last value
 served; the values examined after it are examined again by the next read. Where
@@ -95,32 +96,49 @@ _OMITTED = "omitted"
 # The source traces of the values of one statement: for each value, at most
 # ``{traces}`` distinct traces of the listed projects one of whose spans holds
 # it, each once with its most recent such span, within that value's own bounds
-# (microseconds), ordered by value, then most recent first, then by trace.
+# (microseconds), ordered by value, then live traces first, then most recent
+# first, then by trace.
 # ``{value}`` and ``{held}`` are one fixed pair of ``_source_columns``; every
-# value, key, project and bound is a bound parameter. ``sv_resource_mark`` is
-# set where any stored row of the trace holding the value has a resource path
+# value, key, project and bound is a bound parameter. ``sv_live`` is 1 where
+# the newest version of at least one such span is not a deletion: a deletion
+# is stored as a copy of the span's newest row, so it holds the value too, and
+# older rows stay readable until a merge. Only rows holding the value are
+# compared, so a span whose value changed before it was deleted counts as live
+# for the older value until that merge. ``sv_resource_mark`` is set where any
+# stored row of the trace holding the value, live or not, has a resource path
 # that is a simulation mark or link key (``{resource_mark}``); it only starts
 # the evidence read and is never served.
-_SOURCE_TRACES_SQL = """WITH %(sv_values)s AS sv_wanted,
-    %(sv_lows)s AS sv_low,
-    %(sv_highs)s AS sv_high
-SELECT {value} AS sv_value,
-    toString(project_id) AS sv_project_id,
-    trace_id AS sv_trace_id,
-    max(start_time) AS sv_last,
-    max({resource_mark}) AS sv_resource_mark
-FROM spans
-PREWHERE project_id IN %(sv_projects)s
-    AND start_time >= fromUnixTimestamp64Micro(toInt64(%(sv_from)s), 'UTC')
-    AND start_time <= fromUnixTimestamp64Micro(toInt64(%(sv_to)s), 'UTC')
-WHERE {held}
-    AND has(sv_wanted, sv_value)
-    AND toUnixTimestamp64Micro(start_time)
-        >= arrayElement(sv_low, indexOf(sv_wanted, sv_value))
-    AND toUnixTimestamp64Micro(start_time)
-        <= arrayElement(sv_high, indexOf(sv_wanted, sv_value))
+_SOURCE_TRACES_SQL = """SELECT sv_value,
+    sv_project_id,
+    sv_trace_id,
+    max(sv_span_last) AS sv_last,
+    max(sv_span_mark) AS sv_resource_mark,
+    max(sv_span_live) AS sv_live
+FROM (
+    WITH %(sv_values)s AS sv_wanted,
+        %(sv_lows)s AS sv_low,
+        %(sv_highs)s AS sv_high
+    SELECT {value} AS sv_value,
+        toString(project_id) AS sv_project_id,
+        trace_id AS sv_trace_id,
+        start_time AS sv_span_last,
+        max({resource_mark}) AS sv_span_mark,
+        argMax(is_deleted, _version) = 0 AS sv_span_live
+    FROM spans
+    PREWHERE project_id IN %(sv_projects)s
+        AND start_time >= fromUnixTimestamp64Micro(toInt64(%(sv_from)s), 'UTC')
+        AND start_time <= fromUnixTimestamp64Micro(toInt64(%(sv_to)s), 'UTC')
+    WHERE {held}
+        AND has(sv_wanted, sv_value)
+        AND toUnixTimestamp64Micro(start_time)
+            >= arrayElement(sv_low, indexOf(sv_wanted, sv_value))
+        AND toUnixTimestamp64Micro(start_time)
+            <= arrayElement(sv_high, indexOf(sv_wanted, sv_value))
+    GROUP BY sv_value, sv_project_id, observation_type, service_name, start_time,
+        sv_trace_id, id
+)
 GROUP BY sv_value, sv_project_id, sv_trace_id
-ORDER BY sv_value, sv_last DESC, sv_project_id, sv_trace_id
+ORDER BY sv_value, sv_live DESC, sv_last DESC, sv_project_id, sv_trace_id
 LIMIT {traces} BY sv_value"""
 
 
@@ -152,7 +170,8 @@ class PropertyCatalogValuePage:
     query_count: int
     # False where a value holding a URL was left out without a verdict (no
     # source, a type the source statement does not address, or a read or
-    # lookup that failed); a value its verdict withholds leaves it True.
+    # lookup that failed); a value its verdict withholds, or that only deleted
+    # spans hold, leaves it True.
     complete: bool = True
 
 
@@ -392,9 +411,9 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
     ) -> list[str]:
         """What each value holding a URL comes to: ``_SERVED`` where one of
         its source traces keeps its recordings, ``_WITHHELD`` where every
-        source trace read is withheld, and ``_OMITTED`` where it has no
-        source, its type is not addressed by the source statement, or no
-        verdict is reached.
+        source trace read is withheld or only deleted spans hold it, and
+        ``_OMITTED`` where it has no source, its type is not addressed by the
+        source statement, or no verdict is reached.
 
         Sources are looked for within ``PROPERTY_CATALOG_URL_SOURCE_WINDOW``
         of each value's ``last_seen`` first, then over its whole seen range
@@ -464,7 +483,8 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
                     or len(keys) >= limit
                     or _micros(value.first_seen) >= _micros(value.last_seen)
                 ):
-                    verdicts[index] = _WITHHELD if keys else _OMITTED
+                    # No live trace, but listed: only deleted spans hold it.
+                    verdicts[index] = _WITHHELD if index in sources else _OMITTED
                 else:
                     undecided.append(index)
             todo = undecided
@@ -486,7 +506,9 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
         scope's projects only, each value within its own ``bounds``
         (``_SOURCE_TRACES_SQL``), in statements whose inlined text stays
         under the evidence read's statement bound, under the catalog
-        deadline and the evidence read's own settings."""
+        deadline and the evidence read's own settings. A value that only
+        deleted spans hold is listed with no trace; one no span holds is not
+        listed."""
         from tracer.services import simulation_recordings as recordings
 
         value_sql, held_sql = columns
@@ -534,6 +556,8 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
                     row["sv_project_id"], row["sv_trace_id"]
                 )
                 keys = found.setdefault(index, [])
+                if not row.get("sv_live", 1):
+                    continue
                 if key not in keys and len(keys) < limit:
                     keys.append(key)
                 if key in keys and row.get("sv_resource_mark"):

@@ -1924,6 +1924,16 @@ class _SourceStore:
             },
         )
 
+    def delete(self, project, trace):
+        """Delete every span of a trace as the application does: a copy of
+        each stored row, marked deleted, at a newer version."""
+        self.spans.execute(
+            "INSERT INTO spans SELECT * REPLACE "
+            "(1 AS is_deleted, _version + 1 AS _version) FROM spans "
+            "WHERE project_id = toUUID(%(project)s) AND trace_id = %(trace)s",
+            {"project": project, "trace": trace},
+        )
+
     def index(self, scope, seen, *, key=_URL_KEY, source_kind="custom_attribute"):
         """Index each value of ``seen`` (value: its first and last sighting)
         under ``key`` in the scope's first project, as the collector does."""
@@ -2686,6 +2696,57 @@ def test_catalog_reads_source_traces_only_in_the_page_scope(
 
 @pytest.mark.integration
 @pytest.mark.django_db
+def test_catalog_leaves_out_a_url_only_deleted_spans_hold(
+    catalog_sources, organization, workspace
+):
+    _withheld_call(organization, workspace)
+    scope = _source_scope()
+    (project,) = scope["project_ids"]
+    gone = "https://files.example.test/deleted.pdf"
+    kept = "https://files.example.test/still-live.pdf"
+    deleted, live = uuid4().hex, uuid4().hex
+    earlier = _AT - timedelta(days=2)
+    catalog_sources.span(project, deleted, at=_AT, value=gone)
+    catalog_sources.span(project, deleted, at=_AT, value=kept)
+    # Another trace holds the second URL, long before its last sighting.
+    catalog_sources.span(project, live, at=earlier, value=kept)
+    catalog_sources.index(scope, {gone: (_AT, _AT), kept: (earlier, _AT)})
+    (before,) = _read_all(catalog_sources.reader(organization), scope)
+    assert set(_served([before])) == {gone, kept} and before.complete
+
+    catalog_sources.delete(project, deleted)
+
+    # The deletion is a verdict, not a failed check: the page is complete.
+    (page,) = _read_all(catalog_sources.reader(organization), scope)
+    assert _served([page]) == [kept] and page.complete
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_catalog_does_not_serve_a_withheld_url_for_a_deleted_trace(
+    catalog_sources, organization, workspace
+):
+    withheld = _withheld_call(organization, workspace)
+    scope = _source_scope()
+    (project,) = scope["project_ids"]
+    url = "https://files.example.test/withheld-and-deleted.wav"
+    linked, deleted = uuid4().hex, uuid4().hex
+    catalog_sources.span(project, linked, at=_AT, value=url)
+    catalog_sources.span(project, linked, at=_AT, link=withheld)
+    # A trace that keeps its recordings holds the URL too, until it is deleted.
+    catalog_sources.span(project, deleted, at=_AT, value=url)
+    catalog_sources.index(scope, {url: (_AT, _AT)})
+    (before,) = _read_all(catalog_sources.reader(organization), scope)
+    assert _served([before]) == [url]
+
+    catalog_sources.delete(project, deleted)
+
+    (page,) = _read_all(catalog_sources.reader(organization), scope)
+    assert _served([page]) == [] and page.complete
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
 def test_catalog_reads_a_system_model_url_from_its_own_column(
     catalog_sources, organization, workspace
 ):
@@ -2790,6 +2851,37 @@ def test_catalog_omits_a_url_of_a_type_its_source_statement_cannot_address():
     # An array member is never matched to a source trace, so it is left out
     # and the page reads as incomplete.
     assert page.values == () and page.complete is False
+
+
+@pytest.mark.parametrize("found", [True, False], ids=["deleted", "no_source"])
+def test_catalog_page_is_complete_only_where_the_missing_url_was_deleted(found):
+    url = "https://files.example.test/deleted.pdf"
+    # A single-instant seen range: the first source pass decides the verdict.
+    row = value_row(url)
+    row["first_seen"] = row["last_seen"]
+
+    def execute(sql, params, settings, timeout_ms):
+        assert _SOURCE_MARK in sql, "a deleted trace starts no evidence read"
+        if not found:
+            return []
+        return [
+            {
+                "sv_value": url,
+                "sv_project_id": SCOPE["project_ids"][0],
+                "sv_trace_id": uuid4().hex,
+                "sv_last": _AT,
+                "sv_resource_mark": 1,
+                "sv_live": 0,
+            }
+        ]
+
+    page = PropertyCatalogValueReader(
+        Executor([{"attribute_type": "string"}], [row]),
+        catalog_database="test_index",
+        trace_execute=execute,
+    ).read_page(scope=SCOPE, query=VALUE_QUERY, page_size=10)
+
+    assert page.values == () and page.complete is found
 
 
 class _SourceDriver:
