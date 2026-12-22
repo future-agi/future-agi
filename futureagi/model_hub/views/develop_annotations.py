@@ -2,6 +2,7 @@ import ast
 import json
 import traceback
 import uuid
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -2180,7 +2181,6 @@ class AnnotationSummaryView(APIView):
             # A scoped read (e.g. one split) must not overwrite the
             # dataset-wide cache kept on the label.
             return vocab, top_20, min_len, max_len, avg_len
-        existing_metadata = label.metadata
         existing_metadata = label.metadata or {}
         existing_metadata[str(dataset_id)] = {
             "vocab": vocab,
@@ -2288,7 +2288,7 @@ class AnnotationSummaryView(APIView):
                 completion_eta_seconds = remaining_rows / total_throughput
 
             records = header_df.to_dict(orient="records")
-            result = {"labels": []}
+            result: dict[str, Any] = {"labels": []}
 
             agreements = []
             for r in records:

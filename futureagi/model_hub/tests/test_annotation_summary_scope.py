@@ -329,8 +329,10 @@ class TestQueryValidation:
         [
             "split_ids=not-a-uuid",
             "split_ids=",
-            f"split_ids={uuid.uuid4()},",
-            f"split_ids={uuid.uuid4()}&split_ids={uuid.uuid4()}",
+            # Fixed ids: xdist workers must collect identical test ids.
+            "split_ids=00000000-0000-4000-8000-000000000001,",
+            "split_ids=00000000-0000-4000-8000-000000000001"
+            "&split_ids=00000000-0000-4000-8000-000000000002",
             "version=not-a-version",
             "version=",
             "version=-1",

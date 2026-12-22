@@ -47,11 +47,11 @@ def resolve_summary_row_ids(dataset, query):
         if isinstance(version, int):
             # Numbers are stable positions that count deleted predecessors,
             # the same numbering the version list shows.
+            numbered = versions.annotate(**dataset_version_order())
             exists = (
                 version <= MAX_VERSION_NUMBER
-                and versions.annotate(**dataset_version_order())
-                .filter(number=version)
-                .exists()
+                # django-stubs cannot see the annotated "number" field.
+                and numbered.filter(number=version).exists()  # type: ignore[misc]
             )
         else:
             exists = versions.filter(pk=version).exists()

@@ -6,6 +6,7 @@ from uuid import UUID
 from rest_framework import serializers
 
 MAX_SUMMARY_SPLITS = 100
+SCOPE_PARAMS = ("split_ids", "version")
 
 
 class UUIDCSVField(serializers.CharField):
@@ -57,7 +58,7 @@ class DatasetSummaryQuerySerializer(serializers.Serializer):
         if hasattr(data, "getlist"):
             repeated = {
                 key: ["Supply each parameter once."]
-                for key in self.fields
+                for key in SCOPE_PARAMS
                 if len(data.getlist(key)) > 1
             }
             if repeated:
@@ -65,5 +66,5 @@ class DatasetSummaryQuerySerializer(serializers.Serializer):
             # Query parameters are not HTML form fields: an explicit blank
             # (``?split_ids=``) must fail validation rather than be treated
             # as an omitted value, which would summarize the whole dataset.
-            data = {key: data.get(key) for key in self.fields if key in data}
+            data = {key: data.get(key) for key in SCOPE_PARAMS if key in data}
         return super().to_internal_value(data)
