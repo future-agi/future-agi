@@ -891,8 +891,7 @@ jobs:
         run: |
           df -h / /mnt
           cat /tmp/e2e-pull.log || true
-          bin/e2e ps
-          bin/e2e logs --tail 200
+          bin/e2e failure-report
 
   report:
     # One report for all shards of a stack, and the proof that sharding dropped

@@ -215,3 +215,21 @@ test("the hosted cohorts are exactly the manifest's, and a merge group starts th
     `\${{ github.event_name == 'merge_group' && ${cohorts} || contains(fromJSON('${allowed}'), vars.E2E_SKILLS_MAX_PARALLEL) && fromJSON(vars.E2E_SKILLS_MAX_PARALLEL) || ${Math.ceil(cohorts / 2)} }}`,
   );
 });
+
+test("both E2E failure dumps use the dependency-only report", () => {
+  const profile = parse(
+    readFileSync(
+      new URL("../../.github/workflows/e2e-stack-profile.yml", import.meta.url),
+      "utf8",
+    ),
+  );
+  for (const { jobs } of [workflow, profile]) {
+    const dumps = Object.values(jobs)
+      .flatMap((job) => job.steps ?? [])
+      .filter((step) => step.name === "Dump stack state on failure");
+    assert.equal(dumps.length, 1);
+    assert.equal(dumps[0].if, "failure()");
+    assert.match(dumps[0].run, /^bin\/e2e failure-report$/m);
+    assert.doesNotMatch(dumps[0].run, /\blogs\b/);
+  }
+});
