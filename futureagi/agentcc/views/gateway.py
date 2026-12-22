@@ -124,6 +124,7 @@ from agentcc.serializers.provider_credential import (
     aws_key_id_error,
     aws_key_pair_error,
     changes_destination,
+    cohere_compatibility_format_error,
     credential_name_error,
     credential_type_error,
     extra_config_type_error,
@@ -1627,6 +1628,11 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 )
             except ValueError as e:
                 return self._gm.bad_request(str(e))
+            if format_reason := cohere_compatibility_format_error(
+                provider_config.get("api_format"),
+                provider_config.get("base_url", ""),
+            ):
+                return self._gm.bad_request(format_reason)
 
             from integrations.services.credentials import CredentialManager
 
