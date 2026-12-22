@@ -131,14 +131,14 @@ def test_user_list_and_manage_team_read_membership_role_not_stale_user_field():
 
     list_resp = client.get("/accounts/user/list/", {"workspace_id": str(ws.id)})
     assert list_resp.status_code == status.HTTP_200_OK, list_resp.content
-    rows = list_resp.json()["result"]["results"]
+    rows = list_resp.json()["results"]
     by_id = {row["id"]: row for row in rows}
     assert by_id[str(primary_member.id)]["role"] == OrganizationRoles.ADMIN
     assert by_id[str(invited_member.id)]["role"] == OrganizationRoles.MEMBER
 
     team_resp = client.get(f"/accounts/team/users/?workspace_id={ws.id}")
     assert team_resp.status_code == status.HTTP_200_OK, team_resp.content
-    team_rows = team_resp.json()["result"]["users"]
+    team_rows = team_resp.json()["result"]["results"]
     team_by_id = {row["id"]: row for row in team_rows}
     assert team_by_id[str(primary_member.id)]["role"] == OrganizationRoles.ADMIN
     assert team_by_id[str(invited_member.id)]["role"] == OrganizationRoles.MEMBER
@@ -186,8 +186,9 @@ def test_user_info_and_list_organizations_reflect_membership_level():
     tool = ListOrganizationsTool()
     ctx = ToolContext(user=member, organization=org, workspace=ws)
     tool_result = tool.execute(EmptyInput(), ctx)
-    assert tool_result.success is True
-    orgs_by_id = {entry["id"]: entry for entry in tool_result.data}
+    assert tool_result.is_error is False
+    assert tool_result.data is not None
+    orgs_by_id = {entry["id"]: entry for entry in tool_result.data["organizations"]}
     assert orgs_by_id[str(org.id)]["role"] == OrganizationRoles.ADMIN
     assert orgs_by_id[str(second_org.id)]["role"] == OrganizationRoles.MEMBER_VIEW_ONLY
 

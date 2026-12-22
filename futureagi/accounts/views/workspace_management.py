@@ -2830,7 +2830,7 @@ class ManageTeamView(APIView):
                 resolved_org_role = user_obj.get_organization_role(organization)
                 if user_obj.organization == organization:
                     user["membership_type"] = "primary"
-                    # Return workspace role if org role is None, otherwise return org role
+                    # Return org role when set, else fall back to workspace role
                     if resolved_org_role:
                         user["role"] = resolved_org_role
                     elif workspace:
