@@ -70,6 +70,7 @@ from rest_framework.views import APIView, set_rollback
 
 from accounts.authentication import APIKeyAuthentication
 from accounts.models.organization import Organization
+from accounts.permissions import RefusesMcpKey
 from agentcc.auto_reload_terms import (
     AUTO_RELOAD_CONSENT_TERMS,
     AUTO_RELOAD_CONSENT_VERSION,
@@ -997,6 +998,7 @@ class _ManagedCreditsView(APIView):
 
 
 class _CsvExportView(_ManagedCreditsView):
+    permission_classes = [IsAuthenticated, IsOrgGatewayAdmin, RefusesMcpKey]
     renderer_classes = [JSONRenderer, CsvRenderer]
 
     def finalize_response(self, request, response, *args, **kwargs):

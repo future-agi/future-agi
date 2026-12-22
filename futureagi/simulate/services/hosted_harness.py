@@ -4,7 +4,8 @@ import hashlib
 import json
 import secrets
 import uuid
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -28,6 +29,7 @@ from django.db.models.functions import Greatest
 from django.utils import timezone
 
 from simulate.constants.hosted_harness import EGRESS_BLOCKED
+from simulate.held_back_metadata import FULL_SCOPE_READ_AT
 from simulate.models import (
     AgentFixRun,
     AgentVersion,
@@ -579,6 +581,10 @@ def create_hosted_job(
             max_artifact_bytes=normalized["artifacts"]["max_artifact_bytes"],
             deadline_at=now + timedelta(seconds=duration),
             content_updated_at=now,
+            # Never taken from a payload or another job: only the creation of a build
+            # made from a row recorded at build time marks it, in its ``on_create``.
+            recorded_build_runtime=None,
+            recorded_build_digest=None,
         )
         normalized["job_id"] = str(job.id)
         job.payload = normalized
@@ -603,6 +609,7 @@ def run_idempotency_key(environment: HostedHarnessJob, idempotency_key: str) -> 
 # The environment's own bookkeeping, which a job made from its payload must not carry:
 # its build spend would be billed again and its markers would act on the new job.
 RUN_DROPPED_METADATA = (
+    FULL_SCOPE_READ_AT,
     "build_source_selection",
     "build_source_pin",
     "source_review_id",
@@ -2704,6 +2711,7 @@ def load_ids(
             environment_id=str(environment.id),
             agent_version_id=str(agent_version_id),
         )
+    from simulate.services.harness_agent_versions import lent_side_row
     from simulate.services.harness_versioning.backfill import effective_runtime
 
     runtimes = HarnessAgentVersionRuntime.no_workspace_objects.filter(
@@ -2717,8 +2725,10 @@ def load_ids(
                 output_field=BooleanField(),
             )
         )
+    # A row a build recorded is no row here unless this is the build made from it:
+    # an environment pinned to the version before the record runs its own agent.
     runtime = (
-        effective_runtime(environment, runtimes.first())
+        effective_runtime(environment, lent_side_row(environment, runtimes.first()))
         if agent_version is not None
         else None
     )
@@ -3258,7 +3268,11 @@ def rerun_calls_in_run(
         PREALLOCATED_CALL_METADATA_KEYS,
     )
     from simulate.services.call_rerun import clear_calls_for_rerun
-    from simulate.services.harness_agent_versions import _side_row, values_gate
+    from simulate.services.harness_agent_versions import (
+        _side_row,
+        lent_side_row,
+        values_gate,
+    )
     from simulate.services.harness_versioning.backfill import effective_runtime
     from simulate.services.hosted_harness_ingress import public_base_url
     from simulate.temporal.client import hosted_harness_gateway_workflow_running
@@ -3318,8 +3332,11 @@ def rerun_calls_in_run(
         agent_version_id__isnull=False,
     ).first()
     if pinned is not None:
-        # The re-run keeps its run's versions, so this needs no lock.
-        values_gate(effective_runtime(pinned, _side_row(pinned.agent_version_id)))
+        # The re-run keeps its run's versions, so this needs no lock. A row a build
+        # recorded is none unless the run's environment is the build made from it.
+        environment = pinned.environment if pinned.environment_id else pinned
+        runtime = lent_side_row(environment, _side_row(pinned.agent_version_id))
+        values_gate(effective_runtime(pinned, runtime))
     with transaction.atomic():
         from simulate.services.harness_usage import (
             admit_harness_call_run,
@@ -3562,7 +3579,11 @@ def resume_run(
     )
     from simulate.services.call_rerun import clear_calls_for_rerun
     from simulate.services.credit_cap_migration import job_dollar_cap
-    from simulate.services.harness_agent_versions import _side_row, values_gate
+    from simulate.services.harness_agent_versions import (
+        _side_row,
+        lent_side_row,
+        values_gate,
+    )
     from simulate.services.harness_usage import (
         is_cloud_billing_active,
         resolve_run_limit,
@@ -3602,9 +3623,11 @@ def resume_run(
         initial_job.environment_version_id is not None
         and initial_job.agent_version_id is not None
     ):
-        values_gate(
-            effective_runtime(initial_job, _side_row(initial_job.agent_version_id))
+        environment = (
+            initial_job.environment if initial_job.environment_id else initial_job
         )
+        runtime = lent_side_row(environment, _side_row(initial_job.agent_version_id))
+        values_gate(effective_runtime(initial_job, runtime))
 
     with transaction.atomic():
         from simulate.services.harness_usage import (
@@ -5874,6 +5897,16 @@ def _derive_agent_name_from_job(job: HostedHarnessJob) -> str:
     return _derive_name_from_job(job)
 
 
+@contextmanager
+def lock_job_for_payload_update(job: HostedHarnessJob) -> Iterator[None]:
+    """Merge changes into the current payload, not a snapshot from before the lock."""
+    with transaction.atomic():
+        job.refresh_from_db(
+            from_queryset=HostedHarnessJob._base_manager.select_for_update()
+        )
+        yield
+
+
 @primary_required
 def provision_scenarios(
     attempt: HostedHarnessAttempt, payload: dict[str, Any]
@@ -5907,9 +5940,11 @@ def provision_job_scenarios(
         and job.test_execution_id is None
     ):
         # A build holds what its harness built; the count it was asked for was the starting brief.
-        job.scenario_count = len(persona_keys)
-        job.payload = {**(job.payload or {}), "scenario_count": len(persona_keys)}
-        job.save(update_fields=["scenario_count", "payload", "updated_at"])
+        with lock_job_for_payload_update(job):
+            if job.environment_id is None and job.test_execution_id is None:
+                job.scenario_count = len(persona_keys)
+                job.payload["scenario_count"] = job.scenario_count
+                job.save(update_fields=["scenario_count", "payload", "updated_at"])
     if len(persona_keys) != job.scenario_count:
         raise HostedHarnessError(
             "scenario_count_mismatch",
