@@ -10,6 +10,7 @@ from typing import Any, List, Optional
 from unittest import mock
 
 import pytest
+from clickhouse_driver.errors import ErrorCodes, ServerException
 from django.conf import settings
 from django.core import mail
 from django.test import override_settings
@@ -18,6 +19,7 @@ from structlog.testing import capture_logs
 
 from tfc.utils.error_codes import get_error_message
 from tracer.models.monitor import MonitorMetricTypeChoices, UserAlertMonitorLog
+from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 from tracer.utils import monitor as monitor_mod
 from tracer.utils.monitor import (
     MONITOR_CH_SETTINGS,
@@ -136,6 +138,36 @@ def test_metric_value_passthrough_and_ch_settings(user_alert_monitor) -> None:
     _, kwargs = patcher.ch_instance.execute_ch_query.call_args
     assert kwargs["timeout_ms"] == MONITOR_QUERY_TIMEOUT_MS
     assert kwargs["settings"] == MONITOR_CH_SETTINGS
+
+
+def test_both_statements_of_a_check_carry_server_limits(user_alert_monitor) -> None:
+    """The limits reach ClickHouse: the application read policy keeps the
+    memory cap and sends the execution cap, which ends before the next run of
+    ``check_alerts`` 60 s later."""
+    from tracer.services.clickhouse.application_read_policy import (
+        application_read_context,
+        application_read_settings,
+    )
+
+    _set_percentage_change(user_alert_monitor, "greater_than", 50)
+    patcher = _patch_ch(
+        [
+            _ch_result([{"value": 1.0}]),
+            _ch_result([{"mean": 1.0, "stddev": 0.0}]),
+        ]
+    )
+    with patcher:
+        _process_monitor(user_alert_monitor, timezone.now())
+    calls = patcher.ch_instance.execute_ch_query.call_args_list
+    assert len(calls) == 2
+    for call in calls:
+        with application_read_context(
+            execution_cap_ms=call.kwargs["server_execution_cap_ms"]
+        ):
+            sent = application_read_settings(call.kwargs["settings"])
+        assert sent["max_execution_time"] == MONITOR_QUERY_TIMEOUT_MS / 1000 < 60
+        assert sent["timeout_overflow_mode"] == "throw"
+        assert sent["max_memory_usage"] == 8 * 1024**3
 
 
 def test_none_value_suppresses_thresholds(user_alert_monitor) -> None:
@@ -270,6 +302,75 @@ def test_failure_raises_for_temporal_retry(user_alert_monitor) -> None:
     with _patch_ch([RuntimeError("CH timeout")]):
         with pytest.raises(RuntimeError):
             task_fn(str(user_alert_monitor.id), timezone.now().isoformat())
+
+
+def _stopped_at_the_time_limit() -> ReadDeadlineExceeded:
+    # As AnalyticsQueryService raises it for a statement with an execution cap.
+    stopped = ReadDeadlineExceeded("ClickHouse statement exceeded its execution cap")
+    stopped.__cause__ = ServerException("stopped", ErrorCodes.TIMEOUT_EXCEEDED)
+    return stopped
+
+
+@pytest.mark.parametrize("stopped_statement", ["value", "history"])
+def test_check_stopped_at_its_time_limit_changes_no_alert(
+    user_alert_monitor, stopped_statement: str
+) -> None:
+    """No value was read, so nothing fires, nothing is added to or resolved in
+    the alert log, and the check waits for its next turn without a retry."""
+    _set_percentage_change(user_alert_monitor, "greater_than", 50)
+    open_entry = UserAlertMonitorLog.objects.create(
+        alert=user_alert_monitor, type="critical", message="an earlier alert"
+    )
+    results: List[Any] = [_stopped_at_the_time_limit()]
+    if stopped_statement == "history":
+        results.insert(0, _ch_result([{"value": 1_000_000.0}]))
+    patcher = _patch_ch(results)
+    with patcher, capture_logs() as logs:
+        process_monitor_task._original_func(
+            str(user_alert_monitor.id), timezone.now().isoformat()
+        )
+    assert results == []
+    skipped = [e for e in logs if e["event"] == "monitor_check_not_evaluated"]
+    assert [e["retry"] for e in skipped] == [False]
+    assert skipped[0]["error_code"] == ErrorCodes.TIMEOUT_EXCEEDED
+    open_entry.refresh_from_db()
+    assert not open_entry.resolved
+    assert UserAlertMonitorLog.objects.count() == 1
+    monitor_mod._send_alert_email.assert_not_called()
+    monitor_mod._send_slack_notification.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "alert_frequency,error",
+    [
+        # The next check is a day away: the task's retries read this window.
+        pytest.param(1440, _stopped_at_the_time_limit(), id="daily-time-limit"),
+        # Pressure on the server can pass within the retries.
+        pytest.param(
+            5,
+            ServerException("memory", ErrorCodes.MEMORY_LIMIT_EXCEEDED),
+            id="memory",
+        ),
+        pytest.param(
+            5,
+            ServerException("busy", ErrorCodes.TOO_MANY_SIMULTANEOUS_QUERIES),
+            id="too-many-queries",
+        ),
+    ],
+)
+def test_check_that_may_pass_on_a_retry_raises_without_an_alert(
+    user_alert_monitor, alert_frequency: int, error: Exception
+) -> None:
+    user_alert_monitor.alert_frequency = alert_frequency
+    user_alert_monitor.save()
+    with _patch_ch([error]), capture_logs() as logs:
+        with pytest.raises(type(error)):
+            process_monitor_task._original_func(
+                str(user_alert_monitor.id), timezone.now().isoformat()
+            )
+    skipped = [e for e in logs if e["event"] == "monitor_check_not_evaluated"]
+    assert [e["retry"] for e in skipped] == [True]
+    assert UserAlertMonitorLog.objects.count() == 0
 
 
 def test_content_filter_that_cannot_be_read_returns_without_retry(
@@ -693,10 +794,10 @@ def _make_monitor(user_alert_monitor, **kw):
 def test_check_alerts_dispatches_due_and_stamps(user_alert_monitor) -> None:
     # last_checked_at is NULL -> due; must be stamped and dispatched.
     assert user_alert_monitor.last_checked_at is None
-    with mock.patch.object(monitor_mod.process_monitor_task, "delay") as delay:
+    with mock.patch.object(monitor_mod.process_monitor_task, "apply_async") as start:
         monitor_mod.check_alerts._original_func()
-    assert delay.call_count == 1
-    assert delay.call_args[0][0] == user_alert_monitor.id
+    assert start.call_count == 1
+    assert start.call_args.kwargs["args"][0] == user_alert_monitor.id
     user_alert_monitor.refresh_from_db()
     assert user_alert_monitor.last_checked_at is not None
 
@@ -704,26 +805,26 @@ def test_check_alerts_dispatches_due_and_stamps(user_alert_monitor) -> None:
 def test_check_alerts_skips_recently_checked(user_alert_monitor) -> None:
     user_alert_monitor.last_checked_at = timezone.now()
     user_alert_monitor.save()
-    with mock.patch.object(monitor_mod.process_monitor_task, "delay") as delay:
+    with mock.patch.object(monitor_mod.process_monitor_task, "apply_async") as start:
         monitor_mod.check_alerts._original_func()
-    assert delay.call_count == 0
+    assert start.call_count == 0
 
 
 def test_check_alerts_redispatches_stale(user_alert_monitor) -> None:
     # Checked longer than alert_frequency (60 min) ago -> due again.
     user_alert_monitor.last_checked_at = timezone.now() - timedelta(minutes=61)
     user_alert_monitor.save()
-    with mock.patch.object(monitor_mod.process_monitor_task, "delay") as delay:
+    with mock.patch.object(monitor_mod.process_monitor_task, "apply_async") as start:
         monitor_mod.check_alerts._original_func()
-    assert delay.call_count == 1
+    assert start.call_count == 1
 
 
 def test_check_alerts_skips_muted(user_alert_monitor) -> None:
     user_alert_monitor.is_mute = True
     user_alert_monitor.save()
-    with mock.patch.object(monitor_mod.process_monitor_task, "delay") as delay:
+    with mock.patch.object(monitor_mod.process_monitor_task, "apply_async") as start:
         monitor_mod.check_alerts._original_func()
-    assert delay.call_count == 0
+    assert start.call_count == 0
 
 
 def test_check_alerts_one_bad_dispatch_does_not_drop_rest(
@@ -732,16 +833,60 @@ def test_check_alerts_one_bad_dispatch_does_not_drop_rest(
     m2 = _make_monitor(user_alert_monitor)
     calls = []
 
-    def _delay(monitor_id, now_iso):
-        calls.append(monitor_id)
+    def _start(*, args, **_options):
+        calls.append(args[0])
         if len(calls) == 1:
             raise RuntimeError("queue down")
 
     with mock.patch.object(
-        monitor_mod.process_monitor_task, "delay", side_effect=_delay
+        monitor_mod.process_monitor_task, "apply_async", side_effect=_start
     ):
         monitor_mod.check_alerts._original_func()  # must not raise
     assert set(calls) == {user_alert_monitor.id, m2.id}
+
+
+def test_check_alerts_starts_one_check_at_a_time_per_monitor(
+    user_alert_monitor,
+) -> None:
+    """A monitor's checks share one task id, and a start is refused while a
+    check of it is open. The refused monitor stays due; others still start."""
+    from temporalio.common import WorkflowIDConflictPolicy
+    from temporalio.exceptions import WorkflowAlreadyStartedError
+
+    before = timezone.now() - timedelta(minutes=61)
+    m2 = _make_monitor(user_alert_monitor, last_checked_at=before)
+    user_alert_monitor.last_checked_at = before
+    user_alert_monitor.save()
+    started = {}
+
+    def _start(*, args, task_id, id_conflict_policy):
+        assert id_conflict_policy == WorkflowIDConflictPolicy.FAIL
+        started[args[0]] = task_id
+        if args[0] == user_alert_monitor.id:
+            raise WorkflowAlreadyStartedError(f"task-{task_id}", "TaskRunnerWorkflow")
+
+    with (
+        mock.patch.object(
+            monitor_mod.process_monitor_task, "apply_async", side_effect=_start
+        ),
+        capture_logs() as logs,
+    ):
+        monitor_mod.check_alerts._original_func()
+        first = dict(started)
+        # Still due, so the next run asks again, with the same task id.
+        monitor_mod.check_alerts._original_func()
+    assert first == {
+        monitor.id: f"process_monitor_task-{monitor.id}"
+        for monitor in (user_alert_monitor, m2)
+    }
+    assert started == first
+    events = [entry["event"] for entry in logs]
+    assert events.count("monitor_check_still_running") == 2
+    assert "monitor_dispatch_failed" not in events
+    user_alert_monitor.refresh_from_db()
+    m2.refresh_from_db()
+    assert user_alert_monitor.last_checked_at == before
+    assert m2.last_checked_at > before
 
 
 # --- Content filters through the routed v2 builder ----------------------------
