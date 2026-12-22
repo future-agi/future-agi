@@ -100,6 +100,38 @@ def _row_count(details):
     return count if isinstance(count, int) and count > 0 else None
 
 
+def _requested_split(dataset_path, token, commit, config, split):
+    """The subset name and the row count of one split at ``commit``.
+
+    Reads only the requested subset: a dataset can have hundreds of them, and
+    reading them all would hold the create or add-rows request for minutes.
+    """
+    datasets = load_extra("datasets", "ml")
+    hub_token = hub_client_token(token)
+    try:
+        configs = datasets.get_dataset_config_names(
+            dataset_path, revision=commit, token=hub_token
+        )
+        if not config and len(configs) == 1:
+            config = configs[0]
+        splits = (
+            _splits_of(
+                datasets.get_dataset_config_info(
+                    dataset_path, config, revision=commit, token=hub_token
+                )
+            )
+            if config in configs
+            else {}
+        )
+    except Exception as error:
+        if needs_access_token(error, token):
+            raise HubAccessTokenNeeded() from error
+        raise
+    if split not in splits:
+        raise RevisionImportError("The subset or split does not exist at this revision")
+    return config, _row_count(splits[split])
+
+
 def import_revision(dataset_path, config, split, organization_id, revision, requested):
     """Resolve ``revision`` and check the subset and split exist there.
 
@@ -108,13 +140,9 @@ def import_revision(dataset_path, config, split, organization_id, revision, requ
     Raises ``RevisionImportError`` with a readable message for a request the commit
     cannot serve.
     """
-    info = revision_info(dataset_path, organization_id, revision)
-    configs = info["num_rows"]
-    if not config and len(configs) == 1:
-        config = next(iter(configs))
-    if config not in configs or split not in configs[config]:
-        raise RevisionImportError("The subset or split does not exist at this revision")
-    total = configs[config][split]
+    token = organization_hub_token(organization_id)
+    commit = _resolve_commit(dataset_path, token, revision)
+    config, total = _requested_split(dataset_path, token, commit, config, split)
     requested = int(requested) if requested else None
     if total is None:
         if not requested:
@@ -126,4 +154,4 @@ def import_revision(dataset_path, config, split, organization_id, revision, requ
         count = min(requested, total) if requested else total
     if count <= 0:
         raise RevisionImportError("The selected split has no rows to import")
-    return info["revision"], config, count
+    return commit, config, count

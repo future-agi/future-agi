@@ -70,7 +70,7 @@ def org_key(organization, workspace):
 @pytest.fixture
 def hub(monkeypatch):
     """Stub the Hub client and datasets metadata used by import_revision."""
-    calls = {"dataset_info": [], "infos": []}
+    calls = {"dataset_info": [], "infos": [], "config_names": [], "config_info": []}
     state = {"splits": {"default": {"train": 5}}, "fail": None}
 
     class FakeHfApi:
@@ -80,23 +80,35 @@ def hub(monkeypatch):
                 raise state["fail"]
             return SimpleNamespace(sha=COMMIT)
 
+    def info_of(splits):
+        return SimpleNamespace(
+            splits={
+                split: SimpleNamespace(num_examples=count)
+                for split, count in splits.items()
+            }
+        )
+
     def get_dataset_infos(path, **kwargs):
         calls["infos"].append((path, kwargs))
-        return {
-            config: SimpleNamespace(
-                splits={
-                    split: SimpleNamespace(num_examples=count)
-                    for split, count in splits.items()
-                }
-            )
-            for config, splits in state["splits"].items()
-        }
+        return {config: info_of(splits) for config, splits in state["splits"].items()}
+
+    def get_dataset_config_names(path, **kwargs):
+        calls["config_names"].append((path, kwargs))
+        return list(state["splits"])
+
+    def get_dataset_config_info(path, config_name, **kwargs):
+        calls["config_info"].append((path, config_name, kwargs))
+        return info_of(state["splits"][config_name])
 
     monkeypatch.setattr(huggingface_revision, "HfApi", FakeHfApi)
     monkeypatch.setattr(
         huggingface_revision,
         "load_extra",
-        lambda module, extra: SimpleNamespace(get_dataset_infos=get_dataset_infos),
+        lambda module, extra: SimpleNamespace(
+            get_dataset_infos=get_dataset_infos,
+            get_dataset_config_names=get_dataset_config_names,
+            get_dataset_config_info=get_dataset_config_info,
+        ),
     )
     return SimpleNamespace(calls=calls, state=state)
 
@@ -287,6 +299,54 @@ def test_pinned_preview_reads_the_schema_at_the_commit(organization, monkeypatch
     assert calls[0][1]["revision"] == COMMIT
     assert calls[0][1]["streaming"] is True
     assert calls[0][1]["token"] is False
+
+
+@pytest.mark.django_db
+def test_pinned_preview_infers_an_undeclared_schema_from_the_same_commit(
+    organization, monkeypatch
+):
+    # CSV and JSON repos often declare no schema: a stream then has no features.
+    calls = []
+    rows = [{"text": "a", "score": 1}]
+    inferred = {
+        "text": {"dtype": "string", "_type": "Value"},
+        "score": {"dtype": "int64", "_type": "Value"},
+    }
+
+    def load_dataset(*args, **kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(features=None, take=lambda count: iter(rows[:count]))
+
+    class FakeDataset:
+        @staticmethod
+        def from_list(sample):
+            assert sample == rows
+            return SimpleNamespace(features=SimpleNamespace(to_dict=lambda: inferred))
+
+    monkeypatch.setattr(
+        "tfc.utils.lazy_extras.load_extra",
+        lambda module, extra: SimpleNamespace(
+            load_dataset=load_dataset, Dataset=FakeDataset
+        ),
+    )
+    from model_hub.utils import utils
+
+    preview = utils.load_hf_dataset_with_retries(
+        REPO,
+        "default",
+        "train",
+        str(organization.id),
+        streaming=False,
+        revision=COMMIT,
+    )
+
+    assert preview == {
+        "features": [
+            {"name": "text", "type": inferred["text"]},
+            {"name": "score", "type": inferred["score"]},
+        ]
+    }
+    assert [call["revision"] for call in calls] == [COMMIT]
 
 
 @pytest.mark.django_db
@@ -597,6 +657,41 @@ def test_add_rows_for_a_gated_dataset_without_a_key_asks_for_a_token(
     assert ACCESS_TOKEN_NEEDED_MESSAGE in str(response.json())
     assert import_boundary["activity"] == []
     assert Row.no_workspace_objects.filter(dataset=dataset).count() == 0
+
+
+@pytest.mark.django_db
+def test_import_sizes_only_the_requested_subset(organization, org_key, hub):
+    hub.state["splits"] = {f"subset_{n}": {"train": n + 1} for n in range(60)}
+
+    result = huggingface_revision.import_revision(
+        REPO, "subset_7", "train", organization.id, COMMIT, None
+    )
+
+    assert result == (COMMIT, "subset_7", 8)
+    assert hub.calls["infos"] == []
+    options = {"revision": COMMIT, "token": ORG_KEY}
+    assert hub.calls["config_names"] == [(REPO, options)]
+    assert hub.calls["config_info"] == [(REPO, "subset_7", options)]
+
+
+@pytest.mark.django_db
+def test_import_sizing_without_a_key_sends_no_token(organization, hub):
+    huggingface_revision.import_revision(
+        REPO, "default", "train", organization.id, COMMIT, 2
+    )
+
+    assert hub.calls["config_names"][0][1]["token"] is False
+    assert hub.calls["config_info"][0][2]["token"] is False
+
+
+@pytest.mark.django_db
+def test_import_needs_a_row_count_when_the_split_size_is_unknown(organization, hub):
+    hub.state["splits"] = {"default": {"train": 0}}
+    arguments = (REPO, "default", "train", organization.id, COMMIT)
+
+    assert huggingface_revision.import_revision(*arguments, 4) == (COMMIT, "default", 4)
+    with pytest.raises(huggingface_revision.RevisionImportError, match="row count"):
+        huggingface_revision.import_revision(*arguments, None)
 
 
 # --- the background import reads the same commit ----------------------------

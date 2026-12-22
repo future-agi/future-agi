@@ -741,7 +741,28 @@ def broadcast_to_uuid(uuid, data, organization_id=None):
             new_loop.close()
 
 
-# Function to load huggingface dataset with token rotation
+# Rows read to infer the schema of a pinned dataset that declares none.
+_SCHEMA_SAMPLE_ROWS = 100
+
+
+def _pinned_schema(snapshot):
+    """The features of a pinned streaming dataset.
+
+    CSV and JSON files often come without a declared schema, and a streaming
+    dataset then has no features; infer them from the first rows at the same
+    commit.
+    """
+    if snapshot.features is not None:
+        return snapshot.features
+    from tfc.utils.lazy_extras import load_extra
+
+    rows = list(snapshot.take(_SCHEMA_SAMPLE_ROWS))
+    if not rows:
+        raise ValueError("The selected split has no rows to read a schema from")
+    return load_extra("datasets", "ml").Dataset.from_list(rows).features
+
+
+# Function to load huggingface dataset with the organization's token, if any
 def load_hf_dataset_with_retries(
     dataset_name,
     config_name,
@@ -771,12 +792,10 @@ def load_hf_dataset_with_retries(
                 )
                 if streaming:
                     return snapshot
-                if snapshot.features is None:
-                    raise ValueError("The selected revision has no declared schema")
                 return {
                     "features": [
                         {"name": name, "type": feature}
-                        for name, feature in snapshot.features.to_dict().items()
+                        for name, feature in _pinned_schema(snapshot).to_dict().items()
                     ]
                 }
             if not streaming:
