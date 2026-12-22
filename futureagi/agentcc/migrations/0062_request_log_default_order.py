@@ -8,7 +8,7 @@ from django.db import migrations
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("prism", "0060_request_log_v2_and_outcome"),
+        ("prism", "0061_request_attempt"),
     ]
 
     operations = [
