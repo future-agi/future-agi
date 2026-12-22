@@ -10,7 +10,6 @@ from math import isfinite
 from numbers import Real
 from threading import BoundedSemaphore, Lock, Thread
 from time import monotonic
-from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -213,6 +212,7 @@ from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_k
 from tracer.utils.workspace_scope import (
     get_request_organization,
     project_queryset_for_request,
+    project_queryset_for_stored_workspace,
     project_workspace_scope_q,
 )
 from tracer.views.span_attributes import (
@@ -425,13 +425,7 @@ class DashboardBoundedReadError(RuntimeError):
 def _project_queryset_for_dashboard_scope(workspace):
     """Return the canonical project scope used by dashboard cache and worker reads."""
 
-    organization = workspace.organization
-    scope_request = SimpleNamespace(
-        organization=organization,
-        workspace=workspace,
-        user=SimpleNamespace(organization=organization, workspace=workspace),
-    )
-    return project_queryset_for_request(scope_request)
+    return project_queryset_for_stored_workspace(workspace)
 
 
 def _materialize_dashboard_query_scope(
@@ -6907,6 +6901,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             deepcopy(cache_identity_override)
             if cache_identity_override is not None
             else {
+                "organization_id": str(workspace.organization_id),
                 "workspace_id": str(workspace.id),
                 "query_config": deepcopy(query_config),
             }

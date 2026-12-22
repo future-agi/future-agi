@@ -24,6 +24,7 @@ from tfc.temporal.schedules.agentcc_mcp_approvals import (
     AGENTCC_MCP_APPROVAL_SCHEDULES,
 )
 from tfc.temporal.schedules.agentcc_retention import AGENTCC_RETENTION_SCHEDULES
+from tfc.temporal.schedules.agentcc_webhooks import AGENTCC_WEBHOOK_SCHEDULES
 from tfc.temporal.schedules.attachment_lifecycle import (
     ATTACHMENT_LIFECYCLE_SCHEDULES,
 )
@@ -77,6 +78,7 @@ ALL_SCHEDULES = [
     *AGENTCC_MCP_APPROVAL_SCHEDULES,
     *MARKETPLACE_SCHEDULES,
     *AGENTCC_RETENTION_SCHEDULES,
+    *AGENTCC_WEBHOOK_SCHEDULES,
     *DATA_RETENTION_SCHEDULES,
     *RETENTION_SCHEDULES,
     *DEPLOYMENT_TELEMETRY_SCHEDULES,
@@ -182,6 +184,7 @@ __all__ = [
     "get_all_schedules",
     "MARKETPLACE_SCHEDULES",
     "AGENTCC_RETENTION_SCHEDULES",
+    "AGENTCC_WEBHOOK_SCHEDULES",
     "DATA_RETENTION_SCHEDULES",
     "RETENTION_SCHEDULES",
     "DEPLOYMENT_TELEMETRY_SCHEDULES",

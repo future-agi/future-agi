@@ -1,5 +1,6 @@
 eval_id: 220
 name: tool_call_loop_repetition
+display_name: "Tool Call Loop Repetition"
 description: Run on an Observe trace to detect repeated tool calls without progress. Reads recorded tool inputs and outputs automatically; configure minimum repeats and the latest-call window. Changed results count as progress. Reports a score and repeated arguments, without stopping execution.
 eval_tags:
 - Agents

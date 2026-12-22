@@ -245,6 +245,8 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$ROOT/bin/lib/sandbox-profile.sh"
 # shellcheck source=lib/startup.sh
 . "$ROOT/bin/lib/startup.sh"
+# Standalone legacy MinIO object-store check before starting the new release.
+. "$ROOT/bin/lib/object-store.sh"
 LOG_FILE="$ROOT/install-$(date +%Y%m%d-%H%M%S).log"
 exec 3>>"$LOG_FILE"
 printf "# Future AGI install log — %s\n# host: %s, uname: %s\n\n" \
@@ -1431,6 +1433,11 @@ bounded_env_int() {
   fi
   BOUNDED_ENV_INT="$value"
 }
+
+# ---------------- legacy object store check ----------------
+if (( DISTRIBUTED == 0 )); then
+  check_standalone_legacy_object_store "$app_image" "$project_name" "$(install_retry_command)"
+fi
 
 # ---------------- bring up ----------------
 step "Starting the stack"
