@@ -11,6 +11,7 @@ from django.db import DataError, transaction
 from django.http import Http404
 from django.utils import timezone
 from requests.exceptions import InvalidHeader
+from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
 from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
@@ -616,6 +617,7 @@ class AgentccProviderCredentialViewSet(
         except (Http404, NotFound):
             return self._gm.not_found("Provider credential not found")
 
+    @swagger_auto_schema(request_body=AgentccProviderCredentialCreateSerializer)
     def create(self, request, *args, **kwargs):
         try:
             serializer = AgentccProviderCredentialCreateSerializer(data=request.data)
@@ -698,6 +700,7 @@ class AgentccProviderCredentialViewSet(
                 f"The provider credential could not be saved ({type(e).__name__})."
             )
 
+    @swagger_auto_schema(request_body=AgentccProviderCredentialUpdateSerializer)
     def update(self, request, *args, **kwargs):
         return self.partial_update(request, *args, **kwargs)
 
@@ -713,6 +716,7 @@ class AgentccProviderCredentialViewSet(
         except AgentccProviderCredential.DoesNotExist:
             raise NotFound() from None
 
+    @swagger_auto_schema(request_body=AgentccProviderCredentialUpdateSerializer)
     def partial_update(self, request, *args, **kwargs):
         try:
             # Resolve the object before any write or gateway push. A missing or

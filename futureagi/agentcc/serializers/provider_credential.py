@@ -8,7 +8,7 @@ from urllib.parse import urlsplit, urlunsplit
 from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from django.core.validators import URLValidator
+from django.core.validators import MinValueValidator, URLValidator
 from pydantic import ValidationError as ContractValidationError
 from rest_framework import serializers
 
@@ -1103,6 +1103,14 @@ class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
     models_list = serializers.ListField(child=serializers.CharField(), required=False)
 
     class LimitField(serializers.IntegerField):
+        def __init__(self, **kwargs):
+            super().__init__(min_value=0, **kwargs)
+            # Keep min_value=0 for OpenAPI schema generation while still
+            # allowing an existing row to echo back its unchanged stored value.
+            self.validators = [
+                v for v in self.validators if not isinstance(v, MinValueValidator)
+            ]
+
         def to_internal_value(self, data):
             value = super().to_internal_value(data)
             if value < 0 and (
