@@ -60,8 +60,8 @@ from agentcc.services.cost_pricing import (
 )
 from agentcc.services.export import MAX_EXPORT_ROWS, export_csv, export_json
 from agentcc.services.request_log_metadata import TAG_SEPARATOR, get_metadata_values
+from agentcc.views.request_log_scope import OrganizationRequestLogScopeMixin
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
-from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -125,7 +125,7 @@ def _apply_search(queryset, raw_query):
     )
 
 
-class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelViewSet):
+class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelViewSet):
     permission_classes = [IsAuthenticated]
     serializer_class = AgentccRequestLogSerializer
     queryset = AgentccRequestLog.no_workspace_objects.all()
