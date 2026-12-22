@@ -374,6 +374,7 @@ def test_webhook_api_saves_normalized_filters_and_refuses_bad_ones(auth_client, 
 @pytest.mark.django_db
 def test_email_alert_api_saves_filters(auth_client, user):
     from agentcc.models import AgentccEmailAlert
+    from integrations.services.credentials import CredentialManager
 
     alert = AgentccEmailAlert.objects.create(
         organization=user.organization,
@@ -381,6 +382,9 @@ def test_email_alert_api_saves_filters(auth_client, user):
         recipients=["checkout@example.com"],
         events=["error.occurred"],
         provider="sendgrid",
+        encrypted_config=CredentialManager.encrypt(
+            {"api_key": "sg.test", "from_email": "alerts@example.com"}
+        ),
     )
     response = auth_client.patch(
         f"/agentcc/email-alerts/{alert.id}/",

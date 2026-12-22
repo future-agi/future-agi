@@ -10,10 +10,13 @@ import Switch from "@mui/material/Switch";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { enqueueSnackbar } from "notistack";
+import CustomTooltip from "src/components/tooltip";
+import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 
 import EventTime from "../components/EventTime";
 import { GatewayEmptyState, GatewayGrid } from "../components/frame";
 import EmailAlertDialog from "./EmailAlertDialog";
+import { EVENT_OPTIONS } from "./emailAlertEvents";
 import {
   useDeleteEmailAlert,
   useEmailAlerts,
@@ -23,6 +26,7 @@ import {
 import { Glyph, SettingsPanel } from "./ui";
 
 const PROVIDER_LABEL = { sendgrid: "SendGrid", resend: "Resend", smtp: "SMTP" };
+const CENTRED_CELL = { display: "flex", alignItems: "center" };
 
 // Two lines under the name: when it was last sent, and a failed delivery.
 const ROW_HEIGHT = 64;
@@ -39,9 +43,11 @@ Cell.propTypes = { children: PropTypes.node };
 function NameCell({ data }) {
   return (
     <Stack justifyContent="center" sx={{ height: 1, minWidth: 0 }}>
-      <Typography typography="s2" fontWeight="fontWeightMedium" noWrap>
-        {data.name}
-      </Typography>
+      <OverflowTooltip title={data.name}>
+        <Typography typography="s2" fontWeight="fontWeightMedium" noWrap>
+          {data.name}
+        </Typography>
+      </OverflowTooltip>
       <Typography typography="s3" color="text.secondary" noWrap>
         {data.last_triggered_at ? (
           <>
@@ -52,21 +58,18 @@ function NameCell({ data }) {
         )}
       </Typography>
       {data.last_error && (
-        <Typography
-          typography="s3"
-          color="error.main"
-          noWrap
-          title={data.last_error}
-        >
-          Last delivery failed
-          {data.last_error_at && (
-            <>
-              {" "}
-              <EventTime value={data.last_error_at} />
-            </>
-          )}
-          {`: ${data.last_error}`}
-        </Typography>
+        <OverflowTooltip title={data.last_error}>
+          <Typography typography="s3" color="error.main" noWrap>
+            Last delivery failed
+            {data.last_error_at && (
+              <>
+                {" "}
+                <EventTime value={data.last_error_at} />
+              </>
+            )}
+            {`: ${data.last_error}`}
+          </Typography>
+        </OverflowTooltip>
       )}
     </Stack>
   );
@@ -85,47 +88,101 @@ function RecipientsCell({ value }) {
     );
   }
   const shown = list.slice(0, 2);
+  const hidden = list.slice(shown.length);
   return (
     <Stack
       direction="row"
       gap={0.5}
       alignItems="center"
       sx={{ height: 1, minWidth: 0 }}
-      title={list.join(", ")}
     >
       {shown.map((email) => (
-        <Box
-          key={email}
-          component="span"
-          sx={{
-            px: 0.75,
-            py: 0.125,
-            borderRadius: "4px",
-            border: 1,
-            borderColor: "divider",
-            typography: "s3",
-            whiteSpace: "nowrap",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            minWidth: 0,
-          }}
-        >
-          {email}
-        </Box>
+        <OverflowTooltip key={email} title={email}>
+          <Box
+            component="span"
+            sx={{
+              px: 0.75,
+              py: 0.125,
+              borderRadius: "4px",
+              border: 1,
+              borderColor: "divider",
+              typography: "s3",
+              whiteSpace: "nowrap",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              minWidth: 0,
+            }}
+          >
+            {email}
+          </Box>
+        </OverflowTooltip>
       ))}
-      {list.length > shown.length && (
-        <Typography
-          typography="s3"
-          color="text.secondary"
-          sx={{ flexShrink: 0 }}
+      {hidden.length > 0 && (
+        <CustomTooltip
+          show
+          placement="top"
+          arrow
+          title={
+            <Stack sx={{ overflowWrap: "anywhere" }}>
+              {hidden.map((email) => (
+                <span key={email}>{email}</span>
+              ))}
+            </Stack>
+          }
         >
-          +{list.length - shown.length}
-        </Typography>
+          <Typography
+            typography="s3"
+            color="text.secondary"
+            tabIndex={0}
+            aria-label={`${hidden.length} more recipients: ${hidden.join(", ")}`}
+            sx={{ flexShrink: 0, cursor: "default" }}
+          >
+            +{hidden.length}
+          </Typography>
+        </CustomTooltip>
       )}
     </Stack>
   );
 }
 RecipientsCell.propTypes = { value: PropTypes.array };
+
+const EVENT_LABEL = Object.fromEntries(
+  EVENT_OPTIONS.map(({ value, label }) => [value, label]),
+);
+
+function EventsCell({ value }) {
+  const events = value || [];
+  const count = `${events.length} event${events.length === 1 ? "" : "s"}`;
+  if (!events.length) {
+    return <Cell>{count}</Cell>;
+  }
+  return (
+    <Cell>
+      <CustomTooltip
+        show
+        placement="top"
+        arrow
+        title={
+          <Stack>
+            {events.map((event) => (
+              <span key={event}>{EVENT_LABEL[event] || event}</span>
+            ))}
+          </Stack>
+        }
+      >
+        <Typography
+          typography="s2"
+          tabIndex={0}
+          aria-label={`${count}: ${events.map((event) => EVENT_LABEL[event] || event).join(", ")}`}
+          sx={{ cursor: "default" }}
+        >
+          {count}
+        </Typography>
+      </CustomTooltip>
+    </Cell>
+  );
+}
+EventsCell.propTypes = { value: PropTypes.array };
 
 // Turns the alert on or off: an alert that is off sends no email.
 function ActiveCell({ data, context }) {
@@ -201,9 +258,8 @@ const COLUMNS = [
     headerName: "Events",
     minWidth: 124,
     flex: 0.6,
-    valueGetter: ({ data }) => (data?.events || []).length,
-    valueFormatter: ({ value }) => `${value} event${value === 1 ? "" : "s"}`,
-    tooltipValueGetter: ({ data }) => (data?.events || []).join(", ") || null,
+    comparator: (a, b) => (a || []).length - (b || []).length,
+    cellRenderer: EventsCell,
   },
   {
     field: "provider",
@@ -211,21 +267,23 @@ const COLUMNS = [
     minWidth: 134,
     flex: 0.6,
     valueFormatter: ({ value }) => PROVIDER_LABEL[value] || value || "—",
+    cellStyle: CENTRED_CELL,
   },
   {
     field: "is_active",
     headerName: "Active",
     minWidth: 110,
-    flex: 0.4,
+    width: 110,
+    pinned: "right",
     cellRenderer: ActiveCell,
   },
   {
     colId: "actions",
     headerName: "",
-    minWidth: 200,
-    flex: 0.8,
+    width: 184,
     sortable: false,
     resizable: false,
+    pinned: "right",
     cellRenderer: RowActions,
   },
 ];
@@ -325,13 +383,21 @@ export default function EmailAlertsCard() {
             getRowId={(params) => String(params.data.id)}
             height={alerts.length * ROW_HEIGHT + 42}
             rowHeight={ROW_HEIGHT}
-            tooltipShowDelay={300}
             context={{
               onTest: sendTest,
               testing,
               onEdit: openDialog,
               onToggle: (alert) =>
-                updateAlert({ id: alert.id, is_active: !alert.is_active }),
+                updateAlert(
+                  { id: alert.id, is_active: !alert.is_active },
+                  {
+                    onError: (err) => {
+                      if (!alert.is_active && err?.statusCode === 400) {
+                        openDialog(alert);
+                      }
+                    },
+                  },
+                ),
               onDelete: (alert) => deleteAlert(alert.id),
             }}
           />
