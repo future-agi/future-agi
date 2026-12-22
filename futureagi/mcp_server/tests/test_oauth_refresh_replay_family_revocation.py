@@ -76,6 +76,7 @@ class TestMCPOAuthRefreshReplayRevokesGrantFamily:
     async def test_replaying_spent_refresh_token_revokes_entire_grant_family(self):
         provider = FutureAGIOAuthProvider(frontend_url="https://app.example.com")
         client = _client()
+        await provider.register_client(client)
         rt1 = _seed_refresh("rt-family-a-1", grant_id="grant-family-a")
         rt_other = _seed_refresh("rt-family-b-1", grant_id="grant-family-b")
 
