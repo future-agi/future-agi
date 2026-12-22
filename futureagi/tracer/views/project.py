@@ -262,15 +262,21 @@ def _project_has_traces(project_id: str) -> bool | None:
         return None
 
 
-def _project_has_voice_calls(project: Project) -> bool:
+def _project_has_voice_calls(
+    project: Project, *, has_traces: bool | None = None
+) -> bool:
     """Detect whether an Observe project has voice/conversation root spans.
 
     Simulator projects always use the voice call grid without touching ClickHouse.
-    SDK-instrumented voice projects probe ClickHouse via the bounded
-    ``_has_voice_conversation_roots`` helper and fail open to ``False`` on errors.
+    Empty projects (``has_traces is False``) short-circuit to ``False`` without an
+    extra ClickHouse read. SDK-instrumented voice projects probe ClickHouse via
+    the bounded ``_has_voice_conversation_roots`` helper and fail open to ``False``
+    on errors.
     """
     if getattr(project, "source", None) == ProjectSourceChoices.SIMULATOR.value:
         return True
+    if has_traces is False:
+        return False
     try:
         from tracer.views.trace import _has_voice_conversation_roots
 
@@ -686,12 +692,11 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             instance.trace_type == "observe"
             and request.validated_query_data["include_has_traces"]
         ):
-            data["has_traces"] = _project_has_traces(str(instance.id))
-        if (
-            instance.trace_type == "observe"
-            and request.validated_query_data["include_has_voice_calls"]
-        ):
-            data["has_voice_calls"] = _project_has_voice_calls(instance)
+            has_traces = _project_has_traces(str(instance.id))
+            data["has_traces"] = has_traces
+            data["has_voice_calls"] = _project_has_voice_calls(
+                instance, has_traces=has_traces
+            )
 
         return self._gm.success_response(data)
 

@@ -112,7 +112,6 @@ class ProjectDetailQuerySerializer(StrictInputSerializer):
     """Query contract for ``GET /tracer/project/{id}/``."""
 
     include_has_traces = serializers.BooleanField(required=False, default=False)
-    include_has_voice_calls = serializers.BooleanField(required=False, default=False)
 
 
 class ProjectDetailResponseSerializer(serializers.Serializer):

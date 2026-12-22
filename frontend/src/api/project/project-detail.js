@@ -28,7 +28,7 @@ export const useGetProjectDetails = (
       fetchProjectDetail(
         projectId,
         includeHasVoiceCalls
-          ? { params: { include_has_voice_calls: true } }
+          ? { params: { include_has_traces: true } }
           : undefined,
       ),
     select: (d) => d?.data?.result,
