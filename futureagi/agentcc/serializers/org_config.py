@@ -25,6 +25,7 @@ from agentcc.guardrail_config_validation import (
     check_collision_error,
     guardrail_check_collisions,
     guardrail_check_config_error,
+    guardrails_empty_pattern_error,
     guardrails_remediation_error,
     mask_guardrail_config_secrets,
     redact_action_error,
@@ -38,6 +39,7 @@ from agentcc.guardrail_settings import (
 from agentcc.mcp_settings import masked_mcp_settings
 from agentcc.models import AgentccAPIKey, AgentccGuardrailPolicy, AgentccOrgConfig
 from agentcc.org_config_defaults import (
+    cache_default_ttl_error,
     cache_semantic_threshold_error,
     default_cache_config,
     default_cost_tracking_config,
@@ -48,6 +50,7 @@ from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerialize
 from agentcc.services import guardrail_urls
 from agentcc.services.budget_validation import (
     budget_keys_validation_error,
+    budget_limits_error,
     match_budget_keys,
 )
 from agentcc.services.config_push import (
@@ -1131,6 +1134,8 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError(reason)
         if reason := guardrails_remediation_error(value):
             raise serializers.ValidationError(reason)
+        if reason := guardrails_empty_pattern_error(value):
+            raise serializers.ValidationError(reason)
         validate_inline_key_policies(
             value, organization=self.context.get("organization"), lookups=lookups
         )
@@ -1161,6 +1166,8 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 "cache.semantic.enabled must be a boolean"
             )
+        if reason := cache_default_ttl_error(value):
+            raise serializers.ValidationError(reason)
         if reason := cache_semantic_threshold_error(value):
             raise serializers.ValidationError(reason)
         return normalize_cache_config(value)
@@ -1217,6 +1224,8 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
                             raise serializers.ValidationError(
                                 f"budgets.{level_key}.{name}.per_model.{model_name} must be a number"
                             ) from None
+        if reason := budget_limits_error(value):
+            raise serializers.ValidationError(reason)
         org = self.context.get("organization")
         if org is not None:
             key_error = budget_keys_validation_error(org, value)

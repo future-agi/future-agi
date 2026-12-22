@@ -337,6 +337,7 @@ variables (_enterprise.tpl); every extraEnv wins over them. */ -}}
 - name: {{ $name }}
   value: {{ get $plain $name | toString | quote }}
 {{- end }}
+{{- include "futureagi.env.platformSecrets" (dict "root" $root "kind" "python") }}
 {{- end -}}
 
 {{/* LLM provider keys: dict "root" $ "overrides" <map> ["gateway" true].
@@ -520,6 +521,7 @@ backend serves their recordings. fiCollector.extraEnv still wins. */ -}}
 - name: {{ $name }}
   value: {{ get $plain $name | toString | quote }}
 {{- end }}
+{{- include "futureagi.env.platformSecrets" (dict "root" $root "kind" "collector") }}
 {{- end -}}
 
 {{/* =====================================================================
@@ -661,4 +663,5 @@ starting without it (ephemeral vault key, NOTES warns); cloud requires it. */ -}
 - name: {{ $name }}
   value: {{ get $plain $name | toString | quote }}
 {{- end }}
+{{- include "futureagi.env.platformSecrets" (dict "root" $root "kind" "gateway") }}
 {{- end -}}

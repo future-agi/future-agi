@@ -148,7 +148,10 @@ class AgentccAPIKeyUpdateSerializer(StrictInputSerializer):
         return value
 
 
-class AgentccAPIKeyCreateSerializer(serializers.Serializer):
+class AgentccAPIKeyCreateSerializer(StrictInputSerializer):
+    gateway_id = serializers.CharField(
+        max_length=255, required=False, allow_blank=True, allow_null=True
+    )
     project_id = serializers.UUIDField(required=False, allow_null=True)
     name = serializers.CharField(max_length=255)
     owner = serializers.CharField(
@@ -166,6 +169,21 @@ class AgentccAPIKeyCreateSerializer(serializers.Serializer):
         required=False,
         default="off",
     )
+    expires_at = serializers.DateTimeField(required=False, allow_null=True)
+    log_content = serializers.CharField(
+        max_length=64, required=False, allow_blank=True, allow_null=True
+    )
+    rate_limit_rpm = serializers.IntegerField(
+        required=False, min_value=1, allow_null=True
+    )
+    rate_limit_tpm = serializers.IntegerField(
+        required=False, min_value=1, allow_null=True
+    )
+    allowed_ips = serializers.ListField(
+        child=serializers.CharField(), required=False, allow_null=True
+    )
+    rotates_key_id = serializers.UUIDField(required=False, allow_null=True)
+    revoke_rotated_key = serializers.BooleanField(required=False, default=False)
 
     def validate_name(self, value):
         try:
@@ -175,6 +193,18 @@ class AgentccAPIKeyCreateSerializer(serializers.Serializer):
 
     def validate_metadata(self, value):
         return _validate_key_metadata(value)
+
+    def validate_expires_at(self, value):
+        if value is not None and value <= timezone.now():
+            raise serializers.ValidationError("expires_at must be in the future.")
+        return value
+
+    def validate(self, attrs):
+        if attrs.get("revoke_rotated_key") and not attrs.get("rotates_key_id"):
+            raise serializers.ValidationError(
+                {"revoke_rotated_key": "revoke_rotated_key requires rotates_key_id."}
+            )
+        return attrs
 
 
 class AgentccAPIKeyRotateSecretSerializer(StrictInputSerializer):

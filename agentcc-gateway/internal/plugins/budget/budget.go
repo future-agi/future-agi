@@ -918,13 +918,21 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	return pipeline.ResultContinue()
 }
 
+func chatAccountingUsage(rc *models.RequestContext) *models.Usage {
+	if rc == nil || rc.EndpointType == "embedding" {
+		return nil
+	}
+	return rc.UsageForAccounting()
+}
+
 // isUnpricedBillableUsage reports whether rc completed a non-cached billable
 // model response whose cost could not be priced (cost_source == "unpriced").
 func isUnpricedBillableUsage(rc *models.RequestContext) bool {
-	if rc == nil || rc.Response == nil || rc.Response.Usage == nil {
+	usage := chatAccountingUsage(rc)
+	if usage == nil {
 		return false
 	}
-	if rc.Response.Usage.PromptTokens+rc.Response.Usage.CompletionTokens <= 0 {
+	if usage.PromptTokens+usage.CompletionTokens <= 0 {
 		return false
 	}
 	return rc.Metadata["cost_source"] == string(models.CostSourceUnpriced) ||
@@ -1138,7 +1146,8 @@ func (p *Plugin) calculateCost(rc *models.RequestContext) float64 {
 	}
 
 	// Calculate independently from usage data.
-	if rc.Response == nil || rc.Response.Usage == nil {
+	usage := chatAccountingUsage(rc)
+	if usage == nil {
 		return 0
 	}
 
@@ -1155,15 +1164,15 @@ func (p *Plugin) calculateCost(rc *models.RequestContext) float64 {
 		return 0
 	}
 
-	cost, ok := p.pricing.calculateCost(model, rc.Response.Usage.PromptTokens, rc.Response.Usage.CompletionTokens)
+	cost, ok := p.pricing.calculateCost(model, usage.PromptTokens, usage.CompletionTokens)
 	if !ok {
 		// Try the other model name.
 		if model == rc.ResolvedModel && rc.Model != "" {
-			cost, ok = p.pricing.calculateCost(rc.Model, rc.Response.Usage.PromptTokens, rc.Response.Usage.CompletionTokens)
+			cost, ok = p.pricing.calculateCost(rc.Model, usage.PromptTokens, usage.CompletionTokens)
 		}
 	}
 	if !ok {
-		if !knownFree && rc.Response.Usage.PromptTokens+rc.Response.Usage.CompletionTokens > 0 {
+		if !knownFree && usage.PromptTokens+usage.CompletionTokens > 0 {
 			p.warnUnpriced(rc, model)
 		}
 		return 0
