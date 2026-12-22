@@ -21,6 +21,18 @@ class DevelopDatasetMessageResponseSerializer(serializers.Serializer):
     result = serializers.CharField()
 
 
+class DatasetDetailsResultSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    description = serializers.CharField(allow_blank=True)
+    tags = serializers.ListField(child=serializers.CharField())
+
+
+class DatasetDetailsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = DatasetDetailsResultSerializer()
+
+
 class DatasetCopyResultSerializer(serializers.Serializer):
     message = serializers.CharField()
     dataset_id = serializers.UUIDField()
