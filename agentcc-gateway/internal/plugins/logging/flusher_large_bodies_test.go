@@ -19,10 +19,12 @@ import (
 const djangoBodyLimit = 10 << 20
 
 // bodyLimitedSink accepts log batches up to djangoBodyLimit and keeps the
-// request body it got for each request.
+// bodies it got for each request. While down, it answers 503.
 type bodyLimitedSink struct {
 	*httptest.Server
 	mu      sync.Mutex
+	down    bool
+	posts   int
 	refused int
 	bodies  map[string]string
 }
@@ -34,6 +36,11 @@ func newBodyLimitedSink(t *testing.T) *bodyLimitedSink {
 		raw, _ := io.ReadAll(r.Body)
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		s.posts++
+		if s.down {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		if len(raw) > djangoBodyLimit {
 			s.refused++
 			w.WriteHeader(http.StatusBadRequest)
@@ -57,12 +64,42 @@ func newBodyLimitedSink(t *testing.T) *bodyLimitedSink {
 	return s
 }
 
-func TestLogFlusher_SplitsBatchesOfLargeChatBodies(t *testing.T) {
-	const count = 30
-	prompt := strings.Repeat("p", 200<<10)
-	answer := strings.Repeat("a", 200<<10)
-	content := func(s string) json.RawMessage { return json.RawMessage(`"` + s + `"`) }
+// largeChatRecord is a chat call with a 200 KB prompt and a 200 KB answer.
+func largeChatRecord(i int) TraceRecord {
+	return TraceRecord{
+		RequestID: fmt.Sprintf("req-%d", i),
+		RequestBody: &models.ChatCompletionRequest{
+			Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"` + largePrompt + `"`)}},
+		},
+		ResponseBody: &models.ChatCompletionResponse{
+			Choices: []models.Choice{{Message: models.Message{Role: "assistant", Content: json.RawMessage(`"` + largeAnswer + `"`)}}},
+		},
+	}
+}
 
+var (
+	largePrompt = strings.Repeat("p", 200<<10)
+	largeAnswer = strings.Repeat("a", 200<<10)
+)
+
+func (s *bodyLimitedSink) requireWholeTexts(t *testing.T, count int) {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.refused != 0 {
+		t.Errorf("%d batches were above the webhook's body limit", s.refused)
+	}
+	if len(s.bodies) != count {
+		t.Fatalf("%d of %d logs arrived", len(s.bodies), count)
+	}
+	for id, body := range s.bodies {
+		if !strings.Contains(body, largePrompt) || !strings.Contains(body, largeAnswer) {
+			t.Fatalf("%s arrived without its whole prompt and answer (%d bytes)", id, len(body))
+		}
+	}
+}
+
+func TestLogFlusher_SplitsBatchesOfLargeChatBodies(t *testing.T) {
 	for name, send := range map[string]func(*LogFlusher){
 		"flush":    func(f *LogFlusher) { f.flush() },
 		"shutdown": func(f *LogFlusher) { f.Close(context.Background()) },
@@ -70,65 +107,56 @@ func TestLogFlusher_SplitsBatchesOfLargeChatBodies(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			sink := newBodyLimitedSink(t)
 			f := NewLogFlusher(sink.URL, "secret", time.Minute, 1000)
-			for i := range count {
-				f.Enqueue(TraceRecord{
-					RequestID: fmt.Sprintf("req-%d", i),
-					RequestBody: &models.ChatCompletionRequest{
-						Messages: []models.Message{{Role: "user", Content: content(prompt)}},
-					},
-					ResponseBody: &models.ChatCompletionResponse{
-						Choices: []models.Choice{{Message: models.Message{Role: "assistant", Content: content(answer)}}},
-					},
-				})
+			for i := range 30 {
+				f.Enqueue(largeChatRecord(i))
 			}
 			send(f)
-
-			sink.mu.Lock()
-			defer sink.mu.Unlock()
-			if sink.refused != 0 {
-				t.Errorf("%d batches were above the webhook's body limit", sink.refused)
-			}
-			if len(sink.bodies) != count {
-				t.Fatalf("%d of %d logs arrived", len(sink.bodies), count)
-			}
-			for id, body := range sink.bodies {
-				if !strings.Contains(body, prompt) || !strings.Contains(body, answer) {
-					t.Fatalf("%s arrived without its whole prompt and answer (%d bytes)", id, len(body))
-				}
-			}
+			sink.requireWholeTexts(t, 30)
 		})
 	}
 }
 
-// A body that the entry leaves out must not make batches smaller, and must
-// stay out of the payload.
+// A flush split into many batches must survive as many failed flushes as a
+// flush of one batch does.
+func TestLogFlusher_ShortOutageKeepsEveryBatchOfAFlush(t *testing.T) {
+	sink := newBodyLimitedSink(t)
+	sink.down = true
+	f := NewLogFlusher(sink.URL, "secret", time.Minute, 1000)
+	for i := range 60 {
+		f.Enqueue(largeChatRecord(i))
+	}
+	for range maxFlushRetries {
+		f.flush()
+	}
+	if n := f.Dropped(); n != 0 {
+		t.Errorf("%d logs dropped after %d failed flushes, want 0", n, maxFlushRetries)
+	}
+	sink.mu.Lock()
+	sink.down = false
+	sink.mu.Unlock()
+	f.flush()
+	sink.requireWholeTexts(t, 60)
+}
+
+// Bodies that the entries leave out must not split a batch, and must stay out
+// of the payload.
 func TestLogFlusher_BodiesLeftOutDoNotSplitBatches(t *testing.T) {
 	sink := newBodyLimitedSink(t)
 	f := NewLogFlusher(sink.URL, "secret", time.Minute, 1000)
-	secret := strings.Repeat("s", 3<<20)
-	records := make([]TraceRecord, 0, 4)
-	for i := range 4 {
-		rc := &models.RequestContext{RequestID: fmt.Sprintf("req-%d", i)}
-		rec := TraceRecord{RequestID: rc.RequestID, RequestBody: &models.ChatCompletionRequest{
-			Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"` + secret + `"`)}},
-		}}
-		f.EnqueueRequest(rec, rc, LogEntryOptions{})
-		records = append(records, rec)
-	}
-	f.serializeBodies(records)
-	if chunks := splitChunksByBytes([][]TraceRecord{records}, maxFlushBatchBytes); len(chunks) != 1 {
-		t.Errorf("records without logged bodies were split into %d batches", len(chunks))
+	for i := range 30 {
+		rec := largeChatRecord(i)
+		f.EnqueueRequest(rec, &models.RequestContext{RequestID: rec.RequestID}, LogEntryOptions{})
 	}
 	f.flush()
 
 	sink.mu.Lock()
 	defer sink.mu.Unlock()
+	if sink.posts != 1 || len(sink.bodies) != 30 {
+		t.Errorf("%d logs arrived in %d batches, want 30 in 1", len(sink.bodies), sink.posts)
+	}
 	for id, body := range sink.bodies {
 		if body != "" {
 			t.Errorf("%s: a body arrived although bodies are off", id)
 		}
-	}
-	if len(sink.bodies) != 4 {
-		t.Errorf("%d of 4 logs arrived", len(sink.bodies))
 	}
 }
