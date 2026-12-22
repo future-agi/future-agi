@@ -37,11 +37,15 @@ func finalizeChargeEvidence(rc *models.RequestContext, attempts []models.Attempt
 }
 
 // provenNoCharge reports whether an unbilled attempt is a known zero: it was
-// never dispatched, or its provider explicitly measured zero tokens. A
-// dispatched attempt whose answer carried no usage and no cost, such as a 200
-// whose body could not be read, is unknown, not free.
+// never dispatched, its provider definitively rejected it with no billing
+// evidence, or its provider explicitly measured zero tokens. A dispatched
+// attempt whose answer carried no usage and no cost, such as a 200 whose
+// body could not be read, is unknown, not free.
 func provenNoCharge(a *models.Attempt, usage *models.Usage) bool {
 	if a.Outcome == models.OutcomeSkipped || a.Outcome == models.OutcomeCircuitOpen {
+		return true
+	}
+	if a.ProviderRejected && !a.DispatchedWithoutUsage && a.Outcome == models.OutcomeError && !ownedBillingEvidence(a, usage) {
 		return true
 	}
 	return usage.HasPromptTokens() && usage.HasCompletionTokens() && usage.PromptTokens+usage.CompletionTokens == 0

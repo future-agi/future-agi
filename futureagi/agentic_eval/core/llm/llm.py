@@ -47,7 +47,10 @@ from agentic_eval.core.llm.provider_keys import (
 )
 from agentic_eval.core.utils.functions import download_image_to_base64
 from agentic_eval.core.utils.model_config import ModelConfigs
-from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
+from agentic_eval.core_evals.fi_utils.token_count_helper import (
+    calculate_total_cost,
+    cost_is_unknown,
+)
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.custom_model_credentials import (
     API_KEY_REQUIRED,
@@ -1327,10 +1330,7 @@ class LLM:
     def _cost_is_unknown(self) -> bool:
         """A call on this object (or a judge sharing its cost) had an unknown
         price: no price in the catalogue and no cost in its response."""
-        return (
-            self.cost.get("pricing_source") == "unknown"
-            and self.cost.get("total_cost") is None
-        )
+        return cost_is_unknown(self.cost)
 
     def _add_cost(self, catalog: dict[str, Any]) -> None:
         if catalog.get("total_cost") is None:

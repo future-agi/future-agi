@@ -265,3 +265,42 @@ func (s *repMemStore) Finish(_ context.Context, l Lease, at time.Time, _ time.Du
 	b.leaseOwner = ""
 	return nil
 }
+
+func (s *repMemStore) List(_ context.Context, owner string) ([]ListRow, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows := make([]ListRow, 0, len(s.batches))
+	for _, b := range s.batches {
+		if !b.accepted {
+			continue
+		}
+		if owner != "" && b.meta.Owner != owner {
+			continue
+		}
+		row := ListRow{
+			ID:          b.meta.ID,
+			Status:      b.meta.Status,
+			OrgID:       b.meta.Owner,
+			KeyID:       b.meta.KeyID,
+			Total:       b.meta.Total,
+			CreatedAt:   b.meta.CreatedAt,
+			CompletedAt: b.meta.CompletedAt,
+		}
+		for _, r := range b.results {
+			switch r.Status {
+			case "success":
+				row.Counts.Completed++
+			case "error":
+				row.Counts.Failed++
+			case "cancelled":
+				row.Counts.Cancelled++
+			}
+		}
+		if row.Status == "completed" && row.Total > 0 && row.Counts.Failed == row.Total {
+			row.Status = "failed"
+		}
+		rows = append(rows, row)
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
+	return rows, nil
+}
