@@ -1,14 +1,19 @@
 """A gateway webhook receives one budget.exceeded per budget level and period,
 not one per refused request."""
 
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from threading import Barrier
 from unittest.mock import patch
 
 import pytest
+from django.db import connections, transaction
 
 from agentcc.services.log_ingestion import (
     _budget_dedupe_key,
     _budget_key_expiry,
+    _claim_webhook_budget_keys,
     _dispatch_webhook_events,
 )
 
@@ -25,7 +30,7 @@ def _iso(dt):
     return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _webhook(organization, name, events, filters=None):
+def _webhook(organization, name, events, filters=None, **fields):
     from agentcc.models.webhook import AgentccWebhook
 
     return AgentccWebhook.no_workspace_objects.create(
@@ -35,6 +40,7 @@ def _webhook(organization, name, events, filters=None):
         events=events,
         filters=filters or {},
         is_active=True,
+        **fields,
     )
 
 
@@ -302,3 +308,91 @@ def test_ingestion_sends_one_budget_event_for_a_refused_burst(organization):
         ingest_request_logs([_refused(organization, "burst-late")])
 
     assert _received(budget) == ["burst-0"]
+
+
+# --- concurrent ingests (real transactions) ------------------------------------
+
+
+def _webhooks_named_against_their_id_order(organization):
+    """Two webhooks hearing both events, whose name order (the order a batch's
+    events are written in) is the reverse of their id order (the claim's)."""
+    low, high = sorted((uuid.uuid4(), uuid.uuid4()))
+    events = ["budget.exceeded", "request.completed"]
+    return [
+        _webhook(organization, "a-first", events, id=high),
+        _webhook(organization, "b-second", events, id=low),
+    ]
+
+
+def _completed(organization, request_id):
+    return {
+        "request_id": request_id,
+        "model": "gpt-5.5",
+        "auth_key_id": "gw-budget-key",
+        "status_code": 200,
+        "timestamp": _iso(NOW),
+        "metadata": {"org_id": str(organization.id)},
+    }
+
+
+def _in_own_connection(work, *args):
+    try:
+        return work(*args)
+    finally:
+        connections.close_all()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_held_claim_does_not_block_a_batch_without_refusals(organization):
+    webhooks = _webhooks_named_against_their_id_order(organization)
+    refused = _refused(organization, "refused")
+
+    with patch(DELIVER), ThreadPoolExecutor(1) as pool:
+        # A timeout here leaves the atomic block first, which releases the
+        # claim and lets the blocked batch end.
+        with transaction.atomic():
+            events = [object() for _ in webhooks]
+            claimed = _claim_webhook_budget_keys(
+                [(w, refused, e) for w, e in zip(webhooks, events, strict=True)]
+            )
+            assert claimed == {id(event) for event in events}
+            pool.submit(
+                _in_own_connection,
+                _dispatch_webhook_events,
+                organization,
+                [_completed(organization, "completed")],
+            ).result(timeout=20)
+
+    for webhook in webhooks:
+        assert _received(webhook, "request.completed") == ["completed"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_batches_lose_no_event_and_send_one_budget_event(organization):
+    webhooks = _webhooks_named_against_their_id_order(organization)
+    workers, rounds, size = 4, 12, 40
+    barrier = Barrier(workers)
+
+    def ingest(worker):
+        # Half the workers post refusals, half post only served requests.
+        entry = _refused if worker % 2 else _completed
+        errors = []
+        for batch in range(rounds):
+            logs = [
+                entry(organization, f"{worker}-{batch}-{i:02d}") for i in range(size)
+            ]
+            barrier.wait(timeout=60)
+            try:
+                _dispatch_webhook_events(organization, logs)
+            except Exception as exc:  # noqa: BLE001 - reported by the assertion
+                errors.append(repr(exc))
+        return errors
+
+    with patch(DELIVER), ThreadPoolExecutor(workers) as pool:
+        futures = [pool.submit(_in_own_connection, ingest, w) for w in range(workers)]
+        errors = [error for future in futures for error in future.result(timeout=300)]
+
+    assert errors == []
+    for webhook in webhooks:
+        assert len(_received(webhook, "request.completed")) == workers * rounds * size
+        assert len(_received(webhook)) == 1

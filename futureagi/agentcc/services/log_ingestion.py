@@ -187,6 +187,11 @@ def _claim_webhook_budget_keys(candidates):
     event, not one per request. Runs inside the caller's transaction: the
     webhook rows stay locked until the events are written, so concurrent
     ingests of one org never both claim a key.
+
+    The lock is FOR NO KEY UPDATE. Every event insert checks its foreign key
+    with FOR KEY SHARE on the webhook row, in its batch's own order; a plain
+    FOR UPDATE conflicts with that, so it would block, and deadlock with, the
+    batches that claim nothing and take no lock here.
     """
     from agentcc.models.webhook import AgentccWebhook
     from agentcc.services.alert_dispatcher import claim_budget_key
@@ -198,7 +203,7 @@ def _claim_webhook_budget_keys(candidates):
     now = timezone.now()
     claimed: set[int] = set()
     locked = (
-        AgentccWebhook.no_workspace_objects.select_for_update()
+        AgentccWebhook.no_workspace_objects.select_for_update(no_key=True)
         .filter(id__in=list(by_webhook))
         .order_by("id")
     )
