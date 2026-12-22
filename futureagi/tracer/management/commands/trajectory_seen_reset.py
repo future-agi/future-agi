@@ -34,8 +34,7 @@ class Command(BaseCommand):
             "--dry-run",
             action="store_true",
             help=(
-                "Print target and matching seen-set key count without "
-                "modifying Redis."
+                "Print target and matching seen-set key count without modifying Redis."
             ),
         )
 
