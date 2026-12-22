@@ -1122,14 +1122,19 @@ class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
     models_list = serializers.ListField(child=serializers.CharField(), required=False)
 
     class LimitField(serializers.IntegerField):
-        def to_internal_value(self, data):
-            value = super().to_internal_value(data)
-            if value < 0 and (
-                not self.field_name
-                or value != getattr(self.parent.instance, self.field_name, None)
+        def __init__(self, **kwargs):
+            super().__init__(min_value=0, **kwargs)
+
+        def run_validators(self, value):
+            if (
+                isinstance(value, int)
+                and value < 0
+                and self.field_name
+                and self.parent is not None
+                and value == getattr(self.parent.instance, self.field_name, None)
             ):
-                self.fail("min_value", min_value=0)
-            return value
+                return
+            super().run_validators(value)
 
     default_timeout_seconds = LimitField(max_value=MAX_PROVIDER_LIMIT, required=False)
     max_concurrent = LimitField(max_value=MAX_PROVIDER_LIMIT, required=False)

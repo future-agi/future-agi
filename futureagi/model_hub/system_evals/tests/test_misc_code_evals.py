@@ -46,7 +46,7 @@ def test_misc_code_evals_load_with_unique_ids_and_metadata() -> None:
     names = [entry["name"] for entry in evals]
     assert len(ids) == len(set(ids))
     assert len(names) == len(set(names))
-    assert SYSTEM_EVALS_VERSION >= 56
+    assert SYSTEM_EVALS_VERSION >= 57
 
     by_name = {entry["name"]: entry for entry in evals}
     for eval_id, (name, display_name) in MISC_CODE_EVALS.items():
