@@ -68,6 +68,12 @@ export function creditLimitInputValue(value: CreditAmount): string {
 
 export const CREDIT_LIMIT_INPUT_ERROR =
   "Enter a number of credits from 0.01, with up to 2 decimals.";
+export const CREDIT_LIMIT_NOT_A_NUMBER_ERROR =
+  "Enter a valid number of credits.";
+export const CREDIT_LIMIT_TOO_SMALL_ERROR = "Enter at least 0.01 credits.";
+export const CREDIT_LIMIT_TOO_LARGE_ERROR = `Enter ${MAX_RUN_CREDITS.toLocaleString("en-US")} credits or less.`;
+export const CREDIT_LIMIT_TOO_MANY_DECIMALS_ERROR =
+  "Use at most 2 decimal places.";
 
 const CREDIT_LIMIT_TEXT = /^\d+(\.\d{1,2})?$/;
 
@@ -82,12 +88,21 @@ export function parseCreditLimitInput(raw: string): {
 } {
   const trimmed = raw.trim();
   if (!trimmed) return { value: null, error: null };
-  if (!CREDIT_LIMIT_TEXT.test(trimmed)) {
-    return { value: null, error: CREDIT_LIMIT_INPUT_ERROR };
+  if (!DECIMAL_TEXT.test(trimmed)) {
+    return { value: null, error: CREDIT_LIMIT_NOT_A_NUMBER_ERROR };
   }
   const value = Number(trimmed);
-  if (!Number.isFinite(value) || value < 0.01 || value > MAX_RUN_CREDITS) {
-    return { value: null, error: CREDIT_LIMIT_INPUT_ERROR };
+  if (!Number.isFinite(value)) {
+    return { value: null, error: CREDIT_LIMIT_NOT_A_NUMBER_ERROR };
+  }
+  if (value < 0.01) {
+    return { value: null, error: CREDIT_LIMIT_TOO_SMALL_ERROR };
+  }
+  if (value > MAX_RUN_CREDITS) {
+    return { value: null, error: CREDIT_LIMIT_TOO_LARGE_ERROR };
+  }
+  if (!CREDIT_LIMIT_TEXT.test(trimmed)) {
+    return { value: null, error: CREDIT_LIMIT_TOO_MANY_DECIMALS_ERROR };
   }
   return { value, error: null };
 }

@@ -241,6 +241,7 @@ def test_passkey_register_and_delete_emit_audit_logs():
     with (
         patch.object(PasskeyRegisterVerifyView, "permission_classes", []),
         patch("accounts.views.webauthn_views.cache.get", return_value="Y2hhbGxlbmdl"),
+        patch("accounts.views.webauthn_views.cache.delete", return_value=True),
         patch("accounts.views.webauthn_views.verify_registration", return_value=cred),
         patch("accounts.services.recovery_service.get_remaining_count", return_value=5),
         patch("tfc.utils.audit.log_audit") as mock_reg_log,

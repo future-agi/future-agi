@@ -23,6 +23,7 @@ from agentic_eval.core.embeddings.serving_client import SERVING_START_HINT
 from model_hub.utils.kb_indexer import (
     KB_EMBEDDINGS_UNAVAILABLE_ERROR,
     KB_INDEX_COL_NAME,
+    KB_SOURCE_DATASET_KEY,
     KB_TABLE_NAME,
     Chunk,
     KBIndexer,
@@ -245,6 +246,42 @@ class TestProcessContent:
 
         file_ids = {chunk.file_id for chunk in indexer.chunks}
         assert file_ids == {"file-1", "file-2"}
+
+    def test_item_ids_repeat_for_the_same_dataset_row_only(self, indexer):
+        """The upsert replaces chunks by item id, across knowledge bases."""
+        embed = indexer._test_embedding_manager.parallel_process_metadata
+
+        def item_ids(row_id, kb_id):
+            indexer.process_content(
+                "word " * 500, row_id, kb_id, "org-1", source_dataset_id="ds-1"
+            )
+            return [m["item_id"] for m in embed.call_args.kwargs["metadatas"]]
+
+        first = item_ids("row-1", "kb-1")
+
+        assert len(first) > 1
+        assert len(set(first)) == len(first)
+        assert item_ids("row-1", "kb-1") == first
+        assert set(first).isdisjoint(item_ids("row-1", "kb-2"))
+        assert set(first).isdisjoint(item_ids("row-2", "kb-1"))
+
+    def test_only_dataset_rows_carry_the_dataset_and_item_ids(self, indexer):
+        embed = indexer._test_embedding_manager.parallel_process_metadata
+
+        indexer.process_content(
+            "row text", "row-1", "kb-1", "org-1", source_dataset_id="ds-1"
+        )
+        (row_metadata,) = embed.call_args.kwargs["metadatas"]
+        indexer.process_content("file text", "file-1", "kb-1", "org-1")
+        (file_metadata,) = embed.call_args.kwargs["metadatas"]
+
+        assert row_metadata[KB_SOURCE_DATASET_KEY] == "ds-1"
+        assert file_metadata.keys() == {
+            "file_id",
+            "chunk_id",
+            KB_INDEX_COL_NAME,
+            "organization_id",
+        }
 
 
 class TestEmbeddingFailuresFailTheFile:
@@ -525,3 +562,48 @@ class TestSoftDeleteFileChunks:
 
     def test_hard_delete_entry_point_is_gone(self):
         assert not hasattr(EmbeddingManager, "delete_chunks")
+
+
+class TestRemoveDatasetChunks:
+    """Chunks of dataset rows are cleared by dataset, so file chunks stay."""
+
+    @staticmethod
+    def _indexer(mocker, table_exists=True):
+        manager, client = _soft_delete_manager(mocker, table_exists=table_exists)
+        mocker.patch(f"{MODULE}.EmbeddingManager", return_value=manager)
+        mocker.patch(f"{MODULE}.get_storage_client")
+        return KBIndexer(), client
+
+    def test_issues_one_tombstone_scoped_to_the_dataset(self, mocker):
+        indexer, client = self._indexer(mocker)
+
+        indexer.remove_dataset_chunks_from_kb("ds-1", "kb-1", "org-1")
+
+        exists, sql = [call.args[0] for call in client.execute.call_args_list]
+        assert exists == f"EXISTS TABLE {KB_TABLE_NAME}"
+        assert sql.startswith(f"ALTER TABLE {KB_TABLE_NAME} UPDATE deleted = 1 WHERE ")
+        assert "eval_id = 'kb-1'" in sql
+        for key, value in (
+            (KB_SOURCE_DATASET_KEY, "ds-1"),
+            ("organization_id", "org-1"),
+        ):
+            assert f"metadata.value[indexOf(metadata.key, '{key}')] = '{value}'" in sql
+
+    def test_missing_table_is_a_noop(self, mocker):
+        indexer, client = self._indexer(mocker, table_exists=False)
+
+        indexer.remove_dataset_chunks_from_kb("ds-1", "kb-1", "org-1")
+
+        statements = [call.args[0] for call in client.execute.call_args_list]
+        assert statements == [f"EXISTS TABLE {KB_TABLE_NAME}"]
+
+    @pytest.mark.parametrize(
+        "ids", [("", "kb-1", "org-1"), ("ds-1", "", "org-1"), ("ds-1", "kb-1", "")]
+    )
+    def test_an_empty_id_is_refused(self, mocker, ids):
+        indexer, client = self._indexer(mocker)
+
+        with pytest.raises(ValueError, match="are required"):
+            indexer.remove_dataset_chunks_from_kb(*ids)
+
+        client.execute.assert_not_called()

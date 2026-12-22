@@ -207,3 +207,53 @@ it("shows a generic unavailable state for a missing named link without mounting 
   );
   mockViewDetail = {};
 });
+
+it("shows the loading screen while a saved view loads and mounts its tab once hydrated", async () => {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const entry =
+    "/dashboard/observe/proj-1/llm-tracing?tab=view-saved-1&selectedTab=trace";
+  const renderTree = () => (
+    <QueryClientProvider client={queryClient}>
+      <ErrorBoundary fallback={<div>whole app crashed</div>}>
+        <MemoryRouter initialEntries={[entry]}>
+          <Routes>
+            <Route path="/dashboard/observe/:observeId" element={<ObservePage />}>
+              <Route
+                path="llm-tracing"
+                element={<div>hydrated saved view tab</div>}
+              />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </ErrorBoundary>
+    </QueryClientProvider>
+  );
+
+  mockViewDetail = {
+    data: undefined,
+    isPending: true,
+    isError: false,
+  };
+  const { rerender } = render(renderTree());
+  expect(screen.queryByText("whole app crashed")).not.toBeInTheDocument();
+  expect(screen.queryByText("hydrated saved view tab")).not.toBeInTheDocument();
+
+  mockViewDetail = {
+    data: {
+      id: "saved-1",
+      tab_type: "traces",
+      config: { display: { viewMode: "table" } },
+    },
+    isPending: false,
+    isError: false,
+  };
+  rerender(renderTree());
+
+  expect(
+    await screen.findByText("hydrated saved view tab"),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("whole app crashed")).not.toBeInTheDocument();
+  mockViewDetail = {};
+});
