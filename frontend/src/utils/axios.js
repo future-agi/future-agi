@@ -37,7 +37,12 @@ import { SS_KEY_ORG_ID, SS_KEY_WORKSPACE_ID } from "./sessionKeys";
 
 // ----------------------------------------------------------------------
 //
-const axiosInstance = axios.create({ baseURL: HOST_API });
+const axiosInstance = axios.create({
+  baseURL: HOST_API,
+  // No global timeout: it would cap legitimately long-running calls (e.g. blob
+  // exports) on this shared instance. Individual calls that need a deadline
+  // can pass their own `timeout`.
+});
 const MAX_PICKER_GET_URL_LENGTH = 8192;
 // Shared with queryErrorHandler without a dependency on the Axios client.
 const AXIOS_ERROR_REQUEST = Symbol.for("futureagi.axios.errorRequest");
@@ -1928,13 +1933,19 @@ export const endpoints = {
           run_id: runId,
         }),
     },
-    // Served runner routes only (src/api/develop/r4.js).
+    // Served r4 routes only (src/api/develop/r4.js).
     r4: {
       connectMachines: apiPath("/model-hub/r4/connect/machines/"),
       runActivity: (runId) =>
         apiPath("/model-hub/r4/runs/{run_id}/activity/", { run_id: runId }),
       runControl: (runId) =>
         apiPath("/model-hub/r4/runs/{run_id}/control/", { run_id: runId }),
+      runPaths: (runId) =>
+        apiPath("/model-hub/r4/runs/{run_id}/paths/", { run_id: runId }),
+      voiceSummary: (datasetId) =>
+        apiPath("/model-hub/r4/datasets/{dataset_id}/voice-summary/", {
+          dataset_id: datasetId,
+        }),
     },
     // Dataset collaboration, review corrections, invites and public review links
     // (api/develop/row-collab.js, api/develop/review.js, api/develop/review-links.js).
@@ -3013,6 +3024,10 @@ export const endpoints = {
       apiPath("/tracer/feed/issues/{cluster_id}/deep-analysis/", {
         cluster_id: clusterId,
       }),
+    rcaTrace: (clusterId) =>
+      apiPath("/tracer/feed/issues/{cluster_id}/rca-trace/", {
+        cluster_id: clusterId,
+      }),
     createLinearIssue: (clusterId) =>
       apiPath("/tracer/feed/issues/{cluster_id}/create-linear-issue/", {
         cluster_id: clusterId,
@@ -3435,6 +3450,11 @@ export const endpoints = {
     testNode: (graphId, versionId, nodeId) =>
       apiPath(
         "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/test/",
+        { id: graphId, version_id: versionId, node_id: nodeId },
+      ),
+    testRunCodeNode: (graphId, versionId, nodeId) =>
+      apiPath(
+        "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/test-run/",
         { id: graphId, version_id: versionId, node_id: nodeId },
       ),
   },

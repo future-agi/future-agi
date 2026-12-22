@@ -426,10 +426,11 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # less the 1 batch r33 made run (#12955's hard_erase), plus the 3 live
         # ClickHouse opt-in tests #13091 added on 19 Dec, less the 3 Slice F
         # tests whose fixture now seeds an Organization (#12733), less the 42
-        # harness skips of the owned session suites (see OWNED_SESSIONS).
+        # harness skips of the owned session suites (see OWNED_SESSIONS), plus
+        # the 6 Live View opt-in ALK contract and live-provider tests (#6269).
         # Each is under an exact, ticketed, owned and expiring rule.
         # The SIDECAR files' 2 skips are left out (see SIDECAR).
-        self.assertEqual(self.MEASURED["total"], 576)
+        self.assertEqual(self.MEASURED["total"], 582)
         self.assertEqual(
             sum(pair["tests"] for pair in self.MEASURED["pairs"]),
             self.MEASURED["total"],

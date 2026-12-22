@@ -44,6 +44,8 @@ def _parse_utc_timestamp(value: str) -> datetime:
 
 class GraphDataConsumer(DataConsumer):
     async def receive_json(self, content):
+        if self._socket_closed():
+            return
         if not await self._guard.ensure_live(inbound=True):
             return
         self.project_id = content.get("projectId")
@@ -75,6 +77,8 @@ class GraphDataConsumer(DataConsumer):
 
         # Every session, SAML or not, reads only a project it may open.
         if not await self._authorize_frame(eval_ids):
+            return
+        if self._socket_closed():
             return
 
         await self.send_metrics_data()
@@ -158,15 +162,32 @@ class GraphDataConsumer(DataConsumer):
         )
         await self.close(code=4003)
 
+    async def _send_if_open(self, payload):
+        if self._socket_closed():
+            return
+        if getattr(self, "scope", None) is not None:
+            if not await self._guard.ensure_live(inbound=False):
+                return
+            if self._socket_closed():
+                return
+        await self.send_json(payload)
+
     async def send_metrics_data(self):
+        if self._socket_closed():
+            return
         if self.graph == "trace":
             await self.send_evaluation_data()
         elif self.graph == "charts":
-            await self.send_traffic_data()
-            await self.send_latency_data()
-            await self.send_cost_data()
-            await self.send_tokens_data()
-            await self.send_evaluation_data()
+            for step in (
+                self.send_traffic_data,
+                self.send_latency_data,
+                self.send_cost_data,
+                self.send_tokens_data,
+                self.send_evaluation_data,
+            ):
+                if self._socket_closed():
+                    return
+                await step()
 
     async def generate_complete_timeline(self, data, value_key):
         # Determine the start and end range based on filters
@@ -281,7 +302,7 @@ class GraphDataConsumer(DataConsumer):
         traffic_data = await self.generate_complete_timeline(traffic_data, "traffic")
 
         # Send data as JSON
-        await self.send_json(
+        await self._send_if_open(
             {
                 "project_id": self.project_id,
                 "interval": self.interval,
@@ -301,7 +322,7 @@ class GraphDataConsumer(DataConsumer):
         )
         latency_data = await self.generate_complete_timeline(latency_data, "latency")
 
-        await self.send_json(
+        await self._send_if_open(
             {
                 "project_id": self.project_id,
                 "interval": self.interval,
@@ -319,7 +340,7 @@ class GraphDataConsumer(DataConsumer):
         cost_data = await self.fetch_data(self.interval, ["timestamp", "cost"], filters)
         cost_data = await self.generate_complete_timeline(cost_data, "cost")
 
-        await self.send_json(
+        await self._send_if_open(
             {
                 "project_id": self.project_id,
                 "interval": self.interval,
@@ -339,7 +360,7 @@ class GraphDataConsumer(DataConsumer):
         )
         tokens_data = await self.generate_complete_timeline(tokens_data, "tokens")
 
-        await self.send_json(
+        await self._send_if_open(
             {
                 "project_id": self.project_id,
                 "interval": self.interval,
@@ -637,7 +658,7 @@ class GraphDataConsumer(DataConsumer):
                         )
                         entry["primary_traffic"] = matching_traffic["value"]
 
-        await self.send_json(
+        await self._send_if_open(
             {"type": "evaluations", "project_id": self.project_id, "data": evaluations}
         )
 

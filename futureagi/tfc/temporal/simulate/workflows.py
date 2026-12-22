@@ -78,7 +78,7 @@ LLM_RETRY_POLICY = RetryPolicy(
     maximum_interval=timedelta(minutes=5),
     maximum_attempts=3,
     backoff_coefficient=2.0,
-    non_retryable_error_types=["ValueError"],
+    non_retryable_error_types=["ValueError", "JudgeTemplateRenderError"],
 )
 
 # For pure-transform activities (fast, minimal retries)

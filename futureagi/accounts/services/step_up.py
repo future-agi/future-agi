@@ -16,6 +16,7 @@ inside ``FAILURE_WINDOW_SECONDS``).
 
 import hashlib
 import hmac
+import re
 import secrets
 from datetime import UTC, datetime, timedelta
 
@@ -42,6 +43,10 @@ FAILURE_WINDOW_SECONDS = 600
 
 DEFAULT_WINDOW_SECONDS = 600
 
+# The closed set of reasons a step-up may name (written to its audit entry).
+# Anything else is refused by the request contract.
+REASONS = ("commands.run",)
+
 # Only Google's OIDC flow returns a signed ``auth_time`` the callback can check
 # against the start of the step-up, so it is the one SSO method offered.
 SSO_PROVIDER = "google"
@@ -49,6 +54,7 @@ SSO_STATE_TTL_SECONDS = 600
 SSO_BINDING_COOKIE = "fi_step_up_bind"
 # An IdP clock may run slightly ahead of ours; no more than this.
 AUTH_TIME_SKEW_SECONDS = 60
+_AMR_METHOD = re.compile(r"[A-Za-z0-9_.-]{1,32}\Z", re.ASCII)
 
 
 class StepUpError(Exception):
@@ -226,9 +232,10 @@ def check_password(user, password):
 # --------------------------------------------------------------------------- #
 
 
-def stamp(token_id, user, method, *, at=None):
+def stamp(token_id, user, method, *, at=None, amr=None, reason=None):
     """Record a successful interactive check on the user's own ACCESS token
-    ``token_id``. Returns the end of the step-up window, or None when that
+    ``token_id``. ``amr`` replaces any earlier authentication methods (None
+    clears them). Returns the end of the step-up window, or None when that
     session is gone (logged out, or not this user's)."""
     at = at or timezone.now()
     updated = AuthToken.no_workspace_objects.filter(
@@ -236,7 +243,7 @@ def stamp(token_id, user, method, *, at=None):
         user_id=user.pk,
         auth_type=AuthTokenType.ACCESS.value,
         is_active=True,
-    ).update(interactive_auth_at=at)
+    ).update(interactive_auth_at=at, interactive_amr=amr)
     if not updated:
         return None
     clear_failures(user.pk)
@@ -247,7 +254,7 @@ def stamp(token_id, user, method, *, at=None):
             action=AuditAction.STEP_UP_VERIFIED,
             scope=AuditScope.ORGANIZATION,
             target_id=user.pk,
-            metadata={"method": method, "sid": str(token_id)},
+            metadata={"method": method, "reason": reason, "sid": str(token_id)},
         )
     logger.info("step_up_verified", user_id=str(user.pk), method=method)
     return at + timedelta(seconds=window_seconds())
@@ -262,7 +269,7 @@ def binding_hash(binding):
     return hashlib.sha256(binding.encode()).hexdigest()
 
 
-def begin_sso(token_id, user, binding):
+def begin_sso(token_id, user, binding, *, reason=None):
     """Store a pending SSO step-up for ``token_id`` and return its one-time
     ``state`` nonce. Only the hash of ``binding`` (the value the starting
     browser holds in a cookie) is kept."""
@@ -274,11 +281,23 @@ def begin_sso(token_id, user, binding):
         sid=token_id,
         user=user,
         provider=SSO_PROVIDER,
+        reason=reason,
         started_at=started,
         expires_at=started + timedelta(seconds=SSO_STATE_TTL_SECONDS),
         binding_hash=binding_hash(binding),
     )
     return nonce
+
+
+def _amr_of(claims):
+    amr = claims.get("amr")
+    if (
+        isinstance(amr, list)
+        and 0 < len(amr) <= 8
+        and all(isinstance(m, str) and _AMR_METHOD.fullmatch(m) for m in amr)
+    ):
+        return list(amr)
+    return None
 
 
 def consume_sso_state(nonce, binding):
@@ -331,4 +350,11 @@ def complete_sso(row, claims):
     ):
         return None
     at = min(datetime.fromtimestamp(auth_time, tz=UTC), now)
-    return stamp(row.sid, user, "sso", at=at)
+    return stamp(
+        row.sid,
+        user,
+        "sso",
+        at=at,
+        amr=_amr_of(claims),
+        reason=row.reason,
+    )

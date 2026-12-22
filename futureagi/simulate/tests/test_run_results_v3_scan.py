@@ -776,6 +776,8 @@ def _page(execution, query, monkeypatch=None, scan=True):
         {"group_by": "goal"},
         {"search": "Scan"},
         {"filters": {"status": ["passed"]}},
+        {"ordering": "started_at", "filters": {"status": ["passed"]}},
+        {"ordering": "started_at", "filters": {"status_not": ["failed"]}},
         {"group_by": "status", "group_key": "inconclusive"},
         {"ordering": "-duration_seconds"},
     ],
@@ -818,6 +820,8 @@ def test_filtered_views_sum_the_run_like_the_default_view(run):
     for query in (
         {"search": "Scan"},
         {"filters": {"status": ["passed"]}},
+        {"ordering": "started_at", "filters": {"status": ["passed"]}},
+        {"ordering": "started_at", "filters": {"status_not": ["failed"]}},
         {"group_by": "status", "group_key": "inconclusive"},
     ):
         _assert_identical(_page(execution, query)["execution_summary"], default)

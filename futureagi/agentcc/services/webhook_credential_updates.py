@@ -46,10 +46,10 @@ def create_webhook(validated_data):
     headers = _unmask_headers(values.pop("headers", {}), {}, False)
     secret = values.pop("secret", "")
     row = AgentccWebhook(**values)
-    # Dual-write plaintext alongside encrypted columns while legacy columns
-    # remain active during upgrade/rollback safety windows.
-    row.headers = headers
-    row.secret = secret
+    # Credentials live only in the encrypted columns: the clear headers and
+    # secret columns keep their empty defaults.
+    row.headers = {}
+    row.secret = ""
     using = router.db_for_write(AgentccWebhook, instance=row)
     with transaction.atomic(using=using):
         row.encrypted_headers = codec.encrypt_for_storage(
@@ -119,9 +119,10 @@ def _credential_changes(row, changes):
         for field, value in supplied.items()
     }
     encrypted["credential_storage_version"] = codec.STORAGE_VERSION
-    # Dual-write plaintext alongside encrypted columns while plaintext columns exist.
-    for field, value in supplied.items():
-        encrypted[field] = value
+    # The row now reads only from the encrypted columns (version 1), so blank
+    # BOTH clear columns: no stale value is left behind in clear text.
+    encrypted["headers"] = {}
+    encrypted["secret"] = ""
     return encrypted
 
 

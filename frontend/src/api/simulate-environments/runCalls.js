@@ -15,6 +15,7 @@ import {
 } from "src/sections/simulate/environments/workspace/runs/detail/trace/subGoalTooltip.constants";
 import { TRACE_COLUMNS } from "src/sections/simulate/environments/workspace/runs/detail/trace/traceTable.constants";
 import { ACTIVE_EXECUTION_STATUSES } from "src/sections/simulate/environments/workspace/runs/runs.constants";
+import { formatTrialAttemptLabel } from "./liveRun.constants";
 import {
   ENVIRONMENT_UPDATE_RESOURCE,
   MIN_FALLBACK_POLL_MS,
@@ -148,7 +149,11 @@ function evalResultFor(row, col) {
  * @param {Array} evalColumns   The `column_order` entries of type "evaluation".
  * @returns {import("./runDetail").RunTask}
  */
-export function mapCallRow(row, evalColumns = []) {
+export function mapCallRow(
+  row,
+  evalColumns = [],
+  { liveViewEnabled = false } = {},
+) {
   const evalResults = evalColumns
     .map((col) => evalResultFor(row, col))
     .filter(Boolean);
@@ -158,11 +163,27 @@ export function mapCallRow(row, evalColumns = []) {
     outcome === "inconclusive" || outcome == null ? "unmeasured" : outcome;
 
   const trialIndex = row?.trial_index ?? null;
-  const scenarioName =
-    row?.source_scenario_key ||
-    row?.scenario ||
-    row?.customer_name ||
-    "Untitled scenario";
+  const rawAttemptNumber = row?.attempt_number;
+  const attemptNumber =
+    typeof rawAttemptNumber === "number" &&
+    Number.isInteger(rawAttemptNumber) &&
+    rawAttemptNumber >= 1
+      ? rawAttemptNumber
+      : null;
+  const scenarioName = liveViewEnabled
+    ? row?.scenario ||
+      row?.source_scenario_key ||
+      row?.customer_name ||
+      "Untitled scenario"
+    : row?.source_scenario_key ||
+      row?.scenario ||
+      row?.customer_name ||
+      "Untitled scenario";
+  const trialAttemptLabel = liveViewEnabled
+    ? formatTrialAttemptLabel(trialIndex, attemptNumber)
+    : trialIndex
+      ? `Trial ${trialIndex}`
+      : null;
   return {
     id: row?.id,
     goal: row?.goal || row?.scenario || "Untitled goal",
@@ -170,11 +191,11 @@ export function mapCallRow(row, evalColumns = []) {
     // The receipt's typed failure: which side broke (agent, grading, infrastructure, ...) and how.
     failureDomain: row?.failure_domain ?? null,
     failureCode: row?.failure_code ?? null,
-    // A scenario row (`rows=scenarios`) stands for every trial, so no trial
-    // number in its name.
+    // A scenario row (`rows=scenarios`) stands for every trial, so keep its
+    // name plain; show `Trial N` / `attempt M` only on call or trial rows.
     scenario:
-      trialIndex && !row?.scenario_result
-        ? `${scenarioName} · Trial ${trialIndex}`
+      trialAttemptLabel && !row?.scenario_result
+        ? `${scenarioName} · ${trialAttemptLabel}`
         : scenarioName,
     sourceScenario: scenarioName,
     // The key a re-run sends; null on calls the harness never tagged.
@@ -183,6 +204,7 @@ export function mapCallRow(row, evalColumns = []) {
     outcomeReason: row?.outcome_reason ?? null,
     requiredEvalsFailed: row?.required_evals_failed ?? [],
     trialIndex,
+    attemptNumber,
     // On a scenario row: the result across its trials, how many passed and
     // ran, each trial in order, and why it failed. Null on a call row.
     scenarioResult: row?.scenario_result ?? null,
@@ -250,7 +272,7 @@ export function mapCallRow(row, evalColumns = []) {
  * @param {?Object} detail  A `GET /simulate/v3/call-executions/{id}/` payload.
  * @returns {?import("./runDetail").RunTask}
  */
-export function taskFromCallDetail(detail) {
+export function taskFromCallDetail(detail, options) {
   if (!detail) return null;
   const columns = new Map();
   (detail.evaluations ?? []).forEach((evaluation) =>
@@ -274,6 +296,7 @@ export function taskFromCallDetail(detail) {
       csat: detail.overall_score ?? null,
     },
     [...columns.values()],
+    options,
   );
 }
 
@@ -530,6 +553,8 @@ export function toScenarioRows(data) {
       ...(calls.get(firstId) ?? {}),
       ...Object.fromEntries(figures),
       id: firstId,
+      trial_index: null,
+      attempt_number: null,
       scenario_result: scenario.result,
       trials_passed: scenario.trials_passed,
       trials_run: scenario.trials_total,
@@ -656,11 +681,29 @@ export function runUpdateMatches(event, queryClient, executionId) {
 export const refetchWaitingRunOnMount = (q) =>
   isWaitingForCapacity(q.state.data) ? "always" : true;
 
+export const LARGE_RUN_POLL_CALL_THRESHOLD = 200;
+export const LARGE_RUN_FALLBACK_POLL_MS = 12_000;
+
 function isActiveOrScoring(snapshot) {
   return (
     ACTIVE_EXECUTION_STATUSES.has(snapshot?.execution?.status) ||
     snapshot?.summary?.scoring?.pending > 0
   );
+}
+
+/**
+ * Larger active runs rescan more rows per poll, so back off their base polling
+ * cadence above LARGE_RUN_POLL_CALL_THRESHOLD while keeping smaller runs fast.
+ */
+export function runCallsPollBaseMs(snapshot, header) {
+  const total = Math.max(
+    Number(snapshot?.summary?.total ?? 0),
+    Number(header?.summary?.total ?? 0),
+    Number(snapshot?.count ?? 0),
+  );
+  return total >= LARGE_RUN_POLL_CALL_THRESHOLD
+    ? LARGE_RUN_FALLBACK_POLL_MS
+    : MIN_FALLBACK_POLL_MS;
 }
 
 /**
@@ -674,7 +717,12 @@ function isActiveOrScoring(snapshot) {
  */
 export function useRunCalls(executionId, opts = {}) {
   // `keepPrevious` keeps the last page's facets and columns visible while the next loads.
-  const { enabled = true, keepPrevious = false, ...listOpts } = opts;
+  const {
+    enabled = true,
+    keepPrevious = false,
+    liveViewEnabled = false,
+    ...listOpts
+  } = opts;
   const queryClient = useQueryClient();
   const wholeRun = countsWholeRun(listOpts);
   const queryOptions = runCallsQueryOptions(executionId, listOpts);
@@ -708,7 +756,7 @@ export function useRunCalls(executionId, opts = {}) {
             page?.requestedAt != null &&
             header.requestedAt > page.requestedAt &&
             isActiveOrScoring(header)),
-        baseMs: MIN_FALLBACK_POLL_MS,
+        baseMs: runCallsPollBaseMs(page, header),
       });
     },
   });
@@ -796,7 +844,9 @@ export function useRunCalls(executionId, opts = {}) {
         };
       }
       const evalColumns = data.evaluation_columns ?? [];
-      const rows = (data.results ?? []).map((r) => mapCallRow(r, evalColumns));
+      const rows = (data.results ?? []).map((row) =>
+        mapCallRow(row, evalColumns, { liveViewEnabled }),
+      );
       const rowsById = new Map(rows.map((row) => [row.id, row]));
       // An actor group is named by the actor's key; the Actor filter's
       // facet carries its name, and "none" is a call with no actor.
@@ -822,7 +872,7 @@ export function useRunCalls(executionId, opts = {}) {
         summary: data.summary ?? null,
         totalPages: data.total_pages ?? 1,
       };
-    }, [data, listOpts.groupBy]);
+    }, [data, listOpts.groupBy, liveViewEnabled]);
   const statusCounts = useMemo(() => data?.status_counts ?? {}, [data]);
   // Scenarios by result for the chips; null while the server counts calls.
   const scenarioStatusCounts = data?.scenario_status_counts ?? null;

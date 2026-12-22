@@ -11,6 +11,7 @@ import {
   AUTH_REJECTED_CLOSE_CODE,
   MAX_AUTH_FAILURES,
   getCurrentAccessToken,
+  notifyAccountSwitchedClose,
   refreshRejectedSocketToken,
 } from "src/components/websocket/socket-auth";
 import useFalconStore from "../store/useFalconStore";
@@ -454,6 +455,9 @@ export const useFalconSocket = ({
 
       // Refusals - do NOT retry; end any active client stream before returning
       if (FALCON_NO_RETRY_CLOSE_CODES.has(event.code)) {
+        if (mountedRef.current) {
+          notifyAccountSwitchedClose(event);
+        }
         setStreaming(false);
         return;
       }

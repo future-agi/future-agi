@@ -21,6 +21,7 @@ from simulate.views.rl_front_door import (
     SessionsView,
     SessionView,
     SplitsView,
+    TaskGroupsView,
     TaskRangeView,
     TasksView,
     TaskView,
@@ -100,6 +101,11 @@ def build_rl_urlpatterns(prefix: str) -> list[URLPattern]:
             prefix + _RL_ENV + r"task_range/?$",
             TaskRangeView.as_view(),
             name="rl-task-range",
+        ),
+        re_path(
+            prefix + _RL_ENV + r"task_groups/?$",
+            TaskGroupsView.as_view(),
+            name="rl-task-groups",
         ),
         re_path(prefix + _RL_ENV + r"tools/?$", ToolsView.as_view(), name="rl-tools"),
         re_path(

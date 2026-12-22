@@ -40,7 +40,7 @@ describe("The threshold is offered only where it changes what a check does", () 
           providerMeta={{ name, label: name }}
         />,
       );
-      expect(Boolean(screen.queryByText(/Confidence Threshold/))).toBe(offered);
+      expect(Boolean(screen.queryByText(/Confidence threshold/))).toBe(offered);
     },
   );
 
@@ -100,7 +100,7 @@ describe("The threshold is offered only where it changes what a check does", () 
         providerMeta={{ name: "keyword-blocklist", label: "Keyword blocklist" }}
       />,
     );
-    expect(screen.queryByText(/Confidence Threshold/)).toBeNull();
+    expect(screen.queryByText(/Confidence threshold/)).toBeNull();
     unmount();
     renderPage(
       <GuardrailCheckDialog
@@ -115,7 +115,7 @@ describe("The threshold is offered only where it changes what a check does", () 
         }}
       />,
     );
-    expect(screen.getByText(/Confidence Threshold/)).toBeInTheDocument();
+    expect(screen.getByText(/Confidence threshold/)).toBeInTheDocument();
   });
 
   it("the Guardrails tab card names no threshold for a stored Keyword blocklist", () => {

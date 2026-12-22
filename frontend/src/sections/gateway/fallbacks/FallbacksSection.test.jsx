@@ -580,7 +580,7 @@ describe("FallbacksSection", () => {
         .forEach((header) => expect(header).not.toHaveAttribute("role"));
     });
 
-    it("keeps each fallback step (arrow, #n, model, remove) on one line", () => {
+    it("keeps each fallback step (arrow, number, model, remove) on one line", () => {
       render(<FallbacksSection />);
       const steps = screen.getAllByTestId("fallback-step");
       // gpt-4o has two fallbacks, claude-sonnet-4 one.
@@ -591,11 +591,9 @@ describe("FallbacksSection", () => {
         expect(
           within(step).getByRole("button", { name: /^Remove fallback/ }),
         ).toBeInTheDocument();
-        // Seen at 390 px: the #2 chip was squeezed to "#...". The arrow, the
-        // number and the x keep their size; the model select gives way.
-        expect(
-          within(step).getByText(/^#\d$/).closest(".MuiChip-root"),
-        ).toHaveStyle({ flexShrink: "0" });
+        expect(within(step).getByText(/^\d+$/)).toHaveStyle({
+          flexShrink: "0",
+        });
         expect(
           within(step).getByRole("button", { name: /^Remove fallback/ }),
         ).toHaveStyle({ flexShrink: "0" });
@@ -706,8 +704,19 @@ describe("FallbacksSection", () => {
       expect(screen.queryByText("No models to fall back to yet")).toBeNull();
       providerQuery = {
         ...providerQuery,
+        isFetching: false,
+        failureReason: new Error("offline"),
+      };
+      view.rerender(<FallbacksSection />);
+      expect(
+        screen.getByText(/Couldn.t load available models/),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/Loading available models/)).toBeNull();
+      providerQuery = {
+        ...providerQuery,
         isPending: false,
         isFetching: false,
+        failureReason: null,
         error: new Error("offline"),
       };
       view.rerender(<FallbacksSection />);

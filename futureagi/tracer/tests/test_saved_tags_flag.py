@@ -528,12 +528,19 @@ def test_flag_off_endpoints_are_postgres_only_with_the_old_checks(
     # A span with no Postgres row is not found, with no ClickHouse lookup.
     assert _tag_span(auth_client, "span_unknown", ["a"]).status_code == 400
 
-    # The trace endpoint took a list of non-blank strings (numbers as text).
+    # The trace endpoint stores non-blank strings (numbers as text) and
+    # extracts the name from {name, color} objects sent by the UI.
     response = _tag_trace(auth_client, trace.id, [1, "x"])
     assert response.status_code == 200, response.content
     trace.refresh_from_db()
     assert trace.tags == ["1", "x"]
-    assert _tag_trace(auth_client, trace.id, [{"name": "a"}]).status_code == 400
+    response = _tag_trace(auth_client, trace.id, [{"name": "vip", "color": "#7857FC"}])
+    assert response.status_code == 200, response.content
+    trace.refresh_from_db()
+    assert trace.tags == ["vip"]
+    assert _tag_trace(auth_client, trace.id, [{"color": "#7857FC"}]).status_code == 400
+    assert _tag_trace(auth_client, trace.id, [{"name": 123}]).status_code == 400
+    assert _tag_trace(auth_client, trace.id, [{"name": ""}]).status_code == 400
     assert _tag_trace(auth_client, trace.id, [""]).status_code == 400
     assert writes == []
 
@@ -544,7 +551,10 @@ def test_flag_on_edits_save_postgres_first_then_the_saved_tags(
 ):
     tags = ["a", {"name": "b", "color": "#abc"}]
     assert _tag_span(auth_client, pg_span.id, tags).status_code == 200
-    assert _tag_trace(auth_client, trace.id, tags).status_code == 200
+    trace_response = _tag_trace(auth_client, trace.id, tags)
+    assert trace_response.status_code == 200
+    trace.refresh_from_db()
+    assert trace.tags == tags
 
     span_write, trace_write = writes
     assert span_write["entity_type"] == "span"

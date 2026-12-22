@@ -5,7 +5,8 @@ import HeaderContent from "./HeaderContent";
 import CreateDatasetLinks from "./CreateDatasetLinks";
 import { useNavigate } from "react-router";
 import PropTypes from "prop-types";
-import { createFirstEvalsLinks } from "../../constant";
+import { createFirstEvalsLinks, getNextStepLabel } from "../../constant";
+import { trackPostHogEvent } from "src/utils/PostHog/posthog";
 import ModelRoutes from "../../ModelRoutes";
 
 const CreateFirstEvaluation = ({ setCurrentLabel }) => {
@@ -24,7 +25,13 @@ const CreateFirstEvaluation = ({ setCurrentLabel }) => {
           variant="text"
           size="small"
           sx={{ color: "text.secondary" }}
-          onClick={() => setCurrentLabel("RunFirstExperiment")}
+          onClick={() => {
+            trackPostHogEvent("get_started_cta_clicked", {
+              step: "evaluation",
+              cta: "skip",
+            });
+            setCurrentLabel(getNextStepLabel("createFirstEvaluation"));
+          }}
         >
           Skip
         </Button>
@@ -82,7 +89,13 @@ const CreateFirstEvaluation = ({ setCurrentLabel }) => {
           heading="What you can do"
           descriptions={descriptions}
           buttonTitle="Go to Evals"
-          buttonAction={() => navigate("/dashboard/evaluations")}
+          buttonAction={() => {
+            trackPostHogEvent("get_started_cta_clicked", {
+              step: "evaluation",
+              cta: "create_eval",
+            });
+            navigate("/dashboard/evaluations");
+          }}
         />
       </Box>
     </Box>
