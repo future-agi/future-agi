@@ -33,6 +33,7 @@ from accounts.models.auth_token import (
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
+from accounts.models.workspace import WorkspaceMembership
 from accounts.services.credentials_since_invite import (
     INVITE_PASSWORD_SET_AT,
     PASSWORD_RESET_AT,
@@ -82,15 +83,21 @@ def _grant(account, workspace, *, client_id, created_at=None):
     from mcp_server.models.connection import MCPConnection
     from mcp_server.oauth_utils import generate_oauth_token, generate_refresh_token
 
+    session_hash = account.get_session_auth_hash()
     access, expires_at = generate_oauth_token(
         user_id=account.id,
         org_id=account.organization_id,
         workspace_id=workspace.id if workspace else None,
         client_id=client_id,
         scope=["evaluations"],
+        session_hash=session_hash,
     )
     refresh = generate_refresh_token(
-        user_id=account.id, org_id=account.organization_id, client_id=client_id
+        user_id=account.id,
+        org_id=account.organization_id,
+        client_id=client_id,
+        scope=["evaluations"],
+        session_hash=session_hash,
     )
     if workspace is None:
         # Otherwise save() fills in the request's workspace.
@@ -165,7 +172,7 @@ def _key_authenticates(key) -> bool:
 
 
 @pytest.fixture
-def other_user(db, organization):
+def other_user(db, organization, workspace):
     account = User.objects.create_user(
         email=f"other-{uuid.uuid4().hex[:8]}@example.com",
         password="Other-Synthetic-9182!",
@@ -173,11 +180,21 @@ def other_user(db, organization):
         organization=organization,
         organization_role=OrganizationRoles.MEMBER,
     )
-    OrganizationMembership.no_workspace_objects.get_or_create(
+    org_membership, _ = OrganizationMembership.no_workspace_objects.get_or_create(
         user=account,
         organization=organization,
         defaults={
             "role": OrganizationRoles.MEMBER,
+            "level": Level.MEMBER,
+            "is_active": True,
+        },
+    )
+    WorkspaceMembership.no_workspace_objects.get_or_create(
+        workspace=workspace,
+        user=account,
+        defaults={
+            "organization_membership": org_membership,
+            "role": Level.to_ws_role(Level.MEMBER),
             "level": Level.MEMBER,
             "is_active": True,
         },
@@ -404,7 +421,7 @@ class TestRevokeOne:
         _oauth_client("own-client", "own-secret")
         _oauth_client("other-client", "other-secret")
         grant = _grant(user, workspace, client_id="own-client")
-        control = _grant(other_user, None, client_id="other-client")
+        control = _grant(other_user, workspace, client_id="other-client")
         access = grant.oauth_token_encrypted
         refresh = grant.oauth_refresh_token_encrypted
         assert _bearer_works(access)
