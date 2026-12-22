@@ -209,7 +209,8 @@ def _emit_external_eval_usage(
                 )
             )
     except Exception:
-        pass  # Metering failure must not break the action
+        # Metering failure must not break the action
+        logger.warning("external_eval_usage_event_failed", exc_info=True)
 
 
 def _validate_external_platform_destination(config: ExternalEvalConfig) -> None:

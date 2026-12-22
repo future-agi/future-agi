@@ -128,8 +128,10 @@ def test_a_call_recorded_by_another_path_ends_own_key(direct_calls):
     llm = _judge(api_key="sk-customer")
     llm.call_llm(MESSAGES, "openai")
 
-    llm._record_call(_response())
+    with patch.object(llm_module, "log_to_clickhouse"):
+        llm._get_completion_content(MESSAGES)
 
+    assert direct_calls.call_count == 2
     assert llm.ran_only_on_own_key() is False
 
 
@@ -309,7 +311,7 @@ def test_a_judge_on_a_custom_model_is_own_key(
 
 
 @pytest.mark.django_db
-def test_a_turing_judge_is_not_own_key(organization, workspace, our_gateway):
+def test_a_turing_judge_is_charged_as_before(organization, workspace, our_gateway):
     from ee.turing.client import TuringClient
 
     answer = _verdict().model_dump()
@@ -322,7 +324,7 @@ def test_a_turing_judge_is_not_own_key(organization, workspace, our_gateway):
     assert evaluator.ran_only_on_own_key() is False
 
 
-def test_agent_evaluators_never_say_they_ran_on_own_key():
+def test_agent_evaluators_are_charged_as_before():
     from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
     from evaluations.engine.billing import paid_with_own_key
 
@@ -352,6 +354,7 @@ def _assert_own_key_event(event):
     assert float(event.properties["raw_cost_usd"]) == pytest.approx(PER_RUN_FEE)
     assert event.properties["eval_charge"] == "fee_only"
     assert "pricing_source" not in event.properties
+    # The fee is still to be charged: the event sets no billing mode.
     assert "billing_mode" not in event.properties
 
 
@@ -645,6 +648,36 @@ def test_a_prompt_template_eval_on_our_key_sends_no_amount_of_its_own(
 
     assert event.amount == 1
     assert "eval_charge" not in event.properties
+
+
+def _config_read_fails():
+    return patch(
+        "ee.usage.services.config.BillingConfig.get",
+        side_effect=RuntimeError("config unreadable"),
+    )
+
+
+def test_an_external_eval_event_that_cannot_be_built_is_logged():
+    from tracer.utils import external_eval as module
+
+    with _config_read_fails(), patch.object(module, "logger") as logger:
+        events = _external_events(_own_key_evaluator())
+
+    assert events == []
+    assert logger.warning.call_args.args == ("external_eval_usage_event_failed",)
+
+
+@pytest.mark.django_db
+def test_a_prompt_template_eval_event_that_cannot_be_built_is_logged(
+    organization, workspace
+):
+    from model_hub.views import prompt_template as module
+
+    with _config_read_fails(), patch.object(module, "logger") as logger:
+        events = _prompt_eval_events(organization, workspace, _own_key_evaluator())
+
+    assert events == []
+    assert logger.warning.call_args.args == ("prompt_eval_usage_event_failed",)
 
 
 def test_the_counts_are_read_under_the_usage_lock(direct_calls):

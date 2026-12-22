@@ -332,7 +332,7 @@ def test_other_models_gain_no_price_change():
     ids=["anthropic-cached", "openai-cached", "gemini-pro", "gemini-flash"],
 )
 def test_the_credits_emitted_for_a_tracer_eval(monkeypatch, model, usage, credits):
-    """An agent evaluator runs on our key, so the model cost is charged."""
+    """An agent evaluator's run is charged its model cost."""
     from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
     from ee.usage.services import emitter
     from ee.usage.services.config import BillingConfig
