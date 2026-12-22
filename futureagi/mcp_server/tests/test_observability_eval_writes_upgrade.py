@@ -2,8 +2,9 @@
 
 The five online-eval write tools moved from ``observability`` into the new
 ``observability_eval_writes`` group. Migration 0009 adds that group to every
-stored tool config that had ``observability`` on, so a connection made before
-the split keeps the tools it had. OAuth tokens stay bound by their scopes.
+stored tool config that has ``observability`` on when the migration runs, so a
+connection made before the split keeps the tools it had. OAuth tokens stay
+bound by their scopes.
 """
 
 from importlib import import_module

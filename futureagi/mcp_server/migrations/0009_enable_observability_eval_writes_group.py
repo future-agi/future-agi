@@ -15,8 +15,8 @@ UPDATE_SAFETY = {
         "so a restored connection keeps its selection. The reverse is a noop, so a "
         "rollback never removes a group a user chose since."
     ),
-    "reviewer": "PENDING",
-    "review": "PENDING",
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/14545#discussion_r5011131682",
     "large_volume_rehearsal": True,
 }
 
