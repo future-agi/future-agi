@@ -27,6 +27,7 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import workspace_read_allowed
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.tenant_scope import caller_organization
 
 logger = structlog.get_logger(__name__)
 
@@ -59,7 +60,7 @@ class NodeTemplateViewSet(ModelViewSet):
     def get_queryset(self):
         """Get all non-deleted node templates (code nodes only when enabled)."""
         queryset = NodeTemplate.no_workspace_objects.all().order_by("name")
-        if not code_node_enabled():
+        if not code_node_enabled(caller_organization(self.request)):
             queryset = queryset.exclude(name=CODE_EXECUTION_TEMPLATE_NAME)
         return queryset
 

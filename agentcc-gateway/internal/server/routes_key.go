@@ -8,6 +8,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 // registerKeyRoutes registers caller self-inspection routes for the active API key.
@@ -128,10 +129,13 @@ func (s *Server) getCallerKeyHandler(w http.ResponseWriter, r *http.Request) {
 
 	if s.TenantStore != nil && id.OrgID != "" {
 		if orgCfg := s.TenantStore.Get(id.OrgID); orgCfg != nil && orgCfg.Budgets != nil {
-			if keyBudget := orgCfg.Budgets.Keys[key.ID]; keyBudget != nil {
+			if keyBudget := lookupOrgKeyBudget(orgCfg.Budgets, key); keyBudget != nil {
 				period := keyBudget.Period
 				if period == "" {
 					period = orgCfg.Budgets.DefaultPeriod
+				}
+				if period == "" {
+					period = "monthly"
 				}
 				hard := true
 				if keyBudget.Hard != nil {
@@ -142,7 +146,7 @@ func (s *Server) getCallerKeyHandler(w http.ResponseWriter, r *http.Request) {
 					Period:   period,
 					Currency: "USD",
 					Hard:     hard,
-					Action:   keyBudget.Action,
+					Action:   keyBudget.LevelAction(),
 				}
 			}
 			if capCfg := orgCfg.Budgets.KeyIDs[key.ID]; capCfg != nil && capCfg.Limit != nil {
@@ -167,4 +171,22 @@ func (s *Server) getCallerKeyHandler(w http.ResponseWriter, r *http.Request) {
 		"object": "api_key",
 		"data":   info,
 	})
+}
+
+// lookupOrgKeyBudget resolves the active org-config key budget matching key
+// using the same candidate identifiers enforced by the budget plugin
+// (key ID, key name, and key prefix).
+func lookupOrgKeyBudget(budgets *tenant.BudgetsConfig, key *auth.APIKey) *tenant.BudgetLevelConfig {
+	if budgets == nil || !budgets.Enabled || len(budgets.Keys) == 0 || key == nil {
+		return nil
+	}
+	for _, cand := range []string{key.ID, key.Name, key.KeyPrefix} {
+		if cand == "" {
+			continue
+		}
+		if cfg := budgets.Keys[cand]; cfg != nil && cfg.Limit > 0 {
+			return cfg
+		}
+	}
+	return nil
 }
