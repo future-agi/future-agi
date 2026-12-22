@@ -1007,7 +1007,7 @@ export const RunPromptForm = React.forwardRef(
       if (isEditMode) {
         if (!(await passesExecutionGate(submitObject))) return;
         // @ts-ignore
-        // L2: dev's edit_run_prompt_column is strict and declares no scope.
+        // edit_run_prompt_column declares scope: Save re-runs only the chosen rows.
         updateRunPrompt(
           withRerunScope(
             { column_id: editConfigData?.id, ...submitObject },
@@ -2374,7 +2374,12 @@ const RunPrompt = () => {
           savedReasoning,
           "dropdowns",
         ),
-        showReasoningProcess: savedReasoning?.showReasoningProcess ?? true,
+        // Saved as snake_case (buildRunPromptConfig); without it an unedited
+        // save would turn the reasoning back on.
+        showReasoningProcess:
+          savedReasoning?.show_reasoning_process ??
+          savedReasoning?.showReasoningProcess ??
+          true,
       }
     : null;
 

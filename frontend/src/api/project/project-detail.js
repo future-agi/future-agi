@@ -18,10 +18,19 @@ export const useGetProjectDetails = (
   projectId,
   enabled = true,
   keepPrevious = false,
+  { includeHasVoiceCalls = false } = {},
 ) => {
   return useQuery({
-    queryKey: projectDetailQueryKey(projectId),
-    queryFn: () => fetchProjectDetail(projectId),
+    queryKey: includeHasVoiceCalls
+      ? [...projectDetailQueryKey(projectId), "voice"]
+      : projectDetailQueryKey(projectId),
+    queryFn: () =>
+      fetchProjectDetail(
+        projectId,
+        includeHasVoiceCalls
+          ? { params: { include_has_traces: true } }
+          : undefined,
+      ),
     select: (d) => d?.data?.result,
     enabled: enabled,
     staleTime: 1 * 60 * 1000, // 1 min stale time
