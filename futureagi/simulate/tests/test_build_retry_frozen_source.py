@@ -1,8 +1,10 @@
+import uuid
 from types import SimpleNamespace
 
 import pytest
 
 from simulate.models import HostedHarnessJob
+from simulate.services import harness_build_retry
 from simulate.services.harness_build_retry import _require_retryable_job, retryable
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_gateway import _fetched_ref_kind
@@ -10,7 +12,7 @@ from simulate.services.hosted_harness_gateway import _fetched_ref_kind
 
 def _failed_build(failure, *, source=None):
     return SimpleNamespace(
-        id="job-1",
+        id=uuid.uuid4(),
         environment_id=None,
         state=HostedHarnessJob.State.FAILED,
         deleted=False,
@@ -26,7 +28,10 @@ def _failed_build(failure, *, source=None):
     "code",
     ["github_repository_invalid", "github_ref_invalid", "github_commit_mismatch"],
 )
-def test_frozen_source_codes_are_not_retryable(code):
+def test_frozen_source_codes_are_not_retryable(monkeypatch, code):
+    monkeypatch.setattr(
+        harness_build_retry, "parked_build_attempt_stopping", lambda _job: False
+    )
     job = _failed_build(
         {"code": code, "retryable": False},
         source={"kind": "github", "repository": "acme/agent", "ref": "main"},
@@ -38,7 +43,10 @@ def test_frozen_source_codes_are_not_retryable(code):
     assert exc_info.value.status_code == 409
 
 
-def test_oversized_archive_on_unpinned_branch_stays_retryable():
+def test_oversized_archive_on_unpinned_branch_stays_retryable(monkeypatch):
+    monkeypatch.setattr(
+        harness_build_retry, "parked_build_attempt_stopping", lambda _job: False
+    )
     job = _failed_build(
         {
             "code": "source_archive_too_large",
