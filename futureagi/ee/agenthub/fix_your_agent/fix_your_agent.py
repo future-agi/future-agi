@@ -128,6 +128,7 @@ class SimulationEvaluator(Evaluator):
         workspace: Optional[Any] = None,
         eval_source: str = "fix_your_agent",
         use_temporal_evaluation: bool = False,
+        actor_user_id: str | None = None,
     ):
         self.user_eval_configs = user_eval_configs or []
         self.issues = issues or []
@@ -140,6 +141,7 @@ class SimulationEvaluator(Evaluator):
         self.organization = organization
         self.workspace = workspace
         self.eval_source = eval_source
+        self.actor_user_id = str(actor_user_id) if actor_user_id is not None else None
         self._eval_template_cache: Dict[str, Any] = {}
         # Track initial prompt to decide when to use existing transcripts
         # Existing transcripts are only valid for the initial prompt, not mutated ones
@@ -615,6 +617,7 @@ class SimulationEvaluator(Evaluator):
             organization=self.organization,
             workspace=self.workspace,
             eval_source=self.eval_source,
+            actor_user_id=self.actor_user_id,
         )
 
         # Serialize scenarios
@@ -920,6 +923,7 @@ class SimulationEvaluator(Evaluator):
                         error_localizer=error_localizer,
                         workspace=self.workspace,
                         source=self.eval_source,
+                        actor_user_id=self.actor_user_id,
                         on_evaluator=evaluators_run.append,
                         **run_kwargs,
                     )
@@ -1014,6 +1018,13 @@ class SimulationEvaluator(Evaluator):
             # A stored config never sets who an agent evaluator's tools run as.
             for identity_key in ("user_id", "organization_id", "workspace_id"):
                 config.pop(identity_key, None)
+            if eval_type_id == "AgentEvaluator":
+                if self.organization is not None:
+                    config["organization_id"] = str(self.organization.id)
+                if self.workspace is not None:
+                    config["workspace_id"] = str(self.workspace.id)
+                if self.actor_user_id is not None:
+                    config["user_id"] = self.actor_user_id
 
             # Some evals expect specific config keys
             try:
@@ -1287,6 +1298,7 @@ class FixYourAgent:
         api_key_provider: str | None = None,
         execution_api_key: str | dict | None = None,
         execution_api_key_provider: str | None = None,
+        actor_user_id: str | None = None,
     ) -> OptimizationResult:
         """
         Optimize an agent definition prompt.
@@ -1423,6 +1435,7 @@ class FixYourAgent:
                 max_parallel_evals=sample_size,
                 api_key=resolved_exec_api_key,
                 api_key_provider=resolved_exec_provider,
+                actor_user_id=actor_user_id,
             )
         else:
             # Use SimulationEvaluator for multi-turn conversation simulation
@@ -1439,6 +1452,7 @@ class FixYourAgent:
                 workspace=workspace,
                 eval_source=eval_source,
                 use_temporal_evaluation=use_temporal_evaluation,
+                actor_user_id=actor_user_id,
             )
 
         # 3. Create the data mapper
@@ -1762,6 +1776,7 @@ class FixYourAgent:
         api_key_provider: str | None = None,
         execution_api_key: str | dict | None = None,
         execution_api_key_provider: str | None = None,
+        actor_user_id: str | None = None,
     ) -> OptimizationResult:
         """
         Optimize an agent based on a previous test execution.
@@ -1934,4 +1949,5 @@ class FixYourAgent:
             api_key_provider=api_key_provider,
             execution_api_key=execution_api_key,
             execution_api_key_provider=execution_api_key_provider,
+            actor_user_id=actor_user_id,
         )
