@@ -307,11 +307,45 @@ def _causes(candidate: AgentFixCandidate) -> list[str]:
     return [str(cause).strip() for cause in causes if str(cause).strip()]
 
 
+def _clean_pr_title(raw: Any, *, name: str) -> str | None:
+    """Normalize an engine-supplied PR title onto one line within _TITLE_CHARS."""
+    if not isinstance(raw, str):
+        return None
+    body = " ".join(raw.split())
+    if not body:
+        return None
+    for leading in (f"{name}:", "epoch:"):
+        if body.lower().startswith(leading.lower()):
+            body = body[len(leading) :].strip()
+            break
+    if not body:
+        return None
+    prefix = f"{name}: "
+    full = f"{prefix}{body}"
+    if len(full) <= _TITLE_CHARS:
+        return full
+    budget = _TITLE_CHARS - len(prefix)
+    if budget <= 1:
+        return None
+    clipped = body[: budget - 1].rsplit(" ", 1)[0].rstrip(" ,;:-")
+    if not clipped:
+        clipped = body[: budget - 1].rstrip()
+    return f"{prefix}{clipped}…"
+
+
 def _title(candidate: AgentFixCandidate, files: list[ChangedFile], marks: str) -> str:
-    """What the pull request is for and where: the causes the diagnosis found, fixed in
-    the files the whole diff changes. Made only of counts and a file name, so it never
-    cuts a sentence; the first wording that fits is used."""
+    """What the pull request is for and where: prefers a structured PR title emitted
+    by the engine when present, and falls back to the diagnosed-cause and file counts
+    so the title always fits cleanly within _TITLE_CHARS."""
     name = f"Epoch ({marks})" if marks else "Epoch"
+    verdict = getattr(candidate, "verdict", None) or {}
+    report = getattr(candidate.fix_run, "report", None) or {}
+    custom = verdict.get("pr_title") if isinstance(verdict, dict) else None
+    if not custom and isinstance(report, dict):
+        custom = report.get("pr_title")
+    structured = _clean_pr_title(custom, name=name)
+    if structured:
+        return structured
     causes = len(_causes(candidate))
     counted = plural(len(files), "file", "files") if files else "the agent"
     places = [Path(files[0][0]).name, counted] if len(files) == 1 else [counted]
