@@ -56,6 +56,35 @@ def _slack(org, ws, user, name="Alerts Slack", status=ConnectionStatus.ACTIVE):
     )
 
 
+def _github(org, ws, user, name="Acme GitHub"):
+    """The organization's one GitHub connection: kept in ``ws``, readable from every workspace of the org."""
+    return IntegrationConnection.no_workspace_objects.create(
+        organization=org,
+        workspace=ws,
+        created_by=user,
+        platform=IntegrationPlatform.GITHUB,
+        display_name=name,
+        host_url="https://github.com",
+        encrypted_credentials=CredentialManager.encrypt({"installation_id": "1"}),
+        external_project_name="",
+    )
+
+
+def _same_rows(client, **headers):
+    """The names both endpoints list for one request, after checking they list the same connections by id."""
+    listed = client.get("/integrations/connections/", **headers)
+    registry = client.get(URL, **headers)
+    assert (listed.status_code, registry.status_code) == (200, 200)
+    connections = listed.json()["result"]["connections"]
+    rows = [
+        d for d in registry.json()["result"]["destinations"] if d["kind"] != "webhook"
+    ]
+    assert {(d["kind"], d["id"]) for d in rows} == {
+        (c["platform"], c["id"]) for c in connections
+    }
+    return sorted(d["name"] for d in rows)
+
+
 def _delivery(ep, status, *, created_ago_h=1.0, is_test=False, attempt_at=None):
     now = timezone.now()
     ev = Event.objects.create(
@@ -261,21 +290,32 @@ def test_connections_are_scoped_like_the_connections_api(
     keys, organization, workspace, user
 ):
     """The registry lists exactly the connections GET /integrations/connections/ lists for the same
-    workspace, by the same rule (``_connection_scope``), in the org's default workspace and in another one."""
+    workspace, by the same rule (``_connection_scope``), in the org's default workspace and in another one. The
+    org's GitHub connection is shared by every workspace of the org, and by no other org."""
+    from accounts.models.organization import Organization
+    from accounts.models.workspace import Workspace
+
     assert workspace.is_default
     other = workspace_in(organization, "Other", user)
     _slack(organization, workspace, user, name="Default ws")
     _slack(organization, other, user, name="Other ws")
+    _github(organization, workspace, user)
+    org_b = Organization.objects.create(name="Org B")
+    ws_b = Workspace.no_workspace_objects.create(
+        name="B", organization=org_b, is_default=True, is_active=True, created_by=user
+    )
+    _github(org_b, ws_b, user, name="Org B GitHub")
 
-    for ws, expected in ((workspace, ["Default ws"]), (other, ["Other ws"])):
+    for ws, expected in (
+        (workspace, ["Acme GitHub", "Default ws"]),
+        (other, ["Acme GitHub", "Other ws"]),
+    ):
         assert [
             r["name"] for r in list_destinations(organization.id, str(ws.id))
         ] == expected
-        c = client_for(user, organization, ws)
-        listed = c.get("/integrations/connections/").json()["result"]["connections"]
-        assert [x["display_name"] for x in listed] == expected
-        registry = c.get(URL).json()["result"]["destinations"]
-        assert [d["name"] for d in registry if d["kind"] == "slack"] == expected
+        assert _same_rows(client_for(user, organization, ws)) == expected
+    # A workspace of another org shows nothing of this one, its shared connections included.
+    assert list_destinations(organization.id, str(ws_b.id)) == []
 
 
 def test_the_route_follows_the_workspace_the_request_names(
@@ -368,6 +408,18 @@ def test_a_workspace_pinned_key_lists_only_its_own_workspace(
         body = r.json()["result"]
         assert [d["name"] for d in body["destinations"]] == ["Other ws", "b-hook"]
         assert body["webhooks"]["workspace_id"] == str(other.id)
+
+
+def test_a_workspace_pinned_key_gets_the_same_connections_from_both_endpoints(
+    keys, organization, workspace, user
+):
+    """The registry and GET /integrations/connections/ agree for a pinned key, the org's GitHub connection (kept in
+    another workspace) included."""
+    other = _two_workspaces(organization, workspace, user)
+    _github(organization, workspace, user)
+    c = _key_client(user, organization, other)
+    for names in (None, workspace):
+        assert _same_rows(c, **_naming(names)) == ["Acme GitHub", "Other ws"]
 
 
 def test_a_pinned_key_never_lists_the_whole_org_when_no_workspace_is_resolved(

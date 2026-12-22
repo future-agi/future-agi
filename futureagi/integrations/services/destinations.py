@@ -22,7 +22,12 @@ from datetime import timedelta
 from django.db.models import Count, Q
 from django.utils import timezone
 
-from integrations.models import ConnectionStatus, IntegrationConnection
+from integrations.models import (
+    ORG_SCOPED_PLATFORMS,
+    ConnectionStatus,
+    IntegrationConnection,
+)
+from tfc.utils.base_model import workspace_scope_q
 from tracer.models.feed_alert import ErrorFeedAlertRule
 
 HEALTH_STATES = ("healthy", "failing", "slow", "off", "blocked", "unknown")
@@ -59,22 +64,21 @@ def webhooks_availability() -> dict:
 
 
 def _connection_scope(organization_id, workspace_id) -> Q | None:
-    """The connections a workspace sees, by the rule the connections API applies (``BaseModelManager`` and
-    ``BaseModelViewSetMixinWithUserOrg``): its own, plus, in the org's default workspace, those of any default
-    workspace and those with no workspace. So the registry never misses a connection the Integrations page lists."""
+    """The connections a workspace sees, by the rule the connections API applies
+    (``IntegrationConnectionViewSet.get_queryset``): what ``workspace_scope_q`` gives the workspace, plus the
+    org-scoped platforms, which every workspace of the org shares. So the registry never misses a connection the
+    Integrations page lists. A workspace of another org sees none."""
     if workspace_id is None:
         return None
     from accounts.models.workspace import Workspace
 
-    is_default = Workspace.no_workspace_objects.filter(
-        id=workspace_id, organization_id=organization_id, is_default=True
-    ).exists()
-    if not is_default:
-        return Q(workspace_id=workspace_id)
-    return (
-        Q(workspace_id=workspace_id)
-        | Q(workspace__is_default=True, workspace__organization_id=organization_id)
-        | Q(workspace__isnull=True)
+    workspace = Workspace.no_workspace_objects.filter(
+        id=workspace_id, organization_id=organization_id
+    ).first()
+    if workspace is None:
+        return Q(pk__in=[])
+    return workspace_scope_q(IntegrationConnection, workspace) | Q(
+        platform__in=ORG_SCOPED_PLATFORMS
     )
 
 
