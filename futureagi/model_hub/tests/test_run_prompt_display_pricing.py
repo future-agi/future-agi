@@ -7,7 +7,7 @@ name is a scheduled catalogue name. The pricing clock is fixed in each test.
 from __future__ import annotations
 
 import copy
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -24,8 +24,9 @@ PRICES_2027 = {
     "output_per_1M_tokens": 7.5,
 }
 DISCOVERED_PRICING = {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 2.0}
-# Their token prices start in 2027; until then they show what they showed.
-GEMINI_ROWS_PRICED_FROM_2027 = (
+# Their token prices start on 1 Feb 2027; until then they show what they showed.
+GEMINI_PRICES_START = datetime(2027, 2, 1, tzinfo=UTC)
+GEMINI_ROWS_WITH_A_LATER_START = (
     "gemini/gemini-2.5-pro",
     "gemini/gemini-2.5-flash",
     "gemini/gemini-2.5-flash-lite",
@@ -133,19 +134,20 @@ def test_every_catalogue_entry_shows_its_own_price_in_2026(monkeypatch):
     for entry in AVAILABLE_MODELS:
         if isinstance(entry, dict) and entry.get("pricing"):
             name = entry["model_name"]
-            if name in GEMINI_ROWS_PRICED_FROM_2027:
+            if name in GEMINI_ROWS_WITH_A_LATER_START:
                 continue
             assert _display_pricing(entry) == entry["pricing"], name
 
 
-@pytest.mark.parametrize("name", GEMINI_ROWS_PRICED_FROM_2027)
+@pytest.mark.parametrize("name", GEMINI_ROWS_WITH_A_LATER_START)
 def test_a_gemini_row_shows_the_price_in_force(monkeypatch, name):
     from agentic_eval.core_evals.run_prompt import model_pricing
     from model_hub.views.run_prompt import _display_pricing
 
-    monkeypatch.setattr(model_pricing, "_utcnow", lambda: LAST_2026)
+    last_before = GEMINI_PRICES_START - timedelta(microseconds=1)
+    monkeypatch.setattr(model_pricing, "_utcnow", lambda: last_before)
     assert "input_per_1k_characters" in _display_pricing(_catalogue(name))
 
-    monkeypatch.setattr(model_pricing, "_utcnow", lambda: FIRST_2027)
+    monkeypatch.setattr(model_pricing, "_utcnow", lambda: GEMINI_PRICES_START)
     assert _display_pricing(_catalogue(name)) == _catalogue(name)["pricing"]
     assert "cached_input_per_1M_tokens" in _catalogue(name)["pricing"]

@@ -24,7 +24,7 @@ from agentic_eval.core_evals.run_prompt import model_pricing
 
 PROMPT, CACHED, COMPLETION = 100_000, 80_000, 10_000
 # When the Gemini token prices start, and a day after it.
-STARTS = datetime(2027, 1, 1, tzinfo=UTC)
+STARTS = datetime(2027, 2, 1, tzinfo=UTC)
 PRICED_AT = STARTS + timedelta(days=1)
 
 
@@ -332,6 +332,8 @@ def test_other_models_gain_no_price_change():
     ids=["anthropic-cached", "openai-cached", "gemini-pro", "gemini-flash"],
 )
 def test_the_credits_emitted_for_a_tracer_eval(monkeypatch, model, usage, credits):
+    """An agent evaluator runs on our key, so the model cost is charged."""
+    from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
     from ee.usage.services import emitter
     from ee.usage.services.config import BillingConfig
     from tracer.utils.eval import _emit_eval_billing
@@ -351,7 +353,10 @@ def test_the_credits_emitted_for_a_tracer_eval(monkeypatch, model, usage, credit
         source_id="source",
         target_type="span",
         result=SimpleNamespace(
-            cost=llm.cost, token_usage=llm.token_usage, evaluator=None, model_used=model
+            cost=llm.cost,
+            token_usage=llm.token_usage,
+            evaluator=AgentEvaluator.__new__(AgentEvaluator),
+            model_used=model,
         ),
         custom_eval_config=None,
         ws_id=None,

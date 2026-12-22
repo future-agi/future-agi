@@ -9,7 +9,11 @@ from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
 from agentic_eval.core_evals.fi_utils.token_count_helper import (
     cost_is_unknown,
-    known_total_cost,
+)
+from evaluations.engine.billing import (
+    OWN_KEY_EVENT_PROPERTIES,
+    eval_llm_cost,
+    paid_with_own_key,
 )
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
@@ -861,8 +865,13 @@ def run_billed_eval(
         if billing_config is not None and should_charge:
             eval_cost = result.cost or {}
             token_usage = result.token_usage or {}
-            llm_cost = known_total_cost(eval_cost, model=model, source="standalone_v2")
-            cost_unknown = cost_is_unknown(eval_cost)
+            own_key = paid_with_own_key(getattr(result, "evaluator", None))
+            llm_cost, cost_unknown = eval_llm_cost(
+                eval_cost,
+                getattr(result, "evaluator", None),
+                model=model,
+                source="standalone_v2",
+            )
             per_run_fee = billing_config.get_eval_per_run_fee()
             actual_cost = llm_cost + per_run_fee
             credits = billing_config.calculate_ai_credits(actual_cost)
@@ -919,6 +928,8 @@ def run_billed_eval(
                 event_props["raw_cost_usd"] = str(actual_cost)
                 if cost_unknown:
                     event_props["pricing_source"] = "unknown"
+                if own_key:
+                    event_props.update(OWN_KEY_EVENT_PROPERTIES)
                 usage_event_kwargs: dict[str, Any] = {
                     "org_id": str(organization.id),
                     "event_type": event_type,

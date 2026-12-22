@@ -26,10 +26,6 @@ from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_evals.grounded.similarity import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
-from agentic_eval.core_evals.fi_utils.token_count_helper import (
-    cost_is_unknown,
-    known_total_cost,
-)
 from analytics.utils import (
     MixpanelEvents,
     MixpanelSources,
@@ -38,6 +34,11 @@ from analytics.utils import (
 )
 from common.utils.data_injection import normalize as _di_normalize
 from evaluations.constants import FUTUREAGI_EVAL_TYPES  # noqa: E402
+from evaluations.engine.billing import (  # noqa: E402
+    OWN_KEY_EVENT_PROPERTIES,
+    eval_llm_cost,
+    paid_with_own_key,
+)
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
@@ -1764,8 +1765,10 @@ class EvaluationRunner:
             if BillingConfig is not None:
                 billing_config = BillingConfig.get()
             eval_cost = getattr(eval_instance, "cost", None) or {}
-            llm_cost = known_total_cost(
+            own_key = paid_with_own_key(eval_instance)
+            llm_cost, cost_unknown = eval_llm_cost(
                 eval_cost,
+                eval_instance,
                 model=getattr(self.user_eval_metric, "model", None),
                 eval_id=(
                     str(self.user_eval_metric.id)
@@ -1799,10 +1802,11 @@ class EvaluationRunner:
                 "eval_cost_breakdown",
                 eval_id=str(self.user_eval_metric.id),
                 model=self.user_eval_metric.model,
-                llm_cost=llm_cost,
+                llm_cost=eval_cost.get("total_cost") if own_key else llm_cost,
                 per_run_fee=per_run_fee,
                 actual_cost=actual_cost,
                 fallback_calculated_cost=_fallback_cost,
+                **(OWN_KEY_EVENT_PROPERTIES if own_key else {}),
                 token_usage=getattr(eval_instance, "token_usage", {}),
             )
 
@@ -1884,8 +1888,10 @@ class EvaluationRunner:
                     # The amount charged is recorded either way (the per-run fee
                     # alone on an unpriced model); an unknown price is flagged.
                     event_props["raw_cost_usd"] = str(actual_cost)
-                    if cost_is_unknown(eval_cost):
+                    if cost_unknown:
                         event_props["pricing_source"] = "unknown"
+                    if own_key:
+                        event_props.update(OWN_KEY_EVENT_PROPERTIES)
                     emit(
                         UsageEvent(
                             org_id=emit_org_id,

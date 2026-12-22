@@ -773,7 +773,7 @@ _PRICE_SCHEDULE = _load_price_schedule(_SCHEDULE_PATH.read_bytes())
 # These catalogue rows priced per 1k characters, so token usage cost nothing on
 # them. Their token prices apply from this instant; usage before it keeps the
 # old pricing, so nothing already used is priced again.
-TOKEN_PRICES_FROM = datetime(2027, 1, 1, tzinfo=UTC)
+TOKEN_PRICES_FROM = datetime(2027, 2, 1, tzinfo=UTC)
 _PRICES_BEFORE: dict[str, dict[str, float]] = {
     f"gemini/{name}": {
         "input_per_1k_characters": input_rate,

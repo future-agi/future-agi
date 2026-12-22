@@ -347,6 +347,10 @@ class LLM:
         # run a judge on several threads count and price each call once.
         self._priced_usage: dict[str, int | float] = {}
         self._usage_lock = threading.Lock()
+        # Who paid, for billing: the calls recorded, and how many were sent
+        # with a key the caller passed in (not one read from our environment).
+        self._key_from_caller = bool(api_key)
+        self._call_counts = {"calls": 0, "own_key": 0}
         if self._managed_route_active():
             # One key: managed calls take their client from the gateway port
             # per call; no provider SDK client, deployment key or retained
@@ -1258,6 +1262,7 @@ class LLM:
         model_name: str | None = None,
         *,
         cost_response: Any = _SAME_RESPONSE,
+        own_key: bool = False,
     ) -> None:
         """
         Count a call's usage from ``response`` and price it, in one section
@@ -1280,8 +1285,35 @@ class LLM:
         if cost_response is _SAME_RESPONSE:
             cost_response = response
         with self._accounting()[1]:
+            self._call_counts["calls"] += 1
+            self._call_counts["own_key"] += int(own_key)
             self._count_usage(response)
             self._price_new_usage(cost_response, model_name)
+
+    def ran_only_on_own_key(self) -> bool:
+        """Whether every call recorded on this object, or on a judge sharing
+        its counters, was sent with the caller's own key. False with no call."""
+        with self._accounting()[1]:
+            counts = self.__dict__["_call_counts"]
+            return counts["calls"] > 0 and counts["own_key"] == counts["calls"]
+
+    def _sends_callers_key(self) -> bool:
+        """Whether ``api_key`` is the caller's: passed in, and no part of it is
+        one of this deployment's own secrets."""
+        if not getattr(self, "_key_from_caller", False):
+            return False
+        from model_hub.services.gateway_provider_keys import is_platform_secret_value
+
+        values: list[Any] = [self.api_key]
+        while values:
+            value = values.pop()
+            if isinstance(value, dict):
+                values.extend(value.values())
+            elif isinstance(value, (list, tuple)):
+                values.extend(value)
+            elif is_platform_secret_value(value):
+                return False
+        return True
 
     def _count_usage(self, response: Any) -> None:
         if hasattr(response, "usage") and response.usage:
@@ -1316,6 +1348,7 @@ class LLM:
         for an instance built without __init__ and shared by its judges."""
         priced = self.__dict__.setdefault("_priced_usage", {})
         lock = self.__dict__.setdefault("_usage_lock", threading.Lock())
+        self.__dict__.setdefault("_call_counts", {"calls": 0, "own_key": 0})
         return priced, lock
 
     def _unpriced_usage(self) -> dict[str, int | float]:
@@ -3256,6 +3289,7 @@ class LLM:
                 payload["response_format"] = response_format
 
             # Handle API key scenarios
+            own_key = False
             if isinstance(self.api_key, dict):
                 provider_str = (provider or "").strip().lower()
                 if not provider_str:
@@ -3324,6 +3358,7 @@ class LLM:
                 check_litellm_payload_credentials(
                     payload, provider_str, org_credential=True
                 )
+                own_key = self._sends_callers_key()
                 with guarded_litellm_client(
                     payload, provider=provider_str
                 ) as client_kwargs:
@@ -3355,6 +3390,7 @@ class LLM:
                         provider_str,
                         org_credential=True,
                     )
+                    own_key = self._sends_callers_key()
                 else:
                     check_litellm_payload_credentials(
                         {**payload, "api_key": self.api_key}, provider
@@ -3373,7 +3409,7 @@ class LLM:
                     )
 
             self._validate_judge_choice(response)
-            self._record_call(response)
+            self._record_call(response, own_key=own_key)
             if not response.choices:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content

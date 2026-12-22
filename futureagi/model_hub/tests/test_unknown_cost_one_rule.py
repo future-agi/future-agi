@@ -113,7 +113,7 @@ def run_event(monkeypatch, child_template, organization, workspace):
     from model_hub.views.utils.evals import run_eval_func
     from tfc.constants.api_calls import APICallStatusChoices
 
-    def run(*, source, cost, token_usage, model=UNPRICED_MODEL):
+    def run(*, source, cost, token_usage, model=UNPRICED_MODEL, own_key=False):
         captured = []
 
         class FakeEvalInstance:
@@ -134,6 +134,8 @@ def run_event(monkeypatch, child_template, organization, workspace):
                     ]
                 )
 
+        if own_key:
+            FakeEvalInstance.ran_only_on_own_key = lambda _self: True
         FakeEvalInstance.cost = cost
         FakeEvalInstance.token_usage = token_usage
         log_row = SimpleNamespace(

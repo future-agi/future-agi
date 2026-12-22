@@ -21,7 +21,6 @@ from agentic_eval.core_evals.fi_utils.exceptions import (
 )
 from agentic_eval.core_evals.fi_utils.token_count_helper import (
     cost_is_unknown,
-    known_total_cost,
 )
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
@@ -29,6 +28,11 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
 )
 from evaluations.api_call_log import record_eval_call_error
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
+from evaluations.engine.billing import (
+    OWN_KEY_EVENT_PROPERTIES,
+    eval_llm_cost,
+    paid_with_own_key,
+)
 from evaluations.engine.formatting import MissingEvalResult, extract_raw_result
 from evaluations.usage_step import (
     UsageStep,
@@ -915,7 +919,10 @@ def run_eval_func(
             if BillingConfig is not None:
                 billing_config = BillingConfig.get()
             eval_cost = getattr(eval_instance, "cost", None) or {}
-            llm_cost = known_total_cost(eval_cost, model=model, template=template.name)
+            own_key = paid_with_own_key(eval_instance)
+            llm_cost, _ = eval_llm_cost(
+                eval_cost, eval_instance, model=model, template=template.name
+            )
             per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else 0
             actual_cost: float | Decimal = llm_cost + per_run_fee
             _token_usage = getattr(eval_instance, "token_usage", {})
@@ -958,16 +965,17 @@ def run_eval_func(
             # price" from it is a real unknown price). Otherwise it is the
             # evaluator's own cost: one it never collected is not unknown.
             _amount_cost: dict = eval_cost
+            # A run on the customer's own key is never priced from its tokens.
+            prices_from_tokens = is_composite_source and not own_key and not llm_cost
             if (
-                is_composite_source
-                and not llm_cost
+                prices_from_tokens
                 and _fallback_priced is not None
                 and _reports_tokens(_token_usage)
             ):
                 _amount_cost = _fallback_priced
-            cost_unknown = cost_is_unknown(_amount_cost)
-            cost_properties = {}
-            if is_composite_source and not llm_cost and _fallback_cost:
+            cost_unknown = not own_key and cost_is_unknown(_amount_cost)
+            cost_properties = dict(OWN_KEY_EVENT_PROPERTIES) if own_key else {}
+            if prices_from_tokens and _fallback_cost:
                 actual_cost = Decimal(str(_fallback_cost)) + Decimal(str(per_run_fee))
                 cost_properties = {
                     "llm_cost_usd": str(_fallback_cost),
@@ -980,11 +988,15 @@ def run_eval_func(
                 "eval_cost_breakdown",
                 template=template.name,
                 model=model,
-                llm_cost=cost_properties.get("llm_cost_usd", llm_cost),
+                llm_cost=cost_properties.get(
+                    "llm_cost_usd",
+                    eval_cost.get("total_cost") if own_key else llm_cost,
+                ),
                 per_run_fee=per_run_fee,
                 actual_cost=actual_cost,
                 fallback_calculated_cost=_fallback_cost,
                 llm_cost_source=cost_properties.get("llm_cost_source"),
+                eval_charge=cost_properties.get("eval_charge"),
                 token_usage=getattr(eval_instance, "token_usage", {}),
             )
 

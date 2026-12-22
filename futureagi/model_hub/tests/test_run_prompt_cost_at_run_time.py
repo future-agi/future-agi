@@ -24,6 +24,8 @@ UNSCHEDULED = "gpt-5-mini"
 DECEMBER = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
 FIRST_2027 = datetime(2027, 1, 1, tzinfo=UTC)
 JANUARY = datetime(2027, 1, 20, 12, 0, tzinfo=UTC)
+# After the Gemini token prices start, on 1 Feb 2027.
+FEBRUARY = datetime(2027, 2, 20, 12, 0, tzinfo=UTC)
 TOKENS = {"prompt_tokens": 1_000_000, "completion_tokens": 1_000_000}
 
 
@@ -203,9 +205,9 @@ def test_a_gemini_cell_saved_before_the_token_prices_stays_free(
     model = "gemini/gemini-2.5-flash"
     dataset, prompter, column = run_prompt_column(model)
     _cell(dataset, column, 1, updated_at=DECEMBER)
-    _cell(dataset, column, 2, updated_at=JANUARY)
+    _cell(dataset, column, 2, updated_at=FEBRUARY)
 
     cost = _read(reader, auth_client, dataset, prompter, column, 2)
 
-    assert _cost(model, JANUARY) == pytest.approx(2.8)
+    assert _cost(model, FEBRUARY) == pytest.approx(2.8)
     assert cost == pytest.approx(2.8)
