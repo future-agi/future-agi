@@ -5432,3 +5432,170 @@ def test_fail_out_of_touch_build_spares_build_that_recovered_before_lock(
     attempt.refresh_from_db()
     assert failed is False
     assert attempt.terminal_stage is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "job_metadata",
+    [
+        {"design": {"kind": "scratch", "name": "Retail Banking Desk"}},
+        {
+            "customization": {"from_release_id": str(uuid.uuid4())},
+            "design": {"kind": "customize"},
+        },
+    ],
+)
+def test_project_question_accepts_design_proposal_with_longer_prompt_and_payload(
+    organization, job_metadata
+):
+    """Structured propose_design question_requested events on design/customization
+    jobs (with >1000-char prompt and >16 KiB payload) must be accepted and set
+    conversation.blocking_input."""
+    from simulate.services.hosted_harness_conversation import (
+        _project_question,
+        ensure_conversation,
+    )
+
+    payload_in = _payload()
+    payload_in["metadata"] = job_metadata
+    job, _ = create_hosted_job(
+        organization,
+        payload_in,
+        idempotency_key=f"design-proposal-large-ok-{uuid.uuid4().hex}",
+    )
+    conversation = ensure_conversation(job)
+    question_id = uuid.uuid4()
+    long_prompt = "Design outline: " + ("tool_spec " * 300)  # >3000 chars
+    proposal = {
+        "name": "Retail Banking Desk",
+        "tools": [
+            {"name": f"tool_{i}", "description": "d" * 600} for i in range(30)
+        ],  # >19 KiB total payload
+    }
+    payload = {
+        "prompt": long_prompt,
+        "header": "Design proposal",
+        "options": [
+            "Build this: proceed with the proposed environment",
+            "Change something: revise the tools or policies",
+        ],
+        "design_proposal": proposal,
+    }
+    assert len(long_prompt) > 3000
+    assert len(json.dumps(payload).encode("utf-8")) > 20000
+
+    projected = _project_question(
+        conversation,
+        event={"sequence": 1, "stage": "designing"},
+        message_id=question_id,
+        kind="question_requested",
+        payload=payload,
+    )
+
+    assert projected is True
+    assert conversation.state == HostedHarnessConversation.State.WAITING_FOR_USER
+    assert conversation.blocking_input is not None
+    assert conversation.blocking_input["message_id"] == str(question_id)
+    assert conversation.blocking_input["kind"] == "question_requested"
+    assert conversation.blocking_input["source"] == "chat"
+    assert (
+        conversation.blocking_input["design_proposal"]["name"] == "Retail Banking Desk"
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("job_metadata", "kind", "bad_payload"),
+    [
+        ({}, "question_requested", {"prompt": "x" * 1001}),
+        ({}, "question_requested", {"prompt": "ok", "blob": "z" * 16500}),
+        # Non-design job cannot claim elevated caps by attaching design_proposal.
+        (
+            {},
+            "question_requested",
+            {"prompt": "x" * 2000, "design_proposal": {"x": 1}},
+        ),
+        (
+            {"design": {"kind": "scratch"}},
+            "question_requested",
+            {"prompt": "x" * 1001, "design_proposal": {}},
+        ),
+        (
+            {"design": {"kind": "scratch"}},
+            "confirmation_requested",
+            {"prompt": "x" * 1001, "design_proposal": {"name": "not-a-question"}},
+        ),
+    ],
+)
+def test_project_question_still_rejects_oversized_non_design_questions(
+    organization, job_metadata, kind, bad_payload, caplog
+):
+    """Normal questions, non-design jobs stuffing design_proposal, empty
+    design_proposal dicts, and confirmations keep the strict 16 KiB / 1000-char caps."""
+    from simulate.services.hosted_harness_conversation import (
+        _project_question,
+        ensure_conversation,
+    )
+
+    payload_in = _payload()
+    payload_in["metadata"] = job_metadata
+    job, _ = create_hosted_job(
+        organization,
+        payload_in,
+        idempotency_key=f"non-design-reject-{uuid.uuid4().hex}",
+    )
+    conversation = ensure_conversation(job)
+    with caplog.at_level("WARNING"):
+        projected = _project_question(
+            conversation,
+            event={"sequence": 1, "stage": "designing"},
+            message_id=uuid.uuid4(),
+            kind=kind,
+            payload=bad_payload,
+        )
+
+    assert projected is False
+    assert conversation.blocking_input is None
+    assert "conversation_question_payload_rejected" in caplog.text
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "oversized_proposal_payload",
+    [
+        {"prompt": "p" * 32769, "design_proposal": {"name": "too-long-prompt"}},
+        {
+            "prompt": "Valid prompt",
+            "design_proposal": {"name": "too-big-payload", "spec": "s" * 132000},
+        },
+    ],
+)
+def test_project_question_rejects_design_proposal_over_elevated_caps(
+    organization, oversized_proposal_payload, caplog
+):
+    """Design proposals exceeding 128 KiB payload or 32,768-char text are still rejected."""
+    from simulate.services.hosted_harness_conversation import (
+        _project_question,
+        ensure_conversation,
+    )
+
+    payload_in = _payload()
+    payload_in["metadata"] = {"design": {"kind": "scratch"}}
+    job, _ = create_hosted_job(
+        organization,
+        payload_in,
+        idempotency_key=f"design-cap-reject-{uuid.uuid4().hex}",
+    )
+    conversation = ensure_conversation(job)
+    with caplog.at_level("WARNING"):
+        projected = _project_question(
+            conversation,
+            event={"sequence": 1, "stage": "designing"},
+            message_id=uuid.uuid4(),
+            kind="question_requested",
+            payload=oversized_proposal_payload,
+        )
+
+    assert projected is False
+    assert conversation.blocking_input is None
+    assert "conversation_question_payload_rejected" in caplog.text

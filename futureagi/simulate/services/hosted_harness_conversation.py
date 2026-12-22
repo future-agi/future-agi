@@ -2172,6 +2172,8 @@ _MAX_QUESTION_OPTIONS = 12
 _MAX_QUESTION_OPTION_CHARS = 200
 _MAX_QUESTION_TEXT_CHARS = 1000
 _MAX_QUESTION_HEADER_CHARS = 80
+_MAX_DESIGN_PROPOSAL_PAYLOAD_BYTES = 131072
+_MAX_DESIGN_PROPOSAL_TEXT_CHARS = 32768
 
 
 def _reject_question_payload(
@@ -2199,14 +2201,42 @@ def _validate_question_payload(
     except (TypeError, ValueError):
         _reject_question_payload(conversation, "payload_not_serializable", kind=kind)
         return None
-    if len(encoded) > _MAX_QUESTION_PAYLOAD_BYTES:
+    # Structured propose_design cards on scratch-design and Ready-Env-Customization
+    # jobs carry full tool/policy/scenario outlines in both ``design_proposal`` and
+    # the rendered ``prompt``; allow a higher bounded cap only on those trusted job
+    # kinds with a non-empty ``design_proposal`` dict, keeping normal questions at
+    # 16 KiB / 1k chars.
+    from simulate.services.harness_designs import design_of
+    from simulate.services.harness_releases import customization_of
+
+    job = getattr(conversation, "job", None)
+    is_design_job = job is not None and (
+        design_of(job) is not None or customization_of(job) is not None
+    )
+    is_design_proposal = (
+        is_design_job
+        and kind == "question_requested"
+        and isinstance(payload.get("design_proposal"), dict)
+        and bool(payload["design_proposal"])
+    )
+    max_payload_bytes = (
+        _MAX_DESIGN_PROPOSAL_PAYLOAD_BYTES
+        if is_design_proposal
+        else _MAX_QUESTION_PAYLOAD_BYTES
+    )
+    max_text_chars = (
+        _MAX_DESIGN_PROPOSAL_TEXT_CHARS
+        if is_design_proposal
+        else _MAX_QUESTION_TEXT_CHARS
+    )
+    if len(encoded) > max_payload_bytes:
         _reject_question_payload(conversation, "payload_too_large", kind=kind)
         return None
 
     for text_key in ("prompt", "question"):
         text_val = payload.get(text_key)
         if text_val is not None and (
-            not isinstance(text_val, str) or len(text_val) > _MAX_QUESTION_TEXT_CHARS
+            not isinstance(text_val, str) or len(text_val) > max_text_chars
         ):
             _reject_question_payload(conversation, f"{text_key}_too_long", kind=kind)
             return None
@@ -2364,8 +2394,9 @@ def _project_question(
 ) -> bool:
     """Project a ``question_requested`` or ``confirmation_requested`` event safely.
 
-    Enforces 16 KiB payload cap and option/text/header caps (rejecting and logging
-    oversized payloads without stalling event ingestion), and places platform keys
+    Enforces 16 KiB / 1k-char caps for normal questions (128 KiB / 32k-char caps for
+    structured ``design_proposal`` questions) and option/header caps (rejecting and
+    logging oversized payloads without stalling event ingestion), and places platform keys
     (``message_id``, ``kind``, ``source``) AFTER the payload spread so guest data can
     never override them or pose as a build question.
     """
