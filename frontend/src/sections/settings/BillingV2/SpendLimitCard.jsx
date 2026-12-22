@@ -4,11 +4,14 @@ import {
   Alert,
   Box,
   Button,
+  Fade,
   Skeleton,
   Stack,
   TextField,
   Typography,
 } from "@mui/material";
+import { LoadingButton } from "@mui/lab";
+import { ConfirmDialog } from "src/components/custom-dialog";
 import { enqueueSnackbar } from "notistack";
 import Section from "src/components/section";
 import axios from "src/utils/axios";
@@ -41,6 +44,7 @@ export default function SpendLimitCard() {
     suggestedHardCap != null ? String(suggestedHardCap) : "",
   );
   const [errorMessage, setErrorMessage] = useState("");
+  const [removeOpen, setRemoveOpen] = useState(false);
 
   useEffect(() => {
     if (suggestedHardCap != null) {
@@ -54,7 +58,9 @@ export default function SpendLimitCard() {
 
   const saveMutation = useMutation({
     mutationFn: (payload) => axios.put(SPEND_LIMIT_ENDPOINT(), payload),
+    meta: { errorHandled: true },
     onSuccess: (res, variables) => {
+      setRemoveOpen(false);
       setErrorMessage("");
       if (variables?.hard_cap_usd == null) {
         setHardCapInput("");
@@ -70,7 +76,9 @@ export default function SpendLimitCard() {
       );
     },
     onError: (err) => {
+      setRemoveOpen(false);
       const msg =
+        err?.result ||
         err?.response?.data?.result ||
         err?.response?.data?.message ||
         err?.message ||
@@ -89,14 +97,14 @@ export default function SpendLimitCard() {
 
   const currentHardCap = data?.hard_cap_usd ?? null;
   const trimmedInput = hardCapInput.trim();
-  const canClearViaSave = trimmedInput === "" && currentHardCap != null;
+  const canRemoveLimit =
+    currentHardCap != null && data?.contract_hard_cap_usd == null;
+  const canClearViaSave = trimmedInput === "" && canRemoveLimit;
 
   const handleSave = () => {
     setErrorMessage("");
     if (trimmedInput === "") {
-      if (currentHardCap != null) {
-        saveMutation.mutate({ hard_cap_usd: null });
-      }
+      setRemoveOpen(true);
       return;
     }
     const parsed = Number(trimmedInput);
@@ -104,13 +112,7 @@ export default function SpendLimitCard() {
       setErrorMessage("Enter a valid positive spend limit in USD.");
       return;
     }
-    saveMutation.mutate({ hard_cap_usd: parsed });
-  };
-
-  const handleRemove = () => {
-    if (currentHardCap == null || saveMutation.isPending) return;
-    setErrorMessage("");
-    saveMutation.mutate({ hard_cap_usd: null });
+    saveMutation.mutate({ hard_cap_usd: String(parsed) });
   };
 
   return (
@@ -168,20 +170,42 @@ export default function SpendLimitCard() {
           >
             {saveMutation.isPending ? "Saving..." : "Save spend limit"}
           </Button>
-          {currentHardCap != null && (
+          <Fade in={canRemoveLimit} unmountOnExit>
             <Button
               variant="outlined"
               color="inherit"
               size="small"
-              onClick={handleRemove}
+              onClick={() => setRemoveOpen(true)}
               disabled={saveMutation.isPending}
               sx={{ whiteSpace: "nowrap" }}
             >
               Remove limit
             </Button>
-          )}
+          </Fade>
         </Stack>
       </Stack>
+
+      <ConfirmDialog
+        open={removeOpen}
+        onClose={() => {
+          if (saveMutation.isPending) return;
+          setRemoveOpen(false);
+        }}
+        closeDisabled={saveMutation.isPending}
+        title="Remove spend limit?"
+        content="Usage will no longer pause at a monthly limit. The limit and its alerts are also removed from Usage budgets."
+        action={
+          <LoadingButton
+            size="small"
+            variant="contained"
+            color="error"
+            loading={saveMutation.isPending}
+            onClick={() => saveMutation.mutate({ hard_cap_usd: null })}
+          >
+            Remove
+          </LoadingButton>
+        }
+      />
     </Section>
   );
 }
