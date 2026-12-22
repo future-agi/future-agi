@@ -629,7 +629,8 @@ def resolved_measure(project, measure_id: str, window) -> str | None:
     """The measure id a grouped read can aggregate: thumbs_down_rate becomes
     the attribute it reads (None when there is none), the one the page's
     window reads when it is asked for one of the page's other windows
-    (``measures.one_votes_measure``)."""
+    (``measures.one_votes_measure``). A window with no vote leaves the other
+    its own: the 14 days a page draws can hold votes its last day does not."""
     measure_id = measures.parse_id(measure_id)
     if measure_id != "thumbs_down_rate":
         return measure_id

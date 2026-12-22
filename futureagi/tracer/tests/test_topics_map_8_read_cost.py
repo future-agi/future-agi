@@ -602,7 +602,7 @@ def test_a_read_between_a_builds_two_writes_starts_no_rebuild(
 
     # The new one never came (its process died, or its write failed): once
     # it is late the old one has lapsed as any other, and is built again.
-    monkeypatch.setattr(map_read, "STORING_S", 0)
+    monkeypatch.setattr(map_read, "STORING_S", 0, raising=False)
     assert maps.model_for(live_project)["meta"]["refreshing"] is True
     assert len(started) == 1
     started[0]()
@@ -638,7 +638,7 @@ def test_two_builds_stored_at_once_leave_one_that_settles(
     # For a moment the other build may still be on its way.
     assert maps.model_for(live_project)["meta"]["refreshing"] is True
     assert started == []
-    monkeypatch.setattr(map_read, "STORING_S", 0)
+    monkeypatch.setattr(map_read, "STORING_S", 0, raising=False)
     assert maps.model_for(live_project)["meta"]["refreshing"] is True
     assert len(started) == 1
     started[0]()

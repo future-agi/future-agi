@@ -706,9 +706,7 @@ def one_votes_measure(read: _Read) -> _Read:
     @functools.wraps(read)
     def reading(project, *args, window, measure_id, **kwargs):
         def body():
-            return read(
-                project, *args, window=window, measure_id=measure_id, **kwargs
-            )
+            return read(project, *args, window=window, measure_id=measure_id, **kwargs)
 
         if measure_id != "thumbs_down_rate" or _shared_votes.get() is not None:
             return body()

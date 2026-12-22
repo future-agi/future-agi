@@ -974,6 +974,27 @@ def test_each_page_looks_for_a_rare_vote_once(world, looked, page):
     assert looked == [1]
 
 
+@pytest.mark.parametrize("page", ["list", "topic"])
+def test_a_week_with_no_vote_still_draws_the_votes_before_it(world, looked, page):
+    """The 14 days drawn reach back past the week: votes only there are
+    looked for on their own, the one time more a page ever looks."""
+    [row] = store.facts(world["project"]).filter(started_at=at(days=10))
+    row.attrs = {"annotation.thumbs": True}
+    row.save(update_fields=["attrs"])
+    if page == "list":
+        result = overview(world, measure="thumbs_down_rate", daily_measure=True)
+        refunds = by_name(result)["Refunds"]
+        value, days = refunds["measure"]["value"], refunds["measure_daily"]
+        drawn = {point["date"]: point["value"] for point in days}
+    else:
+        result = detail(world, measure_id="thumbs_down_rate")
+        value = cell(result, "measure")["value"]
+        drawn = {point["date"]: point["measure"] for point in result["series"]}
+    assert value is None
+    assert {day: n for day, n in drawn.items() if n is not None} == {"2026-12-06": 1.0}
+    assert looked == [1, 1]
+
+
 def test_no_vote_at_all_is_found_once_too(world, looked):
     values = moved_values(world)
     assert set(values.values()) == {None}
