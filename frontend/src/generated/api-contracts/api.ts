@@ -757,6 +757,7 @@ import type {
   DesignReviewApi,
   DesignSourceRemoveRequestApi,
   DesignSourcesApi,
+  DestinationsResponseApi,
   DevelopAnnotationsUserApi,
   DevelopDatasetMessageResponseApi,
   DiscussionCommentRequestApi,
@@ -1327,6 +1328,7 @@ import type {
   IntegrationsConnectionsListParams,
   IntegrationsConnectionsRepositoriesListParams,
   IntegrationsConnectionsSlackChannelsListParams,
+  IntegrationsDestinationsListParams,
   IntegrationsSyncLogsListParams,
   InvestigationControlErrorApi,
   InviteApproveApi,
@@ -35570,6 +35572,83 @@ export const integrationsConnectionsSyncNow = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(integrationEmptyRequestApi),
+    },
+  );
+};
+
+export type integrationsDestinationsListResponse200 = {
+  data: DestinationsResponseApi;
+  status: 200;
+};
+
+export type integrationsDestinationsListResponse400 = {
+  data: IntegrationErrorResponseApi;
+  status: 400;
+};
+
+export type integrationsDestinationsListResponse404 = {
+  data: IntegrationErrorResponseApi;
+  status: 404;
+};
+
+export type integrationsDestinationsListResponse500 = {
+  data: IntegrationErrorResponseApi;
+  status: 500;
+};
+
+export type integrationsDestinationsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+};
+
+export type integrationsDestinationsListResponseSuccess =
+  integrationsDestinationsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type integrationsDestinationsListResponseError = (
+  | integrationsDestinationsListResponse400
+  | integrationsDestinationsListResponse404
+  | integrationsDestinationsListResponse500
+  | integrationsDestinationsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type integrationsDestinationsListResponse =
+  | integrationsDestinationsListResponseSuccess
+  | integrationsDestinationsListResponseError;
+
+export const getIntegrationsDestinationsListUrl = (
+  params?: IntegrationsDestinationsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/integrations/destinations/?${stringifiedParams}`
+    : `/integrations/destinations/`;
+};
+
+export const integrationsDestinationsList = async (
+  params?: IntegrationsDestinationsListParams,
+  options?: RequestInit,
+): Promise<integrationsDestinationsListResponse> => {
+  return apiMutator<integrationsDestinationsListResponse>(
+    getIntegrationsDestinationsListUrl(params),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };

@@ -12087,6 +12087,82 @@ export interface IntegrationMessageResponseApi {
   result: IntegrationMessageResultApi;
 }
 
+export type DestinationHealthOutApiState =
+  (typeof DestinationHealthOutApiState)[keyof typeof DestinationHealthOutApiState];
+
+export const DestinationHealthOutApiState = {
+  healthy: "healthy",
+  failing: "failing",
+  slow: "slow",
+  off: "off",
+  blocked: "blocked",
+  unknown: "unknown",
+} as const;
+
+export interface DestinationHealthOutApi {
+  state: DestinationHealthOutApiState;
+  /** @minLength 1 */
+  reason: string;
+  since: string;
+}
+
+export interface DestinationUseOutApi {
+  /** @minLength 1 */
+  kind: string;
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+/**
+ * Webhook endpoints: deliveries made in the last 24 hours
+ */
+export interface DestinationStatsOutApi {
+  total: number;
+  succeeded: number;
+  failed: number;
+}
+
+export interface DestinationOutApi {
+  /** @minLength 1 */
+  kind: string;
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  health: DestinationHealthOutApi;
+  used_by: DestinationUseOutApi[];
+  last_used_at: string;
+  org_wide?: boolean;
+  stats_24h?: DestinationStatsOutApi;
+}
+
+export interface WebhooksAccessOutApi {
+  /** False: the Webhooks section is absent on this install */
+  available: boolean;
+  reasons: string[];
+  can_view: boolean;
+  /** Create, edit, test and redeliver in the current workspace */
+  can_manage: boolean;
+  /** Workspace admin: run targeting, bulk redeliver, resume, the workspace policy */
+  can_admin: boolean;
+  /** Org-wide endpoints and the org policy */
+  org_admin: boolean;
+  /** @minLength 1 */
+  workspace_id: string;
+}
+
+export interface DestinationsOutApi {
+  destinations: DestinationOutApi[];
+  webhooks: WebhooksAccessOutApi;
+}
+
+export interface DestinationsResponseApi {
+  status?: boolean;
+  result: DestinationsOutApi;
+}
+
 export interface GitHubInstallResultApi {
   /** @minLength 1 */
   install_url: string;
@@ -43940,6 +44016,7 @@ export interface HostedRunnerBlockerApi {
 
 export interface AgentConnectAvailabilityResponseApi {
   readonly reading_enabled?: boolean;
+  readonly github_app_configured?: boolean;
   readonly hosted_runner_ready?: boolean;
   readonly hosted_runner_blockers?: readonly HostedRunnerBlockerApi[];
 }
@@ -44911,6 +44988,8 @@ export interface EvidenceImportCaseApi {
   name: string;
   status: EvidenceImportCaseApiStatus;
   reason: string;
+  /** True when this case came from a simulated conversation rather than production traffic. */
+  simulated?: boolean;
   /** False once Observe or the dataset no longer holds the source: its provenance is unavailable, though what became of the case stands. Always true for a transcript, whose text is stored. */
   source_available: boolean;
   /** The drafted scenario's key, once drafted. */
@@ -55199,6 +55278,8 @@ export interface EvidenceImportCaseDetailApi {
   name: string;
   status: EvidenceImportCaseDetailApiStatus;
   reason: string;
+  /** True when this case came from a simulated conversation rather than production traffic. */
+  simulated?: boolean;
   /** False once Observe or the dataset no longer holds the source: its provenance is unavailable, though what became of the case stands. Always true for a transcript, whose text is stored. */
   source_available: boolean;
   /** The drafted scenario's key, once drafted. */
@@ -75438,6 +75519,8 @@ export interface FeedListRowApi {
   source: string;
   /** @minLength 1 */
   modality: string;
+  /** @minLength 1 */
+  voice_provider?: string;
   error: ErrorNameApi;
   /** @minLength 1 */
   status: string;
@@ -75740,6 +75823,8 @@ export interface OverviewResponseApi {
   pattern_summary: PatternSummaryApi;
   representative_traces: RepresentativeTraceApi[];
   representative_total?: number;
+  /** @minLength 1 */
+  voice_provider?: string;
 }
 
 export interface OverviewApiResponseApi {
@@ -96080,6 +96165,15 @@ export type IntegrationsConnectionsSlackChannelsListParams = {
    * @maxLength 512
    */
   cursor?: string;
+};
+
+export type IntegrationsDestinationsListParams = {
+  /**
+   * Only this kind, e.g. webhook or slack
+   * @minLength 1
+   * @maxLength 50
+   */
+  kind?: string;
 };
 
 export type IntegrationsSyncLogsListParams = {

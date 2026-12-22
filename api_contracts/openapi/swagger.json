@@ -28006,6 +28006,61 @@
                 }
             ]
         },
+        "/integrations/destinations/": {
+            "get": {
+                "operationId": "integrations_destinations_list",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "kind",
+                        "in": "query",
+                        "description": "Only this kind, e.g. webhook or slack",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 50,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DestinationsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/IntegrationErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/IntegrationErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/IntegrationErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "integrations"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/integrations/github/install/": {
             "post": {
                 "operationId": "integrations_github_install_create",
@@ -210609,6 +210664,223 @@
                 }
             }
         },
+        "DestinationHealthOut": {
+            "required": [
+                "state",
+                "reason",
+                "since"
+            ],
+            "type": "object",
+            "properties": {
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "healthy",
+                        "failing",
+                        "slow",
+                        "off",
+                        "blocked",
+                        "unknown"
+                    ]
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "since": {
+                    "title": "Since",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
+        "DestinationUseOut": {
+            "required": [
+                "kind",
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "DestinationStatsOut": {
+            "description": "Webhook endpoints: deliveries made in the last 24 hours",
+            "required": [
+                "total",
+                "succeeded",
+                "failed"
+            ],
+            "type": "object",
+            "properties": {
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "succeeded": {
+                    "title": "Succeeded",
+                    "type": "integer"
+                },
+                "failed": {
+                    "title": "Failed",
+                    "type": "integer"
+                }
+            }
+        },
+        "DestinationOut": {
+            "required": [
+                "kind",
+                "id",
+                "name",
+                "health",
+                "used_by",
+                "last_used_at"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "health": {
+                    "$ref": "#/definitions/DestinationHealthOut"
+                },
+                "used_by": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DestinationUseOut"
+                    }
+                },
+                "last_used_at": {
+                    "title": "Last used at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "org_wide": {
+                    "title": "Org wide",
+                    "type": "boolean"
+                },
+                "stats_24h": {
+                    "$ref": "#/definitions/DestinationStatsOut"
+                }
+            }
+        },
+        "WebhooksAccessOut": {
+            "required": [
+                "available",
+                "reasons",
+                "can_view",
+                "can_manage",
+                "can_admin",
+                "org_admin",
+                "workspace_id"
+            ],
+            "type": "object",
+            "properties": {
+                "available": {
+                    "title": "Available",
+                    "description": "False: the Webhooks section is absent on this install",
+                    "type": "boolean"
+                },
+                "reasons": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "can_view": {
+                    "title": "Can view",
+                    "type": "boolean"
+                },
+                "can_manage": {
+                    "title": "Can manage",
+                    "description": "Create, edit, test and redeliver in the current workspace",
+                    "type": "boolean"
+                },
+                "can_admin": {
+                    "title": "Can admin",
+                    "description": "Workspace admin: run targeting, bulk redeliver, resume, the workspace policy",
+                    "type": "boolean"
+                },
+                "org_admin": {
+                    "title": "Org admin",
+                    "description": "Org-wide endpoints and the org policy",
+                    "type": "boolean"
+                },
+                "workspace_id": {
+                    "title": "Workspace id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "DestinationsOut": {
+            "required": [
+                "destinations",
+                "webhooks"
+            ],
+            "type": "object",
+            "properties": {
+                "destinations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DestinationOut"
+                    }
+                },
+                "webhooks": {
+                    "$ref": "#/definitions/WebhooksAccessOut"
+                }
+            }
+        },
+        "DestinationsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/DestinationsOut"
+                }
+            }
+        },
         "GitHubInstallResult": {
             "required": [
                 "install_url"
@@ -293368,6 +293640,11 @@
                     "type": "boolean",
                     "readOnly": true
                 },
+                "github_app_configured": {
+                    "title": "Github app configured",
+                    "type": "boolean",
+                    "readOnly": true
+                },
                 "hosted_runner_ready": {
                     "title": "Hosted runner ready",
                     "type": "boolean",
@@ -295444,6 +295721,12 @@
                 "reason": {
                     "title": "Reason",
                     "type": "string"
+                },
+                "simulated": {
+                    "title": "Simulated",
+                    "description": "True when this case came from a simulated conversation rather than production traffic.",
+                    "type": "boolean",
+                    "default": false
                 },
                 "source_available": {
                     "title": "Source available",
@@ -320760,6 +321043,12 @@
                 "reason": {
                     "title": "Reason",
                     "type": "string"
+                },
+                "simulated": {
+                    "title": "Simulated",
+                    "description": "True when this case came from a simulated conversation rather than production traffic.",
+                    "type": "boolean",
+                    "default": false
                 },
                 "source_available": {
                     "title": "Source available",
@@ -367896,6 +368185,12 @@
                     "type": "string",
                     "minLength": 1
                 },
+                "voice_provider": {
+                    "title": "Voice provider",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "error": {
                     "$ref": "#/definitions/ErrorName"
                 },
@@ -368853,6 +369148,12 @@
                     "title": "Representative total",
                     "type": "integer",
                     "default": 0
+                },
+                "voice_provider": {
+                    "title": "Voice provider",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             }
         },
