@@ -1033,7 +1033,12 @@ def _live_row(
     # What a filtered row reads of every unit, whatever the filters keep: the
     # window's units, and which units carry each release the card may name.
     unnarrowed: list[Callable] = []
-    if filters and stamp is not None:
+    if (
+        filters
+        and stamp is not None
+        # Refused at once then: nothing of the row is read.
+        and not scope.is_refused(str(project.id), unit, filters, window)
+    ):
         unnarrowed.append(all_units)
         warm_releases = getattr(mods.changes, "warm_releases", None)
         if warm_releases is not None and not counts_only:

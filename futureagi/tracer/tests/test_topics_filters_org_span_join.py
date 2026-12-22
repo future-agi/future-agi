@@ -363,6 +363,23 @@ def test_whether_the_ids_are_kept_is_told_without_reading(
     real_matching("p1", "sessions", [MODEL], WEEK)
     assert scope.is_kept("p1", "sessions", [MODEL], WEEK) is True
     assert scope.is_kept("p1", "sessions", [MODEL], BEFORE) is False
+    assert scope.is_refused("p1", "sessions", [MODEL], WEEK) is False
+
+
+def test_filters_refused_for_keeping_too_many_are_known_without_reading(
+    reads, frozen_windows, monkeypatch
+):
+    monkeypatch.setattr(scope, "MAX_MATCHED", 1)
+    asked = week_reads(monkeypatch, by_week)
+    assert scope.is_refused("p1", "sessions", [MODEL], WEEK) is False
+    with pytest.raises(scope.ScopeUnavailable):
+        real_matching("p1", "sessions", [MODEL], WEEK)
+    # A page then starts nothing beside the refusal.
+    assert scope.is_refused("p1", "sessions", [MODEL], WEEK) is True
+    assert scope.is_kept("p1", "sessions", [MODEL], WEEK) is True
+    assert scope.is_refused("p1", "sessions", [MODEL], BEFORE) is False
+    assert scope.is_refused("p1", "sessions", [], WEEK) is False
+    assert asked == [WEEK]
 
 
 # ─── The page's spans ────────────────────────────────────────────────────────

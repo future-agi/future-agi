@@ -614,7 +614,7 @@ def matching_unit_ids(
         return cached
     # Keeping too many units is kept as an answer is (TOO_MANY_REFUSED_S):
     # refused again at once, without reading.
-    if _cache_call("get", f"{key}:refused") == TOO_MANY:
+    if _refused_again(key):
         raise ScopeUnavailable(TOO_MANY)
     # False: another request reads it now. None (the cache is down): nobody
     # can be waited for, so read at once.
@@ -698,18 +698,40 @@ def _wait_for(key: str) -> set[str] | None:
 
 def is_kept(project_id: str, unit: str, filters: list[dict], window: Window) -> bool:
     """Whether ``matching_unit_ids`` would answer these filters over
-    ``window`` from the ids kept, without reading ClickHouse (or has nothing
-    to read: no filter narrows)."""
+    ``window`` without reading ClickHouse: from the ids kept, or by refusing
+    them again (``is_refused``), or as no filter narrows. A page starts
+    nothing beside such an answer."""
+    key = _window_key(project_id, unit, filters, window)
+    if key is None:
+        return True
+    return bool(_cache_call("has_key", key)) or _refused_again(key)
+
+
+def is_refused(project_id: str, unit: str, filters: list[dict], window: Window) -> bool:
+    """Whether these filters were found to keep too many units of ``window``
+    lately: ``matching_unit_ids`` refuses them again without reading."""
+    key = _window_key(project_id, unit, filters, window)
+    return key is not None and _refused_again(key)
+
+
+def _refused_again(key: str) -> bool:
+    return bool(_cache_call("get", f"{key}:refused") == TOO_MANY)
+
+
+def _window_key(
+    project_id: str, unit: str, filters: list[dict], window: Window
+) -> str | None:
+    """Where ``matching_unit_ids`` keeps the filters' every match in
+    ``window``; None when no filter narrows."""
     narrowing = [
         item
         for item in (filters or [])
         if isinstance(item, dict) and item and not _is_date_item(item)
     ]
     if not narrowing:
-        return True
+        return None
     start, end = _floor_minute(window[0]), _ceil_minute(window[1])
-    key = _cache_key(project_id, unit, narrowing, start, end, None)
-    return bool(_cache_call("has_key", key))
+    return _cache_key(project_id, unit, narrowing, start, end, None)
 
 
 # A window over a week and up to two is read as its last WEEK and the days

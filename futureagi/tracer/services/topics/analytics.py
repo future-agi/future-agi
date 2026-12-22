@@ -1973,11 +1973,12 @@ def _overview_body(
 
     def every_unit() -> int:
         """The window's units before any filter."""
-        return shared(
+        units: int = shared(
             "units-all",
             {"window": [_iso(window[0]), _iso(window[1])], "unit": unit},
             lambda: int(store.facts(project, unit=unit, window=window).count()),
         )
+        return units
 
     compared = compare_window(project, window, compare)
     prior = (
