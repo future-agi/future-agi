@@ -111,6 +111,15 @@ class MissingEvalId(serializers.ValidationError):
         super().__init__({self.field: self.default_detail})
 
 
+class MissingGuardrailCredentials(serializers.ValidationError):
+    default_code = "missing_guardrail_credentials"
+
+    def __init__(self, path: str, field_key: str, label: str) -> None:
+        self.field = f"{path}.config.{field_key}"
+        detail = f"{label} is required to enable this guardrail check."
+        super().__init__({self.field: detail})
+
+
 class InvalidKeyPolicy(serializers.ValidationError):
     pass
 
@@ -297,6 +306,289 @@ def _inline_policy_checks(
                 key = (policy["id"], keys, name)
                 occurrences[key] += 1
                 yield (*key, occurrences[key]), check
+
+
+_PROVIDER_REQUIRED_CREDENTIALS: dict[str, tuple[tuple[str, str], ...]] = {
+    "futureagi": (("api_key", "API key"), ("secret_key", "Secret key")),
+    "llama_guard": (("endpoint", "Endpoint URL"), ("api_key", "API key")),
+    "azure_content_safety": (("endpoint", "Endpoint URL"), ("api_key", "API key")),
+    "presidio": (("endpoint", "Endpoint URL"),),
+    "lakera": (("api_key", "API key"),),
+    "bedrock_guardrails": (
+        ("access_key", "Access key"),
+        ("secret_key", "Secret key"),
+    ),
+    "hiddenlayer": (("api_key", "API key"),),
+    "aporia": (("api_key", "API key"),),
+    "pangea": (("token", "Pangea token"),),
+    "dynamoai": (("api_key", "API key"),),
+    "enkrypt": (("api_key", "API key"),),
+    "ibm_ai": (("api_key", "API key"),),
+    "grayswan": (("api_key", "API key"),),
+    "lasso": (("api_key", "API key"),),
+    "crowdstrike": (
+        ("client_id", "Client ID"),
+        ("client_secret", "Client secret"),
+    ),
+    "zscaler": (("api_key", "API key"),),
+}
+
+_CHECK_NAME_DEFAULT_PROVIDER: dict[str, str] = {
+    "futureagi-eval": "futureagi",
+    "llama-guard": "llama_guard",
+    "azure-content-safety": "azure_content_safety",
+    "presidio-pii": "presidio",
+    "lakera-guard": "lakera",
+    "bedrock-guardrails": "bedrock_guardrails",
+    "hiddenlayer-guard": "hiddenlayer",
+    "aporia-guard": "aporia",
+    "pangea-guard": "pangea",
+    "dynamoai-guard": "dynamoai",
+    "enkrypt-guard": "enkrypt",
+    "ibm-ai-detector": "ibm_ai",
+    "grayswan-guard": "grayswan",
+    "lasso-guard": "lasso",
+    "crowdstrike-aidr": "crowdstrike",
+    "zscaler-guard": "zscaler",
+}
+
+
+class _ProviderCheck(NamedTuple):
+    provider: str
+    enabled: bool
+    path: str
+    row: dict[str, Any]
+    config: dict[str, Any]
+    policy_backed: bool
+
+
+def _has_credential_value(value: object, *, allow_sentinel: bool) -> bool:
+    if not isinstance(value, str):
+        return False
+    stripped = value.strip()
+    if not stripped:
+        return False
+    if stripped == ENCRYPTED_SENTINEL:
+        return allow_sentinel
+    return True
+
+
+def _check_credential_value(check: _ProviderCheck, key: str) -> bool:
+    allow_sentinel = check.policy_backed
+    if key in check.config:
+        return _has_credential_value(
+            check.config.get(key), allow_sentinel=allow_sentinel
+        )
+    return _has_credential_value(check.row.get(key), allow_sentinel=allow_sentinel)
+
+
+def _provider_checks(
+    guardrails: object,
+    *,
+    attaching_policy: bool = False,
+    inline_path: str | None = None,
+    prefix: str = "guardrails.",
+) -> dict[str, _ProviderCheck]:
+    if not isinstance(guardrails, dict):
+        return {}
+    checks = guardrails.get("checks")
+    entries: Iterable[tuple[Any, Any, str]]
+    if isinstance(checks, dict) and checks:
+        is_map = True
+        map_prefix = inline_path or "guardrails"
+        entries = ((k, v, f"{map_prefix}.checks.{k}") for k, v in checks.items())
+    else:
+        is_map = False
+        field = "checks" if isinstance(checks, list) and checks else "rules"
+        rules = guardrails.get(field)
+        if not isinstance(rules, list):
+            return {}
+        entries = (
+            (r.get("name", ""), r, f"{prefix}{field}[{i}]")
+            for i, r in enumerate(rules)
+            if isinstance(r, dict)
+        )
+
+    result: dict[str, _ProviderCheck] = {}
+    for name, row, path in entries:
+        if not isinstance(name, str) or not isinstance(row, dict):
+            continue
+        result.pop(name, None)
+        if name in _BUILTINS and not (
+            inline_path is not None and name in BUILTIN_CONFIG_ALIASES
+        ):
+            continue
+        cfg = row.get("config")
+        config = cfg if isinstance(cfg, dict) else {}
+        default_provider = _CHECK_NAME_DEFAULT_PROVIDER.get(name)
+        raw_provider = config.get("provider", row.get("provider", default_provider))
+        policy_backed = attaching_policy or bool(row.get("_policy"))
+        if raw_provider == ENCRYPTED_SENTINEL and policy_backed:
+            raw_provider = default_provider
+        provider = raw_provider if isinstance(raw_provider, str) else ""
+        if provider not in _PROVIDER_REQUIRED_CREDENTIALS:
+            continue
+        try:
+            enabled = _ENABLED.validate_python(row.get("enabled", not is_map))
+        except ValueError:
+            enabled = False
+        result[name] = _ProviderCheck(
+            provider=provider,
+            enabled=enabled,
+            path=path,
+            row=row,
+            config=config,
+            policy_backed=policy_backed,
+        )
+    return result
+
+
+def _futureagi_targets_local_platform(config: dict[str, Any]) -> bool:
+    from django.conf import settings as django_settings
+
+    from agentcc.services.config_push import (
+        _platform_eval_base_url,
+        _urls_match_local,
+    )
+
+    raw_base_url = str(config.get("base_url") or "").strip()
+    if not raw_base_url:
+        return True
+    platform_base = _platform_eval_base_url()
+    return _urls_match_local(
+        raw_base_url, getattr(django_settings, "BASE_URL", "")
+    ) or _urls_match_local(raw_base_url, platform_base)
+
+
+def _org_has_inherited_fi_credentials(organization_id: Any) -> bool:
+    if not organization_id:
+        return False
+    from accounts.models.user import OrgApiKey
+
+    org_key = OrgApiKey.no_workspace_objects.filter(
+        organization_id=organization_id,
+        type="system",
+        enabled=True,
+        deleted=False,
+    ).first()
+    return bool(org_key and org_key.api_key and org_key.secret_key)
+
+
+def _validate_provider_check_map(
+    previous_map: dict[str, _ProviderCheck],
+    current_map: dict[str, _ProviderCheck],
+    *,
+    organization_id: Any = None,
+) -> None:
+    inherited_fi: bool | None = None
+    for name, check in current_map.items():
+        if not check.enabled:
+            continue
+        required = _PROVIDER_REQUIRED_CREDENTIALS[check.provider]
+        missing = [
+            (key, label)
+            for key, label in required
+            if not _check_credential_value(check, key)
+        ]
+        if not missing:
+            continue
+
+        if check.provider == "futureagi":
+            has_api = _check_credential_value(check, "api_key")
+            has_secret = _check_credential_value(check, "secret_key")
+            if (
+                not has_api
+                and not has_secret
+                and _futureagi_targets_local_platform(check.config)
+            ):
+                if inherited_fi is None:
+                    inherited_fi = _org_has_inherited_fi_credentials(organization_id)
+                if inherited_fi:
+                    continue
+
+        old = previous_map.get(name)
+        if (
+            old is not None
+            and old.policy_backed
+            and old.provider == check.provider
+            and all(
+                (
+                    check.config.get(key) == ENCRYPTED_SENTINEL
+                    and old.config.get(key) == ENCRYPTED_SENTINEL
+                )
+                or (
+                    check.row.get(key) == ENCRYPTED_SENTINEL
+                    and old.row.get(key) == ENCRYPTED_SENTINEL
+                )
+                for key, _ in missing
+            )
+        ):
+            continue
+        if old is not None and old.enabled and old.provider == check.provider:
+            old_missing = {
+                key for key, _ in required if not _check_credential_value(old, key)
+            }
+            new_missing = {key for key, _ in missing}
+            if new_missing <= old_missing and all(
+                check.config.get(key) == old.config.get(key)
+                and check.row.get(key) == old.row.get(key)
+                for key, _ in required
+            ):
+                continue
+
+        missing_key, missing_label = missing[0]
+        raise MissingGuardrailCredentials(check.path, missing_key, missing_label)
+
+
+def validate_guardrail_credentials(
+    previous: object,
+    guardrails: object,
+    *,
+    organization_id: Any = None,
+    attaching_policy: bool = False,
+) -> None:
+    """Require provider credentials on enabled AI-powered guardrail checks."""
+    _validate_provider_check_map(
+        _provider_checks(previous),
+        _provider_checks(guardrails, attaching_policy=attaching_policy),
+        organization_id=organization_id,
+    )
+    if not isinstance(guardrails, dict):
+        return
+    field = "key_policies" if "key_policies" in guardrails else "keyPolicies"
+    policies = guardrails.get(field)
+    if not isinstance(policies, list):
+        return
+    raw_prev = previous.get(field) if isinstance(previous, dict) else None
+    prev_policies_raw: list[Any] = raw_prev if isinstance(raw_prev, list) else []
+    prev_by_id = {
+        p["id"]: p
+        for p in prev_policies_raw
+        if isinstance(p, dict) and isinstance(p.get("id"), str)
+    }
+    for index, policy in enumerate(policies):
+        if not isinstance(policy, dict):
+            continue
+        pid = policy.get("id")
+        prev_policy = (
+            prev_by_id.get(pid)
+            if isinstance(pid, str) and pid in prev_by_id
+            else (prev_policies_raw[index] if index < len(prev_policies_raw) else None)
+        )
+        inline_path = f"guardrails.{field}[{index}]"
+        _validate_provider_check_map(
+            _provider_checks(
+                prev_policy,
+                inline_path=inline_path,
+                prefix=f"{inline_path}.",
+            ),
+            _provider_checks(
+                policy,
+                inline_path=inline_path,
+                prefix=f"{inline_path}.",
+            ),
+            organization_id=organization_id,
+        )
 
 
 def prepare_inline_policy_eval_ids(

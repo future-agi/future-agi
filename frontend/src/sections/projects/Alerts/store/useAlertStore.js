@@ -108,6 +108,7 @@ export const useAlertStore = create((set, get) => ({
   // ========== DATA STATE ==========
   selectedProject: null,
   alertType: "span_response_time",
+  prefillMetric: "",
   hasData: true,
   currentPageAlertList: [],
   columnDefs: initialColumnDefs,
@@ -137,6 +138,9 @@ export const useAlertStore = create((set, get) => ({
 
   setDuplicateAlertName: (name) => set({ duplicateAlertName: name }),
 
+  setPrefillMetric: (metric) =>
+    set({ prefillMetric: typeof metric === "string" ? metric : "" }),
+
   handleStartCreatingAlerts: () => {
     const { selectedProject, mainPage, openSheetView } = get();
     if (mainPage && !selectedProject && !openSheetView) {
@@ -154,6 +158,7 @@ export const useAlertStore = create((set, get) => ({
     set({
       openCreateAlerts: false,
       duplicateAlertName: "",
+      prefillMetric: "",
     });
   },
 
@@ -381,6 +386,7 @@ export const resetAlertStoreState = () => {
     // DATA STATE
     selectedProject: null,
     alertType: "span_response_time",
+    prefillMetric: "",
     hasData: true,
     currentPageAlertList: [],
     columnDefs: initialColumnDefs,

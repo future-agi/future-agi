@@ -7,6 +7,7 @@ it happened, and the model it ran on.
 import threading
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -51,11 +52,10 @@ def clock(monkeypatch):
 
 def _call(llm, tokens, *, stream=False, model_name=None):
     response = _response(tokens)
-    llm._update_token_usage(response)
     if stream:
-        llm._update_cost()
+        llm._record_call(response, cost_response=None)
     else:
-        llm._update_cost(response, model_name=model_name)
+        llm._record_call(response, model_name=model_name)
 
 
 @pytest.mark.parametrize("stream", [False, True], ids=["response", "stream"])
@@ -155,16 +155,15 @@ class _PauseOnce(dict):
 
 
 def _race(llm, watched):
-    """The first call is counted, then stopped inside its pricing at the
-    watched dict; a judge sharing the counters makes the second call there."""
+    """The first call is stopped inside its pricing at the watched dict; a
+    judge sharing the counters makes the second call there."""
     llm._priced_usage = {}  # shared by the judge whatever as_judge does
     judge = llm.as_judge()
     first = _response(FIRST)
-    llm._update_token_usage(first)
 
     def first_pricing():
         watched.armed = threading.get_ident()
-        llm._update_cost(first)
+        llm._record_call(first)
 
     def second_call():
         _call(judge, SECOND)
@@ -200,6 +199,82 @@ def test_a_cost_added_while_another_is_being_added_is_kept(clock):
     )
 
 
+class _RunOnFirstRelease:
+    """The accounting lock, running ``between`` once, right after its first
+    release: where another thread can get the lock between two sections."""
+
+    def __init__(self, between):
+        self.lock = threading.Lock()
+        self.between = between
+
+    def __enter__(self):
+        return self.lock.__enter__()
+
+    def __exit__(self, *exc):
+        self.lock.__exit__(*exc)
+        between, self.between = self.between, None
+        if between:
+            between()
+        return False
+
+
+def _answer(tokens):
+    response = _response(tokens)
+    response.choices = [
+        SimpleNamespace(message=SimpleNamespace(content="ok"), finish_reason="stop")
+    ]
+    return response
+
+
+def test_a_call_recorded_between_another_calls_count_and_price_keeps_each_rate(clock):
+    # The second call runs, on a judge sharing the counters and after the
+    # price change, the first time the first call lets go of the lock. If
+    # counting and pricing were two sections, it would price the first call's
+    # tokens too, at January's rate.
+    llm = _llm()
+    llm._usage_lock = _RunOnFirstRelease(lambda: second_call())
+    judge = llm.as_judge()  # shares the lock above
+
+    def second_call():
+        clock["at"] = JANUARY
+        judge._managed_route_content(_answer(SECOND))
+
+    llm._managed_route_content(_answer(FIRST))
+
+    assert llm.cost["total_cost"] == pytest.approx(
+        _price(MODEL, FIRST, DECEMBER) + _price(MODEL, SECOND, JANUARY)
+    )
+
+
+def test_no_call_site_counts_and_prices_in_two_steps():
+    import ast
+    from pathlib import Path
+
+    # Counting and pricing outside _record_call would run outside its lock.
+    root = Path(llm_module.__file__).parent
+    steps = ("_count_usage", "_price_new_usage")
+    calls = {step: [] for step in steps}
+    for name in ("llm.py", "platform_model.py"):
+        source = (root / name).read_text()
+        assert "_update_token_usage(" not in source, name
+        assert "_update_cost(" not in source, name
+        tree = ast.parse(source)
+        for function in ast.walk(tree):
+            if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for node in ast.walk(function):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr in steps
+                ):
+                    calls[node.func.attr].append((name, function.name))
+    for step in steps:
+        # ast.walk reaches a nested call from each enclosing function too, so
+        # a call inside a function nested in _record_call shows up twice.
+        assert calls[step] == [("llm.py", "_record_call")], step
+
+
 # Once a call's price is unknown, the object's cost stays unknown whatever
 # comes after it, so billing flags it instead of charging part of it.
 
@@ -210,8 +285,7 @@ NONE = {"prompt_tokens": 0, "completion_tokens": 0}
 def _priced_by_its_response(llm, tokens, cost):
     response = _response(tokens)
     response._hidden_params = {"response_cost": cost}
-    llm._update_token_usage(response)
-    llm._update_cost(response, model_name=UNKNOWN_MODEL)
+    llm._record_call(response, model_name=UNKNOWN_MODEL)
 
 
 def _assert_unknown(cost):
@@ -275,4 +349,121 @@ def test_a_lone_unknown_call_with_no_usage_is_unknown(clock):
     llm = _llm()
     _call(llm, NONE, model_name=UNKNOWN_MODEL)
 
+    _assert_unknown(llm.cost)
+
+
+def test_the_platform_model_fallback_records_the_call_it_made(clock, monkeypatch):
+    # The gateway gives no answer, so the platform model calls the provider
+    # itself; that call's usage is counted and priced on the LLM it built.
+    # LLM has no _call_llm_through_gateway (dev's mypy baseline records it), so
+    # today the call raises before this; the test supplies one to reach it.
+    from agentic_eval.core.llm import platform_model
+    from model_hub.utils import model_endpoints
+
+    recorded = []
+    record = llm_module.LLM._record_call
+
+    def spy(self, response, *args, **kwargs):
+        recorded.append((self, response))
+        return record(self, response, *args, **kwargs)
+
+    response = _response(FIRST)
+    response.choices = [SimpleNamespace(message=SimpleNamespace(content="ok"))]
+    monkeypatch.setattr(llm_module.LLM, "_record_call", spy)
+    monkeypatch.setattr(
+        llm_module.LLM,
+        "_call_llm_through_gateway",
+        lambda self, *a, **k: None,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        llm_module.LLM, "_requires_managed_transport", lambda self, model: False
+    )
+
+    def bare_llm(*, model_name, **kwargs):
+        # No provider credentials: the call itself is faked below.
+        llm = _llm()
+        llm.model_name, llm.max_tokens = model_name, 1000
+        return llm
+
+    monkeypatch.setattr(platform_model, "LLM", bare_llm)
+    monkeypatch.setattr(
+        model_endpoints, "guarded_completion", lambda **kwargs: response, raising=False
+    )
+    feature = next(iter(platform_model.PLATFORM_MODELS))
+
+    content = platform_model.call_platform_model(
+        feature, [{"role": "user", "content": "hi"}]
+    )
+
+    assert content == "ok"
+    assert [seen for _, seen in recorded] == [response]
+    assert recorded[0][0].token_usage["prompt_tokens"] == FIRST["prompt_tokens"]
+
+
+@pytest.mark.asyncio
+async def test_a_streamed_call_is_not_priced_from_its_last_chunk(clock, monkeypatch):
+    # The last chunk carries the usage; a cost on it is not the call's cost.
+    # An unpriced model shows which source the price came from.
+    usage = SimpleNamespace(
+        total_tokens=FIRST["prompt_tokens"] + FIRST["completion_tokens"], **FIRST
+    )
+    chunks = [
+        SimpleNamespace(
+            choices=[SimpleNamespace(delta=SimpleNamespace(content="ok"))],
+            usage=None,
+            _hidden_params={},
+        ),
+        SimpleNamespace(choices=[], usage=usage, _hidden_params={"response_cost": 0.5}),
+    ]
+
+    async def stream():
+        for chunk in chunks:
+            yield chunk
+
+    async def acompletion(**kwargs):
+        return stream()
+
+    monkeypatch.setattr(llm_module.litellm, "acompletion", acompletion)
+    llm = llm_module.LLM(
+        provider="openrouter", model_name=UNKNOWN_MODEL, api_key="sk-test-only"
+    )
+
+    content = await llm._get_completion_content_async(
+        messages=[{"role": "user", "content": "hi"}],
+        streaming=True,
+        ws_manager=AsyncMock(),
+    )
+
+    assert content == "ok"
+    assert llm.token_usage["prompt_tokens"] == FIRST["prompt_tokens"]
+    _assert_unknown(llm.cost)
+
+
+def test_a_sync_streamed_call_is_not_priced_from_its_last_chunk(clock, monkeypatch):
+    # As the async stream: the last chunk carries the usage, and a cost on it
+    # is not the call's cost.
+    usage = SimpleNamespace(
+        total_tokens=FIRST["prompt_tokens"] + FIRST["completion_tokens"], **FIRST
+    )
+    chunks = [
+        SimpleNamespace(
+            choices=[SimpleNamespace(delta=SimpleNamespace(content="ok"))],
+            usage=None,
+            _hidden_params={},
+        ),
+        SimpleNamespace(choices=[], usage=usage, _hidden_params={"response_cost": 0.5}),
+    ]
+    monkeypatch.setattr(llm_module.litellm, "completion", lambda **kwargs: iter(chunks))
+    monkeypatch.setattr(llm_module, "call_websocket", lambda *args, **kwargs: None)
+    llm = llm_module.LLM(
+        provider="openrouter", model_name=UNKNOWN_MODEL, api_key="sk-test-only"
+    )
+
+    content = llm._get_completion_content(
+        messages=[{"role": "user", "content": "hi"}], streaming=True
+    )
+
+    assert content == "ok"
+    assert llm.token_usage["prompt_tokens"] == FIRST["prompt_tokens"]
     _assert_unknown(llm.cost)

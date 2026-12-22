@@ -3,9 +3,9 @@ import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Link from "@mui/material/Link";
 import ListSubheader from "@mui/material/ListSubheader";
 import MenuItem from "@mui/material/MenuItem";
+import Skeleton from "@mui/material/Skeleton";
 import Stack from "@mui/material/Stack";
 import Table from "@mui/material/Table";
 import TableBody from "@mui/material/TableBody";
@@ -16,7 +16,10 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { useSearchParams } from "react-router-dom";
 
+import StatusBadge from "src/components/status-badge";
 import { RouterLink } from "src/routes/components";
+
+import { GatewayPageFrame } from "../components/frame";
 
 import ConnectedAccountBadge from "../providers/ConnectedAccountBadge";
 import ConnectedAccountTestResult from "../providers/ConnectedAccountTestResult";
@@ -121,39 +124,25 @@ export default function ConnectedAccountPlayground({
   }, [options, groupedByProvider]);
 
   return (
-    <Box
-      data-testid="connected-account-playground"
-      sx={{ width: "100%", maxWidth: 880, mx: "auto", p: 2 }}
-    >
-      <Stack spacing={2}>
-        <Stack
-          direction="row"
-          alignItems="center"
-          spacing={1}
-          justifyContent="space-between"
-          flexWrap="wrap"
-          useFlexGap
-        >
-          <Stack direction="row" alignItems="center" spacing={1}>
-            <Typography component="h1" typography="m1">
-              Playground · Connected Accounts
-            </Typography>
-            <ConnectedAccountBadge />
-          </Stack>
-          <Link
+    <GatewayPageFrame
+      testId="connected-account-playground"
+      title="Connected accounts playground"
+      documentTitle="Connected accounts playground | Future AGI"
+      description="Runs go through your connected accounts with your balancing policy and 429 failover."
+      actions={
+        <Stack direction="row" alignItems="center" spacing={1}>
+          <ConnectedAccountBadge />
+          <Button
             component={RouterLink}
             href={CONNECTED_ACCOUNTS_MANAGE_PATH}
-            underline="always"
-            typography="s2"
+            variant="outlined"
           >
-            Manage →
-          </Link>
+            Manage accounts
+          </Button>
         </Stack>
-        <Typography typography="s1" color="text.secondary">
-          Runs go through your connected accounts with your balancing policy and
-          429 failover.
-        </Typography>
-
+      }
+    >
+      <Stack spacing={2} sx={{ width: "100%" }}>
         {!parsed && (
           <Alert severity="info">
             That link doesn&apos;t name a connected-account model. Pick one
@@ -176,36 +165,49 @@ export default function ConnectedAccountPlayground({
             gap: 1.5,
           }}
         >
-          <TextField
-            select
-            size="small"
-            label="Connected Accounts model"
-            value={selected?.id || ""}
-            onChange={(e) => pick(e.target.value)}
-            inputProps={{ "data-testid": "connected-playground-model-select" }}
-            SelectProps={{ MenuProps: { sx: { maxHeight: 400 } } }}
-          >
-            {groups.length === 0 && (
-              <MenuItem value="" disabled>
-                {isLoading
-                  ? "Loading connected models…"
-                  : "No connected account models yet"}
-              </MenuItem>
-            )}
-            {groups.flatMap((g) => [
-              <ListSubheader
-                key={`h-${g.provider}`}
-                sx={{ typography: "s3", lineHeight: "25px" }}
-              >
-                {g.providerLabel}
-              </ListSubheader>,
-              ...g.models.map((m) => (
-                <MenuItem key={m.id} value={m.id} sx={{ typography: "s1" }}>
-                  {m.displayName}
+          {isLoading && groups.length === 0 ? (
+            <Stack
+              spacing={0.5}
+              role="status"
+              aria-label="Loading connected models…"
+            >
+              <Typography typography="s2" color="text.secondary">
+                Connected accounts model
+              </Typography>
+              <Skeleton variant="rounded" height={32} />
+            </Stack>
+          ) : (
+            <TextField
+              select
+              size="small"
+              label="Connected accounts model"
+              value={selected?.id || ""}
+              onChange={(e) => pick(e.target.value)}
+              inputProps={{
+                "data-testid": "connected-playground-model-select",
+              }}
+              SelectProps={{ MenuProps: { sx: { maxHeight: 400 } } }}
+            >
+              {groups.length === 0 && (
+                <MenuItem value="" disabled>
+                  No connected account models yet
                 </MenuItem>
-              )),
-            ])}
-          </TextField>
+              )}
+              {groups.flatMap((g) => [
+                <ListSubheader
+                  key={`h-${g.provider}`}
+                  sx={{ typography: "s3", lineHeight: "25px" }}
+                >
+                  {g.providerLabel}
+                </ListSubheader>,
+                ...g.models.map((m) => (
+                  <MenuItem key={m.id} value={m.id} sx={{ typography: "s1" }}>
+                    {m.displayName}
+                  </MenuItem>
+                )),
+              ])}
+            </TextField>
+          )}
           <TextField
             size="small"
             label="System (optional)"
@@ -266,7 +268,13 @@ export default function ConnectedAccountPlayground({
                       {h.latencyMs != null ? `${h.latencyMs} ms` : "—"}
                     </TableCell>
                     <TableCell align="right">{`${h.cacheReadTokens ?? 0} tok`}</TableCell>
-                    <TableCell>{h.status === "ok" ? "OK" : h.error}</TableCell>
+                    <TableCell>
+                      <StatusBadge
+                        role={h.status === "ok" ? "success" : "danger"}
+                        label={h.status === "ok" ? "Succeeded" : "Failed"}
+                        title={h.status === "ok" ? undefined : h.error}
+                      />
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -274,7 +282,7 @@ export default function ConnectedAccountPlayground({
           </Box>
         )}
       </Stack>
-    </Box>
+    </GatewayPageFrame>
   );
 }
 

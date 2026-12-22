@@ -881,8 +881,11 @@ class E2BProcess:
         log_path, exit_path = command_paths(command_token)
         isolate = False
         if request.steps:
+            probe_cmd = f"test -f {self._ISOLATION_MARKER}"
+            if request.isolation_probe:
+                probe_cmd = f"{probe_cmd} && {request.isolation_probe}"
             try:
-                probe = self.exec(f"test -f {self._ISOLATION_MARKER}")
+                probe = self.exec(probe_cmd)
             except Exception as exc:
                 # The entrypoint itself was never sent, so nothing started.
                 raise SandboxCommandNotSentError(
@@ -900,7 +903,11 @@ class E2BProcess:
                 )
         if isolate:
             wrapped = isolated_session_command(
-                request.steps, self._os_user, log_path, exit_path
+                request.steps,
+                self._os_user,
+                log_path,
+                exit_path,
+                lock_work=request.lock_work,
             )
             user = "root"
         else:
@@ -918,9 +925,16 @@ class E2BProcess:
         return SandboxCommand(cmd_id=f"{handle.pid}:{command_token}", status="running")
 
     def _isolated_command(
-        self, steps: Sequence[SandboxCommandStep], log_path: str, exit_path: str
+        self,
+        steps: Sequence[SandboxCommandStep],
+        log_path: str,
+        exit_path: str,
+        *,
+        lock_work: bool = True,
     ) -> str:
-        return isolated_session_command(steps, self._os_user, log_path, exit_path)
+        return isolated_session_command(
+            steps, self._os_user, log_path, exit_path, lock_work=lock_work
+        )
 
     def recover_command_id(
         self,

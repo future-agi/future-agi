@@ -1,4 +1,3 @@
-import ast
 import json
 import re
 import traceback
@@ -734,34 +733,11 @@ class ExtractJsonColumnView(APIView):
 
         Raises exceptions on error to let the async task handle error status.
         """
+        from model_hub.services.extract_json_cell import extract_json_value
+
         try:
             close_old_connections()
-            if not cell.value:
-                return None
-
-            # Parse strict JSON first; fall back to Python literal for legacy cells.
-            try:
-                json_data = json.loads(cell.value)
-            except (json.JSONDecodeError, TypeError):
-                try:
-                    python_obj = ast.literal_eval(cell.value)
-                except (ValueError, SyntaxError) as e:
-                    raise ValueError(
-                        f"Invalid data format - cannot parse as JSON: {e}"
-                    ) from e
-                json_data = json.loads(json.dumps(python_obj))
-
-            # Handle nested keys using dot notation (e.g., "key1.key2")
-            value = json_data
-            for key in json_key.split("."):
-                if not isinstance(value, dict):
-                    raise ValueError(
-                        f"Cannot extract key '{key}' - parent value is not a valid JSON object"
-                    )
-                value = value.get(key, None)
-                if value is None:
-                    raise KeyError(f"Key '{key}' not found in JSON")
-            return str(value) if value is not None else None
+            return extract_json_value(cell.value, json_key)
         finally:
             close_old_connections()
 
@@ -1125,7 +1101,7 @@ Remember, accuracy and adherence to the specified format are crucial. Your task 
             data = request.validated_data
             column_id = data.get("column_id")
             instruction = data.get("instruction")
-            model = data.get("language_model_id", "gpt-4")
+            model = data.get("language_model_id", "gpt-4o")
             concurrency = data.get("concurrency", 5)
             new_column_name = data.get("new_column_name")
 
@@ -2212,7 +2188,7 @@ class RerunOperationView(PlatformFeatureLimited, APIView):
                             ),
                             "language_model_id": metadata.get(
                                 "language_model_id",
-                                effective_metadata.get("language_model_id", "gpt-4"),
+                                effective_metadata.get("language_model_id", "gpt-4o"),
                             ),
                             "column_id": metadata.get(
                                 "column_id", effective_metadata.get("column_id")
@@ -2571,7 +2547,7 @@ class RerunOperationView(PlatformFeatureLimited, APIView):
             # Extract configuration from metadata
             source_column_id = metadata.get("column_id")
             instruction = metadata.get("instruction")
-            model = metadata.get("language_model_id", "gpt-4")
+            model = metadata.get("language_model_id", "gpt-4o")
             concurrency = metadata.get("concurrency", 5)
             if not all([source_column_id, instruction]):
                 return self._gm.bad_request(
@@ -3986,7 +3962,7 @@ class PreviewDatasetOperationView(PlatformFeatureLimited, APIView):
             value, value_infos = classifier._classify_cell(
                 cell=cell,
                 labels=config["labels"],
-                model=config.get("language_model_id", "gpt-4"),
+                model=config.get("language_model_id", "gpt-4o"),
             )
             results.append(
                 {
@@ -4014,7 +3990,7 @@ class PreviewDatasetOperationView(PlatformFeatureLimited, APIView):
             value, value_infos = extractor._extract_entities(
                 cell=cell,
                 instruction=config["instruction"],
-                model=config.get("language_model_id", "gpt-4"),
+                model=config.get("language_model_id", "gpt-4o"),
             )
             results.append(
                 {

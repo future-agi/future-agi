@@ -174,9 +174,9 @@ describe("connectors off for the organization", () => {
 
 describe("the off line and admin-only controls, by role", () => {
   const ADMIN_OFF =
-    "You turn them on when you connect an app with a key, add a sign-in app, or save an app’s OAuth setup here. You do not need to sign in first.";
+    "Connect an app with a key, add a sign-in app or save an app’s OAuth setup to turn them on. No sign-in needed first.";
   const MEMBER_OFF =
-    "An admin must turn connectors on. Connecting an app with a key, adding a sign-in app, or saving an app’s OAuth setup in the catalog turns them on.";
+    "An admin must turn connectors on. Connecting a key app, adding a sign-in app or saving an app’s OAuth setup does it.";
 
   it("tells an admin that connecting an app turns connectors on, with no link elsewhere", async () => {
     config.mcp = { enabled: false };
@@ -195,7 +195,7 @@ describe("the off line and admin-only controls, by role", () => {
     renderPage();
     await screen.findAllByTestId(/^row-/);
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "An admin must turn connectors on. Connecting an app with a key, adding a sign-in app, or saving an app’s OAuth setup in the catalog turns them on.",
+      "An admin must turn connectors on. Connecting a key app, adding a sign-in app or saving an app’s OAuth setup does it.",
     );
   });
 
