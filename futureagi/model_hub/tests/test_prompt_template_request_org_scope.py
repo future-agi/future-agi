@@ -10,6 +10,7 @@ from model_hub.views.prompt_template import (
     PromptExecutionViewSet,
     PromptTemplateViewSet,
     UploadFileView,
+    UserResponseSchemaViewSet,
     _request_organization_id,
 )
 
@@ -17,19 +18,20 @@ pytestmark = pytest.mark.unit
 
 
 def _unbound_request(**extra):
-    return SimpleNamespace(
-        organization=None,
-        workspace=None,
-        user=SimpleNamespace(
+    attrs = {
+        "organization": None,
+        "workspace": None,
+        "user": SimpleNamespace(
             id="user-1",
             is_authenticated=True,
             organization=SimpleNamespace(id="legacy-org"),
         ),
-        data={},
-        query_params={},
-        GET={},
-        **extra,
-    )
+        "data": {},
+        "query_params": {},
+        "GET": {},
+    }
+    attrs.update(extra)
+    return SimpleNamespace(**attrs)
 
 
 def test_request_organization_id_helpers_ignore_legacy_user_organization():
@@ -38,8 +40,8 @@ def test_request_organization_id_helpers_ignore_legacy_user_organization():
     assert UploadFileView()._request_organization_id(request) is None
 
 
-def test_prompt_execution_viewset_perform_writes_require_request_organization():
-    view = PromptExecutionViewSet()
+def test_user_response_schema_viewset_perform_writes_require_request_organization():
+    view = UserResponseSchemaViewSet()
     view.request = _unbound_request()
 
     with pytest.raises(PermissionDenied):
@@ -63,24 +65,18 @@ def test_prompt_template_viewset_fails_closed_without_request_organization():
     assert view.bulk_delete(request).status_code == 403
     assert view.generate_prompt(request).status_code == 403
     assert view.improve_prompt(request).status_code == 403
-    assert view.delete_eval_config(request, pk="tpl-1").status_code == 403
+    assert view.delete_evaluation_config(request, pk="tpl-1").status_code == 403
     assert view.run_evals_on_multiple_versions(request, pk="tpl-1").status_code == 403
+    assert view.add_new_draft(request, pk="tpl-1").status_code == 403
+
+
+def test_prompt_execution_viewset_get_queryset_fails_closed_without_request_organization():
+    view = PromptExecutionViewSet()
+    view.request = _unbound_request(query_params={"send_all": "true"})
 
     with (
         patch(
-            "model_hub.views.prompt_template.PromptTemplateViewSet.get_object",
-            return_value=SimpleNamespace(id="tpl-1"),
-        ),
-        patch(
-            "model_hub.views.prompt_template.MultipleDraftSerializer",
-            return_value=SimpleNamespace(data={"new_prompts": []}),
-        ),
-    ):
-        assert view.create_multiple_drafts(request, pk="tpl-1").status_code == 403
-
-    with (
-        patch(
-            "rest_framework.viewsets.ModelViewSet.get_queryset",
+            "model_hub.views.prompt_template.BaseModelViewSetMixin.get_queryset",
             return_value=MagicMock(),
         ),
         patch(
