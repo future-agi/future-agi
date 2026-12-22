@@ -4,6 +4,7 @@ and embedding-projection cache invalidation."""
 import hashlib
 import uuid
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -15,11 +16,10 @@ from tracer.models.bulk_export import BulkExportJob
 from tracer.models.export_schedule import ExportSchedule
 from tracer.models.observe_media import ObserveMedia
 from tracer.models.project import Project
-from tracer.queries import scan_clustering
 from tracer.services import embedding_projection as ep
 from tracer.services.project_deletion import soft_delete_projects
 from tracer.tasks import dispatch_export_schedules
-from tracer.types.scan_types import TraceInputData
+from tracer.utils import trace_scanner
 
 pytestmark = [pytest.mark.unit, pytest.mark.django_db]
 
@@ -137,7 +137,7 @@ def test_soft_delete_projects_rollback_keeps_media_objects(project):
     assert ObserveMedia.no_workspace_objects.filter(pk=media.pk).exists()
 
 
-def test_store_trace_input_embeddings_invalidates_cached_projection_per_project(
+def test_embed_trace_inputs_invalidates_cached_projection_per_project(
     project, organization, workspace
 ):
     other_project = Project.objects.create(
@@ -164,37 +164,44 @@ def test_store_trace_input_embeddings_invalidates_cached_projection_per_project(
     assert ep.get_cached_projection(str(project.id), start, end) is not None
     assert ep.get_cached_projection(str(other_project.id), start, end) is not None
 
-    inp = TraceInputData(
-        trace_id=str(uuid.uuid4()),
+    trace_id = str(uuid.uuid4())
+    inp = SimpleNamespace(
+        trace_id=trace_id,
         project_id=str(project.id),
         input_text="sample root input",
         has_issues=False,
+        kevinified_text="sample root input",
     )
     with (
-        patch.object(scan_clustering, "ClickHouseVectorDB"),
-        patch.object(scan_clustering, "ensure_trace_inputs_table"),
+        patch.object(trace_scanner, "get_trace_input_data", return_value=[inp]),
+        patch.object(trace_scanner, "embed_texts", return_value=[[0.1, 0.2]]),
+        patch.object(trace_scanner, "store_trace_input_embeddings", return_value=1),
     ):
-        stored = scan_clustering.store_trace_input_embeddings([inp], [[0.1, 0.2]])
+        stored = trace_scanner.embed_trace_inputs([trace_id], str(project.id))
 
     assert stored == 1
     assert ep.get_cached_projection(str(project.id), start, end) is None
     assert ep.get_cached_projection(str(other_project.id), start, end) is not None
 
 
-def test_store_trace_input_embeddings_tolerates_projection_cache_invalidation_error():
-    inp = TraceInputData(
-        trace_id=str(uuid.uuid4()),
-        project_id=str(uuid.uuid4()),
+def test_embed_trace_inputs_tolerates_projection_cache_invalidation_error():
+    trace_id = str(uuid.uuid4())
+    project_id = str(uuid.uuid4())
+    inp = SimpleNamespace(
+        trace_id=trace_id,
+        project_id=project_id,
         input_text="sample root input",
         has_issues=False,
+        kevinified_text="sample root input",
     )
     with (
-        patch.object(scan_clustering, "ClickHouseVectorDB"),
-        patch.object(scan_clustering, "ensure_trace_inputs_table"),
+        patch.object(trace_scanner, "get_trace_input_data", return_value=[inp]),
+        patch.object(trace_scanner, "embed_texts", return_value=[[0.1, 0.2]]),
+        patch.object(trace_scanner, "store_trace_input_embeddings", return_value=1),
         patch.object(
             ep, "invalidate_projection", side_effect=RuntimeError("redis down")
         ),
     ):
-        stored = scan_clustering.store_trace_input_embeddings([inp], [[0.1, 0.2]])
+        stored = trace_scanner.embed_trace_inputs([trace_id], project_id)
 
     assert stored == 1
