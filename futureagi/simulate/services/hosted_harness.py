@@ -1398,11 +1398,6 @@ def create_selected_harness_run(
                     meta = dict((child.payload or {}).get("metadata") or {})
                     meta["release_versions"] = refs
                     child.payload = {**(child.payload or {}), "metadata": meta}
-        from simulate.services.harness_releases import world_cache_value
-
-        # The copied release samples keep their REAL marker through the save.
-        copied_outputs = child.stage_outputs
-        child.stage_outputs = world_cache_value(copied_outputs)
         child.save(
             update_fields=[
                 "payload",
@@ -1418,7 +1413,6 @@ def create_selected_harness_run(
                 *pin_fields,
             ]
         )
-        child.stage_outputs = copied_outputs
         if reproduce_import is not None:
             from simulate.models import EvidenceReproduceRun
 
@@ -6266,17 +6260,9 @@ def _target_agent_prompt(job: HostedHarnessJob, payload: dict[str, Any]) -> str:
     return str(authored_contract_data(job).get("system_prompt_excerpt") or "").strip()
 
 
-def stage_output_data(
-    job: HostedHarnessJob, kind: str, outputs: list[Any] | None = None
-) -> dict[str, Any] | None:
-    """Return the ``data`` dict for the stage output of ``kind``, or ``None`` if absent.
-
-    ``outputs`` is a list the caller already holds; the job's own column is read
-    only when it is not given.
-    """
-    if outputs is None:
-        outputs = getattr(job, "stage_outputs", None)
-    for output in outputs or []:
+def stage_output_data(job: HostedHarnessJob, kind: str) -> dict[str, Any] | None:
+    """Return the ``data`` dict for the stage output of ``kind``, or ``None`` if absent."""
+    for output in getattr(job, "stage_outputs", None) or []:
         if not isinstance(output, dict) or output.get("kind") != kind:
             continue
         data = output.get("data")
@@ -6285,15 +6271,9 @@ def stage_output_data(
     return None
 
 
-def authored_contract_data(
-    job: HostedHarnessJob, outputs: list[Any] | None = None
-) -> dict[str, Any]:
-    """The authored contract body, or empty before the contract stage has landed.
-
-    ``outputs`` is a list of stage outputs the caller already holds, so a read
-    through a bounded preview does not load the job's full column.
-    """
-    return stage_output_data(job, "contract", outputs) or {}
+def authored_contract_data(job: HostedHarnessJob) -> dict[str, Any]:
+    """The authored contract body, or empty before the contract stage has landed."""
+    return stage_output_data(job, "contract") or {}
 
 
 def _record_target_agent_facts(
