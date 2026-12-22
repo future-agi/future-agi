@@ -2248,16 +2248,16 @@ def _pulled_simulation_keeps_recordings(
     explicitly keeps call recordings (fail-closed otherwise)."""
     if not matched_call_exec_id or not organization_id:
         return False
-    from simulate.utils.recording_visibility import (
-        RecordingLookupUnavailable,
-        linked_call_recordings_kept,
-    )
+    from django.db import DatabaseError
+
+    from simulate.utils.recording_visibility import linked_call_recordings_kept
+    from tracer.services.simulation_recordings import RecordingLookupUnavailable
 
     try:
         return bool(
             linked_call_recordings_kept(matched_call_exec_id, organization_id, memo)
         )
-    except RecordingLookupUnavailable:
+    except (DatabaseError, RecordingLookupUnavailable):
         return False
 
 

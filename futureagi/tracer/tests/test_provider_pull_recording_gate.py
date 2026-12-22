@@ -7,11 +7,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from simulate.utils.recording_visibility import (
-    RecordingLookupUnavailable,
-    withhold_every_url,
-    without_urls,
-)
+from simulate.utils.recording_visibility import withhold_every_url, without_urls
+from tracer.services.simulation_recordings import RecordingLookupUnavailable
 from tracer.utils.observability_provider import process_and_store_logs
 
 pytestmark = pytest.mark.unit
