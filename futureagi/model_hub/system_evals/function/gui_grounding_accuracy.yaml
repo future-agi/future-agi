@@ -1,0 +1,134 @@
+eval_id: 272
+name: gui_grounding_accuracy
+display_name: "GUI Grounding Accuracy"
+description: Checks whether predicted GUI click coordinates fall inside ground-truth target bounding boxes.
+criteria: Measures the fraction of predicted (x, y) coordinates that land inside their target bounding box.
+eval_tags:
+- CUA
+- Agent
+- Trajectory
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: Predicted point [x, y] or list of {point, target_bbox} entries.
+    expected: Optional target bbox [x1, y1, x2, y2] (or list of target bboxes).
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+        import math
+
+        def _num(val, label):
+            if isinstance(val, bool):
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}")
+            try:
+                num = float(val)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}") from exc
+            if not math.isfinite(num):
+                raise ValueError(f"Non-finite numeric value for {label}: {val!r}")
+            return num
+
+        def _load(val):
+            if isinstance(val, str):
+                text = val.strip()
+                if not text:
+                    return None
+                try:
+                    return json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(f"Cannot parse JSON input: {exc}") from exc
+            return val
+
+        def _parse_bbox(raw):
+            if isinstance(raw, (list, tuple)) and len(raw) == 4:
+                x1, y1, x2, y2 = (_num(v, "bbox") for v in raw)
+            elif isinstance(raw, dict):
+                if all(k in raw for k in ("x1", "y1", "x2", "y2")):
+                    x1, y1 = _num(raw["x1"], "x1"), _num(raw["y1"], "y1")
+                    x2, y2 = _num(raw["x2"], "x2"), _num(raw["y2"], "y2")
+                elif all(k in raw for k in ("x", "y", "width", "height")):
+                    x1, y1 = _num(raw["x"], "x"), _num(raw["y"], "y")
+                    w, h = _num(raw["width"], "width"), _num(raw["height"], "height")
+                    if w < 0 or h < 0:
+                        raise ValueError("Malformed bbox: width and height must be >= 0")
+                    x2, y2 = x1 + w, y1 + h
+                else:
+                    raise ValueError("Malformed bbox dict")
+            else:
+                raise ValueError("Malformed bbox: expected 4 numbers or dict")
+            if x2 < x1 or y2 < y1:
+                raise ValueError("Malformed bbox: require x2 >= x1 and y2 >= y1")
+            return (x1, y1, x2, y2)
+
+        def _parse_point(raw):
+            if isinstance(raw, (list, tuple)) and len(raw) == 2:
+                return (_num(raw[0], "x"), _num(raw[1], "y"))
+            if isinstance(raw, dict) and "x" in raw and "y" in raw:
+                return (_num(raw["x"], "x"), _num(raw["y"], "y"))
+            raise ValueError("Malformed point: expected [x, y] or {'x', 'y'}")
+
+        out_data = _load(output)
+        exp_data = _load(expected)
+
+        pairs = []
+        total = 0
+        if out_data is not None and exp_data is not None:
+            is_single_pt = (
+                (isinstance(out_data, list) and len(out_data) == 2 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in out_data))
+                or (isinstance(out_data, dict) and "x" in out_data and "y" in out_data)
+            )
+            if is_single_pt:
+                pairs.append((out_data, exp_data))
+                total = 1
+            elif isinstance(out_data, list) and isinstance(exp_data, list):
+                total = max(len(out_data), len(exp_data))
+                for p, b in zip(out_data, exp_data):
+                    pairs.append((p, b))
+        elif isinstance(out_data, list):
+            for row in out_data:
+                if not isinstance(row, dict):
+                    continue
+                bbox = row.get("target_bbox")
+                if bbox is None:
+                    bbox = row.get("bbox")
+                if bbox is None:
+                    continue
+                pt = row.get("point")
+                if pt is None:
+                    pt = row.get("pred_point")
+                if pt is None and "x" in row and "y" in row:
+                    pt = {"x": row["x"], "y": row["y"]}
+                if pt is None:
+                    raise ValueError("Missing predicted point in grounding row")
+                pairs.append((pt, bbox))
+            total = len(pairs)
+
+        if total == 0 or not pairs:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no grounding points and target bboxes provided",
+            }
+
+        hits = 0
+        for pt, bbox in pairs:
+            px, py = _parse_point(pt)
+            x1, y1, x2, y2 = _parse_bbox(bbox)
+            if x1 <= px <= x2 and y1 <= py <= y2:
+                hits += 1
+
+        rate = hits / total
+        return {
+            "score": round(rate, 4),
+            "reason": f"GUI grounding accuracy: {hits}/{total} points inside bbox ({rate:.1%})",
+        }

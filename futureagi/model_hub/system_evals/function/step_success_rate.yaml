@@ -1,0 +1,134 @@
+eval_id: 269
+name: step_success_rate
+display_name: "Step Success Rate"
+description: Computes the per-step pass rate across a CUA trajectory against expected steps or explicit step success flags.
+criteria: Measures the fraction of trajectory steps that succeeded or matched the reference step sequence.
+eval_tags:
+- CUA
+- Agent
+- Trajectory
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: Predicted trajectory steps JSON list (or dict with steps/trajectory).
+    expected: Optional expected reference steps JSON list for step-by-step matching.
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+
+        def _parse_bool(val, label):
+            if isinstance(val, bool):
+                return val
+            if isinstance(val, (int, float)) and val in (0, 1):
+                return bool(val)
+            if isinstance(val, str):
+                norm = val.strip().lower()
+                if norm in ("true", "yes", "1"):
+                    return True
+                if norm in ("false", "no", "0"):
+                    return False
+            raise ValueError(f"Invalid boolean value for {label}: {val!r}")
+
+        def _load(val):
+            if isinstance(val, str):
+                text = val.strip()
+                if not text:
+                    return None
+                try:
+                    return json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(f"Cannot parse JSON input: {exc}") from exc
+            return val
+
+        def _extract_steps(raw):
+            if isinstance(raw, dict):
+                steps = raw.get("steps")
+                if steps is None:
+                    steps = raw.get("trajectory")
+                return steps if isinstance(steps, list) else []
+            return raw if isinstance(raw, list) else []
+
+        def _norm(val):
+            return "" if val is None else str(val).strip().lower()
+
+        def _step_match(pred, exp):
+            p_op = _norm(pred.get("op") or pred.get("action"))
+            e_op = _norm(exp.get("op") or exp.get("action"))
+            if p_op != e_op:
+                return False
+            p_el = _norm(pred.get("element") or pred.get("element_id"))
+            e_el = _norm(exp.get("element") or exp.get("element_id"))
+            if e_el and p_el != e_el:
+                return False
+            p_val = _norm(pred.get("value"))
+            e_val = _norm(exp.get("value"))
+            if e_val and p_val != e_val:
+                return False
+            return True
+
+        pred_steps = [s for s in _extract_steps(_load(output)) if isinstance(s, dict)]
+        exp_steps = [s for s in _extract_steps(_load(expected)) if isinstance(s, dict)]
+
+        if exp_steps:
+            total = max(len(pred_steps), len(exp_steps))
+            if total == 0:
+                return {
+                    "score": None,
+                    "status": "skipped",
+                    "reason": "Skipped (N/A): empty trajectory",
+                }
+            matched = sum(
+                1 for p, e in zip(pred_steps, exp_steps) if _step_match(p, e)
+            )
+            rate = matched / total
+            score = round(rate, 4)
+            return {
+                "score": score,
+                "reason": (
+                    f"Step success rate: {matched}/{total} steps matched "
+                    f"(pred={len(pred_steps)}, expected={len(exp_steps)}, {rate:.1%})"
+                ),
+            }
+
+        if not pred_steps:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no trajectory steps provided",
+            }
+
+        passed = 0
+        counted = 0
+        for step in pred_steps:
+            if "passed" in step and step["passed"] is not None:
+                counted += 1
+                if _parse_bool(step["passed"], "passed"):
+                    passed += 1
+            elif "success" in step and step["success"] is not None:
+                counted += 1
+                if _parse_bool(step["success"], "success"):
+                    passed += 1
+
+        if counted == 0:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): steps have no success flags and no expected trajectory",
+            }
+
+        rate = passed / counted
+        score = round(rate, 4)
+        return {
+            "score": score,
+            "reason": f"Step success rate: {passed}/{counted} steps succeeded ({rate:.1%})",
+        }
