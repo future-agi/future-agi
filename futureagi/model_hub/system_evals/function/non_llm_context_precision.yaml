@@ -40,12 +40,7 @@ config:
             import re
             from collections import Counter
             for name in ("response", "reference_answer"):
-                val = kwargs.get(name)
-                if (
-                    val is None
-                    or (isinstance(val, str) and not val.strip())
-                    or (isinstance(val, list) and not any(str(x).strip() for x in val))
-                ):
+                if kwargs.get(name) is None:
                     raise ValueError(f"noise_score=True needs the '{name}' input")
             def tokens(value):
                 items = value if isinstance(value, list) else [value]

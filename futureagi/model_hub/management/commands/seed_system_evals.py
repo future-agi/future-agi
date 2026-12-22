@@ -65,9 +65,7 @@ logger = structlog.get_logger(__name__)
 #     re-seed it instead of keeping the empty mapping.
 # 52: WER/CER/MER/WIL/WIP support optional normalize and tokenize (auto/word/char)
 #     params for punctuation/full-width normalization and CJK-aware tokenization.
-# 53: detect_hallucination marks input optional for outbound calls and
-#     non_llm_context_precision rejects empty response/reference_answer when
-#     noise_score is enabled.
+# 53: detect_hallucination marks input optional for outbound calls.
 SYSTEM_EVALS_VERSION = 53
 
 # Postgres advisory-lock key. Serialises concurrent seed_evals() calls
