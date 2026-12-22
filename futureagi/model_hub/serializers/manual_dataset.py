@@ -4,6 +4,7 @@ from rest_framework import serializers
 
 from model_hub.constants import MAX_MANUAL_COLUMNS, MAX_MANUAL_ROWS
 from tfc.utils.api_serializers import StrictInputSerializer
+from tfc.utils.serializer_fields import JsonValueField
 
 MANUAL_COLUMN_TYPES = (
     "text",
@@ -44,7 +45,7 @@ class ManualDatasetSchemaRequestSerializer(serializers.Serializer):
     kind = serializers.ChoiceField(choices=MANUAL_DATASET_KINDS, required=False)
     # The environment a task suite's tasks run in; kept as given.
     environment = serializers.DictField(
-        child=serializers.JSONField(allow_null=True),
+        child=JsonValueField(allow_null=True),
         required=False,
         allow_null=True,
     )

@@ -276,3 +276,66 @@ def test_count_only_defaults_still_create_one_charged_row(auth_client, usage_cal
         APICallTypeChoices.DATASET_ADD.value,
         APICallTypeChoices.ROW_ADD.value,
     ]
+
+
+@pytest.mark.django_db
+def test_task_suite_payload_keeps_kind_environment_and_standard_columns(
+    auth_client, workspace, usage_calls
+):
+    # The body NewTaskSuiteDialog.jsx sends for a new environment.
+    standard = ["title", "instruction", "customer_goal"]
+    environment = {
+        "image": "registry.example.com/team/agent:1.0",
+        "resources": {"cpu": 2, "memory_gb": 4, "timeout_s": 600},
+        "mcp": None,
+        "start_state_schema": None,
+        "reset_command": "",
+        "secrets": [],
+    }
+    body = {
+        "dataset_name": "Refund tasks",
+        "kind": "task_suite",
+        "number_of_rows": 0,
+        "number_of_columns": len(standard),
+        "columns": [{"name": name, "type": "text"} for name in standard],
+        "environment": environment,
+    }
+
+    response = auth_client.post(CREATE, body, format="json")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    result = response.json()["result"]
+    assert result["rows_created"] == 0
+    assert result["columns_created"] == len(standard)
+    dataset = Dataset.no_workspace_objects.get(id=result["dataset_id"])
+    assert dataset.workspace_id == workspace.id
+    assert dataset.metadata == {"kind": "task_suite"}
+    assert dataset.dataset_config["environment"] == environment
+    names = {
+        str(column_id): name
+        for column_id, name in Column.no_workspace_objects.filter(
+            dataset=dataset
+        ).values_list("id", "name")
+    }
+    assert [names[column_id] for column_id in dataset.column_order] == standard
+    assert not Row.no_workspace_objects.filter(dataset=dataset).exists()
+    assert usage_calls == [APICallTypeChoices.DATASET_ADD.value]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"kind": "agents"}, {"environment": "registry/name:tag"}],
+    ids=["unknown-kind", "environment-not-an-object"],
+)
+def test_task_suite_payload_rejects_unknown_kind_and_non_object_environment(extra):
+    serializer = ManualDatasetCreateRequestSerializer(
+        data={
+            "dataset_name": "Bad task suite",
+            "number_of_rows": 0,
+            "columns": [{"name": "title"}],
+            **extra,
+        }
+    )
+
+    assert not serializer.is_valid()
+    assert set(serializer.errors) == set(extra)
