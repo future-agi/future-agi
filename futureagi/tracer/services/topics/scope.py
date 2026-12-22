@@ -134,8 +134,10 @@ ORG_NEWEST_HOURS = 2
 # hour, is always read: what was sent only then (an import, a load test) is in
 # the panel, and the other hours don't stand for it.
 ORG_BIG_HOUR = 0.05
-# The rows of one of the spans' blocks (``index_granularity``).
+# The rows of one of the spans' blocks (``index_granularity``), and more blocks
+# than one part of the table holds (two thousand million rows).
 ORG_BLOCK_ROWS = 8192
+ORG_PART_BLOCKS = 262_144
 # A read that runs out of time or memory leaves the next ones of its projects
 # half the rows, down to one in ORG_LEAST_ROWS of them, for this long: a server
 # too slow for the whole read, or spans too spread out for the count above,
@@ -230,13 +232,37 @@ _ORG_SAMPLED_VALUES_SQL = _ORG_VALUES_SQL.replace(
 _ORG_SPAN_VALUES = _ORG_VALUES_SQL.partition("ARRAY JOIN [\n")[2].partition(
     "\n] AS kv\n"
 )[0]
+
+
+def _org_hours_spans(hours: str, reading: str, more: str = "") -> str:
+    """The spans of ``_ORG_HOURS_VALUES_SQL`` in the hours of one parameter,
+    with what their traces stand for (``reading``)."""
+    return f"""
+    SELECT project_id, parent_span_id, name, status, model, observation_type,
+        service_name, provider, prompt_version_id, prompt_label_id,
+        cityHash64(trace_id) AS trace,
+        cityHash64(trace_id, observation_type, service_name) AS in_kind,
+        cityHash64(trace_id, intDiv(toUnixTimestamp(start_time),
+            {ORG_RUN_HOURS * 3600})) AS in_run,
+        {reading} AS reading
+    FROM spans
+    PREWHERE project_id IN %(project_ids)s
+      AND start_time >= %(window_start)s
+      AND start_time < %(window_end)s
+      AND toStartOfHour(start_time) IN %({hours})s{more}
+      AND modulo(cityHash64(trace_id), %(one_in)s) = 0
+    WHERE is_deleted = 0"""
+
+
 # That sample over some of the window's hours only (``_org_hours``): the hour
 # is in the primary key, so most of the others' rows are skipped.
 #
-# - An hour too full to read whole (``in_blocks``) is read over one block of
-#   rows in ``one_block_in``. The key ends in the trace, so an hour can't be
-#   narrowed by it; the row's place in its part is known before any column is
-#   read, and the other blocks' columns are not.
+# - Hours too full to read whole (``in_blocks``) are read over one block of
+#   rows in ``one_block_in``. The primary key can't narrow an hour, but a row's
+#   place in its part can: ClickHouse drops the other blocks before it reads
+#   them (an hour of 60M rows, one block in three: 20M). Apart from the others,
+#   as an OR of the two conditions drops nothing. A part has fewer blocks than
+#   ORG_PART_BLOCKS.
 # - ``reading`` says what an hour's traces stand for: 0, themselves; 1, the
 #   other blocks' too; 2, the hours not read too (3: the first such hour of a
 #   run). A value's traces are counted apart for each, a trace in several once,
@@ -248,6 +274,17 @@ _ORG_SPAN_VALUES = _ORG_VALUES_SQL.partition("ARRAY JOIN [\n")[2].partition(
 # - The field ``trace`` is not one of the panel's: every trace, and those that
 #   start in the hours read in blocks.
 _ORG_TRACES = "trace"
+_ORG_WHOLE_HOURS = _org_hours_spans(
+    "hours",
+    "multiIf(toStartOfHour(start_time) IN %(alone)s, 0,\n"
+    "            toStartOfHour(start_time) IN %(starts)s, 3, 2)",
+)
+_ORG_HOURS_IN_BLOCKS = _org_hours_spans(
+    "in_blocks",
+    "1",
+    f"\n      AND intDiv(_part_offset, {ORG_BLOCK_ROWS}) IN (\n"
+    f"        SELECT arrayJoin(range(0, {ORG_PART_BLOCKS}, %(one_block_in)s)))",
+)
 _ORG_HOURS_VALUES_SQL = f"""
 SELECT
     toString(project_id) AS project_id,
@@ -260,25 +297,8 @@ SELECT
     uniqIf(in_kind, reading >= 2) AS in_kinds,
     uniqIf(in_run, reading >= 2) AS in_runs,
     uniqIf(in_run, reading = 3) AS at_start
-FROM (
-    SELECT project_id, parent_span_id, name, status, model, observation_type,
-        service_name, provider, prompt_version_id, prompt_label_id,
-        cityHash64(trace_id) AS trace,
-        cityHash64(trace_id, observation_type, service_name) AS in_kind,
-        cityHash64(trace_id, intDiv(toUnixTimestamp(start_time),
-            {ORG_RUN_HOURS * 3600})) AS in_run,
-        multiIf(toStartOfHour(start_time) IN %(alone)s, 0,
-            toStartOfHour(start_time) IN %(in_blocks)s, 1,
-            toStartOfHour(start_time) IN %(starts)s, 3, 2) AS reading
-    FROM spans
-    PREWHERE project_id IN %(project_ids)s
-      AND start_time >= %(window_start)s
-      AND start_time < %(window_end)s
-      AND toStartOfHour(start_time) IN %(hours)s
-      AND (toStartOfHour(start_time) NOT IN %(in_blocks)s
-        OR modulo(intDiv(_part_offset, {ORG_BLOCK_ROWS}), %(one_block_in)s) = 0)
-      AND modulo(cityHash64(trace_id), %(one_in)s) = 0
-    WHERE is_deleted = 0
+FROM ({_ORG_WHOLE_HOURS}
+    UNION ALL{_ORG_HOURS_IN_BLOCKS}
 )
 ARRAY JOIN [
 {_ORG_SPAN_VALUES},
@@ -1343,7 +1363,7 @@ class _OrgHours(NamedTuple):
     def params(self) -> dict:
         """What ``_ORG_HOURS_VALUES_SQL`` takes of them."""
         return {
-            "hours": tuple(sorted((*self.alone, *self.in_blocks, *self.spread))),
+            "hours": tuple(sorted((*self.alone, *self.spread))),
             "alone": tuple(self.alone),
             "in_blocks": tuple(self.in_blocks),
             "starts": tuple(self.starts),
@@ -1359,11 +1379,10 @@ def _org_hours(
     hold at most ``budget`` rows.
 
     Past that, some are read whatever the others, for themselves alone: the
-    newest (ORG_NEWEST_HOURS), and those that hold a large share of a
-    project's rows (ORG_BIG_HOUR; the fullest first, up to half the budget).
-    An hour fuller than half the budget is always read too: whole, while such
-    hours and the rest fit ORG_SCAN_SLACK budgets, else over some of its
-    blocks of rows.
+    newest (ORG_NEWEST_HOURS), those that hold a large share of a project's
+    rows (ORG_BIG_HOUR) and those fuller than half the budget. The last two
+    are read whole while they and the rest fit ORG_SCAN_SLACK budgets, else
+    each over some of its blocks of rows.
 
     The others are read in runs of ORG_RUN_HOURS spread evenly over the window
     and over the day, up to ``room`` rows (by default what the budget has
@@ -1378,22 +1397,16 @@ def _org_hours(
         rows.update(by_hour)
     if sum(rows.values()) <= budget:
         return None
-    half = budget // 2
-    in_blocks = sorted(hour for hour in rows if rows[hour] > half)
-    alone = [hour for hour in sorted(rows)[-ORG_NEWEST_HOURS:] if rows[hour] <= half]
-    big: set[datetime] = set()
+    half, quarter = budget // 2, budget // 4
+    big = {hour for hour, n in rows.items() if n > half}
     for by_hour in held.values():
         total = sum(by_hour.values())
         least = max(total * ORG_BIG_HOUR, 2 * total / len(by_hour))
         big.update(hour for hour, n in by_hour.items() if n > least)
-    left = half - sum(rows[hour] for hour in alone)
-    for hour in sorted(big.difference(in_blocks, alone), key=lambda h: (-rows[h], h)):
-        if rows[hour] <= left:
-            alone.append(hour)
-            left -= rows[hour]
+    alone = [hour for hour in sorted(rows)[-ORG_NEWEST_HOURS:] if hour not in big]
+    in_blocks = sorted(big)
     whole = sum(rows[hour] for hour in alone)
     full = sum(rows[hour] for hour in in_blocks)
-    quarter = budget // 4
     fits = max(budget * ORG_SCAN_SLACK - whole - quarter, half)
     one_block_in = max(1, math.ceil(full / fits))
     if one_block_in == 1:
@@ -1439,9 +1452,6 @@ def _org_fitting_hours(
     most = budget * ORG_SCAN_SLACK
     for _ in range(4):
         asked = _org_rows_to_read({**params, **hours.params()}, deadline)
-        # Of an hour read in blocks, the others are not read.
-        full = sum(rows[hour] for hour in hours.in_blocks)
-        asked -= full - full // hours.one_block_in
         if asked <= most:
             break
         fixed = hours.read_rows(rows) - sum(rows[hour] for hour in hours.spread)
@@ -1490,7 +1500,8 @@ def _org_traces(
     an agent working for five hours was counted, then multiplied by five. So
     those that start in a run, not in its first hour already, are scaled by
     its later hours' rows alone, and added to those there at one time, less
-    the ones counted above."""
+    the ones counted above. A value a trace stops carrying for an hour or more
+    and carries again is taken to start twice."""
     alone, spread = int(row["alone"]), int(row["spread"])
     n = float(alone)
     in_blocks = max(int(row["known"]) - alone, 0)

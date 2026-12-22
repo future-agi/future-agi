@@ -3572,7 +3572,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "Project.no_workspace_objects)"
             ),
         ),
-        "_ORG_HOURS_VALUES_SQL": filed(
+        "_org_hours_spans": filed(
             PROJECT_SET,
             why=(
                 "_ORG_VALUES_SQL's values for the same projects, read over some "

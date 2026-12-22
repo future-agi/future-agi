@@ -656,7 +656,11 @@ def org_ch(monkeypatch):
     def estimate(params):
         held = [state["rows"][pid] for pid in params["project_ids"]]
         rows = sum(by_hour.get(hour, 0) for by_hour in held for hour in params["hours"])
-        hours = set(params["hours"])
+        full = sum(
+            by_hour.get(hour, 0) for by_hour in held for hour in params["in_blocks"]
+        )
+        rows += full // params["one_block_in"]
+        hours = {*params["hours"], *params["in_blocks"]}
         runs = sum(1 for hour in hours if hour - timedelta(hours=1) not in hours)
         return {
             "database": "default",
@@ -671,9 +675,9 @@ def org_ch(monkeypatch):
         for pid in params["project_ids"]:
             counts = defaultdict(Counter)
             for traces in state["traces"].get(pid, []):
-                hours = traces["hours"] & set(params["hours"])
+                full = traces["hours"] & set(params["in_blocks"])
+                hours = traces["hours"] & {*params["hours"], *full}
                 alone = bool(hours & set(params["alone"]))
-                full = hours & set(params["in_blocks"])
                 # Of a trace whose kinds of spans lie in as many blocks, one
                 # block in ``one_block_in`` of each is read.
                 k = params["one_block_in"]
@@ -906,6 +910,31 @@ def test_a_busy_hour_is_always_read_and_counted_apart(org_ch, busy, other):
     assert counts["gpt-5.1-mini"] == pytest.approx(sum(quiet.values()) / 10, rel=0.02)
 
 
+# Every such hour is, however many there are and though together they are more
+# than a read takes: over some of their blocks then.
+def test_several_busy_hours_are_all_read(org_ch):
+    busy = dict.fromkeys(HOURS[5::20], 6_000_000)
+    by_hour = {**dict.fromkeys(HOURS, 20_000), **busy}
+    org_ch["rows"] = {"a": by_hour}
+    org_ch["traces"] = {
+        "a": sent(by_hour, ("model", "gpt-5.1-mini"))
+        + [
+            sent({hour: n}, ("model", f"import {i}"), share=1)[0]
+            for i, (hour, n) in enumerate(busy.items())
+        ]
+    }
+    counts = read_hours(org_ch, "a")
+    params = org_ch["asked"][-1][1]
+    assert params["in_blocks"] == tuple(busy) and params["one_block_in"] == 3
+    for i in range(len(busy)):
+        assert counts[f"import {i}"] == pytest.approx(600_000, rel=0.01)
+    assert counts["gpt-5.1-mini"] == pytest.approx(sum(by_hour.values()) / 10, rel=0.02)
+    # Hours that are busy every working day stand for each other: none is.
+    days = {hour: 2_500_000 if 9 <= hour.hour < 17 else 10_000 for hour in HOURS}
+    hours = scope._org_hours({"a": days}, scope.ORG_SCAN_ROWS)
+    assert hours.in_blocks == [] and hours.alone == HOURS[-2:]
+
+
 # Evenly spread hours left the newest one read two hours old as a rule, up to
 # seven: a model released since was missing from the panel.
 @pytest.mark.parametrize("an_hour", [600_000, 1_200_000, 6_000_000, 30_000_000])
@@ -917,7 +946,8 @@ def test_the_newest_hours_are_always_read(org_ch, an_hour):
         + sent({HOURS[-1]: an_hour}, ("model", "released"), share=1 / 5)
     }
     counts = read_hours(org_ch, "a")
-    assert set(HOURS[-2:]) <= set(org_ch["asked"][-1][1]["hours"])
+    params = org_ch["asked"][-1][1]
+    assert set(HOURS[-2:]) <= {*params["hours"], *params["in_blocks"]}
     # Counted for that hour alone, not for the ones left out.
     assert counts["released"] == pytest.approx(an_hour / 50, rel=0.02)
     assert counts["gpt-5.1-mini"] == pytest.approx(sum(by_hour.values()) / 10, rel=0.02)
@@ -989,7 +1019,14 @@ def test_an_hour_too_full_to_read_whole_is_read_over_some_of_its_blocks(org_ch):
     counts = read_hours(org_ch, "a")
     params = org_ch["asked"][-1][1]
     assert params["in_blocks"] == (HOURS[100],) and params["one_block_in"] == 3
-    assert HOURS[100] in params["hours"] and HOURS[100] not in params["alone"]
+    assert HOURS[100] not in params["hours"]
+    # Read apart from the others: ClickHouse drops the blocks left out by the
+    # rows' place alone, which an OR with the hours kept it from.
+    whole, blocks = org_ch["asked"][-1][0].split("UNION ALL")
+    assert "toStartOfHour(start_time) IN %(hours)s" in whole
+    assert "_part_offset" not in whole and " OR " not in blocks.partition("WHERE")[0]
+    assert "toStartOfHour(start_time) IN %(in_blocks)s" in blocks
+    assert "intDiv(_part_offset, 8192) IN (" in blocks
     assert counts["import"] == pytest.approx(6_000_000, rel=0.02)
     assert counts["gpt-5.1-mini"] == pytest.approx(sum(by_hour.values()) / 20, rel=0.02)
     # How many kinds carry a value is told from the hours read whole.
