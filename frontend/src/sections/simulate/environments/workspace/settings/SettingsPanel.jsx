@@ -286,23 +286,24 @@ export default function SettingsPanel({ env, backed = false, locked = false }) {
                     }}
                     sx={{ flex: 1, maxWidth: 460 }}
                   />
-                  <ViewerLock
-                    locked={!canEdit}
-                    title={WORKSPACE_COPY.viewer.rename}
-                  >
-                    <Button
-                      variant="outlined"
-                      size="small"
-                      onClick={saveEgressDomains}
-                      disabled={
-                        !canEdit || !egressChanged || updateEgress.isPending
-                      }
-                      color="inherit"
-                      sx={{ mt: { sm: 0.25 } }}
+                  <Box sx={{ mt: { sm: 0.25 } }}>
+                    <ViewerLock
+                      locked={!canEdit}
+                      title={WORKSPACE_COPY.viewer.rename}
                     >
-                      {updateEgress.isPending ? "Saving…" : "Save domains"}
-                    </Button>
-                  </ViewerLock>
+                      <Button
+                        variant="outlined"
+                        size="small"
+                        onClick={saveEgressDomains}
+                        disabled={
+                          !canEdit || !egressChanged || updateEgress.isPending
+                        }
+                        color="inherit"
+                      >
+                        {updateEgress.isPending ? "Saving…" : "Save domains"}
+                      </Button>
+                    </ViewerLock>
+                  </Box>
                 </Stack>
               ) : (
                 <>

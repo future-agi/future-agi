@@ -314,7 +314,9 @@ class HarnessEnvironmentRenameSerializer(StrictInputSerializer):
     allowed_egress_domains = serializers.ListField(
         child=serializers.RegexField(r"^(?:[A-Za-z0-9-]+\.)*[A-Za-z0-9-]+$"),
         required=False,
-        help_text="Public hostnames allowed for outbound network access during agent runs.",
+        help_text=(
+            "Public hostnames allowed for outbound network access during agent runs."
+        ),
     )
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
@@ -326,7 +328,8 @@ class HarnessEnvironmentRenameSerializer(StrictInputSerializer):
         )
         if not any(field_name in attrs for field_name in editable_fields):
             raise serializers.ValidationError(
-                "Provide at least one of name, start_command, session_id, or allowed_egress_domains."
+                "Provide at least one of name, start_command, session_id, "
+                "or allowed_egress_domains."
             )
         return attrs
 
