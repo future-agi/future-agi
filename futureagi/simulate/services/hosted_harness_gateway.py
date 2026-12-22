@@ -7869,6 +7869,17 @@ class HostedHarnessGateway:
             customization_launch_for,
             release_launch_for,
         )
+        from simulate.services.env_hub.certification import (
+            HANDLER_ISOLATION_ENV_NAME,
+            HANDLER_ISOLATION_NAMESPACE,
+            PROCESS_ISOLATION_ENV_NAME,
+            PROCESS_ISOLATION_REQUIRED,
+            CertificationErrorCode,
+            env_hub_certify_ttl_seconds,
+            env_hub_egress_domains,
+            env_hub_job_of,
+            env_hub_launch_for,
+        )
         from simulate.services.public_benchmark_runtime.e2b_jobs import (
             benchmark_job_egress_domains,
             benchmark_launch_for,
@@ -7885,8 +7896,22 @@ class HostedHarnessGateway:
         customization = customization_launch_for(job)
         controller_design = design or customization
         benchmark_job = benchmark_launch_for(job)
+        env_hub_job = env_hub_launch_for(job)
+        if env_hub_job is None and env_hub_job_of(job) is not None:
+            raise HostedHarnessError(
+                CertificationErrorCode.PRIVATE_PUBLISH_DISABLED.value,
+                "Environment Hub private publishing is disabled.",
+                status_code=404,
+            )
         # What is staged in the sandbox: a job carries one of these at most.
-        staged = release or adaptation or design or customization or benchmark_job
+        staged = (
+            release
+            or adaptation
+            or design
+            or customization
+            or benchmark_job
+            or env_hub_job
+        )
         from simulate.services.harness_build_checkpoint import (
             BUILD_RESUME_KEY,
             BUILD_USER_INPUTS_KEY,
@@ -7945,7 +7970,9 @@ class HostedHarnessGateway:
             if (payload.get("agent") or {}).get("connector") == "hosted_agent"
             else ""
         )
-        simulator_env = _platform_simulator_material()
+        simulator_env = (
+            {} if env_hub_job is not None else _platform_simulator_material()
+        )
         if release is not None:
             # The manifest froze these at submission; a run never uses later settings.
             apply_frozen_simulator(simulator_env, release.simulator)
@@ -7970,6 +7997,7 @@ class HostedHarnessGateway:
             and build_checkpoint_archive is None
             and customization is None
             and benchmark_job is None
+            and env_hub_job is None
             and not url_gym.is_website_job(job)
             and not (payload.get("metadata") or {}).get("simulation_only")
             and getattr(settings, "ALK_HOSTED_BUILDER_SESSION", True)
@@ -8026,24 +8054,32 @@ class HostedHarnessGateway:
         job.payload = payload
         # Bundle authoring is performed inside the sandbox. The platform sends source plus any
         # frozen authoring inputs; it does not select or execute a host-side bundle.
-        customer_secrets = PlatformSecretResolver().resolve(job)
-        secrets_map = dict(customer_secrets)
         from simulate.services.rl_runs import (
             POLICY_SECRET_ALIAS,
             policy_launch,
             policy_model,
         )
 
-        # RL path B: the trainer's key rides secrets.json beside the agent's own, and only
-        # the relay in front of the agent reads it.
-        policy = policy_launch(job)
-        if policy is not None:
-            secrets_map = {**secrets_map, POLICY_SECRET_ALIAS: policy[1]}
-        # Cloud browser provider key (Future AGI-managed account): rides secrets.json with
-        # purpose=browser_provider so only the harness process can read it.
-        browser_provider_secrets = resolve_platform_browser_provider_secrets(payload)
-        if browser_provider_secrets:
-            secrets_map = {**secrets_map, **browser_provider_secrets}
+        if env_hub_job is not None:
+            customer_secrets = {}
+            secrets_map = {}
+            policy = None
+            browser_provider_secrets = {}
+        else:
+            customer_secrets = PlatformSecretResolver().resolve(job)
+            secrets_map = dict(customer_secrets)
+            # RL path B: the trainer's key rides secrets.json beside the agent's own, and only
+            # the relay in front of the agent reads it.
+            policy = policy_launch(job)
+            if policy is not None:
+                secrets_map = {**secrets_map, POLICY_SECRET_ALIAS: policy[1]}
+            # Cloud browser provider key (Future AGI-managed account): rides secrets.json with
+            # purpose=browser_provider so only the harness process can read it.
+            browser_provider_secrets = resolve_platform_browser_provider_secrets(
+                payload
+            )
+            if browser_provider_secrets:
+                secrets_map = {**secrets_map, **browser_provider_secrets}
         # A job still stored on ``auto`` with Vapi or Retell keys is refused below,
         # before any sandbox exists: no launch reads a connector from key names.
         connector_error = _explicit_connector_refusal(payload, secrets_map)
@@ -8053,7 +8089,7 @@ class HostedHarnessGateway:
         # and the steps that may use it cannot disagree.
         proves_only = validation and proving_only(job)
         reads_only = only_reading and not certify and not proves_only
-        own_command = adaptation or design or customization
+        own_command = adaptation or design or customization or env_hub_job
         runs_entrypoint = _runs_hosted_entrypoint(
             own_command=own_command,
             release=release,
@@ -8079,6 +8115,7 @@ class HostedHarnessGateway:
             and design is None
             and customization is None
             and benchmark_job is None
+            and env_hub_job is None
             and seed_profile is None
             else ({}, "")
         )
@@ -8140,6 +8177,10 @@ class HostedHarnessGateway:
         if benchmark_job is not None:
             allowed_domains = _normalize_egress_domains(
                 [*allowed_domains, *benchmark_job_egress_domains(job)]
+            )
+        elif env_hub_job is not None:
+            allowed_domains = _normalize_egress_domains(
+                env_hub_egress_domains(job, endpoint_base_url=endpoint_base_url)
             )
         simulator_only_hosts: set[str] = set()
         all_secrets_map = dict(secrets_map)
@@ -8225,7 +8266,11 @@ class HostedHarnessGateway:
         )
         # E2B can combine domain and CIDR rules, which keeps LiveKit/WebRTC UDP media bounded.
         # Daytona deliberately ignores CIDRs to preserve its established domain-only behavior.
-        unrestricted = bool(getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False))
+        unrestricted = (
+            False
+            if env_hub_job is not None
+            else bool(getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False))
+        )
         # The run's own install needs come before the observability export, which may drop
         # its collector host past the cap. An unrestricted provider ignores the allow list,
         # so it takes neither the package hosts nor their cap. A failure is recorded at the
@@ -8245,7 +8290,7 @@ class HostedHarnessGateway:
         # the document exactly as they were.
         # A run that fails at launch plans no export, so no hidden project or key is made
         # for it.
-        if install_egress_error is not None:
+        if install_egress_error is not None or env_hub_job is not None:
             export_plan = _ExportPlan()
         else:
             export_plan = _plan_observability_export(
@@ -8430,13 +8475,21 @@ class HostedHarnessGateway:
                 dispatch_runtime["disk_gb"] = capacity.disk_gb
             dispatch_payload["runtime"] = dispatch_runtime
 
-            ttl_seconds = _execution_ttl_seconds(
-                job.payload["runtime"], self.client.name
+            ttl_seconds = (
+                env_hub_certify_ttl_seconds()
+                if env_hub_job is not None
+                else _execution_ttl_seconds(job.payload["runtime"], self.client.name)
             )
-            unrestricted = bool(
-                getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False)
+            unrestricted = (
+                False
+                if env_hub_job is not None
+                else bool(getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False))
             )
-            allowed_cidrs = _webrtc_egress_cidrs(payload, secrets_map)
+            allowed_cidrs = (
+                ()
+                if env_hub_job is not None
+                else _webrtc_egress_cidrs(payload, secrets_map)
+            )
 
             if not unrestricted:
                 agent_allowed_domains = allowed_domains - simulator_only_hosts
@@ -8508,7 +8561,9 @@ class HostedHarnessGateway:
 
             # Mint after stale-attempt cleanup and slot/stop checks so deferrals do not
             # orphan keys and superseded cleanup cannot revoke this attempt's key.
-            if not may_call:
+            if env_hub_job is not None:
+                pass
+            elif not may_call:
                 simulator_env, minted_key_id, minted_reading_token = (
                     _require_scoped_model_sandbox_env(
                         simulator_env,
@@ -9016,7 +9071,8 @@ class HostedHarnessGateway:
 
             # The scoped key reaches the authoring steps only (see authoring_exports);
             # the run phase keeps the simulator key for the customer and the judge.
-            bind_authoring_key(job, simulator_env, attempt=attempt)
+            if env_hub_job is None:
+                bind_authoring_key(job, simulator_env, attempt=attempt)
             # Re-cache with the scoped key added; keep the customer's secrets in the set.
             cache_attempt_redaction_values(
                 attempt.id,
@@ -9098,7 +9154,8 @@ class HostedHarnessGateway:
                     ).encode(),
                     authoring_secrets_path,
                 )
-            simulator_env["ALK_SIMULATOR_FUNDING"] = "platform"
+            if env_hub_job is None:
+                simulator_env["ALK_SIMULATOR_FUNDING"] = "platform"
             # The run phase reads this file for the customer's and the judge's model
             # credentials. The scoped authoring key stays out of it: authoring steps get
             # it from authoring_exports, the only channel it travels on.
@@ -9231,30 +9288,41 @@ class HostedHarnessGateway:
             # The scoped authoring key rides along to the whole chain, but only a process
             # that keeps an authoring ledger uses it, and hosted_entrypoint (the run phase)
             # drops it at start: its customer and judge stay on the simulator key.
-            authoring_exports = {
-                name: value
-                for name, value in simulator_env.items()
-                if name
-                in {
-                    *ALK_GUEST_SETTINGS,
-                    "ALK_HARNESS",
-                    "ALK_SIMULATOR_FUNDING",
-                    "ALK_HARNESS_MODEL",
-                    "AGENTCC_BASE_URL",
-                    "AGENTCC_API_KEY",
-                    "ALK_CLAUDE_GATEWAY_URL",
-                    "ALK_CLAUDE_GATEWAY_API_KEY",
-                    "ALK_AUTHORING_GATEWAY_API_KEY",
+            if env_hub_job is not None:
+                authoring_exports = {
+                    "PATH": _CHAT_RUNTIME_PATH,
+                    HANDLER_ISOLATION_ENV_NAME: HANDLER_ISOLATION_NAMESPACE,
+                    PROCESS_ISOLATION_ENV_NAME: PROCESS_ISOLATION_REQUIRED,
                 }
-            }
-            authoring_exports["PATH"] = _CHAT_RUNTIME_PATH
-            # The control processes (build and adaptation) otherwise wait ALK's own 55-minute
-            # default, not the authoring budget this deployment sized the sandbox for.
-            authoring_exports[_AUTHORING_DURATION_EXPORT] = _authoring_duration_export()
-            if overlay is not None:
-                authoring_exports["PYTHONPATH"] = "/work/alk-src"
-            if getattr(settings, "ALK_BUILD_INTERACTIVE_INPUT", False):
-                authoring_exports["ALK_BUILD_INTERACTIVE_INPUT"] = "1"
+                if overlay is not None:
+                    authoring_exports["PYTHONPATH"] = "/work/alk-src"
+            else:
+                authoring_exports = {
+                    name: value
+                    for name, value in simulator_env.items()
+                    if name
+                    in {
+                        *ALK_GUEST_SETTINGS,
+                        "ALK_HARNESS",
+                        "ALK_SIMULATOR_FUNDING",
+                        "ALK_HARNESS_MODEL",
+                        "AGENTCC_BASE_URL",
+                        "AGENTCC_API_KEY",
+                        "ALK_CLAUDE_GATEWAY_URL",
+                        "ALK_CLAUDE_GATEWAY_API_KEY",
+                        "ALK_AUTHORING_GATEWAY_API_KEY",
+                    }
+                }
+                authoring_exports["PATH"] = _CHAT_RUNTIME_PATH
+                # The control processes (build and adaptation) otherwise wait ALK's own 55-minute
+                # default, not the authoring budget this deployment sized the sandbox for.
+                authoring_exports[_AUTHORING_DURATION_EXPORT] = (
+                    _authoring_duration_export()
+                )
+                if overlay is not None:
+                    authoring_exports["PYTHONPATH"] = "/work/alk-src"
+                if getattr(settings, "ALK_BUILD_INTERACTIVE_INPUT", False):
+                    authoring_exports["ALK_BUILD_INTERACTIVE_INPUT"] = "1"
             user_inputs_args = (
                 f"--user-inputs {USER_INPUTS_SANDBOX_PATH} "
                 if user_inputs_uploaded
@@ -9289,6 +9357,7 @@ class HostedHarnessGateway:
                 and design is None
                 and customization is None
                 and benchmark_job is None
+                and env_hub_job is None
                 and not url_gym.is_website_job(job)
                 and getattr(settings, "ALK_HOSTED_BUILDER_SESSION", True)
             )
@@ -9426,6 +9495,17 @@ class HostedHarnessGateway:
             elif benchmark_job is not None:
                 # Public benchmark parity/seal runs exclusively inside E2B.
                 steps = [SandboxCommandStep(benchmark_job.command)]
+            elif env_hub_job is not None:
+                steps = [
+                    SandboxCommandStep(
+                        env_hub_job.command,
+                        harness=True,
+                        env=(
+                            (HANDLER_ISOLATION_ENV_NAME, HANDLER_ISOLATION_NAMESPACE),
+                            (PROCESS_ISOLATION_ENV_NAME, PROCESS_ISOLATION_REQUIRED),
+                        ),
+                    )
+                ]
             elif release is not None:
                 # A release run composes its bundle from the staged releases, then runs it.
                 # Composing a code agent passes ALK_PROCESS_ISOLATION=required via step env
@@ -9467,6 +9547,7 @@ class HostedHarnessGateway:
                     and design is None
                     and customization is None
                     and benchmark_job is None
+                    and env_hub_job is None
                     and job.environment_id is None
                     and (
                         server_meta.get("resume_point") == "checks"
@@ -9577,9 +9658,10 @@ class HostedHarnessGateway:
             # reviewed end with the entrypoint.
             if runs_entrypoint:
                 steps.append(entrypoint)
-            require_isolation = bool(
-                getattr(settings, "RL_SESSION_REQUIRE_ISOLATION", False)
-            ) and any(step.harness for step in steps)
+            require_isolation = env_hub_job is not None or (
+                bool(getattr(settings, "RL_SESSION_REQUIRE_ISOLATION", False))
+                and any(step.harness for step in steps)
+            )
             request = SandboxCommandRequest(
                 command=" && ".join(step.command for step in steps),
                 env=authoring_exports,
@@ -13375,6 +13457,11 @@ class HostedHarnessGateway:
             customization_of,
             customization_settled,
         )
+        from simulate.services.env_hub.certification import (
+            complete_env_hub_job,
+            env_hub_job_of,
+            env_hub_job_settled,
+        )
         from simulate.services.public_benchmark_runtime.e2b_jobs import (
             benchmark_job_of,
             benchmark_job_settled,
@@ -13388,6 +13475,8 @@ class HostedHarnessGateway:
             return self._end_adaptation(attempt, complete_customization(job, None))
         if benchmark_job_settled(job):
             return self._end_adaptation(attempt, complete_benchmark_job(job, None))
+        elif env_hub_job_settled(job):
+            return self._end_adaptation(attempt, complete_env_hub_job(job, None))
 
         try:
             observation = self.inspect(attempt)
@@ -13580,6 +13669,8 @@ class HostedHarnessGateway:
             return self._finish_customization(attempt)
         if exit_code in {0, 2} and benchmark_job_of(job) is not None:
             return self._finish_benchmark_job(attempt)
+        elif exit_code in {0, 1, 2, 3} and env_hub_job_of(job) is not None:
+            return self._finish_env_hub_job(attempt, exit_code=exit_code)
         if exit_code == 0 and reviewed_builds.sourced(job):
             from simulate.services.harness_build_checkpoint import (
                 authoring_pack_command,
@@ -13680,6 +13771,7 @@ class HostedHarnessGateway:
             and design_of(job) is None
             and customization_of(job) is None
             and benchmark_job_of(job) is None
+            and env_hub_job_of(job) is None
         ):
             parked_job = self._try_park_build_for_input(attempt, exit_code)
             if parked_job is not None:
@@ -13998,6 +14090,7 @@ class HostedHarnessGateway:
             and design_of(job) is None
             and customization_of(job) is None
             and benchmark_job_of(job) is None
+            and env_hub_job_of(job) is None
         ):
             self._capture_partial_failure_checkpoint(attempt)
         settled = self._delete_and_record(attempt, retry_pending=retry_pending)
@@ -14330,6 +14423,50 @@ class HostedHarnessGateway:
                 ):
                     output = Path(directory)
             job = complete_benchmark_job(attempt.job, output)
+        return self._end_adaptation(attempt, job)
+
+    def _finish_env_hub_job(
+        self, attempt: HostedHarnessAttempt, *, exit_code: int
+    ) -> HostedHarnessJob:
+        """Settle an Environment Hub certification job from `/work/result`,
+        then clean up through the normal attempt protocol."""
+        from simulate.services.env_hub.certification import (
+            ENV_HUB_RESULT_DIR,
+            ENV_HUB_RESULT_MAX_BYTES,
+            complete_env_hub_job,
+        )
+
+        sandbox = self.client.get(
+            str(attempt.provider_ref), request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
+        )
+        packed = sandbox.process.exec(
+            f"mkdir -p {ENV_HUB_RESULT_DIR} && "
+            f"tar -czf /tmp/env-hub-result.tar.gz -C {ENV_HUB_RESULT_DIR} . && "
+            '{ test "$(stat -c %s /tmp/env-hub-result.tar.gz)" '
+            f"-le {ENV_HUB_RESULT_MAX_BYTES} || (exit {_ADAPTATION_TOO_LARGE_EXIT}); }}",
+            timeout=180,
+        )
+        if packed.exit_code and packed.exit_code != _ADAPTATION_TOO_LARGE_EXIT:
+            raise HostedHarnessError(
+                "env_hub_result_pack_failed",
+                str(packed.result or "")[-500:],
+                status_code=502,
+                retryable=True,
+            )
+        with tempfile.TemporaryDirectory() as directory:
+            output: Path | None = None
+            if not packed.exit_code:
+                body = _read_packed_archive(
+                    attempt,
+                    sandbox,
+                    "/tmp/env-hub-result.tar.gz",
+                    ENV_HUB_RESULT_MAX_BYTES,
+                )
+                if body is not None and _extract_adaptation(
+                    body, directory, max_bytes=ENV_HUB_RESULT_MAX_BYTES
+                ):
+                    output = Path(directory)
+            job = complete_env_hub_job(attempt.job, output, exit_code=exit_code)
         return self._end_adaptation(attempt, job)
 
     def _end_adaptation(

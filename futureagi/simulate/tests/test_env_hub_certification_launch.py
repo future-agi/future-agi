@@ -1,0 +1,1386 @@
+"""Tests for Environment Hub certification launch arm, egress isolation, concurrency, and completion."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import tarfile
+import uuid
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import pytest
+from django.test import override_settings
+from django.utils import timezone
+
+from accounts.models.organization import Organization
+from accounts.models.workspace import Workspace
+from omega_hub.models import Publisher
+from omega_hub.services.refs import semver_key
+from simulate.models import (
+    EnvHubEntry,
+    EnvHubVersion,
+    HarnessEnvironmentRelease,
+    HarnessSuiteRelease,
+    HostedHarnessJob,
+)
+from simulate.models.env_hub import (
+    EnvHubAnswerExposure,
+    EnvHubCertification,
+    EnvHubEntryStatus,
+    EnvHubPackaging,
+    EnvHubVisibility,
+)
+from simulate.services import harness_releases, hosted_harness_gateway
+from simulate.services.env_hub.certification import (
+    ENV_HUB_BASE_ARCHIVE,
+    ENV_HUB_BASE_DIR,
+    ENV_HUB_BASE_ENVIRONMENT_ARCHIVE,
+    ENV_HUB_BASE_PUBLIC_SUITE_ARCHIVE,
+    ENV_HUB_CERTIFICATION_SCHEMA,
+    ENV_HUB_JOB_RESULT_SCHEMA,
+    ENV_HUB_JOB_SCHEMA,
+    ENV_HUB_PACKAGE_ARCHIVE,
+    ENV_HUB_PACKAGE_DIR,
+    ENV_HUB_RESULT_DIR,
+    HANDLER_ISOLATION_ENV_NAME,
+    HANDLER_ISOLATION_NAMESPACE,
+    MAX_EXIT_3_RETRIES,
+    PROCESS_ISOLATION_ENV_NAME,
+    PROCESS_ISOLATION_REQUIRED,
+    CertificationErrorCode,
+    CertificationOutcome,
+    CertifierExitCode,
+    complete_env_hub_job,
+    env_hub_certify_ttl_seconds,
+    env_hub_egress_domains,
+    env_hub_job_of,
+    env_hub_job_payload,
+    env_hub_job_result_of,
+    env_hub_job_settled,
+    env_hub_launch_for,
+    start_certification_job,
+)
+from simulate.services.harness_capacity import SandboxCapacity
+from simulate.services.hosted_harness import (
+    HostedHarnessError,
+    create_hosted_job,
+    record_cleanup,
+    register_attempt,
+)
+from simulate.services.hosted_harness_gateway import (
+    _SIMULATOR_SECRETS_PATH,
+    HostedHarnessGateway,
+)
+from simulate.services.hosted_sandbox import (
+    SANDBOX_ISOLATION_UNAVAILABLE,
+    SandboxIsolationUnavailable,
+)
+from simulate.tests.hosted_job_payloads import hosted_job_payload
+from simulate.tests.test_hosted_harness_gateway import _Daytona
+
+pytestmark = pytest.mark.django_db
+
+PLATFORM_CALLBACK_URL = "https://platform.test.futureagi.com"
+PLATFORM_CALLBACK_HOST = "platform.test.futureagi.com"
+SHARED_GATEWAY_SECRET = "sk-shared-gateway-secret-do-not-expose"
+MODEL_PROVIDER_SECRET = "sk-openai-model-secret-do-not-expose"
+CUSTOMER_VAULT_SECRET = "sk-customer-vault-secret-do-not-expose"
+SAMPLE_ENV_DIGEST = "sha256:" + ("a" * 64)
+SAMPLE_SUITE_DIGEST = "sha256:" + ("b" * 64)
+SAMPLE_PUBLIC_SUITE_DIGEST = "sha256:" + ("c" * 64)
+
+
+def _archive_bytes(files: Mapping[str, bytes]) -> bytes:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for member_path, payload in sorted(files.items()):
+            info = tarfile.TarInfo(name=member_path)
+            info.size = len(payload)
+            info.mtime = 0
+            info.mode = 0o644
+            archive.addfile(info, io.BytesIO(payload))
+    return buffer.getvalue()
+
+
+def _certificate_document(
+    version: EnvHubVersion,
+    *,
+    status: str = "certified",
+    checks: list[dict[str, Any]] | None = None,
+    environment_digest: str = SAMPLE_ENV_DIGEST,
+    suite_digest: str = SAMPLE_SUITE_DIGEST,
+    public_suite_digest: str | None = SAMPLE_PUBLIC_SUITE_DIGEST,
+    schema_version: str = ENV_HUB_CERTIFICATION_SCHEMA,
+    package_digest: str | None = None,
+) -> dict[str, Any]:
+    releases: dict[str, Any] = {}
+    if environment_digest:
+        releases["environment"] = environment_digest
+    if suite_digest:
+        releases["suite"] = suite_digest
+    if public_suite_digest:
+        releases["public_suite"] = public_suite_digest
+    return {
+        "schema_version": schema_version,
+        "package": {
+            "name": f"@{version.entry.publisher.handle}/{version.entry.name}",
+            "version": version.version,
+            "kind": str(version.packaging_kind),
+            "digest": package_digest
+            if package_digest is not None
+            else version.package_digest,
+        },
+        "status": status,
+        "checks": checks
+        if checks is not None
+        else [
+            {
+                "id": "C1",
+                "status": "passed",
+                "code": "",
+                "detail": "schema and tools matched",
+            },
+            {
+                "id": "C2",
+                "status": "passed",
+                "code": "",
+                "detail": "10 of 10 tasks, 3 runs each",
+            },
+        ],
+        "sample": {
+            "checked": 10,
+            "total": 10,
+            "seed": version.package_digest,
+        },
+        "releases": releases,
+        "hosting": "hosted",
+        "answer_exposure": str(version.answer_exposure),
+        "alk": {"version": "0.4.0", "build_id": "alk-hosted-build-1"},
+    }
+
+
+def _result_tarball(document: Mapping[str, Any], filename: str = "certificate.json") -> bytes:
+    encoded = json.dumps(document, sort_keys=True).encode("utf-8")
+    return _archive_bytes({filename: encoded})
+
+
+@pytest.fixture(autouse=True)
+def release_archives(monkeypatch: pytest.MonkeyPatch) -> dict[str, bytes]:
+    stored: dict[str, bytes] = {}
+    monkeypatch.setattr(harness_releases, "_upload", stored.__setitem__)
+    monkeypatch.setattr(harness_releases, "_download", stored.__getitem__)
+    return stored
+
+
+@pytest.fixture
+def dispatch_spy(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    from simulate.temporal import client
+
+    started: list[tuple[str, str]] = []
+
+    def _start(job_id, base_url, *_args, **_kwargs):
+        started.append((str(job_id), str(base_url)))
+
+    monkeypatch.setattr(client, "start_hosted_harness_gateway_workflow", _start)
+    return started
+
+
+@pytest.fixture
+def org_and_workspace() -> tuple[Organization, Workspace]:
+    organization = Organization.objects.create(
+        name=f"EnvHubCertOrg-{uuid.uuid4().hex[:8]}",
+        display_name="Env Hub Certification Org",
+    )
+    workspace = Workspace.objects.create(
+        name=f"Default-{uuid.uuid4().hex[:6]}",
+        organization=organization,
+        is_default=True,
+    )
+    return organization, workspace
+
+
+def _create_publisher(
+    organization: Organization,
+    *,
+    handle: str | None = None,
+    kind: str = Publisher.Kind.ORGANIZATION,
+) -> Publisher:
+    resolved_handle = handle or f"pub-{uuid.uuid4().hex[:8]}"
+    return Publisher.objects.create(
+        handle=resolved_handle,
+        kind=kind,
+        owner_org=organization if kind == Publisher.Kind.ORGANIZATION else None,
+        display_name=resolved_handle.title(),
+        tier=Publisher.Tier.COMMUNITY,
+    )
+
+
+def _create_pending_version(
+    *,
+    publisher: Publisher,
+    organization: Organization,
+    workspace: Workspace | None,
+    release_archives: dict[str, bytes],
+    entry: EnvHubEntry | None = None,
+    entry_name: str = "parcel-desk",
+    version_str: str = "1.0.0",
+    visibility: str = EnvHubVisibility.PRIVATE.value,
+    parent_version: EnvHubVersion | None = None,
+    package_files: Mapping[str, bytes] | None = None,
+    certification_status: str = EnvHubCertification.PENDING.value,
+) -> EnvHubVersion:
+    if entry is None:
+        entry = EnvHubEntry.objects.create(
+            publisher=publisher,
+            name=entry_name,
+            visibility=visibility,
+            owner_org=(
+                organization if visibility == EnvHubVisibility.PRIVATE.value else None
+            ),
+            owner_workspace=(
+                workspace if visibility == EnvHubVisibility.PRIVATE.value else None
+            ),
+            title="Parcel Desk",
+            summary="Test environment package.",
+            status=EnvHubEntryStatus.LISTED.value,
+        )
+    archive = _archive_bytes(
+        package_files
+        if package_files is not None
+        else {"alk-env.toml": f'name = "@{publisher.handle}/{entry.name}"\n'.encode()}
+    )
+    archive_sha = "sha256:" + hashlib.sha256(archive).hexdigest()
+    package_digest = "sha256:" + hashlib.sha256(
+        f"{publisher.handle}/{entry.name}@{version_str}:{uuid.uuid4().hex}".encode()
+    ).hexdigest()
+    object_key = (
+        f"harness-releases/{organization.id}/env-hub-packages/"
+        f"{package_digest.removeprefix('sha256:')}.tar.gz"
+    )
+    release_archives[object_key] = archive
+    return EnvHubVersion.objects.create(
+        entry=entry,
+        version=version_str,
+        semver_key=semver_key(version_str),
+        package_digest=package_digest,
+        archive_sha256=archive_sha,
+        packaging_kind=EnvHubPackaging.PYTHON_WHEEL.value,
+        runtime_kind="env_package_world",
+        parent_version=parent_version,
+        license_spdx="Apache-2.0",
+        commercial_safe=True,
+        byo_only=False,
+        domain="enterprise",
+        modalities=["text", "tool"],
+        task_count=10,
+        split_counts={"train": 8, "test": 2},
+        certification_status=certification_status,
+        certification_report={
+            "static_checks": [
+                {"id": "S1", "status": "passed", "detail": "within size limit"}
+            ],
+            "stripped_files": [],
+            "warnings": [],
+        },
+        answer_exposure=EnvHubAnswerExposure.WITHHELD.value,
+        withheld_globs=["held/**"],
+        object_key=object_key,
+    )
+
+
+def _gateway_with_sandbox(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    provider_name: str = "e2b",
+    exit_code: int | None = None,
+) -> tuple[HostedHarnessGateway, _Daytona]:
+    client = _Daytona()
+    client.name = provider_name
+    client.runtime_name = "alk-hosted-v1"
+    client.runtime_digest = "sha256:" + ("d" * 64)
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client  # type: ignore[assignment]
+    monkeypatch.setattr(
+        "simulate.services.harness_capacity.configured_capacity",
+        lambda *_args, **_kwargs: SandboxCapacity("alk-hosted-v1", 4, 8192, 20, 1),
+    )
+    if exit_code is not None:
+        monkeypatch.setattr(
+            gateway, "inspect", lambda _attempt: {"exit_code": exit_code}
+        )
+        monkeypatch.setattr(
+            gateway, "_capture_diagnostics", lambda *_args, **_kwargs: None
+        )
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness_gateway._read_harness_spend",
+            lambda *_args: None,
+        )
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness_gateway._read_harness_usage",
+            lambda *_args: None,
+        )
+    return gateway, client
+
+
+# ---------------------------------------------------------------------------
+# 1. Feature flag ENV_HUB_PRIVATE_PUBLISH
+# ---------------------------------------------------------------------------
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=False,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_flag_off_refuses_start_launch_and_egress(
+    org_and_workspace,
+    release_archives,
+    dispatch_spy,
+    monkeypatch,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+    )
+
+    with pytest.raises(HostedHarnessError) as exc_info:
+        start_certification_job(version)
+    assert exc_info.value.status_code == 404
+    assert exc_info.value.code == CertificationErrorCode.PRIVATE_PUBLISH_DISABLED.value
+    assert dispatch_spy == []
+
+    # Even if an env_hub_job row exists, launch_for returns None, egress is empty,
+    # and HostedHarnessGateway.launch fails closed instead of falling through to authoring.
+    with override_settings(ENV_HUB_PRIVATE_PUBLISH=True):
+        job = start_certification_job(version, dispatch=False)
+
+    assert env_hub_launch_for(job) is None
+    assert env_hub_egress_domains(job, endpoint_base_url=PLATFORM_CALLBACK_URL) == []
+
+    gateway, client = _gateway_with_sandbox(monkeypatch)
+    with pytest.raises(HostedHarnessError) as launch_exc:
+        gateway.launch(job, endpoint_base_url=PLATFORM_CALLBACK_URL)
+    assert launch_exc.value.code == CertificationErrorCode.PRIVATE_PUBLISH_DISABLED.value
+    assert client.params is None
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_non_env_hub_jobs_return_none_and_empty_egress(org_and_workspace) -> None:
+    organization, workspace = org_and_workspace
+    ordinary_job, _ = create_hosted_job(
+        organization,
+        hosted_job_payload(),
+        idempotency_key=f"ordinary-{uuid.uuid4().hex}",
+        workspace=workspace,
+    )
+
+    assert env_hub_job_of(ordinary_job) is None
+    assert env_hub_launch_for(ordinary_job) is None
+    assert (
+        env_hub_egress_domains(ordinary_job, endpoint_base_url=PLATFORM_CALLBACK_URL)
+        == []
+    )
+
+
+# ---------------------------------------------------------------------------
+# 2. Launch arm & egress contract (fixed CLI args, optional --base, callback-only egress)
+# ---------------------------------------------------------------------------
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_env_hub_launch_for_without_base_uses_fixed_certifier_command(
+    org_and_workspace,
+    release_archives,
+    dispatch_spy,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+    )
+
+    job = start_certification_job(version)
+
+    assert len(dispatch_spy) == 1
+    assert dispatch_spy[0] == (str(job.id), PLATFORM_CALLBACK_URL)
+    meta = env_hub_job_of(job)
+    assert meta is not None
+    assert meta["schema_version"] == ENV_HUB_JOB_SCHEMA
+    assert meta["version_id"] == str(version.id)
+
+    launch = env_hub_launch_for(job)
+    assert launch is not None
+    assert launch.command == (
+        f"python -m fi.alk.harness.env_certify "
+        f"--package {ENV_HUB_PACKAGE_DIR} --output {ENV_HUB_RESULT_DIR}"
+    )
+    assert "--job" not in launch.command
+    assert "--base" not in launch.command
+    assert [path for path, _ in launch.uploads] == [ENV_HUB_PACKAGE_ARCHIVE]
+    assert launch.uploads[0][1] == release_archives[version.object_key]
+    assert f"mkdir -p {ENV_HUB_PACKAGE_DIR}" in launch.prepare_command
+    assert f"mkdir -p {ENV_HUB_RESULT_DIR}" in launch.prepare_command
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_env_hub_launch_for_with_parent_package_stages_base_and_passes_base_flag(
+    org_and_workspace,
+    release_archives,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    base_version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="base-desk",
+        version_str="1.0.0",
+    )
+    EnvHubVersion.objects.filter(id=base_version.id).update(
+        certification_status=EnvHubCertification.CERTIFIED.value,
+        certified_at=timezone.now(),
+        environment_digest=SAMPLE_ENV_DIGEST,
+        suite_digest=SAMPLE_SUITE_DIGEST,
+    )
+    base_version.refresh_from_db()
+    fork_version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="fork-desk",
+        version_str="1.0.0",
+        parent_version=base_version,
+    )
+
+    job = start_certification_job(fork_version, dispatch=False)
+    launch = env_hub_launch_for(job)
+
+    assert launch is not None
+    assert launch.command == (
+        f"python -m fi.alk.harness.env_certify "
+        f"--package {ENV_HUB_PACKAGE_DIR} --base {ENV_HUB_BASE_DIR} "
+        f"--output {ENV_HUB_RESULT_DIR}"
+    )
+    assert "--job" not in launch.command
+    assert [path for path, _ in launch.uploads] == [
+        ENV_HUB_PACKAGE_ARCHIVE,
+        ENV_HUB_BASE_ARCHIVE,
+    ]
+    assert launch.uploads[1][1] == release_archives[base_version.object_key]
+    assert f"mkdir -p {ENV_HUB_BASE_DIR}" in launch.prepare_command
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_env_hub_launch_for_with_seeded_release_pair_base_never_stages_held_out_suite(
+    org_and_workspace,
+    release_archives,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    env_key = f"harness-releases/{organization.id}/environment/env.tar.gz"
+    held_suite_key = f"harness-releases/{organization.id}/suite/held.tar.gz"
+    public_suite_key = f"harness-releases/{organization.id}/suite/public.tar.gz"
+    release_archives[env_key] = _archive_bytes({"release.json": b"{}"})
+    release_archives[held_suite_key] = _archive_bytes({"secret-held.txt": b"TOP_SECRET"})
+    release_archives[public_suite_key] = _archive_bytes({"suite.json": b"{}"})
+
+    env_release = HarnessEnvironmentRelease.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        digest=SAMPLE_ENV_DIGEST,
+        name="base_env",
+        object_key=env_key,
+        manifest={"digest": SAMPLE_ENV_DIGEST},
+        tools=[],
+        policy={},
+    )
+    held_suite_release = HarnessSuiteRelease.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        environment=env_release,
+        digest=SAMPLE_SUITE_DIGEST,
+        name="base_suite_held",
+        object_key=held_suite_key,
+        manifest={"digest": SAMPLE_SUITE_DIGEST},
+        personas=[],
+    )
+    public_suite_release = HarnessSuiteRelease.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        environment=env_release,
+        digest=SAMPLE_PUBLIC_SUITE_DIGEST,
+        name="base_suite_public",
+        object_key=public_suite_key,
+        manifest={"digest": SAMPLE_PUBLIC_SUITE_DIGEST},
+        personas=[],
+    )
+    base_entry = EnvHubEntry.objects.create(
+        publisher=publisher,
+        name="seeded-base",
+        visibility=EnvHubVisibility.PRIVATE.value,
+        owner_org=organization,
+        owner_workspace=workspace,
+        title="Seeded Base",
+        summary="Release pair base.",
+        status=EnvHubEntryStatus.LISTED.value,
+    )
+    base_version = EnvHubVersion.objects.create(
+        entry=base_entry,
+        version="1.0.0",
+        semver_key=semver_key("1.0.0"),
+        package_digest="",
+        archive_sha256="",
+        packaging_kind=EnvHubPackaging.RELEASE_PAIR.value,
+        runtime_kind="tau_world",
+        license_spdx="Apache-2.0",
+        commercial_safe=True,
+        byo_only=False,
+        domain="enterprise",
+        modalities=["text"],
+        certification_status=EnvHubCertification.CERTIFIED.value,
+        certified_at=timezone.now(),
+        answer_exposure=EnvHubAnswerExposure.WITHHELD.value,
+        environment_release=env_release,
+        suite_release=held_suite_release,
+        public_suite_release=public_suite_release,
+        environment_digest=SAMPLE_ENV_DIGEST,
+        suite_digest=SAMPLE_SUITE_DIGEST,
+        object_key="",
+    )
+    fork_version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="fork-of-seeded",
+        parent_version=base_version,
+    )
+
+    job = start_certification_job(fork_version, dispatch=False)
+    launch = env_hub_launch_for(job)
+
+    assert launch is not None
+    assert f"--base {ENV_HUB_BASE_DIR}" in launch.command
+    uploaded_paths = [path for path, _ in launch.uploads]
+    assert uploaded_paths == [
+        ENV_HUB_PACKAGE_ARCHIVE,
+        ENV_HUB_BASE_ENVIRONMENT_ARCHIVE,
+        ENV_HUB_BASE_PUBLIC_SUITE_ARCHIVE,
+    ]
+    for _path, payload_bytes in launch.uploads:
+        assert b"TOP_SECRET" not in payload_bytes
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+    ALK_HOSTED_BASE_EGRESS_DOMAINS=["ingest.example.com", "pypi.org"],
+)
+def test_env_hub_egress_domains_returns_platform_callback_host_only(
+    org_and_workspace,
+    release_archives,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+    )
+    job = start_certification_job(version, dispatch=False)
+
+    domains = env_hub_egress_domains(job)
+    assert domains == [PLATFORM_CALLBACK_HOST]
+
+    override_domains = env_hub_egress_domains(
+        job, endpoint_base_url="https://Callback.Custom.FutureAGI.com:8443/v1"
+    )
+    assert override_domains == ["callback.custom.futureagi.com"]
+    for forbidden in (
+        "pypi.org",
+        "files.pythonhosted.org",
+        "github.com",
+        "api.openai.com",
+        "api.anthropic.com",
+        "ingest.example.com",
+    ):
+        assert forbidden not in domains
+        assert forbidden not in override_domains
+
+
+# ---------------------------------------------------------------------------
+# 3. Full HostedHarnessGateway.launch(): isolation, zero secrets, callback egress, TTL
+# ---------------------------------------------------------------------------
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    ENV_HUB_CERTIFY_TTL_SECONDS=1234,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+    CLOUD_DEPLOYMENT="US",
+    ALK_HOSTED_BASE_EGRESS_DOMAINS=["ingest.example.com"],
+    ALK_HOSTED_EGRESS_UNRESTRICTED=True,
+    RL_SESSION_REQUIRE_ISOLATION=False,
+    ALK_E2B_MAX_TTL_SECONDS=7200,
+    ALK_HOSTED_SANDBOX_TTL_SECONDS=7200,
+)
+def test_gateway_launch_enforces_isolation_zero_secrets_callback_egress_and_ttl(
+    org_and_workspace,
+    release_archives,
+    monkeypatch,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+    )
+    job = start_certification_job(version, dispatch=False)
+    # Attempt to smuggle an extra customer domain in the stored job payload.
+    job.payload["security"]["allowed_egress_domains"] = ["pypi.org", "evil.example.com"]
+    job.save(update_fields=["payload", "updated_at"])
+
+    monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example.test")
+    monkeypatch.setenv("AGENTCC_HARNESS_API_KEY", SHARED_GATEWAY_SECRET)
+    monkeypatch.setenv("OPENAI_API_KEY", MODEL_PROVIDER_SECRET)
+    monkeypatch.setattr(
+        hosted_harness_gateway.PlatformSecretResolver,
+        "resolve",
+        lambda _self, _job: {"CUSTOMER_API_KEY": CUSTOMER_VAULT_SECRET},
+    )
+    monkeypatch.setattr(
+        hosted_harness_gateway,
+        "_platform_simulator_material",
+        lambda *_a, **_kw: {
+            "AGENTCC_BASE_URL": "https://gateway.example.test",
+            "AGENTCC_API_KEY": SHARED_GATEWAY_SECRET,
+            "ALK_CLAUDE_GATEWAY_API_KEY": SHARED_GATEWAY_SECRET,
+            "OPENAI_API_KEY": MODEL_PROVIDER_SECRET,
+            "ALK_HARNESS_MODEL": "vertex_ai/gemini-3.7-flash",
+        },
+    )
+    authoring_key_calls: list[Any] = []
+    monkeypatch.setattr(
+        "simulate.services.harness_authoring_meter.bind_authoring_key",
+        lambda *args, **kwargs: authoring_key_calls.append((args, kwargs)),
+    )
+    ephemeral_calls: list[Any] = []
+    monkeypatch.setattr(
+        hosted_harness_gateway,
+        "_require_scoped_model_sandbox_env",
+        lambda *args, **kwargs: ephemeral_calls.append((args, kwargs)) or ({}, None, None),
+    )
+
+    gateway, client = _gateway_with_sandbox(monkeypatch, provider_name="e2b")
+    attempt = gateway.launch(job, endpoint_base_url=PLATFORM_CALLBACK_URL)
+
+    assert attempt is not None
+    assert authoring_key_calls == []
+    assert ephemeral_calls == []
+
+    # SandboxLaunchSpec: callback host ONLY, never unrestricted, exact certify TTL.
+    launch_spec = client.params
+    assert launch_spec is not None
+    assert launch_spec.allowed_domains == (PLATFORM_CALLBACK_HOST,)
+    assert launch_spec.allowed_cidrs == ()
+    assert launch_spec.unrestricted_egress is False
+    assert launch_spec.ttl_seconds == 1234
+
+    # Fixed certifier command, require_isolation unconditionally True, namespace isolation env.
+    request = client.sandbox.process.session_request
+    assert request.command == (
+        f"python -m fi.alk.harness.env_certify "
+        f"--package {ENV_HUB_PACKAGE_DIR} --output {ENV_HUB_RESULT_DIR}"
+    )
+    assert "hosted_entrypoint" not in request.command
+    assert "--job" not in request.command
+    assert request.require_isolation is True
+    assert len(request.steps) == 1
+    assert request.steps[0].harness is True
+    step_env = dict(request.steps[0].env)
+    assert step_env[HANDLER_ISOLATION_ENV_NAME] == HANDLER_ISOLATION_NAMESPACE
+    assert step_env[PROCESS_ISOLATION_ENV_NAME] == PROCESS_ISOLATION_REQUIRED
+    assert request.env[HANDLER_ISOLATION_ENV_NAME] == HANDLER_ISOLATION_NAMESPACE
+    assert request.env[PROCESS_ISOLATION_ENV_NAME] == PROCESS_ISOLATION_REQUIRED
+
+    # Zero model keys, gateway keys, or customer secrets in uploads, env, commands, or spec.
+    assert json.loads(client.sandbox.fs.uploads["/run/futureagi/secrets.json"]) == {}
+    assert json.loads(client.sandbox.fs.uploads[_SIMULATOR_SECRETS_PATH]) == {}
+    assert ENV_HUB_PACKAGE_ARCHIVE in client.sandbox.fs.uploads
+    for forbidden_env in (
+        "AGENTCC_API_KEY",
+        "AGENTCC_BASE_URL",
+        "ALK_CLAUDE_GATEWAY_API_KEY",
+        "ALK_CLAUDE_GATEWAY_URL",
+        "ALK_AUTHORING_GATEWAY_API_KEY",
+        "ALK_HARNESS_MODEL",
+        "OPENAI_API_KEY",
+        "CUSTOMER_API_KEY",
+    ):
+        assert forbidden_env not in request.env
+    for secret in (
+        SHARED_GATEWAY_SECRET,
+        MODEL_PROVIDER_SECRET,
+        CUSTOMER_VAULT_SECRET,
+    ):
+        assert secret not in json.dumps(request.env, sort_keys=True)
+        assert secret not in request.command
+        assert secret not in repr(launch_spec)
+        for path, body in client.sandbox.fs.uploads.items():
+            assert secret not in body.decode("utf-8", "replace"), path
+        for command in client.sandbox.process.exec_calls:
+            assert secret not in command
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_default_certify_ttl_is_1800_seconds(
+    org_and_workspace,
+    release_archives,
+    monkeypatch,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+    )
+    assert env_hub_certify_ttl_seconds() == 1800
+
+    job = start_certification_job(version, dispatch=False)
+    gateway, client = _gateway_with_sandbox(monkeypatch, provider_name="e2b")
+    gateway.launch(job, endpoint_base_url=PLATFORM_CALLBACK_URL)
+
+    assert client.params.ttl_seconds == 1800
+
+
+# ---------------------------------------------------------------------------
+# 4. Concurrency: one active certification at a time per publisher
+# ---------------------------------------------------------------------------
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_one_certification_at_a_time_per_publisher(
+    org_and_workspace,
+    release_archives,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher_a = _create_publisher(organization, handle="pub-alpha")
+    publisher_b = _create_publisher(organization, handle="pub-beta")
+
+    version_a1 = _create_pending_version(
+        publisher=publisher_a,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="env-one",
+        version_str="1.0.0",
+    )
+    version_a2 = _create_pending_version(
+        publisher=publisher_a,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="env-two",
+        version_str="1.0.0",
+    )
+    version_b1 = _create_pending_version(
+        publisher=publisher_b,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="env-beta",
+        version_str="1.0.0",
+    )
+
+    job_a1 = start_certification_job(version_a1, dispatch=False)
+    version_a1.refresh_from_db()
+    assert version_a1.certification_status == EnvHubCertification.CERTIFYING.value
+    assert version_a1.certification_job_id == job_a1.id
+
+    # Second certification for same publisher is refused while first is active.
+    with pytest.raises(HostedHarnessError) as exc_info:
+        start_certification_job(version_a2, dispatch=False)
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.code == CertificationErrorCode.CERTIFICATION_IN_PROGRESS.value
+
+    # Launch arm also guards against a manually constructed concurrent job for publisher A.
+    manual_payload = env_hub_job_payload(
+        version_a2, callback_base_url=PLATFORM_CALLBACK_URL
+    )
+    manual_job_a2, _ = create_hosted_job(
+        organization,
+        manual_payload,
+        idempotency_key=f"manual-a2-{uuid.uuid4().hex}",
+        workspace=workspace,
+    )
+    with pytest.raises(HostedHarnessError) as launch_exc:
+        env_hub_launch_for(manual_job_a2)
+    assert launch_exc.value.status_code == 409
+    assert launch_exc.value.code == CertificationErrorCode.CERTIFICATION_IN_PROGRESS.value
+
+    # Different publisher may certify concurrently.
+    job_b1 = start_certification_job(version_b1, dispatch=False)
+    assert job_b1 is not None
+    version_b1.refresh_from_db()
+    assert version_b1.certification_status == EnvHubCertification.CERTIFYING.value
+
+    # Once publisher A's active job completes, publisher A may certify version_a2.
+    output_dir = Path(f"/tmp/env-hub-test-{uuid.uuid4().hex}")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        (output_dir / "certificate.json").write_text(
+            json.dumps(_certificate_document(version_a1)), encoding="utf-8"
+        )
+        complete_env_hub_job(job_a1, output_dir, exit_code=CertifierExitCode.CERTIFIED)
+    finally:
+        for item in output_dir.glob("*"):
+            item.unlink()
+        output_dir.rmdir()
+
+    job_a2 = start_certification_job(version_a2, dispatch=False)
+    version_a2.refresh_from_db()
+    assert version_a2.certification_status == EnvHubCertification.CERTIFYING.value
+    assert version_a2.certification_job_id == job_a2.id
+
+
+# ---------------------------------------------------------------------------
+# 5. Completion & exit codes (0, 1, 2, 3, missing result, isolation unavailable)
+# ---------------------------------------------------------------------------
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_exit_0_with_certificate_completes_and_certifies_via_gateway(
+    org_and_workspace,
+    release_archives,
+    monkeypatch,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+    )
+    job = start_certification_job(version, dispatch=False)
+    gateway, client = _gateway_with_sandbox(monkeypatch, exit_code=0)
+    attempt = gateway.launch(job, endpoint_base_url=PLATFORM_CALLBACK_URL)
+
+    certificate = _certificate_document(version, status="certified")
+    tarball = _result_tarball(certificate)
+    client.sandbox.fs.serve_file = lambda path, _timeout: (
+        tarball if path == "/tmp/env-hub-result.tar.gz" else b""
+    )
+
+    settled = gateway.reconcile_completed(attempt)
+
+    assert settled.state == HostedHarnessJob.State.COMPLETED
+    assert env_hub_job_settled(settled) is True
+    job_result = env_hub_job_result_of(settled)
+    assert job_result is not None
+    assert job_result["schema_version"] == ENV_HUB_JOB_RESULT_SCHEMA
+    assert job_result["outcome"] == CertificationOutcome.CERTIFIED.value
+    assert job_result["exit_code"] == CertifierExitCode.CERTIFIED.value
+    assert job_result["environment_digest"] == SAMPLE_ENV_DIGEST
+    assert job_result["suite_digest"] == SAMPLE_SUITE_DIGEST
+    assert client.deleted is True
+
+    version.refresh_from_db()
+    assert version.certification_status == EnvHubCertification.CERTIFIED.value
+    assert version.certified_at is not None
+    assert version.environment_digest == SAMPLE_ENV_DIGEST
+    assert version.suite_digest == SAMPLE_SUITE_DIGEST
+    assert version.certification_report["static_checks"][0]["id"] == "S1"
+    assert version.certification_report["checks"][0]["id"] == "C1"
+
+    # Repeating completion on a settled job is idempotent.
+    repeated = complete_env_hub_job(settled, None, exit_code=0)
+    assert repeated.state == HostedHarnessJob.State.COMPLETED
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_exit_0_without_result_file_marks_job_failed_and_never_certifies(
+    org_and_workspace,
+    release_archives,
+    monkeypatch,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+    )
+    job = start_certification_job(version, dispatch=False)
+    gateway, client = _gateway_with_sandbox(monkeypatch, exit_code=0)
+    attempt = gateway.launch(job, endpoint_base_url=PLATFORM_CALLBACK_URL)
+
+    empty_tarball = _archive_bytes({})
+    client.sandbox.fs.serve_file = lambda _path, _timeout: empty_tarball
+
+    settled = gateway.reconcile_completed(attempt)
+
+    assert settled.state == HostedHarnessJob.State.FAILED
+    assert settled.failure is not None
+    assert settled.failure["code"] == CertificationErrorCode.RESULT_MISSING.value
+    assert env_hub_job_result_of(settled) is None
+
+    version.refresh_from_db()
+    assert version.certification_status == EnvHubCertification.REJECTED.value
+    assert version.certified_at is None
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_record_cleanup_without_env_hub_job_result_forces_failed_state(
+    org_and_workspace,
+    release_archives,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+    )
+    job = start_certification_job(version, dispatch=False)
+    attempt = register_attempt(
+        job.id,
+        endpoint_base_url=PLATFORM_CALLBACK_URL,
+        provider_ref="sbx-no-result",
+    ).attempt
+    attempt.terminal_stage = "completed"
+    attempt.save(update_fields=["terminal_stage", "updated_at"])
+
+    settled = record_cleanup(
+        attempt.id,
+        provider_ref="sbx-no-result",
+        verified_absent=True,
+    )
+
+    assert settled.state == HostedHarnessJob.State.FAILED
+    assert settled.failure is not None
+    assert settled.failure["code"] == CertificationErrorCode.RESULT_MISSING.value
+    version.refresh_from_db()
+    assert version.certification_status == EnvHubCertification.REJECTED.value
+    assert version.certified_at is None
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+@pytest.mark.parametrize(
+    "exit_code",
+    [CertifierExitCode.REJECTED, CertifierExitCode.INVALID_INPUT],
+)
+def test_exit_1_and_2_mark_version_rejected_and_record_report(
+    org_and_workspace,
+    release_archives,
+    monkeypatch,
+    exit_code: CertifierExitCode,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+    )
+    job = start_certification_job(version, dispatch=False)
+    gateway, client = _gateway_with_sandbox(monkeypatch, exit_code=int(exit_code))
+    attempt = gateway.launch(job, endpoint_base_url=PLATFORM_CALLBACK_URL)
+
+    rejection_cert = _certificate_document(
+        version,
+        status="rejected",
+        checks=[
+            {
+                "id": "C3",
+                "status": "failed",
+                "code": "vacuous_nop",
+                "detail": "nop baseline passed",
+            }
+        ],
+        environment_digest="",
+        suite_digest="",
+        public_suite_digest=None,
+    )
+    tarball = _result_tarball(rejection_cert)
+    client.sandbox.fs.serve_file = lambda _path, _timeout: tarball
+
+    settled = gateway.reconcile_completed(attempt)
+
+    assert settled.state == HostedHarnessJob.State.COMPLETED
+    job_result = env_hub_job_result_of(settled)
+    assert job_result is not None
+    assert job_result["outcome"] == CertificationOutcome.REJECTED.value
+    assert job_result["exit_code"] == int(exit_code)
+
+    version.refresh_from_db()
+    assert version.certification_status == EnvHubCertification.REJECTED.value
+    assert version.certified_at is None
+    assert version.certification_report["status"] == CertificationOutcome.REJECTED.value
+    assert version.certification_report["exit_code"] == int(exit_code)
+    assert version.certification_report["static_checks"][0]["id"] == "S1"
+    assert version.certification_report["checks"][0]["code"] == "vacuous_nop"
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_exit_1_with_contradictory_certified_report_fails_and_never_certifies(
+    org_and_workspace,
+    release_archives,
+    tmp_path: Path,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+    )
+    job = start_certification_job(version, dispatch=False)
+    (tmp_path / "certificate.json").write_text(
+        json.dumps(_certificate_document(version, status="certified")),
+        encoding="utf-8",
+    )
+
+    settled = complete_env_hub_job(
+        job, tmp_path, exit_code=CertifierExitCode.REJECTED
+    )
+
+    assert settled.state == HostedHarnessJob.State.FAILED
+    assert settled.failure["code"] == CertificationErrorCode.EXIT_STATUS_MISMATCH.value
+    version.refresh_from_db()
+    assert version.certification_status == EnvHubCertification.REJECTED.value
+    assert version.certified_at is None
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_exit_3_returns_to_pending_at_most_twice_then_stops_retrying(
+    org_and_workspace,
+    release_archives,
+    monkeypatch,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+    )
+
+    # First two exit-3 runs return version to pending and increment retry_count (1, then 2).
+    for expected_retry in range(1, MAX_EXIT_3_RETRIES + 1):
+        job = start_certification_job(version, dispatch=False)
+        gateway, client = _gateway_with_sandbox(
+            monkeypatch, exit_code=int(CertifierExitCode.UNMEASURED)
+        )
+        attempt = gateway.launch(job, endpoint_base_url=PLATFORM_CALLBACK_URL)
+        client.sandbox.fs.serve_file = lambda _path, _timeout: _archive_bytes({})
+
+        settled = gateway.reconcile_completed(attempt)
+
+        assert settled.state == HostedHarnessJob.State.FAILED
+        assert settled.failure["code"] == CertificationErrorCode.CERTIFY_UNMEASURED.value
+        assert settled.failure["retryable"] is True
+        job_result = env_hub_job_result_of(settled)
+        assert job_result is not None
+        assert job_result["outcome"] == CertificationOutcome.PENDING.value
+        assert job_result["retry_count"] == expected_retry
+
+        version.refresh_from_db()
+        assert version.certification_status == EnvHubCertification.PENDING.value
+        assert version.certification_job_id is None
+        assert version.certification_report["retry_count"] == expected_retry
+        assert version.certification_report["retries_exhausted"] is False
+
+    # Third exit-3 run exhausts retries: stops returning to pending and marks failed/rejected.
+    final_job = start_certification_job(version, dispatch=False)
+    gateway, client = _gateway_with_sandbox(
+        monkeypatch, exit_code=int(CertifierExitCode.UNMEASURED)
+    )
+    attempt = gateway.launch(final_job, endpoint_base_url=PLATFORM_CALLBACK_URL)
+    client.sandbox.fs.serve_file = lambda _path, _timeout: _archive_bytes({})
+
+    settled_final = gateway.reconcile_completed(attempt)
+
+    assert settled_final.state == HostedHarnessJob.State.FAILED
+    assert (
+        settled_final.failure["code"]
+        == CertificationErrorCode.RETRIES_EXHAUSTED.value
+    )
+    assert settled_final.failure["retryable"] is False
+    final_result = env_hub_job_result_of(settled_final)
+    assert final_result is not None
+    assert final_result["outcome"] == CertificationOutcome.FAILED.value
+    assert final_result["retryable"] is False
+
+    version.refresh_from_db()
+    assert version.certification_status == EnvHubCertification.REJECTED.value
+    assert version.certification_report["retry_count"] == MAX_EXIT_3_RETRIES
+    assert version.certification_report["retries_exhausted"] is True
+
+    # Cannot restart certification after retries are exhausted.
+    with pytest.raises(HostedHarnessError) as restart_exc:
+        start_certification_job(version, dispatch=False)
+    assert restart_exc.value.status_code == 409
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_sandbox_isolation_unavailable_returns_version_to_pending_within_retry_budget(
+    org_and_workspace,
+    release_archives,
+    monkeypatch,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+    )
+
+    for expected_retry in range(1, MAX_EXIT_3_RETRIES + 1):
+        job = start_certification_job(version, dispatch=False)
+        gateway, client = _gateway_with_sandbox(monkeypatch, provider_name="e2b")
+        monkeypatch.setattr(
+            client.sandbox.process,
+            "execute_session_command",
+            lambda _session_id, _request: (_ for _ in ()).throw(
+                SandboxIsolationUnavailable("isolation marker missing")
+            ),
+        )
+        monkeypatch.setattr(
+            gateway, "_capture_diagnostics", lambda *_args, **_kwargs: None
+        )
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness_gateway._read_harness_spend",
+            lambda *_args: None,
+        )
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness_gateway._read_harness_usage",
+            lambda *_args: None,
+        )
+
+        attempt = gateway.launch(job, endpoint_base_url=PLATFORM_CALLBACK_URL)
+        job.refresh_from_db()
+        assert attempt is not None
+        assert job.state == HostedHarnessJob.State.FAILED
+        assert job.failure["code"] == SANDBOX_ISOLATION_UNAVAILABLE
+
+        version.refresh_from_db()
+        assert version.certification_status == EnvHubCertification.PENDING.value
+        assert version.certification_job_id is None
+        assert version.certification_report["retry_count"] == expected_retry
+
+    # Third isolation failure exhausts retries and stops returning to pending.
+    final_job = start_certification_job(version, dispatch=False)
+    gateway, client = _gateway_with_sandbox(monkeypatch, provider_name="e2b")
+    monkeypatch.setattr(
+        client.sandbox.process,
+        "execute_session_command",
+        lambda _session_id, _request: (_ for _ in ()).throw(
+            SandboxIsolationUnavailable("isolation marker missing")
+        ),
+    )
+    monkeypatch.setattr(
+        gateway, "_capture_diagnostics", lambda *_args, **_kwargs: None
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._read_harness_spend",
+        lambda *_args: None,
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._read_harness_usage",
+        lambda *_args: None,
+    )
+
+    gateway.launch(final_job, endpoint_base_url=PLATFORM_CALLBACK_URL)
+    final_job.refresh_from_db()
+    assert final_job.state == HostedHarnessJob.State.FAILED
+    version.refresh_from_db()
+    assert version.certification_status == EnvHubCertification.REJECTED.value
+    assert version.certification_report["retries_exhausted"] is True
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_non_certifier_crash_exit_fails_without_build_parking_or_checkpointing(
+    org_and_workspace,
+    release_archives,
+    monkeypatch,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+    )
+    job = start_certification_job(version, dispatch=False)
+    gateway, _client = _gateway_with_sandbox(monkeypatch, exit_code=79)
+    attempt = gateway.launch(job, endpoint_base_url=PLATFORM_CALLBACK_URL)
+
+    parked_calls: list[Any] = []
+    checkpoint_calls: list[Any] = []
+    monkeypatch.setattr(
+        gateway,
+        "_try_park_build_for_input",
+        lambda *args, **kwargs: parked_calls.append(args),
+    )
+    monkeypatch.setattr(
+        gateway,
+        "_capture_partial_failure_checkpoint",
+        lambda *args, **kwargs: checkpoint_calls.append(args),
+    )
+
+    settled = gateway.reconcile_completed(attempt)
+
+    assert parked_calls == []
+    assert checkpoint_calls == []
+    assert settled.state == HostedHarnessJob.State.FAILED
+    version.refresh_from_db()
+    assert version.certification_status == EnvHubCertification.REJECTED.value
+    assert version.certified_at is None
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_dispatch_failure_reverts_version_to_pending_and_releases_publisher_slot(
+    org_and_workspace,
+    release_archives,
+    monkeypatch,
+) -> None:
+    from simulate.temporal import client as temporal_client
+
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+    )
+
+    def _fail_dispatch(*_args, **_kwargs):
+        raise HostedHarnessError(
+            "temporal_unavailable", "workflow dispatch unavailable", status_code=503
+        )
+
+    monkeypatch.setattr(
+        temporal_client, "start_hosted_harness_gateway_workflow", _fail_dispatch
+    )
+
+    with pytest.raises(HostedHarnessError) as exc_info:
+        start_certification_job(version)
+    assert exc_info.value.code == "temporal_unavailable"
+
+    version.refresh_from_db()
+    assert version.certification_status == EnvHubCertification.PENDING.value
+    assert version.certification_job_id is None
+
+    # Publisher slot is free again once dispatch failure reverted the version.
+    retried_job = start_certification_job(version, dispatch=False)
+    assert retried_job is not None
+    version.refresh_from_db()
+    assert version.certification_status == EnvHubCertification.CERTIFYING.value
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_complete_env_hub_job_schedules_sandbox_key_retirement(
+    org_and_workspace,
+    release_archives,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+    )
+    job = start_certification_job(version, dispatch=False)
+    retired_job_ids: list[Any] = []
+    monkeypatch.setattr(
+        "simulate.services.env_hub.certification.schedule_job_sandbox_key_retirement",
+        lambda job_id: retired_job_ids.append(job_id),
+    )
+    (tmp_path / "certificate.json").write_text(
+        json.dumps(_certificate_document(version, status="certified")),
+        encoding="utf-8",
+    )
+
+    settled = complete_env_hub_job(
+        job, tmp_path, exit_code=CertifierExitCode.CERTIFIED
+    )
+
+    assert settled.state == HostedHarnessJob.State.COMPLETED
+    assert retired_job_ids == [job.id]

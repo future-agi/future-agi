@@ -6638,6 +6638,7 @@ def record_cleanup(
         adaptation_settled,
         customization_settled,
     )
+    from simulate.services.env_hub.certification import env_hub_job_settled
     from simulate.services.public_benchmark_runtime.e2b_jobs import (
         benchmark_job_settled,
     )
@@ -6722,6 +6723,7 @@ def record_cleanup(
             adaptation_settled(job)
             or customization_settled(job)
             or benchmark_job_settled(job)
+            or env_hub_job_settled(job)
             or (build_parked(job) and job.cancel_requested_at is None)
             or (build_parked_settled(job) and job.cancel_requested_at is None)
         ):
@@ -6891,6 +6893,7 @@ def _settle_job(
         and not metadata.get("design")
         and not metadata.get("customization")
         and not metadata.get("benchmark_job")
+        and not metadata.get("env_hub_job")
         and (
             (not job.run_test_id and not _scenario_only_source_build(job))
             or not metadata.get("authoring_object_key")
@@ -6987,6 +6990,38 @@ def _settle_job(
         )
 
         reconcile_benchmark_job_failure(job)
+        project_terminal_job_onto_run(job, now)
+        return
+    elif metadata.get("env_hub_job"):
+        if (
+            job.state == HostedHarnessJob.State.COMPLETED
+            or (
+                job.state != HostedHarnessJob.State.CANCELED
+                and not metadata.get("env_hub_job_result")
+                and not job.failure
+            )
+        ):
+            job.state = HostedHarnessJob.State.FAILED
+            job.current_stage = HostedHarnessJob.State.FAILED
+            job.failure = {
+                "domain": "platform_sync",
+                "stage": "certifying",
+                "code": "env_hub_result_missing",
+                "message": "E2B env hub certifier exited without a recorded result.",
+            }
+            job.save(
+                update_fields=[
+                    "state",
+                    "current_stage",
+                    "failure",
+                    "updated_at",
+                ]
+            )
+        from simulate.services.env_hub.certification import (
+            reconcile_env_hub_job_failure,
+        )
+
+        reconcile_env_hub_job_failure(job)
         project_terminal_job_onto_run(job, now)
         return
     if (
