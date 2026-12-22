@@ -394,7 +394,7 @@ function ClosedSummary({ question, reason }) {
       >
         <Iconify
           icon="solar:clock-circle-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.secondary", flexShrink: 0, mt: "2px" }}
         />
         <Typography sx={{ typography: "s2", color: "text.secondary" }}>
@@ -562,7 +562,7 @@ function ResolvedSummary({ question, answer, text, failed }) {
                 ? "solar:close-circle-linear"
                 : "solar:check-circle-bold"
           }
-          width={14}
+          width={13}
           sx={{
             color: failed
               ? "error.main"

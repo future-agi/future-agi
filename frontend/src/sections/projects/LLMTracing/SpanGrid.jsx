@@ -162,7 +162,7 @@ export const SkillLoadNameCell = (props) => {
         <Box component="span" sx={{ display: "inline-flex", pl: 1.5 }}>
           <Iconify
             icon="solar:book-bookmark-linear"
-            width={14}
+            width={13}
             aria-label={OBSERVE_SKILL_COPY.card.title}
             sx={{ color: failed ? "error.main" : "text.secondary" }}
           />
@@ -380,7 +380,7 @@ const SpanGrid = React.forwardRef(
         wrapperBorder: { width: 0 },
         wrapperBorderRadius: 0,
         rowBorder: { width: 1, color: theme.palette.border.subtle },
-        headerFontSize: "13px",
+        headerFontSize: "12px",
         headerFontWeight: theme.typography.fontWeightMedium,
         headerBackgroundColor: "transparent",
         headerTextColor: theme.palette.text.primary,
@@ -1169,7 +1169,7 @@ const SpanGrid = React.forwardRef(
             sx={{
               px: 1.5,
               py: 0.75,
-              fontSize: 12,
+              fontSize: 11,
               color: "warning.main",
               bgcolor: "warning.lighter",
               borderBottom: "1px solid",

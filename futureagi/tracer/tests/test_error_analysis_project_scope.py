@@ -13,9 +13,10 @@ Data shape: ``Trace`` has a UUID primary key, so Postgres holds one ``Trace``
 row per id; it sits in organization A's project. ``TraceErrorAnalysis.trace``
 is declared with ``db_constraint=False`` and the analysis carries its own
 ``project`` foreign key, so organization B's project can hold an analysis (and
-its details) for the same trace id. Both analyses survive the readers'
-``select_related("trace")`` inner join only because that one ``Trace`` row
-exists. In each test the other organization's analysis is made the newest, so
+its details) for the same trace id. The readers do not join ``trace``, so an
+analysis is found whether or not a PG ``Trace`` row exists; collector traces
+live in ClickHouse only and have none (see the ClickHouse-only tests at the
+end). In each test the other organization's analysis is made the newest, so
 a lookup by trace id alone (``.first()`` or ``distinct("trace_id")``) would
 land on it.
 
@@ -759,3 +760,131 @@ def test_trace_error_analysis_endpoint_returns_the_callers_analysis(
     assert result["analysis_id"] == str(two_orgs["analyses"]["a"].id)
     for text in _marker_texts("b"):
         assert text not in response.content.decode()
+
+
+# ---------------------------------------------------------------------------
+# ClickHouse-only traces (no PG Trace row)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def ch_only(two_orgs):
+    """An analysis and a detail in organization A's project for a collector
+    trace id. fi-collector writes spans to ClickHouse only, so there is no PG
+    ``Trace`` row for it; Falcon's submit_trace_finding still saves the
+    analysis under that trace id."""
+    trace_id = str(uuid.uuid4())
+    assert not Trace.no_workspace_objects.filter(id=trace_id).exists()
+    project = two_orgs["projects"]["a"]
+    analysis = _make_analysis(trace_id, project, "a")
+    return SimpleNamespace(
+        trace_id=trace_id,
+        project=project,
+        analysis=analysis,
+        detail=analysis.error_details.get(),
+        context=two_orgs["contexts"]["a"],
+    )
+
+
+def test_ch_only_trace_analysis_is_found_by_the_readers(ch_only):
+    db = TraceErrorAnalysisDB()
+    project_id = ch_only.project.id
+
+    analysis = db.get_analysis_by_trace_id(
+        ch_only.trace_id, project_ids=[str(project_id)]
+    )
+    analyses = list(
+        db.get_analyses_for_traces([ch_only.trace_id], project_id=project_id)
+    )
+    details = list(
+        db.get_error_details_for_traces([ch_only.trace_id], project_id=project_id)
+    )
+
+    assert analysis is not None
+    assert analysis.id == ch_only.analysis.id
+    assert [a.id for a in analyses] == [ch_only.analysis.id]
+    assert [d.id for d in details] == [ch_only.detail.id]
+
+
+def test_ch_only_trace_ingest_embeds_its_details(ch_only, embedding_stubs):
+    count = TraceErrorAnalysisDB().ingest_trace_error_embeddings(
+        ch_only.trace_id, project_id=ch_only.project.id
+    )
+
+    assert count == 1
+    upsert = embedding_stubs.db_client.bulk_upsert_vectors
+    upsert.assert_called_once()
+    metadata = upsert.call_args.kwargs["metadata_list"]
+    assert [m["error_detail_pk"] for m in metadata] == [str(ch_only.detail.id)]
+    assert [m["trace_id"] for m in metadata] == [ch_only.trace_id]
+
+
+def test_ch_only_trace_errors_join_error_clusters(ch_only, monkeypatch):
+    """New and existing clusters record the trace by id; reading
+    ``analysis.trace`` would raise for a trace with no PG row."""
+    from tracer.queries import error_clustering
+
+    vector_db = MagicMock()
+    vector_db.return_value.execute_read.return_value = []
+    monkeypatch.setattr(error_clustering, "ClickHouseVectorDB", vector_db)
+    clusterer = MagicMock()
+    clusterer._compute_centroid.return_value = [0.1, 0.2, 0.3]
+    clusterer._normalize_category_family.return_value = "synthetic-family"
+    clustering_db = error_clustering.ErrorClusteringDB()
+    project = ch_only.project
+
+    cluster_id = clustering_db.create_new_cluster(
+        str(project.id),
+        [str(ch_only.detail.id)],
+        [[0.1, 0.2, 0.3]],
+        "synthetic-family",
+        clusterer,
+    )
+
+    assert cluster_id is not None
+    new_cluster = TraceErrorGroup.objects.get(cluster_id=cluster_id, project=project)
+    new_trace_ids = new_cluster.clusters.values_list("trace_id", flat=True)
+    assert [str(tid) for tid in new_trace_ids] == [ch_only.trace_id]
+    assert new_cluster.unique_traces == 1
+
+    existing = _make_cluster(project, "KCHONLY1", str(uuid.uuid4()))
+    clustering_db.add_to_existing_cluster(
+        "KCHONLY1", str(ch_only.detail.id), [0.1, 0.2, 0.3], clusterer
+    )
+
+    existing.refresh_from_db()
+    existing_trace_ids = existing.clusters.values_list("trace_id", flat=True)
+    assert ch_only.trace_id in {str(tid) for tid in existing_trace_ids}
+    assert existing.unique_traces == 2
+    assert ch_only.detail.error_id in existing.error_ids
+
+
+def test_analyze_error_cluster_reads_ch_only_trace_errors(ch_only):
+    from ai_tools.tools.tracing.analyze_error_cluster import AnalyzeErrorClusterTool
+
+    _make_cluster(ch_only.project, "KCHONLY2", ch_only.trace_id)
+
+    result = AnalyzeErrorClusterTool().run({"cluster_id": "KCHONLY2"}, ch_only.context)
+
+    assert not result.is_error, result.content
+    assert result.data["traces_analyzed"] == 1
+    assert result.data["total_errors"] == 1
+    assert MARKERS["a"]["root_cause"] in result.content
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_trace_error_analysis_endpoint_returns_ch_only_trace_analysis(
+    ch_only, auth_client
+):
+    """The drawer's Error Analysis tab shows findings Falcon saved for a
+    collector trace."""
+    response = auth_client.get(f"/tracer/trace-error-analysis/{ch_only.trace_id}/")
+
+    assert response.status_code == status.HTTP_200_OK
+    body = response.json()
+    result = body.get("result", body)
+    assert result["analysis_exists"] is True
+    assert result["analysis_id"] == str(ch_only.analysis.id)
+    assert result["trace_id"] == ch_only.trace_id
+    assert [e["error_id"] for e in result["errors"]] == [ch_only.detail.error_id]

@@ -147,7 +147,7 @@ function CopyAction({ action, request, primary, memberHelp = null }) {
           >
             <Iconify
               icon={copied ? "solar:check-circle-linear" : "solar:copy-linear"}
-              width={16}
+              width={14}
             />
           </Box>
         }
@@ -206,7 +206,7 @@ function CopyAction({ action, request, primary, memberHelp = null }) {
             value={snapshot}
             rows={Math.min(8, snapshot.split("\n").length)}
             data-testid="recovery-request-text"
-            sx={{ font: "inherit", fontSize: 13, p: 1, width: 1 }}
+            sx={{ font: "inherit", fontSize: 12, p: 1, width: 1 }}
           />
         </Box>
       )}
@@ -315,7 +315,7 @@ function LinkAction({ action, primary, onAction }) {
       data-recovery-action={action.id}
       endIcon={
         external ? (
-          <Iconify icon="solar:arrow-right-up-linear" width={16} />
+          <Iconify icon="solar:arrow-right-up-linear" width={14} />
         ) : null
       }
       sx={(theme) =>
@@ -371,7 +371,7 @@ function CheckResult({ check, initial, onAction }) {
             color="text.primary"
             sx={{ m: 0, display: "flex", gap: 0.75, alignItems: "flex-start" }}
           >
-            <Iconify icon={icon} width={16} sx={{ mt: "2px", flexShrink: 0 }} />
+            <Iconify icon={icon} width={14} sx={{ mt: "2px", flexShrink: 0 }} />
             <span>
               <Stamped text={first} />
             </span>
@@ -448,7 +448,7 @@ function Preview({ request }) {
                 ? "solar:alt-arrow-down-linear"
                 : "solar:alt-arrow-right-linear"
             }
-            width={16}
+            width={14}
           />
         }
       >
@@ -632,7 +632,7 @@ export default function RecoveryPanel({
                 ? "solar:box-linear"
                 : "solar:info-circle-linear"
             }
-            width={24}
+            width={22}
           />
         </Box>
         <Typography

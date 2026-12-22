@@ -65,7 +65,7 @@ const RightSection = React.forwardRef(
                   startIcon={
                     <SvgColor
                       src="/icons/datasets/compare_icon.svg"
-                      width="20px"
+                      width="18px"
                       sx={{ color: "text.disabled" }}
                     />
                   }
@@ -89,7 +89,7 @@ const RightSection = React.forwardRef(
             startIcon={
               <SvgColor
                 src="/assets/icons/ic_delete.svg"
-                width="20px"
+                width="18px"
                 sx={{ color: "text.disabled" }}
               />
             }
@@ -164,7 +164,7 @@ const RightSection = React.forwardRef(
         <Button
           size="small"
           startIcon={
-            <SvgColor src="/icons/datasets/choose_winner.svg" width="16px" />
+            <SvgColor src="/icons/datasets/choose_winner.svg" width="14px" />
           }
           // sx={{ width: '159px', typography: 's1',}}
           color="primary"

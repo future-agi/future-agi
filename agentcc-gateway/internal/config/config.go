@@ -1076,6 +1076,7 @@ type ServerConfig struct {
 
 type ProviderConfig struct {
 	AllowAmbientGoogleAuth bool   `yaml:"-" json:"-"`
+	OAuthBearer            bool   `yaml:"-" json:"-"`
 	BaseURL                string `yaml:"base_url" json:"base_url"`
 	APIKey                 string `yaml:"api_key" json:"-"`
 	APIFormat              string `yaml:"api_format" json:"api_format"`

@@ -43,7 +43,7 @@ export default function ProviderCards({ rows }) {
           <Box
             component="span"
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 500,
               color: rateColor(rate),
               whiteSpace: "nowrap",

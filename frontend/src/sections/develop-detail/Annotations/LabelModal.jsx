@@ -509,7 +509,7 @@ const LabelModal = ({
                   label="Name"
                   size="small"
                   sx={{
-                    fontSize: "12px",
+                    fontSize: "11px",
                   }}
                   // variant=""
                   fullWidth
@@ -541,7 +541,7 @@ const LabelModal = ({
                       <FormTextLabelField
                         label={"Description"}
                         labelStyle={{
-                          fontSize: "12px",
+                          fontSize: "11px",
                           color: "text.secondary",
                           marginBottom: "7px",
                           marginTop: "20px",
@@ -618,14 +618,14 @@ const LabelModal = ({
                         />
                       </Stack>
                       <Typography
-                        fontSize={12}
+                        fontSize={11}
                         color="text.primary"
                         fontWeight={500}
                       >
                         Auto Annotate
                       </Typography>
                       <Typography
-                        fontSize={12}
+                        fontSize={11}
                         color="text.primary"
                         fontWeight={500}
                       >
@@ -652,7 +652,7 @@ const LabelModal = ({
                                   sx={{
                                     fontWeight:
                                       theme.typography.fontWeightMedium,
-                                    fontSize: "12px",
+                                    fontSize: "11px",
                                   }}
                                 >
                                   Input*
@@ -665,7 +665,7 @@ const LabelModal = ({
                                 my={0.5}
                               >
                                 <Typography
-                                  fontSize={12}
+                                  fontSize={11}
                                   color="text.secondary"
                                 >
                                   These are the scores or annotation labels that
@@ -687,7 +687,7 @@ const LabelModal = ({
                                     justifyContent={"space-between"}
                                   >
                                     <Typography
-                                      fontSize={12}
+                                      fontSize={11}
                                       color="text.primary"
                                     >
                                       Variable_{idx + 1}
@@ -745,7 +745,7 @@ const LabelModal = ({
                             >
                               <Iconify icon="solar:add-linear" />
                               <Typography
-                                fontSize={12}
+                                fontSize={11}
                                 sx={{
                                   fontWeight:
                                     theme.typography.fontWeightRegular,
@@ -759,7 +759,7 @@ const LabelModal = ({
                             </Button>
 
                             <Typography
-                              fontSize={12}
+                              fontSize={11}
                               color="status.danger.fg"
                               marginLeft="7px"
                               marginTop="5px"
@@ -781,7 +781,7 @@ const LabelModal = ({
                             color="text.primary"
                             sx={{
                               fontWeight: theme.typography.fontWeightMedium,
-                              fontSize: "12px",
+                              fontSize: "11px",
                             }}
                           >
                             Choices*
@@ -793,7 +793,7 @@ const LabelModal = ({
                           >
                             <Typography
                               mt={0.3}
-                              fontSize={12}
+                              fontSize={11}
                               color="text.secondary"
                             >
                               The Choices for the multiple choice question
@@ -833,7 +833,7 @@ const LabelModal = ({
                           </Button>
                         </Stack>
                         <Typography
-                          fontSize={12}
+                          fontSize={11}
                           color="status.danger.fg"
                           marginLeft="7px"
                           marginTop="5px"
@@ -855,7 +855,7 @@ const LabelModal = ({
                                     fontWeight:
                                       theme.typography.fontWeightRegular,
                                   }}
-                                  fontSize={12}
+                                  fontSize={11}
                                 >
                                   {field?.label}
                                 </Typography>
@@ -915,7 +915,7 @@ const LabelModal = ({
                               helperText={""}
                               label={
                                 <Typography
-                                  fontSize={12}
+                                  fontSize={11}
                                   sx={{
                                     fontWeight:
                                       theme.typography.fontWeightMedium,
@@ -931,7 +931,7 @@ const LabelModal = ({
                             justifyItems={"center"}
                             alignItems={"center"}
                           >
-                            <Typography fontSize={12} color="text.secondary">
+                            <Typography fontSize={11} color="text.secondary">
                               Whether the output is a multiple choice question
                               or not
                             </Typography>
@@ -1000,7 +1000,7 @@ const LabelModal = ({
                   <Typography
                     color="text.primary"
                     sx={{
-                      fontSize: "12px",
+                      fontSize: "11px",
                       fontWeight: theme.typography.fontWeightBold,
                     }}
                   >
@@ -1024,7 +1024,7 @@ const LabelModal = ({
                         <Typography
                           color="text.primary"
                           sx={{
-                            fontSize: "12px",
+                            fontSize: "11px",
                             fontWeight: theme.typography.fontWeightRegular,
                           }}
                         >
@@ -1045,7 +1045,7 @@ const LabelModal = ({
                           <Typography
                             color="text.primary"
                             sx={{
-                              fontSize: "12px",
+                              fontSize: "11px",
                               fontWeight: theme.typography.fontWeightRegular,
                             }}
                           >
@@ -1060,7 +1060,7 @@ const LabelModal = ({
                             color="text.secondary"
                             sx={{
                               pl: "7px",
-                              fontSize: "12px",
+                              fontSize: "11px",
                               fontWeight: theme.typography.fontWeightRegular,
                             }}
                           >
@@ -1103,7 +1103,7 @@ const LabelModal = ({
                                       sx={{
                                         px: "16px",
                                         py: "6px",
-                                        fontSize: "12px",
+                                        fontSize: "11px",
                                       }}
                                       fontWeight={400}
                                     >

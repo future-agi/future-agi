@@ -35,7 +35,7 @@ export default function FalconAIBarButton() {
           },
         }}
       >
-        <FalconIcon sx={{ fontSize: 16 }} />
+        <FalconIcon sx={{ fontSize: 14 }} />
       </IconButton>
     </CustomTooltip>
   );

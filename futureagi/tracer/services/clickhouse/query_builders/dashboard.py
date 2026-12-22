@@ -410,6 +410,43 @@ def eval_pass_fail_label_expr(score_col: str, output_str_col: str) -> str:
     return f"if({eval_pass_expr(score_col, output_str_col)}, 'Passed', 'Failed')"
 
 
+def _json_string_array_label_expr(json_args: str) -> str:
+    """Join non-empty JSON string array elements with ', '."""
+    return (
+        "arrayStringConcat("
+        "arrayFilter(x -> notEmpty(x), "
+        "arrayMap(c -> if(JSONType(c) = 'String', JSONExtractString(c), ''), "
+        f"JSONExtractArrayRaw({json_args}))), ', ')"
+    )
+
+
+def eval_choice_label_expr(output_str_col: str) -> str:
+    """Return a readable breakdown label for a CHOICE/CHOICES eval row.
+
+    Structured evals store a JSON object such as ``{"score": 0.5, "choice":
+    "Partial"}`` or ``{"score": 0.5, "choices": ["A", "B"]}`` in
+    ``eval_output_str``. Extract the choice label instead of emitting the raw
+    JSON blob while preserving legacy bare labels and JSON string arrays.
+    """
+    nested_choices = _json_string_array_label_expr(f"{output_str_col}, 'choices'")
+    bare_choices = _json_string_array_label_expr(output_str_col)
+    return (
+        "multiIf("
+        f"JSONType({output_str_col}, 'choice') = 'String' "
+        f"AND notEmpty(JSONExtractString({output_str_col}, 'choice')), "
+        f"JSONExtractString({output_str_col}, 'choice'), "
+        f"JSONType({output_str_col}, 'choices') = 'Array', "
+        f"if(empty({nested_choices}), '(not set)', {nested_choices}), "
+        f"JSONType({output_str_col}) = 'Array', "
+        f"if(empty({bare_choices}), '(not set)', {bare_choices}), "
+        f"JSONHas({output_str_col}, 'choice') "
+        f"OR JSONHas({output_str_col}, 'choices'), "
+        "'(not set)', "
+        f"empty({output_str_col}), '(not set)', "
+        f"{output_str_col})"
+    )
+
+
 def eval_fail_expr(score_col: str, output_str_col: str) -> str:
     """SQL predicate: this eval row reads as a fail."""
     return (
@@ -2497,9 +2534,7 @@ class DashboardQueryBuilder:
                             "e.eval_score", "e.eval_output_str"
                         )
                     elif bd_output_type in ("CHOICE", "CHOICES"):
-                        bd_expr = (
-                            "if(e.eval_output_str = '', '(not set)', e.eval_output_str)"
-                        )
+                        bd_expr = eval_choice_label_expr("e.eval_output_str")
                     else:
                         bd_expr = (
                             "if(e.eval_score = 0, '(not set)', "
@@ -2514,10 +2549,13 @@ class DashboardQueryBuilder:
                         )
                         bd_expr = f"if({not_matched}, '(not set)', {label_expr})"
                     elif bd_output_type in ("CHOICE", "CHOICES"):
+                        label_expr = eval_choice_label_expr(
+                            f"{ev_alias}.eval_output_str"
+                        )
                         bd_expr = (
                             f"if({not_matched} OR "
                             f"{ev_alias}.eval_output_str = '', '(not set)', "
-                            f"{ev_alias}.eval_output_str)"
+                            f"{label_expr})"
                         )
                     else:
                         bd_expr = (
@@ -3579,7 +3617,16 @@ class DashboardQueryBuilder:
         trace_execute: "EvidenceExecute | None" = None,
         memo: dict[Any, Any] | None = None,
     ) -> list[tuple[dict, list[dict]]]:
-        """Gate URL-bearing dashboard breakdown labels by trace recording verdicts."""
+        """Gate URL-bearing dashboard breakdown labels by trace recording verdicts.
+
+        A row whose label holds a URL is kept only when every URL-bearing part
+        has a source trace that keeps its recordings. Rows that are withheld or
+        cannot be verified (a slot with no span source such as an annotation
+        label or an end user, a label that does not split into the breakdown
+        slots, a failed or timed-out lookup, a read-only lane) are dropped. The
+        metric keeps its completeness, so the widget still renders every other
+        row instead of failing the whole query.
+        """
         if not self.breakdowns or not metric_results:
             return metric_results
         has_url_row = any(
@@ -3610,7 +3657,6 @@ class DashboardQueryBuilder:
             widen_on_miss = metric_type == "eval_metric"
             needed: dict[tuple[int, str, str], list[str]] = {}
             parsed_rows: list[tuple[dict, bool, list[str] | None]] = []
-            metric_incomplete = False
 
             for row in rows:
                 raw_label = row.get("breakdown_value")
@@ -3618,12 +3664,10 @@ class DashboardQueryBuilder:
                     parsed_rows.append((row, False, None))
                     continue
                 if not slots:
-                    metric_incomplete = True
                     parsed_rows.append((row, True, None))
                     continue
                 parts = [raw_label] if len(slots) == 1 else raw_label.split(" / ")
                 if len(parts) != len(slots):
-                    metric_incomplete = True
                     parsed_rows.append((row, True, None))
                     continue
                 row_checkable = True
@@ -3637,7 +3681,6 @@ class DashboardQueryBuilder:
                         )
                     else:
                         row_checkable = False
-                        metric_incomplete = True
                 parsed_rows.append((row, True, parts if row_checkable else None))
 
             served_by_slot: dict[int, frozenset[str]] = {}
@@ -3658,7 +3701,6 @@ class DashboardQueryBuilder:
 
                     spec = system_metric_url_source_spec(slot_key)
                     if spec is None:
-                        metric_incomplete = True
                         continue
                     value_sql, held_sql, use_tag_array = spec
 
@@ -3678,8 +3720,6 @@ class DashboardQueryBuilder:
                     memo=active_memo,
                 )
                 served_by_slot[slot_idx] = verdicts.served
-                if not verdicts.complete:
-                    metric_incomplete = True
 
             filtered_rows: list[dict] = []
             for row, is_url_row, row_parts in parsed_rows:
@@ -3695,14 +3735,7 @@ class DashboardQueryBuilder:
                 ):
                     filtered_rows.append(row)
 
-            if metric_incomplete:
-                updated_info = dict(metric_info)
-                updated_info["query_complete"] = False
-                updated_info["query_status"] = "degraded"
-                updated_info["query_error_code"] = "query_failed"
-                gated_results.append((updated_info, filtered_rows))
-            else:
-                gated_results.append((metric_info, filtered_rows))
+            gated_results.append((metric_info, filtered_rows))
 
         return gated_results
 
@@ -4291,9 +4324,8 @@ class DashboardQueryBuilder:
                     )
                     val_expr = f"if({not_matched}, '(not set)', {label_expr})"
                 elif output_type in ("CHOICE", "CHOICES"):
-                    val_expr = (
-                        f"if({not_matched}, '(not set)', {alias}.eval_output_str)"
-                    )
+                    label_expr = eval_choice_label_expr(f"{alias}.eval_output_str")
+                    val_expr = f"if({not_matched}, '(not set)', {label_expr})"
                 else:
                     # SCORE: show as percentage
                     val_expr = (

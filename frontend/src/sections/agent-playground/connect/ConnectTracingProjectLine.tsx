@@ -402,7 +402,7 @@ export default function ConnectTracingProjectLine({
       >
         <Iconify
           icon="solar:graph-new-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
         <Box sx={{ flex: 1, minWidth: 0 }}>

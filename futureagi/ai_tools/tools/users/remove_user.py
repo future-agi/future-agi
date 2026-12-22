@@ -38,6 +38,7 @@ class RemoveUserTool(BaseTool):
             locked_org_level,
         )
         from accounts.services.organization_access import (
+            can_manage_member,
             is_organization_admin,
         )
         from accounts.views.workspace_management import (
@@ -112,7 +113,13 @@ class RemoveUserTool(BaseTool):
                 target_level = locked_org_level(
                     target_user, org, locked.org_memberships, include_inactive=True
                 )
-                if actor_level < Level.OWNER and target_level >= actor_level:
+                if not can_manage_member(
+                    actor,
+                    target_user,
+                    org,
+                    actor_level=actor_level,
+                    target_level=target_level,
+                ):
                     if target_level >= Level.OWNER:
                         return ToolResult.error(
                             "Only Owners can remove another Owner.",

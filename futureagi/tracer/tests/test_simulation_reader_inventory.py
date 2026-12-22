@@ -624,7 +624,7 @@ _MONITOR_STATEMENT = filed(
     CHILDREN_MONITOR_RESPONSE_TIME,
     CHILDREN_MONITOR_FUNCTION_ERRORS,
     why=(
-        "monitor statement over _spans_base_where, for the project of the monitor "
+        "monitor statement over _live_spans_source, for the project of the monitor "
         "row; a monitor metric adds up every span, children included"
     ),
     row="tracer.UserAlertMonitor",
@@ -1633,6 +1633,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "MonitorMetricsQueryBuilder._build_eval_stats_query": _EVAL_MONITOR,
         "MonitorMetricsQueryBuilder._build_eval_time_series_query": _EVAL_MONITOR,
         "MonitorMetricsQueryBuilder._eval_rows_source": _EVAL_MONITOR,
+        "MonitorMetricsQueryBuilder._live_spans_source": filed(
+            ROW_DRIVEN,
+            why=(
+                "newest live version of each window span that every monitor "
+                "statement reads, for the project of the monitor row"
+            ),
+            row="tracer.UserAlertMonitor",
+        ),
         "MonitorMetricsQueryBuilder.build_historical_stats_query": _MONITOR_STATEMENT,
         "MonitorMetricsQueryBuilder.build_metric_value_query": _MONITOR_STATEMENT,
         "MonitorMetricsQueryBuilder.build_time_series_query": _MONITOR_STATEMENT,
@@ -1766,6 +1774,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     "tracer.services.clickhouse.query_builders.user_list": {
         "UserListQueryBuilder._build_candidate_first": _SESSION_OR_USER,
         "UserListQueryBuilder._candidate_page_ctes": _SESSION_OR_USER,
+        "UserListQueryBuilder._eu_remap_seed_cte": _SESSION_OR_USER,
         (
             "UserListQueryBuilder._finite_user_activity_ctes.<locals>.common_prefix"
         ): _SESSION_OR_USER,
@@ -1903,6 +1912,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     "tracer.services.clickhouse.v2.id_remap_sql": {
         "bounded_survivor_map_subquery": _SESSION_USER_SURVIVOR_MAP,
         "seeded_survivor_map_subquery": _SESSION_USER_SURVIVOR_MAP,
+        "single_seed_survivor_map_subquery": _SESSION_USER_SURVIVOR_MAP,
         "survivor_map_subquery": _SESSION_USER_SURVIVOR_MAP,
     },
     "tracer.services.clickhouse.v2.physical_span_detail_reads": {
@@ -2530,6 +2540,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
     },
     "tracer.services.clickhouse.v2.trace_run_reads": {
+        "build_root_span_content_query": filed(
+            PROJECT_SET,
+            why=(
+                "reads the content of chosen root spans of one visible Observe "
+                "project for the caller's authorized project_id"
+            ),
+        ),
         "build_root_spans_query": filed(
             PROJECT_SET,
             why=(

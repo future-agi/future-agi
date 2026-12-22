@@ -1,11 +1,14 @@
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+from django.db.models import Exists, OuterRef, Q, TextField, Value
+from django.db.models.fields.json import KT
+from django.db.models.functions import Cast, Coalesce
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound, PermissionDenied
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -23,7 +26,6 @@ from simulate.pydantic_schemas.agent_fix_issue import IssueLaunch
 from simulate.selectors.agent_environments import (
     deduplicate_environment_rows,
     environment_jobs,
-    owned_by,
     owned_by_any,
 )
 from simulate.selectors.agent_fix_issue import import_open_job, issue_scenarios
@@ -547,6 +549,41 @@ def _editable_import(job, identifier):
             status_code=409,
         )
     return evidence_import
+
+
+def _filter_list_by_agents(queryset: Any, agent_ids: list[Any]) -> Any:
+    """Filter the Environments list by agent ownership plus tenant-scoped metadata fallback.
+
+    Keeps shared selector ownership (OWNER/owned_by/owned_by_any) unchanged so
+    delete guards and version propagation stay scoped to real version/run_test
+    links, while still showing failed/canceled metadata-only builds in the list
+    when their metadata agent_definition_id belongs to the build's own tenant.
+    """
+    if not agent_ids:
+        return queryset.none()
+
+    def _ws_text(field: Any) -> Coalesce:
+        return Coalesce(Cast(field, TextField()), Value(""), output_field=TextField())
+
+    str_ids = [str(agent_id) for agent_id in agent_ids]
+    tenant_definition = AgentDefinition.no_workspace_objects.alias(
+        scope=_ws_text("workspace_id"),
+        id_text=Cast("id", TextField()),
+    ).filter(
+        pk__in=agent_ids,
+        id_text=OuterRef("_meta_agent_def_id"),
+        deleted=False,
+        organization_id=OuterRef("organization_id"),
+        scope=_ws_text(OuterRef("workspace_id")),
+    )
+    metadata_fallback = Q(
+        run_test__isnull=True,
+        agent_version__isnull=True,
+        payload__metadata__agent_definition_id__in=str_ids,
+    ) & Exists(tenant_definition)
+    return queryset.alias(
+        _meta_agent_def_id=KT("payload__metadata__agent_definition_id"),
+    ).filter(owned_by_any(agent_ids) | metadata_fallback)
 
 
 class HarnessEnvironmentDetailAutoSchema(ManagementAPIAutoSchema):
@@ -2674,8 +2711,30 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         stop_batches(evidence_import)
         return self._review(request, job, identifier, status.HTTP_202_ACCEPTED)
 
+    @staticmethod
+    def _parse_non_negative_int(raw: str | None, name: str) -> int | None:
+        if raw is None or raw == "":
+            return None
+        try:
+            value = int(raw)
+        except (TypeError, ValueError) as exc:
+            raise ValidationError(
+                {name: f"{name} must be a non-negative integer"}
+            ) from exc
+        if value < 0:
+            raise ValidationError({name: f"{name} must be a non-negative integer"})
+        return value
+
     def _review(
-        self, request, job, identifier, code=status.HTTP_200_OK, *, traces=None
+        self,
+        request,
+        job,
+        identifier,
+        code=status.HTTP_200_OK,
+        *,
+        traces=None,
+        cases_offset: int = 0,
+        cases_limit: int | None = None,
     ) -> Response:
         """An import's review as its caller reads it: a coding agent's leaves out the
         cases its environment holds back from it, and keeps the ones it reads shown
@@ -2695,6 +2754,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                     epoch_blocker=epoch_blocker,
                     readable=readable,
                     traces=traces,
+                    cases_offset=cases_offset,
+                    cases_limit=cases_limit,
                 )
             ).data,
             status=code,
@@ -2716,7 +2777,19 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         identifier = _uuid_or_none(import_id)
         if job is None or identifier is None:
             return self._not_found()
-        return self._review(request, job, identifier)
+        cases_offset = self._parse_non_negative_int(
+            request.query_params.get("cases_offset"), "cases_offset"
+        )
+        cases_limit = self._parse_non_negative_int(
+            request.query_params.get("cases_limit"), "cases_limit"
+        )
+        return self._review(
+            request,
+            job,
+            identifier,
+            cases_offset=0 if cases_offset is None else cases_offset,
+            cases_limit=cases_limit,
+        )
 
     @validated_request(
         responses={200: EvidenceImportCaseDetailSerializer},
@@ -3568,13 +3641,15 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         )
         agent_definition_id = query.get("agent_definition_id")
         if agent_definition_id is not None:
-            # The agent's own environments, as its count has them: a build not yet linked to a
-            # test is the agent's through the version it was made from.
-            filtered = filtered.filter(owned_by(agent_definition_id))
+            # The agent's own environments, plus tenant-scoped failed/canceled
+            # builds linked only via payload.metadata.agent_definition_id.
+            filtered = _filter_list_by_agents(filtered, [agent_definition_id])
         project_id = query.get("project_id")
         if project_id is not None:
             # Environments of the agents whose production traffic is the project.
-            filtered = filtered.filter(owned_by_any(linked_agent_ids(project_id)))
+            filtered = _filter_list_by_agents(
+                filtered, list(linked_agent_ids(project_id))
+            )
         paginator = self.pagination_class()
         page_id_qs: Any = filtered.order_by("-created_at").values_list("id", flat=True)
         page_ids: list[UUID] = list(

@@ -56,7 +56,7 @@ const OptimizationList = ({
           backgroundColor: "background.paper",
         }}
       >
-        <Typography fontWeight={600} fontSize="12px">
+        <Typography fontWeight={600} fontSize="11px">
           Optimization runs: {data?.pages[0]?.data?.count}
         </Typography>
       </Box>

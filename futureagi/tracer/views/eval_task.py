@@ -36,6 +36,7 @@ from rest_framework.response import Response
 from rest_framework.utils.urls import replace_query_param
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
 from accounts.models.organization_membership import (
     OrganizationMembership,
     org_admin_q,
@@ -2325,10 +2326,44 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 {"evals": "Evaluators must belong to the task project."}
             )
 
+    def _record_sampling_audit(self, eval_task, before_rate, before_policy):
+        if (
+            before_rate == eval_task.sampling_rate
+            and before_policy == eval_task.sampling_policy
+        ):
+            return
+        project = getattr(eval_task, "project", None)
+        org_id = getattr(project, "organization_id", None)
+        if not org_id:
+            return
+        user = getattr(self.request, "user", None)
+        actor = user if getattr(user, "is_authenticated", False) else None
+        AuditLog.objects.create(
+            organization_id=org_id,
+            actor=actor,
+            action=AuditAction.EVAL_TASK_SAMPLING_UPDATED,
+            scope=AuditScope.WORKSPACE,
+            target_id=eval_task.id,
+            metadata={
+                "task_id": str(eval_task.id),
+                "task_name": eval_task.name,
+                "project_id": (
+                    str(eval_task.project_id) if eval_task.project_id else None
+                ),
+                "old_sampling_rate": before_rate,
+                "new_sampling_rate": eval_task.sampling_rate,
+                "old_sampling_policy": before_policy,
+                "new_sampling_policy": eval_task.sampling_policy,
+            },
+        )
+
     def perform_update(self, serializer):
         # Runs under the task row lock taken by _locked_detail_edit.
         self._require_evals_in_task_project(serializer)
+        before_rate = serializer.instance.sampling_rate
+        before_policy = serializer.instance.sampling_policy
         super().perform_update(serializer)
+        self._record_sampling_audit(serializer.instance, before_rate, before_policy)
         # The detail edit answers with the evaluators the detail read shows:
         # those visible in the caller's workspace. An edit that does not send
         # evaluators keeps every stored link, including links to evaluators of
@@ -2349,15 +2384,16 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
     @transaction.atomic
     def perform_destroy(self, instance):
         # Cascade soft-delete to the task's loggers and eval results so they
-        # don't outlive the deleted task (mirrors mark_eval_tasks_deleted).
-        # Its Instant eval run ends with it; the workflow pauses on commit.
+        # don't outlive the deleted task (mirrors bulk_delete and
+        # mark_eval_tasks_deleted). Lock order: InstantEvalRun -> EvalTask ->
+        # EvalLogger.
         end_instant_runs([instance.id])
+        instance.delete()
         now = timezone.now()
         EvalTaskLogger.objects.filter(eval_task_id=instance.id).update(
             deleted=True, deleted_at=now
         )
         soft_delete_eval_results(EvalLogger.objects.filter(eval_task_id=instance.id))
-        instance.delete()
 
     @primary_required
     @validated_request(
@@ -3768,7 +3804,10 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                     # Keep the legacy action/row-limit errors ahead of model
                     # validation on percentage-only tasks, as before.
                     task_serializer.is_valid(raise_exception=True)
+                before_rate = eval_task.sampling_rate
+                before_policy = eval_task.sampling_policy
                 eval_task = task_serializer.save()
+                self._record_sampling_audit(eval_task, before_rate, before_policy)
                 if requested_evals is not None:
                     if preserved_hidden_evals and eval_task.sampling_policy:
                         # A sampling task may link only its own project's

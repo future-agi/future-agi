@@ -357,6 +357,32 @@ def ai_credits_for_usd(usd: Decimal | int | float | None) -> float:
     return float(BillingConfig.get().calculate_ai_credits(usd or 0))
 
 
+# Credits per $1.00 before Billing V2 (OME-1975), when 1 credit was $0.01.
+_LEGACY_CENTS_PER_CREDIT = Decimal("100")
+
+
+def _is_legacy_cent_policy_echo(
+    workspace_id: Any, requested: Decimal | int, policy_max: Decimal
+) -> bool:
+    """Whether a requested limit is the workspace ceiling in legacy $0.01 credits.
+
+    Before Billing V2 the "Run from code" snippets inlined the workspace maximum as
+    max_credits in $0.01 credits, so a copied snippet asks for exactly 100x today's
+    $1.00 ceiling. That one value resolves to the ceiling; any other over-ceiling
+    limit is still refused, and no caller gets a cap above the ceiling.
+    """
+    if Decimal(str(requested)) != policy_max * _LEGACY_CENTS_PER_CREDIT:
+        return False
+    logger.warning(
+        "simulate.run_limit.legacy_cent_credits workspace_id=%s requested=%s "
+        "resolved=%s: max_credits is in $1.00 credits; read as $0.01 credits",
+        workspace_id,
+        requested,
+        policy_max,
+    )
+    return True
+
+
 def resolve_run_limit(
     workspace_id: Any,
     requested_max_credits: Decimal | int | None,
@@ -374,6 +400,8 @@ def resolve_run_limit(
     - When `apply_policy` is True, an omitted limit defaults to the workspace ceiling,
       and a requested limit above the ceiling is refused (`run_limit_over_policy`) unless
       `clamp_to_policy` is True (used by Run again), in which case it clamps to the ceiling.
+      A limit of exactly 100x the ceiling is the ceiling in legacy $0.01 credits, as
+      copied "Run from code" snippets sent it, and resolves to the ceiling.
     - Any resolved limit requires a non-zero list rate for the run's dimension
       (`run_limit_unpriced`); a run without a limit still starts.
     """
@@ -390,7 +418,9 @@ def resolve_run_limit(
         policy_max = workspace_max_run_credits(workspace_id)
         if requested_max_credits is not None:
             if policy_max is not None and requested_max_credits > policy_max:
-                if clamp_to_policy:
+                if clamp_to_policy or _is_legacy_cent_policy_echo(
+                    workspace_id, requested_max_credits, policy_max
+                ):
                     resolved: Decimal | int | None = policy_max
                 else:
                     raise HostedHarnessError(
@@ -2482,6 +2512,7 @@ def bill_builder_turn(
         # Such a turn still gets its row, with no report: a redelivered ending or a
         # retry then finds the row and bills nothing from the guest's ledger.
         metered = bool(lease_scope) and scope_is_metered(lease_scope)
+        report = None
         with transaction.atomic():
             turn, created = (
                 HostedHarnessBuilderTurnUsage.no_workspace_objects.get_or_create(
@@ -2504,6 +2535,8 @@ def bill_builder_turn(
             report = turn.report
             if report is not None:
                 transaction.on_commit(lambda: emit_builder_turn_usage(turn, report))
+        if report is not None and job.fix_run_id is not None:
+            price_run(job.id)
     except Exception:  # noqa: BLE001 - billing must never fail the guest's event delivery
         logger.exception(
             "builder turn usage could not be billed conversation=%s", conversation_id

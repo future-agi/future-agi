@@ -919,10 +919,22 @@ class MCPConnectorProxy:
             elif line.startswith("data:"):
                 data.append(line[5:].removeprefix(" "))
 
+    MAX_SSE_LINE_BYTES = outbound.MAX_RESPONSE_BYTES  # align with Streamable HTTP cap
+
+    @staticmethod
+    def _normalized_origin(url: str) -> tuple[str, str, int | None]:
+        parsed = urlparse(url)
+        scheme = (parsed.scheme or "").lower()
+        host = (parsed.hostname or "").lower()
+        default_port = {"http": 80, "https": 443}.get(scheme)
+        port = parsed.port if parsed.port is not None else default_port
+        return (scheme, host, port)
+
     def _iter_bounded_sse_lines(self, stream, deadline, cancelled=None):
-        """Yield SSE lines from ``stream`` up to ``outbound.MAX_RESPONSE_BYTES``."""
+        """Yield SSE lines up to response byte and per-line caps."""
         outbound.check_body_headers(stream)
         limit = outbound.MAX_RESPONSE_BYTES
+        line_limit = min(self.MAX_SSE_LINE_BYTES, limit)
         total_bytes = 0
         buf = bytearray()
         scan_from = 0
@@ -947,6 +959,8 @@ class MCPConnectorProxy:
                 )
                 if cr != -1:
                     if cr + 1 == len(buf):
+                        if cr > line_limit:
+                            raise outbound.ResponseTooLarge()
                         scan_from = cr
                         break
                     step = 2 if buf[cr + 1 : cr + 2] == b"\n" else 1
@@ -958,12 +972,18 @@ class MCPConnectorProxy:
                     del buf[: lf + 1]
                     scan_from = 0
                 else:
+                    if len(buf) > line_limit:
+                        raise outbound.ResponseTooLarge()
                     scan_from = len(buf)
                     break
+                if len(line) > line_limit:
+                    raise outbound.ResponseTooLarge()
                 yield line.decode("utf-8", errors="replace")
         if buf:
             if buf.endswith(b"\r"):
                 buf = buf[:-1]
+            if len(buf) > line_limit:
+                raise outbound.ResponseTooLarge()
             yield bytes(buf).decode("utf-8", errors="replace")
 
     def _legacy_sse_exchange(
@@ -1025,7 +1045,7 @@ class MCPConnectorProxy:
                 if not endpoint:
                     raise ValueError("No message endpoint in the event stream")
                 endpoint = urljoin(url, endpoint.strip())
-                if urlparse(endpoint)[:2] != urlparse(url)[:2]:
+                if self._normalized_origin(endpoint) != self._normalized_origin(url):
                     raise ValueError("Message endpoint is on another origin")
                 check_connector_call_address(endpoint)
 
@@ -1280,6 +1300,8 @@ class MCPConnectorProxy:
         raise outside_the_protocol or last_error
 
     MAX_TOOL_PAGES = 100
+    MAX_PAGED_ITEMS = 1000
+    PAGED_DISCOVERY_DEADLINE = 60.0  # seconds across all discovery pages
 
     def _paged_list_payload(self, method: str, cursor=None):
         """Build a paginated JSON-RPC list request for ``method``."""
@@ -1318,17 +1340,35 @@ class MCPConnectorProxy:
         """
         return self._extract_list_page(data, "tools", cursors)
 
+    def _check_paged_items_count(self, items: list[Any], *, label: str) -> None:
+        if len(items) > self.MAX_PAGED_ITEMS:
+            raise ValueError(
+                f"MCP {label} list exceeds maximum item count "
+                f"({len(items)} > {self.MAX_PAGED_ITEMS})"
+            )
+
     def _paged_list_sync(self, connector, headers, *, method: str, result_key: str):
         items: list[dict[str, Any]] = []
         cursor: str | None = None
         cursors: set[str] = set()
+        deadline = time.monotonic() + self._background_timeout(
+            self.PAGED_DISCOVERY_DEADLINE
+        )
         while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise httpx.ReadTimeout(f"MCP {result_key} discovery deadline passed")
             payload = self._paged_list_payload(method, cursor)
             _url, data = self._post_with_fallback(
-                connector, payload, headers, needs=result_key
+                connector,
+                payload,
+                headers,
+                timeout=min(self.TIMEOUT, remaining),
+                needs=result_key,
             )
             page, cursor = self._extract_list_page(data, result_key, cursors)
             items.extend(page)
+            self._check_paged_items_count(items, label=result_key)
             self._validate_payload_items_size(items, label=result_key)
             if cursor is None:
                 return items
@@ -1339,13 +1379,24 @@ class MCPConnectorProxy:
         items: list[dict[str, Any]] = []
         cursor: str | None = None
         cursors: set[str] = set()
+        deadline = time.monotonic() + self._background_timeout(
+            self.PAGED_DISCOVERY_DEADLINE
+        )
         while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise httpx.ReadTimeout(f"MCP {result_key} discovery deadline passed")
             payload = self._paged_list_payload(method, cursor)
             _url, data = await self._async_post_with_fallback(
-                connector, payload, headers, needs=result_key
+                connector,
+                payload,
+                headers,
+                timeout=min(self.TIMEOUT, remaining),
+                needs=result_key,
             )
             page, cursor = self._extract_list_page(data, result_key, cursors)
             items.extend(page)
+            self._check_paged_items_count(items, label=result_key)
             self._validate_payload_items_size(items, label=result_key)
             if cursor is None:
                 return items

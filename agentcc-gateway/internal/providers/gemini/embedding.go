@@ -248,6 +248,9 @@ func (p *Provider) setAuthHeaders(req *http.Request) string {
 	req.Header.Set("Content-Type", "application/json")
 	p.setAPIKey(req)
 	for k, v := range p.headers {
+		if p.oauthBearer && strings.EqualFold(k, "x-goog-api-key") {
+			continue
+		}
 		req.Header.Set(k, v)
 	}
 	return sentToken(req)

@@ -52,10 +52,6 @@ const EnforcementState = () => {
 const COUNTED =
   "chat, completions, embeddings, Responses, Messages and Gemini requests";
 
-// The output a token estimate assumes when a request sets no max_tokens
-// (tenant.DefaultTPMOutputCap in the gateway).
-const DEFAULT_OUTPUT_TOKENS = 4096;
-
 const LimitField = ({ label, field, config, update, help }) => (
   <TextField
     label={label}
@@ -81,7 +77,7 @@ const RateLimitingConfigTab = ({ rateLimiting, onChange }) => {
   return (
     <Box>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <Icon icon="solar:speedometer-middle-linear" width={24} />
+        <Icon icon="solar:speedometer-middle-linear" width={22} />
         <Typography variant="h6">Rate limiting</Typography>
       </Stack>
 
@@ -185,7 +181,7 @@ const RateLimitingConfigTab = ({ rateLimiting, onChange }) => {
                 update("default_output_tokens", Number(e.target.value) || 0)
               }
               inputProps={{ min: 0 }}
-              helperText={`A request that sets neither max_completion_tokens nor max_tokens is estimated at its prompt plus the model's maximum output, capped at this many tokens. A lower value lets such requests fit under a small token limit. 0 = ${DEFAULT_OUTPUT_TOKENS}.`}
+              helperText="A request that sets neither max_completion_tokens nor max_tokens is estimated at its prompt plus the model's maximum output, capped at this many tokens. A lower value lets such requests fit under a small token limit. Empty or 0 = none: such a request is estimated at its prompt alone."
             />
           </Paper>
 
@@ -193,9 +189,10 @@ const RateLimitingConfigTab = ({ rateLimiting, onChange }) => {
             Limits count per minute; gateway replicas share the counts when the
             gateway runs with Redis. Before a request runs, its tokens are
             estimated: the prompt plus its max_completion_tokens or max_tokens,
-            or, when it sets neither, plus the model&apos;s maximum output
-            capped at the output tokens assumed per request (and at most 1024
-            for a model the gateway does not know). Embeddings and token-count
+            or, when it sets neither and output tokens assumed per request is
+            set, plus the model&apos;s maximum output capped at that number (and
+            at most 1024 for a model the gateway does not know); with it unset,
+            the prompt alone, with no output tokens. Embeddings and token-count
             requests are estimated from their input alone. A request is let
             through only when that estimate fits in what is left of this
             minute&apos;s token limit. When it finishes, the estimate is

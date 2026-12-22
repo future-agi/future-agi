@@ -186,7 +186,7 @@ export default function Section({
                 ? "solar:alt-arrow-down-linear"
                 : "solar:alt-arrow-right-linear"
             }
-            width={18}
+            width={16}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
           <Typography

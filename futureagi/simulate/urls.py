@@ -43,6 +43,7 @@ from simulate.views.prompt_simulation import (
 )
 from simulate.views.reading_model import AgentReadingModelView
 from simulate.views.rl_front_door import (
+    HarnessCorporaView,
     ReadyRlAccessView,
     RlAccessView,
 )
@@ -147,6 +148,7 @@ from .views import (
     RunTestDetailView,
     RunTestListView,
     ScenarioDetailView,
+    ScenarioMultiDatasetColumnsView,
     ScenariosListView,
     SimulatorAgentDetailView,
     SimulatorAgentListView,
@@ -494,6 +496,11 @@ urlpatterns = [
     ),
     *build_rl_urlpatterns(_RL),
     path(
+        "api/harness-corpora/",
+        HarnessCorporaView.as_view(),
+        name="harness-corpora",
+    ),
+    path(
         "api/rl-access/<uuid:environment_id>/",
         RlAccessView.as_view(),
         name="rl-access",
@@ -648,8 +655,7 @@ urlpatterns = [
     path("scenarios/", ScenariosListView.as_view(), name="scenarios-list"),
     path(
         "scenarios/get-columns/",
-        ScenariosListView.as_view(),
-        {"action": "multi-dataset"},
+        ScenarioMultiDatasetColumnsView.as_view(),
         name="get-columns",
     ),
     path("scenarios/create/", CreateScenarioView.as_view(), name="scenarios-create"),

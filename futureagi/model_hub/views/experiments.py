@@ -124,6 +124,7 @@ from model_hub.services.dataset_table_snapshot import (
     assert_dataset_table_response_within_limits,
 )
 from model_hub.services.eval_template_audit import audit_eval_template_change
+from model_hub.services.eval_template_scope import scoped_eval_template
 from model_hub.services.experiment_agent_versions import resolve_agent_version
 from model_hub.services.experiment_list_filter import (
     PublicQueryError,
@@ -554,6 +555,7 @@ def _scoped_eval_template(organization, template_id, *, request=None):
             _readable_eval_template_filter(request, organization, field_prefix=""),
             id=template_id,
         ).first()
+    return scoped_eval_template(organization, template_id)
 
 
 def _usable_external_template(organization, workspace, template_id):
@@ -3055,9 +3057,14 @@ class ExperimentStatsV2View(APIView):
 
             snapshot_dataset = experiment.snapshot_dataset
             if not experiment.snapshot_dataset_id or snapshot_dataset is None:
-                return self._gm.bad_request(
-                    "This experiment has no snapshot dataset. "
-                    "Use the v1 stats endpoint."
+                if experiment.dataset_id:
+                    return ExperimentStatsView().get(request, experiment_id)
+                return self._gm.success_response(
+                    {
+                        "column_config": [],
+                        "table_data": [],
+                        "metadata": {"is_winner_chosen": False},
+                    }
                 )
 
             # Initialize response structure
@@ -3397,7 +3404,9 @@ class ExperimentStatsV2View(APIView):
             return self._gm.not_found(get_error_message("EXPERIMENT_NOT_FOUND"))
         except Exception as e:
             logger.exception(f"Error in fetching v2 experiment stats: {str(e)}")
-            return self._gm.bad_request(get_error_message("FAILED_TO_GET_EXP_DATA"))
+            return self._gm.internal_server_error_response(
+                get_error_message("FAILED_TO_GET_EXP_DATA")
+            )
 
 
 class ExperimentEvaluationStatsView(APIView):
@@ -4762,99 +4771,243 @@ class DownloadExperimentsView(APIView):
             # Inputs and results must use the same captured row identities.
             export_dataset = experiment.snapshot_dataset or experiment.dataset
 
-            # Get all columns in the correct order
-            # Allowed column source types to display from the dataset.
-            # Add more SourceChoices values here to surface additional column types.
             ALLOWED_DATASET_COLUMN_SOURCES = [
                 SourceChoices.OTHERS.value,
                 SourceChoices.RUN_PROMPT.value,
             ]
-            user_eval_metric = list(
-                experiment.user_eval_template_ids.filter(template__deleted=False).all()
+            EVAL_COLUMN_SOURCES = {
+                SourceChoices.EXPERIMENT_EVALUATION.value,
+                SourceChoices.EVALUATION.value,
+                SourceChoices.EVALUATION_REASON.value,
+                SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
+            }
+            all_attached_metrics = list(
+                experiment.user_eval_template_ids.select_related("template").all()
             )
-            all_columns = Column.objects.filter(
-                dataset=export_dataset,
-                source_id__in=[str(metric.id) for metric in user_eval_metric],
-                deleted=False,
-            )
-            q_filter = Q(source__in=ALLOWED_DATASET_COLUMN_SOURCES)
-            if experiment.column:
-                q_filter |= Q(id=experiment.column.id)
-            q_filter |= Q(source_id__in=[str(metric.id) for metric in user_eval_metric])
-            q_filter |= Q(
-                source_id__in=[
-                    f"{str(column.id)}-sourceid-{str(metric.id)}"
-                    for column in all_columns
-                    for metric in user_eval_metric
-                ]
-            )
-            dataset_other_columns = Column.objects.filter(
-                q_filter,
-                deleted=False,
-                dataset=export_dataset,
-            ).order_by("created_at")
+            active_metric_ids = {
+                str(metric.id)
+                for metric in all_attached_metrics
+                if not metric.deleted
+                and (metric.template is None or not metric.template.deleted)
+            }
+            deleted_metric_ids = {
+                str(metric.id)
+                for metric in all_attached_metrics
+                if metric.deleted
+                or (metric.template is not None and metric.template.deleted)
+            }
 
-            rows = list(
-                Row.objects.filter(dataset=export_dataset, deleted=False).order_by(
-                    "order", "id"
-                )
-            )
-            data = defaultdict(list)
-            num_rows = len(rows)
-            remaining_cols = []
+            def _column_eval_metric_id(column: Column) -> str | None:
+                source_id = column.source_id or ""
+                if "-sourceid-" in source_id:
+                    return source_id.split("-sourceid-", 1)[1]
+                return source_id or None
 
-            for column in dataset_other_columns:
-                data.update({column.name: ["" for _ in range(num_rows)]})
+            def _is_deleted_eval_column(column: Column) -> bool:
+                if column.source not in EVAL_COLUMN_SOURCES:
+                    return False
+                metric_id = _column_eval_metric_id(column)
+                return bool(metric_id and metric_id in deleted_metric_ids)
 
             # V2 creation links variants by FK, not the legacy M2M relation.
-            variants = (
-                experiment.experiment_datasets
-                if experiment.snapshot_dataset_id
-                else experiment.experiments_datasets
+            is_v2 = bool(experiment.snapshot_dataset_id)
+            variants_qs = (
+                experiment.experiment_datasets.filter(deleted=False).order_by(
+                    "prompt_config__order", "created_at", "id"
+                )
+                if is_v2
+                else experiment.experiments_datasets.filter(deleted=False).order_by(
+                    "created_at", "id"
+                )
             )
-            variants = (
-                variants.filter(deleted=False)
-                .order_by("created_at", "id")
-                .prefetch_related(
+            variants = list(
+                variants_qs.prefetch_related(
                     Prefetch(
                         "columns",
-                        queryset=Column.objects.filter(
+                        queryset=Column.no_workspace_objects.filter(
                             dataset=export_dataset, deleted=False
                         ).order_by("created_at", "id"),
                     )
                 )
             )
-            for exp_dataset in variants:
-                for column in exp_dataset.columns.all():
-                    remaining_cols.append(column)
-                    data.update({column.name: ["" for _ in range(num_rows)]})
 
-            columns = Column.objects.filter(
-                id__in=list(dataset_other_columns.values_list("id", flat=True))
-                + [col.id for col in remaining_cols],
-                deleted=False,
-            )
-            # Fetch all cells in bulk to improve performance
-            cells = Cell.objects.filter(
-                dataset=export_dataset,
-                row__in=rows,
-                column__in=columns,
-                deleted=False,
-            ).select_related("row", "column")
-
-            # Create a mapping of (row_id, column_id) to cell value
-            cell_mapping = {
-                (str(cell.row_id), str(cell.column_id)): cell.value for cell in cells
+            variant_column_ids = {
+                column.id
+                for exp_dataset in variants
+                for column in exp_dataset.columns.all()
+                if not _is_deleted_eval_column(column)
             }
 
-            # Fill the data dictionary
-            for idx, row in enumerate(rows):
-                for col in columns:
-                    value = cell_mapping.get((str(row.id), str(col.id)), "")
-                    logger.info(f"IDX: {idx}")
-                    data[col.name][idx] = value if value is not None else ""
+            q_filter = Q(source__in=ALLOWED_DATASET_COLUMN_SOURCES)
+            if experiment.column:
+                q_filter |= Q(id=experiment.column.id)
+            if active_metric_ids:
+                q_filter |= Q(
+                    source=SourceChoices.EVALUATION.value,
+                    source_id__in=list(active_metric_ids),
+                )
+                q_filter |= Q(source=SourceChoices.EVALUATION_REASON.value)
 
-            df = pd.DataFrame(data)
+            candidate_base_columns = list(
+                Column.no_workspace_objects.filter(
+                    q_filter,
+                    deleted=False,
+                    dataset=export_dataset,
+                ).order_by("created_at", "id")
+            )
+            base_eval_column_ids = {
+                str(column.id)
+                for column in candidate_base_columns
+                if column.source == SourceChoices.EVALUATION.value
+                and not _is_deleted_eval_column(column)
+                and str(column.source_id or "") in active_metric_ids
+            }
+            dataset_other_columns = []
+            for column in candidate_base_columns:
+                if _is_deleted_eval_column(column):
+                    continue
+                if column.source == SourceChoices.EVALUATION.value:
+                    if str(column.source_id or "") not in active_metric_ids:
+                        continue
+                elif column.source == SourceChoices.EVALUATION_REASON.value:
+                    metric_id = _column_eval_metric_id(column)
+                    if not metric_id or metric_id not in active_metric_ids:
+                        continue
+                    raw_source_id = str(column.source_id or "")
+                    if "-sourceid-" in raw_source_id:
+                        parent_col_id = raw_source_id.split("-sourceid-", 1)[0]
+                        if parent_col_id not in base_eval_column_ids:
+                            continue
+                    elif not is_v2:
+                        continue
+                dataset_other_columns.append(column)
+
+            used_headers: set[str] = set()
+
+            def _unique_header(candidate: str) -> str:
+                header = candidate
+                suffix = 2
+                while header in used_headers:
+                    header = f"{candidate} ({suffix})"
+                    suffix += 1
+                used_headers.add(header)
+                return header
+
+            ordered_columns: list[tuple[Column, str]] = []
+            seen_column_ids: set[Any] = set()
+
+            for column in dataset_other_columns:
+                if column.id in seen_column_ids or column.id in variant_column_ids:
+                    continue
+                seen_column_ids.add(column.id)
+                ordered_columns.append((column, _unique_header(column.name)))
+
+            multi_variant = len(variants) > 1
+            for exp_dataset in variants:
+                for column in exp_dataset.columns.all():
+                    if _is_deleted_eval_column(column) or column.id in seen_column_ids:
+                        continue
+                    seen_column_ids.add(column.id)
+                    if multi_variant or column.name in used_headers:
+                        preferred = (
+                            f"{exp_dataset.name} - {column.name}"
+                            if exp_dataset.name
+                            else column.name
+                        )
+                    else:
+                        preferred = column.name
+                    ordered_columns.append((column, _unique_header(preferred)))
+
+            rows = list(
+                Row.no_workspace_objects.filter(
+                    dataset=export_dataset, deleted=False
+                ).order_by("order", "id")
+            )
+            num_rows = len(rows)
+
+            export_column_ids = [col.id for col, _ in ordered_columns]
+            cells = Cell.no_workspace_objects.filter(
+                dataset=export_dataset,
+                row__in=rows,
+                column_id__in=export_column_ids,
+                deleted=False,
+            ).only("row_id", "column_id", "value", "value_infos")
+
+            cell_value_map: dict[tuple[str, str], Any] = {}
+            cell_meta_map: dict[tuple[str, str], dict[str, Any]] = {}
+            for cell in cells:
+                key = (str(cell.row_id), str(cell.column_id))
+                cell_value_map[key] = cell.value
+                raw_infos = cell.value_infos
+                if isinstance(raw_infos, str):
+                    try:
+                        raw_infos = json.loads(raw_infos)
+                    except (TypeError, ValueError):
+                        raw_infos = None
+                if isinstance(raw_infos, dict):
+                    raw_meta = raw_infos.get("metadata")
+                    if isinstance(raw_meta, str):
+                        try:
+                            raw_meta = json.loads(raw_meta)
+                        except (TypeError, ValueError):
+                            raw_meta = None
+                    if isinstance(raw_meta, dict) and raw_meta:
+                        cell_meta_map[key] = raw_meta
+
+            export_data: dict[str, list[Any]] = {}
+            for col, header in ordered_columns:
+                col_id_str = str(col.id)
+                values: list[Any] = [""] * num_rows
+                response_times: list[Any] = [""] * num_rows
+                total_tokens: list[Any] = [""] * num_rows
+                costs: list[Any] = [""] * num_rows
+                has_rt = False
+                has_tokens = False
+                has_cost = False
+
+                for idx, row in enumerate(rows):
+                    key = (str(row.id), col_id_str)
+                    val = cell_value_map.get(key)
+                    values[idx] = val if val is not None else ""
+                    meta = cell_meta_map.get(key)
+                    if meta:
+                        rt = meta.get("response_time")
+                        if rt is not None:
+                            response_times[idx] = rt
+                            has_rt = True
+                        usage = meta.get("usage")
+                        if isinstance(usage, dict):
+                            toks = usage.get("total_tokens")
+                            if toks is not None:
+                                total_tokens[idx] = toks
+                                has_tokens = True
+                        cost = meta.get("cost")
+                        if cost is not None and cost != {}:
+                            if isinstance(cost, dict):
+                                total_cost = cost.get("total_cost")
+                                if total_cost is not None:
+                                    costs[idx] = total_cost
+                                    has_cost = True
+                                elif cost.get("pricing_source") == "unknown":
+                                    costs[idx] = "Price unknown"
+                                    has_cost = True
+                            else:
+                                costs[idx] = cost
+                                has_cost = True
+
+                export_data[header] = values
+                if has_rt:
+                    export_data[_unique_header(f"{header} - Response Time (ms)")] = (
+                        response_times
+                    )
+                if has_tokens:
+                    export_data[_unique_header(f"{header} - Total Tokens")] = (
+                        total_tokens
+                    )
+                if has_cost:
+                    export_data[_unique_header(f"{header} - Cost")] = costs
+
+            df = pd.DataFrame(export_data)
 
             # Convert to CSV buffer
             buffer = io.BytesIO()

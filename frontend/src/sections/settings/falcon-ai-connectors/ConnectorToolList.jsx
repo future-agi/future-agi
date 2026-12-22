@@ -125,7 +125,7 @@ export default function ConnectorToolList({ open, connector, onClose }) {
                     variant="subtitle2"
                     sx={{
                       color: "text.primary",
-                      fontSize: 12,
+                      fontSize: 11,
                       fontWeight: 500,
                     }}
                   >
@@ -159,7 +159,7 @@ export default function ConnectorToolList({ open, connector, onClose }) {
         <Button
           onClick={loadTools}
           disabled={loading}
-          startIcon={<Iconify icon="solar:refresh-linear" width={20} />}
+          startIcon={<Iconify icon="solar:refresh-linear" width={18} />}
           sx={{ mr: "auto" }}
         >
           Refresh

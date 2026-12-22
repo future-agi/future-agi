@@ -65,7 +65,7 @@ export const Pill = ({ icon, children, onClick, tooltip, tone, testId }) => {
         ...(onClick && { "&:hover": { borderColor: "text.disabled" } }),
       }}
     >
-      {icon && <Iconify icon={icon} width={14} sx={{ flexShrink: 0 }} />}
+      {icon && <Iconify icon={icon} width={13} sx={{ flexShrink: 0 }} />}
       <Box
         component="span"
         sx={{ overflow: "hidden", textOverflow: "ellipsis" }}
@@ -119,7 +119,7 @@ export const RowIdChip = ({ rowId }) => (
         ID
       </Box>
       {shortId(rowId)}
-      <Iconify icon="solar:copy-linear" width={12} />
+      <Iconify icon="solar:copy-linear" width={11} />
     </ButtonBase>
   </CustomTooltip>
 );
@@ -235,7 +235,7 @@ export const AddSplitChip = forwardRef(function AddSplitChip(
           "&.Mui-disabled": { opacity: 0.5 },
         }}
       >
-        <Iconify icon="solar:add-linear" width={12} />
+        <Iconify icon="solar:add-linear" width={11} />
         <Typography component="span" typography="s3" fontWeight={500}>
           Split
         </Typography>

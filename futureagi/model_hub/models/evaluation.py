@@ -1,3 +1,4 @@
+import math
 import uuid
 from typing import Any
 
@@ -129,6 +130,28 @@ class Evaluation(BaseModel):
                     self.output_str_list = data
                 elif isinstance(data, str) and data in ["Passed", "Failed"]:
                     self.output_bool = True if data == "Passed" else False
+                elif isinstance(data, dict):
+                    populated = False
+                    score = data.get("score")
+                    if (
+                        isinstance(score, (int, float))
+                        and not isinstance(score, bool)
+                        and math.isfinite(score)
+                    ):
+                        self.output_float = float(score)
+                        populated = True
+                    choices = data.get("choices")
+                    if isinstance(choices, list):
+                        self.output_str_list = [str(item) for item in choices]
+                        populated = True
+                    choice = data.get("choice")
+                    if isinstance(choice, str):
+                        self.output_str = choice
+                        if choice in ("Passed", "Failed"):
+                            self.output_bool = choice == "Passed"
+                        populated = True
+                    if not populated:
+                        self.output_str = str(data)
                 else:
                     self.output_str = str(data)
 
@@ -150,13 +173,30 @@ class Evaluation(BaseModel):
         self.output_type = eval_result.get("output")
         self.value = eval_result.get("value")
 
+        update_fields = [
+            "data",
+            "reason",
+            "runtime",
+            "model",
+            "metrics",
+            "metadata",
+            "output_type",
+            "value",
+            "status",
+            "updated_at",
+            "output_bool",
+            "output_float",
+            "output_str",
+            "output_str_list",
+        ]
         if eval_result.get("failure"):
             self.status = StatusChoices.FAILED
             self.error_message = eval_result.get("failure")
+            update_fields.append("error_message")
         else:
             self.status = StatusChoices.COMPLETED
 
-        self.save()
+        self.save(update_fields=update_fields)
 
     def mark_as_processing(self):
         """Mark evaluation as currently processing."""
