@@ -28,11 +28,21 @@ ActionChip.propTypes = { action: PropTypes.string };
 // The rule's name only. Its id is not content: the rule's drawer offers it
 // behind Copy reference, once, instead of a button on every row.
 export function RuleCell({ data }) {
+  const policyLabel = data.policyOwned
+    ? data.policyOwner?.name
+      ? `Managed by ${data.policyOwner.name}`
+      : "Managed by policy"
+    : null;
   return (
     <Box sx={{ minWidth: 0, lineHeight: 1.3, py: 0.75 }}>
       <Typography typography="s1" color="text.primary" noWrap>
         {data.label}
       </Typography>
+      {policyLabel && (
+        <Typography typography="s3" color="text.secondary" noWrap>
+          {policyLabel}
+        </Typography>
+      )}
     </Box>
   );
 }
