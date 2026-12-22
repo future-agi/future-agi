@@ -8,11 +8,13 @@ import (
 )
 
 // routeNotSupportedUpstream is the 400 for a request on a route its upstream
-// does not have, which it answered with status.
+// does not have, which it answered with status. ProviderStatus stays 0, so the
+// server keeps this code and message; ProviderRejected records whose answer it was.
 func routeNotSupportedUpstream(status int, message string) *models.APIError {
 	routeErr := models.ErrBadRequest("route_not_supported_upstream", message)
 	routeErr.UpstreamStatus = status
 	routeErr.UpstreamStatusVisible = true
+	routeErr.ProviderRejected = true
 	return routeErr
 }
 

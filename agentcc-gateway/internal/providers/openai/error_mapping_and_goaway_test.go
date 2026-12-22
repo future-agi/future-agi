@@ -221,6 +221,9 @@ func TestAssistantsOn404NamesTheRetiredAPIForOpenAIOnly(t *testing.T) {
 			if !errors.As(c.call(p), &apiErr) || apiErr.Code != c.wantCode {
 				t.Fatalf("error = %+v, want code %s", apiErr, c.wantCode)
 			}
+			if c.wantCode != "missing" && !apiErr.ProviderRejected {
+				t.Error("the error does not record that the provider refused the call")
+			}
 			if c.wantCode != "missing" && (apiErr.Status != http.StatusBadRequest || !strings.Contains(apiErr.Message, "/v1/responses")) {
 				t.Errorf("error = %+v, want a 400 naming /v1/responses", apiErr)
 			}
