@@ -94,6 +94,23 @@ class TestAgentccAPIKeyCreateRejectsUnknownFields:
         assert kwargs["providers"] == ["openai"]
         assert kwargs["expires_at"] is None
 
+    def test_create_without_a_loaded_gateway_still_creates_a_key(
+        self, mock_bridge, auth_client, organization, workspace
+    ):
+        mock_bridge.provision_key.return_value = (
+            _provisioned(organization, workspace),
+            "pk-strict-no-gateway",
+        )
+
+        response = auth_client.post(
+            API_KEYS_URL,
+            {"gateway_id": None, "name": "strict-key"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+        assert response.json()["result"]["key"] == "pk-strict-no-gateway"
+
     @patch("agentcc.views.api_key.auth_bridge")
     def test_create_passes_the_chosen_expiry_to_the_key(
         self, mock_bridge, auth_client, organization, workspace

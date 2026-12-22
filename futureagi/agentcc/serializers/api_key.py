@@ -145,6 +145,7 @@ class AgentccAPIKeyCreateSerializer(StrictInputSerializer):
     gateway_id = serializers.CharField(
         required=False,
         allow_blank=True,
+        allow_null=True,
         help_text="The console's gateway. Accepted and not used: keys belong "
         "to the organization, not to one gateway.",
     )
@@ -284,6 +285,18 @@ class AgentccAPIKeyRotateSecretResponseSerializer(serializers.Serializer):
 class AgentccAPIKeyEndGracePeriodResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = AgentccAPIKeyWithWarningSerializer()
+
+
+class AgentccAPIKeyCreateResultSerializer(AgentccAPIKeySerializer):
+    key = serializers.CharField(read_only=True)
+
+    class Meta(AgentccAPIKeySerializer.Meta):
+        fields = [*AgentccAPIKeySerializer.Meta.fields, "key"]
+
+
+class AgentccAPIKeyCreateResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccAPIKeyCreateResultSerializer()
 
 
 class AgentccAPIKeyDetailResponseSerializer(serializers.Serializer):

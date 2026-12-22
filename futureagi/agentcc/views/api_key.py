@@ -15,6 +15,7 @@ from agentcc.permissions import (
     is_gateway_admin,
 )
 from agentcc.serializers.api_key import (
+    AgentccAPIKeyCreateResponseSerializer,
     AgentccAPIKeyCreateSerializer,
     AgentccAPIKeyDetailResponseSerializer,
     AgentccAPIKeyDetailSerializer,
@@ -147,7 +148,7 @@ class AgentccAPIKeyViewSet(
 
     @validated_request(
         AgentccAPIKeyCreateSerializer,
-        responses={201: AgentccAPIKeySerializer},
+        responses={201: AgentccAPIKeyCreateResponseSerializer},
         validation_error_response=_refuse_key_request,
     )
     def create(self, request, *args, **kwargs):
