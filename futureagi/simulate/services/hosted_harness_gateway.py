@@ -12857,7 +12857,11 @@ class HostedHarnessGateway:
             for offset in range(events_offset, len(events), 100):
                 if should_pause(f"{events_name}@{offset}"):
                     return False
-                ingest_event_batch(attempt, events[offset : offset + 100])
+                event_slice = events[offset : offset + 100]
+                if "live_delivery" in inspect.signature(ingest_event_batch).parameters:
+                    ingest_event_batch(attempt, event_slice, live_delivery=False)
+                else:
+                    ingest_event_batch(attempt, event_slice)
                 cursor["events_offset"] = min(offset + 100, len(events))
                 mark_progress("events", offset=cursor["events_offset"])
 

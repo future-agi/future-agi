@@ -434,6 +434,9 @@ def _queue_and_start(
             )
 
             fence_lapsed_hosted_job_slots(locked.id)
+            from simulate.services.hosted_harness import ensure_live_stop_record
+
+            ensure_live_stop_record(locked)
             locked.state = HostedHarnessJob.State.QUEUED
             locked.current_stage = "queued"
             locked.failure = None

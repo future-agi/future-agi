@@ -20,6 +20,7 @@ from simulate.temporal.types.hosted_harness_gateway import (
     DEFAULT_STEADY_POLL_MAX_SECONDS,
     MAX_POLL_CAP_SECONDS,
     MAX_POLL_INITIAL_SECONDS,
+    DeferredHostedHarnessCancelInput,
     HostedHarnessAttemptInput,
     HostedHarnessCancelWaitingInput,
     HostedHarnessGatewayInput,
@@ -770,3 +771,20 @@ async def cancel_hosted_harness_attempt(
         HostedHarnessJob.State.FAILED,
     }
     return HostedHarnessPollOutput(done=done, state=state)
+
+
+@activity.defn(name="deferred_cancel_hosted_harness_attempt")
+async def deferred_cancel_hosted_harness_attempt(
+    input: DeferredHostedHarnessCancelInput,
+) -> HostedHarnessPollOutput:
+    from simulate.tasks.hosted_harness_cancel import (
+        run_deferred_cancel_hosted_harness_job,
+    )
+
+    result = await _run_db(
+        run_deferred_cancel_hosted_harness_job, input.job_id, input.reason
+    )
+    return HostedHarnessPollOutput(
+        done=bool(result.get("done")),
+        state=str(result.get("state") or "cleaning_up"),
+    )
