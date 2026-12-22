@@ -477,12 +477,15 @@ def _dispatch_webhook_events(org, logs, keys=None):
             count=len(events_to_create),
         )
 
-        from agentcc.services.webhook_delivery import deliver_webhook_events
+        # Outbound webhook delivery runs on the background schedule rather than
+        # inline during request-log ingestion, so slow or failing receivers
+        # never stall log ingestion. Enforce the per-webhook pending cap here.
+        from agentcc.services.webhook_hygiene import enforce_pending_cap
 
         try:
-            deliver_webhook_events(org_id=org.id, limit=max(len(events_to_create), 100))
+            enforce_pending_cap({event.webhook_id for event in events_to_create})
         except Exception:
-            logger.exception("webhook_immediate_delivery_failed", org_id=str(org.id))
+            logger.exception("webhook_pending_cap_failed", org_id=str(org.id))
 
 
 def _send_email_alerts(org, logs, keys=None):

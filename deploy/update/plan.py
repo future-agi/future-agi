@@ -823,6 +823,57 @@ def execution_files(manifest, authorization=None, raw_manifest=None):
     return authorization.execution_deployment["files"]
 
 
+def _layout_default_services(
+    mode: str, *, layout_path: Optional[Path] = None
+) -> Set[str]:
+    """Default (non-profiled) services declared by this release's layout."""
+
+    if mode != "standalone":
+        return set()
+    path = layout_path or Path(__file__).with_name("automatic-layout.json")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    services = data.get("services")
+    if not isinstance(services, Mapping):
+        return set()
+    return {
+        str(name)
+        for name, spec in services.items()
+        if isinstance(spec, Mapping) and not (spec.get("profiles") or [])
+    }
+
+
+def missing_default_services(
+    mode: str,
+    active_services: Mapping[str, Any],
+    *,
+    layout_path: Optional[Path] = None,
+) -> List[str]:
+    """Default services of this release's layout that `active_services` omits."""
+
+    return sorted(
+        _layout_default_services(mode, layout_path=layout_path) - set(active_services)
+    )
+
+
+def _missing_default_services_reason(
+    missing_services: Sequence[str],
+    target: str,
+) -> str:
+    """Why an install whose compose file omits newly added default service(s) needs a manual update."""
+
+    one = len(missing_services) == 1
+    named = _join(missing_services)
+    return (
+        f"release {target} adds {named} as {'a default service' if one else 'default services'}, "
+        "which this install's compose file does not run: a newly added default service is a layout change "
+        "that needs a manual update (changing only the image version is not supported). "
+        f"Update the checkout's compose files to {target} and update manually ({INSTALL_UPGRADE_DOC})"
+    )
+
+
 def loaded_apparmor_profiles() -> Optional[Set[str]]:
     """The AppArmor profiles this host has loaded, or None when it cannot tell.
 
@@ -1406,6 +1457,23 @@ def build_plan(
                         "",
                     ),
                 )
+            elif not info["configured"]:
+                # The env key is unset or empty, so the version tag came from the compose file's default
+                # (${VAR:-vX.Y.Z}), not from an operator editing the env file without restarting. Use the
+                # running container's version label when present; still refuse mixed running versions.
+                if len(labels) == 1:
+                    current, source = (
+                        labels[0],
+                        f"running image ({info['variable']} unset in {env_name})",
+                    )
+                elif len(labels) > 1:
+                    current, source = None, ""
+                    if info["variable"] not in dropped_keys and not stack_reasons:
+                        reasons.append(
+                            f"{name} containers run different versions ({', '.join(labels)})"
+                        )
+                else:
+                    source = f"compose default ({info['variable']} unset in {env_name})"
             elif labels and info["variable"] not in dropped_keys and not stack_reasons:
                 # (With the stack reasons, the env file may be another stack's: their remedy comes first.)
                 _env_mismatch(
@@ -1698,6 +1766,26 @@ def build_plan(
             drift.append(path)
     if drift and not ahead:
         reasons.append(_drift_reason(installation, drift, target, newer_release))
+
+    target_files = (manifest.get("deployment") or {}).get("files") or {}
+    compose_kept = deployment_authorization is not None and files.get(
+        "docker-compose.yml"
+    ) != target_files.get("docker-compose.yml")
+    if (
+        installation.mode == "standalone"
+        and components
+        and not ahead
+        and not stack_reasons
+    ):
+        missing_default = missing_default_services(installation.mode, active_services)
+        if missing_default and (
+            compose_kept
+            or (
+                "docker-compose.yml" in drift
+                and {"app", "postgres", "clickhouse"} <= set(active_services)
+            )
+        ):
+            reasons.append(_missing_default_services_reason(missing_default, target))
 
     # The example names the release's settings only once the checkout matches the release. With the stack reasons
     # the env file may be another stack's (a production install checked without --production, say): their remedy

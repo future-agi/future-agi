@@ -19,7 +19,7 @@ func newStoredStreamGateway(t *testing.T, event, response string, block bool) *p
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprint(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_stream_stored\",\"status\":\"in_progress\"}}\n\n")
+		fmt.Fprint(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_stream_stored\",\"status\":\"in_progress\",\"store\":false}}\n\n")
 		w.(http.Flusher).Flush()
 		if event != "" {
 			terminal := fmt.Sprintf("event: %s\ndata: {\"type\":%q,\"response\":%s}\n\n", event, event, response)
@@ -42,21 +42,23 @@ func TestResponsesStream_StoredResponseLifecycle(t *testing.T) {
 	// the upstream's store echo: some upstreams (OpenRouter) echo store false
 	// on every response, so a client that asked to store keeps it.
 	echoedStoreFalse := strings.Replace(storedStreamResponse, `"object":"response"`, `"object":"response","store":false`, 1)
+	// The client is told that it is kept.
+	saysKept := strings.Replace(echoedStoreFalse, `"store":false`, `"store":true`, 1)
 	for _, tc := range []struct {
-		name, store, response string
+		name, store, response, want string
 	}{
-		{"default storage", "", storedStreamResponse},
-		{"explicit storage", `,"store":true`, storedStreamResponse},
-		{"explicit storage, upstream echoes store false", `,"store":true`, echoedStoreFalse},
-		{"default storage, upstream echoes store false", "", echoedStoreFalse},
+		{"default storage", "", storedStreamResponse, storedStreamResponse},
+		{"explicit storage", `,"store":true`, storedStreamResponse, storedStreamResponse},
+		{"explicit storage, upstream echoes store false", `,"store":true`, echoedStoreFalse, saysKept},
+		{"default storage, upstream echoes store false", "", echoedStoreFalse, saysKept},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := newStoredStreamGateway(t, "response.completed", tc.response, false)
 			body := `{"model":"gpt-4o","input":"hi","stream":true` + tc.store + `}`
 			created := objCall(t, g.srv, http.MethodPost, "/v1/responses", postBlockKey, body,
 				map[string]string{"x-api-key": postBlockOpsKey})
-			if created.Code != http.StatusOK || !strings.Contains(created.Body.String(), "response.completed") {
-				t.Fatalf("stream did not complete: %d %s", created.Code, created.Body.String())
+			if created.Code != http.StatusOK || !strings.Contains(created.Body.String(), `"type":"response.completed","response":`+tc.want) {
+				t.Fatalf("stream did not complete with %s: %d %s", tc.want, created.Code, created.Body.String())
 			}
 			path := "/v1/responses/resp_stream_stored"
 			for _, method := range []string{http.MethodGet, http.MethodDelete} {
@@ -66,7 +68,7 @@ func TestResponsesStream_StoredResponseLifecycle(t *testing.T) {
 				}
 			}
 			got := objCall(t, g.srv, http.MethodGet, path, postBlockKey, "", nil)
-			if got.Code != http.StatusOK || got.Body.String() != tc.response {
+			if got.Code != http.StatusOK || got.Body.String() != tc.want {
 				t.Fatalf("GET completed response: %d %s; want the complete native response object", got.Code, got.Body.String())
 			}
 			store := g.srv.handlers.responsesStore
@@ -100,7 +102,7 @@ func TestResponsesStream_DoesNotStoreUnretainedAnswers(t *testing.T) {
 		{"request opts out even without echoed store", `,"store":false`, "response.completed", storedStreamResponse, false},
 		{"no terminal event", "", "", "", false},
 		{"failed response", "", "response.failed", strings.Replace(storedStreamResponse, `"status":"completed"`, `"status":"failed"`, 1), false},
-		{"incomplete response", "", "response.incomplete", strings.Replace(storedStreamResponse, `"status":"completed"`, `"status":"incomplete"`, 1), false},
+		{"incomplete response", "", "response.incomplete", strings.Replace(storedStreamResponse, `"status":"completed"`, `"status":"incomplete","store":false`, 1), false},
 		{"missing response", "", "response.completed", "null", false},
 		{"malformed response", "", "response.completed", "{", false},
 		{"output blocked", "", "response.completed", storedStreamResponse, true},
@@ -114,6 +116,13 @@ func TestResponsesStream_DoesNotStoreUnretainedAnswers(t *testing.T) {
 			}
 			if tc.block && (!strings.Contains(created.Body.String(), "content_blocked") || strings.Contains(created.Body.String(), "response.completed")) {
 				t.Fatalf("output policy did not withhold the completed response: %s", created.Body.String())
+			}
+			// The first event says what the client asked for (a blocked answer has
+			// none). The last one never says that a response which is not kept is
+			// stored.
+			first, last, _ := strings.Cut(created.Body.String(), "\n\n")
+			if asked := tc.requestStore == "" && !tc.block; strings.Contains(first, `"store":true`) != asked || strings.Contains(last, `"store":true`) {
+				t.Errorf("store in the first event should be %t, and never true in the last: %s", asked, created.Body.String())
 			}
 			path := "/v1/responses/resp_stream_stored"
 			if got := objCall(t, g.srv, http.MethodGet, path, postBlockKey, "", nil); got.Code != http.StatusNotFound {
