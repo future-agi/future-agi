@@ -1,4 +1,5 @@
 import re
+import uuid
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -213,6 +214,7 @@ class TestAIEvalWriterCodeFormat:
     @pytest.fixture(autouse=True)
     def _code_on(self, settings):
         settings.AGENT_PLAYGROUND_CODE_NODE_ENABLED = True
+        settings.AGENT_PLAYGROUND_CODE_NODE_ORG_IDS = frozenset({"*"})
 
     def test_code_format_returns_code_without_fence(self, auth_client):
         with _patch_llm(
@@ -428,13 +430,48 @@ class TestAIEvalWriterCodeFormat:
         llm_cls.assert_not_called()
 
 
+@pytest.mark.django_db
+def test_code_format_refused_for_an_organization_not_enabled(auth_client, settings):
+    settings.AGENT_PLAYGROUND_CODE_NODE_ENABLED = True
+    settings.AGENT_PLAYGROUND_CODE_NODE_ORG_IDS = frozenset({str(uuid.uuid4())})
+    with _patch_llm("x = 1") as llm_cls:
+        response = auth_client.post(
+            URL,
+            {"description": "x", "output_format": "code", "language": "python"},
+            format="json",
+        )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["message"] == CODE_NODE_DISABLED_MESSAGE
+    llm_cls.assert_not_called()
+
+
+def test_service_refuses_code_without_an_organization(settings):
+    settings.AGENT_PLAYGROUND_CODE_NODE_ENABLED = True
+    settings.AGENT_PLAYGROUND_CODE_NODE_ORG_IDS = frozenset({"*"})
+    with _patch_llm("x = 1") as llm_cls:
+        with pytest.raises(ValueError, match=re.escape(CODE_NODE_DISABLED_MESSAGE)):
+            generate_eval_prompt(
+                description="x", output_format="code", language="python"
+            )
+    llm_cls.assert_not_called()
+
+
 def test_service_rejects_code_without_language(settings):
     settings.AGENT_PLAYGROUND_CODE_NODE_ENABLED = True
+    settings.AGENT_PLAYGROUND_CODE_NODE_ORG_IDS = frozenset({"*"})
     with _patch_llm("") as llm_cls:
         with pytest.raises(ValueError, match="Invalid language"):
-            generate_eval_prompt(description="x", output_format="code")
+            generate_eval_prompt(
+                description="x", output_format="code", organization="org-a"
+            )
         with pytest.raises(ValueError, match="Invalid language"):
-            generate_eval_prompt(description="x", output_format="code", language="ruby")
+            generate_eval_prompt(
+                description="x",
+                output_format="code",
+                language="ruby",
+                organization="org-a",
+            )
     llm_cls.assert_not_called()
 
 
@@ -443,7 +480,10 @@ def test_service_rejects_code_when_disabled(settings):
     with _patch_llm("") as llm_cls:
         with pytest.raises(ValueError, match=re.escape(CODE_NODE_DISABLED_MESSAGE)):
             generate_eval_prompt(
-                description="x", output_format="code", language="python"
+                description="x",
+                output_format="code",
+                language="python",
+                organization="org-a",
             )
     llm_cls.assert_not_called()
 
@@ -451,9 +491,13 @@ def test_service_rejects_code_when_disabled(settings):
 @pytest.mark.parametrize("language", CODE_LANGUAGES)
 def test_every_code_language_builds_a_request(settings, language):
     settings.AGENT_PLAYGROUND_CODE_NODE_ENABLED = True
+    settings.AGENT_PLAYGROUND_CODE_NODE_ORG_IDS = frozenset({"*"})
     with _patch_llm("x = 1") as llm_cls:
         result = generate_eval_prompt(
-            description="x", output_format="code", language=language
+            description="x",
+            output_format="code",
+            language=language,
+            organization="org-a",
         )
 
     assert result == {"code": "x = 1"}

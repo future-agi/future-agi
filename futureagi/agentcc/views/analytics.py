@@ -7,6 +7,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import GenericViewSet
 
 from agentcc.models import AgentccRequestLog, AgentccRequestMetricBucket
+from agentcc.request_log_scope import OrganizationRequestLogScopeMixin
 from agentcc.serializers.request_log import AgentccRequestLogSerializer
 from agentcc.serializers.request_queries import GatewayOverviewQuerySerializer
 from agentcc.services.analytics import (
@@ -22,7 +23,6 @@ from agentcc.services.analytics import (
     parse_time_range,
 )
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -37,12 +37,15 @@ def _parse_int(value, default):
         return default
 
 
-class AgentccAnalyticsViewSet(BaseModelViewSetMixinWithUserOrg, GenericViewSet):
+class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
     """Analytics endpoints for the Agentcc gateway dashboard.
 
     All endpoints are read-only GET actions that aggregate data from
-    AgentccRequestLog. The base mixin handles organization/workspace
-    scoping automatically.
+    AgentccRequestLog. They read the rows the Logs view reads
+    (``OrganizationRequestLogScopeMixin``): an active Owner or Admin counts
+    the organization's logs, which ingestion writes with no workspace,
+    whichever workspace is selected; anyone else gets the shared mixin's
+    organization and workspace scope.
     """
 
     permission_classes = [IsAuthenticated]
@@ -61,7 +64,7 @@ class AgentccAnalyticsViewSet(BaseModelViewSetMixinWithUserOrg, GenericViewSet):
     def get_metric_buckets(self):
         """Counters of requests whose log is not stored, scoped as the request logs are.
 
-        The base mixin's organization and workspace scoping is applied to the
+        The request logs' organization and workspace scoping is applied to the
         counter table, with the same api_key_id filter.
         """
         request_logs = self.queryset

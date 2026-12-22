@@ -85,6 +85,10 @@ from .harness_versioning import (
     HarnessTaskSplitChoice,
     TaskSplit,
 )
+from .harness_versioning_backfill import (
+    HarnessVersioningBackfillOutcome,
+    HarnessVersioningBackfillProgress,
+)
 from .hosted_harness import (
     HostedHarnessArtifact,
     HostedHarnessAttempt,
@@ -258,4 +262,9 @@ __all__ += ["SuiteSchedule", "SuiteScheduleRun"]
 from .harness_release import ReleaseVisibility  # noqa: E402
 from .harness_release_publishing import HarnessEnvironmentInstall  # noqa: E402
 
-__all__ += ["ReleaseVisibility", "HarnessEnvironmentInstall"]
+__all__ += [
+    "ReleaseVisibility",
+    "HarnessEnvironmentInstall",
+    "HarnessVersioningBackfillOutcome",
+    "HarnessVersioningBackfillProgress",
+]
