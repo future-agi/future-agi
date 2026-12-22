@@ -1,0 +1,170 @@
+{
+  "created": {
+    "dataset_id": "dataset-1",
+    "name": "Answer 2",
+    "config": {
+      "model": "hd/1024-x-1792/dall-e-3",
+      "run_prompt_config": {
+        "modelName": "hd/1024-x-1792/dall-e-3",
+        "logoUrl": "/icons/settings/openai.png",
+        "providers": "openai",
+        "isAvailable": true,
+        "model_name": "hd/1024-x-1792/dall-e-3",
+        "is_available": true,
+        "logo_url": "/icons/settings/openai.png",
+        "best_for": [
+          "professional creative assets"
+        ],
+        "use_case": null,
+        "cutoff": null,
+        "rate_limits": {
+          "requests_per_minute": 10
+        },
+        "latency": 90,
+        "pricing": {
+          "per_image": 0.12
+        },
+        "type": "image_generation",
+        "modelType": "",
+        "model_type": "image",
+        "booleans": {},
+        "dropdowns": {
+          "size": "1024x1024",
+          "quality": "standard",
+          "style": "vivid"
+        }
+      },
+      "voice_input_column": "",
+      "concurrency": 5,
+      "messages": [
+        {
+          "role": "system",
+          "content": [
+            {
+              "type": "text",
+              "text": ""
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Reply to {{question-column}}"
+            }
+          ]
+        }
+      ],
+      "response_format": "text",
+      "tools": [],
+      "prompt": "",
+      "prompt_version": "",
+      "run_type": "",
+      "output_format": "image"
+    }
+  },
+  "edited": {
+    "column_id": "column-1",
+    "dataset_id": "dataset-1",
+    "name": "Answer 2",
+    "config": {
+      "model": "hd/1024-x-1792/dall-e-3",
+      "run_prompt_config": {
+        "modelName": "hd/1024-x-1792/dall-e-3",
+        "logoUrl": "/icons/settings/openai.png",
+        "providers": "openai",
+        "isAvailable": true,
+        "modelType": "",
+        "outputFormat": "image",
+        "model_type": "image",
+        "dropdowns": {
+          "size": "1024x1024",
+          "quality": "standard",
+          "style": "vivid"
+        },
+        "voice_id": ""
+      },
+      "voice_input_column": "",
+      "concurrency": 5,
+      "messages": [
+        {
+          "role": "system",
+          "content": [
+            {
+              "type": "text",
+              "text": ""
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Reply to {{question-column}}"
+            }
+          ]
+        }
+      ],
+      "response_format": "text",
+      "tools": [],
+      "prompt": "",
+      "prompt_version": "",
+      "output_format": "image"
+    },
+    "scope": "changed"
+  },
+  "renamed": {
+    "column_id": "column-1",
+    "dataset_id": "dataset-1",
+    "name": "Renamed answer",
+    "config": {
+      "model": "hd/1024-x-1792/dall-e-3",
+      "run_prompt_config": {
+        "modelName": "hd/1024-x-1792/dall-e-3",
+        "logoUrl": "/icons/settings/openai.png",
+        "providers": "openai",
+        "isAvailable": true,
+        "modelType": "",
+        "outputFormat": "image",
+        "model_type": "image",
+        "booleans": {},
+        "dropdowns": {
+          "size": "1024x1024",
+          "quality": "standard",
+          "style": "vivid"
+        },
+        "voice_id": ""
+      },
+      "voice_input_column": "",
+      "concurrency": 5,
+      "messages": [
+        {
+          "role": "system",
+          "content": [
+            {
+              "type": "text",
+              "text": ""
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Reply to {{question-column}}"
+            }
+          ]
+        }
+      ],
+      "response_format": "text",
+      "tools": [],
+      "prompt": "",
+      "prompt_version": "",
+      "output_format": "image"
+    },
+    "scope": "changed"
+  }
+}
