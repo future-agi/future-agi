@@ -22,7 +22,8 @@ def _matches_mcp_internal_secret(request) -> bool:
     provided = (request.headers.get("X-Agentcc-MCP-Internal") or "").strip()
     if not provided:
         return False
-    return hmac.compare_digest(provided, expected)
+    # Bytes: compare_digest refuses non-ASCII text.
+    return hmac.compare_digest(provided.encode(), expected.encode())
 
 
 def _is_authorized_gateway_or_staff(request) -> bool:
@@ -42,7 +43,7 @@ def _is_authorized_gateway_or_staff(request) -> bool:
     if not auth.startswith("Bearer "):
         return False
     token = auth[7:].strip()
-    return hmac.compare_digest(token, expected)
+    return hmac.compare_digest(token.encode(), expected.encode())
 
 
 class ManagedToolPriceCardsInternalView(APIView):

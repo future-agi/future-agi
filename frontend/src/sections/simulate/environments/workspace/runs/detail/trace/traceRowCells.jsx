@@ -14,6 +14,7 @@ import {
 } from "../../../scenarios/ScenarioTableCells";
 import {
   CALL_DETAILS_COL_WIDTH,
+  EVAL_COL_MIN_WIDTH,
   REQUIRED_EVAL_COPY,
   TEXT_COL_WIDTH,
   bodyCellSx,
@@ -22,6 +23,7 @@ import {
   formatBackgroundNoise,
   isCallLive,
   isCallNotStarted,
+  metricColWidthSx,
   numCellSx,
   subGoalLabel,
   subGoalOutcome,
@@ -73,7 +75,12 @@ const hasPersonaDetails = (p) =>
 function WithAdornment({ adornment, children }) {
   if (!adornment) return children;
   return (
-    <Stack direction="row" alignItems="center" spacing={0.75}>
+    <Stack
+      direction="row"
+      alignItems="center"
+      justifyContent="flex-end"
+      spacing={0.75}
+    >
       {children}
       {adornment}
     </Stack>
@@ -515,7 +522,7 @@ export function TraceCell({
     }
     case "csat":
       return (
-        <TableCell sx={figureSx} onClick={open}>
+        <TableCell sx={{ ...figureSx, ...metricColWidthSx("csat") }} onClick={open}>
           <WithAdornment adornment={adornment}>
             <CsatValue
               value={t.csat}
@@ -533,7 +540,10 @@ export function TraceCell({
       const value =
         columnKey === "turns" ? (rawValue > 0 ? rawValue : null) : rawValue;
       return (
-        <TableCell sx={figureSx} onClick={open}>
+        <TableCell
+          sx={{ ...figureSx, ...metricColWidthSx(columnKey) }}
+          onClick={open}
+        >
           <WithAdornment adornment={adornment}>
             <MetricValue
               metric={columnKey}
@@ -608,7 +618,12 @@ export function EvalCell({ column, task: t, onOpen, adornment = null }) {
   return (
     <TableCell
       className="eval-cell"
-      sx={{ ...bodyCellSx, p: 0, position: "relative" }}
+      sx={{
+        ...bodyCellSx,
+        minWidth: EVAL_COL_MIN_WIDTH,
+        p: 0,
+        position: "relative",
+      }}
       onClick={onOpen ? () => onOpen(t) : undefined}
     >
       {cellResult?.score != null || cellResult?.label ? (

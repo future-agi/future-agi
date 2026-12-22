@@ -14296,7 +14296,7 @@ class TestDashboardQueryValidation:
 
         with (
             patch(
-                "tracer.views.dashboard.project_queryset_for_request",
+                "tracer.views.dashboard.project_queryset_for_stored_workspace",
                 side_effect=[
                     scoped_queryset([first_project_id, second_project_id]),
                     scoped_queryset([first_project_id]),

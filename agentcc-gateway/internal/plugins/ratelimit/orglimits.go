@@ -207,7 +207,7 @@ func shouldRefundEstimate(rc *models.RequestContext, fromPostPlugin bool) bool {
 	if rc == nil {
 		return true
 	}
-	if rc.Response != nil || rc.EmbeddingResponse != nil {
+	if rc.Response != nil || rc.EmbeddingResponse != nil || rc.ProviderUsage != nil || rc.WithheldUsage != nil {
 		return false
 	}
 	if !fromPostPlugin || len(rc.Errors) > 0 || rc.Flags.Timeout {
