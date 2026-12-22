@@ -282,3 +282,24 @@ def test_the_ask_engine_jobs_are_registered_with_the_worker():
     short_queue = registry.get_activities_for_queue("tasks_s")
     assert _ACTIVITY_WRAPPERS[run_ask._activity_name] in long_queue
     assert _ACTIVITY_WRAPPERS[settle_ask_later._activity_name] in short_queue
+
+
+def test_the_observe_media_purge_jobs_are_registered_with_the_worker():
+    """The redaction purge and the prefix sweep are enqueued only through lazy
+    imports, so the worker finds them through the registry's own list."""
+    from tfc.temporal.drop_in.decorator import _ACTIVITY_WRAPPERS
+    from tracer.tasks.media_purge import (
+        purge_observe_media,
+        sweep_observe_media_prefix,
+    )
+
+    assert "tracer.tasks.media_purge" in registry.TEMPORAL_ACTIVITY_MODULES
+    assert purge_observe_media._activity_name == "tracer.media.purge_project_media"
+    assert sweep_observe_media_prefix._activity_name == (
+        "tracer.media.sweep_media_prefix"
+    )
+    # The worker's wrappers are built when a queue's activities are first
+    # asked for, so ask before looking them up.
+    short_queue = registry.get_activities_for_queue("tasks_s")
+    assert _ACTIVITY_WRAPPERS[purge_observe_media._activity_name] in short_queue
+    assert _ACTIVITY_WRAPPERS[sweep_observe_media_prefix._activity_name] in short_queue

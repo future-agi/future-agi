@@ -1001,6 +1001,11 @@ fi
 FRESH_INSTALL=1
 if (( ${#STALE_VOLS[@]} > 0 && WIPE_VOLS == 0 )); then FRESH_INSTALL=0; fi
 write_secrets "$FRESH_INSTALL" "$DISTRIBUTED" "$project_name"
+# An upgraded install keeps the UI and LLM gateway on every interface when
+# they listen there now (bin/lib/ports.sh).
+if (( FRESH_INSTALL == 0 )); then
+  keep_wide_binds "$project_name"
+fi
 
 # ---------------- port preflight ----------------
 # Runs before the --no-up exit so port overrides land in .env even when

@@ -166,6 +166,29 @@ class TestWelcomeEmail:
             assert "Rotate this" not in body
         assert "Forgot password" in message.body
 
+    def test_stated_lifetime_matches_the_enforced_one(
+        self, django_capture_on_commit_callbacks
+    ):
+        from accounts.authentication import decrypt_message
+        from accounts.models.auth_token import (
+            WELCOME_LINK_CLAIM,
+            WELCOME_LINK_EXPIRATION_MINUTES,
+        )
+
+        user, _ = _signup_without_password(
+            "welcome-lifetime-owner@example.com", django_capture_on_commit_callbacks
+        )
+        mail.outbox = []
+
+        _send_welcome(user)
+
+        html = mail.outbox[0].alternatives[0][0]
+        payload = decrypt_message(LINK_RE.search(html).group(2))
+        assert payload[WELCOME_LINK_CLAIM] is True
+        days = WELCOME_LINK_EXPIRATION_MINUTES // (24 * 60)
+        assert days >= 1
+        assert f"expires after {days} day" in html
+
     def test_account_with_a_password_gets_no_welcome_email(self, user):
         mail.outbox = []
 
@@ -299,7 +322,7 @@ class TestWelcomeLinkSetsThePassword:
         from django.utils import timezone
 
         from accounts.models.auth_token import AuthToken
-        from accounts.views.signup import PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES
+        from accounts.views.signup import WELCOME_LINK_EXPIRATION_MINUTES
 
         user, _ = _signup_without_password(
             "expired-link-owner@example.com", django_capture_on_commit_callbacks
@@ -310,7 +333,7 @@ class TestWelcomeLinkSetsThePassword:
 
         AuthToken.objects.filter(user=user).update(
             last_used_at=timezone.now()
-            - timedelta(minutes=PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES + 1)
+            - timedelta(minutes=WELCOME_LINK_EXPIRATION_MINUTES + 1)
         )
 
         with patch(
@@ -325,6 +348,74 @@ class TestWelcomeLinkSetsThePassword:
 
         assert response.status_code == status.HTTP_403_FORBIDDEN
         assert "expired" in response.content.decode().lower()
+
+    def test_welcome_link_outlives_the_reset_lifetime(
+        self, api_client, django_capture_on_commit_callbacks
+    ):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from accounts.models.auth_token import AuthToken
+        from accounts.views.signup import PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES
+
+        user, _ = _signup_without_password(
+            "late-welcome-owner@example.com", django_capture_on_commit_callbacks
+        )
+        mail.outbox = []
+        _send_welcome(user)
+        uidb64, token = LINK_RE.search(mail.outbox[0].alternatives[0][0]).groups()
+
+        AuthToken.objects.filter(user=user).update(
+            last_used_at=timezone.now()
+            - timedelta(minutes=PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES + 1)
+        )
+
+        response = api_client.post(
+            f"/accounts/password-reset-confirm/{uidb64}/{token}/",
+            {"new_password": NEW_PASSWORD, "repeat_password": NEW_PASSWORD},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        user.refresh_from_db()
+        assert check_password(NEW_PASSWORD, user.password)
+
+    def test_forgot_password_link_keeps_the_reset_lifetime(
+        self, api_client, django_capture_on_commit_callbacks
+    ):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from accounts.authentication import decrypt_message
+        from accounts.models.auth_token import WELCOME_LINK_CLAIM, AuthToken
+        from accounts.services import password_reset
+        from accounts.views.signup import PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES
+
+        user, _ = _signup_without_password(
+            "late-reset-owner@example.com", django_capture_on_commit_callbacks
+        )
+        with patch.object(password_reset, "track_mixpanel_event"):
+            issued = password_reset.issue_password_reset(user.email)
+        assert issued is not None
+        assert WELCOME_LINK_CLAIM not in decrypt_message(issued.token)
+
+        AuthToken.objects.filter(id=issued.link_id).update(
+            last_used_at=timezone.now()
+            - timedelta(minutes=PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES + 1)
+        )
+
+        response = api_client.post(
+            f"/accounts/password-reset-confirm/{issued.uid}/{issued.token}/",
+            {"new_password": NEW_PASSWORD, "repeat_password": NEW_PASSWORD},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert "expired" in response.content.decode().lower()
+        user.refresh_from_db()
+        assert not user.has_usable_password()
 
 
 @pytest.mark.django_db
