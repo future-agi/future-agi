@@ -1315,6 +1315,9 @@ class EvaluationRunner:
                     logger.exception("Error closing feedback vector client")
         return all_examples
 
+    def _preview_diagnostics(self, log, value, response, mappings):
+        """Overridden by NativeEvaluationRunner for write-free preview diagnostics."""
+
     def _initialize_eval_metric(self, *, update_status=True):
         """Load metric metadata; batch row runners leave status to their task."""
         from evaluations.engine.version_switch import (

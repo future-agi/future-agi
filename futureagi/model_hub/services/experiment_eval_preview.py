@@ -52,9 +52,13 @@ def preview_evaluation(request):
         )
         if item is None:
             raise ValueError("Saved version item is unavailable in this dataset.")
-        row = Row.no_workspace_objects.filter(
-            pk=item.legacy_row_id, dataset=dataset, deleted=False
-        ).first()
+        row = (
+            Row.no_workspace_objects.filter(
+                pk=item.legacy_row_id, dataset=dataset, deleted=False
+            ).first()
+            if item.legacy_row_id is not None
+            else None
+        )
         values = item.input.get("values") if isinstance(item.input, dict) else None
         if row is None or not isinstance(values, dict):
             raise ValueError("Saved item has no available source row or values.")
