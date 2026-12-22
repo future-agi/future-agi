@@ -5876,8 +5876,8 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         if self._has_simulation_filter() and isinstance(agg_start, datetime):
             sim_child_start_param = "sim_child_start_date"
             params[sim_child_start_param] = agg_start - timedelta(days=1)
-        filter_fragment = with_simulation_filter(
-            f"AND {extra_where}" if extra_where else "",
+        simulation_where = with_simulation_filter(
+            "",
             simulation_filter=self.simulation_filter,
             table=self.TABLE,
             project_filter_sql=self.project_filter_sql(),
@@ -5890,6 +5890,11 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         if self.project_version_id:
             pv_fragment = "AND project_version_id = %(project_version_id)s"
             params["project_version_id"] = self.project_version_id
+
+        root_predicate = "(parent_span_id IS NULL OR parent_span_id = '')"
+        having_predicate = (
+            f"{root_predicate} AND ({extra_where})" if extra_where else root_predicate
+        )
 
         identity_columns = (
             "project_id, trace_id" if self.project_ids is not None else "trace_id"
@@ -5909,7 +5914,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
                 sum(total_tokens) AS trace_tokens,
                 maxIf(
                     latency_ms,
-                    parent_span_id IS NULL OR parent_span_id = ''
+                    {root_predicate}
                 ) AS trace_latency
             FROM {self.TABLE}
             {project_filter}
@@ -5917,9 +5922,9 @@ class TraceListQueryBuilder(BaseQueryBuilder):
               AND {TIME_FILTER_COLUMN} >= %(start_date)s
               AND {TIME_FILTER_COLUMN} < %(end_date)s{datetime_fragment}
               {pv_fragment}
-              {filter_fragment}
+              {simulation_where}
             GROUP BY {identity_columns}
-            HAVING countIf(parent_span_id IS NULL OR parent_span_id = '') > 0
+            HAVING countIf({having_predicate}) > 0
         )
         """
         return filtered_window_statement(query, params, self.filters)

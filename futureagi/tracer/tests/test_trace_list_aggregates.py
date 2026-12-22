@@ -36,13 +36,35 @@ class TestTraceListBuildAggregateQuery:
         assert "maxIf(" in query
         assert "latency_ms" in query
         assert "sum(latency_ms)" not in query
-        assert "HAVING countIf(parent_span_id IS NULL OR parent_span_id = '') > 0" in (
+        assert "HAVING countIf((parent_span_id IS NULL OR parent_span_id = '')) > 0" in (
             query
         )
         assert "if(count() = 0, 0.0, avg(trace_cost)) AS avg_cost" in query
         assert "if(count() = 0, 0.0, avg(trace_tokens)) AS avg_tokens" in query
         assert "if(count() = 0, 0.0, avg(trace_latency)) AS avg_latency" in query
         assert params["project_id"] == project_id
+
+    def test_root_filter_applied_in_having_keeps_child_spans_in_group_by(self) -> None:
+        builder = TraceListQueryBuilderV2(
+            project_id=str(uuid.uuid4()),
+            filters=[
+                {
+                    "column_id": "trace_name",
+                    "filter_config": {
+                        "filter_type": "string",
+                        "filter_op": "eq",
+                        "filter_value": "checkout",
+                    },
+                }
+            ],
+        )
+
+        query, _params = builder.build_aggregate_query()
+
+        where_part, having_part = query.split("GROUP BY", 1)
+        assert "trace_name" not in where_part
+        assert "HAVING countIf(" in having_part
+        assert "trace_name" in having_part
 
     def test_aggregates_preserve_multi_project_identity(self) -> None:
         project_ids = [str(uuid.uuid4()), str(uuid.uuid4())]
