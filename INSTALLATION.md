@@ -1588,6 +1588,14 @@ git pull
 ./bin/install            # add --from-source if you run a branch from source
 ```
 
+If you are upgrading a **Standalone** install from an earlier release that
+bundled MinIO (up to v1.68), `./bin/install` (and `.\bin\install.ps1`) checks
+the `app-data` volume before restarting anything, stops while the previous
+release keeps serving your files, and prints the exact
+`deploy/standalone/migrate-object-store --to-image ...` command to run before
+re-running the installer. See
+[Standalone: moving uploads to the new object store](#upgrading) below.
+
 Re-running the installer keeps your `.env` secrets, adds new keys from
 `.env.example`, stays on the setup `.env` records, pulls the images `.env`
 selects and waits for the stack to be ready. Migrations run automatically on
@@ -1712,13 +1720,14 @@ S3 storage (`STORAGE_BACKEND=s3` or `gcs`) need nothing.
 Until it runs, object storage stays off and the rest of the app keeps running:
 uploads fail, and the app container's health check, which also probes object
 storage on `:9005`, fails, so Docker reports the container unhealthy once the
-check's start period ends. `./bin/update` never runs the migration, but a
-manual `./bin/update apply` checks for it before it restarts anything: while
-the `app-data` volume still holds MinIO's files (or a migration that stopped
-part way), it stops, puts the version keys in `.env` back, keeps the release
-you came from running with your files, and prints the command below. Run the
-script, then `./bin/update apply` again. `./bin/install` and a plain
-`docker compose up -d` do not check: they start this release with object
+check's start period ends. Neither `./bin/update` nor `./bin/install` (or
+`.\bin\install.ps1`) runs the migration automatically, and both check for it
+before restarting anything: while the `app-data` volume still holds MinIO's
+files (or a migration that stopped part way), they stop, keep the release you
+came from running with your files (`./bin/update apply` also puts the version
+keys in `.env` back), and print the exact command below. Run the script, then
+re-run `./bin/update apply` or `./bin/install` (`.\bin\install.ps1`). Only a
+plain `docker compose up -d` does not check: it starts this release with object
 storage off until you run the script. An automatic update (enrolled with
 `./bin/update setup --mode apply`) waits for every container to report
 healthy, which the app container does not while object storage is off, so
@@ -1809,17 +1818,25 @@ futureagi/standalone:vX.Y.Z`.
 If you upgraded first and see the message above, run the script now (it stops
 the app), then start the stack again with `docker compose up -d`.
 
-It refuses, after it stops the app but before it writes anything, a bucket
-with versioning (add `--latest-only` to copy the current version of each
-object), encrypted objects, and object names a directory tree cannot hold,
-such as `a` and `a/b` in one bucket; it lists them by bucket. Releases that
-create the Omega Hub bucket (`omega-hub`) create it with versioning, so on
-those installs run it with `--latest-only`: older versions of Hub bundles are
-not copied, and stay in `/data/objects.minio-legacy` until `--remove-legacy`. A bucket's access policy is copied when
-the new store accepts it. One it refuses is left out, and the bucket has no
-policy until the app's next upload to it: on the bundled store the app then
-writes the bucket's whole policy, as it does for any bucket there that has
-none. Unfinished multipart uploads are not copied.
+Before stopping the app container, the script checks the running store for
+buckets with versioning, encrypted objects, and object names a directory tree
+cannot hold (such as `a` and `a/b` in one bucket). Releases that create the
+Omega Hub bucket (`omega-hub`) create it with versioning enabled: when a
+versioned bucket holds no older object versions or delete markers, the
+migration proceeds without `--latest-only`. When older versions or delete
+markers exist, the script refuses before stopping the app, prints what
+`--latest-only` would drop, and prints the exact `--latest-only` command to
+run (older versions stay in `/data/objects.minio-legacy` until
+`--remove-legacy`). If the migration stops or fails before the swap after
+stopping a running app container, it restarts the app container automatically
+so the previous release stays running with `/data/objects` unchanged. A
+bucket's access policy is copied when the new store accepts it; when VersityGW
+refuses an older MinIO bucket policy (such as one carrying
+`aws:principaltype`), the migration verifies the old policy's public scope,
+writes the application's equivalent VersityGW policy without widening access,
+and checks that a sample public object is readable while a sample private
+object stays denied (refusing if the old policy cannot be expressed safely).
+Unfinished multipart uploads are not copied.
 
 To go back to the release you came from, put MinIO's files back first, then
 roll back as usual (`./bin/update rollback --yes`, or set the version in `.env`
