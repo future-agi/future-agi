@@ -249,6 +249,12 @@ class TestDirectCallEvidence(IsolatedAsyncioTestCase):
         self.assertIs(result, response)
         self.count.assert_not_called()
 
+    def test_active_job_ignores_unconfigured_mock_manager(self):
+        self.assertIsNone(meter.active_job(None))
+        self.assertIsNone(meter.active_job(AsyncMock()))
+        job = make_job("generate")
+        self.assertIs(meter.active_job(SimpleNamespace(direct_job=job)), job)
+
 
 class TestDirectProviderIntegration(IsolatedAsyncioTestCase):
     def test_existing_model_rates_and_final_usage_are_per_ordinal(self):

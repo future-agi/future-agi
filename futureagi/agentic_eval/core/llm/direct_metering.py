@@ -10,6 +10,11 @@ import structlog
 logger = structlog.get_logger(__name__)
 
 
+def active_job(manager):
+    job = getattr(manager, "direct_job", None)
+    return job if getattr(job, "kind", None) in ("generate", "improve") else None
+
+
 def check_live(job):
     if job is not None and (job.stop_requested or job.denied or job.outcome):
         # Agent stages and provider retry loops catch Exception. A partial

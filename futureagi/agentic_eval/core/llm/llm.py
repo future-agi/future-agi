@@ -1869,7 +1869,7 @@ class LLM:
         """
         if self.provider == "xai" and not self._managed_route_active():
             self._require_direct_client("llm_client_async")
-        direct_job = getattr(ws_manager, "direct_job", None)
+        direct_job = direct_metering.active_job(ws_manager)
         direct_metering.check_live(direct_job)
         tried_alternate_format = False
         payload = self._prepare_completion_payload(
