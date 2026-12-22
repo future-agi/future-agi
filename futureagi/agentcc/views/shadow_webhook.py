@@ -5,8 +5,8 @@ import uuid
 from typing import Any
 
 import structlog
+from django.conf import settings
 from django.db.models import F
-from rest_framework import status
 from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
 
@@ -24,12 +24,16 @@ from tfc.utils.general_methods import GeneralMethods
 logger = structlog.get_logger(__name__)
 
 _UNSET = object()
-AGENTCC_WEBHOOK_SECRET: Any = _UNSET
+AGENTCC_WEBHOOK_SECRET: object = _UNSET
 
 
-def _configured_webhook_secret() -> str:
+def _get_webhook_secret() -> str:
+    """Resolve the webhook shared secret at request time."""
     if AGENTCC_WEBHOOK_SECRET is not _UNSET:
         return str(AGENTCC_WEBHOOK_SECRET or "")
+    configured = getattr(settings, "AGENTCC_WEBHOOK_SECRET", None)
+    if configured is not None:
+        return str(configured)
     return os.environ.get("AGENTCC_WEBHOOK_SECRET", "")
 
 
@@ -157,28 +161,18 @@ class ShadowResultWebhookView(APIView):
         responses={
             200: WebhookIngestResponseSerializer,
             400: AgentccErrorResponseSerializer,
-            401: AgentccErrorResponseSerializer,
             500: AgentccErrorResponseSerializer,
-            503: AgentccErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
     def post(self, request):
-        expected_secret = _configured_webhook_secret()
-        if not expected_secret:
-            return self._gm.custom_error_response(
-                status.HTTP_503_SERVICE_UNAVAILABLE,
-                "Webhook secret not configured",
-                code="webhook_not_configured",
-            )
+        expected_secret = _get_webhook_secret()
         provided = request.headers.get("X-Webhook-Secret", "")
         # Compared as bytes: compare_digest refuses non-ASCII str input.
-        if not hmac.compare_digest(provided.encode(), expected_secret.encode()):
-            return self._gm.custom_error_response(
-                status.HTTP_401_UNAUTHORIZED,
-                "Invalid webhook secret",
-                code="invalid_webhook_secret",
-            )
+        if not expected_secret or not hmac.compare_digest(
+            provided.encode(), expected_secret.encode()
+        ):
+            return self._gm.bad_request("Invalid webhook secret")
 
         results = request.validated_data.get("results", [])
         if not results:

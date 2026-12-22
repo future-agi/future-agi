@@ -152,10 +152,10 @@ WARNING  Bundled datastores run as single replicas with no backups, for evaluati
 DEPRECATED secrets.eeLicenseKey: move the key to license.existingSecret (or license.key).
 {{- end }}
 {{- $proxy := $v.global.proxy | default dict }}
-{{- if or $proxy.httpProxy $proxy.httpsProxy }}
+{{- if or $proxy.existingSecret $proxy.httpProxy $proxy.httpsProxy }}
 {{- /* host:port only: the URL may carry a login. */}}
 
-NOTE     Outbound traffic goes through the proxy {{ include "futureagi.urlHost" ($proxy.httpsProxy | default $proxy.httpProxy) }}; NO_PROXY covers the release's
+NOTE     Outbound traffic goes through the proxy {{ if $proxy.existingSecret }}(from Secret {{ $proxy.existingSecret }}){{ else }}{{ include "futureagi.urlHost" ($proxy.httpsProxy | default $proxy.httpProxy) }}{{ end }}; NO_PROXY covers the release's
          Services and datastores. The LLM gateway (agentcc-gateway) uses the proxy for every
          decision call (System One and OpenAI-format, including organization providers and the
          caller's own key) and its speech relay; its chat providers connect directly, so allow its
@@ -255,4 +255,12 @@ NOTE     API keys are verified with FI_API_SECRET_PEPPER from the Secret {{ $v.s
 NOTE     code-executor and the pods that call it read CODE_EXECUTOR_API_TOKEN from the Secret
          {{ $v.secrets.existingSecret }}. Without that key they start, but every code eval is
          refused: add it (e.g. openssl rand -hex 32).
+{{- end }}
+{{- $proxy := $v.global.proxy | default dict -}}
+{{- if and (not $proxy.existingSecret) (or (contains "@" (toString ($proxy.httpProxy | default ""))) (contains "@" (toString ($proxy.httpsProxy | default "")))) }}
+
+NOTE     global.proxy.httpProxy or global.proxy.httpsProxy contains embedded credentials.
+         Store authenticated proxy URLs in a Kubernetes Secret (keys httpProxy and/or httpsProxy)
+         and set global.proxy.existingSecret so they are referenced via secretKeyRef instead of
+         plaintext pod environment variables.
 {{- end }}
