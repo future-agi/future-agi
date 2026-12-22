@@ -207,6 +207,7 @@ from simulate.services.hosted_sandbox.guest_files import (
     probe_reports_absence,
     read_archive_bytes,
 )
+from simulate.services.hosted_sandbox.session_commands import chat_isolation_probe
 from simulate.services.prebuild_gate import (
     _ANALYZER_FAULT_ERRORS,
     PREBUILD_MAX_FILE_BYTES,
@@ -313,6 +314,12 @@ _CHAT_RUNTIME_PATH = (
     "/opt/rabbitmq/sbin:/opt/node22/bin:/usr/local/sbin:/usr/local/bin:"
     "/usr/sbin:/usr/bin:/sbin:/bin"
 )
+
+
+def _require_session_isolation() -> bool:
+    return bool(getattr(settings, "RL_SESSION_REQUIRE_ISOLATION", False))
+
+
 _CHAT_POLICY_PATH = "/run/futureagi/chat-capabilities.yaml"
 # The execution-scoped authoring key (harness_authoring_meter.bind_authoring_key). Only
 # authoring processes receive it; ALK uses it only while keeping an authoring ledger.
@@ -9791,9 +9798,9 @@ class HostedHarnessGateway:
             # reviewed end with the entrypoint.
             if runs_entrypoint:
                 steps.append(entrypoint)
-            require_isolation = bool(
-                getattr(settings, "RL_SESSION_REQUIRE_ISOLATION", False)
-            ) and any(step.harness for step in steps)
+            require_isolation = _require_session_isolation() and any(
+                step.harness for step in steps
+            )
             request = SandboxCommandRequest(
                 command=" && ".join(step.command for step in steps),
                 env=authoring_exports,
@@ -10299,6 +10306,8 @@ class HostedHarnessGateway:
         chat_exports[_AUTHORING_DURATION_EXPORT] = _authoring_duration_export()
         if overlay is not None:
             chat_exports["PYTHONPATH"] = "/work/alk-chat-src"
+        # Explicit umask step only applies on the plain fallback path; under isolation
+        # each step already runs inside `sh -c 'umask 077; ...'`.
         chat_steps: list[SandboxCommandStep] = [SandboxCommandStep("umask 077")]
         preflight_cmd = authoring_preflight(simulator_env).removesuffix(" && ")
         if preflight_cmd:
@@ -10313,9 +10322,6 @@ class HostedHarnessGateway:
                 harness=True,
             )
         )
-        require_isolation = bool(
-            getattr(settings, "RL_SESSION_REQUIRE_ISOLATION", False)
-        )
         command = sandbox.process.execute_session_command(
             _CHAT_SESSION,
             SandboxCommandRequest(
@@ -10323,7 +10329,15 @@ class HostedHarnessGateway:
                 env=chat_exports,
                 command=" && ".join(step.command for step in chat_steps),
                 steps=tuple(chat_steps),
-                require_isolation=require_isolation,
+                require_isolation=_require_session_isolation(),
+                # Join mode: the live build sandbox was already locked down when its
+                # harness started; re-running `chmod -R go-rwx /work` here would strip
+                # group read bits that the handler user needs on `/work/source`.
+                lock_work=False,
+                isolation_probe=chat_isolation_probe(
+                    _CHAT_RUNTIME_PATH,
+                    pythonpath=chat_exports.get("PYTHONPATH"),
+                ),
                 run_async=True,
                 suppress_input_echo=True,
             ),
@@ -11350,9 +11364,6 @@ class HostedHarnessGateway:
                     harness=True,
                 )
             )
-            require_isolation = bool(
-                getattr(settings, "RL_SESSION_REQUIRE_ISOLATION", False)
-            )
             command = sandbox.process.execute_session_command(
                 _CHAT_SESSION,
                 SandboxCommandRequest(
@@ -11360,7 +11371,11 @@ class HostedHarnessGateway:
                     env=chat_exports,
                     command=" && ".join(step.command for step in chat_steps),
                     steps=tuple(chat_steps),
-                    require_isolation=require_isolation,
+                    require_isolation=_require_session_isolation(),
+                    isolation_probe=chat_isolation_probe(
+                        _CHAT_RUNTIME_PATH,
+                        pythonpath=chat_exports.get("PYTHONPATH"),
+                    ),
                     run_async=True,
                     suppress_input_echo=True,
                 ),
