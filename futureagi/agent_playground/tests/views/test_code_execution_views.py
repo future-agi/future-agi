@@ -678,3 +678,31 @@ class TestCodeNodeOrganizationSwitch:
             format="json",
         )
         assert response.status_code == status.HTTP_201_CREATED
+
+
+@pytest.mark.django_db
+def test_generic_node_test_endpoint_does_not_run_code(
+    authenticated_client, graph, graph_version, code_template, code_on, urlopen
+) -> None:
+    node = Node.no_workspace_objects.create(
+        graph_version=graph_version,
+        node_template=code_template,
+        type=NodeType.ATOMIC,
+        name="Code1",
+        config=dict(VALID_CONFIG),
+    )
+    response = authenticated_client.post(
+        reverse(
+            "graph-version-node-test",
+            kwargs={
+                "pk": str(graph.id),
+                "version_id": str(graph_version.id),
+                "node_id": str(node.id),
+            },
+        ),
+        {"inputs": {}},
+        format="json",
+    )
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "code test run" in str(response.data)
+    urlopen.assert_not_called()
