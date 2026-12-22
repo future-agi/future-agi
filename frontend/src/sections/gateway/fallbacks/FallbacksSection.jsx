@@ -27,11 +27,6 @@ import {
   Skeleton,
   Tooltip,
   Alert,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogContentText,
-  DialogActions,
 } from "@mui/material";
 import Section from "src/components/section";
 import { LoadingButton } from "@mui/lab";
@@ -41,6 +36,7 @@ import { GatewayEmptyState, GatewayPageFrame } from "../components/frame";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useFallbackRemoval } from "./hooks/useFallbackRemoval";
+import ConfirmDialog from "../components/ConfirmDialog";
 import { useUnsavedNavigationGuard } from "../connectors/hooks/useConnectorNavigationGuard";
 import {
   fallbackChainsOn,
@@ -1422,30 +1418,16 @@ const FallbacksSection = () => {
           </Stack>
         </Section>
       )}
-      <Dialog
+      <ConfirmDialog
         open={navGuard.open}
         onClose={navGuard.keepEditing}
-        maxWidth="xs"
-        fullWidth
-      >
-        <DialogTitle>Discard unsaved fallback changes?</DialogTitle>
-        <DialogContent>
-          <DialogContentText>
-            You have unsaved changes to your fallback and routing settings.
-            Leaving this page will discard them.
-          </DialogContentText>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={navGuard.keepEditing}>Keep editing</Button>
-          <Button
-            color="error"
-            variant="contained"
-            onClick={navGuard.discard}
-          >
-            Discard changes
-          </Button>
-        </DialogActions>
-      </Dialog>
+        onConfirm={navGuard.discard}
+        title="Discard unsaved fallback changes?"
+        message="You have unsaved changes to your fallback and routing settings. Leaving this page will discard them."
+        cancelLabel="Keep editing"
+        confirmLabel="Discard changes"
+        confirmColor="error"
+      />
     </ReadOnly.Provider>,
   );
 };

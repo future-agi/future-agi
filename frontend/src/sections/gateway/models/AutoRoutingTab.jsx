@@ -7,11 +7,6 @@ import {
   Box,
   Button,
   Chip,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogContentText,
-  DialogTitle,
   Divider,
   InputAdornment,
   Radio,
@@ -26,6 +21,7 @@ import { LoadingButton } from "@mui/lab";
 import { useQuery } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import { GatewayEmptyState } from "../components/frame";
+import ConfirmDialog from "../components/ConfirmDialog";
 import { useUnsavedNavigationGuard } from "../connectors/hooks/useConnectorNavigationGuard";
 import { gatewayAdminWhere } from "../constants/gatewayAdmin";
 import {
@@ -686,30 +682,16 @@ const AutoRoutingTab = ({
           Save changes
         </LoadingButton>
       </Box>
-      <Dialog
+      <ConfirmDialog
         open={navGuard.open}
         onClose={navGuard.keepEditing}
-        maxWidth="xs"
-        fullWidth
-      >
-        <DialogTitle>Discard unsaved auto routing changes?</DialogTitle>
-        <DialogContent>
-          <DialogContentText>
-            You have unsaved changes to auto routing. Leaving this page will
-            discard them.
-          </DialogContentText>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={navGuard.keepEditing}>Keep editing</Button>
-          <Button
-            color="error"
-            variant="contained"
-            onClick={navGuard.discard}
-          >
-            Discard changes
-          </Button>
-        </DialogActions>
-      </Dialog>
+        onConfirm={navGuard.discard}
+        title="Discard unsaved auto routing changes?"
+        message="You have unsaved changes to auto routing. Leaving this page will discard them."
+        cancelLabel="Keep editing"
+        confirmLabel="Discard changes"
+        confirmColor="error"
+      />
     </AutoSection>
   );
 };
