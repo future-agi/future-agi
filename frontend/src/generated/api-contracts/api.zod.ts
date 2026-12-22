@@ -8577,6 +8577,14 @@ export const AgentccGatewaysConfigResponse = zod.object({
         default_timeout: zod.number(),
         max_concurrent: zod.number(),
         conn_pool_size: zod.number(),
+        has_api_key: zod.boolean().optional(),
+        key_hint: zod
+          .object({
+            fragment: zod.string().min(1),
+            added_by_role: zod.string().min(1).optional(),
+            added_at: zod.iso.datetime({ offset: true }).optional(),
+          })
+          .optional(),
       }),
     ),
     logging: zod

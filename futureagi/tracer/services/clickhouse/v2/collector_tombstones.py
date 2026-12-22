@@ -19,7 +19,10 @@ import structlog
 from django.conf import settings
 
 from tracer.services.clickhouse.v2 import trace_writer
-from tracer.services.clickhouse.v2.adapter import CH_INSERT_COLUMNS
+from tracer.services.clickhouse.v2.adapter import (
+    CH_INSERT_COLUMNS,
+    split_by_partition_day,
+)
 from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
 
 log = structlog.get_logger("ch25.collector_tombstones")
@@ -107,15 +110,18 @@ def tombstone_spans(project_id, trace_ids, *, limit: int, collect=None) -> int:
     ``(trace_id, id, _version)`` keys. A span id written under two identities
     (a collector row and a mirror that differ in type, service or start_time)
     gets a tombstone at each, so no identity stays live. The page's
-    tombstones are one insert, made before the next page is read, so a trace
-    of any size never sits in memory at once; a page holding two rows of one
-    span id is sent with insert-time dedup off, which would otherwise keep
-    one row per sort key. ``limit`` bounds how many spans (ids, not
-    identities) one call reads and writes in total. Raises when ClickHouse
-    refuses a read or an insert, so the caller can retry; a repeated call is
-    idempotent (the next version simply replaces the last, and spans already
-    tombstoned are no longer live). Returns the number of spans tombstoned,
-    in the unit of ``live_span_counts``. ``collect``, a dict, receives
+    tombstones are written before the next page is read, so a trace of any
+    size never sits in memory at once. They are one insert per block of at
+    most ``MAX_PARTITION_DAYS_PER_INSERT`` ``start_time`` days (one insert
+    for most pages), since ClickHouse refuses a block that touches more
+    daily partitions; a block holding two rows of one span id is sent with
+    insert-time dedup off, which would otherwise keep one row per sort key.
+    ``limit`` bounds how many spans (ids, not identities) one call reads and
+    writes in total. Raises when ClickHouse refuses a read or an insert, so
+    the caller can retry; a repeated call is idempotent (the next version
+    simply replaces the last, and spans already tombstoned are no longer
+    live). Returns the number of spans tombstoned, in the unit of
+    ``live_span_counts``. ``collect``, a dict, receives
     ``{trace_id: {span ids}}`` of every span read (also of a page whose write
     failed), for what points at a span by id.
     """
@@ -142,13 +148,17 @@ def tombstone_spans(project_id, trace_ids, *, limit: int, collect=None) -> int:
             values[_UPDATED_AT_AT] = now
             version = max(time.time_ns(), int(row["span_version"]) + 1)
             batch.append((*values, version))
-            spans.add((str(values[_TRACE_ID_AT]), str(values[_ID_AT])))
-        if batch:
+            spans.add(_span_key(values))
+        # A page of spans spread over many days is cut into blocks of at most
+        # MAX_PARTITION_DAYS_PER_INSERT days; one of fewer days stays one
+        # insert, as before.
+        for block in split_by_partition_day(batch):
             # Two rows of one span id can share a sort key (identities
-            # inside one hour); only such a page needs the dedup off.
-            shared_keys = len(batch) > len(spans)
+            # inside one hour, so one block); only such a block needs the
+            # dedup off.
+            shared_keys = len(block) > len({_span_key(values) for values in block})
             _insert(
-                batch, settings=trace_writer.NO_INSERT_DEDUP if shared_keys else None
+                block, settings=trace_writer.NO_INSERT_DEDUP if shared_keys else None
             )
         # Spans, not rows: callers compare this with ``live_span_counts``.
         written += len(spans)
@@ -162,6 +172,11 @@ def tombstone_spans(project_id, trace_ids, *, limit: int, collect=None) -> int:
         n_spans=written,
     )
     return written
+
+
+def _span_key(values) -> tuple[str, str]:
+    """``(trace_id, id)`` of a ``spans`` row in insert column order."""
+    return str(values[_TRACE_ID_AT]), str(values[_ID_AT])
 
 
 def _live_keys(project_id, ids, after_trace, after_id, chunk) -> list[tuple]:
