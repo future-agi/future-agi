@@ -119,13 +119,14 @@ func TestR7ConfigEndpointFields(t *testing.T) {
 		Storage               *string `json:"storage"`
 		DefaultMaxConcurrency *int    `json:"default_max_concurrency"`
 		MaxBodyBytes          *int    `json:"max_body_bytes"`
+		ResultRetentionS      *int    `json:"result_retention_s"`
 	}
 	if err := json.Unmarshal(out["batch"], &batch); err != nil {
 		t.Fatalf("batch block %s: %v", out["batch"], err)
 	}
 	if batch.Storage == nil || *batch.Storage != "memory" || batch.DefaultMaxConcurrency == nil || *batch.DefaultMaxConcurrency != 10 ||
-		batch.MaxBodyBytes == nil || *batch.MaxBodyBytes != 10485760 {
-		t.Errorf("batch = %s, want storage memory, default_max_concurrency 10, max_body_bytes 10485760", out["batch"])
+		batch.MaxBodyBytes == nil || *batch.MaxBodyBytes != 10485760 || batch.ResultRetentionS == nil || *batch.ResultRetentionS != 3600 {
+		t.Errorf("batch = %s, want storage memory, default_max_concurrency 10, max_body_bytes 10485760, result_retention_s 3600", out["batch"])
 	}
 
 	for _, secret := range []string{r7ConfigAdmin, r7ConfigProviderKey, r7ConfigWebhook, r7ConfigCPToken} {

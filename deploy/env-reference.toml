@@ -2975,6 +2975,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "A Go duration (`60s`, `5m`): the gateway also re-reads keys and org settings from the app this often, so a gateway that started before the app (Distributed on a slow host) or several gateway replicas catch up. A gateway from before this setting ignores it and syncs only on start: its `control plane sync enabled` log line shows an `interval` of `0s`. Helm sets it in the gateway's config file, which every gateway reads."
 
     [[part.section.row]]
+    keys = ["AGENTCC_BATCH_RESULT_RETENTION"]
+    default = "`24h` with Redis (`AGENTCC_REDIS_ADDRESS`), `1h` in memory"
+    setups = ["S", "D", "H"]
+    text = "How long the LLM gateway keeps a finished batch and its results, as a Go duration from `1m` to `720h`. A batch says until when in `expires_at`. Without Redis the results are in the gateway's memory: a longer time takes more of it. Helm: `agentccGateway.extraEnv`."
+
+    [[part.section.row]]
     keys = ["AGENTCC_ORG_SYNC_MAX_BYTES"]
     default = "empty (500 MiB); Helm: `agentccGateway.config.control_plane.org_sync_max_bytes`"
     setups = ["S", "D", "H"]
