@@ -20575,11 +20575,6 @@ export interface HuggingFaceDatasetCreateRequestApi {
   huggingface_dataset_config?: string;
   /** @minLength 1 */
   huggingface_dataset_split: string;
-  /**
-   * Hub branch, tag or commit to read; send the resolved commit.
-   * @maxLength 200
-   */
-  revision?: string;
 }
 
 export interface DatasetCreateStartedResultApi {
@@ -20621,69 +20616,13 @@ export interface LocalFileDatasetCreateStartedResponseApi {
   result: LocalFileDatasetCreateStartedResultApi;
 }
 
-export type ManualDatasetCreateRequestApiKind =
-  (typeof ManualDatasetCreateRequestApiKind)[keyof typeof ManualDatasetCreateRequestApiKind];
-
-export const ManualDatasetCreateRequestApiKind = {
-  rows: "rows",
-  task_suite: "task_suite",
-} as const;
-
-export type ManualDatasetCreateRequestApiEnvironment = {
-  [key: string]: { [key: string]: unknown };
-};
-
-export type ManualDatasetColumnApiType =
-  (typeof ManualDatasetColumnApiType)[keyof typeof ManualDatasetColumnApiType];
-
-export const ManualDatasetColumnApiType = {
-  text: "text",
-  integer: "integer",
-  float: "float",
-  boolean: "boolean",
-  json: "json",
-  array: "array",
-  datetime: "datetime",
-} as const;
-
-export type ManualDatasetColumnApiRole =
-  (typeof ManualDatasetColumnApiRole)[keyof typeof ManualDatasetColumnApiRole];
-
-export const ManualDatasetColumnApiRole = {
-  input: "input",
-  expected: "expected",
-  metadata: "metadata",
-} as const;
-
-export interface ManualDatasetColumnApi {
-  /**
-   * @minLength 1
-   * @maxLength 2000
-   */
-  name: string;
-  type?: ManualDatasetColumnApiType;
-  role?: ManualDatasetColumnApiRole;
-}
-
 export interface ManualDatasetCreateRequestApi {
-  /**
-   * @minLength 1
-   * @maxLength 2000
-   */
+  /** @minLength 1 */
   dataset_name: string;
-  /**
-   * @minimum 0
-   * @maximum 100
-   */
+  /** @minimum 1 */
   number_of_rows?: number;
-  /**
-   * @minimum 1
-   * @maximum 100
-   */
+  /** @minimum 1 */
   number_of_columns?: number;
-  columns?: ManualDatasetColumnApi[];
-  kind?: ManualDatasetCreateRequestApiKind;
-  environment?: ManualDatasetCreateRequestApiEnvironment;
 }
 
 export interface ManualDatasetCreateResultApi {
@@ -20899,11 +20838,6 @@ export interface DatasetListResponseApi {
 export interface HuggingFaceDatasetConfigRequestApi {
   /** @minLength 1 */
   dataset_path: string;
-  /**
-   * Hub branch, tag or commit to read; send the resolved commit.
-   * @maxLength 200
-   */
-  revision?: string;
 }
 
 export type HuggingFaceDatasetConfigResultApiDatasetInfo = {
@@ -21326,11 +21260,6 @@ export interface HuggingFaceAddRowsRequestApi {
   huggingface_dataset_config: string;
   /** @minLength 1 */
   huggingface_dataset_split: string;
-  /**
-   * Hub branch, tag or commit to read; send the resolved commit.
-   * @maxLength 200
-   */
-  revision?: string;
 }
 
 export interface DatasetRowsImportMessageResultApi {

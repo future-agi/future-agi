@@ -36893,8 +36893,6 @@ export const modelHubDevelopsCreateDatasetFromHuggingfaceCreateBodyNameDefault =
 export const modelHubDevelopsCreateDatasetFromHuggingfaceCreateBodyModelTypeDefault = ``;
 export const modelHubDevelopsCreateDatasetFromHuggingfaceCreateBodyNumRowsMin = 0;
 
-export const modelHubDevelopsCreateDatasetFromHuggingfaceCreateBodyRevisionMax = 200;
-
 export const ModelHubDevelopsCreateDatasetFromHuggingfaceCreateBody =
   zod.object({
     name: zod
@@ -36914,11 +36912,6 @@ export const ModelHubDevelopsCreateDatasetFromHuggingfaceCreateBody =
     huggingface_dataset_name: zod.string().min(1),
     huggingface_dataset_config: zod.string().optional(),
     huggingface_dataset_split: zod.string().min(1),
-    revision: zod
-      .string()
-      .max(modelHubDevelopsCreateDatasetFromHuggingfaceCreateBodyRevisionMax)
-      .optional()
-      .describe("Hub branch, tag or commit to read; send the resolved commit."),
   });
 
 export const ModelHubDevelopsCreateDatasetFromHuggingfaceCreateResponse =
@@ -36952,70 +36945,24 @@ export const ModelHubDevelopsCreateDatasetFromLocalFileCreateResponse =
     }),
   });
 
-export const modelHubDevelopsCreateDatasetManuallyCreateBodyDatasetNameMax = 2000;
-
 export const modelHubDevelopsCreateDatasetManuallyCreateBodyNumberOfRowsDefault = 1;
-export const modelHubDevelopsCreateDatasetManuallyCreateBodyNumberOfRowsMin = 0;
-export const modelHubDevelopsCreateDatasetManuallyCreateBodyNumberOfRowsMax = 100;
 
-export const modelHubDevelopsCreateDatasetManuallyCreateBodyNumberOfColumnsMax = 100;
-
-export const modelHubDevelopsCreateDatasetManuallyCreateBodyColumnsItemNameMax = 2000;
-
-export const modelHubDevelopsCreateDatasetManuallyCreateBodyColumnsItemTypeDefault = `text`;
-export const modelHubDevelopsCreateDatasetManuallyCreateBodyColumnsItemRoleDefault = `metadata`;
+export const modelHubDevelopsCreateDatasetManuallyCreateBodyNumberOfColumnsDefault = 1;
 
 export const ModelHubDevelopsCreateDatasetManuallyCreateBody = zod.object({
-  dataset_name: zod
-    .string()
-    .min(1)
-    .max(modelHubDevelopsCreateDatasetManuallyCreateBodyDatasetNameMax),
+  dataset_name: zod.string().min(1),
   number_of_rows: zod
     .number()
-    .min(modelHubDevelopsCreateDatasetManuallyCreateBodyNumberOfRowsMin)
-    .max(modelHubDevelopsCreateDatasetManuallyCreateBodyNumberOfRowsMax)
+    .min(1)
     .default(
       modelHubDevelopsCreateDatasetManuallyCreateBodyNumberOfRowsDefault,
     ),
   number_of_columns: zod
     .number()
     .min(1)
-    .max(modelHubDevelopsCreateDatasetManuallyCreateBodyNumberOfColumnsMax)
-    .optional(),
-  columns: zod
-    .array(
-      zod.object({
-        name: zod
-          .string()
-          .min(1)
-          .max(
-            modelHubDevelopsCreateDatasetManuallyCreateBodyColumnsItemNameMax,
-          ),
-        type: zod
-          .enum([
-            "text",
-            "integer",
-            "float",
-            "boolean",
-            "json",
-            "array",
-            "datetime",
-          ])
-          .default(
-            modelHubDevelopsCreateDatasetManuallyCreateBodyColumnsItemTypeDefault,
-          ),
-        role: zod
-          .enum(["input", "expected", "metadata"])
-          .default(
-            modelHubDevelopsCreateDatasetManuallyCreateBodyColumnsItemRoleDefault,
-          ),
-      }),
-    )
-    .optional(),
-  kind: zod.enum(["rows", "task_suite"]).optional(),
-  environment: zod
-    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
-    .optional(),
+    .default(
+      modelHubDevelopsCreateDatasetManuallyCreateBodyNumberOfColumnsDefault,
+    ),
 });
 
 export const ModelHubDevelopsCreateDatasetManuallyCreateResponse = zod.object({
@@ -37445,16 +37392,9 @@ export const ModelHubDevelopsGetDerivedDatasetsReadResponse = zod.object({
   }),
 });
 
-export const modelHubDevelopsGetHuggingfaceDatasetConfigCreateBodyRevisionMax = 200;
-
 export const ModelHubDevelopsGetHuggingfaceDatasetConfigCreateBody = zod.object(
   {
     dataset_path: zod.string().min(1),
-    revision: zod
-      .string()
-      .max(modelHubDevelopsGetHuggingfaceDatasetConfigCreateBodyRevisionMax)
-      .optional()
-      .describe("Hub branch, tag or commit to read; send the resolved commit."),
   },
 );
 
@@ -38091,8 +38031,6 @@ export const ModelHubDevelopsAddRowsFromHuggingfaceCreateParams = zod.object({
 
 export const modelHubDevelopsAddRowsFromHuggingfaceCreateBodyNumRowsMin = 0;
 
-export const modelHubDevelopsAddRowsFromHuggingfaceCreateBodyRevisionMax = 200;
-
 export const ModelHubDevelopsAddRowsFromHuggingfaceCreateBody = zod.object({
   num_rows: zod
     .number()
@@ -38101,11 +38039,6 @@ export const ModelHubDevelopsAddRowsFromHuggingfaceCreateBody = zod.object({
   huggingface_dataset_name: zod.string().min(1),
   huggingface_dataset_config: zod.string().min(1),
   huggingface_dataset_split: zod.string().min(1),
-  revision: zod
-    .string()
-    .max(modelHubDevelopsAddRowsFromHuggingfaceCreateBodyRevisionMax)
-    .optional()
-    .describe("Hub branch, tag or commit to read; send the resolved commit."),
 });
 
 export const ModelHubDevelopsAddRowsFromHuggingfaceCreateResponse = zod.object({

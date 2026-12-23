@@ -4710,19 +4710,6 @@
           "sampling_policy": {
             "$ref": "#/definitions/SamplingPolicy"
           },
-          "weekly_spend_limit_usd": {
-            "anyOf": [
-              {
-                "title": "Weekly spend limit usd",
-                "description": "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
-                "type": "string",
-                "format": "decimal"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "last_run": {
             "anyOf": [
               {
@@ -5108,7 +5095,6 @@
             "filters",
             "sampling_rate",
             "sampling_policy",
-            "weekly_spend_limit_usd",
             "last_run",
             "spans_limit",
             "run_type",
@@ -5137,19 +5123,6 @@
         "properties": {
           "sampling_policy": {
             "$ref": "#/definitions/SamplingPolicy"
-          },
-          "weekly_spend_limit_usd": {
-            "anyOf": [
-              {
-                "title": "Weekly spend limit usd",
-                "description": "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
-                "type": "string",
-                "format": "decimal"
-              },
-              {
-                "type": "null"
-              }
-            ]
           },
           "name": {
             "title": "Name",
@@ -5758,7 +5731,6 @@
           "query": [],
           "body": [
             "sampling_policy",
-            "weekly_spend_limit_usd",
             "name",
             "filters",
             "sampling_rate",
@@ -22579,41 +22551,6 @@
             "type": "string",
             "description": "Comma-separated billing modes (managed, byok)."
           },
-          "error_category": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated error categories (denied, budget, rate_limit, provider)."
-          },
-          "credential_type": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated credential types (managed, byok)."
-          },
-          "agent_id": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated agent ids."
-          },
-          "run_id": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated agent run ids."
-          },
-          "step": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated agent steps."
-          },
-          "policy_variant": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated routing policy variants (stable, candidate)."
-          },
-          "env": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated agent environments."
-          },
           "request_id": {
             "type": "string"
           },
@@ -22708,13 +22645,6 @@
             "api_key_id",
             "account_pool_id",
             "billing_mode",
-            "error_category",
-            "credential_type",
-            "agent_id",
-            "run_id",
-            "step",
-            "policy_variant",
-            "env",
             "request_id",
             "model",
             "provider",
