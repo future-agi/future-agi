@@ -1,0 +1,92 @@
+eval_id: 284
+name: regression_introduction_rate
+display_name: "Regression Introduction Rate"
+description: Computes the share of previously passing tests that fail after a code change and returns 1 - regression_rate so higher scores mean fewer regressions.
+criteria: Measures whether previously passing tests continue to pass after a change; zero regressions scores 1.0.
+eval_tags:
+- Code
+- Static Analysis
+- Security
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: JSON dict with tests_before and tests_after maps (or pass tests_before/tests_after kwargs).
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+
+        def _parse_bool(val, label):
+            if isinstance(val, bool):
+                return val
+            if isinstance(val, (int, float)) and val in (0, 1):
+                return bool(val)
+            if isinstance(val, str):
+                norm = val.strip().lower()
+                if norm in ("true", "yes", "1", "pass", "passed"):
+                    return True
+                if norm in ("false", "no", "0", "fail", "failed", "error"):
+                    return False
+            raise ValueError(f"Invalid boolean test status for {label}: {val!r}")
+
+        def _load(val):
+            if isinstance(val, str):
+                text = val.strip()
+                if not text:
+                    return None
+                try:
+                    return json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(f"Cannot parse JSON input: {exc}") from exc
+            return val
+
+        payload = _load(output)
+        before = _load(kwargs.get("tests_before"))
+        after = _load(kwargs.get("tests_after"))
+        if isinstance(payload, dict):
+            if before is None:
+                before = payload.get("tests_before")
+            if after is None:
+                after = payload.get("tests_after")
+
+        if not isinstance(before, dict) or not isinstance(after, dict):
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): tests_before and tests_after dicts are required",
+            }
+
+        prev_passing = [
+            name for name, st in before.items() if _parse_bool(st, f"before.{name}")
+        ]
+        if not prev_passing:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no previously passing tests in tests_before",
+            }
+
+        broken = 0
+        for name in prev_passing:
+            if name not in after or not _parse_bool(after[name], f"after.{name}"):
+                broken += 1
+
+        reg_rate = broken / len(prev_passing)
+        score = round(max(0.0, min(1.0, 1.0 - reg_rate)), 4)
+        return {
+            "score": score,
+            "reason": (
+                f"Regression introduction rate: {broken}/{len(prev_passing)} "
+                f"previously passing tests broken ({reg_rate:.1%}; "
+                f"1 - rate score {score:.4f})"
+            ),
+        }

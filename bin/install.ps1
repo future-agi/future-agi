@@ -68,6 +68,9 @@ param(
   [switch]$NoTelemetry
 )
 
+# Disable statement tracing so .env values and generated credentials are
+# never echoed when invoked from a session with Set-PSDebug -Trace active.
+Set-PSDebug -Trace 0
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3.0
 
@@ -80,6 +83,7 @@ Set-Location $Root
 . (Join-Path $PSScriptRoot 'lib/summary.ps1')
 . (Join-Path $PSScriptRoot 'lib/build-local.ps1')
 . (Join-Path $PSScriptRoot 'lib/startup.ps1')
+. (Join-Path $PSScriptRoot 'lib/object-store.ps1')
 
 $timestamp = (Get-Date -Format 'yyyyMMdd-HHmmss')
 $LogFile = Join-Path $Root "install-$timestamp.log"
@@ -178,6 +182,36 @@ Step "Configuring .env"
 
 if (-not (Test-Path '.env.example')) {
   Die ".env.example missing -- are you running this from the repo root?"
+}
+
+$envPath = Join-Path (Get-Location) '.env'
+$envItem = Get-Item -LiteralPath $envPath -Force -ErrorAction SilentlyContinue
+$envLinkTarget = $null
+if ($null -ne [System.IO.FileInfo].GetProperty('LinkTarget')) {
+  $envLinkTarget = ([System.IO.FileInfo]::new($envPath)).LinkTarget
+}
+$envIsLink = ($null -ne $envLinkTarget) -or ($null -ne $envItem -and $null -ne $envItem.LinkType)
+if ($envIsLink) {
+  if ([System.IO.Directory]::Exists($envPath)) {
+    Die ".env points to a directory, not a file; remove or fix it and re-run .\bin\install.ps1"
+  }
+  $envProbeStream = $null
+  try {
+    $envProbeStream = [System.IO.File]::OpenRead($envPath)
+  } catch {
+    $envProbeEx = $_.Exception
+    if ($null -ne $envProbeEx.InnerException) { $envProbeEx = $envProbeEx.InnerException }
+    if ($envProbeEx -is [System.IO.FileNotFoundException] -or $envProbeEx -is [System.IO.DirectoryNotFoundException]) {
+      Die ".env is a broken symlink; remove or fix it and re-run .\bin\install.ps1"
+    }
+    if ([System.IO.Directory]::Exists($envPath)) {
+      Die ".env points to a directory, not a file; remove or fix it and re-run .\bin\install.ps1"
+    }
+  } finally {
+    if ($null -ne $envProbeStream) { $envProbeStream.Dispose() }
+  }
+} elseif ($null -ne $envItem -and $envItem.PSIsContainer) {
+  Die ".env is a directory, not a file; remove or rename it and re-run .\bin\install.ps1"
 }
 
 if (-not (Test-Path '.env')) {
@@ -1073,6 +1107,12 @@ function Get-BoundedEnvInt {
     Die "$Var must be an integer in [$Min,$Max] (got '$raw')"
   }
   return $value
+}
+
+# ---- legacy object store check ----
+if (-not $IsDistributed) {
+  $standaloneImage = if ($appEntry) { $appEntry.Image } else { '' }
+  Assert-StandaloneLegacyObjectStore -AppImage $standaloneImage -ProjectName $projectName -RetryCommand (Get-InstallRetryCommand)
 }
 
 # ---- bring up ----

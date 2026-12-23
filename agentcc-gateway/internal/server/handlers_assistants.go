@@ -13,6 +13,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/requestview"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 // ---------------------------------------------------------------------------
@@ -31,16 +32,18 @@ const openAIProviderID = "openai"
 // (config.yaml managed: true, FutureAGI's credentials) never serves these
 // APIs, to any key: the gateway prices none of their usage, so managed
 // credentials serve only what it meters (501 not_supported).
-func (h *Handlers) resolveOpenAIProvider(ctx context.Context, rc *models.RequestContext) (providers.Provider, error) {
+// It returns the org's config too, so a caller that holds the call to the
+// org's rules does not read it again.
+func (h *Handlers) resolveOpenAIProvider(ctx context.Context, rc *models.RequestContext) (providers.Provider, *tenant.OrgConfig, error) {
 	orgID, orgCfg := h.resolveOrgConfig(rc)
 	if err := h.unbuiltOrgError(rc, orgCfg); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if orgID != "" && orgCfg != nil && h.orgProviderCache != nil {
 		if pcfg := orgCfg.Providers[openAIProviderID]; pcfg != nil && pcfg.Enabled && pcfg.HasCredentials() {
 			p, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, openAIProviderID, pcfg.APIKey, pcfg)
 			if err != nil {
-				return nil, &models.APIError{
+				return nil, nil, &models.APIError{
 					Status:  http.StatusBadGateway,
 					Type:    models.ErrTypeServer,
 					Code:    "provider_unavailable",
@@ -49,13 +52,13 @@ func (h *Handlers) resolveOpenAIProvider(ctx context.Context, rc *models.Request
 			}
 			rc.Provider = openAIProviderID
 			rc.Metadata["billing_mode"] = billingBYOK // the org's own key
-			return p, nil
+			return p, orgCfg, nil
 		}
 	}
 
 	p, ok := h.registry.GetProvider(openAIProviderID)
 	if ok && h.registry.IsManaged(openAIProviderID) {
-		return nil, &models.APIError{
+		return nil, nil, &models.APIError{
 			Status:  http.StatusNotImplemented,
 			Type:    models.ErrTypeServer,
 			Code:    "not_supported",
@@ -63,7 +66,7 @@ func (h *Handlers) resolveOpenAIProvider(ctx context.Context, rc *models.Request
 		}
 	}
 	if !ok || h.orgProvidersOnly(ctx, rc) {
-		return nil, &models.APIError{
+		return nil, nil, &models.APIError{
 			Status:  http.StatusNotImplemented,
 			Type:    models.ErrTypeServer,
 			Code:    "not_supported",
@@ -71,7 +74,7 @@ func (h *Handlers) resolveOpenAIProvider(ctx context.Context, rc *models.Request
 		}
 	}
 	rc.Provider = openAIProviderID
-	return p, nil
+	return p, orgCfg, nil
 }
 
 // resolveAssistantsProvider resolves the provider for an Assistants API
@@ -82,8 +85,10 @@ func (h *Handlers) resolveOpenAIProvider(ctx context.Context, rc *models.Request
 // (applyLicenseInternalGroup), then its access groups (keyAccessGroups,
 // which may resolve an alias in rc.Model), a model OpenAI does not serve
 // (assistantsModel; chat's answer for a model no provider serves), its
-// allowed providers (keyProviderACL), then its allowed models and access
-// groups (keyModelACL).
+// allowed providers (keyProviderACL), its allowed models and access groups
+// (keyModelACL), then the org's rules on the provider (orgPolicyRefusal),
+// which a request that names no model is held to as well, unless it only
+// removes an object or stops a run.
 func (h *Handlers) resolveAssistantsProvider(ctx context.Context, rc *models.RequestContext) (providers.AssistantsProvider, error) {
 	applyLicenseInternalGroup(ctx, rc)
 	if apiErr := h.keyAccessGroups(rc); apiErr != nil {
@@ -93,7 +98,7 @@ func (h *Handlers) resolveAssistantsProvider(ctx context.Context, rc *models.Req
 		_, orgCfg := h.resolveOrgConfig(rc)
 		return nil, h.modelNotServed(rc, orgCfg, rc.Model)
 	}
-	provider, err := h.resolveOpenAIProvider(ctx, rc)
+	provider, orgCfg, err := h.resolveOpenAIProvider(ctx, rc)
 	if err != nil {
 		return nil, err
 	}
@@ -101,6 +106,9 @@ func (h *Handlers) resolveAssistantsProvider(ctx context.Context, rc *models.Req
 		return nil, apiErr
 	}
 	if apiErr := h.keyModelACL(rc); apiErr != nil {
+		return nil, apiErr
+	}
+	if apiErr := h.orgPolicyRefusal(rc, orgCfg, rc.Provider, rc.Model, provider); apiErr != nil {
 		return nil, apiErr
 	}
 
@@ -392,7 +400,7 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 func (h *Handlers) readAssistantsBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
 	if err != nil {
-		models.WriteError(w, models.ErrBadRequest("read_error", "Failed to read request body"))
+		models.WriteError(w, bodyReadRefusal(err, "read_error", "Failed to read request body"))
 		return nil, false
 	}
 	if int64(len(body)) > h.maxBodySize {

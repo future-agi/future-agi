@@ -14,16 +14,19 @@ only by EE's per-org service credential (never a person's session).
 - Revoke: revokes the grant's gateway key through the normal path; the
   gateway's key sync picks it up within 60 seconds. Revoking or rotating the
   parent revokes its grants in the same transaction (``revoke_grants_of``).
+- Expiry: a grant never outlives its parent. An earlier expiry on the parent
+  shortens its live grants in the same transaction (``key_expiry_changed``).
 - Grants do not count toward ``agent_key_cap_reached`` (FA-4 adds their caps)
   and carry the grant budget (cap in dollars, period "grant", FA-3).
 
 Known limits:
 
-- A Django admin status edit, and any bulk ``QuerySet.update()`` of a key, a
-  grant or a workspace, bypass the signals and the cascade in this module. The
-  key sync's loadable filter still keeps a dead parent's grant keys off the
-  gateway, but not a grant key edited directly. Callers that bulk-update call
-  ``revoke_org_grants`` / ``revoke_workspace_grants`` themselves.
+- These bypass the cascade in this module, so the grants of the parent stay live
+  until they expire: a status edit or a delete in Django admin, a revoke that
+  starts on the gateway and arrives through the key sync, the console's "rotate
+  secret" of a parent, and any bulk ``QuerySet.update()`` of a key, a grant or a
+  workspace. Callers that bulk-update call ``revoke_org_grants`` /
+  ``revoke_workspace_grants`` themselves.
 - ``spend_cap_micros`` is optional: absent, it is the workspace's cap, and a
   larger value is lowered to that cap.
 - The views do not use ``@validated_request``; ``parse_request`` and
@@ -53,11 +56,12 @@ them in this order, skips the ones it does not need, and never goes back:
 
 The mint takes 1, 2, 3 (then creates 5). The workspace-deactivate cascade
 takes 2, then 4, then 5. The parent revoke and rotation take 3, then 4, then 5
-(through ``revoke_grants_of``). EE's DELETE (``revoke``), the credential
+(through ``revoke_grants_of``), and so does an expiry edit of the parent
+(``key_expiry_changed``; an edit of a grant key takes 4 then 5). EE's DELETE (``revoke``), the credential
 revoke and retire cascades (``revoke_org_grants``, 1, 4, 5) and the console
-revoke of a grant key (``lock_grant_of`` first, then the key's row; also
-``auth_bridge.revoke_key`` and ``delete_key``) take 4 then 5. ``tests/test_deployment_grant_r3_locks.py`` asserts the mint's, the
-workspace cascade's and the console revoke's order.
+revoke of a grant key (``lock_grant_of`` first, then the key's row:
+``auth_bridge.revoke_key`` and ``retire_key``, and ``retirement_733``) take 4
+then 5.
 """
 
 import hashlib
@@ -70,6 +74,7 @@ from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
+import httpx
 import structlog
 from django.db import router, transaction
 from django.db.models import Count, Q, Sum
@@ -895,6 +900,30 @@ def key_revoked(key: AgentccAPIKey) -> list[str]:
     return revoke_grants_of(key)
 
 
+def key_expiry_changed(key: AgentccAPIKey) -> None:
+    """Call in the transaction that saved ``key``'s new expiry, after
+    ``lock_grant_of(key)``: no live grant it is the parent of outlives it, and
+    if ``key`` is itself a grant's key, that grant's row says the same. An
+    expiry only ever moves earlier here. The gateway reads the changed keys on
+    its next key sync."""
+    if key.expires_at is None:
+        return
+    grants = (
+        AgentccDeploymentGrant.objects.select_for_update()
+        .filter(Q(parent_key=key) | Q(api_key=key), revoked_at__isnull=True)
+        .order_by("pk")
+    )
+    for grant in grants:
+        ends = min(grant.expires_at, key.expires_at)
+        if grant.expires_at != ends:
+            grant.expires_at = ends
+            grant.save(update_fields=["expires_at"])
+        grant_key = key if grant.api_key_id == key.pk else grant.api_key
+        if grant_key.expires_at is None or grant_key.expires_at > ends:
+            grant_key.expires_at = ends
+            grant_key.save(update_fields=["expires_at", "updated_at"])
+
+
 def revoke_workspace_grants(workspace) -> list[str]:
     """Revoke every live grant of ``workspace`` (it was deleted or
     deactivated). Atomic; the gateway is told on commit."""
@@ -955,8 +984,7 @@ def lock_grant_of(key: AgentccAPIKey, using=None) -> None:
 
 def is_grant_key(key: AgentccAPIKey) -> bool:
     """Whether ``key`` is a deployment grant's gateway key: fixed, like an EE
-    agent key (its expiry cannot be moved later and the console cannot rotate
-    it)."""
+    agent key: its expiry cannot be moved later."""
     return AgentccDeploymentGrant.objects.filter(api_key_id=key.pk).exists()
 
 
@@ -971,6 +999,15 @@ def _revoke_on_gateway(gateway_key_id: str) -> bool:
             "ee_deployment_grant_revoke_not_synced",
             key_id=gateway_key_id,
             status_code=exc.status_code,
+        )
+        return False
+    except httpx.HTTPError as exc:
+        # The client passes on a connection that breaks during the answer. The
+        # caller's next grant key must still be sent.
+        logger.warning(
+            "ee_deployment_grant_revoke_not_synced",
+            key_id=gateway_key_id,
+            error_class=type(exc).__name__,
         )
         return False
     return True

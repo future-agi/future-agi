@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 )
 
@@ -10,6 +11,44 @@ import (
 // rebind, so an answer from the previous authority cannot be used afterward.
 type keyRevocationCheck struct {
 	check func(context.Context, string, string) (bool, error)
+}
+
+// requestRevocation holds the last good answer of the revocation authority for
+// one request. The gate, the inspection dispatch and the pipeline each
+// authenticate the same key; without it each of them reads the shared store.
+type requestRevocation struct {
+	mu           sync.Mutex
+	binding      *keyRevocationCheck
+	id, identity string
+	freshUntil   time.Time
+}
+
+type requestRevocationKey struct{}
+
+// WithRequestRevocation returns the context of one request, in which a good
+// answer of the revocation authority serves later checks of the same key until
+// it goes stale. A refusal or an error is never kept.
+func WithRequestRevocation(ctx context.Context) context.Context {
+	return context.WithValue(ctx, requestRevocationKey{}, &requestRevocation{})
+}
+
+func (r *requestRevocation) answer(binding *keyRevocationCheck, id, identity string) (freshUntil time.Time, ok bool) {
+	if r == nil {
+		return time.Time{}, false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ok = r.binding == binding && r.id == id && r.identity == identity && time.Now().Before(r.freshUntil)
+	return r.freshUntil, ok
+}
+
+func (r *requestRevocation) keep(binding *keyRevocationCheck, id, identity string, freshUntil time.Time) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.binding, r.id, r.identity, r.freshUntil = binding, id, identity, freshUntil
 }
 
 // SetRevocationCheck installs authoritative revocation checks before serving
@@ -61,8 +100,15 @@ func (ks *KeyStore) activeWithRevocationCtx(ctx context.Context, hash string, ma
 	ks.mu.RUnlock()
 
 	var freshUntil time.Time
+	kept, _ := ctx.Value(requestRevocationKey{}).(*requestRevocation)
+	reused := false
 	if binding != nil {
-		checkCtx, cancel := context.WithTimeout(ctx, time.Second)
+		freshUntil, reused = kept.answer(binding, id, identity)
+	}
+	if binding != nil && !reused {
+		// The check's own timeout, not the request's: a caller's short deadline
+		// says nothing about the store and must not open its circuit breaker.
+		checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 		freshUntil, _ = checkCtx.Deadline()
 		revoked, err := binding.check(checkCtx, id, identity)
 		expired := checkCtx.Err() != nil
@@ -77,6 +123,7 @@ func (ks *KeyStore) activeWithRevocationCtx(ctx context.Context, hash string, ma
 			// No answer in time is not a revocation: the caller retries (503).
 			return nil, nil, fmt.Errorf("%w: revocation check deadline exceeded", ErrAuthStoreUnavailable)
 		}
+		kept.keep(binding, id, identity, freshUntil)
 	}
 	if checkFn != nil {
 		revoked, err := checkFn(ctx, key)
@@ -89,9 +136,15 @@ func (ks *KeyStore) activeWithRevocationCtx(ctx context.Context, hash string, ma
 	}
 
 	ks.mu.RLock()
-	defer ks.mu.RUnlock()
 	// Waiting for a local writer must not extend the authority's validity.
-	if !freshUntil.IsZero() && !time.Now().Before(freshUntil) {
+	stale := !freshUntil.IsZero() && !time.Now().Before(freshUntil)
+	if stale && reused {
+		// The kept answer ran out during this check: ask the authority.
+		ks.mu.RUnlock()
+		return ks.activeWithRevocationCtx(context.WithValue(ctx, requestRevocationKey{}, nil), hash, markUsed)
+	}
+	defer ks.mu.RUnlock()
+	if stale {
 		return nil, nil, fmt.Errorf("%w: revocation answer went stale", ErrAuthStoreUnavailable)
 	}
 	// Re-check identity (ID + hash + active status), not pointer equality, so

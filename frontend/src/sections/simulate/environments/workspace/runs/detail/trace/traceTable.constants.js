@@ -450,6 +450,25 @@ export const TRACE_HEAD_WIDTH = {
   tokens: 120,
 };
 
+export const EVAL_COL_MIN_WIDTH = 150;
+
+export const METRIC_COLUMN_KEYS = new Set(
+  TRACE_COLUMNS.filter((c) => c.group === "System metrics").map((c) => c.key),
+);
+
+// Fixed, right-aligned width for numeric metric columns so they cannot expand
+// and squeeze evaluation grader columns out of frame.
+export const metricColWidthSx = (key) => {
+  const width = TRACE_HEAD_WIDTH[key];
+  if (!width || !METRIC_COLUMN_KEYS.has(key)) return null;
+  return {
+    width,
+    minWidth: width,
+    maxWidth: width,
+    textAlign: "right",
+  };
+};
+
 // The fixed columns a call row renders, in column order.
 export const TRACE_CELL_KEYS = TRACE_COLUMNS.filter(
   (c) => c.key !== "subGoalEvals",

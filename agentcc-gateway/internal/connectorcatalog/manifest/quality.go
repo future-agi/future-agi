@@ -22,6 +22,121 @@ var englishDoubleWords = map[string]bool{
 	"to":   true,
 }
 
+// handCuratedDocsSpecAllowlist lists the explicitly reviewed legacy active REST
+// providers that do not publish a single public machine-readable OpenAPI URL
+// (or carry a pinned GraphQL introspection fixture) and are therefore permitted
+// to cite vendor HTML API documentation in upstream.spec.url.
+//
+// Do not add unreviewed or template REST connectors here: new active REST
+// providers must point upstream.spec.url at a machine-readable specification
+// rather than pairing a mirrored tools.yaml overlay with an HTML docs page.
+var handCuratedDocsSpecAllowlist = map[string]bool{
+	"auth0/futureagi-rest":        true,
+	"azure-devops/futureagi-rest": true,
+	"brave-search/futureagi-rest": true,
+	"brave-search/managed":        true,
+	"confluence/futureagi-rest":   true,
+	"ghost-cms/futureagi-rest":    true,
+	"jira/futureagi-rest":         true,
+	"metabase/futureagi-rest":     true,
+	"okta/futureagi-rest":         true,
+	"serper/futureagi-rest":       true,
+	"serper/managed":              true,
+	"shopify/futureagi-rest":      true,
+	"twilio/futureagi-rest":       true,
+	"woocommerce/futureagi-rest":  true,
+}
+
+// IsHandCuratedDocsSpecAllowed reports whether appID/providerID is one of the
+// explicitly reviewed active REST providers permitted to cite a human-facing
+// API docs URL in upstream.spec.url.
+func IsHandCuratedDocsSpecAllowed(appID, providerID string) bool {
+	return handCuratedDocsSpecAllowlist[appID+"/"+providerID]
+}
+
+// HasDisallowedHTMLDocsSpecURL reports whether raw is a human-facing HTML docs
+// URL for a provider that is not on the explicit hand-curated docs allowlist.
+func HasDisallowedHTMLDocsSpecURL(appID, providerID, raw string) bool {
+	return IsLikelyHTMLDocsURL(raw) && !IsHandCuratedDocsSpecAllowed(appID, providerID)
+}
+
+var machineSpecSuffixes = []string{
+	".json",
+	".yaml",
+	".yml",
+	".json.gz",
+	".yaml.gz",
+	".yml.gz",
+	".raml",
+	".wadl",
+	".wsdl",
+	".graphql",
+	".gql",
+}
+
+var htmlDocsSuffixes = []string{
+	".html",
+	".htm",
+	".shtml",
+	".xhtml",
+	".php",
+	".asp",
+	".aspx",
+	".jsp",
+	".md",
+	".mdx",
+}
+
+var htmlDocsPathSegments = map[string]bool{
+	"docs":            true,
+	"doc":             true,
+	"documentation":   true,
+	"guide":           true,
+	"guides":          true,
+	"reference":       true,
+	"references":      true,
+	"intro":           true,
+	"introduction":    true,
+	"getting-started": true,
+	"get-started":     true,
+	"playground":      true,
+	"tutorial":        true,
+	"tutorials":       true,
+	"manual":          true,
+	"wiki":            true,
+	"help":            true,
+	"learn":           true,
+	"overview":        true,
+	"dev":             true,
+	"en-us":           true,
+}
+
+var machineSpecPathSegments = map[string]bool{
+	"openapi":  true,
+	"swagger":  true,
+	"api-docs": true,
+	"spec":     true,
+	"schema":   true,
+}
+
+func hasAnySuffix(s string, suffixes []string) bool {
+	for _, suf := range suffixes {
+		if strings.HasSuffix(s, suf) {
+			return true
+		}
+	}
+	return false
+}
+
+func isLikelyDocsHost(host string) bool {
+	return strings.HasPrefix(host, "docs.") ||
+		strings.HasPrefix(host, "learn.") ||
+		strings.HasSuffix(host, ".github.io") ||
+		strings.HasSuffix(host, ".readthedocs.io") ||
+		strings.HasSuffix(host, ".gitbook.io") ||
+		strings.HasSuffix(host, ".readme.io")
+}
+
 // IsLikelyHTMLDocsURL reports whether raw looks like a human-facing docs root
 // or HTML page rather than a machine-readable OpenAPI, Swagger, Postman, or
 // Google Discovery specification document.
@@ -31,10 +146,36 @@ func IsLikelyHTMLDocsURL(raw string) bool {
 		return false
 	}
 	path := strings.ToLower(strings.TrimSpace(u.Path))
-	if strings.HasSuffix(path, ".html") || strings.HasSuffix(path, ".htm") {
+	if hasAnySuffix(path, machineSpecSuffixes) || strings.Contains(path, "$discovery") {
+		return false
+	}
+	if hasAnySuffix(path, htmlDocsSuffixes) {
 		return true
 	}
 	if (path == "" || path == "/") && u.RawQuery == "" {
+		return true
+	}
+	hasMachineSpecSeg := false
+	for _, seg := range strings.Split(path, "/") {
+		if seg == "" {
+			continue
+		}
+		if htmlDocsPathSegments[seg] {
+			return true
+		}
+		if seg != "api-docs" && (strings.HasSuffix(seg, "-docs") ||
+			strings.HasSuffix(seg, "-documentation") ||
+			strings.HasSuffix(seg, "-guide") ||
+			strings.HasSuffix(seg, "-guides") ||
+			strings.HasSuffix(seg, "-reference")) {
+			return true
+		}
+		if machineSpecPathSegments[seg] {
+			hasMachineSpecSeg = true
+		}
+	}
+	host := strings.ToLower(u.Hostname())
+	if isLikelyDocsHost(host) && !hasMachineSpecSeg {
 		return true
 	}
 	return false
@@ -104,9 +245,14 @@ func checkRestSpecQuality(p *Provider, tools []Tool) []error {
 	}
 	var errs []error
 	if p.Upstream != nil && p.Upstream.Spec != nil {
-		if IsLikelyHTMLDocsURL(p.Upstream.Spec.URL) {
-			errs = append(errs, fmt.Errorf("%s: upstream.spec.url %s points to a site root or HTML docs page rather than a machine-readable %s specification",
-				p.path, p.Upstream.Spec.URL, p.Upstream.Spec.Format))
+		if HasDisallowedHTMLDocsSpecURL(p.App, p.ID, p.Upstream.Spec.URL) {
+			if p.loadedFromDir && p.hasToolsOverlay && !p.hasSpecFixture {
+				errs = append(errs, fmt.Errorf("%s: upstream.spec.url %s points to a site root or HTML docs page rather than a machine-readable %s specification (a mirrored tools.yaml overlay alone does not satisfy the spec requirement)",
+					p.path, p.Upstream.Spec.URL, p.Upstream.Spec.Format))
+			} else {
+				errs = append(errs, fmt.Errorf("%s: upstream.spec.url %s points to a site root or HTML docs page rather than a machine-readable %s specification",
+					p.path, p.Upstream.Spec.URL, p.Upstream.Spec.Format))
+			}
 		}
 	}
 	if p.loadedFromDir {

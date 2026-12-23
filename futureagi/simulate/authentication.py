@@ -235,7 +235,11 @@ class HarnessAttemptAuthentication(BaseAuthentication):
         from django.utils import timezone
 
         from simulate.models import HostedHarnessAttempt
-        from simulate.services.hosted_harness import HostedHarnessError, hash_secret
+        from simulate.services.hosted_harness import (
+            HostedHarnessError,
+            attempt_displaced,
+            hash_secret,
+        )
 
         resolver_match = getattr(request, "resolver_match", None)
         kwargs = getattr(resolver_match, "kwargs", {}) if resolver_match else {}
@@ -263,9 +267,11 @@ class HarnessAttemptAuthentication(BaseAuthentication):
             ) from exc
         fence = request.headers.get("X-Harness-Fence", "")
         try:
-            attempt = HostedHarnessAttempt.no_workspace_objects.select_related(
-                "job", "job__organization"
-            ).get(id=attempt_id)
+            attempt = (
+                HostedHarnessAttempt.no_workspace_objects.using("default")
+                .select_related("job", "job__organization")
+                .get(id=attempt_id)
+            )
         except (ValidationError, ValueError, HostedHarnessAttempt.DoesNotExist) as exc:
             raise HostedHarnessError(
                 "attempt_not_found",
@@ -292,7 +298,7 @@ class HarnessAttemptAuthentication(BaseAuthentication):
                 "attempt bearer has expired",
                 status_code=401,
             )
-        if attempt.attempt_number < attempt.job.current_attempt_number:
+        if attempt_displaced(attempt, attempt.job):
             raise HostedHarnessError(
                 "attempt_superseded",
                 "attempt has been superseded",
@@ -373,10 +379,20 @@ class TrainerApiKeyAuthentication(APIKeyAuthentication):
     Its value is the organization key pair as ``<api key>:<secret key>``, or the API key alone
     with ``X-Secret-Key`` beside it. Either way it is the same key, with every refusal an API
     key gets; a browser session's bearer token is never accepted here. An ``rl_trainer`` key
-    is accepted here and nowhere else; a person's key is accepted too.
+    is accepted here and nowhere else; a person's key is accepted too, a dedicated MCP key
+    is not.
     """
 
     accepts_rl_trainer_keys = True
+
+    def _refuse_key_type(self, request, org_api_key):
+        # A trainer route relays to the sandbox before its streamed answer exists, so a
+        # dedicated MCP key is refused here, before the relay and before any read mark.
+        if org_api_key.type == "mcp":
+            raise PermissionDenied(
+                "An MCP key cannot make this call", code="mcp_key_route_refused"
+            )
+        super()._refuse_key_type(request, org_api_key)
 
     def authenticate(self, request):
         supplied = request.headers.get("X-API-Key")

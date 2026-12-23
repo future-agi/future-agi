@@ -101,7 +101,8 @@ type Server struct {
 	ready                atomic.Bool
 	stateStoreDurability atomic.Pointer[redisstate.DurabilityReport]
 	// waitForKeyList holds /readyz at 503 until the key store has loaded a
-	// key list from the control plane, when one syncs keys (readyHandler).
+	// key list from the control plane, when one syncs keys (readyHandler),
+	// and until the tenant store has loaded its org configs.
 	hosted                 bool
 	hostedRedisReady       func(context.Context) error
 	redisConfigured        bool
@@ -273,17 +274,30 @@ func (s *Server) PriceTableName(orgID, providerID string) string {
 // instance when it served (an internal key never uses it), else the
 // config.yaml provider.
 func (s *Server) ReportedCostVendor(rc *models.RequestContext) string {
-	if p, ok := rc.ServedBy.(providers.Provider); ok && p != nil {
-		return providers.ReportedCostVendor(p, rc.Provider)
-	}
-	if s.handlers == nil {
-		return ""
-	}
-	p, ok := s.handlers.servingProvider(rc)
+	p, ok := s.servedBy(rc)
 	if !ok {
 		return ""
 	}
 	return providers.ReportedCostVendor(p, rc.Provider)
+}
+
+// AcceptsStatedCost reports whether the cost plugin may record the usage.cost
+// in rc's response when nothing else prices rc, judged on the same instance
+// as ReportedCostVendor. See providers.AcceptsStatedCost for the rule.
+func (s *Server) AcceptsStatedCost(rc *models.RequestContext) bool {
+	p, ok := s.servedBy(rc)
+	return ok && providers.AcceptsStatedCost(p, rc.Provider)
+}
+
+// servedBy is the provider instance that served rc (ReportedCostVendor).
+func (s *Server) servedBy(rc *models.RequestContext) (providers.Provider, bool) {
+	if p, ok := rc.ServedBy.(providers.Provider); ok && p != nil {
+		return p, true
+	}
+	if s.handlers == nil {
+		return nil, false
+	}
+	return s.handlers.servingProvider(rc)
 }
 
 // SetKeyRevocationPublisher attaches a pub/sub broadcaster for multi-replica
@@ -667,6 +681,11 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			}
 			provider = p
 		}
+		// The submit checked the org's rules as they were then. They can have
+		// changed since, and the provider was resolved again.
+		if apiErr := handlers.orgPolicyRefusal(rc, orgCfg, rc.Provider, rc.Request.Model, provider); apiErr != nil {
+			return nil, nil, apiErr
+		}
 
 		providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
 			noteRouteDrops(nil, callRC, provider, callRC.Request)
@@ -714,16 +733,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		}
 	}
 
-	// Fastest-response (race) mode.
-	if cfg.Routing.DefaultStrategy == "fastest" || cfg.Routing.Fastest.MaxConcurrent > 0 {
-		handlers.raceExecutor = routing.NewRaceExecutor(
-			cfg.Routing.Fastest.MaxConcurrent,
-			cfg.Routing.Fastest.CancelDelay,
-			cfg.Routing.Fastest.ExcludedProviders,
-		)
-		slog.Info("fastest-response (race) mode enabled",
-			"max_concurrent", cfg.Routing.Fastest.MaxConcurrent,
-		)
+	// Fastest-response (race) mode is accepted, and does not race.
+	if routing.CanonicalStrategy(cfg.Routing.DefaultStrategy) == "fastest" || cfg.Routing.Fastest.MaxConcurrent > 0 {
+		slog.Warn("fastest-response (race) mode is not available: default_strategy \"fastest\" runs as round-robin and routing.fastest has no effect")
 	}
 
 	// Decision calls by internal callers take only a base_url from config.yaml.
@@ -1256,6 +1268,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	middleware.LogTrustedProxyWarnings(cfg)
 	handler = middleware.TrustedClientIP(clientIPs)(handler)
 	handler = middleware.LicenseAuth(cfg.LicenseAuth, redisstate.NewLicenseStore(redisClient), authEnabled)(handler)
+	// In front of every reader of a gateway key. The internal service gate is
+	// further out and still sees the header as it was sent.
+	handler = middleware.CanonicalBearerScheme(handler)
 	handler = s.runtimeTokenMiddleware(handler) // runs before license auth
 	handler = s.connectorTriggerDispatcher(handler, clientIPs)
 	serviceAuth, serviceErr := middleware.NewInternalServiceAuth(cfg.Security.InternalListenAddr, tenantStore)
@@ -1266,6 +1281,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			models.WriteError(w, models.ErrServiceUnavailable("Internal service configuration invalid"))
 		})
 	}
+	// Outside every reader of the body: handlers, license auth, the trigger
+	// ingress and the guards above.
+	handler = hideBodyReadAddresses(handler)
 	handler = middleware.RequestID(handler)
 	if cfg.CORS.Enabled {
 		handler = middleware.CORS(cfg.CORS)(handler)
@@ -1307,7 +1325,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	if adminAddr != "" {
 		var adminHandler http.Handler = adminRouter
 		adminHandler = s.trustedAccountPoolAdminMiddleware(adminHandler)
+		adminHandler = middleware.CanonicalBearerScheme(adminHandler)
 		adminHandler = middleware.Timeout(cfg.Server.MaxRequestTimeout)(adminHandler)
+		adminHandler = hideBodyReadAddresses(adminHandler)
 		adminHandler = middleware.RequestID(adminHandler)
 		adminHandler = middleware.Recovery(adminHandler)
 		adminHandler = middleware.SecurityHeaders(cfg.Server.SecurityHeaders)(adminHandler)
@@ -1563,6 +1583,9 @@ func (s *Server) SetStateStoreDurability(report *redisstate.DurabilityReport) {
 // table yet (AppHasNoKeyTable: no key made in the app) counts as one, so a
 // new install whose migrations run after the gateway is ready (the Helm
 // chart's post-install bootstrap job under `helm install --wait`) can finish.
+// In the same way it is not ready until its first load of the org configs was
+// applied (tenant.Store.OrgConfigsLoaded): before that it refuses the keys of
+// every org. An org whose config could not be built does not hold it back.
 // A ready replica whose control plane is pre-733 says so
 // ("control_plane": "pre-733", auth.KeyStore.ControlPlanePre733) until the
 // first 733 answer latches 733 key semantics, so ops can see it.
@@ -1641,6 +1664,11 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		writeBody(http.StatusServiceUnavailable, map[string]any{
 			"status": "not_ready",
 			"reason": "waiting for the first key sync from the control plane",
+		})
+	case s.waitForKeyList && !s.TenantStore.OrgConfigsLoaded() && !s.keyStore.AppHasNoKeyTable():
+		writeBody(http.StatusServiceUnavailable, map[string]any{
+			"status": "not_ready",
+			"reason": "waiting for the first org config load from the control plane",
 		})
 	case s.waitForKeyList && s.keyStore != nil && s.keyStore.ControlPlanePre733():
 		body := map[string]any{
@@ -1983,12 +2011,11 @@ func (s *Server) submitBatchHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	idempotencyKey := r.Header.Get(batchIdempotencyKeyHeader)
-	if idempotencyKey != "" && !validIdempotencyKey(idempotencyKey) {
+	if idempotencyKey != "" && !validBatchIdempotencyKey(idempotencyKey) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]interface{}{
-			"error": fmt.Sprintf("%s must be printable ASCII of at most %d characters",
-				batchIdempotencyKeyHeader, batch.IdempotencyKeyMaxLen),
+			"error": batchIdempotencyKeyRule,
 		})
 		return
 	}
@@ -2162,6 +2189,26 @@ func writeBatchJSON(w http.ResponseWriter, resp map[string]interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(resp)
+}
+
+// batchIdempotencyKeyRule is what a batch submit answers a key that
+// validBatchIdempotencyKey refuses.
+var batchIdempotencyKeyRule = fmt.Sprintf("%s must be printable ASCII of at most %d characters",
+	batchIdempotencyKeyHeader, batch.IdempotencyKeyMaxLen)
+
+// validBatchIdempotencyKey accepts a key of printable ASCII, at most
+// batch.IdempotencyKeyMaxLen bytes long. The service hooks take a narrower
+// set (validIdempotencyKey).
+func validBatchIdempotencyKey(key string) bool {
+	if len(key) > batch.IdempotencyKeyMaxLen {
+		return false
+	}
+	for i := 0; i < len(key); i++ {
+		if key[i] < 0x20 || key[i] > 0x7e {
+			return false
+		}
+	}
+	return true
 }
 
 // writeBatchNotFound is the one answer for a batch that does not exist and

@@ -595,18 +595,8 @@ func main() {
 	if budgetPlugin != nil {
 		orgInvalidators = append(orgInvalidators, budgetPlugin.InvalidateOrg)
 		if cfg.ControlPlane.URL != "" {
-			orgInvalidators = append(orgInvalidators, func(orgID string) {
-				go budgetPlugin.ReseedOrg(orgID, "", func(period string) *tenant.SpendSummary {
-					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-					defer cancel()
-					summary, err := tenant.SyncSpendFromControlPlane(ctx, cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, period)
-					if err != nil {
-						slog.Warn("org budget reseed failed", "org_id", orgID, "period", period, "error", err)
-						return nil
-					}
-					return summary
-				})
-			})
+			orgInvalidators = append(orgInvalidators,
+				newOrgReseeder(syncCtxBg, cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, budgetPlugin).orgChanged)
 		}
 	}
 	if ipaclPlugin != nil {
@@ -696,6 +686,11 @@ func main() {
 			"Total OTel trace spans dropped by the gateway exporter",
 			otelDropped,
 		)
+		metricsRegistry.RegisterCounterFunc(
+			"agentcc_alerts_dropped_total",
+			"Times an alert was not sent because too many were being sent; its rule tries again on the next request",
+			alertingPlugin.Dropped,
+		)
 	}
 	srv.SetEarlyHTTPListener(earlyHTTP)
 	// Channel tests send through the alerting plugin's own egress dialer, so
@@ -721,21 +716,23 @@ func main() {
 			func(providerID, model, endpointID string) (models.PriceCard, bool) {
 				return h.Deps().Prices(providerID, model, endpointID)
 			},
-			func(providerID, model string) int {
+			costPlugin.AdmissionPrice,
+			func(providerID, model string) (maxIn, maxOut int) {
 				db := h.ModelDB()
 				if db == nil {
-					return 0
+					return 0, 0
 				}
-				if _, out, ok := db.GetLimits(providerID + "/" + model); ok {
-					return out
+				if in, out, ok := db.GetLimits(providerID + "/" + model); ok {
+					return in, out
 				}
-				_, out, _ := db.GetLimits(model)
-				return out
+				in, out, _ := db.GetLimits(model)
+				return in, out
 			},
 			cfg.Managed.MarkupPercent, cfg.Managed.ReserveDefaultOutputTokens))
 	}
 	costPlugin.SetPriceTables(srv.PriceTableName)
 	costPlugin.SetReportedCostVendors(srv.ReportedCostVendor)
+	costPlugin.SetStatedCostProviders(srv.AcceptsStatedCost)
 	// A cluster keeps delegated envelopes' nonces in Redis, so every replica
 	// refuses an envelope another one served. A single replica keeps them in
 	// process.
@@ -778,6 +775,12 @@ func main() {
 		go syncer.Run(syncCtxBg)
 	} else {
 		slog.Info("model catalogue sync off; pricing from the bundled catalogue")
+	}
+	if url := cfg.ModelDatabase.FallbackURL(); url != "" {
+		var fallbackDB atomic.Pointer[modeldb.ModelDB]
+		fallback := modeldb.NewFallbackCatalogue(&fallbackDB)
+		costPlugin.SetFallbackModelDB(fallbackDB.Load)
+		go modeldb.NewSyncer(fallback, url, cfg.ModelDatabase.CatalogueSyncInterval).Run(syncCtxBg)
 	}
 
 	// Pub/sub accelerates local invalidation; durable identity checks enforce
@@ -835,13 +838,17 @@ func main() {
 		drainTimeout := resolveShutdownDrainTimeout(cfg)
 
 		targets := shutdownDrainTargets{
-			stopServer:      srv.Shutdown,
-			drainMCPCredits: wiring.mcpCreditsDrain,
-			closeLogging:    loggingPlugin.CloseContext,
-			droppedLogs:     loggingPlugin.Dropped,
+			stopServer:                 srv.Shutdown,
+			drainMCPCredits:            wiring.mcpCreditsDrain,
+			drainCapabilitySettlements: wiring.capabilitySettlementsDrain,
+			closeLogging:               loggingPlugin.CloseContext,
+			droppedLogs:                loggingPlugin.Dropped,
 		}
 		if wiring.creditsPlugin != nil {
 			targets.drainCredits = wiring.creditsPlugin.Drain
+		}
+		if alertingPlugin != nil {
+			targets.closeAlerts = alertingPlugin.Close
 		}
 		if auditPlugin != nil {
 			targets.closeAudit = auditPlugin.Close
@@ -1047,6 +1054,8 @@ func buildBudgetPlugin(cfg *config.Config, tenantStore *tenant.Store, redisBudge
 	}
 	pricing := budgetplugin.NewPricingLookup(cfg.CostTracking.CustomPricing)
 	p := budgetplugin.New(tracker, pricing, cfg.Budgets.Enabled, tenantStore)
+	p.SetMaxCallTime(cfg.Server.MaxRequestTimeout)
+	p.SetDefaultHold(cfg.Budgets.DefaultHoldUSD)
 	sharedGlobal := false
 	if redisBudgetStore != nil {
 		p.SetRedisBudget(redisBudgetStore)

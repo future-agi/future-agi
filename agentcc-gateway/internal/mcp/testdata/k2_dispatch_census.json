@@ -459,6 +459,10 @@
     "count": 1,
     "reason": "Existing grant-authority HTTP RPC, not a connector dispatch; exact grant-client function/count only."
   },
+  "internal/middleware/auth.go|CanonicalBearerScheme|AuthorizationIndex": {
+    "count": 1,
+    "reason": "Rewrites the letter case of the caller's own Bearer scheme before the gateway reads its key; the value is not copied, logged or sent."
+  },
   "internal/modeldb/refresh.go|FetchLiteLLMFromURL|Do": {
     "count": 1,
     "reason": "Model database refresh fetches public LiteLLM pricing catalog"
@@ -1179,13 +1183,13 @@
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review. (moved by 79a88acd: paged control-plane spend read; same single sender)"
   },
-  "internal/tenant/sync.go|SyncFromControlPlane|AuthorizationSet": {
+  "internal/tenant/sync.go|fetchOrgConfigPage|AuthorizationSet": {
     "count": 1,
-    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
+    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review. (moved from SyncFromControlPlane: paged org config read; same single sender)"
   },
-  "internal/tenant/sync.go|SyncFromControlPlane|Do": {
+  "internal/tenant/sync.go|fetchOrgConfigPage|Do": {
     "count": 1,
-    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
+    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review. (moved from SyncFromControlPlane: paged org config read; same single sender)"
   },
   "internal/video/artifacts/s3.go|*S3.do|Do": {
     "count": 1,

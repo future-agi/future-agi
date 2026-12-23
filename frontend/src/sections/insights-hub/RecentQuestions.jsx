@@ -5,6 +5,7 @@ import { Box, ButtonBase, Chip, Typography } from "@mui/material";
 import ContentSkeleton from "src/components/content-skeleton";
 import ErrorState from "src/components/error-state";
 import StatusBadge from "src/components/status-badge";
+import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { isLiveRun } from "src/sections/projects/LLMTracing/InstantEval/useInstantEval";
 import { formatAgo } from "src/sections/projects/LLMTracing/InstantEval/instantEvalUnits";
@@ -26,95 +27,104 @@ const COLUMNS = "minmax(0, 1fr) auto 160px 96px";
 const NARROW_COLUMNS = "minmax(0, 1fr) auto auto";
 const NUMBER = { fontVariantNumeric: "tabular-nums" };
 
+const ROW_SX = {
+  width: "100%",
+  display: "grid",
+  gridTemplateColumns: NARROW_COLUMNS,
+  alignItems: "center",
+  gap: 1.5,
+  // Two lines: the question, then its project, answer and age.
+  rowGap: 0.5,
+  minHeight: 40,
+  px: 2,
+  py: 1,
+  [WIDE]: { gridTemplateColumns: COLUMNS, py: 0 },
+  borderTop: "1px solid",
+  borderColor: "divider",
+  textAlign: "left",
+  color: "text.primary",
+  textDecoration: "none",
+  "&:hover": { bgcolor: "action.hover" },
+  "&.Mui-focusVisible": {
+    outline: (t) => `2px solid ${t.palette.border.focus}`,
+    outlineOffset: -2,
+  },
+};
+
+// A row opens its run, and says in which project.
 function RecentRow({ run }) {
   const question = recentQuestionText(run);
   const live = isLiveRun(run);
   return (
-    <ButtonBase
-      component={RouterLink}
-      to={recentRunLink(run)}
-      sx={{
-        width: "100%",
-        display: "grid",
-        gridTemplateColumns: NARROW_COLUMNS,
-        alignItems: "center",
-        gap: 1.5,
-        // Two lines: the question, then its project, answer and age.
-        rowGap: 0.5,
-        minHeight: 40,
-        px: 2,
-        py: 1,
-        [WIDE]: { gridTemplateColumns: COLUMNS, py: 0 },
-        borderTop: "1px solid",
-        borderColor: "divider",
-        textAlign: "left",
-        color: "text.primary",
-        textDecoration: "none",
-        "&:hover": { bgcolor: "action.hover" },
-        "&.Mui-focusVisible": {
-          outline: (t) => `2px solid ${t.palette.border.focus}`,
-          outlineOffset: -2,
-        },
-      }}
+    <CustomTooltip
+      show
+      describeChild
+      title={`Opens this question in ${run.projectName || "its project"}`}
+      placement="bottom"
+      arrow
+      size="small"
+      type="black"
     >
-      <Typography
-        variant="s1"
-        component="span"
-        noWrap
-        title={question}
-        sx={{
-          display: "block",
-          fontWeight: 500,
-          gridColumn: "1 / -1",
-          [WIDE]: { gridColumn: "auto" },
-        }}
-      >
-        {question}
-      </Typography>
-      <Chip
-        size="small"
-        variant="outlined"
-        label={run.projectName}
-        title={run.projectName}
-        sx={{
-          maxWidth: "100%",
-          justifySelf: "start",
-          [WIDE]: { maxWidth: 160 },
-        }}
-      />
-      <Typography
-        variant="s1"
-        component="span"
-        noWrap
-        sx={{
-          display: "block",
-          color: "text.secondary",
-          textAlign: "right",
-          ...NUMBER,
-        }}
-      >
-        {recentAnswer(run)}
-      </Typography>
-      <Box sx={{ display: "flex", justifyContent: "flex-end", minWidth: 0 }}>
-        {live ? (
-          <StatusBadge
-            status="running"
-            label="Running"
-            variant="dot"
-            title="Still being answered"
-          />
-        ) : (
-          <Typography
-            variant="s1"
-            component="span"
-            noWrap
-            sx={{ color: "text.tertiary", ...NUMBER }}
-          >
-            {formatAgo(run.createdAt)}
-          </Typography>
-        )}
-      </Box>
-    </ButtonBase>
+      <ButtonBase component={RouterLink} to={recentRunLink(run)} sx={ROW_SX}>
+        <Typography
+          variant="s1"
+          component="span"
+          noWrap
+          title={question}
+          sx={{
+            display: "block",
+            fontWeight: 500,
+            gridColumn: "1 / -1",
+            [WIDE]: { gridColumn: "auto" },
+          }}
+        >
+          {question}
+        </Typography>
+        <Chip
+          size="small"
+          variant="outlined"
+          label={run.projectName}
+          title={run.projectName}
+          sx={{
+            maxWidth: "100%",
+            justifySelf: "start",
+            [WIDE]: { maxWidth: 160 },
+          }}
+        />
+        <Typography
+          variant="s1"
+          component="span"
+          noWrap
+          sx={{
+            display: "block",
+            color: "text.secondary",
+            textAlign: "right",
+            ...NUMBER,
+          }}
+        >
+          {recentAnswer(run)}
+        </Typography>
+        <Box sx={{ display: "flex", justifyContent: "flex-end", minWidth: 0 }}>
+          {live ? (
+            <StatusBadge
+              status="running"
+              label="Running"
+              variant="dot"
+              title="Still being answered"
+            />
+          ) : (
+            <Typography
+              variant="s1"
+              component="span"
+              noWrap
+              sx={{ color: "text.tertiary", ...NUMBER }}
+            >
+              {formatAgo(run.createdAt)}
+            </Typography>
+          )}
+        </Box>
+      </ButtonBase>
+    </CustomTooltip>
   );
 }
 

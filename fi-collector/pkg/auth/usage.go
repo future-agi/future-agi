@@ -295,8 +295,8 @@ const (
 )
 
 // BillRawKey is the Redis key that forces raw storage billing while it
-// exists, without a deploy (the trajectory_store_gate command sets it). The
-// collector reads it at most every billRawCacheTTL.
+// exists, without a deploy (the trajectory_bill_raw management command sets
+// and clears it). The collector reads it at most every billRawCacheTTL.
 const BillRawKey = "fi:trajectory:bill_raw"
 
 const billRawCacheTTL = 10 * time.Second
@@ -330,17 +330,23 @@ func (p StorageUsageProperties) Amount() int64 {
 	return p.RawBytes
 }
 
-// BilledClaim makes a storage event claim "first billed" for its event_id in
-// the same MULTI/EXEC as its XADD: SET KeyPrefix+event_id "1" NX EX TTL. The
-// claim is first when the SET wrote the key. Each claim is its own key and
-// expires on its own; TTL must be positive.
+// BilledClaim makes a storage event claim "first billed" for its
+// (org_id, event_id) in the same MULTI/EXEC as its XADD:
+// SET KeyPrefix+org_id+":"+event_id "1" NX EX TTL (or KeyPrefix+event_id when
+// org_id is empty). The claim is first when the SET wrote the key. Each claim
+// is its own key and expires on its own; TTL must be positive.
 type BilledClaim struct {
 	KeyPrefix string
 	TTL       time.Duration
 }
 
-// key is the claim key of event id.
-func (c *BilledClaim) key(id string) string { return c.KeyPrefix + id }
+// key is the per-organisation claim key of event id.
+func (c *BilledClaim) key(orgID, id string) string {
+	if orgID == "" {
+		return c.KeyPrefix + id
+	}
+	return c.KeyPrefix + orgID + ":" + id
+}
 
 // StorageUsageRecord is one storage-mode observe_add event.
 type StorageUsageRecord struct {
@@ -414,7 +420,7 @@ func (u *UsageEmitter) EmitStorageBatch(ctx context.Context, recs []StorageUsage
 		}
 		id := billingEventID(r.DedupKey)
 		if r.Claim != nil {
-			cmds[i].claim = pipe.SetNX(ctx, r.Claim.key(id), "1", r.Claim.TTL)
+			cmds[i].claim = pipe.SetNX(ctx, r.Claim.key(r.OrgID, id), "1", r.Claim.TTL)
 		}
 		cmds[i].xadd = pipe.XAdd(ctx, &redis.XAddArgs{
 			Stream: usageStreamKey,
@@ -548,7 +554,7 @@ func (u *UsageEmitter) EmitIngestionClaimed(orgID string, numTraces, numSpans in
 				"properties": fmt.Sprintf(`{"spans":%d,"source":"fi-collector","payload_bytes":%d,"raw_bytes":%d,"stored_bytes":%d}`, numSpans, payloadBytes, payloadBytes, payloadBytes),
 			}
 		},
-		claimKey: claim.key(id),
+		claimKey: claim.key(orgID, id),
 		claimTTL: claim.TTL,
 		// The monthly ingest byte counter EmitIngestion keeps.
 		counter: &ingestBytesDelta{key: ObserveIngestKey(orgID, nowTime), bytes: payloadBytes},

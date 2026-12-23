@@ -98,6 +98,14 @@ type PostCommit interface {
 	IsPostCommit() bool
 }
 
+// PreCommit is an optional interface for a plugin whose request-side state
+// commit must run only after every pre-plugin has admitted the request and
+// immediately before the provider call. It does not run for refused,
+// short-circuited, or timed-out requests.
+type PreCommit interface {
+	CommitRequest(ctx context.Context, rc *models.RequestContext) PluginResult
+}
+
 func postPriority(p Plugin) int {
 	if po, ok := p.(PostOrdered); ok {
 		return po.PostPriority()

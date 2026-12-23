@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	capbudget "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
@@ -46,13 +45,18 @@ func requestDeadline(rc *models.RequestContext) (time.Time, bool) {
 	return rc.StartTime.Add(time.Duration(rc.Agent.DeadlineMs) * time.Millisecond), true
 }
 
+// deadlineLimit is the cause of a context that deadline-ms ended.
+func deadlineLimit(rc *models.RequestContext) error {
+	return models.RequestTimeLimit(time.Duration(rc.Agent.DeadlineMs) * time.Millisecond)
+}
+
 // withRequestDeadline is ctx bounded by the request's deadline, when it has
 // one, for a whole run of attempts: the waits between them too (a retry's
 // backoff, Failover's), not only each attempt's own context. A wait the
 // deadline cuts ends the run with the last attempt's error. release frees it.
 func withRequestDeadline(ctx context.Context, rc *models.RequestContext) (context.Context, context.CancelFunc) {
 	if deadline, ok := requestDeadline(rc); ok {
-		return context.WithDeadlineCause(ctx, deadline, middleware.ErrRequestTimeLimit)
+		return context.WithDeadlineCause(ctx, deadline, deadlineLimit(rc))
 	}
 	return ctx, func() {}
 }
@@ -67,7 +71,7 @@ func withRequestDeadline(ctx context.Context, rc *models.RequestContext) (contex
 // context with it instead of context.WithCancel(ctx).
 func streamAttemptContext(ctx context.Context, rc *models.RequestContext) (context.Context, context.CancelFunc) {
 	if deadline, ok := requestDeadline(rc); ok {
-		return context.WithDeadlineCause(ctx, deadline, middleware.ErrRequestTimeLimit)
+		return context.WithDeadlineCause(ctx, deadline, deadlineLimit(rc))
 	}
 	return context.WithCancel(ctx)
 }
@@ -114,7 +118,7 @@ func attemptRefusal(rc *models.RequestContext) string {
 // and an attempt still costs one allocation there.
 func attemptContext(ctx context.Context, rc *models.RequestContext) (context.Context, context.CancelFunc) {
 	if deadline, ok := requestDeadline(rc); ok {
-		return context.WithDeadlineCause(ctx, deadline, middleware.ErrRequestTimeLimit)
+		return context.WithDeadlineCause(ctx, deadline, deadlineLimit(rc))
 	}
 	return ctx, nil
 }
@@ -186,6 +190,7 @@ func (h *Handlers) attemptLimitError(w http.ResponseWriter, rc *models.RequestCo
 		w.Header().Set(headerDeadlineExceeded, "true")
 	}
 
+	err = budgetHopError(rc, err)
 	reason, prev, skipped := routing.SkippedHop(err)
 	switch {
 	case !skipped:

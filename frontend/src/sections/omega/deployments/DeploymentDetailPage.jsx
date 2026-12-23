@@ -254,6 +254,7 @@ function DetailBody({ id, tab }) {
     >
       <Box sx={{ borderBottom: "1px solid", borderColor: "divider", mb: 2 }}>
         <Tabs
+          sx={{ boxShadow: "none" }}
           value={current}
           onChange={(_, value) =>
             navigate(deploymentPath(deployment.id, value))

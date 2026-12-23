@@ -24,6 +24,9 @@ func TestGoldenDivergenceReasonsDocumented(t *testing.T) {
 	for id, e := range goldenExtraPhones {
 		check(id, e.reason)
 	}
+	for id, e := range goldenParityExtraPhones {
+		check(id, e.reason)
+	}
 	for id, e := range layerExceptions {
 		check(id, e.reason)
 	}
