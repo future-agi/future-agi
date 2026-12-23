@@ -993,8 +993,11 @@ rolling back to such a release, set it and run
   provider's default limit for that endpoint can be a few tokens.
 - Entries stored before the upgrade are not read, except under a caller's own
   key. They expire as before.
-- Known limit: when an organization changes the default output limit of a model,
-  entries stored before the change are served until they expire.
+- Known limit: when an organization lowers its output limit for a model, longer
+  answers stored before the change are served until they expire.
+- Known limit: under an output limit that the gateway set or lowered, an answer
+  with a tool call is not stored. Two provider adapters report a tool call that
+  the limit cut as complete.
 - A caller's own key (`x-agentcc-cache-key`) works as before: the request is not
   mixed into it, so requests that send the same key share an entry. One
   exception is new: on an OpenAI-compatible provider, a `/v1/completions` request
@@ -1019,6 +1022,7 @@ Proof: `TestResponseCacheKeyCoversEverySetting`,
 `TestResponseCacheHitsAcrossBalancedProviders`,
 `TestResponseCacheKeepsOpenRouterFieldsApart`,
 `TestResponseCacheLeavesOutCallsWithALoweredLimit`,
+`TestResponseCacheKeepsCompleteAnswersUnderTheOrgModelLimit`,
 `TestResponseCacheHitKeepsTheShapeOfTheEndpoint`,
 `TestChatCacheHitFromNativeCompletion`.
 
