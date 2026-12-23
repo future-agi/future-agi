@@ -1,8 +1,8 @@
 FROM mirror.gcr.io/library/python:3.11-slim@sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf
 
 ARG ALK_REPO=https://github.com/future-agi/agent-learning-kit.git
-# Must be repinned to a commit on agent-learning-kit's dev branch before merging.
-ARG ALK_COMMIT=29608515d1297b808255f1a68eb950ba4272f143
+# Pinned to the merged agent-learning-kit dev commit for the direct gateway route.
+ARG ALK_COMMIT=82fe960b8d22ca2feb9a6cd2f515df40382962a3
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git ca-certificates \

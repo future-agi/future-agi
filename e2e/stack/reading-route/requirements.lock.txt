@@ -1,5 +1,5 @@
 # Locked runtime wheels for reading-route, extracted verbatim from
-# agent-learning-kit/uv.lock at 29608515d1297b808255f1a68eb950ba4272f143
+# agent-learning-kit/uv.lock at 82fe960b8d22ca2feb9a6cd2f515df40382962a3
 # (Linux x86_64/aarch64 CPython 3.11 + pure-Python wheels).
 aiohappyeyeballs==2.6.2 \
     --hash=sha256:4708045e2d7a6c6bdf8aafa8ed39649eaf926a4543b54560659129e3365953c4
