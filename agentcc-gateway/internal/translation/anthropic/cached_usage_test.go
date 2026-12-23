@@ -216,7 +216,6 @@ func TestStream_MessageDeltaStatesTheCachedCountOnceMessageStartHas(t *testing.T
 	}
 }
 
-
 func TestStream_MessageDeltaEmitsZeroCacheWriteWhenStartStatedCacheWrite(t *testing.T) {
 	startUsage := &models.Usage{
 		PromptTokens: 300,
@@ -279,5 +278,56 @@ func TestStream_MessageDeltaEmitsZeroCacheWriteWhenStartStatedCacheWrite(t *test
 	}
 	if overlaid["cache_read_input_tokens"] != float64(0) {
 		t.Errorf("overlaid cache_read_input_tokens = %v, want 0", overlaid["cache_read_input_tokens"])
+	}
+}
+
+func TestStream_MessageDeltaPreservesCacheReadWhenOnlyCacheWriteClears(t *testing.T) {
+	rawRead := json.RawMessage(`{"cached_tokens":120}`)
+	startUsage := &models.Usage{
+		PromptTokens: 300,
+		TotalTokens:  300,
+		PromptDetails: models.PromptTokensDetails{
+			CachedTokens:     120,
+			CacheWriteTokens: 80,
+		},
+	}
+	finalUsage := &models.Usage{
+		PromptTokens:        300,
+		CompletionTokens:    25,
+		TotalTokens:         325,
+		PromptTokensDetails: &rawRead,
+	}
+	chunks := []models.StreamChunk{
+		{
+			ID:      "cw-keep-read",
+			Choices: []models.StreamChoice{{Delta: models.Delta{Content: strPtr("Hi")}}},
+			Usage:   startUsage,
+		},
+		{
+			ID:      "cw-keep-read",
+			Choices: []models.StreamChoice{{FinishReason: strPtr("stop")}},
+			Usage:   finalUsage,
+		},
+	}
+	events, errs := tr.StreamEventsFromCanonical(context.Background(), nil, feedChunks(chunks))
+	var deltas int
+	for _, e := range collectEvents(t, events, errs) {
+		if e["_event"] != "message_delta" {
+			continue
+		}
+		deltas++
+		usage, _ := e["usage"].(map[string]interface{})
+		if v, ok := usage["cache_read_input_tokens"]; !ok || v != float64(120) {
+			t.Errorf("message_delta cache_read_input_tokens = %v (present=%v), want 120", v, ok)
+		}
+		if v, ok := usage["cache_creation_input_tokens"]; !ok || v != float64(0) {
+			t.Errorf("message_delta cache_creation_input_tokens = %v (present=%v), want explicit 0", v, ok)
+		}
+		if usage["input_tokens"] != float64(180) {
+			t.Errorf("message_delta input_tokens = %v, want 180", usage["input_tokens"])
+		}
+	}
+	if deltas != 1 {
+		t.Fatalf("want one message_delta, got %d", deltas)
 	}
 }

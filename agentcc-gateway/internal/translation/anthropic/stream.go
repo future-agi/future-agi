@@ -28,17 +28,17 @@ import (
 
 // streamState tracks the evolving state of one Anthropic stream.
 type streamState struct {
-	messageStarted    bool
-	messageID         string
-	currentBlockIdx   int
-	currentBlockType  string // "text" | "tool_use" | ""
-	tools             map[int]*streamTool
-	toolOrder         []int
-	toolBytes         int
-	pendingStopReason string
-	pendingUsage           *models.Usage
-	startStatedCache       bool
-	startStatedCacheWrite  bool
+	messageStarted        bool
+	messageID             string
+	currentBlockIdx       int
+	currentBlockType      string // "text" | "tool_use" | ""
+	tools                 map[int]*streamTool
+	toolOrder             []int
+	toolBytes             int
+	pendingStopReason     string
+	pendingUsage          *models.Usage
+	startStatedCache      bool
+	startStatedCacheWrite bool
 	// toolNameMapping maps truncated tool name → original name, populated
 	// when the caller used WithMapping. Applied on tool_use content_block_start
 	// emission so the SDK sees the original name the client sent.
@@ -154,17 +154,23 @@ func handleChunk(ctx context.Context, state *streamState, chunk models.StreamChu
 	// If a later chunk restates prompt tokens with zero cached tokens, clear
 	// any earlier cached token count so it is not double-counted.
 	if chunk.Usage != nil && chunk.Usage.PromptTokens > 0 && state.pendingUsage != nil {
-		clearRead := chunk.Usage.CachedTokens() == 0 && state.pendingUsage.CachedTokens() > 0
+		chunkCached := max(chunk.Usage.CachedTokens(), chunk.Usage.PromptDetails.CachedTokens)
+		pendingCached := max(state.pendingUsage.CachedTokens(), state.pendingUsage.PromptDetails.CachedTokens)
+		clearRead := chunkCached == 0 && pendingCached > 0
 		clearWrite := chunk.Usage.PromptDetails.CacheWriteTokens == 0 && state.pendingUsage.PromptDetails.CacheWriteTokens > 0
 		merged := models.MergeUsage(state.pendingUsage, chunk.Usage)
 		if clearRead {
 			merged.PromptDetails.CachedTokens = 0
-		}
-		if clearWrite {
-			merged.PromptDetails.CacheWriteTokens = 0
-		}
-		if clearRead || clearWrite {
 			merged.PromptTokensDetails = nil
+		} else if clearWrite {
+			if merged.PromptDetails.CachedTokens == 0 && chunkCached > 0 {
+				merged.PromptDetails.CachedTokens = chunkCached
+			}
+			merged.PromptDetails.CacheWriteTokens = 0
+			merged.PromptTokensDetails = nil
+		}
+		if clearRead && clearWrite {
+			merged.PromptDetails.CacheWriteTokens = 0
 		}
 		state.pendingUsage = merged
 	} else {
