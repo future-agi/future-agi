@@ -1,28 +1,12 @@
 import { Box, Typography, Link } from "@mui/material";
 import PropTypes from "prop-types";
-import React, { useMemo } from "react";
-import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
+import React from "react";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
-import { FormSearchSelectFieldControl } from "src/components/FromSearchSelectField";
 import CreateNewAgentCards from "../../CreateNewAgentCards";
-
-import { useFormContext } from "react-hook-form";
+import { mediumLabelSx } from "../../fields/fieldStyles";
+import KnowledgeBaseField from "../../fields/KnowledgeBaseField";
 
 const AgentBehaviourStep = ({ control }) => {
-  const { data: knowledgeBaseList } = useKnowledgeBaseList("", null);
-
-  // const [openKnowledgeBase, setOpenKnowledgeBase] = useState(false);
-  useFormContext();
-  const knowledgeBaseOptions = useMemo(
-    () =>
-      (knowledgeBaseList || []).map(({ id, name }) => ({
-        label: name,
-        value: id,
-      })),
-    [knowledgeBaseList],
-  );
-  // const queryClient = useQueryClient();
-
   return (
     <Box display={"flex"} flexDirection={"column"} gap={3}>
       <Box display={"flex"} flexDirection={"column"}>
@@ -54,11 +38,7 @@ const AgentBehaviourStep = ({ control }) => {
           multiline
           rows={7}
           fullWidth
-          sx={{
-            "& .MuiInputLabel-root": {
-              fontWeight: 500,
-            },
-          }}
+          sx={mediumLabelSx}
         />
         <Box mt={1}>
           <Box
@@ -87,24 +67,7 @@ const AgentBehaviourStep = ({ control }) => {
             your business use-case
           </Typography>
         </Box>
-        <FormSearchSelectFieldControl
-          disabled={false}
-          label="Select Knowledge Base"
-          placeholder="Select"
-          size="small"
-          control={control}
-          fieldName={`knowledgeBase`}
-          fullWidth
-          sx={{
-            "& .MuiInputLabel-root": {
-              fontWeight: 500,
-            },
-          }}
-          // createLabel="Create knowledge base"
-          // handleCreateLabel={() => setOpenKnowledgeBase(true)}
-          options={knowledgeBaseOptions}
-          emptyMessage={"No knowledge base has been added"}
-        />
+        <KnowledgeBaseField control={control} sx={mediumLabelSx} />
         <CreateNewAgentCards
           title={"Commit message"}
           subtitle={
@@ -120,23 +83,9 @@ const AgentBehaviourStep = ({ control }) => {
               placeholder="My first version"
               size="small"
               fullWidth
-              sx={{
-                "& .MuiInputLabel-root": {
-                  fontWeight: 500,
-                },
-              }}
+              sx={mediumLabelSx}
             />
           </Box>
-          {/* we are temporarily not allowing user to create  Knowledge Base from here due to some cases we will comeback with a solution soon  */}
-          {/* <CreateKnowledgeBaseDrawer
-            open={openKnowledgeBase}
-            onClose={() => setOpenKnowledgeBase(false)}
-            setHasData={null}
-            refreshGrid={(id) => {
-              queryClient.invalidateQueries(["knowledge-base"]);
-              setValue("knowledgeBase", id);
-            }}. 
-          /> */}
         </CreateNewAgentCards>
       </Box>
     </Box>

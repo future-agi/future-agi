@@ -37,7 +37,7 @@ vi.mock("src/utils/axios", () => ({
 vi.mock("@hookform/resolvers/zod", () => ({
   zodResolver: () => async (values) => ({ values, errors: {} }),
 }));
-vi.mock("../helper", () => ({
+vi.mock("../agentDefinitionSchema", () => ({
   createAgentDefinitionSchema: () => ({}),
   get defaultAgentDefinitionValues() {
     return mocks.formValues;

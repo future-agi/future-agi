@@ -11,12 +11,14 @@ import {
   createAgentDefinitionSchema,
   defaultAgentDefinitionValues,
   stepFields,
-} from "./helper";
+} from "./agentDefinitionSchema";
+import {
+  buildAgentDefinitionPayload,
+  NEW_AGENT,
+} from "./agentDefinitionPayload";
 import { FormProvider, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-// import CustomTooltip from "src/components/tooltip";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
-import logger from "src/utils/logger";
 import {
   getAgentDefinitionCreationErrorMessage,
   useCreateAgentDefinition,
@@ -35,11 +37,6 @@ import AgentBehaviourStepRightSection from "./CreateNewAgent/AgentBehaviourStep/
 import AgentBehaviourStep from "./CreateNewAgent/AgentBehaviourStep/AgentBehaviourStep";
 import Iconify from "src/components/iconify";
 import { LoadingButton } from "@mui/lab";
-import {
-  AGENT_TYPES,
-  isLiveKitProvider,
-  supportsConcurrency,
-} from "./constants";
 import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 import { agentDefinitionEventFields } from "./agentDefinitionEventFields";
 
@@ -88,135 +85,11 @@ const CreateNewAgentDefinitionView = () => {
   };
 
   const onSubmit = (data) => {
-    // Build payload with snake_case keys for the backend
-    let payload = {
-      agent_type: data.agentType,
-      agent_name: data.agentName,
-      languages: data.languages,
-      provider: data.provider,
-      api_key: data.apiKey,
-      assistant_id: data.assistantId,
-      description: data.description,
-      knowledge_base: data.knowledgeBase || null,
-      // country_code: data.countryCode,
-      contact_number: data.contactNumber,
-      inbound: data.inbound,
-      target_speaks_first: data.targetSpeaksFirst,
-      commit_message: data.commitMessage,
-      observability_enabled: data.observabilityEnabled,
-      authentication_method: "api_key",
-      model: data.model,
-      model_details: data.modelDetails,
-      username: data.username,
-      password: data.password,
-      token: data.token,
-      headers: data.headers,
-      livekit_url: data.livekitUrl,
-      livekit_api_key: data.livekitApiKey,
-      livekit_api_secret: data.livekitApiSecret,
-      livekit_agent_name: data.livekitAgentName,
-      livekit_config_json: data.livekitConfigJson,
-      livekit_max_concurrency: data.livekitMaxConcurrency,
-    };
-
-    // Only process and include voice-specific fields for voice agents
-    if (data.agentType === AGENT_TYPES.VOICE) {
-      if (isLiveKitProvider(data.provider)) {
-        // LiveKit supports web (WebRTC, no number) and telephony (SIP, with
-        // number). Send the phone only when the user provided one.
-        payload.contact_number = data.contactNumber?.trim()
-          ? data.countryCode
-            ? `+${data.countryCode}${data.contactNumber.trim()}`
-            : data.contactNumber.trim()
-          : "";
-        payload.livekit_config_json = data.livekitConfigJson || {};
-        if (typeof payload.livekit_config_json === "string") {
-          try {
-            payload.livekit_config_json = payload.livekit_config_json.trim()
-              ? JSON.parse(payload.livekit_config_json)
-              : {};
-          } catch (e) {
-            logger.error("Failed to parse livekit_config_json", e);
-            payload.livekit_config_json = {};
-          }
-        }
-      } else {
-        const fullContactNumber = data?.countryCode
-          ? `+${data?.countryCode}${data.contactNumber.trim()}`
-          : data.contactNumber.trim();
-        payload.contact_number = fullContactNumber;
-        // Clean up LiveKit-only fields
-        delete payload.livekit_url;
-        delete payload.livekit_api_key;
-        delete payload.livekit_api_secret;
-        delete payload.livekit_agent_name;
-        delete payload.livekit_config_json;
-      }
-      // Concurrency applies to every web provider (livekit / vapi / retell);
-      // drop it only for providers that don't run concurrent cases.
-      if (supportsConcurrency(data.provider)) {
-        payload.livekit_max_concurrency =
-          parseInt(data.livekitMaxConcurrency, 10) || 5;
-      } else {
-        delete payload.livekit_max_concurrency;
-      }
-      delete payload.model;
-      delete payload.model_details;
-    } else {
-      // Remove voice-specific fields for non-voice agents
-      delete payload.country_code;
-      payload["contact_number"] = ""; //dummy number
-      delete payload.assistant_id;
-      delete payload.observability_enabled;
-      delete payload.provider;
-      delete payload.api_key;
-      delete payload.authentication_method;
-      delete payload.livekit_url;
-      delete payload.livekit_api_key;
-      delete payload.livekit_api_secret;
-      delete payload.livekit_agent_name;
-      delete payload.livekit_config_json;
-      delete payload.livekit_max_concurrency;
-    }
+    const payload = buildAgentDefinitionPayload(data, { rules: NEW_AGENT });
 
     trackEvent(Events.createAgentDefClicked, {
       [PropertyName.formFields]: agentDefinitionEventFields(payload),
     });
-
-    if (payload?.authentication_method !== "api_key") {
-      delete payload.api_key;
-      delete payload.assistant_id;
-      delete payload.observability_enabled;
-    }
-
-    if (
-      (payload?.authentication_method === "api_key" &&
-        payload.agent_type !== AGENT_TYPES.CHAT) ||
-      payload?.headers?.length === 0
-    ) {
-      delete payload.headers;
-    }
-    if (payload?.authentication_method !== "basicAuth") {
-      delete payload.username;
-      delete payload.password;
-    }
-    if (payload?.authentication_method !== "bearerToken") {
-      delete payload.token;
-    }
-    if (payload?.authentication_method === "noAuth") {
-      delete payload.api_key;
-      delete payload.assistant_id;
-      delete payload.username;
-      delete payload.password;
-      delete payload.token;
-    }
-
-    // Strip all empty values: omit keys not entered by the user
-    payload = Object.fromEntries(
-      Object.entries(payload).filter(
-        ([_, value]) => value !== "" && value != null,
-      ),
-    );
 
     create.mutate(payload, {
       onSuccess: (response) => {

@@ -5,7 +5,7 @@ import EditAgentDetails from "./EditAgentDetails";
 import { handleOnDocsClicked } from "src/utils/Mixpanel";
 import { useAgentConfigForm, useAgentSubmit } from "../useAgentConfigForm";
 import { useParams } from "react-router";
-import { createAgentDefinitionSchema } from "../helper";
+import { createAgentDefinitionSchema } from "../agentDefinitionSchema";
 import { useSnackbar } from "notistack";
 import { LoadingButton } from "@mui/lab";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";

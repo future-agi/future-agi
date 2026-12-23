@@ -30,8 +30,9 @@ vi.mock("notistack", async (importOriginal) => ({
   useSnackbar: () => ({ enqueueSnackbar }),
 }));
 const { defaults } = vi.hoisted(() => ({ defaults: { agentType: "" } }));
-vi.mock("../helper", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../helper")>();
+vi.mock("../agentDefinitionSchema", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../agentDefinitionSchema")>();
   return {
     ...actual,
     get defaultAgentDefinitionValues() {
