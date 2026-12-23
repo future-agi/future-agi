@@ -1610,6 +1610,21 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "ClickHouseFilterBuilder._version_scoped_latest_span_subquery": _FILTER_LEAF,
     },
     "tracer.services.clickhouse.query_builders.hourly_aggregate_states": {
+        "_latest_live_hours": filed(
+            PROJECT_SET,
+            CHILDREN_PROJECT_CHART,
+            why=(
+                "the hours of the chart that hold a deleted span, from the latest "
+                "live spans of the chart's project ids"
+            ),
+        ),
+        "deleted_hours_query": filed(
+            PROJECT_SET,
+            why=(
+                "which hours of the chart hold a deleted span, for the chart's "
+                "project ids"
+            ),
+        ),
         "hourly_aggregate_state_source": filed(
             PROJECT_SET,
             CHILDREN_PROJECT_CHART,
@@ -1945,6 +1960,24 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "one physical span by its full reference: opened on purpose in the "
                 "hidden project of a run's agent by the by-id reads (see the callers "
                 "map)"
+            ),
+        ),
+    },
+    "tracer.services.clickhouse.v2.property_catalog.live_values": {
+        "_DELETED_VALUES_SQL": filed(
+            PROJECT_SET,
+            CHILDREN_ATTRIBUTE_PICKERS,
+            why=(
+                "which values of one catalog page deleted spans hold, read for the "
+                "project ids the view passes in"
+            ),
+        ),
+        "_LIVE_VALUES_SQL": filed(
+            PROJECT_SET,
+            CHILDREN_ATTRIBUTE_PICKERS,
+            why=(
+                "which of those values a live span holds too, read for the project "
+                "ids the view passes in"
             ),
         ),
     },

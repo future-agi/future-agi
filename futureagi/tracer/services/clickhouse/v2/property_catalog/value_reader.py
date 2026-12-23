@@ -50,6 +50,7 @@ from tracer.utils.skill_files_read import (
 
 from .codec import like_contains_pattern, stable_property_id
 from .cursor import validate_page_size, validate_scope
+from .live_values import IndexedValue, values_only_deleted_spans_hold
 from .reader import ObservedRead, PropertyCatalogUnavailable, observed_table
 from .runtime_limits import RUNTIME_LIMITS
 from .source_adapters import system_property_value_adapter
@@ -150,6 +151,8 @@ class PropertyCatalogValuePage:
     next_cursor: str | None
     attribute_types: tuple[str, ...]
     query_count: int
+    # False where a value that deleted spans hold was left out before every live
+    # span could be asked for it (``live_values``), and
     # False where a value holding a URL was left out without a verdict (no
     # source, a type the source statement does not address, or a read or
     # lookup that failed); a value its verdict withholds leaves it True.
@@ -301,6 +304,13 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
                 for value in served
                 if not _holds_file_evidence(value.value, key=attribute_key)
             )
+            # The index keeps the values of deleted spans. One that no live
+            # span holds is left out; where that is not proven, the page is
+            # incomplete.
+            served, proven = self._without_deleted_values(
+                served, candidates, scope, source_kind, attribute_key
+            )
+            complete = complete and proven
             next_cursor = None
             if has_more:
                 # The cursor resumes after the last value served, so a value
@@ -375,6 +385,41 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
         ):
             raise PropertyCatalogValueUnavailable("deadline_exceeded")
         return served, False
+
+    def _without_deleted_values(
+        self,
+        served: _Values,
+        candidates: _Values,
+        scope: dict[str, Any],
+        source_kind: str,
+        attribute_key: str,
+    ) -> tuple[_Values, bool]:
+        """``served`` without the values that only deleted spans hold, and
+        whether each value left out was proven to be one (``live_values``).
+        Values holding a URL (``candidates``) are decided by their source
+        traces instead."""
+        from tracer.services import simulation_recordings as recordings
+
+        decided = {id(value) for value in candidates}
+        asked = [value for value in served if id(value) not in decided]
+        left_out, proven = values_only_deleted_spans_hold(
+            [
+                IndexedValue(
+                    value.value,
+                    value.attribute_type,
+                    _micros(value.first_seen),
+                    _micros(value.last_seen),
+                )
+                for value in asked
+            ],
+            source_kind=source_kind,
+            attribute_key=attribute_key,
+            projects=[str(project) for project in scope["project_ids"]],
+            execute=self._trace_execute or recordings.evidence_execute,
+            deadline=self.observed.deadline,
+        )
+        gone = {id(asked[position]) for position in left_out}
+        return tuple(value for value in served if id(value) not in gone), proven
 
     def _deadline_spent(self) -> bool:
         try:

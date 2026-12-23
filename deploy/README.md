@@ -303,7 +303,9 @@ notice. This does not disable actual filtering over the source records.
 `query_complete: true` means the requested index page was read successfully, not
 that all retained history has been indexed. The API keeps `query_exact: false`;
 an empty page or exhausted cursor is not backfill-completion evidence. Pickers
-do not probe source spans, infer coverage from the oldest observation, or require
+read source spans only to decide whether an indexed value may be shown, so a value
+held by deleted spans alone is left out for text, numbers and models. They do not
+search spans for values, infer coverage from the oldest observation, or require
 an arrival-time index. Actual catalog read failures still return errors.
 
 Run the span backfill for each project over your retention window before you rely
