@@ -539,12 +539,6 @@ which Standalone's app image leaves out; see
     text = "OpenRouter key for the app."
 
     [[part.section.row]]
-    keys = ["HUGGINGFACE_API_TOKEN"]
-    default = "empty"
-    setups = ["S", "D", "H"]
-    text = "Hugging Face token for models pulled from the Hub."
-
-    [[part.section.row]]
     keys = ["PERPLEXITY_API_KEY", "GROQ_API_KEY", "XAI_API_KEY"]
     default = "empty"
     setups = ["S", "D", "H"]
@@ -2016,7 +2010,7 @@ executor port on `0.0.0.0` (only its `app` HTTP/collector gateway and `serving` 
     keys = ["FI_UI_BIND"]
     default = "`127.0.0.1`"
     setups = ["S", "D"]
-    text = "Host bind address for `FRONTEND_PORT` in `docker-compose.yml`, `docker-compose.distributed.yml` and `docker-compose.frontend.yml`. Defaults to loopback (`127.0.0.1`); set `0.0.0.0` to expose the UI on all host interfaces."
+    text = "Host bind address for `FRONTEND_PORT` in `docker-compose.yml`, `docker-compose.distributed.yml` and `docker-compose.frontend.yml`. Defaults to loopback (`127.0.0.1`) when unset; set `0.0.0.0` to expose the UI on all host interfaces. Set but empty (`FI_UI_BIND=`), it means every IPv4 and IPv6 interface: `./bin/install` and `./bin/update apply` write it that way to keep an upgraded install that was reachable from other machines."
 
     [[part.section.row]]
     keys = ["BACKEND_PORT"]
@@ -2034,7 +2028,7 @@ executor port on `0.0.0.0` (only its `app` HTTP/collector gateway and `serving` 
     keys = ["FI_GATEWAY_BIND"]
     default = "`127.0.0.1`"
     setups = ["S", "D"]
-    text = "Host bind address for `AGENTCC_GATEWAY_PORT`. Defaults to loopback (`127.0.0.1`); set `0.0.0.0` to expose the gateway on all host interfaces."
+    text = "Host bind address for `AGENTCC_GATEWAY_PORT`. Defaults to loopback (`127.0.0.1`) when unset; set `0.0.0.0` to expose the gateway on all host interfaces. Set but empty, it means every IPv4 and IPv6 interface, as for `FI_UI_BIND`."
 
     [[part.section.row]]
     keys = ["FI_COLLECTOR_OTLP_PORT"]
@@ -3747,6 +3741,10 @@ except where a row says otherwise.
     [[part.section.row]]
     keys = ["HOSTED_RUNNER_MAX_DURATION_SECONDS"]
     text = "Retired: no code reads it. Use `HOSTED_RUNNER_MAX_WALLCLOCK_SECONDS`."
+
+    [[part.section.row]]
+    keys = ["HUGGINGFACE_API_TOKEN"]
+    text = "Retired: setting it has no effect. Hugging Face dataset imports use the Hugging Face key each organization saves in the app, under AI Providers in Settings, and call the Hub without a token when there is none."
 
     [[part.section.row]]
     keys = ["CH25_DROP_LEGACY_CDC_CHAIN"]

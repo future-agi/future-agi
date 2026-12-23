@@ -257,9 +257,12 @@ const buildProviderConfig = (values, alert) => {
     };
     if (values.smtpUsername) config.username = values.smtpUsername;
     if (values.smtpPassword) config.password = values.smtpPassword;
+    // An older alert can hold a password with no username: it sends without a
+    // login, and the server saves both or neither.
+    const saved = storedConfigOf(alert);
     const clearsSavedLogin =
       alert?.provider === "smtp" &&
-      hasText(storedConfigOf(alert).username) &&
+      (hasText(saved.username) || hasText(saved.password)) &&
       !hasText(values.smtpUsername);
     if (clearsSavedLogin) {
       config.username = "";

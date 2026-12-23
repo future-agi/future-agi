@@ -128,6 +128,45 @@ describe("EmailAlertDialog", () => {
     );
   });
 
+  it("saves an SMTP alert that holds a password and no username", async () => {
+    const user = userEvent.setup();
+    render(
+      <EmailAlertDialog
+        open
+        onClose={vi.fn()}
+        alert={{
+          id: "alert-1",
+          name: "SMTP alert",
+          recipients: ["ops@example.com"],
+          events: ["error.occurred"],
+          provider: "smtp",
+          provider_config: {
+            host: "smtp.example.com",
+            port: 587,
+            password: "****",
+            from_email: "alerts@example.com",
+          },
+          cooldown_minutes: 5,
+          is_active: true,
+        }}
+      />,
+    );
+    const update = screen.getByRole("button", { name: "Update" });
+    await vi.waitFor(() => expect(update).toBeEnabled());
+
+    await user.click(update);
+
+    expect(mockUpdateMutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider_config: expect.objectContaining({
+          username: "",
+          password: "",
+        }),
+      }),
+      expect.anything(),
+    );
+  });
+
   it.each([
     ["SMTP host", "smtp.other.example"],
     ["SMTP port", "2525"],

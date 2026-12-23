@@ -12,7 +12,12 @@ from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory
 from rest_framework.viewsets import ModelViewSet
 
-from tracer.services.simulation_recordings import TraceEvidenceUnavailable
+from tracer.services.clickhouse.read_budget import ReadDeadline
+from tracer.services.simulation_recordings import (
+    EVIDENCE_MAX_ROWS,
+    TraceEvidenceUnavailable,
+    trace_header_is_withheld,
+)
 from tracer.views.trace import TraceView
 
 pytestmark = pytest.mark.unit
@@ -20,7 +25,9 @@ pytestmark = pytest.mark.unit
 TRACE_ID = "11111111-1111-4111-8111-111111111111"
 PROJECT_A = "22222222-2222-4222-8222-222222222222"
 PROJECT_B = "33333333-3333-4333-8333-333333333333"
+CALL_ID = "44444444-4444-4444-8444-444444444444"
 RECORDING_URL = "https://recordings.example.com/calls/sample-call.wav"
+DOCS_URL = "https://docs.example.com/refund-policy"
 
 
 class _FakeTraceInstance:
@@ -242,7 +249,133 @@ def test_create_gates_response_and_fails_closed_on_unavailable():
             "tracer.services.simulation_recordings.withhold_trace_headers",
             side_effect=TraceEvidenceUnavailable("deadline exceeded"),
         ),
+        patch("tracer.views.trace._serve_trace_rows_without_attachments"),
     ):
-        unavailable = view.create(request)
+        unchecked = view.create(request)
 
-    assert unavailable.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    # The trace is saved, so the answer is the trace, with no URL left in it.
+    assert unchecked.status_code == status.HTTP_201_CREATED
+    assert unchecked.data["id"] == TRACE_ID
+    assert RECORDING_URL not in str(unchecked.data)
+
+
+def test_update_answers_with_the_saved_trace_when_the_read_after_it_fails():
+    instance = _FakeTraceInstance(project_id=PROJECT_A, metadata={})
+    view = TraceView()
+    request = _make_request("patch", {"metadata": {"team": "support"}})
+
+    def _fake_super_update(_self, _req, *_args, **_kwargs):
+        instance.metadata = {"team": "support"}
+        return Response(
+            {
+                "id": TRACE_ID,
+                "project": PROJECT_A,
+                "metadata": dict(instance.metadata),
+                "input": dict(instance.input),
+                "output": dict(instance.output),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    with (
+        patch.object(TraceView, "get_object", return_value=instance),
+        patch.object(ModelViewSet, "update", _fake_super_update),
+        patch(
+            "tracer.views.trace.bounded_list_postgres_reads",
+            return_value=nullcontext(),
+        ),
+        patch(
+            "tracer.services.simulation_recordings.trace_header_is_withheld",
+            return_value=False,
+        ),
+        patch(
+            "tracer.services.simulation_recordings.withhold_trace_headers",
+            side_effect=TraceEvidenceUnavailable("deadline exceeded"),
+        ),
+        patch("tracer.views.trace._serve_trace_rows_without_attachments"),
+    ):
+        response = view.update(request, pk=TRACE_ID)
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.data["metadata"] == {"team": "support"}
+    assert RECORDING_URL not in str(response.data)
+    assert RECORDING_URL in str(instance.input)
+    assert instance.saved_update_fields == []
+
+
+def _no_rows(_sql, _params, _settings, _timeout_ms):
+    return []
+
+
+def _over_the_row_bound(_sql, _params, _settings, _timeout_ms):
+    return [
+        {
+            "ev_project_id": PROJECT_A,
+            "ev_trace_id": TRACE_ID,
+            "ev_rows": EVIDENCE_MAX_ROWS + 1,
+        }
+    ]
+
+
+@pytest.mark.parametrize("execute", [_no_rows, _over_the_row_bound])
+def test_update_keeps_the_stored_urls_of_a_trace_with_no_verdict(execute):
+    instance = _FakeTraceInstance(project_id=PROJECT_A, metadata={"team": "sales"})
+    view = TraceView()
+    request = _make_request("patch", {"metadata": {"docs": DOCS_URL}})
+    # An organization with a simulation run: every trace of it is checked.
+    request._recording_memo = {("organization_runs", "org-1"): True}
+
+    def _fake_super_update(_self, _req, *_args, **_kwargs):
+        instance.metadata = {"docs": DOCS_URL}
+        return Response(
+            {
+                "id": TRACE_ID,
+                "project": PROJECT_A,
+                "metadata": dict(instance.metadata),
+                "input": dict(instance.input),
+                "output": dict(instance.output),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    with (
+        patch.object(TraceView, "get_object", return_value=instance),
+        patch.object(ModelViewSet, "update", _fake_super_update),
+        patch(
+            "tracer.views.trace.bounded_list_postgres_reads",
+            return_value=nullcontext(),
+        ),
+        patch("tracer.views.trace._trace_evidence_execute", execute),
+        patch("tracer.views.trace._serve_trace_rows_without_attachments"),
+    ):
+        response = view.update(request, pk=TRACE_ID)
+
+    assert response.status_code == status.HTTP_200_OK
+    assert instance.saved_update_fields == []
+    assert instance.metadata == {"docs": DOCS_URL}
+    assert instance.input == {"audio_url": RECORDING_URL}
+    assert instance.output == {"summary": f"See {RECORDING_URL}"}
+    # Served in strict mode all the same.
+    assert RECORDING_URL not in str(response.data)
+    assert DOCS_URL not in str(response.data)
+
+
+@pytest.mark.parametrize("withheld", [True, False])
+def test_a_trace_with_no_verdict_is_decided_by_its_own_metadata(withheld: bool):
+    with patch(
+        "simulate.utils.recording_visibility.withheld_linked_call_ids",
+        return_value={CALL_ID} if withheld else set(),
+    ):
+        found = trace_header_is_withheld(
+            SimpleNamespace(id="org-1"),
+            {
+                "id": TRACE_ID,
+                "project": PROJECT_A,
+                "metadata": {"call_execution_id": CALL_ID},
+            },
+            _no_rows,
+            {},
+            deadline=ReadDeadline.start(5_000),
+        )
+
+    assert found is withheld

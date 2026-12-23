@@ -906,11 +906,13 @@ The UI (`FRONTEND_PORT`, `3000`) and LLM gateway (`AGENTCC_GATEWAY_PORT`,
 `8090`) now listen on `127.0.0.1` unless `deploy/.env.production` sets
 `FI_UI_BIND` and `FI_GATEWAY_BIND`; releases up to v1.68.0 listened on every
 interface. `./bin/update --production apply --stage` keeps an install that
-listened on every interface as it was (it writes `0.0.0.0` and says so), but
-this manual upgrade and `deploy/setup.sh` do not. The manual upgrade says
-nothing; `deploy/setup.sh`, on an existing file, prints a notice naming
-whichever of the two variables the file leaves unset, and writes neither (set
-it to `127.0.0.1` to keep the default and silence the notice).
+listened on every interface as it was: it writes the variables with an empty
+value, which means every IPv4 and IPv6 interface (`0.0.0.0` or `::` when the
+port was published on IPv4 only or IPv6 only), and says so. This manual
+upgrade and `deploy/setup.sh` do not. The manual upgrade says nothing;
+`deploy/setup.sh`, on an existing file, prints a notice naming whichever of the
+two variables the file leaves unset, and writes neither (set it to `127.0.0.1`
+to keep the default and silence the notice).
 
 - **Not affected:** a TLS proxy on the same host that forwards to
   `localhost:3000` or `127.0.0.1:3000`, as in the Caddy and nginx examples
@@ -928,12 +930,13 @@ FI_UI_BIND=0.0.0.0
 FI_GATEWAY_BIND=0.0.0.0   # only if callers on other machines use :8090
 ```
 
-Both ports serve plain HTTP, and `0.0.0.0` publishes them on every interface
-of the host. Docker's published ports bypass host firewalls such as `ufw`, so
-restrict them to the proxy's address with your cloud firewall, security group
-or the `DOCKER-USER` chain, and keep them off the internet (the pre-flight
-checklist below: the frontend is not exposed publicly on port 3000). Leave
-both unset (or `127.0.0.1`) when the proxy runs on the host.
+Both ports serve plain HTTP, and `0.0.0.0` or an empty value publishes them on
+every interface of the host. Docker's published ports bypass host firewalls
+such as `ufw`, so restrict them to the proxy's address with your cloud
+firewall, security group or the `DOCKER-USER` chain, and keep them off the
+internet (the pre-flight checklist below: the frontend is not exposed publicly
+on port 3000). Leave both unset (or `127.0.0.1`) when the proxy runs on the
+host.
 
 ```bash
 COMPOSE="python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \

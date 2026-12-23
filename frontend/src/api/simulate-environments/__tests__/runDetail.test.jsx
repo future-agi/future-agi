@@ -743,6 +743,42 @@ describe("callTranscript", () => {
     ]);
   });
 
+  it("orders rows whose shown start was kept inside the call by when they were observed", () => {
+    const placed = (id, start, observed, rest) => ({
+      id,
+      start_time_ms: start,
+      ...(observed != null ? { observed_start_time_ms: observed } : {}),
+      ...rest,
+    });
+    const user = { speaker_role: "user" };
+    const agent = { speaker_role: "assistant" };
+    const raw = {
+      transcript: [
+        placed("early-turn", 0, -3000, user),
+        placed("question", 9000, null, user),
+        placed("planning", 10000, 10200, agent),
+        placed("reply", 10000, 11000, agent),
+      ],
+      function_calls: [
+        placed("after", 10000, 12000, { kind: "world_actor_action" }),
+        placed("lookup", 10000, 10500),
+        placed("early-tool", 0, -2000),
+      ],
+    };
+
+    expect(
+      callTranscript(raw).map((row) => [row.id, row.start_time_seconds]),
+    ).toEqual([
+      ["early-turn", 0],
+      ["early-tool", 0],
+      ["question", 9],
+      ["planning", 10],
+      ["lookup", 10],
+      ["reply", 10],
+      ["after", 10],
+    ]);
+  });
+
   it("does not invent times for invalid offsets or absolute timestamps without an anchor", () => {
     expect(
       callTranscript({

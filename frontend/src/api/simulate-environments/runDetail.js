@@ -594,6 +594,7 @@ export function functionCallTranscriptRows(calls = []) {
         .filter(Boolean)
         .join("\n"),
       start_time_seconds: relativeTime(call),
+      observed_start_time_ms: call.observed_start_time_ms,
       end_time_seconds: relativeTime(call, true),
       tool_calls: actor ? null : [call],
       tool_label: actor ? null : call.tool_label,
@@ -670,10 +671,16 @@ function transcriptRows(raw, { voice }) {
   );
   const roleOf = (row) =>
     sortRole.has(row) ? sortRole.get(row) : row.speaker_role;
+  // The shown start is kept inside the call, so rows from after its end share
+  // one; the observed start still tells which came first.
+  const placedAt = (row) => {
+    const observed = finiteNumber(row.observed_start_time_ms);
+    return observed == null ? row.start_time_seconds : observed / 1000;
+  };
   return [...turnRows, ...functionCallTranscriptRows(raw?.function_calls)].sort(
     (a, b) => {
-      const startA = a.start_time_seconds;
-      const startB = b.start_time_seconds;
+      const startA = placedAt(a);
+      const startB = placedAt(b);
       if (startA == null) return startB == null ? 0 : 1;
       if (startB == null) return -1;
       // The agent's tool call carries the start of the turn whose reply reports
