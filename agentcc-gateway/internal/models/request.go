@@ -1,6 +1,7 @@
 package models
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -84,6 +85,34 @@ type ChatCompletionRequest struct {
 
 	// Extra captures unknown fields for pass-through to providers.
 	Extra map[string]json.RawMessage `json:"-"`
+}
+
+// IsMessagesThinkingLevel reports whether level is one of the canonical
+// reasoning_effort values produced by /v1/messages translation.
+func IsMessagesThinkingLevel(level string) bool {
+	switch level {
+	case "minimal", "low", "medium", "high":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsTranslatedMessagesReasoningEffort reports whether raw is a canonical
+// reasoning_effort level produced by /v1/messages translation on req.
+func IsTranslatedMessagesReasoningEffort(req *ChatCompletionRequest, raw json.RawMessage) bool {
+	if req == nil || req.TranslatedFrom != "anthropic" {
+		return false
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) < 2 || trimmed[0] != '"' {
+		return false
+	}
+	var level string
+	if json.Unmarshal(trimmed, &level) != nil {
+		return false
+	}
+	return IsMessagesThinkingLevel(level)
 }
 
 // AudioConfig represents OpenAI's audio configuration for chat completions

@@ -1003,9 +1003,9 @@ func applyAnthropicStreamUsage(rc *models.RequestContext, usage *anthropicfmt.St
 
 // ─── Translation-path helpers ─────────────────────────────────────────────────
 
-func settleMessagesThinkingForAttempt(rc *models.RequestContext, req *models.ChatCompletionRequest) {
+func settleMessagesThinkingForAttempt(rc *models.RequestContext, req *models.ChatCompletionRequest) bool {
 	if rc == nil || req == nil || !rc.MessagesThinkingIntent.Active {
-		return
+		return false
 	}
 	intent := rc.MessagesThinkingIntent
 	var level string
@@ -1019,28 +1019,39 @@ func settleMessagesThinkingForAttempt(rc *models.RequestContext, req *models.Cha
 		level = intent.NonGemini3Level
 		wantThinkingDrop = intent.FirstHadThinkingDrop
 	}
-	setReasoningEffort(req, level)
+	changed := setReasoningEffort(req, level)
 	setThinkingUnsupportedDrop(rc, wantThinkingDrop)
+	return changed
 }
 
-func setReasoningEffort(req *models.ChatCompletionRequest, level string) {
+func setReasoningEffort(req *models.ChatCompletionRequest, level string) bool {
 	if level == "" {
-		if req.Extra != nil {
-			delete(req.Extra, "reasoning_effort")
-			if len(req.Extra) == 0 {
-				req.Extra = nil
-			}
+		if req.Extra == nil {
+			return false
 		}
-		return
+		if _, exists := req.Extra["reasoning_effort"]; !exists {
+			return false
+		}
+		delete(req.Extra, "reasoning_effort")
+		if len(req.Extra) == 0 {
+			req.Extra = nil
+		}
+		return true
 	}
 	levelJSON, err := json.Marshal(level)
 	if err != nil {
-		return
+		return false
+	}
+	if req.Extra != nil {
+		if prev, exists := req.Extra["reasoning_effort"]; exists && bytes.Equal(prev, levelJSON) {
+			return false
+		}
 	}
 	if req.Extra == nil {
 		req.Extra = make(map[string]json.RawMessage, 1)
 	}
 	req.Extra["reasoning_effort"] = levelJSON
+	return true
 }
 
 func setThinkingUnsupportedDrop(rc *models.RequestContext, want bool) {

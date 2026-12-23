@@ -9,8 +9,7 @@ func TestRequestContextReleaseZerosMessagesThinkingIntent(t *testing.T) {
 	prev := runtime.GOMAXPROCS(1)
 	defer runtime.GOMAXPROCS(prev)
 
-	rc := AcquireRequestContext()
-	rc.MessagesThinkingIntent = MessagesThinkingIntent{
+	want := MessagesThinkingIntent{
 		Active:               true,
 		AskedLow:             true,
 		SentThinking:         true,
@@ -18,17 +17,36 @@ func TestRequestContextReleaseZerosMessagesThinkingIntent(t *testing.T) {
 		FirstHadThinkingDrop: true,
 	}
 
-	cp := rc.CloneRequest()
-	if cp.MessagesThinkingIntent != rc.MessagesThinkingIntent {
-		t.Fatalf("CloneRequest did not copy MessagesThinkingIntent: got %+v, want %+v", cp.MessagesThinkingIntent, rc.MessagesThinkingIntent)
+	orig := AcquireRequestContext()
+	orig.MessagesThinkingIntent = want
+	cp := orig.CloneRequest()
+	if cp.MessagesThinkingIntent != want {
+		t.Fatalf("CloneRequest did not copy MessagesThinkingIntent: got %+v, want %+v", cp.MessagesThinkingIntent, want)
 	}
 	cp.Release()
+	orig.Release()
 
-	rc.Release()
+	const maxAttempts = 64
+	reusedSame := false
+	for range maxAttempts {
+		rc := AcquireRequestContext()
+		rc.MessagesThinkingIntent = want
+		rc.Release()
 
-	reused := AcquireRequestContext()
-	defer reused.Release()
-	if reused.MessagesThinkingIntent != (MessagesThinkingIntent{}) {
-		t.Fatalf("reused RequestContext kept stale MessagesThinkingIntent: %+v", reused.MessagesThinkingIntent)
+		reused := AcquireRequestContext()
+		if reused == rc {
+			reusedSame = true
+			if reused.MessagesThinkingIntent != (MessagesThinkingIntent{}) {
+				reused.Release()
+				t.Fatalf("reused RequestContext kept stale MessagesThinkingIntent: %+v", reused.MessagesThinkingIntent)
+			}
+		}
+		reused.Release()
+		if reusedSame {
+			break
+		}
+	}
+	if !reusedSame {
+		t.Fatalf("sync.Pool did not return the released RequestContext after %d attempts", maxAttempts)
 	}
 }

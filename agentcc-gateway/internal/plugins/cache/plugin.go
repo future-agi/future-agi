@@ -684,6 +684,10 @@ func BuildCacheKey(scope, namespace string, req *models.ChatCompletionRequest) s
 		h.Write([]byte("|audio="))
 		h.Write(audioBytes)
 	}
+	if raw, ok := req.Extra["reasoning_effort"]; ok && len(raw) > 0 {
+		h.Write([]byte("|reasoning_effort="))
+		h.Write(raw)
+	}
 
 	return hex.EncodeToString(h.Sum(nil)[:16])
 }

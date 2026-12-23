@@ -767,9 +767,11 @@ func Gemini3ThinkingLevel(outputConfig *OutputConfig) (string, bool) {
 // did not specify a mappable level so the gateway never injects a default.
 func Gemini4ThinkingLevel(thinking *ThinkingConfig, outputConfig *OutputConfig) (string, bool) {
 	if outputConfig != nil {
-		switch strings.ToLower(strings.TrimSpace(outputConfig.Effort)) {
-		case "minimal", "low", "medium", "high":
-			return strings.ToLower(strings.TrimSpace(outputConfig.Effort)), true
+		effort := strings.ToLower(strings.TrimSpace(outputConfig.Effort))
+		if models.IsMessagesThinkingLevel(effort) {
+			return effort, true
+		}
+		switch effort {
 		case "max", "xhigh":
 			return "high", true
 		}

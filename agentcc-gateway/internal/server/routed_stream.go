@@ -62,6 +62,11 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 	openStream := func(hopCtx context.Context, callProvider providers.Provider, providerID string, kind models.AttemptKind, prev error, routed bool) error {
 		callCtx, cancelModelTimeout, _ := h.withModelAttemptTimeout(hopCtx, rc, orgCfg, rc.Request.Model)
 		defer cancelModelTimeout()
+		if settleMessagesThinkingForAttempt(rc, rc.Request) {
+			if inspErr := h.reAdmitChangedInspection(callCtx, rc); inspErr != nil {
+				return routing.RejectDispatch(inspErr)
+			}
+		}
 		if refusal := h.scheduledDispatchRefusal(callCtx, rc); refusal != nil {
 			return routing.RejectDispatch(refusal)
 		}
@@ -90,7 +95,6 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		request := *rc.Request
 		request.Extra = maps.Clone(rc.Request.Extra)
 		request.Messages = slices.Clone(rc.Request.Messages)
-		settleMessagesThinkingForAttempt(rc, &request)
 		// This attempt's outcome is recorded once (recordProviderOutcome), on the
 		// request's context: a failed start here, a started stream's end by
 		// the stream's reader with firstChunkLatency.

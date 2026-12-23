@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -1063,49 +1064,120 @@ func TestAnthropicMessages_Gemini3OrgReasoningDisabled(t *testing.T) {
 	}
 }
 
+type contextPointerRecorder struct {
+	mu   sync.Mutex
+	ptrs []*models.RequestContext
+}
+
+func (r *contextPointerRecorder) Name() string  { return "context-pointer-recorder" }
+func (r *contextPointerRecorder) Priority() int { return 1 }
+
+func (r *contextPointerRecorder) ProcessRequest(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	r.mu.Lock()
+	r.ptrs = append(r.ptrs, rc)
+	r.mu.Unlock()
+	return pipeline.ResultContinue()
+}
+
+func (r *contextPointerRecorder) ProcessResponse(_ context.Context, _ *models.RequestContext) pipeline.PluginResult {
+	return pipeline.ResultContinue()
+}
+
+func (r *contextPointerRecorder) last() *models.RequestContext {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.ptrs) == 0 {
+		return nil
+	}
+	return r.ptrs[len(r.ptrs)-1]
+}
+
 func TestAnthropicMessages_Gemini3ContextPoolReuseCarriesNothingOver(t *testing.T) {
 	prev := runtime.GOMAXPROCS(1)
 	defer runtime.GOMAXPROCS(prev)
 
 	up := newGemini3TestUpstream(t, nil)
 	off := false
-	srv := newGemini3GatewayServer(t, func(cfg *config.Config) {
-		cfg.Providers["vertex"] = config.ProviderConfig{
-			BaseURL:      up.srv.URL,
-			APIKey:       "test-key",
-			APIFormat:    "gemini",
-			Models:       []string{"gemini-3.8-flash"},
-			AutoDiscover: &off,
+	cfg := config.DefaultConfig()
+	cfg.Providers["vertex"] = config.ProviderConfig{
+		BaseURL:      up.srv.URL,
+		APIKey:       "test-key",
+		APIFormat:    "gemini",
+		Models:       []string{"gemini-3.8-flash"},
+		AutoDiscover: &off,
+	}
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("creating registry: %v", err)
+	}
+	recorder := &contextPointerRecorder{}
+	srv := New(cfg, "", registry, pipeline.NewEngine(recorder), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	releaseTestServer(t, srv)
+	srv.ready.Store(true)
+
+	const maxAttempts = 64
+	lowPtrs := make(map[*models.RequestContext]bool)
+	reusedMessages := false
+	for range maxAttempts {
+		rec1 := g3PostMessages(srv, `{"model":"gemini-3.8-flash","max_tokens":64,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"first"}]}`, nil)
+		if rec1.Code != http.StatusOK {
+			t.Fatalf("req1 status=%d body=%s", rec1.Code, rec1.Body.String())
 		}
-	})
+		ptr1 := recorder.last()
+		if ptr1 != nil {
+			lowPtrs[ptr1] = true
+		}
+		reqs := up.snapshot()
+		lvl0, has0, _, _, _ := geminiThinkingDetails(reqs[len(reqs)-1].Body)
+		if !has0 || lvl0 != "low" {
+			t.Fatalf("req1 level=(%q,%v), want low", lvl0, has0)
+		}
 
-	rec1 := g3PostMessages(srv, `{"model":"gemini-3.8-flash","max_tokens":64,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"first"}]}`, nil)
-	if rec1.Code != http.StatusOK {
-		t.Fatalf("req1 status=%d body=%s", rec1.Code, rec1.Body.String())
+		rec2 := g3PostMessages(srv, `{"model":"gemini-3.8-flash","max_tokens":64,"messages":[{"role":"user","content":"second"}]}`, nil)
+		if rec2.Code != http.StatusOK {
+			t.Fatalf("req2 status=%d body=%s", rec2.Code, rec2.Body.String())
+		}
+		ptr2 := recorder.last()
+		if ptr2 != nil && lowPtrs[ptr2] {
+			reusedMessages = true
+			reqs = up.snapshot()
+			if _, has1, _, _, hasCfg1 := geminiThinkingDetails(reqs[len(reqs)-1].Body); hasCfg1 || has1 {
+				t.Fatalf("reused Messages context carried over thinkingConfig: %v", reqs[len(reqs)-1].Body)
+			}
+			break
+		}
+	}
+	if !reusedMessages {
+		t.Fatalf("pool did not reuse a RequestContext across Messages calls in %d attempts", maxAttempts)
 	}
 
-	rec2 := g3PostMessages(srv, `{"model":"gemini-3.8-flash","max_tokens":64,"messages":[{"role":"user","content":"second"}]}`, nil)
-	if rec2.Code != http.StatusOK {
-		t.Fatalf("req2 status=%d body=%s", rec2.Code, rec2.Body.String())
-	}
+	lowPtrs = make(map[*models.RequestContext]bool)
+	reusedChat := false
+	for range maxAttempts {
+		rec1 := g3PostMessages(srv, `{"model":"gemini-3.8-flash","max_tokens":64,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"first"}]}`, nil)
+		if rec1.Code != http.StatusOK {
+			t.Fatalf("messages status=%d body=%s", rec1.Code, rec1.Body.String())
+		}
+		ptr1 := recorder.last()
+		if ptr1 != nil {
+			lowPtrs[ptr1] = true
+		}
 
-	rec3 := g3PostChat(srv, `{"model":"gemini-3.8-flash","max_tokens":64,"messages":[{"role":"user","content":"third"}]}`, nil)
-	if rec3.Code != http.StatusOK {
-		t.Fatalf("req3 status=%d body=%s", rec3.Code, rec3.Body.String())
+		rec2 := g3PostChat(srv, `{"model":"gemini-3.8-flash","max_tokens":64,"messages":[{"role":"user","content":"third"}]}`, nil)
+		if rec2.Code != http.StatusOK {
+			t.Fatalf("chat status=%d body=%s", rec2.Code, rec2.Body.String())
+		}
+		ptr2 := recorder.last()
+		if ptr2 != nil && lowPtrs[ptr2] {
+			reusedChat = true
+			reqs := up.snapshot()
+			if _, has2, _, _, hasCfg2 := geminiThinkingDetails(reqs[len(reqs)-1].Body); hasCfg2 || has2 {
+				t.Fatalf("reused Chat context carried over thinkingConfig: %v", reqs[len(reqs)-1].Body)
+			}
+			break
+		}
 	}
-
-	reqs := up.snapshot()
-	if len(reqs) != 3 {
-		t.Fatalf("calls=%d, want 3", len(reqs))
-	}
-	lvl0, has0, _, _, _ := geminiThinkingDetails(reqs[0].Body)
-	if !has0 || lvl0 != "low" {
-		t.Fatalf("req1 level=(%q,%v), want low", lvl0, has0)
-	}
-	if _, has1, _, _, hasCfg1 := geminiThinkingDetails(reqs[1].Body); hasCfg1 || has1 {
-		t.Fatalf("req2 carried over thinkingConfig from pooled context: %v", reqs[1].Body)
-	}
-	if _, has2, _, _, hasCfg2 := geminiThinkingDetails(reqs[2].Body); hasCfg2 || has2 {
-		t.Fatalf("req3 carried over thinkingConfig from pooled context: %v", reqs[2].Body)
+	if !reusedChat {
+		t.Fatalf("pool did not reuse a RequestContext from Messages to Chat in %d attempts", maxAttempts)
 	}
 }
